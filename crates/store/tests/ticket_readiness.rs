@@ -151,3 +151,28 @@ fn a_cycle_flags_every_ticket_in_it_and_removes_no_edge() {
     );
     assert_eq!(outside.derived.blocked, Some(true));
 }
+
+#[test]
+fn a_ticket_deferred_until_after_now_is_deferred_unless_it_is_blocked() {
+    let checkout = Checkout::new("readiness-deferred");
+    let opened = checkout.opened();
+    let deferred = |title: &str, until: &str| {
+        let ticket = checkout.ticket(&opened, title);
+        checkout.set(&opened, &ticket.id, "deferUntil", until);
+        ticket
+    };
+    let later = deferred("Later", "2999-01-01T00:00:00Z");
+    let later_day = deferred("A later day", "2999-01-01");
+    let past = deferred("Past", "2000-01-01T09:00:00+01:00");
+    let past_day = deferred("A past day", "2000-01-01");
+    let open = checkout.ticket(&opened, "Open");
+    let blocked = checkout.dependent(&opened, "Blocked and later", &[&open]);
+    checkout.set(&opened, &blocked.id, "deferUntil", "2999-01-01");
+
+    let deferred = (Some(false), Some(false), Some(true));
+    assert_eq!(readiness(&checkout, &opened, &later), deferred);
+    assert_eq!(readiness(&checkout, &opened, &later_day), deferred);
+    assert_eq!(readiness(&checkout, &opened, &past), READY);
+    assert_eq!(readiness(&checkout, &opened, &past_day), READY);
+    assert_eq!(readiness(&checkout, &opened, &blocked), BLOCKED);
+}
