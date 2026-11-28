@@ -64,6 +64,10 @@ pub(super) async fn read(
         children.push(shown_key(opened, space, &child).await?);
     }
     children.sort_by(|a, b| by_key(a, b));
+    let replaced_by = match object.get::<ObjectId>("replacedBy")? {
+        Some(other) => linked(opened, space, other).await?.map(|(key, _)| key),
+        None => None,
+    };
     let contributes_to = linked_keys(opened, space, &object, "contributesTo").await?;
     let mentions = linked_keys(opened, space, &object, "mentions").await?;
     let assignee = match text(&object, "assignee")? {
@@ -100,7 +104,7 @@ pub(super) async fn read(
         design: text("design")?.unwrap_or_default(),
         completion_criterion: text("completionCriterion")?.unwrap_or_default(),
         closing_comment: text("closingComment")?,
-        replaced_by: None,
+        replaced_by,
         replaces: Vec::new(),
         deps,
         dependents: Vec::new(),

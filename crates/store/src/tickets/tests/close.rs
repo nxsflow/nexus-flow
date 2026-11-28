@@ -129,7 +129,12 @@ fn canceled_needs_neither_work_nor_a_replacement() {
     let opened = repo.opened();
     let ticket = create(&opened, new("feature", "Dropped"));
 
-    let closed = close(&opened, &ticket.key, closing("Not needed", Some("canceled"))).unwrap();
+    let closed = close(
+        &opened,
+        &ticket.key,
+        closing("Not needed", Some("canceled")),
+    )
+    .unwrap();
 
     assert_eq!(closed.status, "closed");
     assert_eq!(closed.resolution.as_deref(), Some("canceled"));

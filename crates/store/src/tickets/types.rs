@@ -1,7 +1,7 @@
 //! What a ticket is written from and read as (RFC 0002, "The ticket", "Commands, JSON and the
 //! seam"): [`NewTicket`] holds what the writer of `nxs ticket create` gives, [`Ticket`] a ticket
 //! as `nxs ticket show` prints it, its fields the record's JSON keys; [`NewNote`] what the
-//! writer of `nxs ticket note` gives.
+//! writer of `nxs ticket note` gives; [`TicketClose`] what the writer of `nxs ticket close` gives.
 
 /// A ticket to create, as the writer gives it. The key, `createdBy`, `updatedBy` and the
 /// timestamps are not here: `create` writes them.
@@ -49,6 +49,18 @@ pub struct TicketUpdate {
     pub remove_mention: Vec<String>,
     pub add_label: Vec<String>,
     pub remove_label: Vec<String>,
+}
+
+/// A close, as the writer of `nxs ticket close` gives it (RFC 0002, "Statuses, closing and
+/// reopening"): a reason for every close, and a resolution, `done` when `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TicketClose {
+    /// Why it is closed, kept as its closing comment; never blank.
+    pub reason: String,
+    /// `done`, `canceled` or `replaced`; `done` when `None`.
+    pub resolution: Option<String>,
+    /// For `replaced`: the ticket that carries the work on, by key or object id.
+    pub replaced_by: Option<String>,
 }
 
 /// A work link to add to a ticket, or to update, as the writer of `nxs ticket work` gives it
