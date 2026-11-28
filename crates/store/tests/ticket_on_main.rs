@@ -124,13 +124,7 @@ fn a_range_never_spans_two_tags() {
         .collect();
     assert_eq!(
         on,
-        [
-            Some(true),
-            Some(true),
-            Some(false),
-            Some(true),
-            Some(true)
-        ],
+        [Some(true), Some(true), Some(false), Some(true), Some(true)],
         "a range that is no range names its two ends, and nothing between them"
     );
 }

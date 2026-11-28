@@ -45,9 +45,10 @@ pub struct NewWork {
     pub commit: Option<String>,
 }
 
-/// A ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam"). Derived
-/// state is `None` or empty until its computation lands; so are the reverse edges, the notes,
-/// work links and references, which later tickets write and read.
+/// A ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam"). Of the
+/// derived state, `done` and `on_main` are computed on read; the rest is `None` or empty until
+/// its computation lands, and so are the reverse edges, the notes and references, which later
+/// tickets write and read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     /// The object id, 32 lowercase hex digits.
