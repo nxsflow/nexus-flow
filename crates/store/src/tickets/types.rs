@@ -1,6 +1,7 @@
 //! What a ticket is written from and read as (RFC 0002, "The ticket", "Commands, JSON and the
 //! seam"): [`NewTicket`] holds what the writer of `nxs ticket create` gives, [`Ticket`] a ticket
-//! as `nxs ticket show` prints it, its fields the record's JSON keys.
+//! as `nxs ticket show` prints it, its fields the record's JSON keys; [`NewNote`] what the
+//! writer of `nxs ticket note` gives.
 
 /// A ticket to create, as the writer gives it. The key, `createdBy`, `updatedBy` and the
 /// timestamps are not here: `create` writes them.
@@ -30,8 +31,8 @@ pub struct NewTicket {
 }
 
 /// A ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam"). Derived
-/// state is `None` or empty until its computation lands; so are the reverse edges, the notes,
-/// work links and references, which later tickets write and read.
+/// state is `None` or empty until its computation lands; so are the reverse edges, the work links
+/// and references, which later tickets write and read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     /// The object id, 32 lowercase hex digits.
@@ -76,6 +77,7 @@ pub struct Ticket {
     pub contributes_to: Vec<String>,
     pub mentions: Vec<String>,
     pub mentioned_by: Vec<String>,
+    /// Oldest first.
     pub notes: Vec<Note>,
     pub work: Vec<WorkLink>,
     pub references: Vec<Reference>,
@@ -135,7 +137,19 @@ pub struct Edge {
     pub on_main: Option<bool>,
 }
 
-/// A note on a ticket (RFC 0002, "Notes").
+/// A note to add to a ticket, as the writer gives it. `createdAt` and `createdBy` are not here:
+/// `note` writes them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewNote {
+    /// The ticket, by key or object id.
+    pub ticket: String,
+    /// The text, Markdown.
+    pub body: String,
+    /// The object id of the note it answers, a note of the same ticket.
+    pub reply_to: Option<String>,
+}
+
+/// A note on a ticket (RFC 0002, "Notes"), as `show` lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     pub id: String,
