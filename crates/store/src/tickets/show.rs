@@ -1,7 +1,7 @@
 //! Reading one ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam").
-//! Every field the record has is filled from the stored ticket; the derived state, the reverse
-//! edges, notes, work links and references read `None` or empty until the tickets that compute
-//! and write them land.
+//! Every field the record has is filled from the stored ticket, and its work links from theirs;
+//! the derived state, the reverse edges, notes and references read `None` or empty until the
+//! tickets that compute and write them land.
 
 use std::cmp::Ordering;
 
@@ -9,6 +9,7 @@ use nocentraldb::{Object, ObjectId, Value};
 
 use super::create::repository;
 use super::keys::{self, shown, Key, BY_KEY, TICKETS};
+use super::work;
 use super::{Derived, Edge, Holder, Ticket, TicketError};
 use crate::id::SpaceId;
 use crate::members::{self, OWNER};
@@ -95,7 +96,7 @@ pub(super) async fn read(
         mentions: Vec::new(),
         mentioned_by: Vec::new(),
         notes: Vec::new(),
-        work: Vec::new(),
+        work: work::links(opened, space, id).await?,
         references: Vec::new(),
     })
 }

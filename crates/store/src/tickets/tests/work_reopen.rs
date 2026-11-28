@@ -159,3 +159,21 @@ fn a_closed_pr_leaves_an_open_or_canceled_ticket_as_it_is() {
     assert!(notes(&opened, &open.id).is_empty());
     assert!(notes(&opened, &canceled.id).is_empty());
 }
+
+#[test]
+fn only_recording_the_state_closed_reopens_a_ticket() {
+    let repo = Repo::new("ticket-work-only-closed");
+    let opened = repo.opened();
+    let ticket = create(&opened, new("feature", "Closed before"));
+    link(&opened, &ticket.key, closed(URL));
+    close(&opened, &ticket.id, "done");
+    let branch = NewWork {
+        branch: Some("zy.1-closed-before".to_owned()),
+        ..pr(URL)
+    };
+
+    let linked = link(&opened, &ticket.key, branch);
+
+    assert_eq!(linked.status, "closed");
+    assert!(notes(&opened, &ticket.id).is_empty());
+}
