@@ -74,15 +74,19 @@ pub(super) async fn read(
         children.push(shown_key(opened, space, &child).await?);
     }
     children.sort_by(|a, b| by_key(a, b));
-    let assignee = match text(&object, "assignee")? {
-        Some(assignee) => Some(holder(opened, &assignee).await?),
-        None => None,
+    let (assignee, gone) = match text(&object, "assignee")? {
+        Some(assignee) => {
+            let (holder, gone) = holder(opened, &assignee).await?;
+            (Some(holder), gone)
+        }
+        None => (None, false),
     };
+    let status = text(&object, "status")?;
     let key = shown_key(opened, space, &object).await?;
     let (done, on_main, work) = derive(opened, space, &object, &main).await?;
     let cycle = cycle::in_cycle(opened, space, &object).await?;
     let readiness = Readiness::of(&Facts {
-        open: text(&object, "status")?.as_deref() == Some("open"),
+        open: status.as_deref() == Some("open"),
         archived: text(&object, "archivedAt")?.is_some(),
         cycle,
         deps: &resolved,
@@ -113,7 +117,11 @@ pub(super) async fn read(
             deferred: readiness.deferred,
             done: Some(done),
             on_main,
-            flags: Flags { cycle }.list(),
+            flags: Flags {
+                cycle,
+                holder_gone: gone && status.as_deref() == Some("in_progress"),
+            }
+            .list(),
             ..Derived::default()
         },
         description: text("description")?.unwrap_or_default(),
@@ -139,15 +147,15 @@ const BY_PARENT: &str = "byParent";
 
 /// The holder `assignee` names (RFC 0002, "Who holds a ticket"): a member with the role its
 /// record gives it, a person, `owner` when a member of the person's account holds the role
-/// `owner`, or text as the move from v1 wrote it.
-async fn holder(opened: &Opened, assignee: &str) -> Result<Holder, TicketError> {
+/// `owner`, or text as the move from v1 wrote it; and whether it names a member that is not a
+/// current member of the repository space.
+async fn holder(opened: &Opened, assignee: &str) -> Result<(Holder, bool), TicketError> {
     let members = members::list(opened).await?;
+    let mut gone = false;
     let (kind, id, role) = if let Some(id) = assignee.strip_prefix("member:") {
-        let role = members
-            .iter()
-            .find(|m| m.member == id)
-            .and_then(|m| m.role.clone());
-        ("member", id, role)
+        let member = members.iter().find(|m| m.member == id);
+        gone = member.is_none();
+        ("member", id, member.and_then(|m| m.role.clone()))
     } else if let Some(id) = assignee.strip_prefix("account:") {
         let owner = members
             .iter()
@@ -156,11 +164,12 @@ async fn holder(opened: &Opened, assignee: &str) -> Result<Holder, TicketError> 
     } else {
         ("text", assignee, None)
     };
-    Ok(Holder {
+    let holder = Holder {
         kind: kind.to_owned(),
         id: id.to_owned(),
         role,
-    })
+    };
+    Ok((holder, gone))
 }
 
 /// The key, as `nxs` shows it, and the stored ticket `id` a link names; `None` when the local
