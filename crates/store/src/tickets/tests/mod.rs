@@ -6,3 +6,4 @@ mod edges;
 mod mint;
 mod resolve;
 mod show;
+mod update;
