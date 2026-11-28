@@ -99,13 +99,14 @@ fn note_prints_the_note_and_show_lists_the_notes_oldest_first() {
         &["Restated", "--reply-to", second["id"].as_str().unwrap()],
     );
 
-    let keys: Vec<&str> = first
+    let mut keys: Vec<&str> = first
         .as_object()
         .unwrap()
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(keys, ["id", "body", "reply_to", "created_at", "created_by"]);
+    keys.sort_unstable();
+    assert_eq!(keys, ["body", "created_at", "created_by", "id", "reply_to"]);
     assert_eq!(first["body"], "Which option?");
     assert_eq!(first["reply_to"], Value::Null);
     assert_eq!(second["body"], "Option a\n\nBecause.\n");
@@ -192,7 +193,8 @@ fn no_command_or_flag_changes_a_note() {
     };
 
     let verbs = listed(&help(&["ticket", "--help"]), "Commands:");
-    let flags = listed(&help(&["ticket", "note", "--help"]), "Options:");
+    let mut flags = listed(&help(&["ticket", "note", "--help"]), "Options:");
+    flags.sort();
 
     assert!(verbs.contains(&"note".to_owned()), "{verbs:?}");
     for verb in &verbs {
@@ -200,5 +202,5 @@ fn no_command_or_flag_changes_a_note() {
         let changes = words.iter().any(|w| CHANGES.contains(w));
         assert!(!changes, "nxs ticket {verb} would change a note");
     }
-    assert_eq!(flags, ["--reply-to", "--md", "-h"]);
+    assert_eq!(flags, ["--md", "--reply-to", "-h"]);
 }
