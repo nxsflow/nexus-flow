@@ -178,9 +178,7 @@ fn done_without_work_and_replaced_without_a_replacement_have_their_codes() {
         "close_needs_work"
     );
     assert_eq!(
-        repo.refused(&[
-            "ticket", "close", &key, "--reason", "Dup", "--as", "replaced"
-        ]),
+        repo.refused(&["ticket", "close", &key, "--reason", "Dup", "--as", "replaced"]),
         "close_needs_replacement"
     );
     assert_eq!(
