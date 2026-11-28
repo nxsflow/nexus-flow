@@ -20,6 +20,17 @@ pub fn now_micros() -> String {
     instant(elapsed.as_secs(), Some(elapsed.subsec_micros()))
 }
 
+/// Now as one instant, both to the second, as a ticket's `updatedAt`, and to the microsecond, as a
+/// note's `createdAt`, for a change that writes both.
+pub fn now_and_micros() -> (String, String) {
+    let elapsed = elapsed();
+    let seconds = elapsed.as_secs();
+    (
+        instant(seconds, None),
+        instant(seconds, Some(elapsed.subsec_micros())),
+    )
+}
+
 fn elapsed() -> Duration {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

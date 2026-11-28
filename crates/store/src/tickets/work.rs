@@ -62,7 +62,7 @@ pub async fn work(opened: &Opened, key: &str, work: NewWork) -> Result<Ticket, T
         && text(&ticket, "resolution")?.as_deref() == Some("done");
     let reopen = work.state.as_deref() == Some("closed") && done && !held;
     let me = me(space).await?.to_string();
-    let now = time::now();
+    let (now, noted) = time::now_and_micros();
     let mut values: Vec<(&str, Value)> = Vec::new();
     for (field, value) in [
         ("branch", &work.branch),
@@ -120,7 +120,7 @@ pub async fn work(opened: &Opened, key: &str, work: NewWork) -> Result<Ticket, T
                     [
                         ("ticket", Value::from(id)),
                         ("body", Value::from(body.as_str())),
-                        ("createdAt", Value::from(now.as_str())),
+                        ("createdAt", Value::from(noted.as_str())),
                         ("createdBy", Value::from(me.as_str())),
                     ],
                 )?;

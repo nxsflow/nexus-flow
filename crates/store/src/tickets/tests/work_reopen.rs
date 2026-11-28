@@ -85,13 +85,9 @@ fn closing_the_only_pr_of_a_done_ticket_reopens_it_with_a_note_naming_the_pr() {
         notes[0].get::<ObjectId>("ticket").unwrap(),
         ticket.id.parse().ok()
     );
-    assert_eq!(
-        reopened.updated_at,
-        notes[0]
-            .get::<&str>("createdAt")
-            .unwrap()
-            .map(str::to_owned)
-    );
+    let noted = notes[0].get::<&str>("createdAt").unwrap().unwrap();
+    let updated = reopened.updated_at.expect("a time");
+    assert_eq!(noted[..19], updated[..19]);
 }
 
 #[test]
