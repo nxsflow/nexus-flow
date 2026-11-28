@@ -64,6 +64,8 @@ pub(super) async fn read(
         children.push(shown_key(opened, space, &child).await?);
     }
     children.sort_by(|a, b| by_key(a, b));
+    let contributes_to = linked_keys(opened, space, &object, "contributesTo").await?;
+    let mentions = linked_keys(opened, space, &object, "mentions").await?;
     let assignee = match text(&object, "assignee")? {
         Some(assignee) => Some(holder(opened, &assignee).await?),
         None => None,
@@ -103,8 +105,8 @@ pub(super) async fn read(
         deps,
         dependents: Vec::new(),
         children,
-        contributes_to: Vec::new(),
-        mentions: Vec::new(),
+        contributes_to,
+        mentions,
         mentioned_by: Vec::new(),
         notes: notes::list(opened, space, id).await?,
         work,
@@ -183,6 +185,24 @@ async fn derive(
     let key = text(object, "key")?.unwrap_or_default();
     let on_main = main.ticket(&key, done, &mut work);
     Ok((done, on_main, work))
+}
+
+/// The keys, as `nxs` shows them and in key order, of the tickets the many links `field` of
+/// `object` name that the local copy holds.
+async fn linked_keys(
+    opened: &Opened,
+    space: &SpaceId,
+    object: &Object,
+    field: &str,
+) -> Result<Vec<String>, TicketError> {
+    let mut list = Vec::new();
+    for id in links(object, field)? {
+        if let Some((key, _)) = linked(opened, space, id).await? {
+            list.push(key);
+        }
+    }
+    list.sort_by(|a, b| by_key(a, b));
+    Ok(list)
 }
 
 /// The key of the ticket `object` as `nxs` shows it: with `~` and the first digits of its object

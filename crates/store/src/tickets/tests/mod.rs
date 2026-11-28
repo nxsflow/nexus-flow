@@ -7,5 +7,6 @@ mod mint;
 mod notes;
 mod resolve;
 mod show;
+mod update;
 mod work;
 mod work_reopen;

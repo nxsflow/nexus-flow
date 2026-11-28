@@ -16,6 +16,7 @@ use clap::Args;
 use nexus_flow_seam::{DataDirError, Engine, NewTicket, Options};
 use serde::Deserialize;
 
+use super::read_stdin;
 use super::record::Record;
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
@@ -197,15 +198,6 @@ fn from_payload(args: &CreateArgs, stdin: &mut dyn Read) -> Result<NewTicket, Cl
         labels: payload.labels,
         assignee: payload.assignee,
     })
-}
-
-fn read_stdin(stdin: &mut dyn Read) -> Result<String, CliError> {
-    let mut text = String::new();
-    stdin.read_to_string(&mut text).map_err(|e| CliError {
-        kind: Kind::Io,
-        msg: format!("stdin cannot be read as UTF-8 text: {e}"),
-    })?;
-    Ok(text)
 }
 
 fn read_file(path: &Path) -> Result<String, CliError> {
