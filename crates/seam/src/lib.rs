@@ -25,7 +25,7 @@ pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};
 pub use nexus_flow_store::sync::{Behind, SpaceBehind, SyncError, SyncStatus};
 pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
 pub use nexus_flow_store::tickets::{
-    Derived, Edge, FocusGoal, Holder, NewTicket, Note, Reference, Ticket, TicketError,
+    Derived, Edge, FocusGoal, Holder, NewNote, NewTicket, Note, Reference, Ticket, TicketError,
     TicketRequest, WorkLink,
 };
 
