@@ -1,9 +1,9 @@
 //! Reading one ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam").
 //! Every field the record has is filled from the stored ticket, its work links from theirs and
 //! its notes oldest first; `done` and `on_main`, the ticket's, its work links' and its
-//! dependencies', are derived on read (RFC 0002, "Derived state"). The rest of the derived state,
-//! the reverse edges and references read `None` or empty until the tickets that compute and write
-//! them land.
+//! dependencies', and `ready`, `blocked` and `deferred` are derived on read (RFC 0002, "Derived
+//! state"). The rest of the derived state, the reverse edges and references read `None` or empty
+//! until the tickets that compute and write them land.
 
 use std::cmp::Ordering;
 
@@ -15,6 +15,7 @@ use super::notes;
 use super::work;
 use super::{Derived, Edge, Holder, Ticket, TicketError, WorkLink};
 use crate::derived::on_main::Main;
+use crate::derived::readiness::{self, Facts, Readiness};
 use crate::id::SpaceId;
 use crate::members::{self, OWNER};
 use crate::opened::Opened;
@@ -44,9 +45,16 @@ pub(super) async fn read(
         None => None,
     };
     let mut deps = Vec::new();
+    let mut resolved = Vec::new();
     for dep in links(&object, "dependsOn")? {
         if let Some((key, dep)) = linked(opened, space, dep).await? {
             let (done, on_main, _) = derive(opened, space, &dep, &main).await?;
+            resolved.push(readiness::resolved(
+                dep.deleted(),
+                text(&dep, "status")?.as_deref(),
+                text(&dep, "resolution")?.as_deref(),
+                on_main,
+            ));
             deps.push(Edge {
                 key,
                 status: text(&dep, "status")?.unwrap_or_default(),
@@ -70,6 +78,13 @@ pub(super) async fn read(
     };
     let key = shown_key(opened, space, &object).await?;
     let (done, on_main, work) = derive(opened, space, &object, &main).await?;
+    let readiness = Readiness::of(&Facts {
+        open: text(&object, "status")?.as_deref() == Some("open"),
+        archived: text(&object, "archivedAt")?.is_some(),
+        cycle: false,
+        deps: &resolved,
+        later: false,
+    });
     let text = |field| text(&object, field);
     Ok(Ticket {
         id: id.to_string(),
@@ -90,6 +105,9 @@ pub(super) async fn read(
         archived_at: text("archivedAt")?,
         request: None,
         derived: Derived {
+            ready: readiness.ready,
+            blocked: readiness.blocked,
+            deferred: readiness.deferred,
             done: Some(done),
             on_main,
             ..Derived::default()
