@@ -2,8 +2,9 @@
 //! Every field the record has is filled from the stored ticket, its work links from theirs and
 //! its notes oldest first; `done` and `on_main`, the ticket's, its work links' and its
 //! dependencies', `ready`, `blocked`, `deferred` and the flags are derived on read (RFC 0002,
-//! "Derived state"). `focus`, the reverse edges and references read `None` or empty until the
-//! tickets that compute and write them land.
+//! "Derived state"), and so are `dependents`, by a walk over the space's tickets. `focus`, the
+//! other reverse edges and references read `None` or empty until the tickets that compute and
+//! write them land.
 
 use std::cmp::Ordering;
 
@@ -67,6 +68,7 @@ pub(super) async fn read(
         }
     }
     deps.sort_by(|a, b| by_key(&a.key, &b.key));
+    let dependents = dependents(opened, space, id, &main).await?;
     let mut children = Vec::new();
     for child in opened
         .find(space, TICKETS, BY_PARENT, vec![Value::from(id)])
@@ -139,7 +141,7 @@ pub(super) async fn read(
         replaced_by: None,
         replaces: Vec::new(),
         deps,
-        dependents: Vec::new(),
+        dependents,
         children,
         contributes_to: Vec::new(),
         mentions: Vec::new(),
@@ -149,6 +151,38 @@ pub(super) async fn read(
         references: Vec::new(),
     })
 }
+
+/// The tickets of `space` whose `dependsOn` names the ticket `id`, in key order. No index finds
+/// them (NoCentralDB indexes no field of many links, R14), so this walks every ticket of the
+/// space; a deleted one is no dependent.
+async fn dependents(
+    opened: &Opened,
+    space: &SpaceId,
+    id: ObjectId,
+    main: &Main,
+) -> Result<Vec<Edge>, TicketError> {
+    let mut edges = Vec::new();
+    for ticket in opened
+        .find(space, TICKETS, BY_UPDATED_AT, Vec::new())
+        .await?
+    {
+        if ticket.deleted() || !links(&ticket, "dependsOn")?.contains(&id) {
+            continue;
+        }
+        let (done, on_main, _) = derive(opened, space, &ticket, main).await?;
+        edges.push(Edge {
+            key: shown_key(opened, space, &ticket).await?,
+            status: text(&ticket, "status")?.unwrap_or_default(),
+            done: Some(done),
+            on_main,
+        });
+    }
+    edges.sort_by(|a, b| by_key(&a.key, &b.key));
+    Ok(edges)
+}
+
+/// The index of every ticket of a space, by its last change.
+const BY_UPDATED_AT: &str = "byUpdatedAt";
 
 /// The index of the tickets by their parent epic.
 const BY_PARENT: &str = "byParent";
