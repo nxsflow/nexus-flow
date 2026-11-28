@@ -22,9 +22,8 @@ const BY_PARENT: &str = "byParent";
 
 /// One many-links field's change: the ids it adds and those it removes.
 struct Edges {
-    field: &'static str,
-    add: Vec<ObjectId>,
-    remove: Vec<ObjectId>,
+    add: Vec<Value>,
+    remove: Vec<Value>,
 }
 
 /// Checks `update` and writes it to the ticket `text` names, by key or object id, in the
@@ -51,14 +50,22 @@ pub async fn update(
         ),
         ("mentions", &update.add_mention, &update.remove_mention),
     ];
-    let mut edges = Vec::new();
+    // Each add and remove of a set is a write of its own in the change, so one field can take
+    // both.
+    let mut sets: Vec<(&'static str, Value)> = Vec::new();
     for (field, add, remove) in pairs {
-        edges.push(resolve_edges(opened, &space_id, id, field, add, remove).await?);
+        let edges = resolve_edges(opened, &space_id, id, add, remove).await?;
+        push_set(&mut sets, field, edges.add, edges.remove);
     }
-    let empty = edges
-        .iter()
-        .all(|e| e.add.is_empty() && e.remove.is_empty());
-    if settings.is_empty() && labels.0.is_empty() && labels.1.is_empty() && empty {
+    let (add_labels, remove_labels) = labels;
+    let as_values = |list: Vec<String>| list.into_iter().map(Value::from).collect();
+    push_set(
+        &mut sets,
+        "labels",
+        as_values(add_labels),
+        as_values(remove_labels),
+    );
+    if settings.is_empty() && sets.is_empty() {
         return Err(TicketError::NothingToChange);
     }
     let mut values = settings_values(&settings);
@@ -78,42 +85,11 @@ pub async fn update(
     let now = time::now();
     values.push(("updatedAt", Value::from(now.as_str())));
     values.push(("updatedBy", Value::from(me.as_str())));
-    let (add_labels, remove_labels) = labels;
     opened
         .write(&space_id, |w| {
             w.update(TICKETS, id, values)?;
-            for edge in &edges {
-                if !edge.add.is_empty() {
-                    w.update(
-                        TICKETS,
-                        id,
-                        [(edge.field, Value::add(edge.add.iter().copied()))],
-                    )?;
-                }
-                if !edge.remove.is_empty() {
-                    w.update(
-                        TICKETS,
-                        id,
-                        [(edge.field, Value::remove(edge.remove.iter().copied()))],
-                    )?;
-                }
-            }
-            if !add_labels.is_empty() {
-                w.update(
-                    TICKETS,
-                    id,
-                    [("labels", Value::add(add_labels.iter().map(String::as_str)))],
-                )?;
-            }
-            if !remove_labels.is_empty() {
-                w.update(
-                    TICKETS,
-                    id,
-                    [(
-                        "labels",
-                        Value::remove(remove_labels.iter().map(String::as_str)),
-                    )],
-                )?;
+            for set in sets {
+                w.update(TICKETS, id, [set])?;
             }
             Ok(())
         })
@@ -148,40 +124,56 @@ fn labels(add: &[String], remove: &[String]) -> Result<(Vec<String>, Vec<String>
     Ok((add.to_vec(), remove.to_vec()))
 }
 
-/// The ids the keys `add` and `remove` name for the many-links `field` of the ticket `id`: every
-/// key must name a ticket of the space, none the ticket itself on an add, and none both.
+/// The ids the keys `add` and `remove` name for a many-links field of the ticket `id`: every key
+/// must name a ticket of the space, none the ticket itself on an add, and none both.
 async fn resolve_edges(
     opened: &Opened,
     space: &SpaceId,
     id: ObjectId,
-    field: &'static str,
     add: &[String],
     remove: &[String],
 ) -> Result<Edges, TicketError> {
-    let mut edges = Edges {
-        field,
-        add: Vec::new(),
-        remove: Vec::new(),
-    };
+    let mut added: Vec<ObjectId> = Vec::new();
     for text in add {
         let target = keys::resolve(opened, space, text).await?;
         if target == id {
             return Err(TicketError::SelfEdge { key: text.clone() });
         }
-        if !edges.add.contains(&target) {
-            edges.add.push(target);
+        if !added.contains(&target) {
+            added.push(target);
         }
     }
+    let mut removed: Vec<ObjectId> = Vec::new();
     for text in remove {
         let target = keys::resolve(opened, space, text).await?;
-        if edges.add.contains(&target) {
+        if added.contains(&target) {
             return Err(TicketError::AddedAndRemoved { text: text.clone() });
         }
-        if !edges.remove.contains(&target) {
-            edges.remove.push(target);
+        if !removed.contains(&target) {
+            removed.push(target);
         }
     }
-    Ok(edges)
+    let values = |ids: Vec<ObjectId>| ids.into_iter().map(Value::from).collect();
+    Ok(Edges {
+        add: values(added),
+        remove: values(removed),
+    })
+}
+
+/// The writes that add `add` to the set or many links `field` and remove `remove` from it, each
+/// when it is not empty.
+fn push_set(
+    sets: &mut Vec<(&'static str, Value)>,
+    field: &'static str,
+    add: Vec<Value>,
+    remove: Vec<Value>,
+) {
+    if !add.is_empty() {
+        sets.push((field, Value::add(add)));
+    }
+    if !remove.is_empty() {
+        sets.push((field, Value::remove(remove)));
+    }
 }
 
 /// The two levels after the update: only an epic is a parent, and an epic has none. `parent` is
