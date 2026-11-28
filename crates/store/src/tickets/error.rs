@@ -72,6 +72,8 @@ pub enum TicketError {
     ReplacedByItself { key: String },
     /// The ticket is closed already; reopen it first.
     AlreadyClosed { key: String },
+    /// The ticket is closed, and a closed ticket is not claimed; reopen it first.
+    Closed { key: String },
     /// The repository space is not open, or not held yet.
     NotHeld { space: SpaceId },
     /// The space is of a kind that holds no tickets, such as a coordination space.
@@ -173,6 +175,10 @@ impl fmt::Display for TicketError {
             TicketError::AlreadyClosed { key } => write!(
                 f,
                 "{key} is closed already; reopen it with nxs ticket reopen first"
+            ),
+            TicketError::Closed { key } => write!(
+                f,
+                "{key} is closed, and a closed ticket is not claimed; reopen it with nxs ticket reopen first"
             ),
             TicketError::NotHeld { space } => write!(
                 f,

@@ -1,6 +1,6 @@
 //! The tickets module's part of the store (RFC 0002): a ticket's key, minted for a new ticket
 //! and resolved from an argument ([`keys`]); creating a ticket ([`create`]), changing it
-//! ([`update`]), closing it ([`close`]), adding a note to it ([`note`]) and reading it as
+//! ([`update`]), claiming it ([`claim`]), closing it ([`close`]), adding a note to it ([`note`]) and reading it as
 //! `nxs ticket show` prints it ([`show`]).
 
 pub mod check;
@@ -18,7 +18,7 @@ mod work;
 
 pub use create::create;
 pub use error::TicketError;
-pub use lifecycle::close;
+pub use lifecycle::{claim, close};
 pub use notes::note;
 pub use show::show;
 pub use types::{
