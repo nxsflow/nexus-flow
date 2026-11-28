@@ -1,7 +1,8 @@
 //! A ticket's times (RFC 0002, "The ticket", "Notes"): a ticket's `createdAt` and `updatedAt` are
 //! RFC 3339 instants in UTC to the second, and a note's `createdAt` one to the microsecond, which
 //! `nxs` writes; `due` and `deferUntil` are RFC 3339 times the writer gives, a full date or a date
-//! and time with its offset, stored as written.
+//! and time with its offset, stored as written, and compared with now in seconds after the
+//! epoch.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -29,6 +30,50 @@ pub fn now_and_micros() -> (String, String) {
         instant(seconds, None),
         instant(seconds, Some(elapsed.subsec_micros())),
     )
+}
+
+/// Now, as seconds after the epoch.
+pub(crate) fn now_seconds() -> i64 {
+    i64::try_from(elapsed().as_secs()).unwrap_or(i64::MAX)
+}
+
+/// The time `text`, an RFC 3339 `full-date` or `date-time` as [`is_time`] takes it, as whole
+/// seconds after the epoch, its fraction dropped; a date alone is its first second in UTC. `None`
+/// when `text` is no time.
+pub(crate) fn seconds(text: &str) -> Option<i64> {
+    if !is_time(text) {
+        return None;
+    }
+    let number = |r: std::ops::Range<usize>| text.get(r)?.parse::<i64>().ok();
+    let days = days(number(0..4)?, number(5..7)?, number(8..10)?);
+    if text.len() == 10 {
+        return Some(days * 86_400);
+    }
+    let clock = number(11..13)? * 3600 + number(14..16)? * 60 + number(17..19)?;
+    let zone = text[19..].trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    let offset = match zone.split_at_checked(1) {
+        Some(("+", hm)) => offset_of(hm)?,
+        Some(("-", hm)) => -offset_of(hm)?,
+        _ => 0,
+    };
+    Some(days * 86_400 + clock - offset)
+}
+
+/// `HH:MM` as seconds.
+fn offset_of(hm: &str) -> Option<i64> {
+    Some(hm.get(0..2)?.parse::<i64>().ok()? * 3600 + hm.get(3..5)?.parse::<i64>().ok()? * 60)
+}
+
+/// The days from 1970-01-01 to the date `year`-`month`-`day`, by Howard Hinnant's
+/// `days_from_civil`, the inverse of [`civil`].
+fn days(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let yoe = year.rem_euclid(400);
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 fn elapsed() -> Duration {
@@ -129,6 +174,22 @@ mod tests {
         ] {
             assert!(!is_time(text), "{text}");
         }
+    }
+
+    #[test]
+    fn a_time_is_its_seconds_after_the_epoch_with_its_offset_applied() {
+        assert_eq!(seconds("1970-01-01"), Some(0));
+        assert_eq!(seconds("1970-01-02T00:00:01Z"), Some(86_401));
+        assert_eq!(
+            seconds("2026-12-01T10:00:00+01:00"),
+            seconds("2026-12-01T09:00:00Z")
+        );
+        assert_eq!(
+            seconds("2026-12-01T03:30:00.75-05:30"),
+            seconds("2026-12-01T09:00:00z")
+        );
+        assert_eq!(seconds("2026-12-01"), Some(1_796_083_200));
+        assert_eq!(seconds("tomorrow"), None);
     }
 
     #[test]

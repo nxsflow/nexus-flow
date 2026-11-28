@@ -12,6 +12,7 @@ use nocentraldb::{Object, ObjectId, Value};
 use super::create::repository;
 use super::keys::{self, shown, Key, BY_KEY, TICKETS};
 use super::notes;
+use super::time;
 use super::work;
 use super::{Derived, Edge, Holder, Ticket, TicketError, WorkLink};
 use crate::derived::cycle;
@@ -90,7 +91,9 @@ pub(super) async fn read(
         archived: text(&object, "archivedAt")?.is_some(),
         cycle,
         deps: &resolved,
-        later: false,
+        later: text(&object, "deferUntil")?
+            .and_then(|until| time::seconds(&until))
+            .is_some_and(|until| until > time::now_seconds()),
     });
     let text = |field| text(&object, field);
     Ok(Ticket {
