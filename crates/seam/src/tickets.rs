@@ -1,8 +1,10 @@
 //! The tickets module on the seam (RFC 0002, "Commands, JSON and the seam"): an open engine
-//! creates a ticket, changes one and reads one back, the counterparts of `nxs ticket create`,
-//! `nxs ticket update` and `nxs ticket show`, with the derived state computed in the store.
+//! creates a ticket, changes it, links work to it, adds a note to it and reads one back, the
+//! counterparts of `nxs ticket create`, `nxs ticket update`, `nxs ticket work`, `nxs ticket note`
+//! and `nxs ticket show`, with the derived state computed in the store. A note is append-only:
+//! the seam has no symbol that changes or deletes one.
 
-use nexus_flow_store::tickets::{self, NewTicket, Ticket, TicketUpdate};
+use nexus_flow_store::tickets::{self, NewNote, NewTicket, NewWork, Note, Ticket, TicketUpdate};
 
 use crate::engine::{Engine, Error};
 
@@ -20,6 +22,21 @@ impl Engine {
     /// problem and writes nothing.
     pub async fn ticket_update(&self, key: &str, update: TicketUpdate) -> Result<Ticket, Error> {
         Ok(tickets::update(&self.opened, key, update).await?)
+    }
+
+    /// Adds `work` to the ticket `key` names, by key or object id, or updates its link with the
+    /// same URL or branch, as one change (RFC 0002, "Work links"); recording a PR `closed`
+    /// reopens a done ticket that no other work holds, with a note naming the PR. Returns the
+    /// ticket as [`Engine::ticket`] reads it. A refusal writes nothing.
+    pub async fn ticket_work(&self, key: &str, work: NewWork) -> Result<Ticket, Error> {
+        Ok(tickets::work(&self.opened, key, work).await?)
+    }
+
+    /// Adds `note` to the ticket it names, by key or object id, as one change; returns the note
+    /// as [`Engine::ticket`] lists it. A reply names a note of the same ticket. A refusal names
+    /// its problem and writes nothing.
+    pub async fn ticket_note(&self, note: NewNote) -> Result<Note, Error> {
+        Ok(tickets::note(&self.opened, note).await?)
     }
 
     /// The ticket of the repository space `key` names, by key or object id, as `nxs ticket show`

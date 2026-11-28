@@ -1,7 +1,9 @@
 //! Reading one ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam").
-//! Every field the record has is filled from the stored ticket; the derived state, the reverse
-//! edges, notes, work links and references read `None` or empty until the tickets that compute
-//! and write them land.
+//! Every field the record has is filled from the stored ticket, its work links from theirs and
+//! its notes oldest first; `done` and `on_main`, the ticket's, its work links' and its
+//! dependencies', are derived on read (RFC 0002, "Derived state"). The rest of the derived state,
+//! the reverse edges and references read `None` or empty until the tickets that compute and write
+//! them land.
 
 use std::cmp::Ordering;
 
@@ -9,7 +11,10 @@ use nocentraldb::{Object, ObjectId, Value};
 
 use super::create::repository;
 use super::keys::{self, shown, Key, BY_KEY, TICKETS};
-use super::{Derived, Edge, Holder, Ticket, TicketError};
+use super::notes;
+use super::work;
+use super::{Derived, Edge, Holder, Ticket, TicketError, WorkLink};
+use crate::derived::on_main::Main;
 use crate::id::SpaceId;
 use crate::members::{self, OWNER};
 use crate::opened::Opened;
@@ -33,18 +38,20 @@ pub(super) async fn read(
         .ok_or_else(|| TicketError::Database {
             message: format!("the ticket {id} is not in the local copy"),
         })?;
+    let main = Main::of(opened);
     let parent = match object.get::<ObjectId>("parent")? {
         Some(parent) => linked(opened, space, parent).await?.map(|(key, _)| key),
         None => None,
     };
     let mut deps = Vec::new();
     for dep in links(&object, "dependsOn")? {
-        if let Some((key, status)) = linked(opened, space, dep).await? {
+        if let Some((key, dep)) = linked(opened, space, dep).await? {
+            let (done, on_main, _) = derive(opened, space, &dep, &main).await?;
             deps.push(Edge {
                 key,
-                status,
-                done: None,
-                on_main: None,
+                status: text(&dep, "status")?.unwrap_or_default(),
+                done: Some(done),
+                on_main,
             });
         }
     }
@@ -64,6 +71,7 @@ pub(super) async fn read(
         None => None,
     };
     let key = shown_key(opened, space, &object).await?;
+    let (done, on_main, work) = derive(opened, space, &object, &main).await?;
     let text = |field| text(&object, field);
     Ok(Ticket {
         id: id.to_string(),
@@ -83,7 +91,11 @@ pub(super) async fn read(
         closed_at: text("closedAt")?,
         archived_at: text("archivedAt")?,
         request: None,
-        derived: Derived::default(),
+        derived: Derived {
+            done: Some(done),
+            on_main,
+            ..Derived::default()
+        },
         description: text("description")?.unwrap_or_default(),
         design: text("design")?.unwrap_or_default(),
         completion_criterion: text("completionCriterion")?.unwrap_or_default(),
@@ -96,8 +108,8 @@ pub(super) async fn read(
         contributes_to,
         mentions,
         mentioned_by: Vec::new(),
-        notes: Vec::new(),
-        work: Vec::new(),
+        notes: notes::list(opened, space, id).await?,
+        work,
         references: Vec::new(),
     })
 }
@@ -131,18 +143,34 @@ async fn holder(opened: &Opened, assignee: &str) -> Result<Holder, TicketError> 
     })
 }
 
-/// The key, as `nxs` shows it, and the status of the ticket `id` a link names; `None` when the
-/// local copy does not hold it.
+/// The key, as `nxs` shows it, and the stored ticket `id` a link names; `None` when the local
+/// copy does not hold it.
 async fn linked(
     opened: &Opened,
     space: &SpaceId,
     id: ObjectId,
-) -> Result<Option<(String, String)>, TicketError> {
+) -> Result<Option<(String, Object)>, TicketError> {
     let Some(object) = opened.get(space, TICKETS, id).await? else {
         return Ok(None);
     };
     let key = shown_key(opened, space, &object).await?;
-    Ok(Some((key, text(&object, "status")?.unwrap_or_default())))
+    Ok(Some((key, object)))
+}
+
+/// Whether the stored ticket `object` is done, whether it is on main as `main` reads it, and its
+/// work links, each with its own `on_main`.
+async fn derive(
+    opened: &Opened,
+    space: &SpaceId,
+    object: &Object,
+    main: &Main,
+) -> Result<(bool, Option<bool>, Vec<WorkLink>), TicketError> {
+    let done = text(object, "status")?.as_deref() == Some("closed")
+        && text(object, "resolution")?.as_deref() == Some("done");
+    let mut work = work::links(opened, space, object.id()).await?;
+    let key = text(object, "key")?.unwrap_or_default();
+    let on_main = main.ticket(&key, done, &mut work);
+    Ok((done, on_main, work))
 }
 
 /// The keys, as `nxs` shows them and in key order, of the tickets the many links `field` of

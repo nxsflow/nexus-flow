@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod checkout;
+
 use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
