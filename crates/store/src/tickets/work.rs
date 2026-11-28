@@ -9,6 +9,8 @@ use nocentraldb::{Object, ObjectId, Value};
 
 use super::create::{me, repository};
 use super::keys::{self, TICKETS};
+use super::lifecycle::reopening;
+use super::notes::NOTES;
 use super::show::read;
 use super::time;
 use super::{NewWork, Ticket, TicketError, WorkLink};
@@ -17,9 +19,6 @@ use crate::opened::Opened;
 
 /// The work links.
 pub(super) const WORK: &str = "ticketsWork";
-
-/// The notes.
-const NOTES: &str = "ticketsNote";
 
 /// The index of the work links and the notes by their ticket.
 const BY_TICKET: &str = "byTicket";
@@ -99,18 +98,7 @@ pub async fn work(opened: &Opened, key: &str, work: NewWork) -> Result<Ticket, T
                 }
             }
             if reopen {
-                w.update(
-                    TICKETS,
-                    id,
-                    [
-                        ("status", Value::from("open")),
-                        ("resolution", Value::clear()),
-                        ("replacedBy", Value::clear()),
-                        ("closedAt", Value::clear()),
-                        ("updatedAt", Value::from(now.as_str())),
-                        ("updatedBy", Value::from(me.as_str())),
-                    ],
-                )?;
+                w.update(TICKETS, id, reopening(&now, &me))?;
                 let url = work.url.as_deref().unwrap_or_default();
                 let body = format!(
                     "Reopened: the PR {url} was closed without merge, and no other work holds the ticket."
