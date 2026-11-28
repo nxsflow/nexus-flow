@@ -7,6 +7,7 @@ mod create;
 mod edges;
 mod mint;
 mod notes;
+mod reopen;
 mod resolve;
 mod show;
 mod update;
