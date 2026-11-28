@@ -74,6 +74,8 @@ pub enum TicketError {
     AlreadyClosed { key: String },
     /// The ticket is closed, and a closed ticket is not claimed; reopen it first.
     Closed { key: String },
+    /// The ticket is not closed, and only a closed ticket reopens.
+    NotClosed { key: String },
     /// The repository space is not open, or not held yet.
     NotHeld { space: SpaceId },
     /// The space is of a kind that holds no tickets, such as a coordination space.
@@ -180,6 +182,9 @@ impl fmt::Display for TicketError {
                 f,
                 "{key} is closed, and a closed ticket is not claimed; reopen it with nxs ticket reopen first"
             ),
+            TicketError::NotClosed { key } => {
+                write!(f, "{key} is not closed, and only a closed ticket reopens")
+            }
             TicketError::NotHeld { space } => write!(
                 f,
                 "this database does not hold the space {space} yet; sync it with nxs sync first"

@@ -2,7 +2,9 @@
 //! [`claim`] takes an open or in-progress ticket for the member the database runs as, or for the
 //! identity the writer gives, and sets it `in_progress`; [`close`] closes a ticket
 //! with a reason and a resolution, `done` by default, which needs a work link, or `replaced`,
-//! which needs the ticket that carries the work on. Each is one change of the repository space,
+//! which needs the ticket that carries the work on; [`reopen`] opens a closed ticket again,
+//! clears its resolution, replacement and closing time, keeps its work links, and adds the reason
+//! as a note. Each is one change of the repository space,
 //! with `updatedAt` and `updatedBy` the writer's; everything is checked before the write, and a
 //! refusal writes nothing.
 
@@ -11,6 +13,7 @@ use nocentraldb::{Object, ObjectId, Value};
 use super::check::is_identity;
 use super::create::{me, repository};
 use super::keys::{self, TICKETS};
+use super::notes::NOTES;
 use super::show::read;
 use super::time;
 use super::work::WORK;
@@ -116,6 +119,50 @@ pub async fn close(opened: &Opened, key: &str, close: TicketClose) -> Result<Tic
         })
         .await?;
     read(opened, &space_id, id).await
+}
+
+/// Reopens the closed ticket `key` names, by key or object id, in the repository space of
+/// `opened`, with `reason` as a note, in one change; returns it as [`show`](super::show) reads it.
+pub async fn reopen(opened: &Opened, key: &str, reason: String) -> Result<Ticket, TicketError> {
+    let reason = self::reason(reason)?;
+    let (space_id, id, ticket) = ticket(opened, key).await?;
+    if status(&ticket)?.as_deref() != Some("closed") {
+        return Err(TicketError::NotClosed {
+            key: key.to_owned(),
+        });
+    }
+    let (_, space) = repository(opened)?;
+    let me = me(space).await?.to_string();
+    let (now, noted) = time::now_and_micros();
+    opened
+        .write(&space_id, |w| {
+            w.update(TICKETS, id, reopening(&now, &me))?;
+            w.create(
+                NOTES,
+                [
+                    ("ticket", Value::from(id)),
+                    ("body", Value::from(reason.as_str())),
+                    ("createdAt", Value::from(noted.as_str())),
+                    ("createdBy", Value::from(me.as_str())),
+                ],
+            )?;
+            Ok(())
+        })
+        .await?;
+    read(opened, &space_id, id).await
+}
+
+/// What a reopen writes to the ticket at `now` by the member `me`: `status` open, and
+/// `resolution`, `replacedBy` and `closedAt` cleared. The closing comment stays.
+pub(super) fn reopening<'a>(now: &'a str, me: &'a str) -> [(&'static str, Value); 6] {
+    [
+        ("status", Value::from("open")),
+        ("resolution", Value::clear()),
+        ("replacedBy", Value::clear()),
+        ("closedAt", Value::clear()),
+        ("updatedAt", Value::from(now)),
+        ("updatedBy", Value::from(me)),
+    ]
 }
 
 /// A reason as given, which must not be blank.

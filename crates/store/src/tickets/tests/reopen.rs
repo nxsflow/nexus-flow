@@ -48,7 +48,9 @@ fn a_reopen_clears_the_close_keeps_the_work_and_notes_the_reason_in_one_change()
     let updated = reopened.updated_at.clone().unwrap();
     assert_eq!(noted[..19], updated[..19]);
     assert_eq!(
-        stored(&opened, &ticket.id).get::<&str>("updatedBy").unwrap(),
+        stored(&opened, &ticket.id)
+            .get::<&str>("updatedBy")
+            .unwrap(),
         Some(me.as_str())
     );
 }
