@@ -4,6 +4,7 @@
 mod create;
 mod edges;
 mod mint;
+mod notes;
 mod resolve;
 mod show;
 mod work;

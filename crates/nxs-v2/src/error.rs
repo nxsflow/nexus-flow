@@ -243,6 +243,7 @@ fn ticket_kind(e: &TicketError) -> Kind {
         TicketError::Key(KeyError::KeyNotFound { .. }) => Kind::KeyNotFound,
         TicketError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
         TicketError::NotATicketSpace { .. } => Kind::NotATicketSpace,
+        TicketError::NoteNotFound { .. } => Kind::NotFound,
         TicketError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
         TicketError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
         TicketError::Key(KeyError::Database { .. }) | TicketError::Database { .. } => Kind::Io,

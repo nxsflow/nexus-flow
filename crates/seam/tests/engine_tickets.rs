@@ -7,7 +7,7 @@ mod common;
 use std::fs;
 
 use common::{block_on, options, scratch};
-use nexus_flow_seam::{Engine, Error, KeyError, NewTicket, TicketError};
+use nexus_flow_seam::{Engine, Error, KeyError, NewNote, NewTicket, TicketError};
 use nexus_flow_store::space::init;
 
 fn engine(test: &str) -> (std::path::PathBuf, Engine) {
@@ -66,5 +66,38 @@ fn a_refused_ticket_is_a_ticket_error() {
         unknown,
         Error::Ticket(TicketError::Key(KeyError::KeyNotFound { .. }))
     ));
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn an_engine_adds_notes_and_reads_them_with_the_ticket() {
+    let (base, engine) = engine("engine-ticket-note");
+    let ticket = block_on(engine.ticket_create(new("question", "A question"))).unwrap();
+    let other = block_on(engine.ticket_create(new("chore", "Another"))).unwrap();
+    let note = |ticket: &str, body: &str, reply_to: Option<&str>| {
+        block_on(engine.ticket_note(NewNote {
+            ticket: ticket.to_owned(),
+            body: body.to_owned(),
+            reply_to: reply_to.map(str::to_owned),
+        }))
+    };
+
+    let asked = note(&ticket.key, "Which option?", None).unwrap();
+    let answer = note(&ticket.id, "Option a", Some(&asked.id)).unwrap();
+    let refused = note(&other.key, "Elsewhere", Some(&asked.id)).unwrap_err();
+
+    assert_eq!(answer.reply_to.as_deref(), Some(asked.id.as_str()));
+    assert_eq!(
+        block_on(engine.ticket(&ticket.key)).unwrap().notes,
+        [asked, answer]
+    );
+    assert!(matches!(
+        refused,
+        Error::Ticket(TicketError::ReplyToOtherTicket { .. })
+    ));
+    assert!(block_on(engine.ticket(&other.key))
+        .unwrap()
+        .notes
+        .is_empty());
     fs::remove_dir_all(&base).unwrap();
 }

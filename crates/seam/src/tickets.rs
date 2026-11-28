@@ -1,9 +1,10 @@
 //! The tickets module on the seam (RFC 0002, "Commands, JSON and the seam"): an open engine
-//! creates a ticket, links work to it and reads one back, the counterparts of
-//! `nxs ticket create`, `nxs ticket work` and `nxs ticket show`, with the derived state computed
-//! in the store.
+//! creates a ticket, links work to it, adds a note to it and reads one back, the counterparts of
+//! `nxs ticket create`, `nxs ticket work`, `nxs ticket note` and `nxs ticket show`, with the
+//! derived state computed in the store. A note is append-only: the seam has no symbol that
+//! changes or deletes one.
 
-use nexus_flow_store::tickets::{self, NewTicket, NewWork, Ticket};
+use nexus_flow_store::tickets::{self, NewNote, NewTicket, NewWork, Note, Ticket};
 
 use crate::engine::{Engine, Error};
 
@@ -21,6 +22,13 @@ impl Engine {
     /// ticket as [`Engine::ticket`] reads it. A refusal writes nothing.
     pub async fn ticket_work(&self, key: &str, work: NewWork) -> Result<Ticket, Error> {
         Ok(tickets::work(&self.opened, key, work).await?)
+    }
+
+    /// Adds `note` to the ticket it names, by key or object id, as one change; returns the note
+    /// as [`Engine::ticket`] lists it. A reply names a note of the same ticket. A refusal names
+    /// its problem and writes nothing.
+    pub async fn ticket_note(&self, note: NewNote) -> Result<Note, Error> {
+        Ok(tickets::note(&self.opened, note).await?)
     }
 
     /// The ticket of the repository space `key` names, by key or object id, as `nxs ticket show`
