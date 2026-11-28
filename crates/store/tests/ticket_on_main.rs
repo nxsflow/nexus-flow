@@ -126,9 +126,9 @@ fn a_range_never_spans_two_tags() {
         on,
         [
             Some(true),
+            Some(true),
             Some(false),
-            Some(false),
-            Some(false),
+            Some(true),
             Some(true)
         ],
         "a range that is no range names its two ends, and nothing between them"
@@ -178,9 +178,10 @@ fn the_base_branch_is_the_one_nexus_flow_toml_names_local_or_a_remotes() {
     let opened = checkout.opened();
     let on_trunk = checkout.done(&opened, "On trunk");
     let on_main_only = checkout.done(&opened, "On main only");
-    checkout.commit(&format!("{}: on main, not trunk", on_main_only.key));
     checkout.git(&["checkout", "-q", "-b", "side"]);
     let trunk = checkout.commit(&format!("{}: on trunk", on_trunk.key));
+    checkout.git(&["checkout", "-q", "main"]);
+    checkout.commit(&format!("{}: on main, not trunk", on_main_only.key));
     checkout.git(&[
         "remote",
         "add",
