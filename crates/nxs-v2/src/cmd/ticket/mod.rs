@@ -1,6 +1,7 @@
 //! `nxs ticket` (RFC 0002, "Commands, JSON and the seam"): one noun and a verb. `create` writes a
 //! ticket through `Engine::ticket_create`, `show` reads one through `Engine::ticket`, and both
-//! print the ticket as one record ([`record`]).
+//! print the ticket as one record ([`record`]); `note` adds a note through `Engine::ticket_note`
+//! and prints the note as `show` lists it.
 
 use std::io::Read;
 use std::path::Path;
@@ -12,6 +13,7 @@ use crate::output::Format;
 use crate::Outcome;
 
 mod create;
+mod note;
 mod record;
 mod show;
 
@@ -20,11 +22,13 @@ mod show;
 pub enum TicketCommand {
     /// Create a ticket and mint its key; `-` reads the whole ticket as JSON from stdin.
     Create(Box<create::CreateArgs>),
+    /// Add a note to a ticket; `-` reads its text from stdin. A note is never changed.
+    Note(note::NoteArgs),
     /// Show one ticket, by key or object id.
     Show(show::ShowArgs),
 }
 
-/// Runs `nxs ticket <verb>` in `dir`, with `stdin` for what `create` reads from it.
+/// Runs `nxs ticket <verb>` in `dir`, with `stdin` for what `create` and `note` read from it.
 pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
@@ -37,6 +41,9 @@ pub fn run(
             create::Created::Key(key) => format!("{key}\n"),
             create::Created::Ticket(record) => format.render(&*record),
         }),
+        TicketCommand::Note(args) => {
+            note::run(dir, options, args, stdin).map(|n| format.render(&n))
+        }
         TicketCommand::Show(args) => show::run(dir, options, args).map(|r| format.render(&r)),
     };
     match printed {

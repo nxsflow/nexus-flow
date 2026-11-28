@@ -1,9 +1,10 @@
 //! A ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam"): the
 //! fields of a ticket in `list`, then those `show` adds, in the RFC's order, with snake_case
 //! keys, `[]` for an empty list and `null` for an unset value, so every record has the same
-//! keys. The Markdown gives a heading, the fields that are set, and the texts below.
+//! keys. The Markdown gives a heading, the fields that are set, the texts below, and the notes
+//! oldest first, each as `nxs ticket note` prints it ([`NoteRow`]).
 
-use nexus_flow_seam::{Edge, Holder, Ticket};
+use nexus_flow_seam::{Edge, Holder, Note, Ticket};
 use serde::Serialize;
 
 use crate::output::Render;
@@ -85,13 +86,44 @@ struct EdgeRow {
     on_main: Option<bool>,
 }
 
+/// A note as `show` lists it and `nxs ticket note` prints it.
 #[derive(Debug, Serialize)]
-struct NoteRow {
+pub struct NoteRow {
     id: String,
     body: String,
     reply_to: Option<String>,
     created_at: Option<String>,
     created_by: Option<String>,
+}
+
+impl From<Note> for NoteRow {
+    fn from(n: Note) -> Self {
+        NoteRow {
+            id: n.id,
+            body: n.body,
+            reply_to: n.reply_to,
+            created_at: n.created_at,
+            created_by: n.created_by,
+        }
+    }
+}
+
+impl Render for NoteRow {
+    /// `### <created_at> · <created_by>`, its id and the note it answers, then its text.
+    fn markdown(&self) -> String {
+        let unset = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
+        let mut text = format!(
+            "### {} · {}\n\n- Id: {}\n",
+            unset(&self.created_at),
+            unset(&self.created_by),
+            self.id
+        );
+        if let Some(reply_to) = &self.reply_to {
+            text.push_str(&format!("- Reply to: {reply_to}\n"));
+        }
+        text.push_str(&format!("\n{}\n", self.body.trim_end()));
+        text
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -184,17 +216,7 @@ impl From<Ticket> for Record {
             contributes_to: t.contributes_to,
             mentions: t.mentions,
             mentioned_by: t.mentioned_by,
-            notes: t
-                .notes
-                .into_iter()
-                .map(|n| NoteRow {
-                    id: n.id,
-                    body: n.body,
-                    reply_to: n.reply_to,
-                    created_at: n.created_at,
-                    created_by: n.created_by,
-                })
-                .collect(),
+            notes: t.notes.into_iter().map(NoteRow::from).collect(),
             work: t
                 .work
                 .into_iter()
@@ -225,7 +247,8 @@ impl From<Ticket> for Record {
 
 impl Render for Record {
     /// `# <key> · <type> · <title>`, a list of the fields that are set, and the description,
-    /// design and completion criterion under headings of their own when they are not empty.
+    /// design and completion criterion under headings of their own when they are not empty, and
+    /// the notes, oldest first, under `## Notes` when there are any.
     fn markdown(&self) -> String {
         let mut text = format!(
             "# {} · {} · {}\n\n- Status: {}\n",
@@ -270,6 +293,10 @@ impl Render for Record {
             if !body.trim().is_empty() {
                 text.push_str(&format!("\n## {heading}\n\n{}\n", body.trim_end()));
             }
+        }
+        if !self.notes.is_empty() {
+            let notes: Vec<String> = self.notes.iter().map(NoteRow::markdown).collect();
+            text.push_str(&format!("\n## Notes\n\n{}", notes.join("\n")));
         }
         text
     }
