@@ -1,0 +1,6 @@
+# 2026-11-28 · NEX-114 · A work link names one piece of work, a commit is 4 to 64 hex digits, and show lists links in the order linked
+
+- Decided by: coder on NEX-114; the Markdown line is provisional with the rest of `show --md` until the owner answers NEX-251
+- Why: RFC 0002 gives the flags but not their checks. `work` takes exactly one of `--pr`, `--branch` alone and `--artifact` (`--branch` beside `--pr` is the PR's), refuses a field of another kind (`--state` or `--commit` without `--pr`, `--branch` with `--artifact`), a URL or branch name that is blank or not one line, a state other than `open`, `merged` and `closed`, and a commit that is not 4 to 64 hex digits, git's shortest abbreviation up to a full SHA-256; each refusal is `validation` and writes nothing. URLs are not parsed, since an artifact may live anywhere. `show` lists the links by `createdAt`, then kind (PR, branch, artifact), then URL or branch name, so the order is the same on every copy; `--md` adds `## Work` with `- <kind> <url or branch> (<state>, branch <name>, commit <sha>)`.
+- Instead of: parsing URLs as GitHub PR links, which would refuse artifacts and other hosts; or ordering by object id, which is random and would put links in no order a reader recognises.
+- Topics: tickets, work-links, nxs, v2

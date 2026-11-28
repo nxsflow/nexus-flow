@@ -10,15 +10,17 @@ mod notes;
 mod show;
 pub mod time;
 mod types;
+mod work;
 
 pub use create::create;
 pub use error::TicketError;
 pub use notes::note;
 pub use show::show;
 pub use types::{
-    Derived, Edge, FocusGoal, Holder, NewNote, NewTicket, Note, Reference, Ticket, TicketRequest,
-    WorkLink,
+    Derived, Edge, FocusGoal, Holder, NewNote, NewTicket, NewWork, Note, Reference, Ticket,
+    TicketRequest, WorkLink,
 };
+pub use work::work;
 
 #[cfg(test)]
 mod tests;

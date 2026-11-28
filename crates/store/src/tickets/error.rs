@@ -28,6 +28,20 @@ pub enum TicketError {
     ParentNotEpic { key: String },
     /// An epic was given a parent: an epic has none.
     EpicWithParent,
+    /// A work link names no piece of work, or more than one: one of a PR, a branch or an
+    /// artifact.
+    NoWork,
+    /// A work link's field does not belong to its kind, such as a state for a branch.
+    NotForWork {
+        field: &'static str,
+        kind: &'static str,
+    },
+    /// A PR's state is none of `open`, `merged` and `closed`.
+    NotAWorkState { text: String },
+    /// A commit is not 4 to 64 hex digits.
+    NotACommit { text: String },
+    /// A URL or a branch name is blank or not one line.
+    NotOneLine { field: &'static str, text: String },
     /// The note a reply names is not a note of the space: no object id, or none the local copy
     /// holds.
     NoteNotFound { note: String },
@@ -70,6 +84,21 @@ impl fmt::Display for TicketError {
             ),
             TicketError::EpicWithParent => {
                 f.write_str("an epic has no parent: tickets have two levels, epics and the rest")
+            }
+            TicketError::NoWork => f.write_str(
+                "name one piece of work: a PR (with its branch, if any), a branch, or an artifact",
+            ),
+            TicketError::NotForWork { field, kind } => {
+                write!(f, "a work link of the kind {kind} has no {field}")
+            }
+            TicketError::NotAWorkState { text } => {
+                write!(f, "{text:?} is no PR state; one of open, merged, closed")
+            }
+            TicketError::NotACommit { text } => {
+                write!(f, "the commit {text:?} is no commit; 4 to 64 hex digits")
+            }
+            TicketError::NotOneLine { field, text } => {
+                write!(f, "the {field} {text:?} must be one line, and not blank")
             }
             TicketError::NoteNotFound { note } => {
                 write!(f, "no note of this space has the id {note:?}")

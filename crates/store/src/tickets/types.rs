@@ -30,6 +30,22 @@ pub struct NewTicket {
     pub assignee: Option<String>,
 }
 
+/// A work link to add to a ticket, or to update, as the writer of `nxs ticket work` gives it
+/// (RFC 0002, "Work links"): exactly one of a PR, a branch alone, or an artifact.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewWork {
+    /// The PR's URL.
+    pub pr: Option<String>,
+    /// The branch name: of the PR, or the branch linked alone.
+    pub branch: Option<String>,
+    /// The artifact's URL.
+    pub artifact: Option<String>,
+    /// For a PR: `open`, `merged` or `closed`.
+    pub state: Option<String>,
+    /// For a PR: the commit on the base branch, as hex digits.
+    pub commit: Option<String>,
+}
+
 /// A ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam"). Derived
 /// state is `None` or empty until its computation lands; so are the reverse edges, the work links
 /// and references, which later tickets write and read.
