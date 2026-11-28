@@ -88,3 +88,35 @@ fn a_ticket_that_is_not_open_or_is_archived_is_neither_ready_nor_blocked_nor_def
     assert_eq!(readiness(&checkout, &opened, &closed), none);
     assert_eq!(readiness(&checkout, &opened, &archived), none);
 }
+
+#[test]
+fn without_a_checkout_readiness_behind_a_done_dependency_is_null() {
+    let checkout = Checkout::new("readiness-no-checkout");
+    let opened = checkout.opened();
+    let merged = checkout.done(&opened, "Merged");
+    let open = checkout.ticket(&opened, "Open");
+    let canceled = checkout.ticket(&opened, "Canceled");
+    checkout.close(&opened, &canceled.id, "canceled");
+    checkout.commit(&format!("{}: merged", merged.key));
+    let behind_done = checkout.dependent(&opened, "Behind a done one", &[&merged]);
+    let behind_both = checkout.dependent(&opened, "Behind done and open", &[&merged, &open]);
+    let behind_canceled = checkout.dependent(&opened, "Behind a canceled one", &[&canceled]);
+    let free = checkout.ticket(&opened, "Depends on nothing");
+    assert_eq!(readiness(&checkout, &opened, &behind_done), READY);
+    drop(opened);
+
+    let by_id = checkout.without_checkout();
+
+    assert_eq!(
+        readiness(&checkout, &by_id, &behind_done),
+        (None, None, Some(false)),
+        "not known whether it is ready or blocked; not deferred, since nothing defers it"
+    );
+    assert_eq!(
+        readiness(&checkout, &by_id, &behind_both),
+        BLOCKED,
+        "an open dependency blocks for every reader"
+    );
+    assert_eq!(readiness(&checkout, &by_id, &behind_canceled), READY);
+    assert_eq!(readiness(&checkout, &by_id, &free), READY);
+}
