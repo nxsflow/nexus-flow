@@ -1,21 +1,49 @@
-//! A ticket's times (RFC 0002, "The ticket"): `createdAt` and `updatedAt` are RFC 3339 instants
-//! in UTC, to the second, which `nxs` writes; `due` and `deferUntil` are RFC 3339 times the
-//! writer gives, a full date or a date and time with its offset, stored as written.
+//! A ticket's times (RFC 0002, "The ticket", "Notes"): a ticket's `createdAt` and `updatedAt` are
+//! RFC 3339 instants in UTC to the second, and a note's `createdAt` one to the microsecond, which
+//! `nxs` writes; `due` and `deferUntil` are RFC 3339 times the writer gives, a full date or a date
+//! and time with its offset, stored as written.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::decisions::date::{civil, is_date};
 
 /// Now, as an RFC 3339 instant in UTC to the second, such as `2026-11-28T09:00:00Z`.
 pub fn now() -> String {
-    let seconds = SystemTime::now()
+    instant(elapsed().as_secs(), None)
+}
+
+/// Now, as an RFC 3339 instant in UTC to the microsecond, such as
+/// `2026-11-28T09:00:00.000250Z`: a note's `createdAt`, whose six digits keep the notes of one
+/// second in the order they were written when `byTicket` sorts them as text.
+pub fn now_micros() -> String {
+    let elapsed = elapsed();
+    instant(elapsed.as_secs(), Some(elapsed.subsec_micros()))
+}
+
+/// Now as one instant, both to the second, as a ticket's `updatedAt`, and to the microsecond, as a
+/// note's `createdAt`, for a change that writes both.
+pub fn now_and_micros() -> (String, String) {
+    let elapsed = elapsed();
+    let seconds = elapsed.as_secs();
+    (
+        instant(seconds, None),
+        instant(seconds, Some(elapsed.subsec_micros())),
+    )
+}
+
+fn elapsed() -> Duration {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .unwrap_or_default()
+}
+
+/// The instant `seconds` after the epoch, with `micros` as six digits after the second.
+fn instant(seconds: u64, micros: Option<u32>) -> String {
     let (year, month, day) = civil(i64::try_from(seconds / 86_400).unwrap_or(0));
     let second = seconds % 86_400;
+    let fraction = micros.map(|m| format!(".{m:06}")).unwrap_or_default();
     format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}{fraction}Z",
         second / 3600,
         second / 60 % 60,
         second % 60

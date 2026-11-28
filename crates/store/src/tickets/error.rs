@@ -1,4 +1,4 @@
-//! Why a ticket could not be created or read.
+//! Why a ticket or a note could not be created or read.
 
 use std::fmt;
 
@@ -7,7 +7,7 @@ use crate::id::SpaceId;
 use crate::members::MemberError;
 use crate::write::WriteError;
 
-/// Why a ticket could not be created or read. A refusal writes nothing.
+/// Why a ticket or a note could not be created or read. A refusal writes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TicketError {
     /// A required field is missing or blank.
@@ -42,6 +42,11 @@ pub enum TicketError {
     NotACommit { text: String },
     /// A URL or a branch name is blank or not one line.
     NotOneLine { field: &'static str, text: String },
+    /// The note a reply names is not a note of the space: no object id, or none the local copy
+    /// holds.
+    NoteNotFound { note: String },
+    /// The note a reply names is a note of another ticket.
+    ReplyToOtherTicket { note: String, ticket: String },
     /// The repository space is not open, or not held yet.
     NotHeld { space: SpaceId },
     /// The space is of a kind that holds no tickets, such as a coordination space.
@@ -95,6 +100,13 @@ impl fmt::Display for TicketError {
             TicketError::NotOneLine { field, text } => {
                 write!(f, "the {field} {text:?} must be one line, and not blank")
             }
+            TicketError::NoteNotFound { note } => {
+                write!(f, "no note of this space has the id {note:?}")
+            }
+            TicketError::ReplyToOtherTicket { note, ticket } => write!(
+                f,
+                "the note {note} is on another ticket, and a note answers only a note of its own ticket {ticket}"
+            ),
             TicketError::NotHeld { space } => write!(
                 f,
                 "this database does not hold the space {space} yet; sync it with nxs sync first"

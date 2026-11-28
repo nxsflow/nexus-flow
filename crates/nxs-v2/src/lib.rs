@@ -65,7 +65,7 @@ enum Command {
     Factory(cmd::factory::FactoryCommand),
     /// Read the merge gate's rules from the base commit, or decide who merges a pull request.
     MergeGate(cmd::merge_gate::MergeGateArgs),
-    /// Create a ticket, link work to one, or show one.
+    /// Create a ticket, link work to one, add a note to one, or show one.
     #[command(subcommand)]
     Ticket(cmd::ticket::TicketCommand),
     /// Write the repository's GENESIS from the template, only where none exists.
