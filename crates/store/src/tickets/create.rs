@@ -119,7 +119,7 @@ pub(super) fn repository(opened: &Opened) -> Result<(SpaceId, &Space), TicketErr
 }
 
 /// The member the database runs as, in `space`.
-async fn me(space: &Space) -> Result<MemberId, TicketError> {
+pub(super) async fn me(space: &Space) -> Result<MemberId, TicketError> {
     space
         .members()
         .list()

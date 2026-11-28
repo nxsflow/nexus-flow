@@ -80,10 +80,16 @@ fn several_flags_in_one_call_are_one_change() {
     assert_eq!(updated.labels, ["rfc"]);
     assert_eq!(updated.deps.len(), 1);
     assert_eq!(updated.deps[0].key, other.key);
-    assert_eq!(updated.contributes_to, [epic.key.clone()]);
-    assert_eq!(updated.mentions, [other.key.clone()]);
-    assert_eq!(links(&opened, &ticket.id, "dependsOn"), [other.id.parse().unwrap()]);
-    assert_eq!(updated, block_on(tickets::show(&opened, &ticket.key)).unwrap());
+    assert_eq!(updated.contributes_to, std::slice::from_ref(&epic.key));
+    assert_eq!(updated.mentions, std::slice::from_ref(&other.key));
+    assert_eq!(
+        links(&opened, &ticket.id, "dependsOn"),
+        [other.id.parse().unwrap()]
+    );
+    assert_eq!(
+        updated,
+        block_on(tickets::show(&opened, &ticket.key)).unwrap()
+    );
 }
 
 #[test]
@@ -139,7 +145,11 @@ fn the_relation_flags_remove_what_they_added() {
     .unwrap();
 
     assert_eq!(
-        updated.deps.iter().map(|e| e.key.clone()).collect::<Vec<_>>(),
+        updated
+            .deps
+            .iter()
+            .map(|e| e.key.clone())
+            .collect::<Vec<_>>(),
         [b.key]
     );
     assert!(updated.contributes_to.is_empty());
@@ -166,7 +176,12 @@ fn an_empty_value_clears_an_optional_field() {
     let updated = update(
         &opened,
         &ticket.key,
-        set(&[("parent", ""), ("priority", ""), ("due", ""), ("design", "")]),
+        set(&[
+            ("parent", ""),
+            ("priority", ""),
+            ("due", ""),
+            ("design", ""),
+        ]),
     )
     .unwrap();
 
@@ -188,7 +203,13 @@ fn a_field_nxs_writes_itself_is_refused_and_nothing_is_written() {
     let before = changes(&opened);
 
     for field in [
-        "key", "createdBy", "created_by", "v1Id", "v1_id", "createdAt", "updatedBy",
+        "key",
+        "createdBy",
+        "created_by",
+        "v1Id",
+        "v1_id",
+        "createdAt",
+        "updatedBy",
     ] {
         let err = update(
             &opened,
@@ -255,7 +276,10 @@ fn an_edge_to_an_unknown_key_is_key_not_found_and_nothing_is_written() {
         );
     }
     let err = update(&opened, &unknown, set(&[("title", "Changed")])).unwrap_err();
-    assert!(matches!(err, TicketError::Key(KeyError::KeyNotFound { .. })));
+    assert!(matches!(
+        err,
+        TicketError::Key(KeyError::KeyNotFound { .. })
+    ));
 
     assert_eq!(changes(&opened), before, "nothing was written");
     assert_eq!(
@@ -297,7 +321,10 @@ fn a_value_is_checked_as_create_checks_it() {
         TicketUpdate::default(),
     ];
     for flags in refused {
-        assert!(update(&opened, &ticket.key, flags.clone()).is_err(), "{flags:?}");
+        assert!(
+            update(&opened, &ticket.key, flags.clone()).is_err(),
+            "{flags:?}"
+        );
     }
     assert_eq!(changes(&opened), before, "nothing was written");
 }
@@ -348,7 +375,10 @@ fn a_type_and_a_parent_keep_two_levels() {
     let epic_under_epic = update(&opened, &epic.key, set(&[("parent", &epic.key)]));
     let epic_with_children = update(&opened, &epic.key, set(&[("type", "chore")]));
 
-    assert!(matches!(under_feature, Err(TicketError::ParentNotEpic { .. })));
+    assert!(matches!(
+        under_feature,
+        Err(TicketError::ParentNotEpic { .. })
+    ));
     assert!(matches!(epic_with_parent, Err(TicketError::EpicWithParent)));
     assert!(matches!(epic_under_epic, Err(TicketError::EpicWithParent)));
     assert!(matches!(

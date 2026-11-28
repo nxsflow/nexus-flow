@@ -29,6 +29,27 @@ pub struct NewTicket {
     pub assignee: Option<String>,
 }
 
+/// A change to a ticket, as the writer of `nxs ticket update` gives it: the fields `--set` names,
+/// each with its value, and the keys and labels the relation flags add and remove. An empty value
+/// clears an optional field. The fields `nxs` writes itself are not settable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TicketUpdate {
+    /// `(field, value)`, in the order given; the field by its JSON name or an alias of `create`'s
+    /// flags (`defer`, `dod`).
+    pub set: Vec<(String, String)>,
+    /// Tickets it comes to depend on, each by key or object id.
+    pub add_dep: Vec<String>,
+    pub remove_dep: Vec<String>,
+    /// Tickets it comes to contribute to.
+    pub add_contributes: Vec<String>,
+    pub remove_contributes: Vec<String>,
+    /// Tickets it comes to mention.
+    pub add_mention: Vec<String>,
+    pub remove_mention: Vec<String>,
+    pub add_label: Vec<String>,
+    pub remove_label: Vec<String>,
+}
+
 /// A ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam"). Derived
 /// state is `None` or empty until its computation lands; so are the reverse edges, the notes,
 /// work links and references, which later tickets write and read.
