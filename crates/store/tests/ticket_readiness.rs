@@ -120,3 +120,34 @@ fn without_a_checkout_readiness_behind_a_done_dependency_is_null() {
     assert_eq!(readiness(&checkout, &by_id, &behind_canceled), READY);
     assert_eq!(readiness(&checkout, &by_id, &free), READY);
 }
+
+#[test]
+fn a_cycle_flags_every_ticket_in_it_and_removes_no_edge() {
+    let checkout = Checkout::new("readiness-cycle");
+    let opened = checkout.opened();
+    let first = checkout.ticket(&opened, "First");
+    let second = checkout.dependent(&opened, "Second", &[&first]);
+    let third = checkout.dependent(&opened, "Third", &[&second]);
+    checkout.add_dep(&opened, &first.id, &third.id);
+    let outside = checkout.dependent(&opened, "Waits for the cycle", &[&first]);
+    let own = checkout.ticket(&opened, "Depends on itself");
+    checkout.add_dep(&opened, &own.id, &own.id);
+
+    for ticket in [&first, &second, &third, &own] {
+        let shown = checkout.show(&opened, &ticket.key);
+        assert_eq!(shown.derived.flags, ["cycle"], "{}", ticket.title);
+        assert_eq!(
+            (shown.derived.ready, shown.derived.blocked),
+            (Some(false), Some(true)),
+            "{}",
+            ticket.title
+        );
+        assert_eq!(shown.deps.len(), 1, "no edge is removed: {}", ticket.title);
+    }
+    let outside = checkout.show(&opened, &outside.key);
+    assert!(
+        outside.derived.flags.is_empty(),
+        "it waits for the cycle, it is not in it"
+    );
+    assert_eq!(outside.derived.blocked, Some(true));
+}
