@@ -1,6 +1,7 @@
 //! `nxs ticket` (RFC 0002, "Commands, JSON and the seam"): one noun and a verb. `create` writes a
-//! ticket through `Engine::ticket_create`, `show` reads one through `Engine::ticket`, and both
-//! print the ticket as one record ([`record`]).
+//! ticket through `Engine::ticket_create`, `work` links work to one through
+//! `Engine::ticket_work`, `show` reads one through `Engine::ticket`, and all three print the
+//! ticket as one record ([`record`]).
 
 use std::io::Read;
 use std::path::Path;
@@ -14,6 +15,7 @@ use crate::Outcome;
 mod create;
 mod record;
 mod show;
+mod work;
 
 /// The verbs of `nxs ticket`.
 #[derive(Debug, Subcommand)]
@@ -22,6 +24,9 @@ pub enum TicketCommand {
     Create(Box<create::CreateArgs>),
     /// Show one ticket, by key or object id.
     Show(show::ShowArgs),
+    /// Link a PR, a branch or an artifact to a ticket, or update the link with the same URL or
+    /// branch.
+    Work(work::WorkArgs),
 }
 
 /// Runs `nxs ticket <verb>` in `dir`, with `stdin` for what `create` reads from it.
@@ -38,6 +43,7 @@ pub fn run(
             create::Created::Ticket(record) => format.render(&*record),
         }),
         TicketCommand::Show(args) => show::run(dir, options, args).map(|r| format.render(&r)),
+        TicketCommand::Work(args) => work::run(dir, options, args).map(|r| format.render(&r)),
     };
     match printed {
         Ok(stdout) => Outcome {
