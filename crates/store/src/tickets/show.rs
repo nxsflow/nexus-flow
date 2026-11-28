@@ -14,6 +14,8 @@ use super::keys::{self, shown, Key, BY_KEY, TICKETS};
 use super::notes;
 use super::work;
 use super::{Derived, Edge, Holder, Ticket, TicketError, WorkLink};
+use crate::derived::cycle;
+use crate::derived::flags::Flags;
 use crate::derived::on_main::Main;
 use crate::derived::readiness::{self, Facts, Readiness};
 use crate::id::SpaceId;
@@ -78,10 +80,11 @@ pub(super) async fn read(
     };
     let key = shown_key(opened, space, &object).await?;
     let (done, on_main, work) = derive(opened, space, &object, &main).await?;
+    let cycle = cycle::in_cycle(opened, space, &object).await?;
     let readiness = Readiness::of(&Facts {
         open: text(&object, "status")?.as_deref() == Some("open"),
         archived: text(&object, "archivedAt")?.is_some(),
-        cycle: false,
+        cycle,
         deps: &resolved,
         later: false,
     });
@@ -110,6 +113,7 @@ pub(super) async fn read(
             deferred: readiness.deferred,
             done: Some(done),
             on_main,
+            flags: Flags { cycle }.list(),
             ..Derived::default()
         },
         description: text("description")?.unwrap_or_default(),
