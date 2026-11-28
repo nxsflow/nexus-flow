@@ -253,6 +253,8 @@ impl Render for Record {
             .map(|e| format!("{} ({})", e.key, e.status))
             .collect();
         line("Depends on", list(&deps));
+        line("Contributes to", list(&self.contributes_to));
+        line("Mentions", list(&self.mentions));
         line("Children", list(&self.children));
         line("Labels", list(&self.labels));
         line("Due", self.due.clone());
