@@ -177,3 +177,23 @@ fn only_recording_the_state_closed_reopens_a_ticket() {
     assert_eq!(linked.status, "closed");
     assert!(notes(&opened, &ticket.id).is_empty());
 }
+
+/// A note's `createdAt` is to the microsecond, as every note's is, so `byTicket` lists it in the
+/// order of the notes written in the same second; the ticket's `updatedAt` is the same instant
+/// to the second.
+#[test]
+fn the_reopen_note_is_timed_to_the_microsecond_like_every_note() {
+    let repo = Repo::new("ticket-work-reopen-time");
+    let opened = repo.opened();
+    let ticket = done_with(&opened, Vec::new());
+
+    let reopened = link(&opened, &ticket.key, closed(URL));
+
+    let shown = crate::tickets::show(&opened, &ticket.key);
+    let note = block_on(shown).unwrap().notes.remove(0);
+    let created = note.created_at.expect("a time");
+    let updated = reopened.updated_at.expect("a time");
+    assert_eq!(created.len(), 27, "{created}");
+    assert_eq!(created[..19], updated[..19]);
+    assert_eq!(&created[19..20], ".");
+}
