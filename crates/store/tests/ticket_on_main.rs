@@ -7,11 +7,13 @@
 
 mod common;
 
+use common::block_on;
+
 use common::checkout::{artifact, branch, Checkout};
 use nexus_flow_store::config::Config;
 use nexus_flow_store::opened::Opened;
 use nexus_flow_store::repo_root::RepoRoot;
-use nexus_flow_store::tickets::Ticket;
+use nexus_flow_store::tickets::{self, NewTicket, Ticket};
 
 /// The tag of the device's keys, from a key such as `ab.1`.
 fn tag(ticket: &Ticket) -> String {
@@ -235,4 +237,40 @@ fn a_checkout_that_is_no_git_repository_knows_only_artifacts() {
     assert_eq!(on_main(&checkout, &opened, &unknown), None);
     assert_eq!(on_main(&checkout, &opened, &published), Some(true));
     assert_eq!(on_main(&checkout, &opened, &open), Some(false));
+}
+
+#[test]
+fn each_dependency_shows_whether_it_is_done_and_on_main() {
+    let checkout = Checkout::new("on-main-deps");
+    let opened = checkout.opened();
+    let merged = checkout.done(&opened, "Merged");
+    let stacked = checkout.done(&opened, "Done, not yet on main");
+    let open = checkout.ticket(&opened, "Open");
+    checkout.commit(&format!("{}: merged", merged.key));
+    let dependent = block_on(tickets::create(
+        &opened,
+        NewTicket {
+            kind: "feature".to_owned(),
+            title: "Waits for three".to_owned(),
+            description: "Why it exists".to_owned(),
+            depends_on: vec![merged.key.clone(), stacked.key.clone(), open.key.clone()],
+            ..NewTicket::default()
+        },
+    ))
+    .unwrap();
+
+    let deps: Vec<(Option<bool>, Option<bool>)> = checkout
+        .show(&opened, &dependent.key)
+        .deps
+        .iter()
+        .map(|e| (e.done, e.on_main))
+        .collect();
+    assert_eq!(
+        deps,
+        [
+            (Some(true), Some(true)),
+            (Some(true), Some(false)),
+            (Some(false), Some(false))
+        ]
+    );
 }
