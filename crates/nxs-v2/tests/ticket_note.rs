@@ -172,6 +172,10 @@ const CHANGES: &[&str] = &[
     "undelete", "erase", "replace", "patch",
 ];
 
+/// RFC 0002's verb that changes a ticket's fields and relations; it may stand beside `note` as
+/// long as none of its flags names a note.
+const TICKET_UPDATE: &str = "update";
+
 /// The names listed under `heading` in a help text: the first word of each indented line.
 fn listed(help: &str, heading: &str) -> Vec<String> {
     help.lines()
@@ -198,6 +202,12 @@ fn no_command_or_flag_changes_a_note() {
 
     assert!(verbs.contains(&"note".to_owned()), "{verbs:?}");
     for verb in &verbs {
+        if verb == TICKET_UPDATE {
+            let options = listed(&help(&["ticket", verb, "--help"]), "Options:");
+            let note = options.iter().any(|o| o.contains("note"));
+            assert!(!note, "nxs ticket {verb} would change a note: {options:?}");
+            continue;
+        }
         let words: Vec<&str> = verb.split('-').collect();
         let changes = words.iter().any(|w| CHANGES.contains(w));
         assert!(!changes, "nxs ticket {verb} would change a note");

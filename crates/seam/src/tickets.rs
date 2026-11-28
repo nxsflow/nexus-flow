@@ -1,10 +1,10 @@
 //! The tickets module on the seam (RFC 0002, "Commands, JSON and the seam"): an open engine
-//! creates a ticket, links work to it, adds a note to it and reads one back, the counterparts of
-//! `nxs ticket create`, `nxs ticket work`, `nxs ticket note` and `nxs ticket show`, with the
-//! derived state computed in the store. A note is append-only: the seam has no symbol that
-//! changes or deletes one.
+//! creates a ticket, changes it, links work to it, adds a note to it and reads one back, the
+//! counterparts of `nxs ticket create`, `nxs ticket update`, `nxs ticket work`, `nxs ticket note`
+//! and `nxs ticket show`, with the derived state computed in the store. A note is append-only:
+//! the seam has no symbol that changes or deletes one.
 
-use nexus_flow_store::tickets::{self, NewNote, NewTicket, NewWork, Note, Ticket};
+use nexus_flow_store::tickets::{self, NewNote, NewTicket, NewWork, Note, Ticket, TicketUpdate};
 
 use crate::engine::{Engine, Error};
 
@@ -14,6 +14,14 @@ impl Engine {
     /// problem and writes nothing.
     pub async fn ticket_create(&self, ticket: NewTicket) -> Result<Ticket, Error> {
         Ok(tickets::create(&self.opened, ticket).await?)
+    }
+
+    /// Writes `update` to the ticket of the repository space `key` names, by key or object id:
+    /// the fields it sets and the edges and labels it adds and removes, after the checks of
+    /// RFC 0002, as one change; returns it as [`Engine::ticket`] reads it. A refusal names its
+    /// problem and writes nothing.
+    pub async fn ticket_update(&self, key: &str, update: TicketUpdate) -> Result<Ticket, Error> {
+        Ok(tickets::update(&self.opened, key, update).await?)
     }
 
     /// Adds `work` to the ticket `key` names, by key or object id, or updates its link with the

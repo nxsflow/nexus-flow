@@ -1,15 +1,18 @@
 //! The tickets module's part of the store (RFC 0002): a ticket's key, minted for a new ticket
-//! and resolved from an argument ([`keys`]); creating a ticket ([`create`]), adding a note to it
-//! ([`note`]) and reading it as `nxs ticket show` prints it ([`show`]).
+//! and resolved from an argument ([`keys`]); creating a ticket ([`create`]), changing it
+//! ([`update`]), adding a note to it ([`note`]) and reading it as `nxs ticket show` prints it
+//! ([`show`]).
 
 pub mod check;
 mod create;
 mod error;
+mod fields;
 pub mod keys;
 mod notes;
 mod show;
 pub mod time;
 mod types;
+mod update;
 mod work;
 
 pub use create::create;
@@ -18,8 +21,9 @@ pub use notes::note;
 pub use show::show;
 pub use types::{
     Derived, Edge, FocusGoal, Holder, NewNote, NewTicket, NewWork, Note, Reference, Ticket,
-    TicketRequest, WorkLink,
+    TicketRequest, TicketUpdate, WorkLink,
 };
+pub use update::update;
 pub use work::work;
 
 #[cfg(test)]
