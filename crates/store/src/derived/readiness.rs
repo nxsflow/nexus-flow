@@ -29,10 +29,10 @@ pub(crate) struct Readiness {
 impl Readiness {
     pub(crate) fn of(facts: &Facts) -> Readiness {
         let active = Some(facts.open && !facts.archived);
-        let unresolved = facts
-            .deps
-            .iter()
-            .fold(Some(facts.cycle), |any, resolved| or(any, not(*resolved)));
+        let mut unresolved = Some(facts.cycle);
+        for resolved in facts.deps {
+            unresolved = or(unresolved, not(*resolved));
+        }
         let blocked = and(active, unresolved);
         Readiness {
             ready: and(and(active, not(unresolved)), Some(!facts.later)),

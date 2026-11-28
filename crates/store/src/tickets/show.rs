@@ -1,9 +1,9 @@
 //! Reading one ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam").
 //! Every field the record has is filled from the stored ticket, its work links from theirs and
 //! its notes oldest first; `done` and `on_main`, the ticket's, its work links' and its
-//! dependencies', and `ready`, `blocked` and `deferred` are derived on read (RFC 0002, "Derived
-//! state"). The rest of the derived state, the reverse edges and references read `None` or empty
-//! until the tickets that compute and write them land.
+//! dependencies', `ready`, `blocked`, `deferred` and the flags are derived on read (RFC 0002,
+//! "Derived state"). `focus`, the reverse edges and references read `None` or empty until the
+//! tickets that compute and write them land.
 
 use std::cmp::Ordering;
 

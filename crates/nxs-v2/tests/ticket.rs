@@ -318,7 +318,10 @@ fn every_record_has_every_key_with_empty_values_as_empty_arrays_and_null() {
         assert_eq!(record["completion_criterion"], "");
         assert_eq!(record["done"], false, "an open ticket is not done");
         assert_eq!(record["on_main"], false, "nor on main");
-        assert_eq!(record["ready"], true, "open, with nothing that blocks or defers it");
+        assert_eq!(
+            record["ready"], true,
+            "open, with nothing that blocks or defers it"
+        );
         assert_eq!(record["blocked"], false);
         assert_eq!(record["deferred"], false);
     }
