@@ -1,0 +1,6 @@
+# 2026-11-28 · NEX-111 · --set takes a ticket's JSON names and create's words, and refuses what nxs or another command writes
+
+- Decided by: coder on NEX-111
+- Why: RFC 0002 lists `--set <field>=<value>` without naming the fields, and keeps v1's flag names. v1's `update --set` took the JSON names and `create`'s words for them, so v2's takes `type`, `title`, `description`, `design`, `completion_criterion` (or `dod`), `priority`, `due`, `defer_until` (or `defer`), `assignee` and `parent`, each checked as `create` checks it; one field set twice, under its name or a word, is `validation`. Every other name is `validation`, and its message says what writes it instead: `key`, `id`, `createdAt`, `createdBy`, `updatedAt` and `updatedBy` are written by `nxs` itself, `v1Id` only by the move from v1 (RFC 0008), `status`, `resolution`, `closedAt`, `closingComment` and `replacedBy` by `claim`, `close` and `reopen`, `archivedAt` by `archive` and `unarchive`, and the labels and edges by the relation flags; both spellings, snake_case and stored camelCase, are refused for each.
+- Instead of: v1's `--set status=` and `--set closing_comment=`, which would close a ticket without the reason, resolution and work link RFC 0002 requires of `close`; or accepting the stored camelCase names too, which no surface prints.
+- Topics: tickets, nxs, v2
