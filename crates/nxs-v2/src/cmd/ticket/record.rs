@@ -105,6 +105,29 @@ struct WorkRow {
     created_at: Option<String>,
 }
 
+impl WorkRow {
+    /// `<kind> <url or branch>`, then what else is recorded, in parentheses: the state, the
+    /// branch of a PR, and the commit.
+    fn line(&self) -> String {
+        let mut line = format!("{} ", self.kind);
+        line.push_str(self.url.as_deref().or(self.branch.as_deref()).unwrap_or(""));
+        let mut more = Vec::new();
+        if let Some(state) = &self.state {
+            more.push(state.clone());
+        }
+        if let (Some(_), Some(branch)) = (&self.url, &self.branch) {
+            more.push(format!("branch {branch}"));
+        }
+        if let Some(commit) = &self.commit {
+            more.push(format!("commit {commit}"));
+        }
+        if !more.is_empty() {
+            line.push_str(&format!(" ({})", more.join(", ")));
+        }
+        line
+    }
+}
+
 #[derive(Debug, Serialize)]
 struct ReferenceRow {
     kind: String,
@@ -224,8 +247,9 @@ impl From<Ticket> for Record {
 }
 
 impl Render for Record {
-    /// `# <key> · <type> · <title>`, a list of the fields that are set, and the description,
-    /// design and completion criterion under headings of their own when they are not empty.
+    /// `# <key> · <type> · <title>`, a list of the fields that are set, the description, design
+    /// and completion criterion under headings of their own when they are not empty, and the work
+    /// links, one line each, under `## Work` when there are any.
     fn markdown(&self) -> String {
         let mut text = format!(
             "# {} · {} · {}\n\n- Status: {}\n",
@@ -269,6 +293,12 @@ impl Render for Record {
         ] {
             if !body.trim().is_empty() {
                 text.push_str(&format!("\n## {heading}\n\n{}\n", body.trim_end()));
+            }
+        }
+        if !self.work.is_empty() {
+            text.push_str("\n## Work\n\n");
+            for w in &self.work {
+                text.push_str(&format!("- {}\n", w.line()));
             }
         }
         text
