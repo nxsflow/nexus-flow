@@ -294,8 +294,6 @@ fn every_record_has_every_key_with_empty_values_as_empty_arrays_and_null() {
             "ready",
             "blocked",
             "deferred",
-            "done",
-            "on_main",
             "focus",
             "focus_goal",
             "closing_comment",
@@ -321,6 +319,8 @@ fn every_record_has_every_key_with_empty_values_as_empty_arrays_and_null() {
         }
         assert_eq!(record["design"], "");
         assert_eq!(record["completion_criterion"], "");
+        assert_eq!(record["done"], false, "an open ticket is not done");
+        assert_eq!(record["on_main"], false, "nor on main");
     }
 }
 

@@ -118,8 +118,8 @@ fn a_ticket_depends_on_the_tickets_it_names() {
     let edge = |key: &str| Edge {
         key: key.to_owned(),
         status: "open".to_owned(),
-        done: None,
-        on_main: None,
+        done: Some(false),
+        on_main: Some(false),
     };
     assert_eq!(ticket.deps, [edge(&first.key), edge(&second.key)]);
 }
