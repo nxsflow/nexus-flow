@@ -27,17 +27,24 @@ pub async fn note(opened: &Opened, new: NewNote) -> Result<Note, TicketError> {
         return Err(TicketError::NotATicketSpace { space: space_id });
     }
     let ticket = keys::resolve(opened, &space_id, &new.ticket).await?;
+    let reply_to = match &new.reply_to {
+        Some(text) => Some(reply_to(opened, &space_id, ticket, &new.ticket, text).await?),
+        None => None,
+    };
     let me = me(space).await?.to_string();
     let now = time::now_micros();
     let mut id = None;
     opened
         .write(&space_id, |w| {
-            let values = vec![
+            let mut values = vec![
                 ("ticket", Value::from(ticket)),
                 ("body", Value::from(new.body.as_str())),
                 ("createdAt", Value::from(now.as_str())),
                 ("createdBy", Value::from(me.as_str())),
             ];
+            if let Some(reply_to) = reply_to {
+                values.push(("replyTo", Value::from(reply_to)));
+            }
             id = Some(w.create(NOTES, values)?);
             Ok(())
         })
@@ -50,6 +57,29 @@ pub async fn note(opened: &Opened, new: NewNote) -> Result<Note, TicketError> {
             message: format!("the note {id} is not in the local copy"),
         })?;
     shown(&object)
+}
+
+/// The note `text` names, as the one a new note on the ticket `ticket`, named `named` by its
+/// writer, answers: a note of the same ticket.
+async fn reply_to(
+    opened: &Opened,
+    space: &SpaceId,
+    ticket: ObjectId,
+    named: &str,
+    text: &str,
+) -> Result<ObjectId, TicketError> {
+    let not_found = || TicketError::NoteNotFound {
+        note: text.to_owned(),
+    };
+    let id: ObjectId = text.parse().map_err(|_| not_found())?;
+    let note = opened.get(space, NOTES, id).await?.ok_or_else(not_found)?;
+    if note.get::<ObjectId>("ticket")? != Some(ticket) {
+        return Err(TicketError::ReplyToOtherTicket {
+            note: text.to_owned(),
+            ticket: named.to_owned(),
+        });
+    }
+    Ok(id)
 }
 
 /// The notes of the ticket `ticket` of the open space `space`, oldest first.

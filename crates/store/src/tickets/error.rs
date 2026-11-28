@@ -1,4 +1,4 @@
-//! Why a ticket could not be created or read.
+//! Why a ticket or a note could not be created or read.
 
 use std::fmt;
 
@@ -7,7 +7,7 @@ use crate::id::SpaceId;
 use crate::members::MemberError;
 use crate::write::WriteError;
 
-/// Why a ticket could not be created or read. A refusal writes nothing.
+/// Why a ticket or a note could not be created or read. A refusal writes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TicketError {
     /// A required field is missing or blank.
@@ -28,6 +28,11 @@ pub enum TicketError {
     ParentNotEpic { key: String },
     /// An epic was given a parent: an epic has none.
     EpicWithParent,
+    /// The note a reply names is not a note of the space: no object id, or none the local copy
+    /// holds.
+    NoteNotFound { note: String },
+    /// The note a reply names is a note of another ticket.
+    ReplyToOtherTicket { note: String, ticket: String },
     /// The repository space is not open, or not held yet.
     NotHeld { space: SpaceId },
     /// The space is of a kind that holds no tickets, such as a coordination space.
@@ -66,6 +71,13 @@ impl fmt::Display for TicketError {
             TicketError::EpicWithParent => {
                 f.write_str("an epic has no parent: tickets have two levels, epics and the rest")
             }
+            TicketError::NoteNotFound { note } => {
+                write!(f, "no note of this space has the id {note:?}")
+            }
+            TicketError::ReplyToOtherTicket { note, ticket } => write!(
+                f,
+                "the note {note} is on another ticket, and a note answers only a note of its own ticket {ticket}"
+            ),
             TicketError::NotHeld { space } => write!(
                 f,
                 "this database does not hold the space {space} yet; sync it with nxs sync first"
