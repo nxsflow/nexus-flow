@@ -1,0 +1,90 @@
+//! A ticket's `ready`, `blocked` and `deferred` (RFC 0002, "Derived state"; RFC 0001, "Derived
+//! state"), computed on read by an in-memory walk over `dependsOn`. A dependency is resolved when
+//! it is done and on main, closed as canceled or replaced, or deleted; a done dependency that is
+//! not yet on main still blocks. A caller without a checkout cannot tell whether a done dependency
+//! is on main, so the readiness behind one is `null`.
+
+mod common;
+
+use common::checkout::Checkout;
+use nexus_flow_store::opened::Opened;
+use nexus_flow_store::tickets::Ticket;
+
+/// `(ready, blocked, deferred)` of the ticket `ticket`.
+fn readiness(
+    checkout: &Checkout,
+    opened: &Opened,
+    ticket: &Ticket,
+) -> (Option<bool>, Option<bool>, Option<bool>) {
+    let d = checkout.show(opened, &ticket.key).derived;
+    (d.ready, d.blocked, d.deferred)
+}
+
+const READY: (Option<bool>, Option<bool>, Option<bool>) = (Some(true), Some(false), Some(false));
+const BLOCKED: (Option<bool>, Option<bool>, Option<bool>) = (Some(false), Some(true), Some(false));
+
+#[test]
+fn a_done_dependency_blocks_until_it_is_on_main() {
+    let checkout = Checkout::new("readiness-on-main");
+    let opened = checkout.opened();
+    let stacked = checkout.done(&opened, "Done, not yet on main");
+    let dependent = checkout.dependent(&opened, "Stacks on it", &[&stacked]);
+    let free = checkout.ticket(&opened, "Depends on nothing");
+
+    assert_eq!(readiness(&checkout, &opened, &dependent), BLOCKED);
+    assert_eq!(readiness(&checkout, &opened, &free), READY);
+
+    checkout.commit(&format!("{}: merged (#7)", stacked.key));
+    assert_eq!(readiness(&checkout, &opened, &dependent), READY);
+}
+
+#[test]
+fn an_open_dependency_blocks() {
+    let checkout = Checkout::new("readiness-open-dep");
+    let opened = checkout.opened();
+    let open = checkout.ticket(&opened, "Open");
+    let started = checkout.ticket(&opened, "In progress");
+    checkout.set(&opened, &started.id, "status", "in_progress");
+
+    let on_open = checkout.dependent(&opened, "Waits for the open one", &[&open]);
+    let on_started = checkout.dependent(&opened, "Waits for the started one", &[&started]);
+
+    assert_eq!(readiness(&checkout, &opened, &on_open), BLOCKED);
+    assert_eq!(readiness(&checkout, &opened, &on_started), BLOCKED);
+}
+
+#[test]
+fn a_canceled_replaced_or_deleted_dependency_resolves() {
+    let checkout = Checkout::new("readiness-resolved");
+    let opened = checkout.opened();
+    let canceled = checkout.ticket(&opened, "Canceled");
+    let replaced = checkout.ticket(&opened, "Replaced");
+    let deleted = checkout.ticket(&opened, "Deleted");
+    let dependent = checkout.dependent(
+        &opened,
+        "Waits for three",
+        &[&canceled, &replaced, &deleted],
+    );
+    checkout.close(&opened, &canceled.id, "canceled");
+    checkout.close(&opened, &replaced.id, "replaced");
+    checkout.delete(&opened, &deleted.id);
+
+    assert_eq!(readiness(&checkout, &opened, &dependent), READY);
+}
+
+#[test]
+fn a_ticket_that_is_not_open_or_is_archived_is_neither_ready_nor_blocked_nor_deferred() {
+    let checkout = Checkout::new("readiness-not-open");
+    let opened = checkout.opened();
+    let open = checkout.ticket(&opened, "Open");
+    let started = checkout.dependent(&opened, "In progress", &[&open]);
+    checkout.set(&opened, &started.id, "status", "in_progress");
+    let closed = checkout.done(&opened, "Closed");
+    let archived = checkout.dependent(&opened, "Archived", &[&open]);
+    checkout.set(&opened, &archived.id, "archivedAt", "2026-11-28T09:00:00Z");
+
+    let none = (Some(false), Some(false), Some(false));
+    assert_eq!(readiness(&checkout, &opened, &started), none);
+    assert_eq!(readiness(&checkout, &opened, &closed), none);
+    assert_eq!(readiness(&checkout, &opened, &archived), none);
+}
