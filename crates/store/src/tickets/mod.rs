@@ -15,6 +15,7 @@ mod work;
 pub use create::create;
 pub use error::TicketError;
 pub use notes::note;
+pub(crate) use show::on_main;
 pub use show::show;
 pub use types::{
     Derived, Edge, FocusGoal, Holder, NewNote, NewTicket, NewWork, Note, Reference, Ticket,

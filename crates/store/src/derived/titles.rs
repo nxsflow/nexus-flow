@@ -1,5 +1,8 @@
 //! What a commit's title names (RFC 0002, "Ticket ids", "Derived state"): keys such as `ka.42`,
-//! ranges such as `ka.13..ka.23`, and PR numbers written `(#143)`, the squash default.
+//! ranges such as `ka.13..ka.23`, and PR numbers written `(#143)`, the squash default. Apart from
+//! those, the title says which pull request GitHub merged with it (RFC 0003, "Derived state"):
+//! the number of a title that ends with `(#143)`, as a squash merge writes it, or starts with
+//! `Merge pull request #143`, as a merge commit does.
 //!
 //! A key counts only as a whole token: the character before it is no ASCII letter, digit, `_` or
 //! `.`, and the one after it no ASCII letter, digit or `_`, so `ka.420` and `xka.42` name no
@@ -18,12 +21,17 @@ pub(crate) struct Title {
     ranges: Vec<(Tag, u64, u64)>,
     /// Each PR number written `(#n)`.
     prs: Vec<u64>,
+    /// The PR number of a squash or merge commit's title.
+    merged: Option<u64>,
 }
 
 impl Title {
     pub(super) fn parse(title: &str) -> Title {
         let bytes = title.as_bytes();
-        let mut named = Title::default();
+        let mut named = Title {
+            merged: merged(title),
+            ..Title::default()
+        };
         let mut at = 0;
         while at < bytes.len() {
             if at == 0 || !is_word(bytes[at - 1]) && bytes[at - 1] != b'.' {
@@ -72,6 +80,11 @@ impl Title {
         self.prs.contains(&number)
     }
 
+    /// Whether the title is that of the squash or merge commit of the PR `number`.
+    pub(super) fn merges_pr(&self, number: u64) -> bool {
+        self.merged == Some(number)
+    }
+
     fn single(&mut self, key: Key) {
         self.ranges.push((key.tag, key.number, key.number));
     }
@@ -102,6 +115,25 @@ fn pr_at(bytes: &[u8], at: usize) -> Option<(u64, usize)> {
     }
     let number = std::str::from_utf8(&rest[..len]).ok()?.parse().ok()?;
     Some((number, at + 2 + len + 1))
+}
+
+/// The PR number of a title that ends with `(#n)` or starts with `Merge pull request #n`.
+fn merged(title: &str) -> Option<u64> {
+    let squash = title
+        .trim_end()
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once("(#"))
+        .map(|(_, digits)| digits);
+    let merge = title.strip_prefix("Merge pull request #").map(|rest| {
+        let len = rest.bytes().take_while(u8::is_ascii_digit).count();
+        &rest[..len]
+    });
+    [squash, merge]
+        .into_iter()
+        .flatten()
+        .find(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))?
+        .parse()
+        .ok()
 }
 
 fn is_word(byte: u8) -> bool {

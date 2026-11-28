@@ -155,6 +155,20 @@ async fn linked(
     Ok(Some((key, object)))
 }
 
+/// Whether the ticket `id` of the open space `space` is on main as `main` reads it, by the rule
+/// `show` derives it with; `false` when the local copy does not hold it.
+pub(crate) async fn on_main(
+    opened: &Opened,
+    space: &SpaceId,
+    id: ObjectId,
+    main: &Main,
+) -> Result<Option<bool>, TicketError> {
+    match opened.get(space, TICKETS, id).await? {
+        Some(object) => Ok(derive(opened, space, &object, main).await?.1),
+        None => Ok(main.known().then_some(false)),
+    }
+}
+
 /// Whether the stored ticket `object` is done, whether it is on main as `main` reads it, and its
 /// work links, each with its own `on_main`.
 async fn derive(
