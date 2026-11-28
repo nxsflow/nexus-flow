@@ -11,7 +11,7 @@ mod common;
 use std::fs;
 
 use common::{block_on, options, scratch};
-use nexus_flow_seam::{DecisionError, Engine, Error, NewDecision, SpaceId};
+use nexus_flow_seam::{DecisionError, Engine, Error, NewDecision, NewTicket, NewWork, SpaceId};
 use nexus_flow_store::space::{self, init};
 use nexus_flow_store::space_kind::SpaceKind;
 
@@ -103,5 +103,41 @@ fn a_space_opened_by_id_alone_refuses_a_write_of_another_kind() {
     };
     assert_eq!(err.collection, "decisionsDecision");
     assert_eq!(err.space, Some(SpaceKind::Coordination));
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_space_opened_by_id_without_a_checkout_reads_on_main_as_null() {
+    let base = scratch("space-on-main-null");
+    let setup = options(&base.join("data"));
+    let report = block_on(init(&base.join("repo"), &setup.data, setup.keys.clone())).unwrap();
+    let space: SpaceId = report.space.parse().unwrap();
+    fs::remove_dir_all(base.join("repo")).unwrap();
+    let engine = block_on(Engine::open_space_with(
+        space,
+        None,
+        options(&base.join("data")),
+    ))
+    .unwrap();
+    let ticket = block_on(engine.ticket_create(NewTicket {
+        kind: "feature".to_owned(),
+        title: "Read by id".to_owned(),
+        description: "Why it exists".to_owned(),
+        ..NewTicket::default()
+    }))
+    .unwrap();
+
+    let linked = block_on(engine.ticket_work(
+        &ticket.key,
+        NewWork {
+            artifact: Some("https://example.com/post".to_owned()),
+            ..NewWork::default()
+        },
+    ))
+    .unwrap();
+
+    assert_eq!(linked.derived.done, Some(false));
+    assert_eq!(linked.derived.on_main, None, "no checkout: not known");
+    assert_eq!(linked.work[0].on_main, None);
     fs::remove_dir_all(&base).unwrap();
 }
