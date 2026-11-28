@@ -16,7 +16,7 @@ use super::time;
 use super::work;
 use super::{Derived, Edge, Holder, Ticket, TicketError, WorkLink};
 use crate::derived::cycle;
-use crate::derived::flags::Flags;
+use crate::derived::flags::{self, Flags};
 use crate::derived::on_main::Main;
 use crate::derived::readiness::{self, Facts, Readiness};
 use crate::id::SpaceId;
@@ -123,6 +123,11 @@ pub(super) async fn read(
             flags: Flags {
                 cycle,
                 holder_gone: gone && status.as_deref() == Some("in_progress"),
+                pr_closed_unmerged: flags::pr_closed_unmerged(
+                    status.as_deref() == Some("closed"),
+                    text("closedAt")?.as_deref(),
+                    &work,
+                ),
             }
             .list(),
             ..Derived::default()
