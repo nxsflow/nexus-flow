@@ -4,7 +4,8 @@
 //!
 //! `start` prints `session`, `member` and `invitation`: the session's id, which `NXS_SESSION`
 //! names to run as it, its member's id, `null` until NoCentralDB can say it before pm adds the
-//! member (NEX-259), and the invitation pm adds with `nxs member add`. It holds nothing secret.
+//! member (RFC 0001, R16; decided by the owner, NEX-259; a stop-gap NEX-262 removes), and the
+//! invitation pm adds with `nxs member add`. It holds nothing secret.
 //!
 //! `end` ends the session `NXS_SESSION` names and prints `session`. It runs as that session, so
 //! it opens the session's database from the environment, as `Engine::open` does, and never the
