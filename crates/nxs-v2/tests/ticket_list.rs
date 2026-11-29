@@ -141,13 +141,19 @@ fn each_flag_is_a_field_of_the_query_and_list_prints_what_the_engine_returns() {
             vec!["--type", "bug", "--type", "question"],
             owned(|q| q.types = vec!["bug".to_owned(), "question".to_owned()]),
         ),
-        (vec!["--label", "cli"], owned(|q| q.label = Some("cli".to_owned()))),
+        (
+            vec!["--label", "cli"],
+            owned(|q| q.label = Some("cli".to_owned())),
+        ),
         (
             vec!["--assignee", "account:someone"],
             owned(|q| q.assignee = Some("account:someone".to_owned())),
         ),
         (vec!["--owner"], owned(|q| q.owner = true)),
-        (vec!["--sort", "rank"], owned(|q| q.sort = Some("rank".to_owned()))),
+        (
+            vec!["--sort", "rank"],
+            owned(|q| q.sort = Some("rank".to_owned())),
+        ),
     ];
     for (args, query) in cases {
         assert_eq!(repo.list(&args), rows(&repo.tickets(query)), "{args:?}");
@@ -238,10 +244,7 @@ fn golden(name: &str, tickets: &[&Value], token: Option<&str>) -> String {
     for (n, ticket) in tickets.iter().enumerate() {
         let n = n + 1;
         for field in ["id", "key", "created_at"] {
-            text = text.replace(
-                &format!("{{{field}_{n}}}"),
-                ticket[field].as_str().unwrap(),
-            );
+            text = text.replace(&format!("{{{field}_{n}}}"), ticket[field].as_str().unwrap());
         }
     }
     if let Some(token) = token {
@@ -269,7 +272,10 @@ fn the_same_local_copy_prints_the_same_bytes_as_the_golden_files() {
     let token = json(&page)["next_token"].as_str().unwrap().to_owned();
     let page_md = repo.nxs(&["ticket", "list", "--limit", "1", "--paginate", "--md"]);
 
-    assert_eq!(stdout(&json_first), golden("ticket-list.json", &tickets, None));
+    assert_eq!(
+        stdout(&json_first),
+        golden("ticket-list.json", &tickets, None)
+    );
     assert_eq!(json_second.stdout, json_first.stdout);
     assert_eq!(stdout(&md_first), golden("ticket-list.md", &tickets, None));
     assert_eq!(md_second.stdout, md_first.stdout);
