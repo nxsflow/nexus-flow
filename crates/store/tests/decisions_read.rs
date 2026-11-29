@@ -159,7 +159,7 @@ fn ticket_topic_and_since_select_and_combine() {
     );
     assert_eq!(
         read(filter(Some("NEX-7"), Some("nxs"), None)),
-        [two.handle.clone()]
+        std::slice::from_ref(&two.handle)
     );
     assert_eq!(
         read(filter(Some("NEX-8"), None, Some("2026-11-21"))),
@@ -167,7 +167,7 @@ fn ticket_topic_and_since_select_and_combine() {
     );
     assert_eq!(
         read(filter(None, Some("nxs"), Some("2026-11-23"))),
-        [three.handle.clone()]
+        std::slice::from_ref(&three.handle)
     );
     assert!(read(filter(Some("NEX-99"), None, None)).is_empty());
 }
