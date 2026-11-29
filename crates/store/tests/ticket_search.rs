@@ -215,3 +215,49 @@ fn a_cache_that_cannot_be_read_is_rebuilt() {
 
     assert_eq!(found(&opened, "needle"), of(&[&ticket]));
 }
+
+#[test]
+fn a_ticket_under_a_blocked_epic_is_found_with_the_blocked_ones() {
+    let checkout = Checkout::new("search-blocked-epic");
+    let opened = checkout.opened();
+    let blocker = make(&opened, "Holds it up", |_| {});
+    let epic = block_on(tickets::create(
+        &opened,
+        NewTicket {
+            kind: "epic".to_owned(),
+            title: "The epic".to_owned(),
+            description: "Why it exists".to_owned(),
+            depends_on: vec![blocker.key.clone()],
+            ..NewTicket::default()
+        },
+    ))
+    .unwrap();
+    let child = make(&opened, "needle child", |t| {
+        t.parent = Some(epic.key.clone())
+    });
+    let ready = make(&opened, "needle ready", |_| {});
+
+    assert_eq!(found(&opened, "needle"), of(&[&ready, &child]));
+}
+
+#[test]
+fn an_open_ticket_whose_readiness_is_not_known_comes_after_the_deferred_ones() {
+    let checkout = Checkout::new("search-unknown");
+    let opened = checkout.opened();
+    let closed = make(&opened, "needle closed", |_| {});
+    let done = checkout.done(&opened, "Done but maybe not on main");
+    checkout.close(&opened, &closed.id, "canceled");
+    let unknown = make(&opened, "needle unknown", |t| {
+        t.depends_on = vec![done.key.clone()];
+    });
+    let deferred = make(&opened, "needle deferred", |t| {
+        t.defer_until = Some("2099-01-01".to_owned());
+    });
+
+    let without = checkout.without_checkout();
+
+    assert_eq!(
+        found(&without, "needle"),
+        of(&[&deferred, &unknown, &closed])
+    );
+}
