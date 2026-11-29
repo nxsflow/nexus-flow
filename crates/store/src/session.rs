@@ -54,6 +54,11 @@ pub enum SessionError {
     /// Deleting the database would lose writes: `unconfirmed` changes no relay has confirmed,
     /// or the removal of the member from the `spaces` spaces it holds, and no relay takes them.
     Unconfirmed { unconfirmed: u64, spaces: usize },
+    /// The session is not waiting to be paired: it is a role session, or pm is paired already.
+    NotWaiting { session: SessionId },
+    /// The response is no pairing response, or not one for this session's member; nothing
+    /// changed, and the session still waits to be paired.
+    Pairing { message: String },
 }
 
 impl fmt::Display for SessionError {
@@ -70,6 +75,14 @@ impl fmt::Display for SessionError {
                 f,
                 "the session's database was not deleted: {unconfirmed} unconfirmed, and still a member of {spaces} space(s), with no relay to send its writes and its removal through"
             ),
+            SessionError::NotWaiting { session } => write!(
+                f,
+                "session {session} is not waiting to be paired: only a session nxs session start --role pm --pairing started is, until its pairing completes"
+            ),
+            SessionError::Pairing { message } => write!(
+                f,
+                "the pairing was not completed, and the session still waits to be paired: {message}"
+            ),
         }
     }
 }
@@ -85,13 +98,51 @@ impl From<InitError> for SessionError {
 /// Starts a role session for the repository at or above `dir`, in the data directory `data`,
 /// which must lie outside it: creates its member as a sub-agent and returns its invitation.
 pub async fn start(dir: &Path, data: &DataDir) -> Result<Started, SessionError> {
+    let (session, invitation) = open_new(dir, data, Kind::SubAgent).await?;
+    Ok(Started {
+        session,
+        member: None,
+        invitation,
+    })
+}
+
+/// The kind of member a new session's database is opened as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A role session, pm's sub-agent.
+    SubAgent,
+    /// pm, an agent waiting to be paired into the commissioner's account.
+    PairingAgent,
+}
+
+/// Claims a new session's folder for the repository at or above `dir` in `data`, opens its
+/// member's database there as `kind`, and returns the session and its member's invitation. pm's
+/// folder gets its mark before the database is opened, and a database that cannot be opened
+/// leaves no folder behind.
+async fn open_new(
+    dir: &Path,
+    data: &DataDir,
+    kind: Kind,
+) -> Result<(SessionId, String), SessionError> {
     let root = RepoRoot::find(dir).map_err(InitError::from)?;
     root.check_data_dir(data).map_err(InitError::from)?;
     let (session, files) = claim(data)?;
-    let options = OpenOptions::new(model::LOCK)
-        .sub_agent()
-        .path(&files.database)
-        .key_file(&files.keys);
+    let options = OpenOptions::new(model::LOCK);
+    let options = match kind {
+        Kind::SubAgent => options.sub_agent(),
+        Kind::PairingAgent => {
+            if let Err(error) = fs::write(&files.agent, b"") {
+                let _ = fs::remove_dir_all(&files.folder);
+                return Err(InitError::DataDir {
+                    path: files.agent,
+                    error,
+                }
+                .into());
+            }
+            options.pairing().agent()
+        }
+    };
+    let options = options.path(&files.database).key_file(&files.keys);
     let db = match Db::open(options).await {
         Ok(db) => db,
         Err(e) => {
@@ -100,11 +151,7 @@ pub async fn start(dir: &Path, data: &DataDir) -> Result<Started, SessionError> 
         }
     };
     let invitation = db.invitation().await.to_string();
-    Ok(Started {
-        session,
-        member: None,
-        invitation,
-    })
+    Ok((session, invitation))
 }
 
 /// A new session's id and files, with its folder created: an id whose folder exists already is
@@ -175,6 +222,10 @@ async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
     })?;
     Ok(())
 }
+
+mod pairing;
+
+pub use pairing::{complete_pairing, start_pairing, PairingStarted};
 
 #[cfg(test)]
 mod tests;
