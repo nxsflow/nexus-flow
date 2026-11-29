@@ -1,7 +1,7 @@
 //! The tickets module on the seam (RFC 0002, "Commands, JSON and the seam"): an open engine
 //! creates a ticket, changes it, claims, closes and reopens it, links work to it, adds a note to
 //! it, reads one back and lists them, the counterparts of `nxs ticket create`, `update`, `claim`,
-//! `close`, `reopen`, `work`, `note`, `show`, `list` and the lanes, `next` among them, with the
+//! `close`, `reopen`, `work`, `note`, `show`, `list`, the lanes, `next` among them, and `search`, with the
 //! derived state computed in the store. A note is append-only: the seam has no symbol that changes or deletes one.
 
 use nexus_flow_store::tickets::{
@@ -85,5 +85,14 @@ impl Engine {
     /// ignored.
     pub async fn ticket_next(&self, query: TicketQuery) -> Result<NextPage, Error> {
         Ok(tickets::next(&self.opened, query).await?)
+    }
+
+    /// The tickets of the repository space whose title, description, design, acceptance
+    /// criteria or notes hold `text`, ignoring case, as `nxs ticket search` prints them: each
+    /// with the fields of `list` and its derived state, and the fields `show` adds empty; the
+    /// ready and claimed tickets first, then the blocked, the deferred, those whose readiness is
+    /// not known and the closed ones. Deleted and archived tickets are not found.
+    pub async fn ticket_search(&self, text: &str) -> Result<Vec<Ticket>, Error> {
+        Ok(tickets::search(&self.opened, text).await?)
     }
 }
