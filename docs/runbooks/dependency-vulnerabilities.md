@@ -23,9 +23,15 @@ It runs every check below, even after one has failed, and is red when any of the
 | Check | What it refuses |
 |---|---|
 | `cargo deny check` (config: `deny.toml`) | A RustSec advisory (vulnerability, unsound, unmaintained) or a yanked version, against any crate a shipped artifact links, under every feature. Dev-dependencies are excluded: they build tests, not artifacts. Also: a license outside the allow-list, `openssl-sys` in the graph, a crate from an unknown registry or git source. |
-| deny.toml exceptions (`cargo xtask deps exceptions` on its own) | An ignore entry in `deny.toml` whose reason does not start with `expires YYYY-MM-DD:`, names no board item, or whose date has passed. |
+| deny.toml exceptions (`cargo xtask deps exceptions` on its own) | An ignore entry in `deny.toml` whose reason does not start with `expires YYYY-MM-DD:`, names no board item, or whose date has passed. Also a `deny.toml` that does not set `unmaintained = "all"` and `unsound = "all"` under `[advisories]`: cargo-deny's own default for both checks only the workspace's direct dependencies. |
 | npm audit `agent-sidecar` (`cargo xtask deps npm-audit agent-sidecar` on its own) | Any `npm audit --omit=dev` advisory against the sidecar's production dependencies that `agent-sidecar/npm-audit.toml` does not record, or an invalid or expired entry there. An audit that could not reach the registry is red too. |
 | npm audit `npm/mcp` | The `@nexus-flow/mcp` runner shim gaining a runtime dependency without a lockfile to audit. Today it has none. |
+
+Both workflows install one exact cargo-deny version (`tool: cargo-deny@<x.y.z>`), and a test in
+`xtask/src/deps.rs` keeps it that way. A new cargo-deny release can change what the gate checks:
+0.22.0 narrowed the `unmaintained` default to direct dependencies, which hid five recorded
+advisories and one unrecorded one from 2026-11-24 until NEX-266. Moving the pin is a change of its
+own: read the release's changelog for a changed default before you move it.
 
 Out of scope, with the reason: `content/` (the website's content provider, never shipped to a
 user) and the npm dev-dependencies (esbuild builds the bundle but is not in it).
@@ -161,3 +167,29 @@ session report on 6j6v.2dn0.
 
 Recorded on 2026-11-18, when RUSTSEC-2026-0543 turned `dependency-audit` red: no safe upgrade
 exists, and rmcp 3.11.0 still requires chrono.
+
+Recorded on 2026-11-21 by NEX-88, when the NoCentralDB SDK brought in zbus 5:
+
+| Advisory | Crate | Kind | Expires | Item |
+|---|---|---|---|---|
+| RUSTSEC-2026-0370 | zvariant 5.15.1, via nocentraldb (zbus-secret-service-keyring-store → secret-service → zbus 5.19) (nxs-v2) | unmaintained | 2027-02-21 | NEX-214 |
+| RUSTSEC-2026-0371 | zbus_names 4.3.5, via the same path (nxs-v2) | unmaintained | 2027-02-21 | NEX-214 |
+| RUSTSEC-2026-0372 | zvariant_derive 5.15.1, via the same path (nxs-v2) | unmaintained | 2027-02-21 | NEX-214 |
+
+The three crates were merged into zbus 6, and reach us only through nocentraldb's Linux keyring
+store, which pins zbus 5; no safe upgrade exists. NEX-214 drops all three at the pin move that
+takes NoCentralDB's zbus 6 keystore.
+
+Recorded on 2026-11-29 by NEX-264, when RUSTSEC-2026-0620 turned `dependency-audit` red:
+
+| Advisory | Crate | Kind | Expires | Item |
+|---|---|---|---|---|
+| RUSTSEC-2026-0620 | curve25519-dalek 4.1.3, via nocentraldb (ncdb-core → ed25519-dalek 2.2) (nxs-v2) | vulnerability, AVX-512 backend only | 2027-02-28 | NEX-264 |
+
+4.1.3 selects the affected backend only when built with a nightly compiler, and every build of
+ours uses stable; no fixed 4.x exists. curve25519-dalek 5.0.0 moved to the fixed 5.1.0 in the
+same change.
+
+Found on 2026-11-29 by NEX-266, once `unsound = "all"` was restored: RUSTSEC-2026-0486 (unsound,
+rustix 1.1.4's xattr functions, via xattr → tar → nexus-flow-cli). Fixed in the same change by
+moving rustix to 1.1.6; no exception was recorded.

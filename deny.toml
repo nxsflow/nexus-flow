@@ -17,9 +17,14 @@ exclude-dev = true
 
 [advisories]
 version = 2
-# Every advisory kind refuses — vulnerability, unsound, unmaintained (version 2 defaults) — and
-# a yanked crate too. An advisory is fixed or recorded below, never silenced in bulk.
+# Every advisory kind refuses — vulnerability, unsound, unmaintained — and a yanked crate too, for
+# every crate a shipped artifact links. An advisory is fixed or recorded below, never silenced in
+# bulk. cargo-deny's own default for `unmaintained` and `unsound` checks only the workspace's
+# direct dependencies, so both are set to `all` here; `cargo xtask deps exceptions` refuses this
+# file without them (NEX-266).
 yanked = "deny"
+unmaintained = "all"
+unsound = "all"
 # Each exception starts its reason with `expires YYYY-MM-DD:` and names the board item that
 # carries the decision. cargo-deny takes only `id` and `reason` here and knows no expiry, so
 # `cargo xtask deps exceptions` enforces both, in the same job — red on the day after the date.
@@ -31,11 +36,16 @@ ignore = [
     # rmcp's schemars); rmcp 3.11.0 still requires chrono. Dropping it is 6j6v.n2wj.
     { id = "RUSTSEC-2026-0543", reason = "expires 2027-02-28: chrono 0.4.45 is unmaintained; no exploitable defect reported; reaches nxs only via rmcp/schemars, followed up in 6j6v.n2wj" },
     # unmaintained, not a vulnerability, no safe upgrade: the three crates were merged into zbus 6,
-    # and reach nxs only through nocentraldb's Linux keyring store, which pins zbus 5. Each goes at
-    # the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214); decided by pm on NEX-88.
-    { id = "RUSTSEC-2026-0370", reason = "expires 2027-02-21: zvariant 5.x is unmaintained (merged into zbus 6); no exploitable defect reported; reaches nxs only via nocentraldb's Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), dropped at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214)" },
-    { id = "RUSTSEC-2026-0371", reason = "expires 2027-02-21: zbus_names 5.x is unmaintained (merged into zbus 6); no exploitable defect reported; reaches nxs only via nocentraldb's Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), dropped at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214)" },
-    { id = "RUSTSEC-2026-0372", reason = "expires 2027-02-21: zvariant_derive 5.x is unmaintained (merged into zbus 6); no exploitable defect reported; reaches nxs only via nocentraldb's Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), dropped at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214)" },
+    # and reach nxs-v2 only through nocentraldb's Linux keyring store, which pins zbus 5. Each goes
+    # at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214); decided by pm on NEX-88.
+    { id = "RUSTSEC-2026-0370", reason = "expires 2027-02-21: zvariant 5.x is unmaintained (merged into zbus 6); no exploitable defect reported; reaches nxs-v2 only via nocentraldb's Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), dropped at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214)" },
+    { id = "RUSTSEC-2026-0371", reason = "expires 2027-02-21: zbus_names 4.x (4.3.5) is unmaintained (merged into zbus 6); no exploitable defect reported; reaches nxs-v2 only via nocentraldb's Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), dropped at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214)" },
+    { id = "RUSTSEC-2026-0372", reason = "expires 2027-02-21: zvariant_derive 5.x is unmaintained (merged into zbus 6); no exploitable defect reported; reaches nxs-v2 only via nocentraldb's Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), dropped at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214)" },
+    # a vulnerability on the AVX-512 backend only, no fixed 4.x: curve25519-dalek 4.1.3 selects
+    # that backend only when built with a nightly compiler, and every build of ours uses stable
+    # 1.99.1. It reaches nxs-v2 only via nocentraldb (ncdb-core → ed25519-dalek 2.2). The 5.x line
+    # moved to the fixed 5.1.0 in the same change. Decided on NEX-264.
+    { id = "RUSTSEC-2026-0620", reason = "expires 2027-02-28: curve25519-dalek 4.1.3 uses the affected AVX-512 backend only when built on nightly, and every build of ours uses stable; no fixed 4.x exists; reaches nxs-v2 only via nocentraldb (ncdb-core → ed25519-dalek 2.2), dropped when the NoCentralDB pin moves to curve25519-dalek 5.1 or later (NEX-264)" },
 ]
 
 [licenses]

@@ -1,8 +1,11 @@
 //! `nxs ticket` (RFC 0002, "Commands, JSON and the seam"): one noun and a verb. `create` writes a
 //! ticket through `Engine::ticket_create`, `update` changes one through `Engine::ticket_update`,
-//! `claim`, `close` and `reopen` move one through its lifecycle ([`lifecycle`]), `work` links work
+//! `claim`, `close` and `reopen` move one through its lifecycle ([`lifecycle`]), `archive` and
+//! `unarchive` hide and show tickets with v1's cascades and print v1's batch result
+//! ([`archive`]), `work` links work
 //! to one through `Engine::ticket_work`, `show` reads one through `Engine::ticket`, and each of
-//! them prints the ticket as one record ([`record`]); `note` adds a note through
+//! them prints the ticket as one record ([`record`]); `branch` prints its branch name through
+//! `Engine::ticket_branch` ([`branch`]); `note` adds a note through
 //! `Engine::ticket_note` and prints the note as `show` lists it; `list` lists tickets through
 //! `Engine::tickets`, each with the first keys of the record, and v1's lanes `next`, `ready`,
 //! `blocked`, `deferred`, `closed`, `archived` and `recap` print them the same way ([`lanes`]), and
@@ -18,6 +21,8 @@ use crate::error::{CliError, Kind};
 use crate::output::Format;
 use crate::Outcome;
 
+mod archive;
+mod branch;
 mod create;
 mod lanes;
 mod lifecycle;
@@ -44,12 +49,18 @@ pub enum TicketCommand {
     Close(lifecycle::CloseArgs),
     /// Open a closed ticket again, with the reason as a note; its work links stay.
     Reopen(lifecycle::ReopenArgs),
+    /// Archive closed tickets: each with its whole subtree, only when all of it is closed.
+    Archive(archive::ArchiveArgs),
+    /// Unarchive archived tickets: each with the archived tickets above it, not its children.
+    Unarchive(archive::ArchiveArgs),
     /// Add a note to a ticket; `-` reads its text from stdin. A note is never changed.
     Note(note::NoteArgs),
     /// List tickets, narrowed by the filters given, in key order or ranked, whole or by pages.
     List(Box<list::ListArgs>),
     /// Show one ticket, by key or object id.
     Show(show::ShowArgs),
+    /// Print a ticket's branch name: its key, a hyphen, and a slug of its title.
+    Branch(branch::BranchArgs),
     /// The work to take up now: the claimed tickets that can close, each started epic with its
     /// open children, then the ready rest, in the order of priority, type, due date and key.
     Next(Box<lanes::NextArgs>),
@@ -101,11 +112,18 @@ pub fn run(
         TicketCommand::Reopen(args) => {
             lifecycle::reopen(dir, options, args).map(|r| format.render(&r))
         }
+        TicketCommand::Archive(args) => {
+            archive::archive(dir, options, args).map(|p| format.render(&p))
+        }
+        TicketCommand::Unarchive(args) => {
+            archive::unarchive(dir, options, args).map(|p| format.render(&p))
+        }
         TicketCommand::Note(args) => {
             note::run(dir, options, args, stdin).map(|n| format.render(&n))
         }
         TicketCommand::List(args) => list::run(dir, options, *args).map(|l| format.render(&l)),
         TicketCommand::Show(args) => show::run(dir, options, args).map(|r| format.render(&r)),
+        TicketCommand::Branch(args) => branch::run(dir, options, args).map(|b| format.render(&b)),
         TicketCommand::Next(args) => lane(dir, options, lanes::Lane::Next(*args), format),
         TicketCommand::Ready(args) => lane(dir, options, lanes::Lane::Ready(args), format),
         TicketCommand::Blocked(args) => lane(dir, options, lanes::Lane::Blocked(args), format),

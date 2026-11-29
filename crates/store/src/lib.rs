@@ -23,6 +23,7 @@ pub mod opened;
 mod read;
 pub mod repo_root;
 pub mod requests;
+pub mod session;
 pub mod space;
 pub mod space_kind;
 pub mod space_marker;

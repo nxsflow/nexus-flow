@@ -14,7 +14,7 @@
 use nexus_flow_seam::merge_gate::GitError;
 use nexus_flow_seam::{
     ConfigError, CoordinationError, DataDirError, DecisionError, Error, InitError, JoinError,
-    KeyError, MemberError, Problem, RootError, SyncError, TicketError,
+    KeyError, MemberError, Problem, RootError, SessionError, SyncError, TicketError,
 };
 
 use crate::output::Format;
@@ -156,8 +156,18 @@ impl From<Error> for CliError {
             Error::Git(GitError::Failed { .. }) => Kind::Io,
             Error::Ticket(ticket) => ticket_kind(ticket),
             Error::MergeGateInput(_) => Kind::Validation,
+            Error::SessionEnd(session) => session_kind(session),
         };
         CliError { kind, msg }
+    }
+}
+
+fn session_kind(e: &SessionError) -> Kind {
+    match e {
+        SessionError::Open(open) => open_kind(open),
+        SessionError::NotASession => Kind::Validation,
+        // The session's database holds what would be lost with it: refused, as an overwrite is.
+        SessionError::Unconfirmed { .. } => Kind::Conflict,
     }
 }
 
