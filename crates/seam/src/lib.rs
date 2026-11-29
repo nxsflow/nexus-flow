@@ -13,7 +13,8 @@ pub use nexus_flow_store::config::{ConfigError, Problem};
 pub use nexus_flow_store::coordination::JoinError;
 pub use nexus_flow_store::data_dir::{DataDir, DataDirError, Platform};
 pub use nexus_flow_store::decisions::{
-    Decision, DecisionError, Linked, NewDecision, Subject, SubjectKind,
+    Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, Linked, NewDecision,
+    Subject, SubjectKind,
 };
 pub use nexus_flow_store::device::{NotARelayUrl, RelayUrl, SettingsError};
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};

@@ -17,6 +17,7 @@
 use nocentraldb::{MemberId, Object, ObjectId, Space, Value};
 
 use super::date::{is_date, today};
+use super::derived::derived;
 use super::handle::{handle, is_slug, slug};
 use super::labels::expand;
 use super::{Decision, DecisionError, Linked, NewDecision, Subject, SubjectKind};
@@ -91,7 +92,9 @@ pub async fn add(opened: &Opened, new: NewDecision) -> Result<Decision, Decision
         })
         .await?;
     let id = decision_id.expect("the decision is created in the change");
-    let on_main = checked.pr.is_none().then_some(true);
+    let derived = derived(opened, &id.to_string())
+        .await?
+        .expect("the decision was just written");
     Ok(Decision {
         id: id.to_string(),
         handle: checked.handle,
@@ -112,13 +115,17 @@ pub async fn add(opened: &Opened, new: NewDecision) -> Result<Decision, Decision
         decided_by,
         why: checked.why,
         instead_of: checked.instead_of,
-        topics: checked.topics,
+        topics: {
+            let mut topics = checked.topics;
+            topics.sort();
+            topics
+        },
         body: checked.body,
         supersedes: supersedes.into_iter().map(|(_, linked)| linked).collect(),
-        superseded_by: Vec::new(),
-        in_force: true,
+        superseded_by: derived.superseded_by,
+        in_force: derived.in_force,
         pr: checked.pr,
-        on_main,
+        on_main: derived.on_main,
         author,
         edited: false,
         deleted: false,
@@ -316,7 +323,7 @@ async fn find(opened: &Opened, space: &SpaceId, key: &str) -> Result<Object, Dec
     }
 }
 
-async fn by_handle(
+pub(super) async fn by_handle(
     opened: &Opened,
     space: &SpaceId,
     handle: &str,

@@ -262,7 +262,7 @@ fn ticket_kind(e: &TicketError) -> Kind {
 
 fn decision_kind(e: &DecisionError) -> Kind {
     match e {
-        DecisionError::SupersedesUnknown { .. } => Kind::NotFound,
+        DecisionError::SupersedesUnknown { .. } | DecisionError::Unknown { .. } => Kind::NotFound,
         DecisionError::Database { .. } => Kind::Io,
         _ => Kind::Validation,
     }

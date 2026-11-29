@@ -101,3 +101,67 @@ pub struct Linked {
     pub id: String,
     pub handle: String,
 }
+
+/// What `nxs decision list` selects (RFC 0003, "Reading decisions"): every decision when nothing
+/// is set; the filters combine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DecisionFilter {
+    /// Leave out the decisions another decision supersedes.
+    pub current: bool,
+    /// Only the decisions about this ticket, goal or request, by its label as written.
+    pub ticket: Option<String>,
+    /// Only the decisions with this topic.
+    pub topic: Option<String>,
+    /// Only the decisions made on or after this day, `YYYY-MM-DD`.
+    pub since: Option<String>,
+}
+
+/// The key `nxs decision show` takes: a handle, or an object id of 32 hex digits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecisionKey {
+    Handle(String),
+    /// An object id, as `Decision.id` writes it.
+    Id(String),
+}
+
+impl From<&str> for DecisionKey {
+    /// An object id when `key` reads as one, otherwise a handle: a handle starts with its date,
+    /// whose `-` no object id holds.
+    fn from(key: &str) -> Self {
+        match key.parse::<nocentraldb::ObjectId>() {
+            Ok(id) => DecisionKey::Id(id.to_string()),
+            Err(_) => DecisionKey::Handle(key.to_owned()),
+        }
+    }
+}
+
+/// One line of the index (RFC 0003, "Reading decisions"): a decision cut to its header and its
+/// derived state, the first eight fields of [`Decision`]'s JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecisionIndexLine {
+    pub id: String,
+    pub handle: String,
+    pub date: String,
+    pub tickets: String,
+    pub title: String,
+    pub in_force: bool,
+    /// `None` when it is not known, such as for a caller without a checkout.
+    pub on_main: Option<bool>,
+    /// The decisions that supersede it, in date order.
+    pub superseded_by: Vec<Linked>,
+}
+
+impl From<&Decision> for DecisionIndexLine {
+    fn from(d: &Decision) -> Self {
+        DecisionIndexLine {
+            id: d.id.clone(),
+            handle: d.handle.clone(),
+            date: d.date.clone(),
+            tickets: d.tickets.clone(),
+            title: d.title.clone(),
+            in_force: d.in_force,
+            on_main: d.on_main,
+            superseded_by: d.superseded_by.clone(),
+        }
+    }
+}

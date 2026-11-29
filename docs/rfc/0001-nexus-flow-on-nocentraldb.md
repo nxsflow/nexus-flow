@@ -114,6 +114,10 @@ NoCentralDB's roles are reader, writer and admin, per space (NoCentralDB RFC 000
 
 pm is admin of its repository space because it starts sessions, and starting one means adding its member. Other role sessions are writers: they change tickets and decisions but cannot add members. manufakt.io reads and writes in both kinds of space, as the person would from any of their devices. A role session is not a member of the coordination space: pm ranks the work against the goals and turns requests into tickets (GENESIS.md, "Goals set the focus", "Work across repositories"), so a coder never needs it; it sees a goal only as the unresolved `nc.ref` its ticket holds (decided by the owner, NEX-38). Making role sessions readers would add a second membership to add and remove per session, and pm, a writer there, could not add them. What a role session must see of the coordination space, the requests its tickets wait for, pm gives it as copies in an ad-hoc space of its own (see "Starting a role session"; RFC 0009, "Members and roles"; decided by the owner, NEX-82).
 
+#### Adding another developer's device
+
+An invitation from a device or an agent carries an account fingerprint. NoCentralDB adds a device of an account this device has never seen only once a person has compared that fingerprint. So adding another developer's device takes `nxs member add <invitation> --role <role> --fingerprint <fingerprint>`. The person gets the other developer's fingerprint by a second channel, not with the invitation, and passes it. `nxs` computes the fingerprint from the invitation itself and adds the device only when the two match. Without `--fingerprint`, or when they differ, it refuses with `forbidden`, so an unknown account is never added unchecked. `Engine::member_add` takes the fingerprint as an option. A device or agent of an account this device already knows needs no fingerprint (decided by the owner, NEX-234).
+
 #### Starting pm
 
 pm is paired once into the account of the developer who commissions it (NoCentralDB RFC 0010, "Adding a device or an agent to an account"):
@@ -257,7 +261,7 @@ The seam is the crate `nexus-flow-facade` in a new major version, with `Engine` 
 | `Engine::open_space(space: SpaceId, git: Option<&Path>)` | Opens a space by id, for a caller without a checkout (manufakt.io); "on main" is then `null` |
 | `Engine::as_session(session: SessionId)` | The same engine, opened on a running session's member database |
 | `Engine::session_start`, `Engine::session_end` | Start and end a session's member, as `nxs session start` and `end` |
-| `Engine::member_add`, `Engine::member_remove`, `Engine::members` | Add a member from its invitation with its role record, remove one, and list the current members with their role records |
+| `Engine::member_add`, `Engine::member_remove`, `Engine::members` | Add a member from its invitation with its role record (with the account fingerprint the person confirmed, for an account this device does not know), remove one, and list the current members with their role records |
 | `Engine::sync`, `Engine::sync_status` | Wait until nothing is behind or unconfirmed, and report the sync state |
 | `Engine::subscribe` | A stream of changes to the local database, for a view that redraws: one `Change { space, origin }` per fold, `origin` local or remote, bursts coalesced (requirement R3; the origin waits for NoCentralDB, see R3) |
 
@@ -279,7 +283,7 @@ What becomes of v1's crates on `v2`:
 
 GENESIS.md reserves these for the owner:
 
-- **Commands**, flat rather than nested under one noun such as `nxs space member add`, which is longer to type and to read in a prompt (decided by the owner, NEX-38): `nxs init` (creates the repository space and `nexus-flow.toml`), `nxs device join`, `nxs space join-coordination <space id>`, `nxs session start [--role pm --pairing]`, `nxs session complete-pairing <response>`, `nxs session end`, `nxs member pair <request>`, `nxs member add <invitation> --role <role> [--ticket <ref>]`, `nxs member remove <member>`, `nxs member list`, `nxs sync [--watch] [--status] [--timeout <seconds>] [--relay <url>]`.
+- **Commands**, flat rather than nested under one noun such as `nxs space member add`, which is longer to type and to read in a prompt (decided by the owner, NEX-38): `nxs init` (creates the repository space and `nexus-flow.toml`), `nxs device join`, `nxs space join-coordination <space id>`, `nxs session start [--role pm --pairing]`, `nxs session complete-pairing <response>`, `nxs session end`, `nxs member pair <request>`, `nxs member add <invitation> --role <role> [--ticket <ref>] [--fingerprint <fingerprint>]`, `nxs member remove <member>`, `nxs member list`, `nxs sync [--watch] [--status] [--timeout <seconds>] [--relay <url>]`.
 - **JSON output:** `nxs session start` (`session`, `member`, and `invitation` or, with `--pairing`, `pairing_request`), `nxs member pair` (`response`), `nxs member list` (`member`, `kind`: `device`, `agent` or `subAgent`, `role`, `ticket`, `parent`: the member that signed a sub-agent's certificate, or `null`, `account`: the account fingerprint its chain leads to), `nxs sync --status` (`member`, `relay`, `unconfirmed`, `synced_at`).
 - **Environment variables:** `NXS_SESSION`, `NXS_DATA_DIR`.
 - **Library seam:** the `Engine` symbols in the table above, and `SpaceId`, `SessionId`, `Member` as the types they take and return.
@@ -348,6 +352,7 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 
 - **`Engine::subscribe` yields one `Change { space, origin }` per fold, and waits for NoCentralDB** ("The library seam", R3). Decided by the owner on 2026-11-23 (NEX-227). Why: a view needs to know which space changed and whether the change was local or came in by sync, and NoCentralDB 0.1.0-beta.1 exposes neither the origin nor a test relay for embedders, so nexus-flow asks NoCentralDB for both and builds the stream once they ship. *Not taken:* a subset without the origin, whose item type would change later; NoCentralDB's query pages as the item type; dropping the origin.
 - **A space's kind is a marker record written at creation** ("The model"). Decided by the owner on 2026-11-27 (NEX-205). Why: a space opened by id alone has no `nexus-flow.toml`, and NoCentralDB spaces carry no type, so the kind-of-space rule needs a source every reader has. *Not taken:* deriving the kind from the collections the space holds, which leaves an empty space without a kind and lets one mistaken write change it; only `nexus-flow.toml`, which would refuse manufakt.io's ticket writes.
+- **Another developer's device is added with the fingerprint the person confirmed** ("Adding another developer's device", "The library seam", "Public surfaces this RFC brings"). Decided by the owner on 2026-11-29 (NEX-234). Why: NoCentralDB adds a device of an unknown account only once a person has compared its fingerprint, and a flag keeps that comparison without a prompt, which agents cannot answer. *Not taken:* an interactive prompt that shows the fingerprint and asks for a yes; leaving a second developer out of v2 for now.
 
 ## History
 
@@ -359,3 +364,4 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - 2026-11-23: the owner's answer to NEX-227 (`Engine::subscribe`'s item type, and waiting for NoCentralDB) written into the text.
 - 2026-11-27: the owner's answer to NEX-240 (`nxs init` writes the first device's role record) written into the text, with RFC 0002.
 - 2026-11-27: the owner's answer to NEX-205 (a space's kind is a `spaceKind` marker record written at creation) written into the text.
+- 2026-11-29: the owner's answer to NEX-234 (`nxs member add --fingerprint` for another developer's device) written into the text.
