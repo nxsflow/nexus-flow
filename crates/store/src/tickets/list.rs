@@ -22,7 +22,7 @@ use super::keys::{self, TICKETS};
 use super::lanes::{self, Lane, Row};
 use super::pages::{self, Cut};
 use super::show::BY_UPDATED_AT;
-use super::summary::{strings, summary, text};
+use super::summary::{links, strings, summary, text};
 use super::time;
 use super::{NextPage, Ticket, TicketError, TicketQuery};
 use crate::derived::on_main::Main;
@@ -57,6 +57,10 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         Some(text) => Some(keys::resolve(opened, &space, text).await?),
         None => None,
     };
+    let mentioning = match &query.mentioning {
+        Some(text) => Some(keys::resolve(opened, &space, text).await?),
+        None => None,
+    };
     let main = Main::of(opened);
     let members = members::list(opened).await?;
     let owners: Vec<String> = members
@@ -72,7 +76,11 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         if object.deleted() {
             continue;
         }
-        let passes = passes(&object, &query, within, &owners)?;
+        let cites = match mentioning {
+            Some(cited) => links(&object, "mentions")?.contains(&cited),
+            None => true,
+        };
+        let passes = cites && passes(&object, &query, within, &owners)?;
         let read = summary(opened, &space, &object, &main, &members, now).await?;
         let row = Row {
             ticket: read.ticket,
@@ -123,11 +131,12 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
     }
     .map(|dir| dir.join("pages"));
     let fingerprint = format!(
-        "list lane={:?} status={:?} types={:?} in={:?} label={:?} assignee={:?} owner={} sort={sort:?} since={:?}",
+        "list lane={:?} status={:?} types={:?} in={:?} mentioning={:?} label={:?} assignee={:?} owner={} sort={sort:?} since={:?}",
         query.lane,
         query.status,
         query.types,
         within.map(|id| id.to_string()),
+        mentioning.map(|id| id.to_string()),
         query.label,
         query.assignee,
         query.owner,

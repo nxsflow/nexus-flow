@@ -13,6 +13,7 @@ use nocentraldb::{Object, ObjectId, Value};
 use super::check::is_identity;
 use super::create::{me, repository};
 use super::keys::{self, TICKETS};
+use super::mentions;
 use super::notes::NOTES;
 use super::show::read;
 use super::time;
@@ -99,6 +100,7 @@ pub async fn close(opened: &Opened, key: &str, close: TicketClose) -> Result<Tic
         return Err(TicketError::CloseNeedsWork { key: shown() });
     }
     let (_, space) = repository(opened)?;
+    let mentions = mentions::cited(opened, &space_id, space, Some(id), &[&reason]).await?;
     let me = me(space).await?.to_string();
     let now = time::now();
     let mut values = vec![
@@ -115,6 +117,9 @@ pub async fn close(opened: &Opened, key: &str, close: TicketClose) -> Result<Tic
     opened
         .write(&space_id, |w| {
             w.update(TICKETS, id, values)?;
+            if let Some(added) = mentions::added(&mentions) {
+                w.update(TICKETS, id, [added])?;
+            }
             Ok(())
         })
         .await?;
@@ -132,11 +137,15 @@ pub async fn reopen(opened: &Opened, key: &str, reason: String) -> Result<Ticket
         });
     }
     let (_, space) = repository(opened)?;
+    let mentions = mentions::cited(opened, &space_id, space, Some(id), &[&reason]).await?;
     let me = me(space).await?.to_string();
     let (now, noted) = time::now_and_micros();
     opened
         .write(&space_id, |w| {
             w.update(TICKETS, id, reopening(&now, &me))?;
+            if let Some(added) = mentions::added(&mentions) {
+                w.update(TICKETS, id, [added])?;
+            }
             w.create(
                 NOTES,
                 [

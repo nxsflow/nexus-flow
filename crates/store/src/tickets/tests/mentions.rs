@@ -92,9 +92,15 @@ fn create_links_the_keys_its_texts_cite_and_show_lists_both_ends() {
         },
     );
 
-    assert_eq!(citing.mentions, [a.key.clone(), b.key.clone(), c.key.clone()]);
+    assert_eq!(
+        citing.mentions,
+        [a.key.clone(), b.key.clone(), c.key.clone()]
+    );
     for cited in [&a, &b, &c] {
-        assert_eq!(show(&opened, &cited.key).mentioned_by, [citing.key.clone()]);
+        assert_eq!(
+            show(&opened, &cited.key).mentioned_by,
+            std::slice::from_ref(&citing.key)
+        );
     }
 }
 
@@ -106,8 +112,16 @@ fn update_links_the_keys_its_texts_cite_and_never_removes_a_mention() {
     let b = create(&opened, new("chore", "B"));
     let ticket = create(&opened, new("feature", "Cites later"));
 
-    update(&opened, &ticket.key, set("description", &format!("See {}", a.key)));
-    update(&opened, &ticket.key, set("dod", &format!("{} closes", b.key)));
+    update(
+        &opened,
+        &ticket.key,
+        set("description", &format!("See {}", a.key)),
+    );
+    update(
+        &opened,
+        &ticket.key,
+        set("dod", &format!("{} closes", b.key)),
+    );
     let edited = update(&opened, &ticket.key, set("description", "No key any more"));
 
     assert_eq!(edited.mentions, [a.key.clone(), b.key.clone()]);
@@ -143,7 +157,9 @@ fn a_tag_no_member_holds_or_held_links_nothing() {
 #[test]
 fn a_tag_a_removed_member_held_links() {
     let repo = Repo::new("mentions-held-tag");
-    let agent = repo.add_tagged(&repo.agent("agent"), "coder", "ab").unwrap();
+    let agent = repo
+        .add_tagged(&repo.agent("agent"), "coder", "ab")
+        .unwrap();
     block_on(crate::members::remove(&repo.opened(), &agent.member)).unwrap();
     let opened = repo.opened();
     stored_with_key(&opened, "ab.1");
@@ -207,10 +223,14 @@ fn a_closing_comment_and_a_reopen_reason_link_their_keys() {
         },
     ))
     .unwrap();
-    assert_eq!(closed.mentions, [a.key.clone()]);
+    assert_eq!(closed.mentions, std::slice::from_ref(&a.key));
 
-    let reopened =
-        block_on(tickets::reopen(&opened, &ticket.key, format!("{} needs it", b.key))).unwrap();
+    let reopened = block_on(tickets::reopen(
+        &opened,
+        &ticket.key,
+        format!("{} needs it", b.key),
+    ))
+    .unwrap();
     assert_eq!(reopened.mentions, [a.key, b.key]);
 }
 
