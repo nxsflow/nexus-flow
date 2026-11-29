@@ -24,6 +24,7 @@ use crate::id::SessionId;
 use crate::member_select::SessionFiles;
 use crate::model;
 use crate::open::InitError;
+use crate::opened::Opened;
 use crate::repo_root::RepoRoot;
 
 /// What `nxs session start` prints (RFC 0001, "Public surfaces this RFC brings").
@@ -42,12 +43,18 @@ pub struct Started {
 pub enum SessionError {
     /// The repository, the data directory or the session's database could not be opened.
     Open(InitError),
+    /// The database is the device's member's, not a session's.
+    NotASession,
+    /// The member's writes are not confirmed, and no relay takes them.
+    Unconfirmed { unconfirmed: u64 },
 }
 
 impl fmt::Display for SessionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SessionError::Open(e) => e.fmt(f),
+            SessionError::NotASession => f.write_str("not a session"),
+            SessionError::Unconfirmed { unconfirmed } => write!(f, "{unconfirmed}"),
         }
     }
 }
@@ -116,3 +123,22 @@ fn draw() -> String {
     hasher.write_u32(std::process::id());
     format!("{:016x}", hasher.finish())
 }
+
+/// What `nxs session end` prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub session: SessionId,
+}
+
+/// Ends the session whose database `opened` is.
+pub async fn end(_opened: Opened) -> Result<Ended, SessionError> {
+    Err(SessionError::NotASession)
+}
+
+/// Deletes `folder` once nothing in `opened` is unconfirmed.
+async fn finish(_opened: Opened, _folder: &Path) -> Result<(), SessionError> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
