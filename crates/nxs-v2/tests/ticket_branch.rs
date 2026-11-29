@@ -1,7 +1,7 @@
 //! `nxs ticket branch <key>` (RFC 0002, "Ticket ids"): prints the ticket's branch name, the key,
 //! a hyphen, and a slug of the title of at most 40 characters, with no person in it, through
-//! `Engine::ticket_branch`. JSON prints the name as one JSON string, `--md` the name alone on its
-//! line. The ticket is named by key or object id, and a refusal is v1's error object with
+//! `Engine::ticket_branch`. JSON prints a record, `{key, branch}`, with the key as the other ticket
+//! commands show it; `--md` prints the name alone on its line. The ticket is named by key or object id, and a refusal is v1's error object with
 //! RFC 0002's codes.
 
 mod common;
@@ -68,7 +68,10 @@ fn branch_prints_the_key_a_hyphen_and_the_slug_of_the_title() {
     let md = repo.nxs(&["ticket", "branch", key, "--md"]);
 
     assert_eq!(by_key.code, 0, "{}", stdout(&by_key));
-    assert_eq!(stdout(&by_key), format!("\"{name}\"\n"));
+    assert_eq!(
+        json(&by_key),
+        serde_json::json!({"key": key, "branch": name})
+    );
     assert_eq!(stdout(&by_id), stdout(&by_key), "an object id names it too");
     assert_eq!(md.code, 0, "{}", stdout(&md));
     assert_eq!(stdout(&md), format!("{name}\n"));
@@ -104,6 +107,7 @@ fn branch_of_a_shared_key_uses_the_key_as_stored() {
 
     let shared = repo.nxs(&["ticket", "branch", key]);
     let by_suffix = repo.nxs(&["--md", "ticket", "branch", &twin]);
+    let record = repo.nxs(&["ticket", "branch", &twin]);
 
     assert_eq!(kind(&shared), "ambiguous_key");
     assert_eq!(by_suffix.code, 0, "{}", stdout(&by_suffix));
@@ -112,6 +116,13 @@ fn branch_of_a_shared_key_uses_the_key_as_stored() {
         name.starts_with(&format!("{key}-")) && !name.contains('~'),
         "a branch name carries the stored key, never the shown suffix: {name}"
     );
+    assert_eq!(record.code, 0, "{}", stdout(&record));
+    assert_eq!(
+        json(&record)["key"],
+        twin.as_str(),
+        "the record's key is the shown key, which names the ticket again"
+    );
+    assert_eq!(json(&record)["branch"].as_str(), Some(name.trim_end()));
 }
 
 #[test]
