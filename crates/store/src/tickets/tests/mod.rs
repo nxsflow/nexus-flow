@@ -10,6 +10,7 @@ mod flags;
 mod mentions;
 mod mint;
 mod notes;
+mod refs;
 mod reopen;
 mod resolve;
 mod show;
