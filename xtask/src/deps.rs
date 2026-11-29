@@ -263,7 +263,36 @@ pub fn check_exceptions_at(root: &Path, today: &str) -> Result<usize> {
     let exceptions = parse_exceptions(&text, &["advisories", "ignore"])
         .with_context(|| format!("in {}", path.display()))?;
     refuse_problems(&path, &exceptions, today)?;
+    refuse_narrowed_scopes(&path, &text)?;
     Ok(exceptions.len())
+}
+
+/// The `[advisories]` keys whose cargo-deny default reaches only the workspace's direct
+/// dependencies (`unsound` since 0.19, `unmaintained` since 0.22.0). The gate refuses an advisory
+/// against any shipped crate, so deny.toml must set each to `all` itself.
+const ADVISORY_SCOPES: [&str; 2] = ["unmaintained", "unsound"];
+
+fn refuse_narrowed_scopes(path: &Path, text: &str) -> Result<()> {
+    let doc: toml_edit::DocumentMut = text.parse().context("not valid TOML")?;
+    let narrowed: Vec<String> = ADVISORY_SCOPES
+        .iter()
+        .filter(|key| {
+            doc.get("advisories")
+                .and_then(|a| a.get(key))
+                .and_then(|v| v.as_str())
+                != Some("all")
+        })
+        .map(|key| format!("`{key} = \"all\"`"))
+        .collect();
+    if narrowed.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "{}: [advisories] must set {}; cargo-deny's default checks only the workspace's direct \
+         dependencies (docs/runbooks/dependency-vulnerabilities.md)",
+        path.display(),
+        narrowed.join(" and ")
+    )
 }
 
 /// `cargo xtask deps npm-audit <dir>`: the production dependencies of one npm package.

@@ -17,9 +17,14 @@ exclude-dev = true
 
 [advisories]
 version = 2
-# Every advisory kind refuses — vulnerability, unsound, unmaintained (version 2 defaults) — and
-# a yanked crate too. An advisory is fixed or recorded below, never silenced in bulk.
+# Every advisory kind refuses — vulnerability, unsound, unmaintained — and a yanked crate too, for
+# every crate a shipped artifact links. An advisory is fixed or recorded below, never silenced in
+# bulk. cargo-deny's own default for `unmaintained` and `unsound` checks only the workspace's
+# direct dependencies, so both are set to `all` here; `cargo xtask deps exceptions` refuses this
+# file without them (NEX-266).
 yanked = "deny"
+unmaintained = "all"
+unsound = "all"
 # Each exception starts its reason with `expires YYYY-MM-DD:` and names the board item that
 # carries the decision. cargo-deny takes only `id` and `reason` here and knows no expiry, so
 # `cargo xtask deps exceptions` enforces both, in the same job — red on the day after the date.
