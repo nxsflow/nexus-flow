@@ -95,6 +95,7 @@ nexus-flow ships the least a factory needs to run (GENESIS.md, the `factory` row
 | Identical to an earlier default | `older_default` | Nothing; with `--update`, writes the current default and reports `updated` |
 | Anything else | `team` | Nothing, with or without `--update` |
 | Present, and its path is retired | `retired` | Nothing |
+| Missing, and its path is retired | Not listed in `files` | Nothing (decided by the owner, NEX-235) |
 
 It never deletes a file, never writes a path the shipped list does not name, and never touches a role the team added. It never commits: what it writes lands in the working tree and reaches the base branch through a pull request, which CODEOWNERS sends to the owner. Even `--update` therefore changes nothing in force without the owner's review.
 
@@ -213,6 +214,7 @@ None. The owner answered the one question this draft left open on 2026-11-20 (NE
 
 - **`migration` joins the frame's own roles** ("The factory's files"). Decided by the owner on 2026-11-20, when deciding RFC 0008 (#172). Why: the member that moves a v1 workspace holds the role `migration` in its `spaceMember` record, and a role file of that name would make it a session role. *Not taken:* writing the move as the device's own member, which would need no role of its own but could not tell the move's changes from the developer's work.
 - **`nxs init` reports what factory install and genesis create wrote** ("Installing the shipped defaults"). Decided by the owner on 2026-11-28 (NEX-243). Why: `nxs init` writes files a person must commit, and its output should name them. *Not taken:* keeping `nxs init`'s output as it was, which leaves `git status` as the only way to find them.
+- **A retired path whose file is missing is not listed** ("Installing the shipped defaults"). Decided by the owner on 2026-11-29 (NEX-235). Why: a file that is neither shipped nor present needs no action from anyone, and the report keeps the six states this RFC names; `retired` keeps meaning "a file you may want to delete is here". *Not taken:* a seventh state such as `retired_missing`; listing it as `retired` whether or not the file is present.
 
 ## History
 
@@ -220,3 +222,4 @@ None. The owner answered the one question this draft left open on 2026-11-20 (NE
 - 2026-11-20: decided by the owner (NEX-44), in #157.
 - 2026-11-20: `migration` added to the frame's roles, from RFC 0008 (see "Decisions"), in #173 (NEX-83).
 - 2026-11-28: the owner's answer to NEX-243 (`nxs init` reports the factory and genesis reports) written into the text.
+- 2026-11-29: the owner's answer to NEX-235 (a retired path whose file is missing is not listed) written into the text.
