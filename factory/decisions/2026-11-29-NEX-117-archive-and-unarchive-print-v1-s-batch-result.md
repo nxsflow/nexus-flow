@@ -1,0 +1,6 @@
+# 2026-11-29 · NEX-117 · archive and unarchive print v1's batch result
+
+- Decided by: coder on NEX-117, within RFC 0002's "keep v1's behaviour" for archiving and the owner's rule that v2 keeps v1's shapes where v1 had them (NEX-256)
+- Why: RFC 0002 names `nxs ticket archive <key>...` and `unarchive` with v1's cascades but gives no output. v1's `nxf archive --json` prints `{"archived": [ids], "results": [{id, status, reason}]}` (`unarchived` for `unarchive`), one result per root in the order given, `status` the verb or `failed`, `reason` one of `not-found`, `not-closed`, `has-open-descendants`, `not-archived`, and exits 0 when the batch ran, a refused root included. `nxs` prints the same, keys in place of v1's ids: the affected list holds the keys of every ticket the batch changed, cascades included, in key order, and a result's `id` is the root as the writer named it. `--md` prints v1's human lines (`archived a, b (2 items)` or `nothing archived`, then `failed <id>: <reason>`). `Engine::ticket_archive` and `Engine::ticket_unarchive` return v1's `BatchResult` of `RootOutcome`s with an `ArchiveReason`.
+- Instead of: refusing the whole batch with an error when one root fails, which changes what v1's callers read; or printing each changed ticket as `show` does, which v1 never did.
+- Topics: tickets, nxs, v2

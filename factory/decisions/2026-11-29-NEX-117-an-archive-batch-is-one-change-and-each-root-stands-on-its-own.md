@@ -1,0 +1,6 @@
+# 2026-11-29 · NEX-117 · An archive batch is one change, and each root stands on its own
+
+- Decided by: coder on NEX-117
+- Why: RFC 0002 writes every command as one change, and v1 checks each root on its own, so a failing root writes nothing of its subtree and the others still go through. `archive` and `unarchive` check the roots in the order given, each seeing what the roots before it changed, as v1's do, and then write every changed ticket in one change, or none when no ticket changes. As in v1, `archive` needs the root closed and every ticket below it closed or archived already, and keeps the archive time of a ticket archived already; `unarchive` clears the ticket and every archived ticket above it, never its children or siblings. Each ticket the batch changes gets `updatedAt` and `updatedBy`, as every other write. A key no ticket holds is the root's `not-found`, as in v1; an ambiguous key refuses the whole batch with `ambiguous_key` and writes nothing, since v1 had no such case and every other command refuses it so.
+- Instead of: one change per root, which a reader could see half-applied; or reading an ambiguous key as `not-found`, which hides that the key names two tickets.
+- Topics: tickets, nxs, v2
