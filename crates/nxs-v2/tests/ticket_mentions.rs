@@ -129,3 +129,22 @@ fn mentioned_by_an_unknown_key_is_key_not_found() {
     assert_ne!(out.code, 0);
     assert_eq!(json(&out)["error"]["kind"], "key_not_found");
 }
+
+#[test]
+fn mentioned_by_takes_only_the_flags_of_v1s_mention_by() {
+    let repo = Repo::new("ticket-mentions-flags");
+    let cited = repo.create("chore", "Cited", "Nothing");
+
+    for flag in [
+        &["--status", "open"][..],
+        &["--assignee", "member:x"],
+        &["--owner"],
+        &["--sort", "rank"],
+    ] {
+        let mut args = vec!["ticket", "mentioned-by", cited.as_str()];
+        args.extend_from_slice(flag);
+        let out = repo.nxs(&args);
+        assert_ne!(out.code, 0, "{flag:?}");
+        assert_eq!(json(&out)["error"]["kind"], "validation", "{flag:?}");
+    }
+}

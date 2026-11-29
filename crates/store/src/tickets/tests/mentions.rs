@@ -294,3 +294,40 @@ fn mentioning_lists_the_tickets_that_mention_one_with_lists_filters() {
     assert_eq!(query(&[]), [bug.key.clone(), feature.key]);
     assert_eq!(query(&["bug"]), [bug.key]);
 }
+
+#[test]
+fn mentioning_lists_closed_and_archived_mentioners_too_as_v1s_mention_by() {
+    let repo = Repo::new("mentions-query-archived");
+    let opened = repo.opened();
+    let cited = create(&opened, new("chore", "Cited"));
+    let archived = create(&opened, described(&format!("Cites {}", cited.key)));
+    block_on(tickets::close(
+        &opened,
+        &archived.key,
+        TicketClose {
+            reason: "Not needed".to_owned(),
+            resolution: Some("canceled".to_owned()),
+            ..TicketClose::default()
+        },
+    ))
+    .unwrap();
+    block_on(tickets::archive(
+        &opened,
+        std::slice::from_ref(&archived.key),
+    ))
+    .unwrap();
+
+    let page = block_on(tickets::list(
+        &opened,
+        TicketQuery {
+            mentioning: Some(cited.key.clone()),
+            ..TicketQuery::default()
+        },
+    ))
+    .unwrap();
+
+    assert_eq!(
+        page.items.into_iter().map(|t| t.key).collect::<Vec<_>>(),
+        [archived.key]
+    );
+}
