@@ -134,7 +134,7 @@ pm is paired once into the account of the developer who commissions it (NoCentra
 
 1. The pm session runs `nxs session start --role pm --pairing`. It opens its member database for pairing from its first open (`OpenOptions::pairing()`; NoCentralDB RFC 0009) and prints a pairing request. The request holds nothing secret and may travel through any channel the developer trusts.
 2. On one of their devices, the developer runs `nxs member pair <request>`, which pairs pm into their account as an agent (`account.pair` with kind `agent`) and prints the response.
-3. pm runs `nxs session complete-pairing <response>` and holds a certificate from the developer's account, never the account key.
+3. pm runs `nxs session complete-pairing <response>` and holds a certificate from the developer's account, never the account key. The command prints the same shape as `nxs session start`, `{session, member, invitation}`, where `invitation` is pm's certified invitation for step 4 and `member` is `null` until R16 (decided by the owner, NEX-265).
 4. The developer's device adds pm to the repository space as admin and to the coordination space as writer, with `nxs member add <invitation> --role pm`.
 
 A new pm, when the developer replaces one, is paired the same way.
@@ -199,7 +199,7 @@ What replaces v1's `.nxs/`: each member nexus-flow runs as has one NoCentralDB d
 ```
 <data dir>/
   device/                 # the device member's NoCentralDB database, with all its spaces (NoCentralDB RFC 0006); its format is NoCentralDB's
-  sessions/<session id>/  # one session member's database (db/) and its key file (member.keys); created by `nxs session start`, removed by `nxs session end`
+  sessions/<session id>/  # one session member's database (db/), its key file (member.keys), and for pm the empty mark agent, so pm always reopens as an agent (NoCentralDB 0.1.0-beta.1 takes a member's kind only from the open options; decided by the owner, NEX-265); created by `nxs session start`, removed by `nxs session end`
   derived/<member id>/    # nexus-flow's rebuildable cache, if any (see "Derived state"); deletable at any time
   migration/<run>/        # the migration member's database and keys, for one run of RFC 0008's move; removed at its end
 ```
@@ -294,7 +294,7 @@ What becomes of v1's crates on `v2`:
 GENESIS.md reserves these for the owner:
 
 - **Commands**, flat rather than nested under one noun such as `nxs space member add`, which is longer to type and to read in a prompt (decided by the owner, NEX-38): `nxs init` (creates the repository space and `nexus-flow.toml`), `nxs device join --request`, `nxs device join --answer <code>`, `nxs device pair <invitation>`, `nxs space join-coordination <space id>`, `nxs session start [--role pm --pairing]`, `nxs session complete-pairing <response>`, `nxs session end`, `nxs member pair <request>`, `nxs member add <invitation> --role <role> [--ticket <ref>] [--fingerprint <fingerprint>]`, `nxs member remove <member>`, `nxs member list`, `nxs sync [--watch] [--status] [--timeout <seconds>] [--relay <url>]`.
-- **JSON output:** `nxs device join` and `nxs device pair` (`member_id`, `account_fingerprint`, `state`), `nxs session start` (`session`, `member`, and `invitation` or, with `--pairing`, `pairing_request`), `nxs member pair` (`response`), `nxs member list` (`member`, `kind`: `device`, `agent` or `subAgent`, `role`, `ticket`, `parent`: the member that signed a sub-agent's certificate, or `null`, `account`: the account fingerprint its chain leads to), `nxs sync --status` (`member`, `relay`, `unconfirmed`, `synced_at`).
+- **JSON output:** `nxs device join` and `nxs device pair` (`member_id`, `account_fingerprint`, `state`), `nxs session start` (`session`, `member`, and `invitation` or, with `--pairing`, `pairing_request`), `nxs member pair` (`response`), `nxs session complete-pairing` (`session`, `member`, `invitation`), `nxs member list` (`member`, `kind`: `device`, `agent` or `subAgent`, `role`, `ticket`, `parent`: the member that signed a sub-agent's certificate, or `null`, `account`: the account fingerprint its chain leads to), `nxs sync --status` (`member`, `relay`, `unconfirmed`, `synced_at`).
 - **Environment variables:** `NXS_SESSION`, `NXS_DATA_DIR`.
 - **Library seam:** the `Engine` symbols in the table above, and `SpaceId`, `SessionId`, `Member` as the types they take and return.
 - **Stored formats:** `nexus-flow.toml` (`format = 1`), `model/model.ts` and `model/model.lock.json` as nexus-flow's model, the collection-naming rule, the `spaceMember` collection, the author field each module record carries until R6, and the data directory's layout.
@@ -366,6 +366,7 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - **Another developer's device is added with the fingerprint the person confirmed** ("Adding another developer's device", "The library seam", "Public surfaces this RFC brings"). Decided by the owner on 2026-11-29 (NEX-234). Why: NoCentralDB adds a device of an unknown account only once a person has compared its fingerprint, and a flag keeps that comparison without a prompt, which agents cannot answer. *Not taken:* an interactive prompt that shows the fingerprint and asks for a yes; leaving a second developer out of v2 for now.
 - **A further device joins by NoCentralDB's pairing, in three commands** ("Joining a further device", "Public surfaces this RFC brings"). Decided by the owner on 2026-11-29 (NEX-206). Why: it matches NoCentralDB RFC 0010 and stays scriptable, so agents can drive it. *Not taken:* one interactive command that shows a QR code and waits, which agents cannot drive.
 - **`nxs session start` prints `member: null` until NoCentralDB gives a sub-agent its own id** ("Starting a role session", R16). Decided by the owner on 2026-11-29 (NEX-259). Why: NoCentralDB 0.1.0-beta.1 exposes no member id for a sub-agent before an admin adds it, nobody needs the id at start because pm adds a session by its invitation, and the field keeps its place. *Not taken:* computing the id from the invitation's bytes, which re-implements an SDK internal and breaks silently when the pin moves.
+- **`nxs session complete-pairing` prints `{session, member, invitation}`, and pm's session folder holds an empty `agent` mark** ("Starting pm", "The local data on disk", "Public surfaces this RFC brings"). Decided by the owner on 2026-11-29 (NEX-265). Why: pm reads one shape whether it started as a sub-agent or was paired, and step 4 needs only the certified invitation; NoCentralDB takes a member's kind only from the options a database is opened with, so without the mark a reopened pm could come back as the wrong kind. *Not taken:* the shape of `nxs device join` plus the invitation; keeping the layout and waiting for an SDK accessor for a database's own kind.
 
 ## History
 
@@ -380,3 +381,4 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - 2026-11-29: the owner's answer to NEX-234 (`nxs member add --fingerprint` for another developer's device) written into the text.
 - 2026-11-29: the owner's answer to NEX-206 (the flags and JSON of `nxs device join` and `nxs device pair`) written into the text.
 - 2026-11-29: the owner's answer to NEX-259 (`member: null` in `nxs session start` until R16) written into the text.
+- 2026-11-29: the owner's answer to NEX-265 (`complete-pairing`'s JSON; pm's `agent` mark) written into the text.
