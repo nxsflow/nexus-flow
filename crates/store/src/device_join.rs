@@ -8,7 +8,8 @@
 //!    account instead, which RFC 0001 does not ask for.
 //! 2. [`pair`] on a device of the account answers it with `account.pair` of kind `device`. The
 //!    answer carries the account key sealed to the new device. NoCentralDB adds the new device,
-//!    as admin, to every space where the pairing device is an admin.
+//!    as admin, to every space where the pairing device is an admin, and the pairing device
+//!    writes its `spaceMember` record there, with its own role (`crate::members::paired`).
 //! 3. [`complete`] on the new device completes the pairing with that answer. The device then
 //!    belongs to the account, and its invitation carries the account's certificate.
 //!
@@ -186,15 +187,7 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
             .map_err(|e: SdkError| DeviceJoinError::NotAnInvitation {
                 message: e.to_string(),
             })?;
-    let held: Vec<_> = opened
-        .spaces()
-        .iter()
-        .filter_map(|(_, space)| space.as_ref())
-        .collect();
-    let mut before = Vec::with_capacity(held.len());
-    for space in &held {
-        before.push(members::ids(space).await.map_err(database)?);
-    }
+    let before = members::paired::before(opened).await.map_err(database)?;
     let paired = opened
         .db()
         .account()
@@ -208,14 +201,10 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
             }
             _ => DeviceJoinError::Open(InitError::from(e)),
         })?;
-    let mut member_id = None;
-    for (space, before) in held.iter().zip(&before) {
-        let now = members::ids(space).await.map_err(database)?;
-        if let Some(id) = now.into_iter().find(|id| !before.contains(id)) {
-            member_id = Some(id.to_string());
-            break;
-        }
-    }
+    let member_id = members::paired::write(opened, &before)
+        .await
+        .map_err(database)?
+        .map(|id| id.to_string());
     let account = opened.db().invitation().await.fingerprint().to_string();
     Ok(DevicePaired {
         member_id,
