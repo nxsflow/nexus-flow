@@ -11,8 +11,7 @@
 
 use super::create::repository;
 use super::keys::{self, TICKETS};
-use super::summary::{shown_key, text};
-use super::types::TicketBranch;
+use super::summary::text;
 use super::TicketError;
 use crate::opened::Opened;
 
@@ -29,11 +28,10 @@ pub fn branch_name(key: &str, title: &str) -> String {
     }
 }
 
-/// The key and branch name of the ticket of the repository space of `opened` that `name` names,
-/// by key or object id. The key is shown as the other ticket commands show it, so it names the
-/// ticket again; the name carries the key as the ticket stores it, never the `~` suffix that
-/// tells two tickets with one key apart, since git refuses a `~` in a branch name.
-pub async fn branch(opened: &Opened, name: &str) -> Result<TicketBranch, TicketError> {
+/// The branch name of the ticket of the repository space of `opened` that `name` names, by key
+/// or object id. It carries the key as the ticket stores it, never the `~` suffix that tells two
+/// tickets with one key apart, since git refuses a `~` in a branch name.
+pub async fn branch(opened: &Opened, name: &str) -> Result<String, TicketError> {
     let (space, _) = repository(opened)?;
     let id = keys::resolve(opened, &space, name).await?;
     let object = opened
@@ -44,10 +42,7 @@ pub async fn branch(opened: &Opened, name: &str) -> Result<TicketBranch, TicketE
         })?;
     let key = text(&object, "key")?.unwrap_or_default();
     let title = text(&object, "title")?.unwrap_or_default();
-    Ok(TicketBranch {
-        key: shown_key(opened, &space, &object).await?,
-        branch: branch_name(&key, &title),
-    })
+    Ok(branch_name(&key, &title))
 }
 
 /// The slug of `title`, empty when the title has no word.

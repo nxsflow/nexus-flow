@@ -209,15 +209,6 @@ pub struct Note {
     pub created_by: Option<String>,
 }
 
-/// A ticket's branch name, as `nxs ticket branch` prints it (RFC 0002, "Commands, JSON and the
-/// seam"): the key as the other ticket commands show it, and the name, which carries the key as
-/// the ticket stores it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TicketBranch {
-    pub key: String,
-    pub branch: String,
-}
-
 /// A PR, branch or artifact linked to a ticket (RFC 0002, "Work links").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkLink {

@@ -37,7 +37,7 @@ pub(crate) use show::on_main;
 pub use show::show;
 pub use types::{
     Derived, Edge, FocusGoal, Holder, NewNote, NewTicket, NewWork, NextPage, Note, Reference,
-    Ticket, TicketBranch, TicketClose, TicketQuery, TicketRequest, TicketUpdate, WorkLink,
+    Ticket, TicketClose, TicketQuery, TicketRequest, TicketUpdate, WorkLink,
 };
 pub use update::update;
 pub use work::work;
