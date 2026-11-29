@@ -39,7 +39,12 @@ impl Setup {
     }
 
     fn device(&self) -> Opened {
-        block_on(opened::repository(&self.repo, &self.device, keys(&self.device))).unwrap()
+        block_on(opened::repository(
+            &self.repo,
+            &self.device,
+            keys(&self.device),
+        ))
+        .unwrap()
     }
 
     fn pm(&self, session: &SessionId) -> Opened {
@@ -79,19 +84,32 @@ fn a_paired_pm_is_an_agent_of_the_account_and_is_added_as_pm() {
     let started = block_on(session::start_pairing(&setup.repo, &setup.pm)).unwrap();
 
     let response = block_on(members::pair(&setup.device(), &started.pairing_request)).unwrap();
-    let completed =
-        block_on(session::complete_pairing(setup.pm(&started.session), &response)).unwrap();
+    let completed = block_on(session::complete_pairing(
+        setup.pm(&started.session),
+        &response,
+    ))
+    .unwrap();
 
     assert!(response.starts_with("ncdb-pair-1:"), "{response}");
     assert_eq!(completed.session, started.session);
     assert_ne!(completed.invitation, started.pairing_request);
     let device = setup.device();
-    let added = block_on(members::add(&device, &completed.invitation, "pm", None, None)).unwrap();
+    let added = block_on(members::add(
+        &device,
+        &completed.invitation,
+        "pm",
+        None,
+        None,
+    ))
+    .unwrap();
     assert_eq!(added.kind, MemberKind::Agent);
     assert_eq!(added.role.as_deref(), Some("pm"));
     let list = block_on(members::list(&device)).unwrap();
     let owner = list.iter().find(|m| m.kind == MemberKind::Device).unwrap();
-    assert_eq!(owner.account, added.account, "pm acts for the device's account");
+    assert_eq!(
+        owner.account, added.account,
+        "pm acts for the device's account"
+    );
     cleanup(&base);
 }
 
@@ -100,7 +118,11 @@ fn a_paired_pm_holds_a_certificate_and_no_account_key() {
     let (base, setup) = Setup::new("pairing-no-key");
     let started = block_on(session::start_pairing(&setup.repo, &setup.pm)).unwrap();
     let response = block_on(members::pair(&setup.device(), &started.pairing_request)).unwrap();
-    block_on(session::complete_pairing(setup.pm(&started.session), &response)).unwrap();
+    block_on(session::complete_pairing(
+        setup.pm(&started.session),
+        &response,
+    ))
+    .unwrap();
     let other = block_on(session::start_pairing(&setup.repo, &setup.pm)).unwrap();
 
     let refused = block_on(members::pair(
@@ -122,7 +144,10 @@ fn a_wrong_response_fails_and_leaves_pm_unpaired() {
     let other = block_on(session::start_pairing(&setup.repo, &setup.pm)).unwrap();
     let theirs = block_on(members::pair(&setup.device(), &other.pairing_request)).unwrap();
 
-    let wrong = block_on(session::complete_pairing(setup.pm(&started.session), &theirs));
+    let wrong = block_on(session::complete_pairing(
+        setup.pm(&started.session),
+        &theirs,
+    ));
     let garbage = block_on(session::complete_pairing(
         setup.pm(&started.session),
         "ncdb-pair-1:nothing",
@@ -159,7 +184,10 @@ fn a_role_session_cannot_complete_a_pairing() {
     let response = block_on(members::pair(&setup.device(), &pm.pairing_request)).unwrap();
     let coder = block_on(session::start(&setup.repo, &setup.pm)).unwrap();
 
-    let refused = block_on(session::complete_pairing(setup.pm(&coder.session), &response));
+    let refused = block_on(session::complete_pairing(
+        setup.pm(&coder.session),
+        &response,
+    ));
 
     assert!(
         matches!(refused, Err(SessionError::NotWaiting { .. })),

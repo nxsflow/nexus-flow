@@ -4,7 +4,9 @@
 //! A session's folder, `sessions/<session id>/` in the data directory, holds its member's
 //! database in `db/` and that member's keys in the file `member.keys`; a session agent has no key
 //! store of its own. A session runs while both exist: `nxs session start` creates them and
-//! `nxs session end` removes them. Every session's member is opened as a sub-agent.
+//! `nxs session end` removes them. A role session's member is opened as a sub-agent; pm's session,
+//! which `nxs session start --role pm --pairing` starts, holds the mark `agent` beside them and
+//! is opened as an agent, the kind it is paired as (RFC 0001, "Starting pm").
 
 use std::ffi::OsString;
 use std::fmt;
@@ -70,6 +72,8 @@ pub struct SessionFiles {
     pub database: PathBuf,
     /// The member's key file.
     pub keys: PathBuf,
+    /// The mark of pm's session, whose member is an agent rather than a sub-agent.
+    pub agent: PathBuf,
 }
 
 impl SessionFiles {
@@ -81,6 +85,7 @@ impl SessionFiles {
         SessionFiles {
             database: folder.join("db"),
             keys: folder.join("member.keys"),
+            agent: folder.join("agent"),
             folder,
         }
     }
@@ -88,5 +93,10 @@ impl SessionFiles {
     /// Whether the session is running: its database and keys both exist.
     pub fn running(&self) -> bool {
         self.database.is_dir() && self.keys.is_file()
+    }
+
+    /// Whether the session is pm's, whose member is an agent: its folder holds the mark `agent`.
+    pub fn is_agent(&self) -> bool {
+        self.agent.is_file()
     }
 }
