@@ -1,11 +1,13 @@
 //! `nxs ticket branch <key>` (RFC 0002, "Ticket ids"), through the seam's
 //! `Engine::ticket_branch`: prints the ticket's branch name, the key, a hyphen, and a slug of the
-//! title of at most 40 characters. JSON prints it as one JSON string, `--md` alone on its line.
+//! title of at most 40 characters. JSON prints a record, `{key, branch}`, with the key as the other
+//! ticket commands show it (RFC 0002, "Commands, JSON and the seam"); `--md` prints the name alone
+//! on its line.
 
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, Options};
+use nexus_flow_seam::{DataDirError, Engine, Options, TicketBranch};
 use serde::Serialize;
 
 use crate::block_on::block_on;
@@ -19,14 +21,22 @@ pub struct BranchArgs {
     key: String,
 }
 
-/// A ticket's branch name, as `nxs ticket branch` prints it.
+/// A ticket's key and branch name, as `nxs ticket branch` prints them.
 #[derive(Debug, Serialize)]
-#[serde(transparent)]
-pub struct Branch(String);
+pub struct Branch {
+    key: String,
+    branch: String,
+}
+
+impl From<TicketBranch> for Branch {
+    fn from(TicketBranch { key, branch }: TicketBranch) -> Branch {
+        Branch { key, branch }
+    }
+}
 
 impl Render for Branch {
     fn markdown(&self) -> String {
-        format!("{}\n", self.0)
+        format!("{}\n", self.branch)
     }
 }
 
@@ -36,5 +46,5 @@ pub fn run(
     args: BranchArgs,
 ) -> Result<Branch, CliError> {
     let engine = block_on(Engine::open_with(dir, options()?))?;
-    Ok(Branch(block_on(engine.ticket_branch(&args.key))?))
+    Ok(block_on(engine.ticket_branch(&args.key))?.into())
 }

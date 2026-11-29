@@ -6,8 +6,8 @@
 //! derived state computed in the store. A note is append-only: the seam has no symbol that changes or deletes one.
 
 use nexus_flow_store::tickets::{
-    self, BatchResult, NewNote, NewTicket, NewWork, NextPage, Note, Ticket, TicketClose,
-    TicketQuery, TicketUpdate,
+    self, BatchResult, NewNote, NewTicket, NewWork, NextPage, Note, Ticket, TicketBranch,
+    TicketClose, TicketQuery, TicketUpdate,
 };
 
 use crate::engine::{Engine, Error};
@@ -87,10 +87,11 @@ impl Engine {
         Ok(tickets::show(&self.opened, key).await?)
     }
 
-    /// The branch name of the ticket of the repository space `key` names, by key or object id,
-    /// as `nxs ticket branch` prints it (RFC 0002, "Ticket ids"): the key, a hyphen, and a slug
-    /// of the title of at most 40 characters, with no person in it.
-    pub async fn ticket_branch(&self, key: &str) -> Result<String, Error> {
+    /// The key and branch name of the ticket of the repository space `key` names, by key or
+    /// object id, as `nxs ticket branch` prints them (RFC 0002, "Ticket ids" and "Commands, JSON
+    /// and the seam"): the key as the other ticket commands show it, and the name, the key as
+    /// stored, a hyphen, and a slug of the title of at most 40 characters, with no person in it.
+    pub async fn ticket_branch(&self, key: &str) -> Result<TicketBranch, Error> {
         Ok(tickets::branch(&self.opened, key).await?)
     }
 
