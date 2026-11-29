@@ -92,7 +92,7 @@ impl Title {
 
 /// The key that starts at `at` and ends before a character that is no part of a word, with the
 /// offset after it.
-fn key_at(bytes: &[u8], at: usize) -> Option<(Key, usize)> {
+pub(crate) fn key_at(bytes: &[u8], at: usize) -> Option<(Key, usize)> {
     let digits = bytes.get(at + 3..)?;
     if bytes.get(at + 2) != Some(&b'.') {
         return None;
@@ -136,6 +136,6 @@ fn merged(title: &str) -> Option<u64> {
         .ok()
 }
 
-fn is_word(byte: u8) -> bool {
+pub(crate) fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }

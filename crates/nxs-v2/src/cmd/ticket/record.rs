@@ -319,6 +319,7 @@ impl Render for Record {
         line("Depends on", list(&deps));
         line("Contributes to", list(&self.contributes_to));
         line("Mentions", list(&self.mentions));
+        line("Mentioned by", list(&self.mentioned_by));
         line("Children", list(&self.children));
         line("Labels", list(&self.row.labels));
         line("Due", self.row.due.clone());
