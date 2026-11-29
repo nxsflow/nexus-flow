@@ -218,3 +218,45 @@ pub struct Reference {
     pub label: Option<String>,
     pub state: String,
 }
+
+/// What `nxs ticket list` asks for (RFC 0002, "Commands, JSON and the seam"): its filters, which
+/// combine, its order and its page. An archived or deleted ticket is never listed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TicketQuery {
+    /// Only this status: `open`, `in_progress` or `closed`; every status when `None`.
+    pub status: Option<String>,
+    /// Only these types, as alternatives; every type when empty.
+    pub types: Vec<String>,
+    /// Only the children of this epic, by key or object id (`--in`).
+    pub within: Option<String>,
+    /// Only the tickets carrying this label.
+    pub label: Option<String>,
+    /// Only the tickets this identity holds, as the ticket stores it, such as `member:<id>`.
+    pub assignee: Option<String>,
+    /// Only the owner's queue: the questions that are not closed, and the tickets that are not
+    /// closed and held by the owner's account (RFC 0002, "Questions to the owner").
+    pub owner: bool,
+    /// `id`, key order, when `None`, or `rank`, the order of `next`.
+    pub sort: Option<String>,
+    /// At most this many tickets.
+    pub limit: Option<usize>,
+    /// Hand out a token for the page after this one; needs a `limit` of at least 1.
+    pub paginate: bool,
+    /// The token a previous page handed out; needs `paginate`.
+    pub token: Option<String>,
+}
+
+/// One page of what a [`TicketQuery`] lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TicketPage {
+    /// The tickets of the page, in the query's order, each with the fields of `list` and its
+    /// derived state; the fields `show` adds are empty.
+    pub items: Vec<Ticket>,
+    /// How many tickets the whole list holds.
+    pub total: usize,
+    /// The token of the next page; `None` on the last page and without `paginate`.
+    pub next_token: Option<String>,
+    /// The token given no longer answered, because the list changed since or the token is none
+    /// this query handed out, so this is the first page of the list as it is now.
+    pub restarted: bool,
+}
