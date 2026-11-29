@@ -254,3 +254,55 @@ fn the_owners_queue_is_the_open_questions_and_the_open_tickets_the_owners_accoun
         "the queue combines with the other filters"
     );
 }
+
+#[test]
+fn sort_rank_orders_by_status_priority_type_due_and_key() {
+    let checkout = Checkout::new("list-rank");
+    let opened = checkout.opened();
+    let priority = |p: &str| Some(p.to_owned());
+    let plain = make(&opened, "feature", "Plain", |t| t.priority = priority("P2"));
+    let started = make(&opened, "feature", "Started", |t| t.priority = priority("P3"));
+    checkout.set(&opened, &started.id, "status", "in_progress");
+    let bug = make(&opened, "bug", "A bug", |t| t.priority = priority("P2"));
+    let unset = make(&opened, "chore", "No priority", |_| {});
+    let due_later = make(&opened, "feature", "Due later", |t| {
+        t.priority = priority("P2");
+        t.due = Some("2026-12-01".to_owned());
+    });
+    let urgent = make(&opened, "feature", "Urgent", |t| t.priority = priority("P0"));
+    let due_sooner = make(&opened, "feature", "Due sooner", |t| {
+        t.priority = priority("P2");
+        t.due = Some("2026-11-30T12:00:00Z".to_owned());
+    });
+    let closed = make(&opened, "feature", "Closed", |t| t.priority = priority("P0"));
+    checkout.close(&opened, &closed.id, "done");
+    let twin = make(&opened, "feature", "Plain too", |t| t.priority = priority("P2"));
+    let sort = |s: &str| TicketQuery {
+        sort: Some(s.to_owned()),
+        ..TicketQuery::default()
+    };
+
+    assert_eq!(
+        keys(&opened, sort("rank")),
+        of(&[
+            &started,
+            &urgent,
+            &bug,
+            &due_sooner,
+            &due_later,
+            &plain,
+            &twin,
+            &unset,
+            &closed
+        ]),
+        "claimed work first, an unset priority after P4, no due date after every one"
+    );
+    assert_eq!(
+        keys(&opened, sort("id")),
+        keys(&opened, TicketQuery::default())
+    );
+    assert!(matches!(
+        block_on(tickets::list(&opened, sort("priority"))).unwrap_err(),
+        TicketError::NotASort { .. }
+    ));
+}
