@@ -28,6 +28,10 @@
 //! [`Engine::decisions_full`] and [`Engine::decision`], the counterparts of `nxs decision list`,
 //! `list --full` and `show`, read the decisions (RFC 0003, "Reading decisions").
 //!
+//! [`Engine::session_start`] starts a role session's member, and [`Engine::session_end`] ends the
+//! session an engine runs as (RFC 0001, "Starting a role session", "Ending a session's member"),
+//! the counterparts of `nxs session start` and `end`.
+//!
 //! An open engine syncs through the relay the device's settings name (RFC 0001, "Sync"):
 //! [`Engine::sync`] waits until nothing is behind or unconfirmed, and [`Engine::sync_status`]
 //! reads the device's sync state from the local database without the network. [`set_relay`] sets
@@ -52,7 +56,7 @@ use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError};
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository};
-use nexus_flow_store::session::{Ended, SessionError, Started};
+use nexus_flow_store::session::{self, Ended, SessionError, Started};
 use nexus_flow_store::space::{DeviceKeys, InitError};
 use nexus_flow_store::sync::{self, SyncError, SyncStatus};
 use nexus_flow_store::tickets::TicketError;
@@ -106,7 +110,8 @@ pub enum Error {
     Git(GitError),
     /// A ticket was refused, could not be written, or is not in the local copy.
     Ticket(TicketError),
-    /// A session could not be ended.
+    /// A session could not be ended: the engine is the device's, or its member's writes would be
+    /// lost.
     SessionEnd(SessionError),
     /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
     /// or the reviews are not the forge's list of reviews.
@@ -187,6 +192,15 @@ impl From<MemberError> for Error {
 impl From<DecisionError> for Error {
     fn from(e: DecisionError) -> Self {
         Error::Decision(e)
+    }
+}
+
+impl From<SessionError> for Error {
+    fn from(e: SessionError) -> Self {
+        match e {
+            SessionError::Open(e) => Error::Open(e),
+            e => Error::SessionEnd(e),
+        }
     }
 }
 
@@ -408,17 +422,26 @@ impl Engine {
         genesis::create(repository, update)
     }
 
-    /// Starts a role session.
-    pub async fn session_start_with(
-        _repository: &Path,
-        _options: Options,
-    ) -> Result<Started, Error> {
-        Err(Error::NoCheckout)
+    /// Starts a role session for the repository at or above `repository`, in the data directory
+    /// from the environment: creates its member as a sub-agent, with its database and key file
+    /// under `sessions/<session id>/`, and returns its invitation for pm to add (RFC 0001,
+    /// "Starting a role session"). The invitation holds nothing secret.
+    pub async fn session_start(repository: &Path) -> Result<Started, Error> {
+        Self::session_start_with(repository, Options::from_env()?).await
     }
 
-    /// Ends the session.
+    /// [`Engine::session_start`], in the data directory `options` names. The device's keys are
+    /// not used: a session has keys of its own.
+    pub async fn session_start_with(repository: &Path, options: Options) -> Result<Started, Error> {
+        Ok(session::start(repository, &options.data).await?)
+    }
+
+    /// Ends the session this engine runs as, and deletes its database and key file (RFC 0001,
+    /// "Ending a session's member"). While its member has writes no relay has confirmed, or still
+    /// holds a space, it refuses and deletes nothing. An engine on the device's member is no
+    /// session to end.
     pub async fn session_end(self) -> Result<Ended, Error> {
-        Err(Error::NoCheckout)
+        Ok(session::end(self.opened).await?)
     }
 
     fn new(opened: Opened, options: Options) -> Self {
