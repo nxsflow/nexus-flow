@@ -183,6 +183,7 @@ A `ticketsWork` object links one piece of work to its ticket, and one ticket may
 | `branch` | `nc.string()` | For a PR or a branch: the branch name |
 | `state` | `nc.oneOf(["open", "merged", "closed"])` | For a PR: its state as last recorded |
 | `commit` | `nc.string()` | For a merged PR: the commit on the base branch, when known |
+| `stateAt` | `nc.string()`, optional | For a PR: the RFC 3339 instant `state` was last set, written by `nxs ticket work` whenever it sets `state`; a link written before this field has none (decided by the owner, NEX-255) |
 | `createdAt`, `createdBy` | `nc.string()` | When and by which member it was linked; `createdBy` is RFC 0001's author stop-gap |
 
 `nxs ticket work <key> --pr <url> [--branch <name>] [--state open|merged|closed] [--commit <sha>]`, `--branch <name>` or `--artifact <url>` adds a work link, or updates the one with the same URL or branch. An artifact is a link to what a role that works outside the repository produced, such as a legal text or a published post (NEX-33).
@@ -264,7 +265,7 @@ Nothing below is stored (GENESIS.md, "Done is not yet on main"). The storage cra
 - **`deferred(now)`:** `open`, not blocked, with `deferUntil` after `now`.
 - **`focus`:** `direct`, `inherited`, `none`, or `null` for a reader without a copy of the coordination space, and the goal in focus the ticket ranks by, as RFC 0005 sets the rule ("Ranking"; decided by the owner, NEX-61, NEX-63). Focus orders the ready work and never changes readiness.
 - **`next(now)`:** the ready tickets and those in progress, in the order of "What the model is generated from", tiered as v1 tiers it: work that can close now, then each started epic with its open children, then the rest. As in v1 (its rule 07a), `next` leaves out the whole subtree of a blocked epic, so it never offers work under an epic that cannot move; the other lanes judge each ticket on its own (decided by the owner, NEX-258). For a reader with `focus` `null`, the order leaves the goal key out.
-- **Flags**, each a string in a ticket's `flags`: `cycle` (it is in a dependency cycle; no edge is ever removed for it, as in v1), `holder_gone` (it is `in_progress` and its assignee is a member that is no longer one; NOC-170 stayed In Progress for four days with nobody on it, NEX-29), `pr_closed_unmerged` (a PR linked to it was closed without merge after its last close), `waits_for_request` (the request it waits for blocks it), and, once R6 lands, `creator_mismatch` (its `createdBy` differs from the signer of its create, except for a moved ticket, see "Who created a ticket").
+- **Flags**, each a string in a ticket's `flags`: `cycle` (it is in a dependency cycle; no edge is ever removed for it, as in v1), `holder_gone` (it is `in_progress` and its assignee is a member that is no longer one; NOC-170 stayed In Progress for four days with nobody on it, NEX-29), `pr_closed_unmerged` (a PR linked to it was closed without merge after its last close, judged by the link's `stateAt` against the ticket's `closedAt`, or by `createdAt` for a link without `stateAt`; NEX-255), `waits_for_request` (the request it waits for blocks it), and, once R6 lands, `creator_mismatch` (its `createdBy` differs from the signer of its create, except for a moved ticket, see "Who created a ticket").
 
 The derived state is as fresh as the last sync for the tickets, and as the last `git fetch` of the base branch for "on main" (GENESIS.md, "Limits").
 
@@ -398,6 +399,7 @@ None. The owner answered them on 2026-11-20 (NEX-54 to NEX-57, NEX-73), and the 
 - **Where this RFC names a command but not its output, and v1 had the command, the output follows v1** ("Commands, JSON and the seam"). Decided by the owner on 2026-11-29 (NEX-263). Why: the owner chose v1's shape every time it was asked (NEX-256, NEX-260), and agents already read those shapes. pm checks each case against v1's code and writes the shape into this RFC with the PR that builds it; keys replace v1's ids, and the record is the one this RFC gives. Anything v1 did not have, and any departure from v1, still goes to the owner. *Not taken:* asking the owner once per command.
 - **`search` lists open tickets of unknown readiness after the deferred ones** ("Commands, JSON and the seam"). Decided by the owner on 2026-11-29 (NEX-267). Why: they are open but not known to be workable, a state v1 did not have. *Not taken:* listing them with the blocked ones.
 - **`branch` prints `{key, branch}`** ("Commands, JSON and the seam"). Decided by the owner on 2026-11-29 (NEX-269). Why: like the other ticket commands it prints a record, and a field added later does not break a reader. *Not taken:* a single JSON string, which #275 first shipped and NEX-270 replaces.
+- **A work link records when its state changed** ("Work links", "Derived state"). Decided by the owner on 2026-11-29 (NEX-255). Why: `pr_closed_unmerged` exists to catch a PR closed unmerged after its ticket closed, and without the time of the state change a PR linked before the close and recorded closed later went unflagged; the field is additive. *Not taken:* keeping only `createdAt` and accepting the missed case.
 
 ## History
 
@@ -414,3 +416,4 @@ None. The owner answered them on 2026-11-20 (NEX-54 to NEX-57, NEX-73), and the 
 - 2026-11-29: the owner's answer to NEX-260 (`archive` and `unarchive` print v1's shape; an ambiguous key refuses the batch) written into the text.
 - 2026-11-29: the owner's rule of NEX-263 (an unnamed output follows v1) written into the text, with `search`'s output under it.
 - 2026-11-29: the owner's answers to NEX-267 (`search`'s place for unknown readiness) and NEX-269 (`branch` prints `{key, branch}`) written into the text.
+- 2026-11-29: the owner's answer to NEX-255 (a work link's `stateAt`) written into the text.
