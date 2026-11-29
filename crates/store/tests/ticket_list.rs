@@ -174,3 +174,75 @@ fn a_filter_that_names_no_status_or_type_or_ticket_is_refused() {
         TicketError::Key(_)
     ));
 }
+
+#[test]
+fn a_label_filter_finds_its_tickets_by_a_walk_closed_ones_included() {
+    let checkout = Checkout::new("list-label");
+    let opened = checkout.opened();
+    let cli = make(&opened, "feature", "CLI", |t| t.labels = vec!["cli".to_owned()]);
+    let both = make(&opened, "feature", "Both", |t| {
+        t.labels = vec!["rfc".to_owned(), "cli".to_owned()];
+    });
+    let closed = make(&opened, "chore", "Closed", |t| t.labels = vec!["cli".to_owned()]);
+    checkout.close(&opened, &closed.id, "done");
+    make(&opened, "feature", "None", |_| {});
+    let label = |l: &str| TicketQuery {
+        label: Some(l.to_owned()),
+        ..TicketQuery::default()
+    };
+
+    assert_eq!(keys(&opened, label("cli")), of(&[&cli, &both, &closed]));
+    assert_eq!(keys(&opened, label("rfc")), of(&[&both]));
+    assert!(keys(&opened, label("ui")).is_empty());
+}
+
+#[test]
+fn the_owners_queue_is_the_open_questions_and_the_open_tickets_the_owners_account_holds() {
+    let checkout = Checkout::new("list-owner");
+    let opened = checkout.opened();
+    let owner = block_on(nexus_flow_store::members::list(&opened))
+        .unwrap()
+        .into_iter()
+        .find(|m| m.role.as_deref() == Some("owner"))
+        .expect("the device that created the space is the owner");
+    let account = format!("account:{}", owner.account);
+    let question = make(&opened, "question", "Which one?", |_| {});
+    let answered = make(&opened, "question", "Answered", |_| {});
+    checkout.close(&opened, &answered.id, "done");
+    let archived = make(&opened, "question", "Archived", |_| {});
+    checkout.set(&opened, &archived.id, "archivedAt", "2026-11-28T10:00:00Z");
+    let task = make(&opened, "chore", "Set up the relay", |t| {
+        t.assignee = Some(account.clone());
+    });
+    let started = make(&opened, "chore", "Started", |t| t.assignee = Some(account.clone()));
+    checkout.set(&opened, &started.id, "status", "in_progress");
+    let done = make(&opened, "chore", "Done", |t| t.assignee = Some(account.clone()));
+    checkout.close(&opened, &done.id, "done");
+    make(&opened, "chore", "Someone else's", |t| {
+        t.assignee = Some("account:someone".to_owned());
+    });
+    make(&opened, "feature", "Nobody's", |_| {});
+
+    assert_eq!(
+        keys(
+            &opened,
+            TicketQuery {
+                owner: true,
+                ..TicketQuery::default()
+            }
+        ),
+        of(&[&question, &task, &started])
+    );
+    assert_eq!(
+        keys(
+            &opened,
+            TicketQuery {
+                owner: true,
+                types: vec!["question".to_owned()],
+                ..TicketQuery::default()
+            }
+        ),
+        of(&[&question]),
+        "the queue combines with the other filters"
+    );
+}
