@@ -107,7 +107,10 @@ fn the_rules_in_force_are_the_index_of_the_current_decisions() {
     assert_eq!(rules, block_on(engine.decisions(&current)).unwrap());
     assert_eq!(
         rules,
-        [DecisionIndexLine::from(&kept), DecisionIndexLine::from(&newer)]
+        [
+            DecisionIndexLine::from(&kept),
+            DecisionIndexLine::from(&newer)
+        ]
     );
     fs::remove_dir_all(&base).unwrap();
 }
