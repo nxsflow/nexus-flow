@@ -391,3 +391,41 @@ fn next_is_the_next_lane() {
         block_on(tickets::list(&opened, lane("next", |_| {}))).unwrap()
     );
 }
+
+#[test]
+fn next_leaves_out_the_children_of_a_blocked_epic_and_only_next_does() {
+    let checkout = Checkout::new("lanes-blocked-epic");
+    let opened = checkout.opened();
+    let blocker = make(&opened, "chore", "Blocker", |_| {});
+    let epic = make(&opened, "epic", "Blocked epic", |t| {
+        t.depends_on = vec![blocker.key.clone()];
+    });
+    let open = make(&opened, "feature", "Open child", |t| {
+        t.parent = Some(epic.key.clone())
+    });
+    let started = make(&opened, "bug", "Claimed child", |t| {
+        t.parent = Some(epic.key.clone())
+    });
+    checkout.set(&opened, &started.id, "status", "in_progress");
+    let free = make(&opened, "epic", "Free epic", |_| {});
+    let free_child = make(&opened, "feature", "Free child", |t| {
+        t.parent = Some(free.key.clone())
+    });
+
+    assert_eq!(
+        keys(&opened, lane("next", |_| {})),
+        of(&[&free, &free_child, &blocker]),
+        "neither the blocked epic nor its children, open or claimed"
+    );
+    assert_eq!(
+        keys(&opened, lane("next", |q| q.sort = Some("id".to_owned()))),
+        of(&[&blocker, &free, &free_child]),
+        "untiered too"
+    );
+    assert_eq!(
+        keys(&opened, lane("ready", |_| {})),
+        of(&[&free, &open, &free_child, &blocker]),
+        "ready judges each ticket on its own"
+    );
+    assert_eq!(keys(&opened, lane("blocked", |_| {})), of(&[&epic]));
+}
