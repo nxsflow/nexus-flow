@@ -68,9 +68,9 @@ pub struct NewWork {
 }
 
 /// A ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam"). Of the
-/// derived state, `done` and `on_main` are computed on read; the rest is `None` or empty until
-/// its computation lands, and so are the reverse edges and references, which later tickets write
-/// and read.
+/// derived state, `ready`, `blocked`, `deferred`, `done`, `on_main` and the flags are computed on
+/// read, and so are `dependents`; `focus` is `None` until its computation lands, and the other
+/// reverse edges and references are empty until later tickets write and read them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     /// The object id, 32 lowercase hex digits.

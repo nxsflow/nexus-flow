@@ -3,6 +3,7 @@
 
 mod create;
 mod edges;
+mod flags;
 mod mint;
 mod notes;
 mod resolve;
