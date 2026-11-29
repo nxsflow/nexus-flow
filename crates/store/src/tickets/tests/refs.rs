@@ -12,6 +12,7 @@ use nocentraldb::{Object, Value};
 use super::create::{create, new};
 use crate::members::tests::{block_on, keys, Repo};
 use crate::opened::{self, Opened};
+use crate::requests;
 use crate::space::init;
 use crate::tickets::keys::KeyError;
 use crate::tickets::{self, NewReference, Reference, Ticket, TicketError};
@@ -169,6 +170,7 @@ fn remove_deletes_the_reference_object() {
     let ticket = create(&opened, new("feature", "Citing"));
     let named = format!("{}/{}", second.space, target.id);
     refer(&opened, &ticket.key, cites(&named)).unwrap();
+    let written = stored(&opened, &ticket.id).remove(0).id();
 
     let removed = refer(
         &opened,
@@ -181,9 +183,12 @@ fn remove_deletes_the_reference_object() {
     .unwrap();
 
     assert_eq!(removed.references, []);
-    let objects = stored(&opened, &ticket.id);
-    assert_eq!(objects.len(), 1);
-    assert!(objects[0].deleted());
+    assert!(stored(&opened, &ticket.id).is_empty());
+    let (space, _) = &opened.spaces()[0];
+    let object = block_on(opened.get(space, REFERENCES, written))
+        .unwrap()
+        .expect("a deleted object stays readable by its id");
+    assert!(object.deleted());
 }
 
 #[test]
@@ -309,4 +314,28 @@ fn a_blank_label_or_a_label_on_a_removal_is_refused() {
     assert!(matches!(blank, Err(TicketError::NotOneLine { .. })));
     assert_eq!(removal, Err(TicketError::LabelOnRemoval));
     assert!(stored(&opened, &ticket.id).is_empty());
+}
+
+#[test]
+fn a_target_the_coordination_space_names_is_labelled_with_its_repository_name() {
+    let repo = Repo::new("ticket-ref-named");
+    let second = Second::new(&repo);
+    let target = create(&second.opened(&repo), new("feature", "Elsewhere"));
+    let mut elsewhere = second.opened(&repo);
+    let coordination = block_on(requests::create(&mut elsewhere, Some("second")))
+        .unwrap()
+        .coordination;
+    drop(elsewhere);
+    let mut joining = repo.opened();
+    block_on(requests::join(&mut joining, coordination, Some("first"))).unwrap();
+    drop(joining);
+    let opened = repo.opened();
+    let ticket = create(&opened, new("feature", "Citing"));
+
+    let cited = refer(&opened, &ticket.key, cites(&target.key)).unwrap();
+
+    assert_eq!(
+        cited.references[0].label,
+        Some(format!("second {}", target.key))
+    );
 }

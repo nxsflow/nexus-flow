@@ -84,6 +84,17 @@ pub enum TicketError {
     NotALane { text: String },
     /// A page token without `paginate`, or `paginate` without a limit of at least 1.
     Paging { message: &'static str },
+    /// A `serves` reference names a goal, and goals are no targets yet.
+    ServesNotYet,
+    /// A reference's kind is none of those `nxs ticket ref` writes.
+    NotAReferenceKind { text: String },
+    /// A reference names a ticket of the referring ticket's own space, which is mentioned, not
+    /// cited.
+    CitesOwnSpace { target: String },
+    /// The ticket has no reference of the kind to the target that a removal names.
+    NoReference { key: String, target: String },
+    /// A label was given with a removal, which writes none.
+    LabelOnRemoval,
     /// The repository space is not open, or not held yet.
     NotHeld { space: SpaceId },
     /// The space is of a kind that holds no tickets, such as a coordination space.
@@ -202,6 +213,22 @@ impl fmt::Display for TicketError {
                 "{text:?} is no lane; one of next, ready, blocked, deferred, closed, archived, recap"
             ),
             TicketError::Paging { message } => f.write_str(message),
+            TicketError::ServesNotYet => f.write_str(
+                "--serves names a goal of the coordination space, and nxs ticket ref takes no goal yet; cite another repository's ticket with --cites",
+            ),
+            TicketError::NotAReferenceKind { text } => {
+                write!(f, "{text:?} is no reference kind; cites (serves comes with goals)")
+            }
+            TicketError::CitesOwnSpace { target } => write!(
+                f,
+                "{target} is a ticket of this space, which is mentioned, not cited; use nxs ticket update --add-mention"
+            ),
+            TicketError::NoReference { key, target } => {
+                write!(f, "{key} has no reference of that kind to {target}")
+            }
+            TicketError::LabelOnRemoval => {
+                f.write_str("--label names a reference to add, and goes not with --remove")
+            }
             TicketError::NotHeld { space } => write!(
                 f,
                 "this database does not hold the space {space} yet; sync it with nxs sync first"

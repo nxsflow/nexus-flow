@@ -2,8 +2,9 @@
 //! and resolved from an argument ([`keys`]); creating a ticket ([`create`]), changing it
 //! ([`update`]), claiming it ([`claim`]), closing and reopening it ([`close`], [`reopen`]),
 //! archiving and unarchiving tickets with v1's cascades ([`archive`], [`unarchive`]), adding a
-//! note to it ([`note`]), reading it as `nxs ticket show` prints it ([`show`]), giving its branch
-//! name ([`branch`]) and listing tickets as `nxs ticket list` does ([`list`]).
+//! note to it ([`note`]), referring from it out of its space ([`reference`]), reading it as
+//! `nxs ticket show` prints it ([`show`]), giving its branch name ([`branch`]) and listing
+//! tickets as `nxs ticket list` does ([`list`]).
 
 mod archive;
 pub mod branch;
@@ -19,6 +20,7 @@ mod mentions;
 mod notes;
 mod pages;
 mod rank;
+mod refs;
 mod show;
 mod summary;
 pub mod time;
@@ -33,11 +35,12 @@ pub use error::TicketError;
 pub use lifecycle::{claim, close, reopen};
 pub use list::{list, next};
 pub use notes::note;
+pub use refs::reference;
 pub(crate) use show::on_main;
 pub use show::show;
 pub use types::{
-    Derived, Edge, FocusGoal, Holder, NewNote, NewTicket, NewWork, NextPage, Note, Reference,
-    Ticket, TicketClose, TicketQuery, TicketRequest, TicketUpdate, WorkLink,
+    Derived, Edge, FocusGoal, Holder, NewNote, NewReference, NewTicket, NewWork, NextPage, Note,
+    Reference, Ticket, TicketClose, TicketQuery, TicketRequest, TicketUpdate, WorkLink,
 };
 pub use update::update;
 pub use work::work;
