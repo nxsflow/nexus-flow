@@ -141,7 +141,11 @@ fn a_key_resolves_to_its_goal() {
     let id = group.goal("qa.1");
     group.goal("qa.2");
 
-    let resolved = block_on(coordination_keys::resolve(&group.open(), &group.space, "qa.1"));
+    let resolved = block_on(coordination_keys::resolve(
+        &group.open(),
+        &group.space,
+        "qa.1",
+    ));
 
     assert_eq!(
         resolved,
@@ -177,7 +181,11 @@ fn an_unknown_key_fails_with_key_not_found() {
     let group = Group::new("coordination-keys-unknown");
     group.goal("qa.1");
 
-    let refused = block_on(coordination_keys::resolve(&group.open(), &group.space, "qa.2"));
+    let refused = block_on(coordination_keys::resolve(
+        &group.open(),
+        &group.space,
+        "qa.2",
+    ));
 
     assert_eq!(
         refused,

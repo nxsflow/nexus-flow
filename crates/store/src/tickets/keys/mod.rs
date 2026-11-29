@@ -15,9 +15,11 @@ mod resolve;
 
 pub use error::KeyError;
 pub use mint::mint;
+pub(crate) use mint::mint_among;
 #[cfg(test)]
 pub(crate) use mint::mint_synced;
 pub use resolve::resolve;
+pub(crate) use resolve::resolve_among;
 
 /// The collection of the tickets.
 pub(crate) const TICKETS: &str = "ticketsTicket";
