@@ -285,6 +285,7 @@ What becomes of v1's crates on `v2`:
 | `core` | Retired. The op-log CRDT is replaced by NoCentralDB. RFC 0008's migration reads v1 data through it, and it is removed once the migration no longer needs it. |
 | `facade` | Rewritten as the seam above, in a new major version. v1's facade keeps shipping from `main` for nexflow.it. |
 | `sync`, `service`, `server` | Retired (see "Sync"). |
+| `cli`, `memory`, `nxs-init`, `nxs-ui`, `guide`, `fold-ddb`, `plugin-probe`, `agent-sidecar`, and every other crate only v1 uses | Leave `v2` at the cut-over, except what `nxs migrate` needs to read v1: `foundation`, `core` and `memory`'s reducers. Those stay until a later release, which the owner sets, drops `nxs migrate`, at the earliest once every repository the owner owns has moved (decided by the owner, NEX-208). |
 | new: `store` | The only crate that depends on the NoCentralDB SDK: the model, opening member databases, members and role records, sync, derived state. Not public; the facade re-exports what an embedder needs. |
 
 *Not taken:* embedders reading NoCentralDB directly (every embedder re-implements the derived state, and a model change breaks them), and the CLI as the only interface (a process per call, no types); both were options in NEX-18.
@@ -372,6 +373,7 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - **`nxs session complete-pairing` prints `{session, member, invitation}`, and pm's session folder holds an empty `agent` mark** ("Starting pm", "The local data on disk", "Public surfaces this RFC brings"). Decided by the owner on 2026-11-29 (NEX-265). Why: pm reads one shape whether it started as a sub-agent or was paired, and step 4 needs only the certified invitation; NoCentralDB takes a member's kind only from the options a database is opened with, so without the mark a reopened pm could come back as the wrong kind. *Not taken:* the shape of `nxs device join` plus the invitation; keeping the layout and waiting for an SDK accessor for a database's own kind.
 - **`member list` prints `parent: null` until NoCentralDB exposes a sub-agent's signer** ("Public surfaces this RFC brings", R17, "What it does not do"). Decided by the owner on 2026-11-29 (NEX-231). Why: NoCentralDB 0.1.0-beta.1 does not expose who signed a sub-agent's certificate, `null` is correct for devices and agents, and the gap is asked of NoCentralDB as NEX-211 asks. *Not taken:* refusing `member list` when a sub-agent row would print, which fails as soon as a session member exists; storing the adder in `spaceMember`, which this RFC keeps out of the record.
 - **`edited` and `conflict` are `null` until NoCentralDB can inspect a space** ("What it does not do"). Decided by the owner on 2026-11-29 (NEX-209). Why: NoCentralDB 0.1 cannot detect field conflicts or edits, and `null` says "not known" where `false` would claim "not edited" about a record that may have been edited. *Not taken:* `false`, which can be wrong; leaving the keys out, which changes the JSON's shape later.
+- **Everything only v1 uses leaves `v2` at the cut-over, except what `nxs migrate` needs** (the crate table under "The library seam"). Decided by the owner on 2026-11-29 (NEX-208). Why: one rule instead of one decision per crate, and `nxs migrate` keeps reading v1 until every repository the owner owns has moved; a later release, which the owner sets, drops it and the crates it needs. *Not taken:* deciding crate by crate, in a ticket each, as each module lands.
 
 ## History
 
@@ -389,3 +391,4 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - 2026-11-29: the owner's answer to NEX-265 (`complete-pairing`'s JSON; pm's `agent` mark) written into the text.
 - 2026-11-29: the owner's answer to NEX-231 (`parent` is `null` until R17) written into the text.
 - 2026-11-29: the owner's answer to NEX-209 (`edited` and `conflict` are `null` until NoCentralDB can inspect a space) written into the text.
+- 2026-11-29: the owner's answer to NEX-208 (v1-only crates leave at the cut-over; `nxs migrate` and what it reads stay until a later release) written into the text.
