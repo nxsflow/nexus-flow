@@ -2,8 +2,8 @@
 //! and resolved from an argument ([`keys`]); creating a ticket ([`create`]), changing it
 //! ([`update`]), claiming it ([`claim`]), closing and reopening it ([`close`], [`reopen`]),
 //! archiving and unarchiving tickets with v1's cascades ([`archive`], [`unarchive`]), adding a
-//! note to it ([`note`]), reading it as `nxs ticket show` prints it ([`show`]) and listing
-//! tickets as `nxs ticket list` does ([`list`]).
+//! note to it ([`note`]), reading it as `nxs ticket show` prints it ([`show`]), giving its branch
+//! name ([`branch`]) and listing tickets as `nxs ticket list` does ([`list`]).
 
 mod archive;
 pub mod branch;
@@ -26,6 +26,7 @@ mod update;
 mod work;
 
 pub use archive::{archive, unarchive, ArchiveReason, BatchResult, RootOutcome};
+pub use branch::branch;
 pub use create::create;
 pub use error::TicketError;
 pub use lifecycle::{claim, close, reopen};

@@ -78,5 +78,8 @@ fn a_title_without_a_word_gives_the_key_alone() {
 fn the_same_key_and_title_always_give_the_same_name() {
     let title = "Ünïcödé — and ASCII, über alles";
     assert_eq!(branch_name("zy.9", title), branch_name("zy.9", title));
-    assert_eq!(branch_name("zy.9", title), "zy.9-unicode-and-ascii-uber-alles");
+    assert_eq!(
+        branch_name("zy.9", title),
+        "zy.9-unicode-and-ascii-uber-alles"
+    );
 }

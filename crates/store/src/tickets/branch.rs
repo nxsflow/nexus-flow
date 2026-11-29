@@ -9,6 +9,12 @@
 //! alone. The name is a function of the key and the title only, so it is the same on every
 //! device.
 
+use super::create::repository;
+use super::keys::{self, TICKETS};
+use super::summary::text;
+use super::TicketError;
+use crate::opened::Opened;
+
 /// The longest slug a branch name takes from a title, in characters.
 pub const SLUG_MAX: usize = 40;
 
@@ -20,6 +26,23 @@ pub fn branch_name(key: &str, title: &str) -> String {
     } else {
         format!("{key}-{slug}")
     }
+}
+
+/// The branch name of the ticket of the repository space of `opened` that `name` names, by key
+/// or object id. It carries the key as the ticket stores it, never the `~` suffix that tells two
+/// tickets with one key apart, since git refuses a `~` in a branch name.
+pub async fn branch(opened: &Opened, name: &str) -> Result<String, TicketError> {
+    let (space, _) = repository(opened)?;
+    let id = keys::resolve(opened, &space, name).await?;
+    let object = opened
+        .get(&space, TICKETS, id)
+        .await?
+        .ok_or_else(|| TicketError::Database {
+            message: format!("the ticket {id} is not in the local copy"),
+        })?;
+    let key = text(&object, "key")?.unwrap_or_default();
+    let title = text(&object, "title")?.unwrap_or_default();
+    Ok(branch_name(&key, &title))
 }
 
 /// The slug of `title`, empty when the title has no word.
