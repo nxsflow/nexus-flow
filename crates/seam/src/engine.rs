@@ -52,6 +52,7 @@ use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError};
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository};
+use nexus_flow_store::session::{Ended, SessionError, Started};
 use nexus_flow_store::space::{DeviceKeys, InitError};
 use nexus_flow_store::sync::{self, SyncError, SyncStatus};
 use nexus_flow_store::tickets::TicketError;
@@ -105,6 +106,8 @@ pub enum Error {
     Git(GitError),
     /// A ticket was refused, could not be written, or is not in the local copy.
     Ticket(TicketError),
+    /// A session could not be ended.
+    SessionEnd(SessionError),
     /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
     /// or the reviews are not the forge's list of reviews.
     MergeGateInput(InputError),
@@ -128,6 +131,7 @@ impl fmt::Display for Error {
             Error::Coordination(e) => e.fmt(f),
             Error::Git(e) => e.fmt(f),
             Error::Ticket(e) => e.fmt(f),
+            Error::SessionEnd(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
         }
     }
@@ -402,6 +406,19 @@ impl Engine {
         update: bool,
     ) -> Result<genesis::Report, genesis::GenesisError> {
         genesis::create(repository, update)
+    }
+
+    /// Starts a role session.
+    pub async fn session_start_with(
+        _repository: &Path,
+        _options: Options,
+    ) -> Result<Started, Error> {
+        Err(Error::NoCheckout)
+    }
+
+    /// Ends the session.
+    pub async fn session_end(self) -> Result<Ended, Error> {
+        Err(Error::NoCheckout)
     }
 
     fn new(opened: Opened, options: Options) -> Self {
