@@ -1,20 +1,33 @@
-//! `nxs session start` and `nxs session end` (RFC 0001, "Starting a role session", "Ending a
-//! session's member", "Public surfaces this RFC brings"), through the seam's
-//! `Engine::session_start` and `Engine::session_end`.
+//! `nxs session start [--role pm --pairing]`, `nxs session complete-pairing <response>` and `nxs
+//! session end` (RFC 0001, "Starting pm", "Starting a role session", "Ending a session's member",
+//! "Public surfaces this RFC brings"), through the seam's `Engine::session_start`,
+//! `session_start_pairing`, `session_complete_pairing` and `session_end`.
 //!
 //! `start` prints `session`, `member` and `invitation`: the session's id, which `NXS_SESSION`
 //! names to run as it, its member's id, `null` until NoCentralDB can say it before pm adds the
 //! member (RFC 0001, R16; decided by the owner, NEX-259; a stop-gap NEX-262 removes), and the
-//! invitation pm adds with `nxs member add`. It holds nothing secret.
+//! invitation pm adds with `nxs member add`. It holds nothing secret. With `--role pm --pairing`
+//! it starts pm's own session instead, opened for pairing into the account of the developer who
+//! commissions it, and prints `pairing_request` in place of `invitation`: the request the
+//! developer's device answers with `nxs member pair`. Both flags go together, and pm is the only
+//! role that pairs.
+//!
+//! `complete-pairing` completes the pairing of the pm session `NXS_SESSION` names with that
+//! device's response, and prints `session`, `member` and `invitation`, as `start` does: the
+//! invitation now carries the account's certificate, and the device adds pm with `nxs member add
+//! <invitation> --role pm`. A wrong response fails, and pm stays unpaired.
 //!
 //! `end` ends the session `NXS_SESSION` names and prints `session`. It runs as that session, so
 //! it opens the session's database from the environment, as `Engine::open` does, and never the
-//! device's: a session's machine need not have one. Without `NXS_SESSION` it refuses.
+//! device's: a session's machine need not have one. Without `NXS_SESSION` it refuses, as
+//! `complete-pairing` does.
 
 use std::path::Path;
 
 use clap::Subcommand;
-use nexus_flow_seam::{DataDirError, Engine, Options, SessionEnded, SessionStarted};
+use nexus_flow_seam::{
+    DataDirError, Engine, Options, SessionEnded, SessionPairingStarted, SessionStarted,
+};
 use serde::Serialize;
 
 use crate::block_on::block_on;
@@ -27,8 +40,21 @@ const NXS_SESSION: &str = "NXS_SESSION";
 /// The verbs of `nxs session`.
 #[derive(Debug, Subcommand)]
 pub enum SessionCommand {
-    /// Start a role session's member and print its invitation for pm to add.
-    Start,
+    /// Start a role session's member and print its invitation for pm to add; with --role pm
+    /// --pairing, start pm's session and print its pairing request.
+    Start {
+        /// The session's role; only pm, with --pairing.
+        #[arg(long, requires = "pairing")]
+        role: Option<String>,
+        /// Open pm's member for pairing into the developer's account.
+        #[arg(long, requires = "role")]
+        pairing: bool,
+    },
+    /// Complete the pairing of the pm session NXS_SESSION names with the device's response.
+    CompletePairing {
+        /// The response `nxs member pair` printed (`ncdb-pair-…`).
+        response: String,
+    },
     /// End the session NXS_SESSION names, and delete its database and keys.
     End,
 }
@@ -43,6 +69,12 @@ pub enum Printed {
         member: Option<String>,
         invitation: String,
     },
+    /// The pm session `start --role pm --pairing` started.
+    PairingStarted {
+        session: String,
+        member: Option<String>,
+        pairing_request: String,
+    },
     /// The session `end` ended.
     Ended { session: String },
 }
@@ -54,20 +86,34 @@ pub fn run(
     command: SessionCommand,
 ) -> Result<Printed, CliError> {
     match command {
-        SessionCommand::Start => {
+        SessionCommand::Start {
+            role: None,
+            pairing: _,
+        } => {
             let started = block_on(Engine::session_start_with(dir, options()?))?;
             Ok(started.into())
         }
-        SessionCommand::End => {
-            let set = std::env::var_os(NXS_SESSION).is_some_and(|v| !v.is_empty());
-            if !set {
+        SessionCommand::Start {
+            role: Some(role), ..
+        } => {
+            if role != "pm" {
                 return Err(CliError {
                     kind: Kind::Validation,
                     msg: format!(
-                        "nxs session end ends the session {NXS_SESSION} names, and {NXS_SESSION} is not set"
+                        "only pm is paired into the developer's account: --role {role} --pairing starts no session; a role session starts with nxs session start alone"
                     ),
                 });
             }
+            let started = block_on(Engine::session_start_pairing_with(dir, options()?))?;
+            Ok(started.into())
+        }
+        SessionCommand::CompletePairing { response } => {
+            require_session("complete-pairing completes the pairing of")?;
+            let engine = block_on(Engine::open(dir))?;
+            Ok(block_on(engine.session_complete_pairing(&response))?.into())
+        }
+        SessionCommand::End => {
+            require_session("end ends")?;
             let engine = block_on(Engine::open(dir))?;
             Ok(block_on(engine.session_end())?.into())
         }
@@ -80,6 +126,31 @@ impl From<SessionStarted> for Printed {
             session: started.session.to_string(),
             member: started.member,
             invitation: started.invitation,
+        }
+    }
+}
+
+/// Refuses a command that runs as the session `NXS_SESSION` names when it is unset, with a
+/// message that says what `verb` does with that session.
+fn require_session(verb: &str) -> Result<(), CliError> {
+    let set = std::env::var_os(NXS_SESSION).is_some_and(|v| !v.is_empty());
+    if !set {
+        return Err(CliError {
+            kind: Kind::Validation,
+            msg: format!(
+                "nxs session {verb} the session {NXS_SESSION} names, and {NXS_SESSION} is not set"
+            ),
+        });
+    }
+    Ok(())
+}
+
+impl From<SessionPairingStarted> for Printed {
+    fn from(started: SessionPairingStarted) -> Self {
+        Printed::PairingStarted {
+            session: started.session.to_string(),
+            member: started.member,
+            pairing_request: started.pairing_request,
         }
     }
 }
@@ -108,6 +179,13 @@ impl Render for Printed {
                     "- session `{session}`\n- {member}\n- invitation `{invitation}`\n\nHand the invitation to pm, and run nxs as this session with `NXS_SESSION={session}`.\n"
                 )
             }
+            Printed::PairingStarted {
+                session,
+                pairing_request,
+                ..
+            } => format!(
+                "- session `{session}`\n- member: known once the developer has added it\n- pairing request `{pairing_request}`\n\nHand the pairing request to the developer, who answers it with `nxs member pair` on one of their devices; then run `NXS_SESSION={session} nxs session complete-pairing <response>`.\n"
+            ),
             Printed::Ended { session } => {
                 format!("- session `{session}` ended: its database and keys are deleted\n")
             }

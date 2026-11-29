@@ -16,6 +16,9 @@
 //! checks. Its record stays: who wrote what stays readable after its member is gone (RFC 0001,
 //! "Who decided").
 //!
+//! **Pairing.** `pair` answers an agent's pairing request with this device's account, so pm
+//! becomes an agent of it before it is added (RFC 0001, "Starting pm").
+//!
 //! **Listing.** `list` gives the repository space's current members in member-id order, each with
 //! its kind and account from its certificate and its role, ticket and tag from its record, and
 //! whether another current member holds the same tag. The device that created the space has the
@@ -36,6 +39,7 @@ use crate::space_kind::WrongSpace;
 use crate::write::WriteError;
 
 mod owner;
+mod pair;
 pub(crate) mod record;
 mod retag;
 mod role_file;
@@ -45,6 +49,7 @@ mod taken;
 
 pub(crate) use owner::write as write_owner;
 pub use owner::OWNER;
+pub use pair::pair;
 pub use retag::retag;
 pub use roles::{space_role, SpaceRole};
 

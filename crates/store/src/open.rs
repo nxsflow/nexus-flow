@@ -182,10 +182,13 @@ pub(crate) async fn open_member(
                     folder: files.folder,
                 });
             }
-            let options = OpenOptions::new(model::LOCK)
-                .sub_agent()
-                .path(files.database)
-                .key_file(files.keys);
+            let options = OpenOptions::new(model::LOCK);
+            let options = if files.is_agent() {
+                options.agent()
+            } else {
+                options.sub_agent()
+            };
+            let options = options.path(files.database).key_file(files.keys);
             Ok((Db::open(options).await?, None))
         }
     }

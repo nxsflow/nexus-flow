@@ -167,7 +167,7 @@ impl From<Error> for CliError {
             Error::Ticket(ticket) => ticket_kind(ticket),
             Error::Goal(goal) => goal_kind(goal),
             Error::MergeGateInput(_) => Kind::Validation,
-            Error::SessionEnd(session) => session_kind(session),
+            Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
         };
         CliError { kind, msg }
     }
@@ -179,6 +179,9 @@ fn session_kind(e: &SessionError) -> Kind {
         SessionError::NotASession => Kind::Validation,
         // The session's database holds what would be lost with it: refused, as an overwrite is.
         SessionError::Unconfirmed { .. } => Kind::Conflict,
+        // A role session, or a pm paired already: the session's state refuses it.
+        SessionError::NotWaiting { .. } => Kind::Conflict,
+        SessionError::Pairing { .. } => Kind::Validation,
     }
 }
 

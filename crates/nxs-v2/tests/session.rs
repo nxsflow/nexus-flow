@@ -105,3 +105,39 @@ fn session_end_without_nxs_session_is_refused() {
     assert!(base.join("data/device").exists());
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn session_start_pairing_without_role_pm_is_refused() {
+    let base = scratch("session-start-pairing-flags");
+    let repo = base.join("repo");
+    assert_eq!(nxs(&base, &repo, &["init"]).code, 0);
+
+    for args in [
+        &["session", "start", "--pairing"][..],
+        &["session", "start", "--role", "pm"][..],
+        &["session", "start", "--role", "coder", "--pairing"][..],
+    ] {
+        let outcome = nxs(&base, &repo, args);
+
+        assert_eq!(outcome.code, 1, "{args:?}: {}", stdout(&outcome));
+        assert_eq!(json(&outcome)["error"]["kind"], "validation", "{args:?}");
+    }
+    assert!(
+        !base.join("data/sessions").exists(),
+        "a session was started"
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn member_pair_refuses_what_is_no_pairing_request() {
+    let base = scratch("member-pair-garbage");
+    let repo = base.join("repo");
+    assert_eq!(nxs(&base, &repo, &["init"]).code, 0);
+
+    let outcome = nxs(&base, &repo, &["member", "pair", "ncdb-invite-1:x"]);
+
+    assert_eq!(outcome.code, 1, "{}", stdout(&outcome));
+    assert_eq!(json(&outcome)["error"]["kind"], "validation");
+    fs::remove_dir_all(&base).unwrap();
+}

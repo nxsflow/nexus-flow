@@ -27,7 +27,8 @@ pub use nexus_flow_store::members::{Member, MemberError, MemberKind, TicketRef};
 pub use nexus_flow_store::repo_root::RootError;
 pub use nexus_flow_store::requests::{Coordination, CoordinationError, Repository};
 pub use nexus_flow_store::session::{
-    Ended as SessionEnded, SessionError, Started as SessionStarted,
+    Ended as SessionEnded, PairingStarted as SessionPairingStarted, SessionError,
+    Started as SessionStarted,
 };
 pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};
 pub use nexus_flow_store::sync::{Behind, SpaceBehind, SyncError, SyncStatus};

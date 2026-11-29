@@ -30,7 +30,11 @@
 //!
 //! [`Engine::session_start`] starts a role session's member, and [`Engine::session_end`] ends the
 //! session an engine runs as (RFC 0001, "Starting a role session", "Ending a session's member"),
-//! the counterparts of `nxs session start` and `end`.
+//! the counterparts of `nxs session start` and `end`. [`Engine::session_start_pairing`] starts
+//! pm's session for pairing, [`Engine::member_pair`] pairs it into the device's account, and
+//! [`Engine::session_complete_pairing`] completes the pairing as pm (RFC 0001, "Starting pm"), the
+//! counterparts of `nxs session start --role pm --pairing`, `nxs member pair` and `nxs session
+//! complete-pairing`.
 //!
 //! An open engine adds a goal to the coordination space (RFC 0005): [`Engine::goal_add`], the
 //! counterpart of `nxs goal add`.
@@ -60,7 +64,7 @@ use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError};
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository};
-use nexus_flow_store::session::{self, Ended, SessionError, Started};
+use nexus_flow_store::session::{self, Ended, PairingStarted, SessionError, Started};
 use nexus_flow_store::space::{DeviceKeys, InitError};
 use nexus_flow_store::sync::{self, SyncError, SyncStatus};
 use nexus_flow_store::tickets::TicketError;
@@ -119,6 +123,9 @@ pub enum Error {
     /// A session could not be ended: the engine is the device's, or its member's writes would be
     /// lost.
     SessionEnd(SessionError),
+    /// pm's pairing could not be completed: the engine is the device's, the session is not
+    /// waiting to be paired, or the response is not this member's.
+    Pairing(SessionError),
     /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
     /// or the reviews are not the forge's list of reviews.
     MergeGateInput(InputError),
@@ -143,7 +150,7 @@ impl fmt::Display for Error {
             Error::Git(e) => e.fmt(f),
             Error::Ticket(e) => e.fmt(f),
             Error::Goal(e) => e.fmt(f),
-            Error::SessionEnd(e) => e.fmt(f),
+            Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
         }
     }
@@ -321,6 +328,14 @@ impl Engine {
         Ok(members::retag(&self.opened, member, tag).await?)
     }
 
+    /// Answers the pairing request `request` of a pm session with the account of the device
+    /// this engine runs as, pairing pm into it as an agent, and returns the response pm completes
+    /// its pairing with (RFC 0001, "Starting pm"). pm joins no space by it. Only a member that
+    /// holds the account key pairs: an agent or a session is refused.
+    pub async fn member_pair(&self, request: &str) -> Result<String, Error> {
+        Ok(members::pair(&self.opened, request).await?)
+    }
+
     /// The current members of the repository space, in member-id order, with their role records.
     pub async fn members(&self) -> Result<Vec<Member>, Error> {
         Ok(members::list(&self.opened).await?)
@@ -458,6 +473,38 @@ impl Engine {
     /// not used: a session has keys of its own.
     pub async fn session_start_with(repository: &Path, options: Options) -> Result<Started, Error> {
         Ok(session::start(repository, &options.data).await?)
+    }
+
+    /// Starts pm's session for the repository at or above `repository`, in the data directory
+    /// from the environment: creates its member as an agent waiting to be paired into the
+    /// commissioner's account, with its database and key file under `sessions/<session id>/`,
+    /// and returns its pairing request (RFC 0001, "Starting pm"). The request holds nothing
+    /// secret.
+    pub async fn session_start_pairing(repository: &Path) -> Result<PairingStarted, Error> {
+        Self::session_start_pairing_with(repository, Options::from_env()?).await
+    }
+
+    /// [`Engine::session_start_pairing`], in the data directory `options` names. The device's
+    /// keys are not used: pm has keys of its own.
+    pub async fn session_start_pairing_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<PairingStarted, Error> {
+        Ok(session::start_pairing(repository, &options.data).await?)
+    }
+
+    /// Completes the pairing of the pm session this engine runs as with the `response`
+    /// [`Engine::member_pair`] gave on a device of the account, and returns the session with its
+    /// invitation, which now carries the account's certificate, for `nxs member add --role pm`
+    /// (RFC 0001, "Starting pm"). pm then holds a certificate, never the account key. A response
+    /// that is not this member's changes nothing, and the session still waits to be paired.
+    pub async fn session_complete_pairing(&self, response: &str) -> Result<Started, Error> {
+        session::complete_pairing(&self.opened, response)
+            .await
+            .map_err(|e| match e {
+                SessionError::Open(e) => Error::Open(e),
+                e => Error::Pairing(e),
+            })
     }
 
     /// Ends the session this engine runs as, and deletes its database and key file (RFC 0001,
