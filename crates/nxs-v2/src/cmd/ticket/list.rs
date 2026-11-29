@@ -1,7 +1,8 @@
 //! `nxs ticket list` (RFC 0002, "Commands, JSON and the seam"): the tickets `Engine::tickets`
 //! returns for the query the flags give, each as a [`Row`]. Without `--limit` it prints them as
 //! an array; with it, as an object with the items and the total, and with `--paginate` also the
-//! next page's token and whether the token given restarted, as v1's `list` printed them. The
+//! next page's token and whether the token given restarted, as v1's `list` printed them, in v1's
+//! key order (the owner, NEX-256). The
 //! Markdown is a table of the tickets, with the total, the token and the restart below it when
 //! the JSON has them.
 
@@ -61,13 +62,15 @@ pub enum Listed {
     Page(Page),
 }
 
+/// The keys in v1's order, which v1 printed sorted: `items`, then `next_token` and `restarted`
+/// with `--paginate`, then `total`.
 #[derive(Debug, Serialize)]
 pub struct Page {
     items: Vec<Row>,
-    total: usize,
     /// With `--paginate` only.
     #[serde(flatten)]
     paging: Option<Paging>,
+    total: usize,
 }
 
 #[derive(Debug, Serialize)]
