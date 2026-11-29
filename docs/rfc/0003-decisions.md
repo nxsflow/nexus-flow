@@ -109,7 +109,7 @@ A decision can supersede several decisions, and be superseded by several, as tod
 
 ### Handles
 
-Every decision has a handle, which agents and people type and read: `YYYY-MM-DD-<ticket>-<slug>`, the same name a file in `factory/decisions/` has today without `.md`, for example `2026-11-15-NEX-15-one-space-per-repository`. `<ticket>` is the triggering ticket's label, or `no-ticket`; `<slug>` is the title in lowercase words joined by `-`, cut at 60 characters on a word boundary, unless the writer gives a slug of their own with `--slug`.
+Every decision has a handle, which agents and people type and read: `YYYY-MM-DD-<ticket>-<slug>`, the same name a file in `factory/decisions/` has today without `.md`, for example `2026-11-15-NEX-15-one-space-per-repository`. `<ticket>` is the triggering ticket's label as written, an RFC 0002 key with its `.` kept (`2026-12-01-ka.42-slug`), or `no-ticket` (decided by the owner, NEX-207); `<slug>` is the title in lowercase words joined by `-`, cut at 60 characters on a word boundary, unless the writer gives a slug of their own with `--slug`.
 
 The handle is written once with the decision, so a moved file keeps its name as its handle and every `Supersedes:` line and every reference in a text still leads to it. NoCentralDB cannot keep a field unique across members that write concurrently, so two decisions can share a handle; that needs the same day, the same ticket and the same title. A command that takes a handle refuses an ambiguous one and lists the matching decisions with their object ids, and every command takes an object id as well (32 lowercase hex digits, NoCentralDB RFC 0009, "The Rust SDK"). The writer of a decision gets a warning when its handle is taken already in its local copy: `nxs decision add` prints it on stderr, and a library caller reads the same through `Engine::decisions_with_handle` (NEX-237).
 
@@ -124,7 +124,7 @@ The command checks before it writes, and refuses with a message that names the p
 - `title`, `why`, `insteadOf` and at least one topic are present; `title` is one line of at most 200 characters, counted in characters. The limit is v1's for a memory's introduction, for the same reason: `nxs prime` prints every title in force to every session, so a title has to say the rule, not announce it.
 - Each topic is a lowercase tag.
 - `date` is a real calendar date, today's in UTC unless `--date` gives one. A decision recorded after the fact, such as one the owner made in a meeting, carries the day it was made.
-- Each ticket label is a ticket id or a range of them, as today.
+- Each ticket label is an RFC 0002 key or range of keys (`ka.42`, `ka.13..ka.23`), or a ticket id or range of them as today (`NEX-22`, `NEX-6 to NEX-13`), kept as plain text for decisions moved from v1 or from Linear (decided by the owner, NEX-207).
 - Each decision it supersedes exists in the local copy, is not this decision, and is not dated after it.
 - `pr`, when given, is an `https` URL.
 
@@ -332,6 +332,7 @@ None. The owner answered them on 2026-11-20 (NEX-51 to NEX-53), and the answers 
 - **A taken handle is read through `Engine::decisions_with_handle`** ("The handle", "Commands, JSON and the seam"). Decided by the owner on 2026-11-27 (NEX-237). Why: `nxs` reaches the store only through the seam, so the warning needs a public read; a separate read keeps `decision_add`'s signature as written and serves a view too. *Not taken:* a `handle_taken` field in `decision_add`'s result and in the JSON `nxs decision add` prints; dropping the warning.
 
 - **A writer with no role record must give `--decided-by`** ("Who decided"). Decided by the owner on 2026-11-27 (NEX-238). Why: a decision record must never guess who decided; the cost is that the owner types `--decided-by` on their own device. *Not taken:* defaulting to the account's display name; defaulting to `owner` for the space's creator.
+- **A decision names its tickets by RFC 0002 keys, and still by old labels** ("Writing a decision", "Handles"). Decided by the owner on 2026-11-29 (NEX-207). Why: old decisions keep their links, and new ones use the new keys. *Not taken:* RFC 0002 keys only, with moved decisions keeping their old labels in the body.
 
 ## History
 
@@ -340,3 +341,4 @@ None. The owner answered them on 2026-11-20 (NEX-51 to NEX-53), and the answers 
 - 2026-11-20: decided by the owner: the handle (NEX-51), the PR's commit or else the triggering ticket for "on main" (NEX-52), and no redaction before R13 (NEX-53), in #159.
 - 2026-11-27: the owner's answer to NEX-237 (`Engine::decisions_with_handle` for a taken handle) written into the text.
 - 2026-11-27: the owner's answer to NEX-238 (no role record: refuse, naming `--decided-by`) written into the text.
+- 2026-11-29: the owner's answer to NEX-207 (ticket keys and old labels on a decision; the key in a handle) written into the text.
