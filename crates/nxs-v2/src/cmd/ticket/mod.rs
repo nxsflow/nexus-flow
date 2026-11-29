@@ -7,9 +7,10 @@
 //! them prints the ticket as one record ([`record`]); `branch` prints its branch name through
 //! `Engine::ticket_branch` ([`branch`]); `note` adds a note through
 //! `Engine::ticket_note` and prints the note as `show` lists it; `list` lists tickets through
-//! `Engine::tickets`, each with the first keys of the record, and v1's lanes `next`, `ready`,
-//! `blocked`, `deferred`, `closed`, `archived` and `recap` print them the same way ([`lanes`]), and
-//! so does `search` through `Engine::ticket_search` ([`search`]).
+//! `Engine::tickets`, each with the first keys of the record, `mentioned-by` lists the tickets
+//! that mention one the same way ([`mentioned_by`]), v1's lanes `next`, `ready`, `blocked`,
+//! `deferred`, `closed`, `archived` and `recap` print them the same way ([`lanes`]), and so does
+//! `search` through `Engine::ticket_search` ([`search`]).
 
 use std::io::Read;
 use std::path::Path;
@@ -27,6 +28,7 @@ mod create;
 mod lanes;
 mod lifecycle;
 mod list;
+mod mentioned_by;
 mod note;
 mod record;
 mod search;
@@ -57,6 +59,9 @@ pub enum TicketCommand {
     Note(note::NoteArgs),
     /// List tickets, narrowed by the filters given, in key order or ranked, whole or by pages.
     List(Box<list::ListArgs>),
+    /// The tickets that mention one, by key or object id, archived ones included, narrowed by
+    /// v1's filters of mention by.
+    MentionedBy(Box<mentioned_by::MentionedByArgs>),
     /// Show one ticket, by key or object id.
     Show(show::ShowArgs),
     /// Print a ticket's branch name: its key, a hyphen, and a slug of its title.
@@ -122,6 +127,9 @@ pub fn run(
             note::run(dir, options, args, stdin).map(|n| format.render(&n))
         }
         TicketCommand::List(args) => list::run(dir, options, *args).map(|l| format.render(&l)),
+        TicketCommand::MentionedBy(args) => {
+            mentioned_by::run(dir, options, *args).map(|l| format.render(&l))
+        }
         TicketCommand::Show(args) => show::run(dir, options, args).map(|r| format.render(&r)),
         TicketCommand::Branch(args) => branch::run(dir, options, args).map(|b| format.render(&b)),
         TicketCommand::Next(args) => lane(dir, options, lanes::Lane::Next(*args), format),

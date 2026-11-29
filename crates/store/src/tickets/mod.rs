@@ -16,6 +16,7 @@ pub mod keys;
 mod lanes;
 mod lifecycle;
 mod list;
+mod mentions;
 mod notes;
 mod pages;
 mod rank;

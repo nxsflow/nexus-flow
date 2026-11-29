@@ -15,9 +15,11 @@ pub enum KeyError {
     /// The member's tag was another member's before, and the member's copy has not completed a
     /// sync: a key the earlier holder created may not have reached it yet.
     NotSynced { space: SpaceId, tag: String },
-    /// No ticket of the space holds the key or the object id.
+    /// No ticket of the space holds the key or the object id; in the coordination space, no goal
+    /// or request.
     KeyNotFound { key: String },
-    /// Two or more tickets hold the key; `tickets` lists each as [`shown`](super::shown) gives it, in order.
+    /// Two or more tickets hold the key, or in the coordination space goals or requests; `tickets`
+    /// lists each as [`shown`](super::shown) gives it, in order.
     AmbiguousKey { key: String, tickets: Vec<String> },
     /// The database failed.
     Database { message: String },
@@ -38,10 +40,10 @@ impl fmt::Display for KeyError {
                 f,
                 "the tag {tag} was another member's before, and this copy of the space {space} has not synced yet; sync with nxs sync first"
             ),
-            KeyError::KeyNotFound { key } => write!(f, "no ticket of this space is {key}"),
+            KeyError::KeyNotFound { key } => write!(f, "nothing in this space has the key {key}"),
             KeyError::AmbiguousKey { key, tickets } => write!(
                 f,
-                "{key} names {} tickets: {}; name one of them",
+                "{key} names {} objects of this space: {}; name one of them",
                 tickets.len(),
                 tickets.join(", ")
             ),

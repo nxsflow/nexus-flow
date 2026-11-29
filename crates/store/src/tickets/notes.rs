@@ -1,13 +1,15 @@
 //! Notes on a ticket (RFC 0002, "Notes"): append-only text, the channel in which the owner
 //! answers and pm restates. [`note`] adds one, as one change of the repository space, with
-//! `createdBy` the member the database runs as and `createdAt` the instant to the microsecond;
-//! [`list`] reads a ticket's notes oldest first through `byTicket`. Nothing here changes a note
+//! `createdBy` the member the database runs as and `createdAt` the instant to the microsecond,
+//! and adds the tickets its text cites to the ticket's `mentions` in the same change, without
+//! touching the ticket's other fields ([`mentions`](super::mentions)); [`list`] reads a ticket's notes oldest first through `byTicket`. Nothing here changes a note
 //! once it is written.
 
 use nocentraldb::{Object, ObjectId, Value};
 
 use super::create::{me, repository};
-use super::keys;
+use super::keys::{self, TICKETS};
+use super::mentions;
 use super::time;
 use super::{NewNote, Note, TicketError};
 use crate::id::SpaceId;
@@ -23,7 +25,9 @@ pub(super) const BY_TICKET: &str = "byTicket";
 /// the note as `show` lists it.
 pub async fn note(opened: &Opened, new: NewNote) -> Result<Note, TicketError> {
     let (space_id, space) = repository(opened)?;
-    if opened.check_write(&space_id, NOTES).is_err() {
+    if opened.check_write(&space_id, NOTES).is_err()
+        || opened.check_write(&space_id, TICKETS).is_err()
+    {
         return Err(TicketError::NotATicketSpace { space: space_id });
     }
     let ticket = keys::resolve(opened, &space_id, &new.ticket).await?;
@@ -31,6 +35,7 @@ pub async fn note(opened: &Opened, new: NewNote) -> Result<Note, TicketError> {
         Some(text) => Some(reply_to(opened, &space_id, ticket, &new.ticket, text).await?),
         None => None,
     };
+    let mentions = mentions::cited(opened, &space_id, space, Some(ticket), &[&new.body]).await?;
     let me = me(space).await?.to_string();
     let now = time::now_micros();
     let mut id = None;
@@ -46,6 +51,9 @@ pub async fn note(opened: &Opened, new: NewNote) -> Result<Note, TicketError> {
                 values.push(("replyTo", Value::from(reply_to)));
             }
             id = Some(w.create(NOTES, values)?);
+            if let Some(added) = mentions::added(&mentions) {
+                w.update(TICKETS, ticket, [added])?;
+            }
             Ok(())
         })
         .await?;
