@@ -324,6 +324,7 @@ Each requirement this design rests on is either met, with the NoCentralDB RFC th
 
 ## What it does not do
 
+- **It does not yet say whether a record was edited or holds a conflict.** NoCentralDB 0.1 offers no `space.inspect`, so field conflicts and edits cannot be detected yet; only deleted objects can. Until it does, every `edited` and `conflict` key that RFC 0003, RFC 0005, RFC 0007 and RFC 0009 put in their JSON is `null`, never `false`, so a reader never sees a confident "not edited"; the key keeps its place, and NEX-203 fills it once NoCentralDB can inspect a space (decided by the owner, NEX-209).
 - **It does not protect one module from another.** Rights apply to a whole space: a writer of the repository space can change its tickets, its decisions and its status notes alike. A decision record is protected from being edited away by the design of nexus-flow's RFC 0003 and by the signatures, not by a right.
 - **It cannot add a member offline.** A member added on a machine that is offline becomes usable only once that change reaches the relay and the new member has synced. Until then the new session can do nothing in the space.
 - **A lost session loses its unsynced writes.** The keys and the database die with the container. Writes a session made but did not sync are gone; that is why `nxs session end` waits until nothing is unconfirmed, and why a session that dies without ending can lose its last writes.
@@ -367,6 +368,7 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - **A further device joins by NoCentralDB's pairing, in three commands** ("Joining a further device", "Public surfaces this RFC brings"). Decided by the owner on 2026-11-29 (NEX-206). Why: it matches NoCentralDB RFC 0010 and stays scriptable, so agents can drive it. *Not taken:* one interactive command that shows a QR code and waits, which agents cannot drive.
 - **`nxs session start` prints `member: null` until NoCentralDB gives a sub-agent its own id** ("Starting a role session", R16). Decided by the owner on 2026-11-29 (NEX-259). Why: NoCentralDB 0.1.0-beta.1 exposes no member id for a sub-agent before an admin adds it, nobody needs the id at start because pm adds a session by its invitation, and the field keeps its place. *Not taken:* computing the id from the invitation's bytes, which re-implements an SDK internal and breaks silently when the pin moves.
 - **`nxs session complete-pairing` prints `{session, member, invitation}`, and pm's session folder holds an empty `agent` mark** ("Starting pm", "The local data on disk", "Public surfaces this RFC brings"). Decided by the owner on 2026-11-29 (NEX-265). Why: pm reads one shape whether it started as a sub-agent or was paired, and step 4 needs only the certified invitation; NoCentralDB takes a member's kind only from the options a database is opened with, so without the mark a reopened pm could come back as the wrong kind. *Not taken:* the shape of `nxs device join` plus the invitation; keeping the layout and waiting for an SDK accessor for a database's own kind.
+- **`edited` and `conflict` are `null` until NoCentralDB can inspect a space** ("What it does not do"). Decided by the owner on 2026-11-29 (NEX-209). Why: NoCentralDB 0.1 cannot detect field conflicts or edits, and `null` says "not known" where `false` would claim "not edited" about a record that may have been edited. *Not taken:* `false`, which can be wrong; leaving the keys out, which changes the JSON's shape later.
 
 ## History
 
@@ -382,3 +384,4 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - 2026-11-29: the owner's answer to NEX-206 (the flags and JSON of `nxs device join` and `nxs device pair`) written into the text.
 - 2026-11-29: the owner's answer to NEX-259 (`member: null` in `nxs session start` until R16) written into the text.
 - 2026-11-29: the owner's answer to NEX-265 (`complete-pairing`'s JSON; pm's `agent` mark) written into the text.
+- 2026-11-29: the owner's answer to NEX-209 (`edited` and `conflict` are `null` until NoCentralDB can inspect a space) written into the text.
