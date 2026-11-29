@@ -1,11 +1,12 @@
 //! The tickets module on the seam (RFC 0002, "Commands, JSON and the seam"): an open engine
-//! creates a ticket, changes it, links work to it, adds a note to it, reads one back and lists
-//! them, the counterparts of `nxs ticket create`, `nxs ticket update`, `nxs ticket work`,
-//! `nxs ticket note`, `nxs ticket show` and `nxs ticket list`, with the derived state computed in
-//! the store. A note is append-only: the seam has no symbol that changes or deletes one.
+//! creates a ticket, changes it, claims, closes and reopens it, links work to it, adds a note to
+//! it, reads one back and lists them, the counterparts of `nxs ticket create`, `update`, `claim`,
+//! `close`, `reopen`, `work`, `note`, `show` and `list`, with the derived state computed in the
+//! store. A note is append-only: the seam has no symbol that changes or deletes one.
 
 use nexus_flow_store::tickets::{
-    self, NewNote, NewTicket, NewWork, Note, Ticket, TicketPage, TicketQuery, TicketUpdate,
+    self, NewNote, NewTicket, NewWork, Note, Ticket, TicketClose, TicketPage, TicketQuery,
+    TicketUpdate,
 };
 
 use crate::engine::{Engine, Error};
@@ -24,6 +25,29 @@ impl Engine {
     /// problem and writes nothing.
     pub async fn ticket_update(&self, key: &str, update: TicketUpdate) -> Result<Ticket, Error> {
         Ok(tickets::update(&self.opened, key, update).await?)
+    }
+
+    /// Claims the ticket `key` names, by key or object id: sets it `in_progress` and its assignee
+    /// to `assignee`, `member:<member id>` or `account:<account fingerprint>`, or to the member
+    /// the engine runs as when `None`, as one change (RFC 0002, "Who holds a ticket"). A closed
+    /// ticket is reopened first. Returns it as [`Engine::ticket`] reads it.
+    pub async fn ticket_claim(&self, key: &str, assignee: Option<&str>) -> Result<Ticket, Error> {
+        Ok(tickets::claim(&self.opened, key, assignee.map(str::to_owned)).await?)
+    }
+
+    /// Closes the ticket `key` names, by key or object id, with `close`'s reason and resolution,
+    /// `done` by default, as one change (RFC 0002, "Statuses, closing and reopening"): `done`
+    /// needs a work link, `replaced` the ticket that carries the work on. Returns it as
+    /// [`Engine::ticket`] reads it. A refusal writes nothing.
+    pub async fn ticket_close(&self, key: &str, close: TicketClose) -> Result<Ticket, Error> {
+        Ok(tickets::close(&self.opened, key, close).await?)
+    }
+
+    /// Reopens the closed ticket `key` names, by key or object id: clears its resolution,
+    /// replacement and closing time, keeps its work links, and adds `reason` as a note, as one
+    /// change. Returns it as [`Engine::ticket`] reads it. A refusal writes nothing.
+    pub async fn ticket_reopen(&self, key: &str, reason: &str) -> Result<Ticket, Error> {
+        Ok(tickets::reopen(&self.opened, key, reason.to_owned()).await?)
     }
 
     /// Adds `work` to the ticket `key` names, by key or object id, or updates its link with the

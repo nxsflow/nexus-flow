@@ -284,8 +284,9 @@ impl From<Ticket> for Record {
 }
 
 impl Render for Record {
-    /// `# <key> · <type> · <title>`, a list of the fields that are set, the description, design
-    /// and completion criterion under headings of their own when they are not empty, the work
+    /// `# <key> · <type> · <title>`, a list of the fields that are set, the description, design,
+    /// completion criterion and closing comment under headings of their own when they are not
+    /// empty, the work
     /// links, one line each, under `## Work`, and the notes, oldest first, under `## Notes`, each
     /// when there are any.
     fn markdown(&self) -> String {
@@ -300,6 +301,7 @@ impl Render for Record {
         };
         let list = |items: &[String]| (!items.is_empty()).then(|| items.join(", "));
         line("Resolution", self.row.resolution.clone());
+        line("Replaced by", self.replaced_by.clone());
         line("Priority", self.row.priority.map(|p| format!("P{p}")));
         line(
             "Assignee",
@@ -330,6 +332,10 @@ impl Render for Record {
             ("Description", &self.description),
             ("Design", &self.design),
             ("Completion criterion", &self.completion_criterion),
+            (
+                "Closing comment",
+                self.closing_comment.as_ref().unwrap_or(&String::new()),
+            ),
         ] {
             if !body.trim().is_empty() {
                 text.push_str(&format!("\n## {heading}\n\n{}\n", body.trim_end()));
