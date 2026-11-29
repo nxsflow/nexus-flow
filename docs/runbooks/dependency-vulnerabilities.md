@@ -161,3 +161,13 @@ session report on 6j6v.2dn0.
 
 Recorded on 2026-11-18, when RUSTSEC-2026-0543 turned `dependency-audit` red: no safe upgrade
 exists, and rmcp 3.11.0 still requires chrono.
+
+Recorded on 2026-11-29 by NEX-264, when RUSTSEC-2026-0620 turned `dependency-audit` red:
+
+| Advisory | Crate | Kind | Expires | Item |
+|---|---|---|---|---|
+| RUSTSEC-2026-0620 | curve25519-dalek 4.1.3, via nocentraldb (ncdb-core → ed25519-dalek 2.2) (nxs-v2) | vulnerability, AVX-512 backend only | 2027-02-28 | NEX-264 |
+
+4.1.3 selects the affected backend only when built with a nightly compiler, and every build of
+ours uses stable; no fixed 4.x exists. curve25519-dalek 5.0.0 moved to the fixed 5.1.0 in the
+same change.
