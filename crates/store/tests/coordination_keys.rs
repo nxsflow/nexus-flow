@@ -224,3 +224,25 @@ fn two_goals_with_one_key_fail_with_ambiguous_key_and_resolve_by_suffix() {
         );
     }
 }
+
+#[test]
+fn the_refusals_name_no_ticket_in_the_coordination_space() {
+    let group = Group::new("coordination-keys-messages");
+    group.goal("qa.3");
+    group.goal("qa.3");
+    let opened = group.open();
+
+    let unknown = block_on(coordination_keys::resolve(&opened, &group.space, "qa.2")).unwrap_err();
+    let shared = block_on(coordination_keys::resolve(&opened, &group.space, "qa.3")).unwrap_err();
+
+    assert_eq!(
+        unknown.to_string(),
+        "nothing in this space has the key qa.2"
+    );
+    assert!(
+        shared
+            .to_string()
+            .starts_with("qa.3 names 2 objects of this space: qa.3~"),
+        "{shared}"
+    );
+}
