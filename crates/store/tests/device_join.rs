@@ -132,3 +132,32 @@ fn a_device_that_belongs_to_an_account_is_refused_and_keeps_its_database() {
     assert_eq!(block_on(members::list(&setup.first())).unwrap(), before);
     cleanup(&base);
 }
+
+#[test]
+fn the_paired_device_gets_a_record_with_the_pairing_devices_role_and_its_own_tag() {
+    let (base, setup) = Setup::new("device-join-record");
+    let requested = block_on(device_join::request(
+        &setup.repo,
+        &setup.new,
+        keys(&setup.new),
+    ))
+    .unwrap();
+    let first = setup.first();
+
+    let paired = block_on(device_join::pair(&first, &requested.invitation)).unwrap();
+
+    let listed = block_on(members::list(&first)).unwrap();
+    let owner = listed
+        .iter()
+        .find(|m| Some(&m.member) != paired.member_id.as_ref())
+        .unwrap();
+    let joined = listed
+        .iter()
+        .find(|m| Some(&m.member) == paired.member_id.as_ref())
+        .unwrap();
+    assert_eq!(owner.role.as_deref(), Some(members::OWNER));
+    assert_eq!(joined.role, owner.role, "{listed:?}");
+    assert!(joined.tag.is_some(), "{listed:?}");
+    assert_ne!(joined.tag, owner.tag, "{listed:?}");
+    cleanup(&base);
+}
