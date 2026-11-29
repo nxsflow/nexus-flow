@@ -221,6 +221,7 @@ GENESIS.md reserves these for the owner. The command names are `nxs goal add|lis
     - `position`: its place in the order, `1` for the first, or `null` when it is not in focus.
     - `status_at`, `status_comment`, `status_by`, `owner`, `created_at`, `created_by`, `conflict`.
     - `tickets`: the number of this repository's tickets with a current `serves` reference to it, or `null` without a repository space.
+  - `nxs goal add` prints the new goal as `nxs goal show` prints it, as `nxs ticket create` prints what `nxs ticket show` prints (decided by the owner, NEX-274).
   - `nxs goal show` adds:
     - `description`.
     - `tickets` as a list instead of a number, each with RFC 0002's `id`, `key`, `title`, `status`, `ready`, `done` and `on_main`.
@@ -295,9 +296,11 @@ None. The owner answered them on 2026-11-20 (NEX-58 to NEX-64), and the answers 
 ## Decisions
 
 - **A role session never reads the coordination space** ("A member who reads one space but not the other", "A worked example", "What it does not do"). Decided by the owner on 2026-11-20 (NEX-82), with RFC 0009 (#158). This RFC had given role sessions a row of their own "once it reads the coordination space", after NEX-47; under NEX-82 a role session sees only copies of the requests its tickets wait for, in an ad-hoc space pm gives it, so it always has `focus: null`. Why: pm, a writer of the coordination space, cannot add members there, and a coder would read every request and goal of the group. *Not taken:* role sessions as readers of the coordination space.
+- **`nxs goal add` prints the goal as `nxs goal show` does** ("Public surfaces this RFC brings"). Decided by the owner on 2026-11-29 (NEX-274). Why: a writing command prints what its `show` prints, as `ticket create` does, so an agent reads one shape. *Not taken:* the goal as one row of `nxs goal list`.
 
 ## History
 
 - 2026-11-17: published as a draft in #161.
 - 2026-11-20: decided by the owner (NEX-58 to NEX-64), in #161.
 - 2026-11-20: what a role session sees of goals corrected to RFC 0009's final design (see "Decisions"), in #173 (NEX-83).
+- 2026-11-29: the owner's answer to NEX-274 (`goal add` prints `show`'s record) written into the text.
