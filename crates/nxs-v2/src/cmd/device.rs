@@ -1,0 +1,158 @@
+//! `nxs device join --request`, `nxs device join --answer <code>` and `nxs device pair
+//! <invitation>` (RFC 0001, "Joining a further device", "Public surfaces this RFC brings"),
+//! through the seam's `Engine::device_join_request`, `device_join_complete` and `device_pair`.
+//!
+//! Each prints `member_id`, `account_fingerprint` and `state`, `waiting` or `paired`, with the
+//! text the next step takes (working assumption of NEX-275):
+//!
+//! - `join --request`, on the new device, opens its database for pairing and adds `invitation`,
+//!   which `device pair` takes. `member_id` is `null` until NoCentralDB can say it (RFC 0001,
+//!   R16), and `account_fingerprint` is `null`: the device has no account yet. A device that
+//!   belongs to an account already is refused with `conflict`.
+//! - `pair`, on a device of the account, pairs the new device and adds `answer`, which `join
+//!   --answer` takes. NoCentralDB adds the new device as admin to every space where this device
+//!   is an admin, and this device writes its record there with its own role; `member_id` is the
+//!   new device's, `null` when it was added to no space.
+//! - `join --answer`, on the new device, completes the pairing and adds `invitation`, which now
+//!   carries the account's certificate, for an admin of another space to add it with `nxs member
+//!   add`.
+
+use std::path::Path;
+
+use clap::{Args, Subcommand};
+use nexus_flow_seam::{DataDirError, DeviceJoining, DevicePaired, Engine, Options};
+use serde::Serialize;
+
+use crate::block_on::block_on;
+use crate::error::CliError;
+use crate::output::Render;
+
+/// The verbs of `nxs device`.
+#[derive(Debug, Subcommand)]
+pub enum DeviceCommand {
+    /// On a new device: print its invitation with --request, or complete its pairing with
+    /// --answer.
+    Join(JoinArgs),
+    /// On a device of the account: pair the new device of the invitation, and print the answer.
+    Pair(PairArgs),
+}
+
+/// The arguments of `nxs device join`: exactly one of `--request` and `--answer`.
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false)]
+pub struct JoinArgs {
+    /// Open this device's database for pairing, and print its invitation.
+    #[arg(long)]
+    request: bool,
+    /// Complete this device's pairing with the answer `nxs device pair` printed (`ncdb-pair-…`).
+    #[arg(long, value_name = "code")]
+    answer: Option<String>,
+}
+
+/// The arguments of `nxs device pair`.
+#[derive(Debug, Args)]
+pub struct PairArgs {
+    /// The invitation `nxs device join --request` printed (`ncdb-invite-…`).
+    invitation: String,
+}
+
+/// What `nxs device` prints.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Printed {
+    /// The new device, from `join`.
+    Joining {
+        member_id: Option<String>,
+        account_fingerprint: Option<String>,
+        state: &'static str,
+        invitation: String,
+    },
+    /// The device `pair` paired.
+    Paired {
+        member_id: Option<String>,
+        account_fingerprint: Option<String>,
+        state: &'static str,
+        answer: String,
+    },
+}
+
+/// Runs `nxs device <verb>` in `dir`.
+pub fn run(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    command: DeviceCommand,
+) -> Result<Printed, CliError> {
+    Ok(match command {
+        DeviceCommand::Join(JoinArgs { answer: None, .. }) => {
+            block_on(Engine::device_join_request_with(dir, options()?))?.into()
+        }
+        DeviceCommand::Join(JoinArgs {
+            answer: Some(answer),
+            ..
+        }) => block_on(Engine::device_join_complete_with(dir, options()?, &answer))?.into(),
+        DeviceCommand::Pair(args) => {
+            let engine = block_on(Engine::open_with(dir, options()?))?;
+            block_on(engine.device_pair(&args.invitation))?.into()
+        }
+    })
+}
+
+impl From<DeviceJoining> for Printed {
+    fn from(joining: DeviceJoining) -> Self {
+        Printed::Joining {
+            member_id: joining.member_id,
+            account_fingerprint: joining.account_fingerprint,
+            state: joining.state.as_str(),
+            invitation: joining.invitation,
+        }
+    }
+}
+
+impl From<DevicePaired> for Printed {
+    fn from(paired: DevicePaired) -> Self {
+        Printed::Paired {
+            member_id: paired.member_id,
+            account_fingerprint: paired.account_fingerprint,
+            state: paired.state.as_str(),
+            answer: paired.answer,
+        }
+    }
+}
+
+impl Render for Printed {
+    fn markdown(&self) -> String {
+        let shown = |value: &Option<String>, missing: &str| match value {
+            Some(value) => format!("`{value}`"),
+            None => missing.to_owned(),
+        };
+        match self {
+            Printed::Joining {
+                member_id,
+                account_fingerprint,
+                state,
+                invitation,
+            } => {
+                let next = if *state == "waiting" {
+                    "Hand the invitation to one of your devices, which pairs it with `nxs device pair`; then run `nxs device join --answer <code>` here."
+                } else {
+                    "This device belongs to the account. An admin of a space it is not in yet adds it with `nxs member add <invitation>`."
+                };
+                format!(
+                    "- member_id {}\n- account_fingerprint {}\n- state {state}\n- invitation `{invitation}`\n\n{next}\n",
+                    shown(member_id, "unknown yet"),
+                    shown(account_fingerprint, "none yet"),
+                )
+            }
+            Printed::Paired {
+                member_id,
+                account_fingerprint,
+                state,
+                answer,
+            } => format!(
+                "- member_id {}\n- account_fingerprint {}\n- state {state}\n- answer `{answer}`\n\nHand the answer to the new device, which completes its pairing with `nxs device join --answer <code>`.\n",
+                shown(member_id, "unknown: it was added to no space"),
+                shown(account_fingerprint, "none"),
+            ),
+        }
+    }
+}
