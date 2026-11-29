@@ -46,7 +46,7 @@ fn an_engine_archives_an_epic_and_unarchives_it_through_its_child() {
     let child = create(&engine, "feature", Some(&epic));
     cancel(&engine, &epic);
 
-    let refused = block_on(engine.ticket_archive(&[epic.clone()])).unwrap();
+    let refused = block_on(engine.ticket_archive(std::slice::from_ref(&epic))).unwrap();
     assert_eq!(
         refused.outcomes[0].reason,
         Some(ArchiveReason::HasOpenDescendants)
@@ -55,14 +55,14 @@ fn an_engine_archives_an_epic_and_unarchives_it_through_its_child() {
     assert_eq!(block_on(engine.ticket(&epic)).unwrap().archived_at, None);
 
     cancel(&engine, &child);
-    let archived = block_on(engine.ticket_archive(&[epic.clone()])).unwrap();
+    let archived = block_on(engine.ticket_archive(std::slice::from_ref(&epic))).unwrap();
     assert_eq!(archived.affected, vec![epic.clone(), child.clone()]);
     assert!(block_on(engine.ticket(&child))
         .unwrap()
         .archived_at
         .is_some());
 
-    let shown = block_on(engine.ticket_unarchive(&[child.clone()])).unwrap();
+    let shown = block_on(engine.ticket_unarchive(std::slice::from_ref(&child))).unwrap();
     assert_eq!(shown.affected, vec![epic.clone(), child.clone()]);
     assert_eq!(block_on(engine.ticket(&epic)).unwrap().archived_at, None);
     fs::remove_dir_all(base).unwrap();

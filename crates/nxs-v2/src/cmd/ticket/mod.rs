@@ -1,6 +1,8 @@
 //! `nxs ticket` (RFC 0002, "Commands, JSON and the seam"): one noun and a verb. `create` writes a
 //! ticket through `Engine::ticket_create`, `update` changes one through `Engine::ticket_update`,
-//! `claim`, `close` and `reopen` move one through its lifecycle ([`lifecycle`]), `work` links work
+//! `claim`, `close` and `reopen` move one through its lifecycle ([`lifecycle`]), `archive` and
+//! `unarchive` hide and show tickets with v1's cascades and print v1's batch result
+//! ([`archive`]), `work` links work
 //! to one through `Engine::ticket_work`, `show` reads one through `Engine::ticket`, and each of
 //! them prints the ticket as one record ([`record`]); `note` adds a note through
 //! `Engine::ticket_note` and prints the note as `show` lists it; `list` lists tickets through
@@ -17,6 +19,7 @@ use crate::error::{CliError, Kind};
 use crate::output::Format;
 use crate::Outcome;
 
+mod archive;
 mod create;
 mod lanes;
 mod lifecycle;
@@ -42,6 +45,10 @@ pub enum TicketCommand {
     Close(lifecycle::CloseArgs),
     /// Open a closed ticket again, with the reason as a note; its work links stay.
     Reopen(lifecycle::ReopenArgs),
+    /// Archive closed tickets: each with its whole subtree, only when all of it is closed.
+    Archive(archive::ArchiveArgs),
+    /// Unarchive archived tickets: each with the archived tickets above it, not its children.
+    Unarchive(archive::ArchiveArgs),
     /// Add a note to a ticket; `-` reads its text from stdin. A note is never changed.
     Note(note::NoteArgs),
     /// List tickets, narrowed by the filters given, in key order or ranked, whole or by pages.
@@ -94,6 +101,12 @@ pub fn run(
         }
         TicketCommand::Reopen(args) => {
             lifecycle::reopen(dir, options, args).map(|r| format.render(&r))
+        }
+        TicketCommand::Archive(args) => {
+            archive::archive(dir, options, args).map(|p| format.render(&p))
+        }
+        TicketCommand::Unarchive(args) => {
+            archive::unarchive(dir, options, args).map(|p| format.render(&p))
         }
         TicketCommand::Note(args) => {
             note::run(dir, options, args, stdin).map(|n| format.render(&n))
