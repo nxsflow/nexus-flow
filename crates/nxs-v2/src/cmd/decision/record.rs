@@ -1,8 +1,10 @@
-//! A decision in full as `nxs decision add`, `show` and `list --full` print it (RFC 0003,
-//! "Reading decisions"): JSON with the RFC's fields in its order, and Markdown as a file in
-//! `factory/decisions/` reads.
+//! What `nxs decision` prints (RFC 0003, "Reading decisions"): a decision in full as `add`,
+//! `show` and `list --full` print it, as JSON with the RFC's fields in its order and as Markdown
+//! the way a file in `factory/decisions/` reads ([`Full`]); an index line as `list` prints it, as
+//! JSON with the first eight of those fields and as the line `cargo xtask decisions --index`
+//! prints with the decision's key at its end ([`Line`]); and a list of either ([`List`]).
 
-use nexus_flow_seam::{Decision, Linked};
+use nexus_flow_seam::{Decision, DecisionIndexLine, Linked};
 use serde::Serialize;
 
 use crate::output::Render;
@@ -106,12 +108,6 @@ impl Render for Full {
             self.instead_of,
             self.topics.join(", ")
         );
-        let handles = |list: &[LinkedRow]| {
-            list.iter()
-                .map(|l| l.handle.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
         if !self.supersedes.is_empty() {
             text.push_str(&format!("- Supersedes: {}\n", handles(&self.supersedes)));
         }
@@ -131,4 +127,98 @@ impl Render for Full {
         }
         text
     }
+}
+
+/// One index line, as RFC 0003, "Reading decisions", prints it: the first eight fields of the
+/// decision in full.
+#[derive(Debug, Serialize)]
+pub struct Line {
+    id: String,
+    handle: String,
+    date: String,
+    tickets: String,
+    title: String,
+    in_force: bool,
+    on_main: Option<bool>,
+    superseded_by: Vec<LinkedRow>,
+    /// The key the Markdown line ends with: the handle, or the object id where the local copy
+    /// holds another decision of the same handle.
+    #[serde(skip)]
+    key: String,
+}
+
+impl Line {
+    /// The index line `line`, whose Markdown ends with its handle, or with its object id when
+    /// `shared`.
+    pub fn new(line: DecisionIndexLine, shared: bool) -> Line {
+        Line {
+            key: if shared {
+                line.id.clone()
+            } else {
+                line.handle.clone()
+            },
+            id: line.id,
+            handle: line.handle,
+            date: line.date,
+            tickets: line.tickets,
+            title: line.title,
+            in_force: line.in_force,
+            on_main: line.on_main,
+            superseded_by: linked(line.superseded_by),
+        }
+    }
+}
+
+impl Render for Line {
+    /// `date · tickets · title`, then ` · superseded by <handles>` when it is superseded and
+    /// ` · not yet on main` when it is known not to be, and ` · <handle or id>` last.
+    fn markdown(&self) -> String {
+        let mut text = format!("{} · {} · {}", self.date, self.tickets, self.title);
+        if !self.superseded_by.is_empty() {
+            text.push_str(" · superseded by ");
+            text.push_str(&handles(&self.superseded_by));
+        }
+        if self.on_main == Some(false) {
+            text.push_str(" · not yet on main");
+        }
+        text.push_str(" · ");
+        text.push_str(&self.key);
+        text.push('\n');
+        text
+    }
+}
+
+/// What `nxs decision list` prints: `{ "decisions": [ … ] }` in JSON, and in Markdown the index
+/// lines one per line, or the decisions in full separated by a blank line.
+#[derive(Debug, Serialize)]
+pub struct List<T> {
+    pub decisions: Vec<T>,
+}
+
+/// What separates two decisions in a list's Markdown.
+pub trait Gap {
+    const GAP: &'static str;
+}
+
+impl Gap for Full {
+    /// A blank line, as `cargo xtask decisions` separates decisions in full.
+    const GAP: &'static str = "\n";
+}
+
+impl Gap for Line {
+    const GAP: &'static str = "";
+}
+
+impl<T: Render + Gap> Render for List<T> {
+    fn markdown(&self) -> String {
+        let blocks: Vec<String> = self.decisions.iter().map(Render::markdown).collect();
+        blocks.join(T::GAP)
+    }
+}
+
+fn handles(list: &[LinkedRow]) -> String {
+    list.iter()
+        .map(|l| l.handle.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
