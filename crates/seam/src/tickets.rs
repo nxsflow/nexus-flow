@@ -5,7 +5,7 @@
 //! store. A note is append-only: the seam has no symbol that changes or deletes one.
 
 use nexus_flow_store::tickets::{
-    self, NewNote, NewTicket, NewWork, Note, Ticket, TicketClose, TicketPage, TicketQuery,
+    self, NewNote, NewTicket, NewWork, NextPage, Note, Ticket, TicketClose, TicketQuery,
     TicketUpdate,
 };
 
@@ -74,7 +74,7 @@ impl Engine {
     /// The tickets of the repository space that `query` asks for, as `nxs ticket list` prints
     /// them: one page, each ticket with the fields of `list` and its derived state, and the
     /// fields `show` adds empty. A filter that names no status, type, sort or ticket is refused.
-    pub async fn tickets(&self, query: TicketQuery) -> Result<TicketPage, Error> {
+    pub async fn tickets(&self, query: TicketQuery) -> Result<NextPage, Error> {
         Ok(tickets::list(&self.opened, query).await?)
     }
 }

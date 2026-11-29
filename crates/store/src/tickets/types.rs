@@ -258,14 +258,18 @@ pub struct TicketQuery {
     pub token: Option<String>,
 }
 
-/// One page of what a [`TicketQuery`] lists.
+/// One page of what a [`TicketQuery`] lists, as v1's `NextPage` is (the owner, NEX-256).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TicketPage {
+#[non_exhaustive]
+pub struct NextPage {
     /// The tickets of the page, in the query's order, each with the fields of `list` and its
     /// derived state; the fields `show` adds are empty.
     pub items: Vec<Ticket>,
     /// How many tickets the whole list holds.
     pub total: usize,
+    /// The position of the page's first ticket in the whole list: `0` for every first page, and
+    /// for every answer that does not paginate.
+    pub start: usize,
     /// The token of the next page; `None` on the last page and without `paginate`.
     pub next_token: Option<String>,
     /// The token given no longer answered, because the list changed since or the token is none

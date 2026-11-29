@@ -15,7 +15,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{Ticket, TicketPage};
+use super::{NextPage, Ticket};
 
 /// How many lists the cache keeps at most.
 const KEPT: usize = 64;
@@ -34,14 +34,14 @@ pub(super) fn cut(
     fingerprint: &str,
     mut items: Vec<Ticket>,
     cut: Cut,
-) -> TicketPage {
+) -> NextPage {
     let total = items.len();
     let Some(size) = cut.limit.filter(|_| cut.paginate) else {
         items.truncate(cut.limit.unwrap_or(total));
-        return TicketPage {
+        return NextPage {
             items,
             total,
-            ..TicketPage::default()
+            ..NextPage::default()
         };
     };
     let text = snapshot(fingerprint, &items);
@@ -58,9 +58,10 @@ pub(super) fn cut(
         }
         format!("{digest}.{end}")
     });
-    TicketPage {
+    NextPage {
         items: items.drain(start..end).collect(),
         total,
+        start,
         next_token,
         restarted,
     }

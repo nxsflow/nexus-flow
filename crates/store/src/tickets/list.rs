@@ -18,7 +18,7 @@ use super::pages::{self, Cut};
 use super::rank::by_rank;
 use super::show::BY_UPDATED_AT;
 use super::summary::{by_key, strings, summary, text};
-use super::{TicketError, TicketPage, TicketQuery};
+use super::{NextPage, TicketError, TicketQuery};
 use crate::derived::on_main::Main;
 use crate::members::{self, OWNER};
 use crate::opened::Opened;
@@ -36,7 +36,7 @@ const SORTS: [&str; 2] = ["id", RANK];
 const STATUSES: [&str; 3] = ["open", "in_progress", "closed"];
 
 /// The tickets of the repository space of `opened` that `query` asks for.
-pub async fn list(opened: &Opened, query: TicketQuery) -> Result<TicketPage, TicketError> {
+pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, TicketError> {
     check(&query)?;
     let (space, held) = repository(opened)?;
     let within = match &query.within {
