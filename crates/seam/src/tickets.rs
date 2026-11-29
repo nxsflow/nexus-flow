@@ -1,12 +1,13 @@
 //! The tickets module on the seam (RFC 0002, "Commands, JSON and the seam"): an open engine
-//! creates a ticket, changes it, claims, closes and reopens it, links work to it, adds a note to
-//! it, reads one back and lists them, the counterparts of `nxs ticket create`, `update`, `claim`,
-//! `close`, `reopen`, `work`, `note`, `show`, `list` and the lanes, `next` among them, with the
+//! creates a ticket, changes it, claims, closes and reopens it, archives and unarchives tickets,
+//! links work to it, adds a note to it, reads one back and lists them, the counterparts of
+//! `nxs ticket create`, `update`, `claim`, `close`, `reopen`, `archive`, `unarchive`, `work`,
+//! `note`, `show`, `list` and the lanes, `next` among them, with the
 //! derived state computed in the store. A note is append-only: the seam has no symbol that changes or deletes one.
 
 use nexus_flow_store::tickets::{
-    self, NewNote, NewTicket, NewWork, NextPage, Note, Ticket, TicketClose, TicketQuery,
-    TicketUpdate,
+    self, BatchResult, NewNote, NewTicket, NewWork, NextPage, Note, Ticket, TicketClose,
+    TicketQuery, TicketUpdate,
 };
 
 use crate::engine::{Engine, Error};
@@ -48,6 +49,21 @@ impl Engine {
     /// change. Returns it as [`Engine::ticket`] reads it. A refusal writes nothing.
     pub async fn ticket_reopen(&self, key: &str, reason: &str) -> Result<Ticket, Error> {
         Ok(tickets::reopen(&self.opened, key, reason.to_owned()).await?)
+    }
+
+    /// Archives each ticket `keys` names, by key or object id, with v1's cascade down (RFC 0002,
+    /// "Statuses, closing and reopening"): a closed ticket and its whole subtree, only when every
+    /// ticket in it is closed or archived already. Each root succeeds or fails on its own, with
+    /// v1's reason; a failing root writes nothing of its subtree, and the batch is one change.
+    pub async fn ticket_archive(&self, keys: &[String]) -> Result<BatchResult, Error> {
+        Ok(tickets::archive(&self.opened, keys).await?)
+    }
+
+    /// Unarchives each archived ticket `keys` names, by key or object id, with v1's cascade up:
+    /// every archived ticket above it, never its children. Each root succeeds or fails on its
+    /// own, and the batch is one change.
+    pub async fn ticket_unarchive(&self, keys: &[String]) -> Result<BatchResult, Error> {
+        Ok(tickets::unarchive(&self.opened, keys).await?)
     }
 
     /// Adds `work` to the ticket `key` names, by key or object id, or updates its link with the

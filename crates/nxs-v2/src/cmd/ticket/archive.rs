@@ -1,0 +1,116 @@
+//! `nxs ticket archive <key>...` and `nxs ticket unarchive <key>...` (RFC 0002, "Statuses,
+//! closing and reopening"), through `Engine::ticket_archive` and `Engine::ticket_unarchive`, with
+//! v1's cascades: archiving hides a closed epic with its subtree only when all of it is closed,
+//! unarchiving shows a ticket with the archived tickets above it. Each prints v1's batch result,
+//! `{"<verb>": [keys], "results": [{id, status, reason}]}`, and exits 0 when the batch ran, a
+//! refused root included, as v1's `nxf archive` does.
+
+use std::path::Path;
+
+use clap::Args;
+use nexus_flow_seam::{BatchResult, DataDirError, Engine, Options};
+use serde::ser::{SerializeMap, SerializeStruct};
+use serde::{Serialize, Serializer};
+
+use crate::block_on::block_on;
+use crate::error::CliError;
+use crate::output::Render;
+
+/// The arguments of `nxs ticket archive` and `nxs ticket unarchive`.
+#[derive(Debug, Args)]
+pub struct ArchiveArgs {
+    /// The tickets' keys, such as ka.42, or their object ids; each is a root of the cascade.
+    #[arg(required = true, value_name = "key")]
+    keys: Vec<String>,
+}
+
+/// A batch's result as v1 prints it, under the verb's own word.
+pub struct Printed {
+    verb: &'static str,
+    result: BatchResult,
+}
+
+pub fn archive(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    args: ArchiveArgs,
+) -> Result<Printed, CliError> {
+    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let result = block_on(engine.ticket_archive(&args.keys))?;
+    Ok(Printed {
+        verb: "archived",
+        result,
+    })
+}
+
+pub fn unarchive(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    args: ArchiveArgs,
+) -> Result<Printed, CliError> {
+    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let result = block_on(engine.ticket_unarchive(&args.keys))?;
+    Ok(Printed {
+        verb: "unarchived",
+        result,
+    })
+}
+
+/// One root's outcome, as v1 prints it: `status` the verb, or `failed` with a `reason`.
+struct Outcome<'a> {
+    id: &'a str,
+    status: &'static str,
+    reason: Option<&'static str>,
+}
+
+impl Serialize for Outcome<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut outcome = serializer.serialize_struct("Outcome", 3)?;
+        outcome.serialize_field("id", self.id)?;
+        outcome.serialize_field("status", self.status)?;
+        outcome.serialize_field("reason", &self.reason)?;
+        outcome.end()
+    }
+}
+
+impl Printed {
+    fn outcomes(&self) -> impl Iterator<Item = Outcome<'_>> {
+        self.result.outcomes.iter().map(|o| Outcome {
+            id: &o.id,
+            status: if o.ok { self.verb } else { "failed" },
+            reason: o.reason.map(|r| r.code()),
+        })
+    }
+}
+
+impl Serialize for Printed {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let results: Vec<Outcome<'_>> = self.outcomes().collect();
+        let mut map = serializer.serialize_map(Some(2))?;
+        map.serialize_entry(self.verb, &self.result.affected)?;
+        map.serialize_entry("results", &results)?;
+        map.end()
+    }
+}
+
+impl Render for Printed {
+    /// v1's lines: what the batch changed, or `nothing <verb>`, then each refused root.
+    fn markdown(&self) -> String {
+        let affected = &self.result.affected;
+        let mut text = if affected.is_empty() {
+            format!("nothing {}\n", self.verb)
+        } else {
+            format!(
+                "{} {} ({} items)\n",
+                self.verb,
+                affected.join(", "),
+                affected.len()
+            )
+        };
+        for outcome in self.outcomes().filter(|o| o.reason.is_some()) {
+            let reason = outcome.reason.unwrap_or("failed");
+            text.push_str(&format!("failed {}: {reason}\n", outcome.id));
+        }
+        text
+    }
+}
