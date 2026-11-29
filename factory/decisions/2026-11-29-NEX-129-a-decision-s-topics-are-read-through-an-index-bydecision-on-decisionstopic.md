@@ -1,0 +1,6 @@
+# 2026-11-29 · NEX-129 · A decision's topics are read through an index byDecision on decisionsTopic
+
+- Decided by: coder on NEX-129
+- Why: `nxs decision show` and `list --full` print a decision's topics, and NoCentralDB 0.1.0-beta.1 reads objects only by id or through a declared index with its whole equality prefix fixed. `byTopic` fixes the topic, so it cannot list the topics of one decision, and the decision itself holds none. `decisionsTopic` gets `byDecision` on `decision`, `equal: 1`, `scope: "space"`. Adding an index is additive (model version 11, the same model id), and the topics written before it are found by it too. No command or seam symbol names it. Subjects need no new index: their labels are the stored `tickets`, ranges expanded, and `byLabel` finds each. The decisions a decision supersedes come from every supersession, read once through `byDate`, which "in force" reads anyway.
+- Instead of: indexes `byDecision` on `decisionsSubject` and `decisionsSupersession` as well, model changes for reads the RFC's indexes already serve; or a topics field on the decision, which RFC 0003, "The collections", leaves out because a set cannot be indexed.
+- Topics: decisions, model, store, v2

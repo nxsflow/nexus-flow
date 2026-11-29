@@ -101,7 +101,7 @@ async fn superseded_by(
 }
 
 /// Whether the stored decision `object` is on main as `main` reads it.
-async fn on_main(
+pub(super) async fn on_main(
     opened: &Opened,
     space: &SpaceId,
     object: &Object,
@@ -162,6 +162,6 @@ fn first_label(tickets: &str) -> Option<&str> {
     (!first.is_empty() && first != "no ticket").then_some(first)
 }
 
-fn text(object: &Object, field: &str) -> Result<String, DecisionError> {
+pub(super) fn text(object: &Object, field: &str) -> Result<String, DecisionError> {
     Ok(object.get::<&str>(field)?.unwrap_or_default().to_owned())
 }

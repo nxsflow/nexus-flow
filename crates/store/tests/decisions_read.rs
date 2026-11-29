@@ -147,19 +147,19 @@ fn ticket_topic_and_since_select_and_combine() {
 
     assert_eq!(
         read(filter(Some("NEX-7"), None, None)),
-        [&one.handle, &two.handle]
+        [one.handle.clone(), two.handle.clone()]
     );
     assert_eq!(
         read(filter(None, Some("nxs"), None)),
-        [&two.handle, &three.handle]
+        [two.handle.clone(), three.handle.clone()]
     );
     assert_eq!(
         read(filter(None, None, Some("2026-11-22"))),
-        [&two.handle, &three.handle]
+        [two.handle.clone(), three.handle.clone()]
     );
     assert_eq!(
         read(filter(Some("NEX-7"), Some("nxs"), None)),
-        [&two.handle]
+        [two.handle.clone()]
     );
     assert_eq!(
         read(filter(Some("NEX-8"), None, Some("2026-11-21"))),
@@ -167,7 +167,7 @@ fn ticket_topic_and_since_select_and_combine() {
     );
     assert_eq!(
         read(filter(None, Some("nxs"), Some("2026-11-23"))),
-        [&three.handle]
+        [three.handle.clone()]
     );
     assert!(read(filter(Some("NEX-99"), None, None)).is_empty());
 }

@@ -70,6 +70,8 @@ export const decisions = {
           equal: 1,
           ...space,
         }),
+        // The topics of one decision: `nxs decision show` and `list --full` read them by it.
+        byDecision: nc.index(["decision"], { equal: 1, ...space }),
       },
     },
   ),

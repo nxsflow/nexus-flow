@@ -115,7 +115,11 @@ pub async fn add(opened: &Opened, new: NewDecision) -> Result<Decision, Decision
         decided_by,
         why: checked.why,
         instead_of: checked.instead_of,
-        topics: checked.topics,
+        topics: {
+            let mut topics = checked.topics;
+            topics.sort();
+            topics
+        },
         body: checked.body,
         supersedes: supersedes.into_iter().map(|(_, linked)| linked).collect(),
         superseded_by: derived.superseded_by,
@@ -319,7 +323,7 @@ async fn find(opened: &Opened, space: &SpaceId, key: &str) -> Result<Object, Dec
     }
 }
 
-async fn by_handle(
+pub(super) async fn by_handle(
     opened: &Opened,
     space: &SpaceId,
     handle: &str,
