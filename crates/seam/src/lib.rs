@@ -30,8 +30,9 @@ pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};
 pub use nexus_flow_store::sync::{Behind, SpaceBehind, SyncError, SyncStatus};
 pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
 pub use nexus_flow_store::tickets::{
-    Derived, Edge, FocusGoal, Holder, NewNote, NewTicket, NewWork, NextPage, Note, Reference,
-    Ticket, TicketClose, TicketError, TicketQuery, TicketRequest, TicketUpdate, WorkLink,
+    ArchiveReason, BatchResult, Derived, Edge, FocusGoal, Holder, NewNote, NewTicket, NewWork,
+    NextPage, Note, Reference, RootOutcome, Ticket, TicketClose, TicketError, TicketQuery,
+    TicketRequest, TicketUpdate, WorkLink,
 };
 
 /// The store's test helpers, for the tests of the crates above the seam: invitations of members
