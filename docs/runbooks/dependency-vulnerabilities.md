@@ -168,6 +168,18 @@ session report on 6j6v.2dn0.
 Recorded on 2026-11-18, when RUSTSEC-2026-0543 turned `dependency-audit` red: no safe upgrade
 exists, and rmcp 3.11.0 still requires chrono.
 
+Recorded on 2026-11-21 by NEX-88, when the NoCentralDB SDK brought in zbus 5:
+
+| Advisory | Crate | Kind | Expires | Item |
+|---|---|---|---|---|
+| RUSTSEC-2026-0370 | zvariant 5.15.1, via nocentraldb (zbus-secret-service-keyring-store → secret-service → zbus 5.19) (nxs-v2) | unmaintained | 2027-02-21 | NEX-214 |
+| RUSTSEC-2026-0371 | zbus_names 4.3.5, via the same path (nxs-v2) | unmaintained | 2027-02-21 | NEX-214 |
+| RUSTSEC-2026-0372 | zvariant_derive 5.15.1, via the same path (nxs-v2) | unmaintained | 2027-02-21 | NEX-214 |
+
+The three crates were merged into zbus 6, and reach us only through nocentraldb's Linux keyring
+store, which pins zbus 5; no safe upgrade exists. NEX-214 drops all three at the pin move that
+takes NoCentralDB's zbus 6 keystore.
+
 Recorded on 2026-11-29 by NEX-264, when RUSTSEC-2026-0620 turned `dependency-audit` red:
 
 | Advisory | Crate | Kind | Expires | Item |
