@@ -178,6 +178,20 @@ fn pm_is_added_to_the_coordination_space_too_with_its_record() {
 }
 
 #[test]
+fn pm_gets_its_tag_in_the_coordination_space_too() {
+    let repo = Repo::new("member-add-coordination-tag");
+    let coordination = block_on(testing::create_space(&repo.data, keys(&repo.data))).to_string();
+    name_coordination(&repo, &coordination);
+    let invitation = repo.agent("pm");
+
+    let added = repo.add_tagged(&invitation, "pm", "pq").unwrap();
+
+    let there = coordination_members(&repo, &coordination);
+    assert_eq!(find(&there, &added.member).tag.as_deref(), Some("pq"));
+    assert_eq!(find(&repo.list(), &added.member).tag.as_deref(), Some("pq"));
+}
+
+#[test]
 fn a_role_session_is_not_added_to_the_coordination_space() {
     let repo = Repo::new("member-add-coordination-session");
     let coordination = block_on(testing::create_space(&repo.data, keys(&repo.data))).to_string();
