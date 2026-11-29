@@ -1,12 +1,14 @@
 //! `nxs member add <invitation> --role <role> [--ticket <ref>] [--tag <tag>]`, `nxs member remove
-//! <member>`, `nxs member retag <member> <tag>` and `nxs member list` (RFC 0001, "Members", "The
-//! role record", "Public surfaces this RFC brings"; RFC 0002, "Ticket ids"), through the seam's
-//! `Engine::member_add`, `member_remove`, `member_retag` and `members`.
+//! <member>`, `nxs member retag <member> <tag>`, `nxs member pair <request>` and `nxs member list`
+//! (RFC 0001, "Members", "The role record", "Starting pm", "Public surfaces this RFC brings"; RFC
+//! 0002, "Ticket ids"), through the seam's `Engine::member_add`, `member_remove`, `member_retag`,
+//! `member_pair` and `members`.
 //!
 //! `list` prints every current member of the repository space, in member-id order, as an object
 //! with `member`, `kind`, `role`, `ticket`, `parent`, `tag`, `tag_shared` and `account`; `add`,
 //! `remove` and `retag` print the member they changed as the same object. A ticket is written
-//! `<space id>/<object id>`.
+//! `<space id>/<object id>`. `pair` pairs a pm session into this device's account as an agent and
+//! prints `response`, which pm completes its pairing with; pm joins no space by it.
 
 use std::path::Path;
 
@@ -27,6 +29,8 @@ pub enum MemberCommand {
     Remove(RemoveArgs),
     /// Give a member, by its id, a new ticket tag; keys already written keep theirs.
     Retag(RetagArgs),
+    /// Pair a pm session into this device's account as an agent, and print the response.
+    Pair(PairArgs),
     /// List the repository space's members with their role records.
     List,
 }
@@ -64,6 +68,13 @@ pub struct RetagArgs {
     tag: String,
 }
 
+/// The arguments of `nxs member pair`.
+#[derive(Debug, Args)]
+pub struct PairArgs {
+    /// The pairing request pm's session printed (`ncdb-invite-…`).
+    request: String,
+}
+
 /// A member as `nxs member` prints it.
 #[derive(Debug, Serialize)]
 pub struct Row {
@@ -77,12 +88,14 @@ pub struct Row {
     account: String,
 }
 
-/// What `nxs member` prints: one member for `add` and `remove`, every member for `list`.
+/// What `nxs member` prints: one member for `add`, `remove` and `retag`, every member for
+/// `list`, and the response for `pair`.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Printed {
     One(Row),
     All(Vec<Row>),
+    Paired { response: String },
 }
 
 /// Runs `nxs member <verb>` in `dir`.
@@ -108,6 +121,9 @@ pub fn run(
         MemberCommand::Retag(args) => {
             Printed::One(block_on(engine.member_retag(&args.member, &args.tag))?.into())
         }
+        MemberCommand::Pair(args) => Printed::Paired {
+            response: block_on(engine.member_pair(&args.request))?,
+        },
         MemberCommand::List => Printed::All(
             block_on(engine.members())?
                 .into_iter()
@@ -137,6 +153,11 @@ impl Render for Printed {
         let rows = match self {
             Printed::One(row) => std::slice::from_ref(row),
             Printed::All(rows) => rows.as_slice(),
+            Printed::Paired { response } => {
+                return format!(
+                    "- response `{response}`\n\nHand the response to pm, which completes its pairing with `nxs session complete-pairing`.\n"
+                )
+            }
         };
         let mut text = String::from(
             "| member | kind | role | ticket | parent | tag | tag_shared | account |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n",
