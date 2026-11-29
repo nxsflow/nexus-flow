@@ -161,3 +161,49 @@ fn the_paired_device_gets_a_record_with_the_pairing_devices_role_and_its_own_tag
     assert_ne!(joined.tag, owner.tag, "{listed:?}");
     cleanup(&base);
 }
+
+#[test]
+fn a_waiting_device_gives_its_invitation_again_and_a_wrong_answer_leaves_it_waiting() {
+    let (base, setup) = Setup::new("device-join-wrong");
+    let request = || {
+        block_on(device_join::request(
+            &setup.repo,
+            &setup.new,
+            keys(&setup.new),
+        ))
+    };
+    let first = request().unwrap();
+
+    assert_eq!(request().unwrap(), first, "it still waits");
+    let wrong = block_on(device_join::complete(
+        &setup.repo,
+        &setup.new,
+        keys(&setup.new),
+        "ncdb-pair-1:AAAA",
+    ));
+    assert!(
+        matches!(wrong, Err(DeviceJoinError::Pairing { .. })),
+        "{wrong:?}"
+    );
+    assert_eq!(request().unwrap(), first, "it still waits");
+    cleanup(&base);
+}
+
+#[test]
+fn an_answer_on_a_device_that_never_asked_is_refused_and_creates_nothing() {
+    let (base, setup) = Setup::new("device-join-unasked");
+
+    let refused = block_on(device_join::complete(
+        &setup.repo,
+        &setup.new,
+        keys(&setup.new),
+        "ncdb-pair-1:AAAA",
+    ));
+
+    assert!(
+        matches!(refused, Err(DeviceJoinError::NotRequested)),
+        "{refused:?}"
+    );
+    assert!(!setup.new.device().exists());
+    cleanup(&base);
+}
