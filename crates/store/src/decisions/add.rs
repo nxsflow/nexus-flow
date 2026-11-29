@@ -252,7 +252,7 @@ fn is_https(text: &str) -> bool {
 }
 
 /// The repository space: the first open space, which must be held.
-fn repository(opened: &Opened) -> Result<(SpaceId, &Space), DecisionError> {
+pub(super) fn repository(opened: &Opened) -> Result<(SpaceId, &Space), DecisionError> {
     match opened.spaces().first() {
         Some((id, Some(space))) => Ok((*id, space)),
         Some((id, None)) => Err(DecisionError::NotHeld { space: *id }),
