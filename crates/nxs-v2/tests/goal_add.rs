@@ -154,12 +154,15 @@ fn a_device_adds_a_goal_later_with_every_flag_and_prints_it_as_show_does() {
 
     assert_eq!(out.code, 0, "{}", stdout(&out));
     let goal = json(&out);
-    let keys: Vec<&str> = goal
+    let text = stdout(&out);
+    let mut keys: Vec<(usize, &str)> = goal
         .as_object()
         .unwrap()
         .keys()
-        .map(String::as_str)
+        .map(|key| (text.find(&format!("\"{key}\":")).unwrap(), key.as_str()))
         .collect();
+    keys.sort();
+    let keys: Vec<&str> = keys.into_iter().map(|(_, key)| key).collect();
     assert_eq!(
         keys,
         [

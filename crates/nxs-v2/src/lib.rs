@@ -70,6 +70,9 @@ enum Command {
     Prime,
     /// Read the merge gate's rules from the base commit, or decide who merges a pull request.
     MergeGate(cmd::merge_gate::MergeGateArgs),
+    /// Add a goal to the coordination space.
+    #[command(subcommand)]
+    Goal(cmd::goal::GoalCommand),
     /// Create a ticket, change one, link work to one, add a note to one, or show one.
     #[command(subcommand)]
     Ticket(cmd::ticket::TicketCommand),
@@ -131,6 +134,7 @@ fn dispatch(
 ) -> Outcome {
     let result = match command {
         Command::Ticket(command) => return cmd::ticket::run(dir, options, command, format, stdin),
+        Command::Goal(command) => return cmd::goal::run(dir, options, command, format, stdin),
         Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
         Command::Init => return cmd::init::run(dir, options, format),
         Command::Member(command) => {
