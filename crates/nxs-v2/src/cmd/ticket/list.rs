@@ -2,9 +2,8 @@
 //! returns for the query the flags give, each as a [`Row`]. Without `--limit` it prints them as
 //! an array; with it, as an object with the items and the total, and with `--paginate` also the
 //! next page's token and whether the token given restarted, as v1's `list` printed them, in v1's
-//! key order (the owner, NEX-256). The
-//! Markdown is a table of the tickets, with the total, the token and the restart below it when
-//! the JSON has them.
+//! key order (the owner, NEX-256). The Markdown is a table of the tickets, with the total, the
+//! token and the restart below it when the JSON has them.
 
 use std::path::Path;
 
@@ -35,7 +34,8 @@ pub struct ListArgs {
     /// Only the tickets this identity holds, as stored, such as member:<member id>.
     #[arg(long)]
     assignee: Option<String>,
-    /// Only the owner's queue: open questions, and open tickets the owner's account holds.
+    /// Only the owner's queue: the open questions, and the open tickets the owner's account holds
+    /// (status open, as v1's --status open).
     #[arg(long)]
     owner: bool,
     /// id (key order, the default) or rank (the order of next).

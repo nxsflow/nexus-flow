@@ -23,6 +23,9 @@ use crate::derived::on_main::Main;
 use crate::members::{self, OWNER};
 use crate::opened::Opened;
 
+/// The status the owner's queue holds, as v1's `--status open` reads it (the owner, NEX-256).
+const OPEN: &str = "open";
+
 /// The type of a question to the owner.
 const QUESTION: &str = "question";
 
@@ -133,7 +136,7 @@ fn listed(
     let kind = text(object, "type")?.unwrap_or_default();
     let assignee = text(object, "assignee")?;
     let owners = !query.owner
-        || (status != "closed"
+        || (status == OPEN
             && (kind == QUESTION || assignee.as_ref().is_some_and(|a| owners.contains(a))));
     let label = match &query.label {
         Some(label) => strings(object, "labels")?.contains(label),

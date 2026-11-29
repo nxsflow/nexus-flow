@@ -245,8 +245,9 @@ pub struct TicketQuery {
     pub label: Option<String>,
     /// Only the tickets this identity holds, as the ticket stores it, such as `member:<id>`.
     pub assignee: Option<String>,
-    /// Only the owner's queue: the questions that are not closed, and the tickets that are not
-    /// closed and held by the owner's account (RFC 0002, "Questions to the owner").
+    /// Only the owner's queue: the questions whose status is `open`, and the tickets whose status
+    /// is `open` and that the owner's account holds (RFC 0002, "Questions to the owner"; `open` as
+    /// v1's status filter reads it, the owner, NEX-256).
     pub owner: bool,
     /// `id`, key order, when `None`, or `rank`, the order of `next`.
     pub sort: Option<String>,
