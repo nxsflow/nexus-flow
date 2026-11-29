@@ -2,8 +2,10 @@
 //! `next`, `ready`, `blocked`, `deferred`, `closed`, `archived` and `recap` holds, the sorts v1
 //! took for it, and its order.
 //!
-//! - `next(now)`: the ready tickets and the claimed ones that nothing holds up, tiered as v1
-//!   tiers it under its default sort, `rank` ([`tiered`]); `--sort id` gives them in key order.
+//! - `next(now)`: the ready tickets and the claimed ones that nothing holds up, but the children
+//!   of a blocked epic (v1's rule 07a; the owner, NEX-258), which [`super::list`] leaves out;
+//!   tiered as v1 tiers it under its default sort, `rank` ([`tiered`]); `--sort id` gives them in
+//!   key order.
 //! - `ready(now)`, `blocked`, `deferred(now)`: the open tickets the derived state puts there,
 //!   `ready` and `blocked` in the `next` order, `deferred` soonest defer date first.
 //! - `closed`: the closed tickets that are not archived, newest close first.

@@ -3,7 +3,8 @@
 //! `list`, narrowed by the filters of a [`TicketQuery`], each as [`summary`] gives it at the
 //! query's `now`, in the order the query's sort names, cut into pages ([`pages`]). `next`'s
 //! tiers are computed over the whole lane before the filters narrow it, so a filter removes
-//! tickets and never re-ranks the rest, as in v1.
+//! tickets and never re-ranks the rest, as in v1. `next` alone leaves out the children of a
+//! blocked epic, as v1's rule 07a does (the owner, NEX-258); the epic itself is in `blocked`.
 //!
 //! The tickets are read through `byUpdatedAt`, which fixes nothing and so holds every ticket of
 //! the space, and the lanes are taken in memory: `byStatus`, `byType` and `byClosedAt` select the
@@ -79,16 +80,30 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         };
         all.push((row, passes));
     }
+    let blocked: HashSet<&str> = all
+        .iter()
+        .filter(|(row, _)| row.ticket.derived.blocked == Some(true))
+        .map(|(row, _)| row.ticket.key.as_str())
+        .collect();
+    let holds = |row: &Row| {
+        lane.holds(row, since)
+            && (lane != Lane::Next
+                || row
+                    .ticket
+                    .parent
+                    .as_deref()
+                    .is_none_or(|parent| !blocked.contains(parent)))
+    };
     let listed: HashSet<&str> = all
         .iter()
-        .filter(|(row, passes)| *passes && lane.holds(row, since))
+        .filter(|(row, passes)| *passes && holds(row))
         .map(|(row, _)| row.ticket.id.as_str())
         .collect();
     let mut items: Vec<Ticket> = if lane == Lane::Next && sort == "rank" {
         let tickets: Vec<&Ticket> = all.iter().map(|(row, _)| &row.ticket).collect();
         let candidates = all
             .iter()
-            .filter(|(row, _)| lane.holds(row, since))
+            .filter(|(row, _)| holds(row))
             .map(|(row, _)| row.ticket.clone())
             .collect();
         lanes::tiered(candidates, &tickets)
