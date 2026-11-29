@@ -325,3 +325,21 @@ fn a_role_record_carries_the_members_ticket_tag() {
         .unwrap();
     assert_eq!(read.get::<&str>("tag").unwrap(), Some("ka"));
 }
+
+/// NEX-233: the SDK at 0.1.0-beta.1 matches no unset field in an equality prefix, so `list`
+/// reads every ticket through `byUpdatedAt` and drops the archived ones in memory. Once this
+/// fails, the SDK can select `archivedAt` unset: `tickets::list` then reads the unarchived
+/// tickets through `byStatus` and `byType`, as RFC 0002, "Indexes", declares.
+#[test]
+fn the_sdk_cannot_yet_select_unarchived_tickets_by_archived_at_unset() {
+    let t = tickets();
+    let query =
+        t.db.index("ticketsTicket", "byStatus")
+            .unwrap()
+            .equal(vec![Value::from("open"), Value::clear()]);
+
+    assert!(
+        block_on(t.space.find(query)).is_err(),
+        "the SDK selects archivedAt unset: switch tickets::list to byStatus and byType (NEX-233)"
+    );
+}
