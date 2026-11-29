@@ -179,11 +179,15 @@ fn a_filter_that_names_no_status_or_type_or_ticket_is_refused() {
 fn a_label_filter_finds_its_tickets_by_a_walk_closed_ones_included() {
     let checkout = Checkout::new("list-label");
     let opened = checkout.opened();
-    let cli = make(&opened, "feature", "CLI", |t| t.labels = vec!["cli".to_owned()]);
+    let cli = make(&opened, "feature", "CLI", |t| {
+        t.labels = vec!["cli".to_owned()]
+    });
     let both = make(&opened, "feature", "Both", |t| {
         t.labels = vec!["rfc".to_owned(), "cli".to_owned()];
     });
-    let closed = make(&opened, "chore", "Closed", |t| t.labels = vec!["cli".to_owned()]);
+    let closed = make(&opened, "chore", "Closed", |t| {
+        t.labels = vec!["cli".to_owned()]
+    });
     checkout.close(&opened, &closed.id, "done");
     make(&opened, "feature", "None", |_| {});
     let label = |l: &str| TicketQuery {
@@ -214,9 +218,13 @@ fn the_owners_queue_is_the_open_questions_and_the_open_tickets_the_owners_accoun
     let task = make(&opened, "chore", "Set up the relay", |t| {
         t.assignee = Some(account.clone());
     });
-    let started = make(&opened, "chore", "Started", |t| t.assignee = Some(account.clone()));
+    let started = make(&opened, "chore", "Started", |t| {
+        t.assignee = Some(account.clone())
+    });
     checkout.set(&opened, &started.id, "status", "in_progress");
-    let done = make(&opened, "chore", "Done", |t| t.assignee = Some(account.clone()));
+    let done = make(&opened, "chore", "Done", |t| {
+        t.assignee = Some(account.clone())
+    });
     checkout.close(&opened, &done.id, "done");
     make(&opened, "chore", "Someone else's", |t| {
         t.assignee = Some("account:someone".to_owned());

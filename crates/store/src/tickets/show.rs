@@ -11,7 +11,7 @@ use nocentraldb::{Object, ObjectId, Value};
 use super::create::repository;
 use super::keys::{self, TICKETS};
 use super::notes;
-use super::summary::{by_key, derive, links, linked, shown_key, summary, text};
+use super::summary::{by_key, derive, linked, links, shown_key, summary, text};
 use super::{Edge, Ticket, TicketError};
 use crate::derived::on_main::Main;
 use crate::id::SpaceId;

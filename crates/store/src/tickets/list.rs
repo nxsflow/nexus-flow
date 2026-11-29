@@ -14,11 +14,14 @@ use super::check::TYPES;
 use super::create::repository;
 use super::keys::{self, TICKETS};
 use super::show::BY_UPDATED_AT;
-use super::summary::{by_key, summary, text};
+use super::summary::{by_key, strings, summary, text};
 use super::{TicketError, TicketPage, TicketQuery};
 use crate::derived::on_main::Main;
-use crate::members;
+use crate::members::{self, OWNER};
 use crate::opened::Opened;
+
+/// The type of a question to the owner.
+const QUESTION: &str = "question";
 
 /// The statuses a ticket has.
 const STATUSES: [&str; 3] = ["open", "in_progress", "closed"];
@@ -33,12 +36,17 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<TicketPage, Tic
     };
     let main = Main::of(opened);
     let members = members::list(opened).await?;
+    let owners: Vec<String> = members
+        .iter()
+        .filter(|m| m.role.as_deref() == Some(OWNER))
+        .map(|m| format!("account:{}", m.account))
+        .collect();
     let mut items = Vec::new();
     for object in opened
         .find(&space, TICKETS, BY_UPDATED_AT, Vec::new())
         .await?
     {
-        if listed(&object, &query, within)? {
+        if listed(&object, &query, within, &owners)? {
             items.push(summary(opened, &space, &object, &main, &members).await?.0);
         }
     }
@@ -52,7 +60,11 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<TicketPage, Tic
 
 /// Refuses a status or a type that is none of the model's.
 fn check(query: &TicketQuery) -> Result<(), TicketError> {
-    if let Some(status) = query.status.as_ref().filter(|s| !STATUSES.contains(&s.as_str())) {
+    if let Some(status) = query
+        .status
+        .as_ref()
+        .filter(|s| !STATUSES.contains(&s.as_str()))
+    {
         return Err(TicketError::NotAStatus {
             text: status.clone(),
         });
@@ -64,11 +76,13 @@ fn check(query: &TicketQuery) -> Result<(), TicketError> {
 }
 
 /// Whether the stored ticket `object` is listed: neither deleted nor archived, and passing every
-/// filter of `query`, with `within` the epic `--in` names.
+/// filter of `query`, with `within` the epic `--in` names and `owners` the identities of the
+/// owner's accounts.
 fn listed(
     object: &Object,
     query: &TicketQuery,
     within: Option<ObjectId>,
+    owners: &[String],
 ) -> Result<bool, TicketError> {
     if object.deleted() || text(object, "archivedAt")?.is_some() {
         return Ok(false);
@@ -76,7 +90,16 @@ fn listed(
     let status = text(object, "status")?.unwrap_or_default();
     let kind = text(object, "type")?.unwrap_or_default();
     let assignee = text(object, "assignee")?;
-    Ok(query.status.as_ref().is_none_or(|s| *s == status)
+    let owners = !query.owner
+        || (status != "closed"
+            && (kind == QUESTION || assignee.as_ref().is_some_and(|a| owners.contains(a))));
+    let label = match &query.label {
+        Some(label) => strings(object, "labels")?.contains(label),
+        None => true,
+    };
+    Ok(owners
+        && label
+        && query.status.as_ref().is_none_or(|s| *s == status)
         && (query.types.is_empty() || query.types.contains(&kind))
         && within.is_none_or(|epic| object.get::<ObjectId>("parent").ok().flatten() == Some(epic))
         && query
