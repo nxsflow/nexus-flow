@@ -770,18 +770,95 @@ ignore = [
         );
     }
 
+    /// A deny.toml with both scopes at `all` and one ignore entry.
     fn deny_toml(entry: &str) -> tempfile::TempDir {
+        deny_toml_with("unmaintained = \"all\"\nunsound = \"all\"\n", entry)
+    }
+
+    /// A deny.toml whose `[advisories]` table carries `scopes` and one ignore entry.
+    fn deny_toml_with(scopes: &str, entry: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let text = format!("[advisories]\nversion = 2\nignore = [\n    {entry},\n]\n");
+        let text = format!("[advisories]\nversion = 2\n{scopes}ignore = [\n    {entry},\n]\n");
         std::fs::write(dir.path().join("deny.toml"), text).unwrap();
         dir
     }
 
+    const ENTRY: &str =
+        r#"{ id = "RUSTSEC-2024-0449", reason = "expires 2027-01-31: x (6j6v.abcd)" }"#;
+
+    #[test]
+    fn deny_toml_that_leaves_a_scope_to_cargo_denys_default_is_refused() {
+        // cargo-deny 0.22.0 moved the `unmaintained` default from `all` to `workspace`, and 0.19
+        // gave `unsound` the same default; either hides an advisory on a transitive crate.
+        for scopes in [
+            "",
+            "unmaintained = \"all\"\n",
+            "unsound = \"all\"\n",
+            "unmaintained = \"workspace\"\nunsound = \"all\"\n",
+            "unmaintained = \"all\"\nunsound = \"transitive\"\n",
+        ] {
+            let dir = deny_toml_with(scopes, ENTRY);
+            let err = check_exceptions_at(dir.path(), "2026-11-29")
+                .expect_err(&format!("accepted with {scopes:?}"))
+                .to_string();
+            assert!(
+                err.contains("deny.toml") && err.contains("= \"all\""),
+                "{scopes:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn deny_toml_with_both_scopes_at_all_is_accepted() {
+        let dir = deny_toml(ENTRY);
+        assert_eq!(check_exceptions_at(dir.path(), "2026-11-29").unwrap(), 1);
+    }
+
+    #[test]
+    fn the_repositorys_deny_toml_sets_both_scopes_to_all() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        check_exceptions_at(root, "2026-11-29").unwrap();
+    }
+
+    #[test]
+    fn every_workflow_that_installs_cargo_deny_pins_one_exact_version() {
+        // An unpinned install takes whatever cargo-deny released last, and a release can change
+        // what the gate checks without a change in this repository (it did on 2026-11-24).
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut pins = Vec::new();
+        for workflow in [
+            ".github/workflows/ci.yml",
+            ".github/workflows/dependency-audit.yml",
+        ] {
+            let text = std::fs::read_to_string(root.join(workflow)).unwrap();
+            let tools: Vec<&str> = text
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix("tool: "))
+                .filter(|t| t.starts_with("cargo-deny"))
+                .collect();
+            assert_eq!(tools.len(), 1, "{workflow}: {tools:?}");
+            let version = tools[0]
+                .strip_prefix("cargo-deny@")
+                .unwrap_or_else(|| panic!("{workflow}: `{}` names no version", tools[0]));
+            let parts: Vec<&str> = version.split('.').collect();
+            assert!(
+                parts.len() == 3
+                    && parts
+                        .iter()
+                        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())),
+                "{workflow}: `{version}` is not an exact version"
+            );
+            pins.push(version.to_owned());
+        }
+        assert!(
+            pins.windows(2).all(|w| w[0] == w[1]),
+            "the workflows pin different versions: {pins:?}"
+        );
+    }
+
     #[test]
     fn deny_toml_exceptions_pass_while_valid_and_fail_once_expired() {
-        let dir = deny_toml(
-            r#"{ id = "RUSTSEC-2024-0449", reason = "expires 2027-01-31: x (6j6v.abcd)" }"#,
-        );
+        let dir = deny_toml(ENTRY);
         assert_eq!(check_exceptions_at(dir.path(), "2027-01-31").unwrap(), 1);
         let err = check_exceptions_at(dir.path(), "2027-02-01")
             .unwrap_err()
