@@ -1,8 +1,8 @@
 //! `nxs ticket` (RFC 0002, "Commands, JSON and the seam"): one noun and a verb. `create` writes a
-//! ticket through `Engine::ticket_create`, `work` links work to one through
-//! `Engine::ticket_work`, `show` reads one through `Engine::ticket`, and all three print the
-//! ticket as one record ([`record`]); `note` adds a note through `Engine::ticket_note` and prints
-//! the note as `show` lists it.
+//! ticket through `Engine::ticket_create`, `update` changes one through `Engine::ticket_update`,
+//! `work` links work to one through `Engine::ticket_work`, `show` reads one through
+//! `Engine::ticket`, and each of the four prints the ticket as one record ([`record`]); `note`
+//! adds a note through `Engine::ticket_note` and prints the note as `show` lists it.
 
 use std::io::Read;
 use std::path::Path;
@@ -10,6 +10,7 @@ use std::path::Path;
 use clap::Subcommand;
 use nexus_flow_seam::{DataDirError, Options};
 
+use crate::error::{CliError, Kind};
 use crate::output::Format;
 use crate::Outcome;
 
@@ -17,6 +18,7 @@ mod create;
 mod note;
 mod record;
 mod show;
+mod update;
 mod work;
 
 /// The verbs of `nxs ticket`.
@@ -24,6 +26,9 @@ mod work;
 pub enum TicketCommand {
     /// Create a ticket and mint its key; `-` reads the whole ticket as JSON from stdin.
     Create(Box<create::CreateArgs>),
+    /// Change a ticket's fields with --set and its relations with the add and remove flags, in
+    /// one change; `-` reads the fields to set as JSON from stdin.
+    Update(Box<update::UpdateArgs>),
     /// Add a note to a ticket; `-` reads its text from stdin. A note is never changed.
     Note(note::NoteArgs),
     /// Show one ticket, by key or object id.
@@ -33,7 +38,8 @@ pub enum TicketCommand {
     Work(work::WorkArgs),
 }
 
-/// Runs `nxs ticket <verb>` in `dir`, with `stdin` for what `create` and `note` read from it.
+/// Runs `nxs ticket <verb>` in `dir`, with `stdin` for what `create`, `update` and `note` read
+/// from it.
 pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
@@ -46,6 +52,9 @@ pub fn run(
             create::Created::Key(key) => format!("{key}\n"),
             create::Created::Ticket(record) => format.render(&*record),
         }),
+        TicketCommand::Update(args) => {
+            update::run(dir, options, *args, stdin).map(|r| format.render(&r))
+        }
         TicketCommand::Note(args) => {
             note::run(dir, options, args, stdin).map(|n| format.render(&n))
         }
@@ -60,4 +69,14 @@ pub fn run(
         },
         Err(e) => e.outcome(format),
     }
+}
+
+/// All of stdin, as UTF-8 text.
+fn read_stdin(stdin: &mut dyn Read) -> Result<String, CliError> {
+    let mut text = String::new();
+    stdin.read_to_string(&mut text).map_err(|e| CliError {
+        kind: Kind::Io,
+        msg: format!("stdin cannot be read as UTF-8 text: {e}"),
+    })?;
+    Ok(text)
 }

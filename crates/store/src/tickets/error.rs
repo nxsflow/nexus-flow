@@ -28,6 +28,19 @@ pub enum TicketError {
     ParentNotEpic { key: String },
     /// An epic was given a parent: an epic has none.
     EpicWithParent,
+    /// An epic that has children was given another type: only an epic may be a parent.
+    EpicWithChildren { key: String },
+    /// `--set` names a field it does not set: one `nxs` writes itself, such as `key`, `createdBy`
+    /// or `v1Id`, one another command writes, or none of the ticket's.
+    NotSettable { field: String, hint: &'static str },
+    /// One field is set twice in one update, under its name or an alias.
+    SetTwice { field: &'static str },
+    /// One update adds and removes the same key or label.
+    AddedAndRemoved { text: String },
+    /// A ticket was named as its own dependency, contribution or mention.
+    SelfEdge { key: String },
+    /// The update changes nothing.
+    NothingToChange,
     /// A work link names no piece of work, or more than one: one of a PR, a branch or an
     /// artifact.
     NoWork,
@@ -85,6 +98,26 @@ impl fmt::Display for TicketError {
             TicketError::EpicWithParent => {
                 f.write_str("an epic has no parent: tickets have two levels, epics and the rest")
             }
+            TicketError::EpicWithChildren { key } => write!(
+                f,
+                "the epic {key} has children, and only an epic may be a parent; move them first"
+            ),
+            TicketError::NotSettable { field, hint } => {
+                write!(f, "--set does not set {field:?}: {hint}")
+            }
+            TicketError::SetTwice { field } => {
+                write!(f, "the ticket's {field} is set twice in one update")
+            }
+            TicketError::AddedAndRemoved { text } => {
+                write!(f, "{text} is both added and removed in one update")
+            }
+            TicketError::SelfEdge { key } => write!(
+                f,
+                "{key} cannot depend on, contribute to or mention itself"
+            ),
+            TicketError::NothingToChange => f.write_str(
+                "the update changes nothing; give --set or a relation flag",
+            ),
             TicketError::NoWork => f.write_str(
                 "name one piece of work: a PR (with its branch, if any), a branch, or an artifact",
             ),

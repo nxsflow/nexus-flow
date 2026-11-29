@@ -1,13 +1,15 @@
-//! `Engine::ticket_create` and `Engine::ticket` (RFC 0002, "Commands, JSON and the seam"): the
-//! seam's counterparts of `nxs ticket create` and `nxs ticket show` create a ticket with a minted
-//! key and read it back by key or object id; a refusal is a ticket error and writes nothing.
+//! `Engine::ticket_create`, `Engine::ticket_update`, `Engine::ticket_note` and `Engine::ticket`
+//! (RFC 0002, "Commands, JSON and the seam"): the seam's counterparts of `nxs ticket create`,
+//! `update`, `note` and `show` create a ticket with a minted key, change its fields and relations,
+//! add notes to it, and read it back by key or object id; a refusal is a ticket error and writes
+//! nothing.
 
 mod common;
 
 use std::fs;
 
 use common::{block_on, options, scratch};
-use nexus_flow_seam::{Engine, Error, KeyError, NewNote, NewTicket, TicketError};
+use nexus_flow_seam::{Engine, Error, KeyError, NewNote, NewTicket, TicketError, TicketUpdate};
 use nexus_flow_store::space::init;
 
 fn engine(test: &str) -> (std::path::PathBuf, Engine) {
@@ -61,6 +63,63 @@ fn a_refused_ticket_is_a_ticket_error() {
     assert!(matches!(
         refused,
         Error::Ticket(TicketError::NotAType { .. })
+    ));
+    assert!(matches!(
+        unknown,
+        Error::Ticket(TicketError::Key(KeyError::KeyNotFound { .. }))
+    ));
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn an_engine_updates_a_ticket_and_returns_it_as_it_reads_it() {
+    let (base, engine) = engine("engine-ticket-update");
+    let dep = block_on(engine.ticket_create(new("chore", "A dependency"))).unwrap();
+    let ticket = block_on(engine.ticket_create(new("feature", "A feature"))).unwrap();
+
+    let updated = block_on(engine.ticket_update(
+        &ticket.key,
+        TicketUpdate {
+            set: vec![("title".to_owned(), "Renamed".to_owned())],
+            add_dep: vec![dep.key.clone()],
+            add_label: vec!["rfc".to_owned()],
+            ..TicketUpdate::default()
+        },
+    ))
+    .unwrap();
+
+    assert_eq!(updated.title, "Renamed");
+    assert_eq!(updated.deps[0].key, dep.key);
+    assert_eq!(updated.labels, ["rfc"]);
+    assert_eq!(block_on(engine.ticket(&ticket.key)).unwrap(), updated);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_refused_update_is_a_ticket_error() {
+    let (base, engine) = engine("engine-ticket-update-refused");
+    let ticket = block_on(engine.ticket_create(new("feature", "A feature"))).unwrap();
+
+    let protected = block_on(engine.ticket_update(
+        &ticket.key,
+        TicketUpdate {
+            set: vec![("v1Id".to_owned(), "ab12.7x3k".to_owned())],
+            ..TicketUpdate::default()
+        },
+    ))
+    .unwrap_err();
+    let unknown = block_on(engine.ticket_update(
+        &ticket.key,
+        TicketUpdate {
+            add_mention: vec!["zz.1".to_owned()],
+            ..TicketUpdate::default()
+        },
+    ))
+    .unwrap_err();
+
+    assert!(matches!(
+        protected,
+        Error::Ticket(TicketError::NotSettable { .. })
     ));
     assert!(matches!(
         unknown,
