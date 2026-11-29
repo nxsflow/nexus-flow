@@ -118,6 +118,12 @@
         "topic": { "rule": 1, "since": 3, "type": "ncdb/string" }
       },
       "indexes": {
+        "byDecision": {
+          "equal": 1,
+          "fields": [{ "direction": "asc", "field": "decision" }],
+          "scope": "space",
+          "since": 11
+        },
         "byTopic": {
           "equal": 1,
           "fields": [
@@ -849,9 +855,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:f1d961b99193d01620c5f7877bfb86a88778ceba7685ae16ace12f8d6e1da2cc",
+    "hash": "sha256:cad24e7aa7cec95ecb45396478dfe34e0032d24abc25f3c38ab63bb2502a396e",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 10
+    "version": 11
   },
   "plugins": {}
 }

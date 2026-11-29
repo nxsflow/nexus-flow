@@ -24,7 +24,9 @@
 //! An open engine writes a decision with its topics, subjects and supersessions, after the
 //! checks of RFC 0003, "Writing a decision": [`Engine::decision_add`], the counterpart of
 //! `nxs decision add`. [`Engine::decisions_with_handle`] finds every decision of a handle, so a
-//! writer learns that the handle it wrote was taken already.
+//! writer learns that the handle it wrote was taken already. [`Engine::decisions`],
+//! [`Engine::decisions_full`] and [`Engine::decision`], the counterparts of `nxs decision list`,
+//! `list --full` and `show`, read the decisions (RFC 0003, "Reading decisions").
 //!
 //! An open engine syncs through the relay the device's settings name (RFC 0001, "Sync"):
 //! [`Engine::sync`] waits until nothing is behind or unconfirmed, and [`Engine::sync_status`]
@@ -41,7 +43,9 @@ use crate::install::factory::{install, Defaults, InstallError, Report};
 use nexus_flow_merge_gate::decide::InputError;
 use nexus_flow_merge_gate::rules::GitError;
 use nexus_flow_store::data_dir::{DataDir, DataDirError};
-use nexus_flow_store::decisions::{self, Decision, DecisionError, NewDecision};
+use nexus_flow_store::decisions::{
+    self, Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, NewDecision,
+};
 use nexus_flow_store::device::{RelayUrl, SettingsError};
 use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
@@ -336,6 +340,26 @@ impl Engine {
     /// local copy holds them.
     pub async fn decisions_with_handle(&self, handle: &str) -> Result<Vec<String>, Error> {
         Ok(decisions::with_handle(&self.opened, handle).await?)
+    }
+
+    /// The index lines of the decisions `filter` selects, with their derived state, oldest first
+    /// and the same day by handle: `nxs decision list`.
+    pub async fn decisions(
+        &self,
+        filter: &DecisionFilter,
+    ) -> Result<Vec<DecisionIndexLine>, Error> {
+        Ok(decisions::list(&self.opened, filter).await?)
+    }
+
+    /// The same decisions in full: `nxs decision list --full`.
+    pub async fn decisions_full(&self, filter: &DecisionFilter) -> Result<Vec<Decision>, Error> {
+        Ok(decisions::list_full(&self.opened, filter).await?)
+    }
+
+    /// One decision by handle or object id, in full: `nxs decision show`. A handle that names
+    /// several decisions is an error that lists their object ids.
+    pub async fn decision(&self, key: &DecisionKey) -> Result<Decision, Error> {
+        Ok(decisions::show(&self.opened, key).await?)
     }
 
     /// Waits until nothing in the open spaces is behind or unconfirmed, and reports the sync

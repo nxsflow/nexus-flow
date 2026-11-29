@@ -41,6 +41,10 @@ pub enum DecisionError {
     /// Who decided is not given, and the writer's role record does not say it: the member has
     /// none, or the ticket it names cannot be read.
     NoRole,
+    /// No decision of that handle or object id is in the local copy.
+    Unknown { key: String },
+    /// The handle names several decisions, listed by their object ids.
+    Ambiguous { handle: String, ids: Vec<String> },
     /// The repository space is not held by this database yet.
     NotHeld { space: SpaceId },
     /// Decisions may not be written into this space.
@@ -104,6 +108,16 @@ impl fmt::Display for DecisionError {
             DecisionError::NoRole => {
                 f.write_str("this member's role record does not say who decided: name who decided")
             }
+            DecisionError::Unknown { key } => {
+                write!(f, "no decision {key} is in the local copy")
+            }
+            DecisionError::Ambiguous { handle, ids } => write!(
+                f,
+                "the handle {handle} names {} decisions; name the one to read by its object id: \
+                 {}",
+                ids.len(),
+                ids.join(", ")
+            ),
             DecisionError::NotHeld { space } => write!(
                 f,
                 "this device does not hold the space {space} yet; sync it with nxs sync first"
