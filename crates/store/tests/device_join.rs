@@ -36,7 +36,12 @@ impl Setup {
     }
 
     fn first(&self) -> Opened {
-        block_on(opened::repository(&self.repo, &self.first, keys(&self.first))).unwrap()
+        block_on(opened::repository(
+            &self.repo,
+            &self.first,
+            keys(&self.first),
+        ))
+        .unwrap()
     }
 }
 
@@ -48,8 +53,12 @@ fn cleanup(base: &Path) {
 fn a_second_device_is_paired_into_the_account_and_joins_the_first_devices_spaces() {
     let (base, setup) = Setup::new("device-join");
 
-    let requested =
-        block_on(device_join::request(&setup.repo, &setup.new, keys(&setup.new))).unwrap();
+    let requested = block_on(device_join::request(
+        &setup.repo,
+        &setup.new,
+        keys(&setup.new),
+    ))
+    .unwrap();
     assert_eq!(requested.state, JoinState::Waiting);
     assert_eq!(requested.member_id, None, "the SDK cannot say it yet (R16)");
     assert_eq!(requested.account_fingerprint, None, "it has no account yet");
@@ -63,8 +72,15 @@ fn a_second_device_is_paired_into_the_account_and_joins_the_first_devices_spaces
     let account = block_on(members::list(&first)).unwrap()[0].account.clone();
     let paired = block_on(device_join::pair(&first, &requested.invitation)).unwrap();
     assert_eq!(paired.state, JoinState::Paired);
-    assert_eq!(paired.account_fingerprint.as_deref(), Some(account.as_str()));
-    assert!(paired.answer.starts_with("ncdb-pair-1:"), "{}", paired.answer);
+    assert_eq!(
+        paired.account_fingerprint.as_deref(),
+        Some(account.as_str())
+    );
+    assert!(
+        paired.answer.starts_with("ncdb-pair-1:"),
+        "{}",
+        paired.answer
+    );
     let listed = block_on(members::list(&first)).unwrap();
     let joined = listed
         .iter()
@@ -82,7 +98,10 @@ fn a_second_device_is_paired_into_the_account_and_joins_the_first_devices_spaces
     ))
     .unwrap();
     assert_eq!(completed.state, JoinState::Paired);
-    assert_eq!(completed.account_fingerprint.as_deref(), Some(account.as_str()));
+    assert_eq!(
+        completed.account_fingerprint.as_deref(),
+        Some(account.as_str())
+    );
     assert!(
         completed.invitation.starts_with("ncdb-invite-1:"),
         "{}",
