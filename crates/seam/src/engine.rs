@@ -356,6 +356,17 @@ impl Engine {
         Ok(decisions::list_full(&self.opened, filter).await?)
     }
 
+    /// The index lines of the decisions in force, oldest first: what `nxs prime` prints as its
+    /// decisions part, the same lines as `nxs decision list --current`. It reads the local copy
+    /// only.
+    pub async fn rules_in_force(&self) -> Result<Vec<DecisionIndexLine>, Error> {
+        let current = DecisionFilter {
+            current: true,
+            ..DecisionFilter::default()
+        };
+        self.decisions(&current).await
+    }
+
     /// One decision by handle or object id, in full: `nxs decision show`. A handle that names
     /// several decisions is an error that lists their object ids.
     pub async fn decision(&self, key: &DecisionKey) -> Result<Decision, Error> {

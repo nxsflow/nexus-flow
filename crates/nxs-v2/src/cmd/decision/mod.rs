@@ -13,8 +13,8 @@ use crate::output::Format;
 use crate::Outcome;
 
 mod add;
-mod list;
-mod record;
+pub(crate) mod list;
+pub(crate) mod record;
 mod show;
 
 /// The verbs of `nxs decision`.
