@@ -2,7 +2,7 @@
 //! creates a ticket, changes it, claims, closes and reopens it, archives and unarchives tickets,
 //! links work to it, adds a note to it, reads one back and lists them, the counterparts of
 //! `nxs ticket create`, `update`, `claim`, `close`, `reopen`, `archive`, `unarchive`, `work`,
-//! `note`, `show`, `list` and the lanes, `next` among them, with the
+//! `note`, `show`, `branch`, `list` and the lanes, `next` among them, with the
 //! derived state computed in the store. A note is append-only: the seam has no symbol that changes or deletes one.
 
 use nexus_flow_store::tickets::{
@@ -85,6 +85,13 @@ impl Engine {
     /// prints it.
     pub async fn ticket(&self, key: &str) -> Result<Ticket, Error> {
         Ok(tickets::show(&self.opened, key).await?)
+    }
+
+    /// The branch name of the ticket of the repository space `key` names, by key or object id,
+    /// as `nxs ticket branch` prints it (RFC 0002, "Ticket ids"): the key, a hyphen, and a slug
+    /// of the title of at most 40 characters, with no person in it.
+    pub async fn ticket_branch(&self, key: &str) -> Result<String, Error> {
+        Ok(tickets::branch(&self.opened, key).await?)
     }
 
     /// The tickets of the repository space that `query` asks for, as `nxs ticket list` and the

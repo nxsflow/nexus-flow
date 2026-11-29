@@ -4,7 +4,8 @@
 //! `unarchive` hide and show tickets with v1's cascades and print v1's batch result
 //! ([`archive`]), `work` links work
 //! to one through `Engine::ticket_work`, `show` reads one through `Engine::ticket`, and each of
-//! them prints the ticket as one record ([`record`]); `note` adds a note through
+//! them prints the ticket as one record ([`record`]); `branch` prints its branch name through
+//! `Engine::ticket_branch` ([`branch`]); `note` adds a note through
 //! `Engine::ticket_note` and prints the note as `show` lists it; `list` lists tickets through
 //! `Engine::tickets`, each with the first keys of the record, and v1's lanes `next`, `ready`,
 //! `blocked`, `deferred`, `closed`, `archived` and `recap` print them the same way ([`lanes`]).
@@ -20,6 +21,7 @@ use crate::output::Format;
 use crate::Outcome;
 
 mod archive;
+mod branch;
 mod create;
 mod lanes;
 mod lifecycle;
@@ -55,6 +57,8 @@ pub enum TicketCommand {
     List(Box<list::ListArgs>),
     /// Show one ticket, by key or object id.
     Show(show::ShowArgs),
+    /// Print a ticket's branch name: its key, a hyphen, and a slug of its title.
+    Branch(branch::BranchArgs),
     /// The work to take up now: the claimed tickets that can close, each started epic with its
     /// open children, then the ready rest, in the order of priority, type, due date and key.
     Next(Box<lanes::NextArgs>),
@@ -113,6 +117,7 @@ pub fn run(
         }
         TicketCommand::List(args) => list::run(dir, options, *args).map(|l| format.render(&l)),
         TicketCommand::Show(args) => show::run(dir, options, args).map(|r| format.render(&r)),
+        TicketCommand::Branch(args) => branch::run(dir, options, args).map(|b| format.render(&b)),
         TicketCommand::Next(args) => lane(dir, options, lanes::Lane::Next(*args), format),
         TicketCommand::Ready(args) => lane(dir, options, lanes::Lane::Ready(args), format),
         TicketCommand::Blocked(args) => lane(dir, options, lanes::Lane::Blocked(args), format),
