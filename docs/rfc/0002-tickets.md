@@ -263,7 +263,7 @@ Nothing below is stored (GENESIS.md, "Done is not yet on main"). The storage cra
 - **`blocked`:** `open`, not archived, and some dependency or the request it waits for is unresolved, or it is in a cycle.
 - **`deferred(now)`:** `open`, not blocked, with `deferUntil` after `now`.
 - **`focus`:** `direct`, `inherited`, `none`, or `null` for a reader without a copy of the coordination space, and the goal in focus the ticket ranks by, as RFC 0005 sets the rule ("Ranking"; decided by the owner, NEX-61, NEX-63). Focus orders the ready work and never changes readiness.
-- **`next(now)`:** the ready tickets and those in progress, in the order of "What the model is generated from", tiered as v1 tiers it: work that can close now, then each started epic with its open children, then the rest. For a reader with `focus` `null`, the order leaves the goal key out.
+- **`next(now)`:** the ready tickets and those in progress, in the order of "What the model is generated from", tiered as v1 tiers it: work that can close now, then each started epic with its open children, then the rest. As in v1 (its rule 07a), `next` leaves out the whole subtree of a blocked epic, so it never offers work under an epic that cannot move; the other lanes judge each ticket on its own (decided by the owner, NEX-258). For a reader with `focus` `null`, the order leaves the goal key out.
 - **Flags**, each a string in a ticket's `flags`: `cycle` (it is in a dependency cycle; no edge is ever removed for it, as in v1), `holder_gone` (it is `in_progress` and its assignee is a member that is no longer one; NOC-170 stayed In Progress for four days with nobody on it, NEX-29), `pr_closed_unmerged` (a PR linked to it was closed without merge after its last close), `waits_for_request` (the request it waits for blocks it), and, once R6 lands, `creator_mismatch` (its `createdBy` differs from the signer of its create, except for a moved ticket, see "Who created a ticket").
 
 The derived state is as fresh as the last sync for the tickets, and as the last `git fetch` of the base branch for "on main" (GENESIS.md, "Limits").
@@ -285,7 +285,7 @@ The ticket commands are one noun and a verb, `nxs ticket <verb>`, as RFC 0001's 
 | `nxs ticket ref <key> (--serves \| --cites) <target> [--label <text>] [--remove]` | Adds or removes a reference | new |
 | `nxs ticket show <key>` | One ticket, with its notes, links and derived state | `show` |
 | `nxs ticket list [--status <status>] [--type <type>]... [--in <key>] [--label <label>] [--assignee <identity>] [--owner] [--focus] [--goal <goal>] [--sort id\|rank] [--limit <n>] [--paginate] [--token <token>]` | Lists tickets; `--focus` only those whose `focus` is `direct` or `inherited`, in the order of their goals, and `--goal` only those with a `serves` reference to that goal (RFC 0005) | `list` |
-| `nxs ticket next`, `ready`, `blocked`, `deferred`, `closed`, `archived`, `recap` | v1's lanes, with v1's flags | the same |
+| `nxs ticket next`, `ready`, `blocked`, `deferred`, `closed`, `archived`, `recap` | v1's lanes, with v1's flags; `ready`, which v1 lacks, takes `--now <time>` and `--sort rank\|id`, as `next` and `list` do (decided by the owner, NEX-258) | the same |
 | `nxs ticket mentioned-by <key>` | The tickets that mention one | `mention by` |
 | `nxs ticket search <text>` | Full-text search over titles, texts and notes | `search` |
 | `nxs ticket branch <key>` | Prints the ticket's branch name | new |
@@ -393,6 +393,7 @@ None. The owner answered them on 2026-11-20 (NEX-54 to NEX-57, NEX-73), and the 
 - **A member with a freed tag needs a sync only until it has created a key with that tag** ("Ticket ids"). Decided by the owner on 2026-11-28 (NEX-246). Why: NoCentralDB reports a completed sync only for the current open, and the member's own first key proves its copy has seen the earlier holders' keys, so no new stored record is needed. *Not taken:* a per-space sync record; a sync in every open before minting with a freed tag.
 - **A ticket's relation fields are lists of keys, and `show --md` is a title line, a field list and the body** ("Commands, JSON and the seam"). Decided by the owner on 2026-11-28 (NEX-251). Why: keys are stable and cheap, one shape serves every relation, and titles or status can be added later without breaking a reader. *Not taken:* objects `{key, title, status}` per relation, which make `show` read every related ticket.
 - **`list`, its page and the owner's queue follow v1's `nxf list`** ("Commands, JSON and the seam", "Questions to the owner"). Decided by the owner on 2026-11-29 (NEX-256). Why: agents and apps already read v1's shapes, and v2 keeps v1's behaviour wherever v1 had it. *Not taken:* a `TicketPage` type of v2's own, a paged envelope in another key order, and "open" read as "not closed".
+- **`ready` takes `--now` and `--sort`, and `next` leaves out a blocked epic's subtree** ("Commands, JSON and the seam", "Derived state"). Decided by the owner on 2026-11-29 (NEX-258). Why: `ready` then reads like its neighbours `next` and `list`, and `next`, as in v1, does not send an agent to work under an epic that cannot move. *Not taken:* `ready` without flags of its own; judging a blocked epic's children on their own in `next`.
 
 ## History
 
@@ -405,3 +406,4 @@ None. The owner answered them on 2026-11-20 (NEX-54 to NEX-57, NEX-73), and the 
 - 2026-11-28: the owner's answer to NEX-246 (no record remembers the first sync; the member's own key ends the wait) written into the text.
 - 2026-11-28: the owner's answer to NEX-251 (relation fields as key lists; the `show --md` layout) written into the text.
 - 2026-11-29: the owner's answer to NEX-256 (`list`'s envelope, `NextPage` and "open" in the owner's queue follow v1) written into the text.
+- 2026-11-29: the owner's answer to NEX-258 (`ready`'s flags; `next` leaves out a blocked epic's subtree) written into the text.
