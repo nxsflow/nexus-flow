@@ -1,10 +1,12 @@
 //! The tickets module on the seam (RFC 0002, "Commands, JSON and the seam"): an open engine
-//! creates a ticket, changes it, links work to it, adds a note to it and reads one back, the
-//! counterparts of `nxs ticket create`, `nxs ticket update`, `nxs ticket work`, `nxs ticket note`
-//! and `nxs ticket show`, with the derived state computed in the store. A note is append-only:
-//! the seam has no symbol that changes or deletes one.
+//! creates a ticket, changes it, links work to it, adds a note to it, reads one back and lists
+//! them, the counterparts of `nxs ticket create`, `nxs ticket update`, `nxs ticket work`,
+//! `nxs ticket note`, `nxs ticket show` and `nxs ticket list`, with the derived state computed in
+//! the store. A note is append-only: the seam has no symbol that changes or deletes one.
 
-use nexus_flow_store::tickets::{self, NewNote, NewTicket, NewWork, Note, Ticket, TicketUpdate};
+use nexus_flow_store::tickets::{
+    self, NewNote, NewTicket, NewWork, Note, Ticket, TicketPage, TicketQuery, TicketUpdate,
+};
 
 use crate::engine::{Engine, Error};
 
@@ -43,5 +45,12 @@ impl Engine {
     /// prints it.
     pub async fn ticket(&self, key: &str) -> Result<Ticket, Error> {
         Ok(tickets::show(&self.opened, key).await?)
+    }
+
+    /// The tickets of the repository space that `query` asks for, as `nxs ticket list` prints
+    /// them: one page, each ticket with the fields of `list` and its derived state, and the
+    /// fields `show` adds empty. A filter that names no status, type, sort or ticket is refused.
+    pub async fn tickets(&self, query: TicketQuery) -> Result<TicketPage, Error> {
+        Ok(tickets::list(&self.opened, query).await?)
     }
 }

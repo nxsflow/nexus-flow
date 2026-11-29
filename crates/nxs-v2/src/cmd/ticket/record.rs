@@ -1,7 +1,7 @@
-//! A ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam"): the
-//! fields of a ticket in `list`, then those `show` adds, in the RFC's order, with snake_case
-//! keys, `[]` for an empty list and `null` for an unset value, so every record has the same
-//! keys. The Markdown gives a heading, the fields that are set, the texts below, and the notes
+//! A ticket as `nxs ticket list` prints it ([`Row`]) and as `nxs ticket show` prints it
+//! ([`Record`]) (RFC 0002, "Commands, JSON and the seam"): the fields of a ticket in `list`, then
+//! those `show` adds, in the RFC's order, with snake_case keys, `[]` for an empty list and
+//! `null` for an unset value, so every record has the same keys. The Markdown gives a heading, the fields that are set, the texts below, and the notes
 //! oldest first, each as `nxs ticket note` prints it ([`NoteRow`]).
 
 use nexus_flow_seam::{Edge, Holder, Note, Ticket};
@@ -9,17 +9,17 @@ use serde::Serialize;
 
 use crate::output::Render;
 
-/// A ticket as `show` prints it.
+/// A ticket as `list` prints it: the first keys of `show`'s record.
 #[derive(Debug, Serialize)]
-pub struct Record {
-    id: String,
-    key: String,
+pub struct Row {
+    pub(super) id: String,
+    pub(super) key: String,
     #[serde(rename = "type")]
-    kind: String,
-    title: String,
-    status: String,
+    pub(super) kind: String,
+    pub(super) title: String,
+    pub(super) status: String,
     resolution: Option<String>,
-    priority: Option<i64>,
+    pub(super) priority: Option<i64>,
     assignee: Option<HolderRow>,
     parent: Option<String>,
     labels: Vec<String>,
@@ -38,6 +38,13 @@ pub struct Record {
     focus: Option<String>,
     focus_goal: Option<FocusGoalRow>,
     flags: Vec<String>,
+}
+
+/// A ticket as `show` prints it: the keys of [`Row`], then those `show` adds.
+#[derive(Debug, Serialize)]
+pub struct Record {
+    #[serde(flatten)]
+    row: Row,
     description: String,
     design: String,
     completion_criterion: String,
@@ -188,27 +195,27 @@ fn edges(list: Vec<Edge>) -> Vec<EdgeRow> {
         .collect()
 }
 
-impl From<Ticket> for Record {
-    fn from(t: Ticket) -> Self {
-        let d = t.derived;
-        Record {
-            id: t.id,
-            key: t.key,
-            kind: t.kind,
-            title: t.title,
-            status: t.status,
-            resolution: t.resolution,
+impl From<&Ticket> for Row {
+    fn from(t: &Ticket) -> Self {
+        let d = &t.derived;
+        Row {
+            id: t.id.clone(),
+            key: t.key.clone(),
+            kind: t.kind.clone(),
+            title: t.title.clone(),
+            status: t.status.clone(),
+            resolution: t.resolution.clone(),
             priority: t.priority,
-            assignee: t.assignee.map(holder),
-            parent: t.parent,
-            labels: t.labels,
-            due: t.due,
-            defer_until: t.defer_until,
-            created_at: t.created_at,
-            updated_at: t.updated_at,
-            closed_at: t.closed_at,
-            archived_at: t.archived_at,
-            request: t.request.map(|r| RequestRow {
+            assignee: t.assignee.clone().map(holder),
+            parent: t.parent.clone(),
+            labels: t.labels.clone(),
+            due: t.due.clone(),
+            defer_until: t.defer_until.clone(),
+            created_at: t.created_at.clone(),
+            updated_at: t.updated_at.clone(),
+            closed_at: t.closed_at.clone(),
+            archived_at: t.archived_at.clone(),
+            request: t.request.clone().map(|r| RequestRow {
                 id: r.id,
                 key: r.key,
                 relation: r.relation,
@@ -219,14 +226,22 @@ impl From<Ticket> for Record {
             deferred: d.deferred,
             done: d.done,
             on_main: d.on_main,
-            focus: d.focus,
-            focus_goal: d.focus_goal.map(|g| FocusGoalRow {
+            focus: d.focus.clone(),
+            focus_goal: d.focus_goal.clone().map(|g| FocusGoalRow {
                 id: g.id,
                 key: g.key,
                 title: g.title,
                 position: g.position,
             }),
-            flags: d.flags,
+            flags: d.flags.clone(),
+        }
+    }
+}
+
+impl From<Ticket> for Record {
+    fn from(t: Ticket) -> Self {
+        Record {
+            row: Row::from(&t),
             description: t.description,
             design: t.design,
             completion_criterion: t.completion_criterion,
@@ -276,7 +291,7 @@ impl Render for Record {
     fn markdown(&self) -> String {
         let mut text = format!(
             "# {} · {} · {}\n\n- Status: {}\n",
-            self.key, self.kind, self.title, self.status
+            self.row.key, self.row.kind, self.row.title, self.row.status
         );
         let mut line = |name: &str, value: Option<String>| {
             if let Some(value) = value {
@@ -284,16 +299,16 @@ impl Render for Record {
             }
         };
         let list = |items: &[String]| (!items.is_empty()).then(|| items.join(", "));
-        line("Resolution", self.resolution.clone());
-        line("Priority", self.priority.map(|p| format!("P{p}")));
+        line("Resolution", self.row.resolution.clone());
+        line("Priority", self.row.priority.map(|p| format!("P{p}")));
         line(
             "Assignee",
-            self.assignee.as_ref().map(|h| match &h.role {
+            self.row.assignee.as_ref().map(|h| match &h.role {
                 Some(role) => format!("{} {} ({role})", h.kind, h.id),
                 None => format!("{} {}", h.kind, h.id),
             }),
         );
-        line("Parent", self.parent.clone());
+        line("Parent", self.row.parent.clone());
         let deps: Vec<String> = self
             .deps
             .iter()
@@ -303,14 +318,14 @@ impl Render for Record {
         line("Contributes to", list(&self.contributes_to));
         line("Mentions", list(&self.mentions));
         line("Children", list(&self.children));
-        line("Labels", list(&self.labels));
-        line("Due", self.due.clone());
-        line("Defer until", self.defer_until.clone());
-        line("Closed", self.closed_at.clone());
-        line("Archived", self.archived_at.clone());
-        line("Created", self.created_at.clone());
-        line("Updated", self.updated_at.clone());
-        line("Id", Some(self.id.clone()));
+        line("Labels", list(&self.row.labels));
+        line("Due", self.row.due.clone());
+        line("Defer until", self.row.defer_until.clone());
+        line("Closed", self.row.closed_at.clone());
+        line("Archived", self.row.archived_at.clone());
+        line("Created", self.row.created_at.clone());
+        line("Updated", self.row.updated_at.clone());
+        line("Id", Some(self.row.id.clone()));
         for (heading, body) in [
             ("Description", &self.description),
             ("Design", &self.design),

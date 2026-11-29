@@ -2,7 +2,8 @@
 //! ticket through `Engine::ticket_create`, `update` changes one through `Engine::ticket_update`,
 //! `work` links work to one through `Engine::ticket_work`, `show` reads one through
 //! `Engine::ticket`, and each of the four prints the ticket as one record ([`record`]); `note`
-//! adds a note through `Engine::ticket_note` and prints the note as `show` lists it.
+//! adds a note through `Engine::ticket_note` and prints the note as `show` lists it; `list`
+//! lists tickets through `Engine::tickets`, each with the first keys of the record.
 
 use std::io::Read;
 use std::path::Path;
@@ -15,6 +16,7 @@ use crate::output::Format;
 use crate::Outcome;
 
 mod create;
+mod list;
 mod note;
 mod record;
 mod show;
@@ -31,6 +33,8 @@ pub enum TicketCommand {
     Update(Box<update::UpdateArgs>),
     /// Add a note to a ticket; `-` reads its text from stdin. A note is never changed.
     Note(note::NoteArgs),
+    /// List tickets, narrowed by the filters given, in key order or ranked, whole or by pages.
+    List(Box<list::ListArgs>),
     /// Show one ticket, by key or object id.
     Show(show::ShowArgs),
     /// Link a PR, a branch or an artifact to a ticket, or update the link with the same URL or
@@ -58,6 +62,7 @@ pub fn run(
         TicketCommand::Note(args) => {
             note::run(dir, options, args, stdin).map(|n| format.render(&n))
         }
+        TicketCommand::List(args) => list::run(dir, options, *args).map(|l| format.render(&l)),
         TicketCommand::Show(args) => show::run(dir, options, args).map(|r| format.render(&r)),
         TicketCommand::Work(args) => work::run(dir, options, args).map(|r| format.render(&r)),
     };
