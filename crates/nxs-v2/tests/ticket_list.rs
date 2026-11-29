@@ -3,7 +3,8 @@
 //! prints what the engine returns. A ticket prints with the keys of a ticket in `list`, the first
 //! ones of `show`'s record. Without `--limit` the answer is an array; with it, an object with the
 //! items and the total, and with `--paginate` also the next page's token and whether a token
-//! restarted, as v1's `list` printed them. JSON by default and a table with `--md`; the same
+//! restarted, as v1's `list` printed them, its keys in v1's order: `items`, `next_token`,
+//! `restarted`, `total` (the owner, NEX-256). JSON by default and a table with `--md`; the same
 //! local copy prints the same bytes.
 
 mod common;
@@ -12,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{block_on, json, nxs, options, scratch, stdout};
-use nexus_flow_seam::{Engine, Ticket, TicketPage, TicketQuery};
+use nexus_flow_seam::{Engine, NextPage, Ticket, TicketQuery};
 use serde_json::{json, Value};
 
 struct Repo {
@@ -36,7 +37,7 @@ impl Repo {
         block_on(Engine::open_with(&self.base.join("repo"), setup)).unwrap()
     }
 
-    fn tickets(&self, query: TicketQuery) -> TicketPage {
+    fn tickets(&self, query: TicketQuery) -> NextPage {
         block_on(self.engine().tickets(query)).unwrap()
     }
 
@@ -105,7 +106,7 @@ fn row(t: &Ticket) -> Value {
     })
 }
 
-fn rows(page: &TicketPage) -> Value {
+fn rows(page: &NextPage) -> Value {
     Value::Array(page.items.iter().map(row).collect())
 }
 

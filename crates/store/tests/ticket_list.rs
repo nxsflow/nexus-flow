@@ -202,6 +202,8 @@ fn a_label_filter_finds_its_tickets_by_a_walk_closed_ones_included() {
 
 #[test]
 fn the_owners_queue_is_the_open_questions_and_the_open_tickets_the_owners_account_holds() {
+    // "Open" is the status `open`, as v1's status filter reads it (the owner, NEX-256): a
+    // question or task in progress is not in the queue.
     let checkout = Checkout::new("list-owner");
     let opened = checkout.opened();
     let owner = block_on(nexus_flow_store::members::list(&opened))
@@ -211,6 +213,8 @@ fn the_owners_queue_is_the_open_questions_and_the_open_tickets_the_owners_accoun
         .expect("the device that created the space is the owner");
     let account = format!("account:{}", owner.account);
     let question = make(&opened, "question", "Which one?", |_| {});
+    let asked = make(&opened, "question", "Being answered", |_| {});
+    checkout.set(&opened, &asked.id, "status", "in_progress");
     let answered = make(&opened, "question", "Answered", |_| {});
     checkout.close(&opened, &answered.id, "done");
     let archived = make(&opened, "question", "Archived", |_| {});
@@ -239,7 +243,10 @@ fn the_owners_queue_is_the_open_questions_and_the_open_tickets_the_owners_accoun
                 ..TicketQuery::default()
             }
         ),
-        of(&[&question, &task, &started])
+        of(&[&question, &task]),
+        "{} and {} are in progress",
+        asked.key,
+        started.key
     );
     assert_eq!(
         keys(

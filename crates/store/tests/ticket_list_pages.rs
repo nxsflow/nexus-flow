@@ -3,7 +3,8 @@
 //! until the last. A token answers from the list as it is now: when the list changed since, or
 //! the token is none this query handed out, the first page answers with `restarted`. The cache
 //! of the pages lives under `derived/<member id>/`, and deleting it changes no answer (RFC 0001,
-//! "Derived state").
+//! "Derived state"). The page is v1's `NextPage`, with the position of its first ticket in the
+//! whole list (the owner, NEX-256).
 
 mod common;
 
@@ -12,13 +13,13 @@ use std::fs;
 use common::block_on;
 use common::checkout::Checkout;
 use nexus_flow_store::opened::Opened;
-use nexus_flow_store::tickets::{self, Ticket, TicketError, TicketPage, TicketQuery};
+use nexus_flow_store::tickets::{self, NextPage, Ticket, TicketError, TicketQuery};
 
-fn page(opened: &Opened, query: TicketQuery) -> TicketPage {
+fn page(opened: &Opened, query: TicketQuery) -> NextPage {
     block_on(tickets::list(opened, query)).unwrap()
 }
 
-fn keys(page: &TicketPage) -> Vec<&str> {
+fn keys(page: &NextPage) -> Vec<&str> {
     page.items.iter().map(|t| t.key.as_str()).collect()
 }
 
@@ -61,6 +62,7 @@ fn a_limit_alone_cuts_the_list_and_says_how_long_it_is() {
     assert_eq!(keys(&head), of(&tickets[..2]));
     assert_eq!(head.total, 5);
     assert_eq!(head.next_token, None, "a token needs paginate");
+    assert_eq!(head.start, 0);
     assert_eq!(keys(&whole), of(&tickets));
     assert_eq!((whole.total, whole.next_token), (5, None));
 }
@@ -78,6 +80,11 @@ fn each_page_hands_out_the_token_of_the_next_until_the_last() {
     assert_eq!(keys(&third), of(&tickets[4..]));
     assert!(first.next_token.is_some() && second.next_token.is_some());
     assert_eq!(third.next_token, None, "the last page");
+    assert_eq!(
+        (first.start, second.start, third.start),
+        (0, 2, 4),
+        "where each page starts in the whole list"
+    );
     assert!([&first, &second, &third]
         .iter()
         .all(|p| p.total == 5 && !p.restarted));
@@ -128,6 +135,7 @@ fn a_token_answers_the_first_page_again_when_the_list_changed_or_it_is_none_of_t
     assert!(garbage.restarted);
     assert_eq!(keys(&garbage), of(&tickets[..2]));
     assert!(changed.restarted, "the list holds a ticket more");
+    assert_eq!(changed.start, 0, "a restart answers the first page");
     assert_eq!(keys(&changed), of(&tickets[..2]));
     assert_eq!(changed.total, 6);
     assert!(changed.next_token.is_some());
