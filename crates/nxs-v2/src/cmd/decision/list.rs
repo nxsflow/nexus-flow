@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, DecisionFilter, Engine, Options};
+use nexus_flow_seam::{DataDirError, DecisionFilter, DecisionIndexLine, Engine, Options};
 
 use super::record::{Full, Line, List};
 use crate::block_on::block_on;
@@ -58,10 +58,20 @@ pub fn run(
             decisions: decisions.into_iter().map(Full::from).collect(),
         }));
     }
+    let lines = block_on(engine.decisions(&filter))?;
+    Ok(Listed::Index(index(&engine, lines)?))
+}
+
+/// The index lines `lines` as `nxs decision list` prints them: each ends with its handle in
+/// Markdown, or with its object id where the local copy holds another decision of that handle.
+pub(crate) fn index(
+    engine: &Engine,
+    lines: Vec<DecisionIndexLine>,
+) -> Result<List<Line>, CliError> {
     let mut decisions = Vec::new();
-    for line in block_on(engine.decisions(&filter))? {
+    for line in lines {
         let shared = block_on(engine.decisions_with_handle(&line.handle))?.len() > 1;
         decisions.push(Line::new(line, shared));
     }
-    Ok(Listed::Index(List { decisions }))
+    Ok(List { decisions })
 }

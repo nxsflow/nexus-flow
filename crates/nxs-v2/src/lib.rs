@@ -66,6 +66,8 @@ enum Command {
     /// Install the factory's shipped defaults under factory/.
     #[command(subcommand)]
     Factory(cmd::factory::FactoryCommand),
+    /// Print what a session reads before it starts: the index of the decisions in force.
+    Prime,
     /// Read the merge gate's rules from the base commit, or decide who merges a pull request.
     MergeGate(cmd::merge_gate::MergeGateArgs),
     /// Create a ticket, change one, link work to one, add a note to one, or show one.
@@ -138,6 +140,7 @@ fn dispatch(
             cmd::session::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
         Command::Sync(args) => cmd::sync::run(dir, options, args).map(|r| (format.render(&r), 0)),
+        Command::Prime => cmd::prime::run(dir, options).map(|r| (format.render(&r), 0)),
         Command::MergeGate(args) => cmd::merge_gate::run(dir, args, format),
         Command::Genesis(command) => return cmd::genesis::run(dir, command, format),
         Command::Factory(command) => {
