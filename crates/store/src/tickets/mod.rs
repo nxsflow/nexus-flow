@@ -6,6 +6,7 @@
 //! tickets as `nxs ticket list` does ([`list`]).
 
 mod archive;
+pub mod branch;
 pub mod check;
 mod create;
 mod error;
