@@ -95,7 +95,7 @@ fn mentioned_by_lists_the_tickets_that_mention_one_with_lists_filters() {
     let listed = repo.ok(&["ticket", "list"]);
 
     assert_eq!(keys(&all), [bug.clone(), feature]);
-    assert_eq!(keys(&bugs), [bug.clone()]);
+    assert_eq!(keys(&bugs), [bug]);
     let rows: Vec<&Value> = listed
         .as_array()
         .unwrap()
