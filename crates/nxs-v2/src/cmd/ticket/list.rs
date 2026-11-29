@@ -86,14 +86,7 @@ pub fn run(
 ) -> Result<Listed, CliError> {
     let engine = block_on(Engine::open_with(dir, options()?))?;
     let (limited, paginate) = (args.limit.is_some(), args.paginate);
-    let query = query(args);
-    let page = block_on(engine.tickets(query))?;
-    Ok(listed(page, limited, paginate))
-}
-
-/// The query the flags of `list` give.
-pub fn query(args: ListArgs) -> TicketQuery {
-    TicketQuery {
+    let query = TicketQuery {
         status: args.status,
         types: args.types,
         within: args.within,
@@ -105,7 +98,9 @@ pub fn query(args: ListArgs) -> TicketQuery {
         paginate: args.paginate,
         token: args.token,
         ..TicketQuery::default()
-    }
+    };
+    let page = block_on(engine.tickets(query))?;
+    Ok(listed(page, limited, paginate))
 }
 
 /// What a page prints as: an array without a limit; with it, the items and the total, and with

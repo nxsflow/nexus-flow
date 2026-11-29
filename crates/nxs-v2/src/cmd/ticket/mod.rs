@@ -57,7 +57,8 @@ pub enum TicketCommand {
     Note(note::NoteArgs),
     /// List tickets, narrowed by the filters given, in key order or ranked, whole or by pages.
     List(Box<list::ListArgs>),
-    /// The tickets that mention one, by key or object id, narrowed by list's filters.
+    /// The tickets that mention one, by key or object id, archived ones included, narrowed by
+    /// v1's filters of mention by.
     MentionedBy(Box<mentioned_by::MentionedByArgs>),
     /// Show one ticket, by key or object id.
     Show(show::ShowArgs),

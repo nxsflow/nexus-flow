@@ -251,7 +251,8 @@ pub struct TicketQuery {
     pub within: Option<String>,
     /// Only the tickets carrying this label.
     pub label: Option<String>,
-    /// Only the tickets that mention this one, by key or object id (`nxs ticket mentioned-by`).
+    /// Only the tickets that mention this one, by key or object id (`nxs ticket mentioned-by`);
+    /// without a lane, archived tickets are listed too, as v1's `mention by` listed them.
     pub mentioning: Option<String>,
     /// Only the tickets this identity holds, as the ticket stores it, such as `member:<id>`.
     pub assignee: Option<String>,

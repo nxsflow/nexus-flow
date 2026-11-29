@@ -1,6 +1,7 @@
 //! Listing tickets (RFC 0002, "Commands, JSON and the seam", `list` and the lanes; "Indexes"):
 //! the tickets of the repository space the lane holds ([`lanes`]), every unarchived one for
-//! `list`, narrowed by the filters of a [`TicketQuery`], each as [`summary`] gives it at the
+//! `list`, archived ones included when the query asks for the tickets that mention one, as v1's
+//! `mention by` listed them, narrowed by the filters of a [`TicketQuery`], each as [`summary`] gives it at the
 //! query's `now`, in the order the query's sort names, cut into pages ([`pages`]). `next`'s
 //! tiers are computed over the whole lane before the filters narrow it, so a filter removes
 //! tickets and never re-ranks the rest, as in v1. `next` alone leaves out the children of a
@@ -93,8 +94,11 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         .filter(|(row, _)| row.ticket.derived.blocked == Some(true))
         .map(|(row, _)| row.ticket.key.as_str())
         .collect();
+    // The tickets that mention one are every ticket, archived ones included, as v1's
+    // `mention by` listed them.
+    let every = lane == Lane::List && mentioning.is_some();
     let holds = |row: &Row| {
-        lane.holds(row, since)
+        (every || lane.holds(row, since))
             && (lane != Lane::Next
                 || row
                     .ticket
