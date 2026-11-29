@@ -1,8 +1,8 @@
 //! The tickets module on the seam (RFC 0002, "Commands, JSON and the seam"): an open engine
 //! creates a ticket, changes it, claims, closes and reopens it, links work to it, adds a note to
 //! it, reads one back and lists them, the counterparts of `nxs ticket create`, `update`, `claim`,
-//! `close`, `reopen`, `work`, `note`, `show` and `list`, with the derived state computed in the
-//! store. A note is append-only: the seam has no symbol that changes or deletes one.
+//! `close`, `reopen`, `work`, `note`, `show`, `list` and the lanes, `next` among them, with the
+//! derived state computed in the store. A note is append-only: the seam has no symbol that changes or deletes one.
 
 use nexus_flow_store::tickets::{
     self, NewNote, NewTicket, NewWork, NextPage, Note, Ticket, TicketClose, TicketQuery,
@@ -71,10 +71,19 @@ impl Engine {
         Ok(tickets::show(&self.opened, key).await?)
     }
 
-    /// The tickets of the repository space that `query` asks for, as `nxs ticket list` prints
-    /// them: one page, each ticket with the fields of `list` and its derived state, and the
-    /// fields `show` adds empty. A filter that names no status, type, sort or ticket is refused.
+    /// The tickets of the repository space that `query` asks for, as `nxs ticket list` and the
+    /// lanes print them: one page of the lane the query names, or of every unarchived ticket,
+    /// each ticket with the fields of `list` and its derived state, and the fields `show` adds
+    /// empty. A filter that names no lane, status, type, sort, time or ticket is refused.
     pub async fn tickets(&self, query: TicketQuery) -> Result<NextPage, Error> {
         Ok(tickets::list(&self.opened, query).await?)
+    }
+
+    /// The lane `next` at the query's `now`, as `nxs ticket next` prints it: the ready tickets
+    /// and the claimed ones nothing holds up, tiered as v1 tiers them under the default sort,
+    /// then narrowed by the query's filters and cut into its page; the query's `lane` is
+    /// ignored.
+    pub async fn ticket_next(&self, query: TicketQuery) -> Result<NextPage, Error> {
+        Ok(tickets::next(&self.opened, query).await?)
     }
 }

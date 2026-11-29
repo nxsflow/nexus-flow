@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, Options, TicketQuery};
+use nexus_flow_seam::{DataDirError, Engine, NextPage, Options, TicketQuery};
 use serde::Serialize;
 
 use super::record::Row;
@@ -97,20 +97,27 @@ pub fn run(
         limit: args.limit,
         paginate: args.paginate,
         token: args.token,
+        ..TicketQuery::default()
     };
     let page = block_on(engine.tickets(query))?;
+    Ok(listed(page, limited, paginate))
+}
+
+/// What a page prints as: an array without a limit; with it, the items and the total, and with
+/// `paginate` also the token and the restart.
+pub fn listed(page: NextPage, limited: bool, paginate: bool) -> Listed {
     let items = page.items.iter().map(Row::from).collect();
     if !limited {
-        return Ok(Listed::All(items));
+        return Listed::All(items);
     }
-    Ok(Listed::Page(Page {
+    Listed::Page(Page {
         items,
         total: page.total,
         paging: paginate.then_some(Paging {
             next_token: page.next_token,
             restarted: page.restarted,
         }),
-    }))
+    })
 }
 
 impl Render for Listed {
