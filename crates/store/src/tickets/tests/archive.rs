@@ -185,7 +185,10 @@ fn unarchiving_a_ticket_that_is_not_archived_is_refused() {
     let reasons: Vec<_> = result.outcomes.iter().map(|o| o.reason).collect();
     assert_eq!(
         reasons,
-        vec![Some(ArchiveReason::NotArchived), Some(ArchiveReason::NotFound)]
+        vec![
+            Some(ArchiveReason::NotArchived),
+            Some(ArchiveReason::NotFound)
+        ]
     );
     assert!(result.affected.is_empty());
     assert_eq!(changes(&opened), before);
