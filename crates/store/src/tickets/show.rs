@@ -11,7 +11,8 @@ use nocentraldb::{Object, ObjectId, Value};
 use super::create::repository;
 use super::keys::{self, TICKETS};
 use super::notes;
-use super::summary::{by_key, derive, linked, links, shown_key, summary, text};
+use super::summary::{by_key, derive, linked, links, shown_key, summary, text, Summary};
+use super::time;
 use super::{Edge, Ticket, TicketError};
 use crate::derived::on_main::Main;
 use crate::id::SpaceId;
@@ -39,7 +40,9 @@ pub(super) async fn read(
         })?;
     let main = Main::of(opened);
     let members = members::list(opened).await?;
-    let (ticket, deps, work) = summary(opened, space, &object, &main, &members).await?;
+    let Summary {
+        ticket, deps, work, ..
+    } = summary(opened, space, &object, &main, &members, time::now_seconds()).await?;
     let dependents = dependents(opened, space, id, &main).await?;
     let mut children = Vec::new();
     for child in opened

@@ -1,7 +1,7 @@
 //! A ticket as `list` gives it (RFC 0002, "Commands, JSON and the seam"): every field of a ticket
 //! in `list`, filled from the stored ticket, and the derived state `done`, `on_main`, `ready`,
-//! `blocked`, `deferred` and the flags (RFC 0002, "Derived state"). `show` builds on it and adds
-//! its own fields; `list` leaves them empty.
+//! `blocked`, `deferred` and the flags (RFC 0002, "Derived state"), at a given `now`. `show` builds
+//! on it and adds its own fields; `list` and the lanes leave them empty.
 
 use std::cmp::Ordering;
 
@@ -19,16 +19,32 @@ use crate::id::SpaceId;
 use crate::members::{Member, OWNER};
 use crate::opened::Opened;
 
+/// A ticket as [`summary`] reads it.
+pub(super) struct Summary {
+    /// The ticket with the fields of `list` and its derived state.
+    pub ticket: Ticket,
+    /// The tickets it depends on, which `show` adds.
+    pub deps: Vec<Edge>,
+    /// Its work links, which `show` adds.
+    pub work: Vec<WorkLink>,
+    /// Whether nothing holds it up: it is open or in progress, not archived, in no cycle, every
+    /// dependency resolved, and not deferred at `now`; `None` when that turns on a dependency
+    /// whose resolution is not known. For an open ticket it is `ready`; for a claimed one, whether
+    /// `next` holds it.
+    pub actionable: Option<bool>,
+}
+
 /// The stored ticket `object` of the open space `space` with the fields of `list` and its derived
-/// state, with `members` the space's current members; besides it, the tickets it depends on and
-/// its work links, which `show` adds and the derivation reads.
+/// state at `now`, seconds after the epoch, with `members` the space's current members; besides
+/// it, the tickets it depends on and its work links, which `show` adds and the derivation reads.
 pub(super) async fn summary(
     opened: &Opened,
     space: &SpaceId,
     object: &Object,
     main: &Main,
     members: &[Member],
-) -> Result<(Ticket, Vec<Edge>, Vec<WorkLink>), TicketError> {
+    now: i64,
+) -> Result<Summary, TicketError> {
     let parent = match object.get::<ObjectId>("parent")? {
         Some(parent) => linked(opened, space, parent).await?.map(|(key, _)| key),
         None => None,
@@ -64,15 +80,18 @@ pub(super) async fn summary(
     let key = shown_key(opened, space, object).await?;
     let (done, on_main, work) = derive(opened, space, object, main).await?;
     let cycle = cycle::in_cycle(opened, space, object).await?;
-    let readiness = Readiness::of(&Facts {
+    let mut facts = Facts {
         open: status.as_deref() == Some("open"),
         archived: text(object, "archivedAt")?.is_some(),
         cycle,
         deps: &resolved,
         later: text(object, "deferUntil")?
             .and_then(|until| time::seconds(&until))
-            .is_some_and(|until| until > time::now_seconds()),
-    });
+            .is_some_and(|until| until > now),
+    };
+    let readiness = Readiness::of(&facts);
+    facts.open |= status.as_deref() == Some("in_progress");
+    let actionable = Readiness::of(&facts).ready;
     let text = |field| text(object, field);
     let ticket = Ticket {
         id: object.id().to_string(),
@@ -126,7 +145,12 @@ pub(super) async fn summary(
         work: Vec::new(),
         references: Vec::new(),
     };
-    Ok((ticket, deps, work))
+    Ok(Summary {
+        ticket,
+        deps,
+        work,
+        actionable,
+    })
 }
 
 /// The holder `assignee` names (RFC 0002, "Who holds a ticket"): a member with the role its

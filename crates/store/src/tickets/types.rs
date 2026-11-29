@@ -231,10 +231,18 @@ pub struct Reference {
     pub state: String,
 }
 
-/// What `nxs ticket list` asks for (RFC 0002, "Commands, JSON and the seam"): its filters, which
-/// combine, its order and its page. An archived or deleted ticket is never listed.
+/// What `nxs ticket list` and the lanes ask for (RFC 0002, "Commands, JSON and the seam"): the
+/// lane, the filters, which combine, the order and the page. A deleted ticket is never listed,
+/// and an archived one only in the lanes `archived` and `recap`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TicketQuery {
+    /// The lane: `next`, `ready`, `blocked`, `deferred`, `closed`, `archived` or `recap`; `None`
+    /// is `list`, every unarchived ticket.
+    pub lane: Option<String>,
+    /// The time `ready`, `deferred` and `next` are read at, RFC 3339; now when `None`.
+    pub now: Option<String>,
+    /// For `recap`: only the tickets closed at this time or later, RFC 3339.
+    pub since: Option<String>,
     /// Only this status: `open`, `in_progress` or `closed`; every status when `None`.
     pub status: Option<String>,
     /// Only these types, as alternatives; every type when empty.
@@ -249,7 +257,8 @@ pub struct TicketQuery {
     /// is `open` and that the owner's account holds (RFC 0002, "Questions to the owner"; `open` as
     /// v1's status filter reads it, the owner, NEX-256).
     pub owner: bool,
-    /// `id`, key order, when `None`, or `rank`, the order of `next`.
+    /// The order: for `list`, `id`, key order, when `None`, or `rank`, the order of `next`; for
+    /// a lane, the sorts v1 took for it, its default when `None`.
     pub sort: Option<String>,
     /// At most this many tickets.
     pub limit: Option<usize>,

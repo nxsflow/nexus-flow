@@ -78,8 +78,10 @@ pub enum TicketError {
     NotClosed { key: String },
     /// A status is none of `open`, `in_progress` and `closed`.
     NotAStatus { text: String },
-    /// A sort is neither `id` nor `rank`.
-    NotASort { text: String },
+    /// A sort is none of those the list or lane takes, which `sorts` names.
+    NotASort { text: String, sorts: &'static str },
+    /// A lane is none of `next`, `ready`, `blocked`, `deferred`, `closed`, `archived`, `recap`.
+    NotALane { text: String },
     /// A page token without `paginate`, or `paginate` without a limit of at least 1.
     Paging { message: &'static str },
     /// The repository space is not open, or not held yet.
@@ -194,7 +196,11 @@ impl fmt::Display for TicketError {
             TicketError::NotAStatus { text } => {
                 write!(f, "{text:?} is no status; one of open, in_progress, closed")
             }
-            TicketError::NotASort { text } => write!(f, "{text:?} is no sort; id or rank"),
+            TicketError::NotASort { text, sorts } => write!(f, "{text:?} is no sort; {sorts}"),
+            TicketError::NotALane { text } => write!(
+                f,
+                "{text:?} is no lane; one of next, ready, blocked, deferred, closed, archived, recap"
+            ),
             TicketError::Paging { message } => f.write_str(message),
             TicketError::NotHeld { space } => write!(
                 f,

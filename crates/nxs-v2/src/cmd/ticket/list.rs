@@ -97,6 +97,7 @@ pub fn run(
         limit: args.limit,
         paginate: args.paginate,
         token: args.token,
+        ..TicketQuery::default()
     };
     let page = block_on(engine.tickets(query))?;
     let items = page.items.iter().map(Row::from).collect();

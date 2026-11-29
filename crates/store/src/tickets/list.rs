@@ -1,24 +1,29 @@
-//! Listing tickets (RFC 0002, "Commands, JSON and the seam", `list`; "Indexes"): the unarchived
-//! tickets of the repository space, narrowed by the filters of a [`TicketQuery`], each as
-//! [`summary`] gives it, in key order or in the `next` order ([`by_rank`]), cut into pages
-//! ([`pages`]).
+//! Listing tickets (RFC 0002, "Commands, JSON and the seam", `list` and the lanes; "Indexes"):
+//! the tickets of the repository space the lane holds ([`lanes`]), every unarchived one for
+//! `list`, narrowed by the filters of a [`TicketQuery`], each as [`summary`] gives it at the
+//! query's `now`, in the order the query's sort names, cut into pages ([`pages`]). `next`'s
+//! tiers are computed over the whole lane before the filters narrow it, so a filter removes
+//! tickets and never re-ranks the rest, as in v1.
 //!
 //! The tickets are read through `byUpdatedAt`, which fixes nothing and so holds every ticket of
-//! the space, and the archived ones are dropped in memory: `byStatus` and `byType` select the
+//! the space, and the lanes are taken in memory: `byStatus`, `byType` and `byClosedAt` select the
 //! unarchived tickets by `archivedAt` unset, which the Rust SDK at 0.1.0-beta.1 cannot ask for
 //! (NEX-233). The filters are walks over what was read, as the label filter stays until
 //! NoCentralDB indexes sets (R14).
+
+use std::collections::HashSet;
 
 use nocentraldb::{Object, ObjectId};
 
 use super::check::TYPES;
 use super::create::{me, repository};
 use super::keys::{self, TICKETS};
+use super::lanes::{self, Lane, Row};
 use super::pages::{self, Cut};
-use super::rank::by_rank;
 use super::show::BY_UPDATED_AT;
-use super::summary::{by_key, strings, summary, text};
-use super::{NextPage, TicketError, TicketQuery};
+use super::summary::{strings, summary, text};
+use super::time;
+use super::{NextPage, Ticket, TicketError, TicketQuery};
 use crate::derived::on_main::Main;
 use crate::members::{self, OWNER};
 use crate::opened::Opened;
@@ -29,18 +34,23 @@ const OPEN: &str = "open";
 /// The type of a question to the owner.
 const QUESTION: &str = "question";
 
-/// The sort by the `next` order.
-const RANK: &str = "rank";
-
-/// The sorts of `list`: key order, the default, and the `next` order.
-const SORTS: [&str; 2] = ["id", RANK];
-
 /// The statuses a ticket has.
 const STATUSES: [&str; 3] = ["open", "in_progress", "closed"];
 
 /// The tickets of the repository space of `opened` that `query` asks for.
 pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, TicketError> {
+    let lane = Lane::parse(query.lane.as_deref())?;
+    let sort = lane.sort(query.sort.as_deref())?;
     check(&query)?;
+    let now = match &query.now {
+        Some(now) => instant("now", now)?,
+        None => time::now_seconds(),
+    };
+    let since = query
+        .since
+        .as_deref()
+        .map(|since| instant("since", since))
+        .transpose()?;
     let (space, held) = repository(opened)?;
     let within = match &query.within {
         Some(text) => Some(keys::resolve(opened, &space, text).await?),
@@ -53,33 +63,60 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         .filter(|m| m.role.as_deref() == Some(OWNER))
         .map(|m| format!("account:{}", m.account))
         .collect();
-    let mut items = Vec::new();
+    let mut all = Vec::new();
     for object in opened
         .find(&space, TICKETS, BY_UPDATED_AT, Vec::new())
         .await?
     {
-        if listed(&object, &query, within, &owners)? {
-            items.push(summary(opened, &space, &object, &main, &members).await?.0);
+        if object.deleted() {
+            continue;
         }
+        let passes = passes(&object, &query, within, &owners)?;
+        let read = summary(opened, &space, &object, &main, &members, now).await?;
+        let row = Row {
+            ticket: read.ticket,
+            actionable: read.actionable,
+        };
+        all.push((row, passes));
     }
-    match query.sort.as_deref() {
-        Some(RANK) => items.sort_by(by_rank),
-        _ => items.sort_by(|a, b| by_key(&a.key, &b.key)),
-    }
+    let listed: HashSet<&str> = all
+        .iter()
+        .filter(|(row, passes)| *passes && lane.holds(row, since))
+        .map(|(row, _)| row.ticket.id.as_str())
+        .collect();
+    let mut items: Vec<Ticket> = if lane == Lane::Next && sort == "rank" {
+        let tickets: Vec<&Ticket> = all.iter().map(|(row, _)| &row.ticket).collect();
+        let candidates = all
+            .iter()
+            .filter(|(row, _)| lane.holds(row, since))
+            .map(|(row, _)| row.ticket.clone())
+            .collect();
+        lanes::tiered(candidates, &tickets)
+    } else {
+        let mut items: Vec<Ticket> = all
+            .iter()
+            .filter(|(row, _)| listed.contains(row.ticket.id.as_str()))
+            .map(|(row, _)| row.ticket.clone())
+            .collect();
+        lanes::order(sort, &mut items);
+        items
+    };
+    items.retain(|t| listed.contains(t.id.as_str()));
     let cache = match me(held).await {
         Ok(me) => opened.data().derived(&me.to_string()).ok(),
         Err(_) => None,
     }
     .map(|dir| dir.join("pages"));
     let fingerprint = format!(
-        "list status={:?} types={:?} in={:?} label={:?} assignee={:?} owner={} sort={:?}",
+        "list lane={:?} status={:?} types={:?} in={:?} label={:?} assignee={:?} owner={} sort={sort:?} since={:?}",
+        query.lane,
         query.status,
         query.types,
         within.map(|id| id.to_string()),
         query.label,
         query.assignee,
         query.owner,
-        query.sort.as_deref().unwrap_or("id"),
+        query.since,
     );
     let cut = Cut {
         limit: query.limit,
@@ -89,8 +126,29 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
     Ok(pages::cut(cache, &fingerprint, items, cut))
 }
 
-/// Refuses a status, a type or a sort that is none of the model's, a token without `paginate`,
-/// and `paginate` without a limit of at least 1.
+/// The lane `next` (RFC 0002, "Derived state"), with the filters, order and page of `query`.
+pub async fn next(opened: &Opened, query: TicketQuery) -> Result<NextPage, TicketError> {
+    list(
+        opened,
+        TicketQuery {
+            lane: Some("next".to_owned()),
+            ..query
+        },
+    )
+    .await
+}
+
+/// The time `text` as seconds after the epoch; refused, as the `field` it is, when it is no RFC
+/// 3339 time.
+fn instant(field: &'static str, text: &str) -> Result<i64, TicketError> {
+    time::seconds(text).ok_or_else(|| TicketError::NotATime {
+        field,
+        text: text.to_owned(),
+    })
+}
+
+/// Refuses a status or a type that is none of the model's, a token without `paginate`, and
+/// `paginate` without a limit of at least 1.
 fn check(query: &TicketQuery) -> Result<(), TicketError> {
     if let Some(status) = query
         .status
@@ -100,9 +158,6 @@ fn check(query: &TicketQuery) -> Result<(), TicketError> {
         return Err(TicketError::NotAStatus {
             text: status.clone(),
         });
-    }
-    if let Some(sort) = query.sort.as_ref().filter(|s| !SORTS.contains(&s.as_str())) {
-        return Err(TicketError::NotASort { text: sort.clone() });
     }
     if let Some(kind) = query.types.iter().find(|t| !TYPES.contains(&t.as_str())) {
         return Err(TicketError::NotAType { text: kind.clone() });
@@ -120,18 +175,14 @@ fn check(query: &TicketQuery) -> Result<(), TicketError> {
     Ok(())
 }
 
-/// Whether the stored ticket `object` is listed: neither deleted nor archived, and passing every
-/// filter of `query`, with `within` the epic `--in` names and `owners` the identities of the
-/// owner's accounts.
-fn listed(
+/// Whether the stored ticket `object` passes every filter of `query`, with `within` the epic
+/// `--in` names and `owners` the identities of the owner's accounts.
+fn passes(
     object: &Object,
     query: &TicketQuery,
     within: Option<ObjectId>,
     owners: &[String],
 ) -> Result<bool, TicketError> {
-    if object.deleted() || text(object, "archivedAt")?.is_some() {
-        return Ok(false);
-    }
     let status = text(object, "status")?.unwrap_or_default();
     let kind = text(object, "type")?.unwrap_or_default();
     let assignee = text(object, "assignee")?;

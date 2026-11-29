@@ -86,9 +86,13 @@ fn board(checkout: &Checkout, opened: &Opened) -> Board {
             t.priority = p.map(str::to_owned);
         })
     };
-    let leaf = make(opened, "feature", "Claimed leaf", |t| t.priority = priority("P3"));
+    let leaf = make(opened, "feature", "Claimed leaf", |t| {
+        t.priority = priority("P3")
+    });
     started(&leaf);
-    let finished = make(opened, "epic", "Finished epic", |t| t.priority = priority("P1"));
+    let finished = make(opened, "epic", "Finished epic", |t| {
+        t.priority = priority("P1")
+    });
     started(&finished);
     let gone = child("chore", "Done child", &finished, None);
     checkout.close(opened, &gone.id, "canceled");
@@ -102,7 +106,9 @@ fn board(checkout: &Checkout, opened: &Opened) -> Board {
     let epic_b = make(opened, "epic", "Started B", |t| t.priority = priority("P0"));
     started(&epic_b);
     let b1 = child("chore", "B, only", &epic_b, None);
-    let lone = make(opened, "epic", "Lone header", |t| t.priority = priority("P4"));
+    let lone = make(opened, "epic", "Lone header", |t| {
+        t.priority = priority("P4")
+    });
     started(&lone);
     make(opened, "feature", "Lone, deferred", |t| {
         t.parent = Some(lone.key.clone());
@@ -115,11 +121,15 @@ fn board(checkout: &Checkout, opened: &Opened) -> Board {
         t.due = Some("2026-12-10".to_owned());
     });
     let unset = make(opened, "chore", "No priority", |_| {});
-    let open_epic = make(opened, "epic", "Not started", |t| t.priority = priority("P1"));
+    let open_epic = make(opened, "epic", "Not started", |t| {
+        t.priority = priority("P1")
+    });
     let open_child = child("feature", "Its child", &open_epic, Some("P1"));
     let closed = make(opened, "feature", "Closed", |t| t.priority = priority("P0"));
     checkout.close(opened, &closed.id, "canceled");
-    let archived = make(opened, "feature", "Archived", |t| t.priority = priority("P0"));
+    let archived = make(opened, "feature", "Archived", |t| {
+        t.priority = priority("P0")
+    });
     checkout.set(opened, &archived.id, "archivedAt", "2026-11-28T10:00:00Z");
     let held_up = make(opened, "feature", "Claimed, blocked", |t| {
         t.priority = priority("P0");
@@ -188,7 +198,10 @@ fn next_tiers_closeable_work_then_each_started_epic_with_its_children_then_the_r
         "--sort id is the same tickets, untiered, in key order"
     );
     assert_eq!(
-        keys(&opened, lane("next", |q| q.within = Some(b.epic_a.key.clone()))),
+        keys(
+            &opened,
+            lane("next", |q| q.within = Some(b.epic_a.key.clone()))
+        ),
         of(&[&b.a1, &b.a2]),
         "--in narrows next without re-ranking it"
     );
@@ -239,7 +252,10 @@ fn ready_blocked_and_deferred_are_the_lanes_of_the_open_tickets_at_now() {
         "deferred lists the soonest defer date first"
     );
     assert_eq!(
-        keys(&opened, lane("deferred", |q| q.sort = Some("rank".to_owned()))),
+        keys(
+            &opened,
+            lane("deferred", |q| q.sort = Some("rank".to_owned()))
+        ),
         of(&[&much_later, &soon])
     );
     let later = |q: &mut TicketQuery| q.now = Some("2027-01-01T00:00:00Z".to_owned());
@@ -314,7 +330,10 @@ fn archived_lists_every_archived_ticket_newest_archive_first() {
         "any status"
     );
     assert_eq!(
-        keys(&opened, lane("archived", |q| q.sort = Some("rank".to_owned()))),
+        keys(
+            &opened,
+            lane("archived", |q| q.sort = Some("rank".to_owned()))
+        ),
         of(&[&first, &second]),
         "an open ticket ranks before a closed one"
     );
