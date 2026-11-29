@@ -8,6 +8,7 @@ use nocentraldb::{MemberId, ObjectId, Space, Value};
 
 use super::check::{check, Checked, EPIC};
 use super::keys::{self, TICKETS};
+use super::mentions;
 use super::show::read;
 use super::time;
 use super::{NewTicket, Ticket, TicketError};
@@ -33,6 +34,13 @@ pub async fn create(opened: &Opened, new: NewTicket) -> Result<Ticket, TicketErr
             depends_on.push(id);
         }
     }
+    let texts = [
+        Some(&new.description),
+        new.design.as_ref(),
+        new.completion_criterion.as_ref(),
+    ];
+    let texts: Vec<&str> = texts.into_iter().flatten().map(String::as_str).collect();
+    let mentions = mentions::cited(opened, &space_id, space, None, &texts).await?;
     let key = keys::mint(opened, &space_id).await?.to_string();
     let me = me(space).await?.to_string();
     let now = time::now();
@@ -71,6 +79,7 @@ pub async fn create(opened: &Opened, new: NewTicket) -> Result<Ticket, TicketErr
             if !depends_on.is_empty() {
                 values.push(("dependsOn", Value::add(depends_on.iter().copied())));
             }
+            values.extend(mentions::added(&mentions));
             if !new.labels.is_empty() {
                 values.push(("labels", Value::add(new.labels.iter().map(String::as_str))));
             }

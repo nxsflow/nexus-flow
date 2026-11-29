@@ -1,6 +1,7 @@
 //! Listing tickets (RFC 0002, "Commands, JSON and the seam", `list` and the lanes; "Indexes"):
 //! the tickets of the repository space the lane holds ([`lanes`]), every unarchived one for
-//! `list`, narrowed by the filters of a [`TicketQuery`], each as [`summary`] gives it at the
+//! `list`, archived ones included when the query asks for the tickets that mention one, as v1's
+//! `mention by` listed them, narrowed by the filters of a [`TicketQuery`], each as [`summary`] gives it at the
 //! query's `now`, in the order the query's sort names, cut into pages ([`pages`]). `next`'s
 //! tiers are computed over the whole lane before the filters narrow it, so a filter removes
 //! tickets and never re-ranks the rest, as in v1. `next` alone leaves out the children of a
@@ -22,7 +23,7 @@ use super::keys::{self, TICKETS};
 use super::lanes::{self, Lane, Row};
 use super::pages::{self, Cut};
 use super::show::BY_UPDATED_AT;
-use super::summary::{strings, summary, text};
+use super::summary::{links, strings, summary, text};
 use super::time;
 use super::{NextPage, Ticket, TicketError, TicketQuery};
 use crate::derived::on_main::Main;
@@ -57,6 +58,10 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         Some(text) => Some(keys::resolve(opened, &space, text).await?),
         None => None,
     };
+    let mentioning = match &query.mentioning {
+        Some(text) => Some(keys::resolve(opened, &space, text).await?),
+        None => None,
+    };
     let main = Main::of(opened);
     let members = members::list(opened).await?;
     let owners: Vec<String> = members
@@ -72,7 +77,11 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         if object.deleted() {
             continue;
         }
-        let passes = passes(&object, &query, within, &owners)?;
+        let cites = match mentioning {
+            Some(cited) => links(&object, "mentions")?.contains(&cited),
+            None => true,
+        };
+        let passes = cites && passes(&object, &query, within, &owners)?;
         let read = summary(opened, &space, &object, &main, &members, now).await?;
         let row = Row {
             ticket: read.ticket,
@@ -85,8 +94,11 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         .filter(|(row, _)| row.ticket.derived.blocked == Some(true))
         .map(|(row, _)| row.ticket.key.as_str())
         .collect();
+    // The tickets that mention one are every ticket, archived ones included, as v1's
+    // `mention by` listed them.
+    let every = lane == Lane::List && mentioning.is_some();
     let holds = |row: &Row| {
-        lane.holds(row, since)
+        (every || lane.holds(row, since))
             && (lane != Lane::Next
                 || row
                     .ticket
@@ -123,11 +135,12 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
     }
     .map(|dir| dir.join("pages"));
     let fingerprint = format!(
-        "list lane={:?} status={:?} types={:?} in={:?} label={:?} assignee={:?} owner={} sort={sort:?} since={:?}",
+        "list lane={:?} status={:?} types={:?} in={:?} mentioning={:?} label={:?} assignee={:?} owner={} sort={sort:?} since={:?}",
         query.lane,
         query.status,
         query.types,
         within.map(|id| id.to_string()),
+        mentioning.map(|id| id.to_string()),
         query.label,
         query.assignee,
         query.owner,

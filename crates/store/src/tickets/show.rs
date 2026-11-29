@@ -2,8 +2,8 @@
 //! the ticket as `list` gives it ([`summary`]), with the fields `show` adds. Every field the
 //! record has is filled from the stored ticket, its work links from theirs and its notes oldest
 //! first; `done` and `on_main` of each dependency are derived on read (RFC 0002, "Derived
-//! state"), and so are `dependents`, by a walk over the space's tickets. `focus`, the other
-//! reverse edges and references read `None` or empty until the tickets that compute and write
+//! state"), and so are `dependents` and `mentioned_by`, by one walk over the space's tickets.
+//! `focus`, the other reverse edges and references read `None` or empty until the tickets that compute and write
 //! them land.
 
 use nocentraldb::{Object, ObjectId, Value};
@@ -43,7 +43,7 @@ pub(super) async fn read(
     let Summary {
         ticket, deps, work, ..
     } = summary(opened, space, &object, &main, &members, time::now_seconds()).await?;
-    let dependents = dependents(opened, space, id, &main).await?;
+    let (dependents, mentioned_by) = reverse(opened, space, id, &main).await?;
     let mut children = Vec::new();
     for child in opened
         .find(space, TICKETS, BY_PARENT, vec![Value::from(id)])
@@ -70,27 +70,35 @@ pub(super) async fn read(
         children,
         contributes_to,
         mentions,
+        mentioned_by,
         notes: notes::list(opened, space, id).await?,
         work,
         ..ticket
     })
 }
 
-/// The tickets of `space` whose `dependsOn` names the ticket `id`, in key order. No index finds
-/// them (NoCentralDB indexes no field of many links, R14), so this walks every ticket of the
-/// space; a deleted one is no dependent.
-async fn dependents(
+/// The tickets of `space` whose `dependsOn` names the ticket `id`, and the keys of those whose
+/// `mentions` names it, each in key order. No index finds them (NoCentralDB indexes no field of
+/// many links, R14), so this walks every ticket of the space; a deleted one is neither.
+async fn reverse(
     opened: &Opened,
     space: &SpaceId,
     id: ObjectId,
     main: &Main,
-) -> Result<Vec<Edge>, TicketError> {
+) -> Result<(Vec<Edge>, Vec<String>), TicketError> {
     let mut edges = Vec::new();
+    let mut mentioned_by = Vec::new();
     for ticket in opened
         .find(space, TICKETS, BY_UPDATED_AT, Vec::new())
         .await?
     {
-        if ticket.deleted() || !links(&ticket, "dependsOn")?.contains(&id) {
+        if ticket.deleted() {
+            continue;
+        }
+        if links(&ticket, "mentions")?.contains(&id) {
+            mentioned_by.push(shown_key(opened, space, &ticket).await?);
+        }
+        if !links(&ticket, "dependsOn")?.contains(&id) {
             continue;
         }
         let (done, on_main, _) = derive(opened, space, &ticket, main).await?;
@@ -102,7 +110,8 @@ async fn dependents(
         });
     }
     edges.sort_by(|a, b| by_key(&a.key, &b.key));
-    Ok(edges)
+    mentioned_by.sort_by(|a, b| by_key(a, b));
+    Ok((edges, mentioned_by))
 }
 
 /// The index of every ticket of a space, by its last change.

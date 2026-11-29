@@ -5,12 +5,13 @@
 //! ([`fields`](super::fields)), the keys every edge names, and the two levels of epics and the
 //! rest; a refusal writes nothing.
 
-use nocentraldb::{ObjectId, Value};
+use nocentraldb::{ObjectId, Space, Value};
 
 use super::check::EPIC;
 use super::create::{me, repository};
 use super::fields::{settings, Field, Setting};
 use super::keys::{self, TICKETS};
+use super::mentions;
 use super::show::read;
 use super::time;
 use super::{Ticket, TicketError, TicketUpdate};
@@ -54,7 +55,15 @@ pub async fn update(
     // both.
     let mut sets: Vec<(&'static str, Value)> = Vec::new();
     for (field, add, remove) in pairs {
-        let edges = resolve_edges(opened, &space_id, id, add, remove).await?;
+        let mut edges = resolve_edges(opened, &space_id, id, add, remove).await?;
+        if field == "mentions" {
+            for cited in cited(opened, &space_id, space, id, &settings).await? {
+                let cited = Value::from(cited);
+                if !edges.add.contains(&cited) && !edges.remove.contains(&cited) {
+                    edges.add.push(cited);
+                }
+            }
+        }
         push_set(&mut sets, field, edges.add, edges.remove);
     }
     let (add_labels, remove_labels) = labels;
@@ -95,6 +104,27 @@ pub async fn update(
         })
         .await?;
     read(opened, &space_id, id).await
+}
+
+/// The tickets the texts `settings` write cite (RFC 0002, "Mentions"), the ticket `id` aside.
+async fn cited(
+    opened: &Opened,
+    space_id: &SpaceId,
+    space: &Space,
+    id: ObjectId,
+    settings: &[(Field, Setting)],
+) -> Result<Vec<ObjectId>, TicketError> {
+    let texts: Vec<&str> = settings
+        .iter()
+        .filter_map(|(field, setting)| match (field, setting) {
+            (
+                Field::Description | Field::Design | Field::CompletionCriterion,
+                Setting::Text(text),
+            ) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    mentions::cited(opened, space_id, space, Some(id), &texts).await
 }
 
 /// The stored values of every setting but the parent, which is resolved apart.
