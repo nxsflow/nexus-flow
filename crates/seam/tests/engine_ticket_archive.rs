@@ -57,7 +57,10 @@ fn an_engine_archives_an_epic_and_unarchives_it_through_its_child() {
     cancel(&engine, &child);
     let archived = block_on(engine.ticket_archive(&[epic.clone()])).unwrap();
     assert_eq!(archived.affected, vec![epic.clone(), child.clone()]);
-    assert!(block_on(engine.ticket(&child)).unwrap().archived_at.is_some());
+    assert!(block_on(engine.ticket(&child))
+        .unwrap()
+        .archived_at
+        .is_some());
 
     let shown = block_on(engine.ticket_unarchive(&[child.clone()])).unwrap();
     assert_eq!(shown.affected, vec![epic.clone(), child.clone()]);
