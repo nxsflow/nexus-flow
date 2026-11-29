@@ -76,6 +76,12 @@ pub enum TicketError {
     Closed { key: String },
     /// The ticket is not closed, and only a closed ticket reopens.
     NotClosed { key: String },
+    /// A status is none of `open`, `in_progress` and `closed`.
+    NotAStatus { text: String },
+    /// A sort is neither `id` nor `rank`.
+    NotASort { text: String },
+    /// A page token without `paginate`, or `paginate` without a limit of at least 1.
+    Paging { message: &'static str },
     /// The repository space is not open, or not held yet.
     NotHeld { space: SpaceId },
     /// The space is of a kind that holds no tickets, such as a coordination space.
@@ -185,6 +191,11 @@ impl fmt::Display for TicketError {
             TicketError::NotClosed { key } => {
                 write!(f, "{key} is not closed, and only a closed ticket reopens")
             }
+            TicketError::NotAStatus { text } => {
+                write!(f, "{text:?} is no status; one of open, in_progress, closed")
+            }
+            TicketError::NotASort { text } => write!(f, "{text:?} is no sort; id or rank"),
+            TicketError::Paging { message } => f.write_str(message),
             TicketError::NotHeld { space } => write!(
                 f,
                 "this database does not hold the space {space} yet; sync it with nxs sync first"
