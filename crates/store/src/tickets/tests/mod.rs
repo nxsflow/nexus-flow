@@ -5,6 +5,7 @@ mod claim;
 mod close;
 mod create;
 mod edges;
+mod flags;
 mod mint;
 mod notes;
 mod reopen;

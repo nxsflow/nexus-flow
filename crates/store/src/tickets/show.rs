@@ -1,9 +1,10 @@
 //! Reading one ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam").
 //! Every field the record has is filled from the stored ticket, its work links from theirs and
 //! its notes oldest first; `done` and `on_main`, the ticket's, its work links' and its
-//! dependencies', are derived on read (RFC 0002, "Derived state"). The rest of the derived state,
-//! the reverse edges and references read `None` or empty until the tickets that compute and write
-//! them land.
+//! dependencies', `ready`, `blocked`, `deferred` and the flags are derived on read (RFC 0002,
+//! "Derived state"), and so are `dependents`, by a walk over the space's tickets. `focus`, the
+//! other reverse edges and references read `None` or empty until the tickets that compute and
+//! write them land.
 
 use std::cmp::Ordering;
 
@@ -12,9 +13,13 @@ use nocentraldb::{Object, ObjectId, Value};
 use super::create::repository;
 use super::keys::{self, shown, Key, BY_KEY, TICKETS};
 use super::notes;
+use super::time;
 use super::work;
 use super::{Derived, Edge, Holder, Ticket, TicketError, WorkLink};
+use crate::derived::cycle;
+use crate::derived::flags::{self, Flags};
 use crate::derived::on_main::Main;
+use crate::derived::readiness::{self, Facts, Readiness};
 use crate::id::SpaceId;
 use crate::members::{self, OWNER};
 use crate::opened::Opened;
@@ -44,9 +49,16 @@ pub(super) async fn read(
         None => None,
     };
     let mut deps = Vec::new();
+    let mut resolved = Vec::new();
     for dep in links(&object, "dependsOn")? {
         if let Some((key, dep)) = linked(opened, space, dep).await? {
             let (done, on_main, _) = derive(opened, space, &dep, &main).await?;
+            resolved.push(readiness::resolved(
+                dep.deleted(),
+                text(&dep, "status")?.as_deref(),
+                text(&dep, "resolution")?.as_deref(),
+                on_main,
+            ));
             deps.push(Edge {
                 key,
                 status: text(&dep, "status")?.unwrap_or_default(),
@@ -56,6 +68,7 @@ pub(super) async fn read(
         }
     }
     deps.sort_by(|a, b| by_key(&a.key, &b.key));
+    let dependents = dependents(opened, space, id, &main).await?;
     let mut children = Vec::new();
     for child in opened
         .find(space, TICKETS, BY_PARENT, vec![Value::from(id)])
@@ -70,12 +83,26 @@ pub(super) async fn read(
     };
     let contributes_to = linked_keys(opened, space, &object, "contributesTo").await?;
     let mentions = linked_keys(opened, space, &object, "mentions").await?;
-    let assignee = match text(&object, "assignee")? {
-        Some(assignee) => Some(holder(opened, &assignee).await?),
-        None => None,
+    let (assignee, gone) = match text(&object, "assignee")? {
+        Some(assignee) => {
+            let (holder, gone) = holder(opened, &assignee).await?;
+            (Some(holder), gone)
+        }
+        None => (None, false),
     };
+    let status = text(&object, "status")?;
     let key = shown_key(opened, space, &object).await?;
     let (done, on_main, work) = derive(opened, space, &object, &main).await?;
+    let cycle = cycle::in_cycle(opened, space, &object).await?;
+    let readiness = Readiness::of(&Facts {
+        open: status.as_deref() == Some("open"),
+        archived: text(&object, "archivedAt")?.is_some(),
+        cycle,
+        deps: &resolved,
+        later: text(&object, "deferUntil")?
+            .and_then(|until| time::seconds(&until))
+            .is_some_and(|until| until > time::now_seconds()),
+    });
     let text = |field| text(&object, field);
     Ok(Ticket {
         id: id.to_string(),
@@ -96,8 +123,21 @@ pub(super) async fn read(
         archived_at: text("archivedAt")?,
         request: None,
         derived: Derived {
+            ready: readiness.ready,
+            blocked: readiness.blocked,
+            deferred: readiness.deferred,
             done: Some(done),
             on_main,
+            flags: Flags {
+                cycle,
+                holder_gone: gone && status.as_deref() == Some("in_progress"),
+                pr_closed_unmerged: flags::pr_closed_unmerged(
+                    status.as_deref() == Some("closed"),
+                    text("closedAt")?.as_deref(),
+                    &work,
+                ),
+            }
+            .list(),
             ..Derived::default()
         },
         description: text("description")?.unwrap_or_default(),
@@ -107,7 +147,7 @@ pub(super) async fn read(
         replaced_by,
         replaces: Vec::new(),
         deps,
-        dependents: Vec::new(),
+        dependents,
         children,
         contributes_to,
         mentions,
@@ -118,20 +158,52 @@ pub(super) async fn read(
     })
 }
 
+/// The tickets of `space` whose `dependsOn` names the ticket `id`, in key order. No index finds
+/// them (NoCentralDB indexes no field of many links, R14), so this walks every ticket of the
+/// space; a deleted one is no dependent.
+async fn dependents(
+    opened: &Opened,
+    space: &SpaceId,
+    id: ObjectId,
+    main: &Main,
+) -> Result<Vec<Edge>, TicketError> {
+    let mut edges = Vec::new();
+    for ticket in opened
+        .find(space, TICKETS, BY_UPDATED_AT, Vec::new())
+        .await?
+    {
+        if ticket.deleted() || !links(&ticket, "dependsOn")?.contains(&id) {
+            continue;
+        }
+        let (done, on_main, _) = derive(opened, space, &ticket, main).await?;
+        edges.push(Edge {
+            key: shown_key(opened, space, &ticket).await?,
+            status: text(&ticket, "status")?.unwrap_or_default(),
+            done: Some(done),
+            on_main,
+        });
+    }
+    edges.sort_by(|a, b| by_key(&a.key, &b.key));
+    Ok(edges)
+}
+
+/// The index of every ticket of a space, by its last change.
+const BY_UPDATED_AT: &str = "byUpdatedAt";
+
 /// The index of the tickets by their parent epic.
 const BY_PARENT: &str = "byParent";
 
 /// The holder `assignee` names (RFC 0002, "Who holds a ticket"): a member with the role its
 /// record gives it, a person, `owner` when a member of the person's account holds the role
-/// `owner`, or text as the move from v1 wrote it.
-async fn holder(opened: &Opened, assignee: &str) -> Result<Holder, TicketError> {
+/// `owner`, or text as the move from v1 wrote it; and whether it names a member that is not a
+/// current member of the repository space.
+async fn holder(opened: &Opened, assignee: &str) -> Result<(Holder, bool), TicketError> {
     let members = members::list(opened).await?;
+    let mut gone = false;
     let (kind, id, role) = if let Some(id) = assignee.strip_prefix("member:") {
-        let role = members
-            .iter()
-            .find(|m| m.member == id)
-            .and_then(|m| m.role.clone());
-        ("member", id, role)
+        let member = members.iter().find(|m| m.member == id);
+        gone = member.is_none();
+        ("member", id, member.and_then(|m| m.role.clone()))
     } else if let Some(id) = assignee.strip_prefix("account:") {
         let owner = members
             .iter()
@@ -140,11 +212,12 @@ async fn holder(opened: &Opened, assignee: &str) -> Result<Holder, TicketError> 
     } else {
         ("text", assignee, None)
     };
-    Ok(Holder {
+    let holder = Holder {
         kind: kind.to_owned(),
         id: id.to_owned(),
         role,
-    })
+    };
+    Ok((holder, gone))
 }
 
 /// The key, as `nxs` shows it, and the stored ticket `id` a link names; `None` when the local
@@ -159,6 +232,20 @@ async fn linked(
     };
     let key = shown_key(opened, space, &object).await?;
     Ok(Some((key, object)))
+}
+
+/// Whether the ticket `id` of the open space `space` is on main as `main` reads it, by the rule
+/// `show` derives it with; `false` when the local copy does not hold it.
+pub(crate) async fn on_main(
+    opened: &Opened,
+    space: &SpaceId,
+    id: ObjectId,
+    main: &Main,
+) -> Result<Option<bool>, TicketError> {
+    match opened.get(space, TICKETS, id).await? {
+        Some(object) => Ok(derive(opened, space, &object, main).await?.1),
+        None => Ok(main.known().then_some(false)),
+    }
 }
 
 /// Whether the stored ticket `object` is done, whether it is on main as `main` reads it, and its

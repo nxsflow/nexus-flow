@@ -10,6 +10,9 @@
 //! - A branch is on main when its tip is reachable: the local branch, or without one any remote's
 //!   tracking branch of that name.
 //! - An artifact always is.
+//! - A decision's pull request is merged when a commit on the base branch has its squash or merge
+//!   title (RFC 0003, "Derived state"), [`Main::merged`]; the decisions module combines that with
+//!   the triggering ticket's "on main".
 //!
 //! The base branch is `[git] base`, the local branch and every remote's tracking branch of that
 //! name. Without a checkout every value is `None`, not known. A checkout git cannot read, such as
@@ -68,6 +71,24 @@ impl Main {
             return Some(false);
         };
         Some(self.titles()?.iter().any(|t| t.names(&key)))
+    }
+
+    /// Whether "on main" can be known at all: `false` without a checkout.
+    pub(crate) fn known(&self) -> bool {
+        matches!(self, Main::Checkout { .. })
+    }
+
+    /// Whether a commit reachable from the base branch has the title GitHub writes when it merges
+    /// the PR at `url`: one that ends with `(#n)` or starts with `Merge pull request #n`. A URL
+    /// that ends in no number has no such commit.
+    pub(crate) fn merged(&self, url: &str) -> Option<bool> {
+        let Main::Checkout { .. } = self else {
+            return None;
+        };
+        let Some(number) = number(url) else {
+            return Some(false);
+        };
+        Some(self.titles()?.iter().any(|t| t.merges_pr(number)))
     }
 
     /// Whether the work link `link` of the ticket with `key` is on main.
