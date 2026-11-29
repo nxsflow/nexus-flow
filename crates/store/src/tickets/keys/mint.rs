@@ -1,8 +1,10 @@
-//! Minting a key (RFC 0002, "Ticket ids", "The number"): [`mint`] gives the key of the next ticket the member the database runs as
-//! creates in a space: its own tag, and the highest number among the keys with that tag in its
-//! copy, plus one; 1 when its copy holds none. NoCentralDB queries an index only with its whole
-//! equality prefix fixed, so `byKey` cannot list the keys of one tag: the keys are read through
-//! `byUpdatedAt`, which fixes nothing and so holds every ticket of the space.
+//! Minting a key (RFC 0002, "Ticket ids", "The number"): [`mint`] gives the key of the next ticket
+//! the member the database runs as creates in a space: its own tag, and the highest number among
+//! the keys with that tag in its copy, plus one; 1 when its copy holds none. NoCentralDB queries an
+//! index only with its whole equality prefix fixed, so `byKey` cannot list the keys of one tag: the
+//! keys are read through `byUpdatedAt`, which fixes nothing and so holds every ticket of the space.
+//! [`mint_among`] mints the same way among other keys, such as the coordination space's goals and
+//! requests (`crate::coordination_keys`).
 //!
 //! **A freed tag.** A tag passes on once its member is removed (NEX-73), and the guard on that
 //! sits at minting (NEX-236): a member whose tag a removed member's record carries mints only
@@ -22,16 +24,40 @@ const EVERY_TICKET: &str = "byUpdatedAt";
 /// The key of the next ticket the database's member creates in the open space `space`. A freed
 /// tag is refused until the copy has synced.
 pub async fn mint(opened: &Opened, space: &SpaceId) -> Result<Key, KeyError> {
-    let held = held(opened, space)?;
-    let synced = held.status().current().initial_sync_complete;
-    mint_synced(opened, space, synced).await
+    mint_among(opened, space, every_key).await
+}
+
+/// The key of the next object the database's member creates in the open space `space`, among
+/// the keys `every_key` reads there: [`mint`] reads the tickets', the coordination space the
+/// goals' and requests'. A freed tag is refused until the copy has synced.
+pub(crate) async fn mint_among(
+    opened: &Opened,
+    space: &SpaceId,
+    every_key: impl AsyncFnOnce(&Opened, &SpaceId) -> Result<Vec<Key>, KeyError>,
+) -> Result<Key, KeyError> {
+    let synced = held(opened, space)?
+        .status()
+        .current()
+        .initial_sync_complete;
+    next_key(opened, space, synced, every_key).await
 }
 
 /// [`mint`], with whether the copy of `space` has completed a sync given.
+#[cfg(test)]
 pub(crate) async fn mint_synced(
     opened: &Opened,
     space: &SpaceId,
     synced: bool,
+) -> Result<Key, KeyError> {
+    next_key(opened, space, synced, every_key).await
+}
+
+/// The member's tag and the highest number among `every_key`'s keys with it, plus one.
+async fn next_key(
+    opened: &Opened,
+    space: &SpaceId,
+    synced: bool,
+    every_key: impl AsyncFnOnce(&Opened, &SpaceId) -> Result<Vec<Key>, KeyError>,
 ) -> Result<Key, KeyError> {
     let held = held(opened, space)?;
     let me = me(held).await?;
