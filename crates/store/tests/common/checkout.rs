@@ -119,6 +119,53 @@ impl Checkout {
         block_on(tickets::work(opened, key, work)).unwrap()
     }
 
+    /// A ticket with `title` that depends on each of `deps`, created through `opened`.
+    pub fn dependent(&self, opened: &Opened, title: &str, deps: &[&Ticket]) -> Ticket {
+        block_on(tickets::create(
+            opened,
+            NewTicket {
+                kind: "feature".to_owned(),
+                title: title.to_owned(),
+                description: "Why it exists".to_owned(),
+                depends_on: deps.iter().map(|t| t.key.clone()).collect(),
+                ..NewTicket::default()
+            },
+        ))
+        .unwrap()
+    }
+
+    /// Adds `on` to the dependencies of the ticket `id`, as `nxs ticket update --add-dep` will
+    /// (NEX-112).
+    pub fn add_dep(&self, opened: &Opened, id: &str, on: &str) {
+        let id: ObjectId = id.parse().unwrap();
+        let on: ObjectId = on.parse().unwrap();
+        block_on(opened.write(&self.space, |w| {
+            w.update("ticketsTicket", id, [("dependsOn", Value::add([on]))])?;
+            Ok(())
+        }))
+        .unwrap();
+    }
+
+    /// Writes `value` to the field `field` of the ticket `id`, as a command that sets it will.
+    pub fn set(&self, opened: &Opened, id: &str, field: &str, value: &str) {
+        let id: ObjectId = id.parse().unwrap();
+        block_on(opened.write(&self.space, |w| {
+            w.update("ticketsTicket", id, [(field, Value::from(value))])?;
+            Ok(())
+        }))
+        .unwrap();
+    }
+
+    /// Deletes the ticket `id`.
+    pub fn delete(&self, opened: &Opened, id: &str) {
+        let id: ObjectId = id.parse().unwrap();
+        block_on(opened.write(&self.space, |w| {
+            w.delete("ticketsTicket", id)?;
+            Ok(())
+        }))
+        .unwrap();
+    }
+
     /// The ticket `key` as `show` reads it through `opened`.
     pub fn show(&self, opened: &Opened, key: &str) -> Ticket {
         block_on(tickets::show(opened, key)).unwrap()

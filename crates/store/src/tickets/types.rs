@@ -1,7 +1,7 @@
 //! What a ticket is written from and read as (RFC 0002, "The ticket", "Commands, JSON and the
 //! seam"): [`NewTicket`] holds what the writer of `nxs ticket create` gives, [`Ticket`] a ticket
 //! as `nxs ticket show` prints it, its fields the record's JSON keys; [`NewNote`] what the
-//! writer of `nxs ticket note` gives.
+//! writer of `nxs ticket note` gives; [`TicketClose`] what the writer of `nxs ticket close` gives.
 
 /// A ticket to create, as the writer gives it. The key, `createdBy`, `updatedBy` and the
 /// timestamps are not here: `create` writes them.
@@ -51,6 +51,18 @@ pub struct TicketUpdate {
     pub remove_label: Vec<String>,
 }
 
+/// A close, as the writer of `nxs ticket close` gives it (RFC 0002, "Statuses, closing and
+/// reopening"): a reason for every close, and a resolution, `done` when `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TicketClose {
+    /// Why it is closed, kept as its closing comment; never blank.
+    pub reason: String,
+    /// `done`, `canceled` or `replaced`; `done` when `None`.
+    pub resolution: Option<String>,
+    /// For `replaced`: the ticket that carries the work on, by key or object id.
+    pub replaced_by: Option<String>,
+}
+
 /// A work link to add to a ticket, or to update, as the writer of `nxs ticket work` gives it
 /// (RFC 0002, "Work links"): exactly one of a PR, a branch alone, or an artifact.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -68,9 +80,9 @@ pub struct NewWork {
 }
 
 /// A ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam"). Of the
-/// derived state, `done` and `on_main` are computed on read; the rest is `None` or empty until
-/// its computation lands, and so are the reverse edges and references, which later tickets write
-/// and read.
+/// derived state, `ready`, `blocked`, `deferred`, `done`, `on_main` and the flags are computed on
+/// read, and so are `dependents`; `focus` is `None` until its computation lands, and the other
+/// reverse edges and references are empty until later tickets write and read them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     /// The object id, 32 lowercase hex digits.

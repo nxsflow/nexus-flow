@@ -60,6 +60,22 @@ pub enum TicketError {
     NoteNotFound { note: String },
     /// The note a reply names is a note of another ticket.
     ReplyToOtherTicket { note: String, ticket: String },
+    /// A resolution is none of `done`, `canceled` and `replaced`.
+    NotAResolution { text: String },
+    /// A ticket closed as done has no work link: a PR, a branch or an artifact.
+    CloseNeedsWork { key: String },
+    /// A ticket closed as replaced names no ticket that carries the work on.
+    CloseNeedsReplacement { key: String },
+    /// A replacement was named for a close that is not `replaced`.
+    ReplacementWithoutReplaced,
+    /// A ticket was named as its own replacement.
+    ReplacedByItself { key: String },
+    /// The ticket is closed already; reopen it first.
+    AlreadyClosed { key: String },
+    /// The ticket is closed, and a closed ticket is not claimed; reopen it first.
+    Closed { key: String },
+    /// The ticket is not closed, and only a closed ticket reopens.
+    NotClosed { key: String },
     /// The repository space is not open, or not held yet.
     NotHeld { space: SpaceId },
     /// The space is of a kind that holds no tickets, such as a coordination space.
@@ -140,6 +156,35 @@ impl fmt::Display for TicketError {
                 f,
                 "the note {note} is on another ticket, and a note answers only a note of its own ticket {ticket}"
             ),
+            TicketError::NotAResolution { text } => write!(
+                f,
+                "{text:?} is no resolution; one of done, canceled, replaced"
+            ),
+            TicketError::CloseNeedsWork { key } => write!(
+                f,
+                "{key} has no work link, and a ticket closes as done only with one; link a PR, a branch or an artifact with nxs ticket work, or close it --as canceled"
+            ),
+            TicketError::CloseNeedsReplacement { key } => write!(
+                f,
+                "{key} closes as replaced only with --replaced-by, the ticket that carries the work on"
+            ),
+            TicketError::ReplacementWithoutReplaced => f.write_str(
+                "--replaced-by names the ticket that carries the work on, and goes only with --as replaced",
+            ),
+            TicketError::ReplacedByItself { key } => {
+                write!(f, "{key} cannot be replaced by itself")
+            }
+            TicketError::AlreadyClosed { key } => write!(
+                f,
+                "{key} is closed already; reopen it with nxs ticket reopen first"
+            ),
+            TicketError::Closed { key } => write!(
+                f,
+                "{key} is closed, and a closed ticket is not claimed; reopen it with nxs ticket reopen first"
+            ),
+            TicketError::NotClosed { key } => {
+                write!(f, "{key} is not closed, and only a closed ticket reopens")
+            }
             TicketError::NotHeld { space } => write!(
                 f,
                 "this database does not hold the space {space} yet; sync it with nxs sync first"

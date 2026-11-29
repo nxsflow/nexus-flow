@@ -3,7 +3,8 @@
 //! stable code an agent matches on and `msg` is for a person. With `--md`, `error: <msg>` goes to
 //! stderr instead, as v1's human output does. The codes are v1's, `no_key_store` (NEX-224) and
 //! `timeout` (NEX-102); the member commands use v1's `forbidden` and `not_found` (NEX-99), and
-//! `no_free_tag` from RFC 0002 (NEX-108); a retired v1 entry point is `retired_entry_point`
+//! `no_free_tag` from RFC 0002 (NEX-108), and `nxs ticket close` RFC 0002's `close_needs_work` and
+//! `close_needs_replacement` (NEX-113); a retired v1 entry point is `retired_entry_point`
 //! (RFC 0008, NEX-191); `nxs decision add` refuses with
 //! `validation`, or `not_found` for a decision to supersede that the local copy does not hold.
 //! The coordination commands refuse a second coordination space and a repository name another
@@ -55,6 +56,10 @@ pub enum Kind {
     NotSynced,
     /// The writing member's record has no tag: run `nxs member retag` (RFC 0002, NEX-247).
     NoTag,
+    /// A ticket closed as done has no work link (RFC 0002).
+    CloseNeedsWork,
+    /// A ticket closed as replaced names no ticket that carries the work on (RFC 0002).
+    CloseNeedsReplacement,
 }
 
 impl Kind {
@@ -76,6 +81,8 @@ impl Kind {
             Kind::NotATicketSpace => "not_a_ticket_space",
             Kind::NotSynced => "not_synced",
             Kind::NoTag => "no_tag",
+            Kind::CloseNeedsWork => "close_needs_work",
+            Kind::CloseNeedsReplacement => "close_needs_replacement",
         }
     }
 }
@@ -244,6 +251,8 @@ fn ticket_kind(e: &TicketError) -> Kind {
         TicketError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
         TicketError::NotATicketSpace { .. } => Kind::NotATicketSpace,
         TicketError::NoteNotFound { .. } => Kind::NotFound,
+        TicketError::CloseNeedsWork { .. } => Kind::CloseNeedsWork,
+        TicketError::CloseNeedsReplacement { .. } => Kind::CloseNeedsReplacement,
         TicketError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
         TicketError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
         TicketError::Key(KeyError::Database { .. }) | TicketError::Database { .. } => Kind::Io,
