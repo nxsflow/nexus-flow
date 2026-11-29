@@ -1,7 +1,8 @@
 //! `nxs ticket` (RFC 0002, "Commands, JSON and the seam"): one noun and a verb. `create` writes a
 //! ticket through `Engine::ticket_create`, `update` changes one through `Engine::ticket_update`,
-//! `work` links work to one through `Engine::ticket_work`, `show` reads one through
-//! `Engine::ticket`, and each of the four prints the ticket as one record ([`record`]); `note`
+//! `claim`, `close` and `reopen` move one through its lifecycle ([`lifecycle`]), `work` links work
+//! to one through `Engine::ticket_work`, `show` reads one through `Engine::ticket`, and each of
+//! them prints the ticket as one record ([`record`]); `note`
 //! adds a note through `Engine::ticket_note` and prints the note as `show` lists it.
 
 use std::io::Read;
@@ -15,6 +16,7 @@ use crate::output::Format;
 use crate::Outcome;
 
 mod create;
+mod lifecycle;
 mod note;
 mod record;
 mod show;
@@ -29,6 +31,13 @@ pub enum TicketCommand {
     /// Change a ticket's fields with --set and its relations with the add and remove flags, in
     /// one change; `-` reads the fields to set as JSON from stdin.
     Update(Box<update::UpdateArgs>),
+    /// Take a ticket: set it in_progress, held by the member nxs runs as or by --assignee.
+    Claim(lifecycle::ClaimArgs),
+    /// Close a ticket with a reason and a resolution, done by default; done needs a work link,
+    /// replaced the ticket that carries the work on.
+    Close(lifecycle::CloseArgs),
+    /// Open a closed ticket again, with the reason as a note; its work links stay.
+    Reopen(lifecycle::ReopenArgs),
     /// Add a note to a ticket; `-` reads its text from stdin. A note is never changed.
     Note(note::NoteArgs),
     /// Show one ticket, by key or object id.
@@ -38,8 +47,8 @@ pub enum TicketCommand {
     Work(work::WorkArgs),
 }
 
-/// Runs `nxs ticket <verb>` in `dir`, with `stdin` for what `create`, `update` and `note` read
-/// from it.
+/// Runs `nxs ticket <verb>` in `dir`, with `stdin` for what `create`, `update`, `close` and
+/// `note` read from it.
 pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
@@ -54,6 +63,15 @@ pub fn run(
         }),
         TicketCommand::Update(args) => {
             update::run(dir, options, *args, stdin).map(|r| format.render(&r))
+        }
+        TicketCommand::Claim(args) => {
+            lifecycle::claim(dir, options, args).map(|r| format.render(&r))
+        }
+        TicketCommand::Close(args) => {
+            lifecycle::close(dir, options, args, stdin).map(|r| format.render(&r))
+        }
+        TicketCommand::Reopen(args) => {
+            lifecycle::reopen(dir, options, args).map(|r| format.render(&r))
         }
         TicketCommand::Note(args) => {
             note::run(dir, options, args, stdin).map(|n| format.render(&n))
