@@ -176,6 +176,17 @@ struct ReferenceRow {
     state: String,
 }
 
+impl ReferenceRow {
+    /// `<kind> <label> (<state>)`, with `<space id>/<object id>` for a reference without a label.
+    fn line(&self) -> String {
+        let named = match &self.label {
+            Some(label) => label.clone(),
+            None => format!("{}/{}", self.space, self.id),
+        };
+        format!("{} {named} ({})", self.kind, self.state)
+    }
+}
+
 fn holder(h: Holder) -> HolderRow {
     HolderRow {
         kind: h.kind,
@@ -286,8 +297,8 @@ impl From<Ticket> for Record {
 impl Render for Record {
     /// `# <key> · <type> · <title>`, a list of the fields that are set, the description, design,
     /// completion criterion and closing comment under headings of their own when they are not
-    /// empty, the work
-    /// links, one line each, under `## Work`, and the notes, oldest first, under `## Notes`, each
+    /// empty, the work links, one line each, under `## Work`, the references, one line each,
+    /// under `## References`, and the notes, oldest first, under `## Notes`, each
     /// when there are any.
     fn markdown(&self) -> String {
         let mut text = format!(
@@ -346,6 +357,12 @@ impl Render for Record {
             text.push_str("\n## Work\n\n");
             for w in &self.work {
                 text.push_str(&format!("- {}\n", w.line()));
+            }
+        }
+        if !self.references.is_empty() {
+            text.push_str("\n## References\n\n");
+            for r in &self.references {
+                text.push_str(&format!("- {}\n", r.line()));
             }
         }
         if !self.notes.is_empty() {
