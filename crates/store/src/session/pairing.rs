@@ -47,7 +47,7 @@ pub async fn start_pairing(dir: &Path, data: &DataDir) -> Result<PairingStarted,
 /// `response` a device of the account gave, and returns the session with its invitation, which
 /// now carries the account's certificate. A response that is not this member's, or no response
 /// at all, changes nothing; a role session, or a pm already paired, is not waiting to be paired.
-pub async fn complete_pairing(opened: Opened, response: &str) -> Result<Started, SessionError> {
+pub async fn complete_pairing(opened: &Opened, response: &str) -> Result<Started, SessionError> {
     let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
     if !SessionFiles::of(opened.data(), &session).is_agent() {
         return Err(SessionError::NotWaiting { session });

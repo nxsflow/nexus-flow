@@ -85,7 +85,7 @@ fn a_paired_pm_is_an_agent_of_the_account_and_is_added_as_pm() {
 
     let response = block_on(members::pair(&setup.device(), &started.pairing_request)).unwrap();
     let completed = block_on(session::complete_pairing(
-        setup.pm(&started.session),
+        &setup.pm(&started.session),
         &response,
     ))
     .unwrap();
@@ -119,7 +119,7 @@ fn a_paired_pm_holds_a_certificate_and_no_account_key() {
     let started = block_on(session::start_pairing(&setup.repo, &setup.pm)).unwrap();
     let response = block_on(members::pair(&setup.device(), &started.pairing_request)).unwrap();
     block_on(session::complete_pairing(
-        setup.pm(&started.session),
+        &setup.pm(&started.session),
         &response,
     ))
     .unwrap();
@@ -145,11 +145,11 @@ fn a_wrong_response_fails_and_leaves_pm_unpaired() {
     let theirs = block_on(members::pair(&setup.device(), &other.pairing_request)).unwrap();
 
     let wrong = block_on(session::complete_pairing(
-        setup.pm(&started.session),
+        &setup.pm(&started.session),
         &theirs,
     ));
     let garbage = block_on(session::complete_pairing(
-        setup.pm(&started.session),
+        &setup.pm(&started.session),
         "ncdb-pair-1:nothing",
     ));
 
@@ -171,7 +171,11 @@ fn a_wrong_response_fails_and_leaves_pm_unpaired() {
     assert!(refused.is_err(), "an unpaired pm was added: {refused:?}");
     let ours = block_on(members::pair(&setup.device(), &started.pairing_request)).unwrap();
     assert!(
-        block_on(session::complete_pairing(setup.pm(&started.session), &ours)).is_ok(),
+        block_on(session::complete_pairing(
+            &setup.pm(&started.session),
+            &ours
+        ))
+        .is_ok(),
         "pm no longer waits to be paired"
     );
     cleanup(&base);
@@ -185,7 +189,7 @@ fn a_role_session_cannot_complete_a_pairing() {
     let coder = block_on(session::start(&setup.repo, &setup.pm)).unwrap();
 
     let refused = block_on(session::complete_pairing(
-        setup.pm(&coder.session),
+        &setup.pm(&coder.session),
         &response,
     ));
 
