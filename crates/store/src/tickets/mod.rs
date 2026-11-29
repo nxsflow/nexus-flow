@@ -10,6 +10,7 @@ mod fields;
 pub mod keys;
 mod list;
 mod notes;
+mod pages;
 mod rank;
 mod show;
 mod summary;
