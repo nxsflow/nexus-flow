@@ -313,3 +313,32 @@ fn without_a_checkout_on_main_is_null() {
     assert!(derived(&elsewhere, &with_pr.id).in_force);
     assert_eq!(on_main(&opened, &with_pr.id), Some(true));
 }
+
+#[test]
+fn a_new_decision_with_a_pr_already_merged_is_added_on_main() {
+    let checkout = Checkout::new("decision-add-on-main");
+    let opened = checkout.opened();
+    checkout.commit("NEX-1: the change (#78)");
+
+    let added = add(
+        &opened,
+        new(
+            "Recorded after its PR merged",
+            "2026-11-24",
+            &["NEX-1"],
+            Some("https://github.com/nxsflow/nexus-flow/pull/78"),
+        ),
+    );
+
+    assert_eq!(added.on_main, Some(true), "add reports the derived on main");
+    let pending = add(
+        &opened,
+        new(
+            "Recorded before its PR merged",
+            "2026-11-24",
+            &["NEX-1"],
+            Some("https://github.com/nxsflow/nexus-flow/pull/79"),
+        ),
+    );
+    assert_eq!(pending.on_main, Some(false));
+}
