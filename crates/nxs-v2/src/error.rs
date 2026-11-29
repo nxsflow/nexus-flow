@@ -156,6 +156,7 @@ impl From<Error> for CliError {
             Error::Git(GitError::Failed { .. }) => Kind::Io,
             Error::Ticket(ticket) => ticket_kind(ticket),
             Error::MergeGateInput(_) => Kind::Validation,
+            Error::SessionEnd(_) => Kind::Io,
         };
         CliError { kind, msg }
     }

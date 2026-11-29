@@ -58,6 +58,9 @@ enum Command {
     /// Create, join or leave the repository's coordination space.
     #[command(subcommand)]
     Space(cmd::space::SpaceCommand),
+    /// Start a role session's member, or end the session NXS_SESSION names.
+    #[command(subcommand)]
+    Session(cmd::session::SessionCommand),
     /// Sync this device's database with its relay, report its sync state, or set its relay.
     Sync(cmd::sync::SyncArgs),
     /// Install the factory's shipped defaults under factory/.
@@ -130,6 +133,9 @@ fn dispatch(
         Command::Init => return cmd::init::run(dir, options, format),
         Command::Member(command) => {
             cmd::member::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
+        Command::Session(command) => {
+            cmd::session::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
         Command::Sync(args) => cmd::sync::run(dir, options, args).map(|r| (format.render(&r), 0)),
         Command::MergeGate(args) => cmd::merge_gate::run(dir, args, format),
