@@ -58,7 +58,7 @@ fn ending_refuses_to_delete_while_writes_are_unconfirmed_and_no_relay_takes_them
 
     let refused = block_on(finish(opened, &folder));
 
-    let Err(SessionError::Unconfirmed { unconfirmed }) = &refused else {
+    let Err(SessionError::Unconfirmed { unconfirmed, .. }) = &refused else {
         panic!("not refused: {refused:?}");
     };
     assert!(*unconfirmed > 0);

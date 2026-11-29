@@ -8,6 +8,11 @@
 //! drawn afresh, and the folder is claimed before the database is opened in it, so two sessions
 //! never share one. NoCentralDB beta.1 cannot say a sub-agent's member id before an admin adds
 //! it, so `member` is `None` until it can (NEX-259).
+//!
+//! **Ending.** [`end`] deletes the session's folder once nothing would be lost with it: no write
+//! of its member that a relay has not confirmed, and no space it still holds, since its leaving
+//! would be such a write. A session's member has no relay setting yet (NEX-230), so a session
+//! that holds a space or wrote is refused, and nothing is deleted; one that holds nothing ends.
 
 use std::collections::hash_map::RandomState;
 use std::fmt;
@@ -45,16 +50,25 @@ pub enum SessionError {
     Open(InitError),
     /// The database is the device's member's, not a session's.
     NotASession,
-    /// The member's writes are not confirmed, and no relay takes them.
-    Unconfirmed { unconfirmed: u64 },
+    /// Deleting the database would lose writes: `unconfirmed` changes no relay has confirmed,
+    /// or the removal of the member from the `spaces` spaces it holds, and no relay takes them.
+    Unconfirmed { unconfirmed: u64, spaces: usize },
 }
 
 impl fmt::Display for SessionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SessionError::Open(e) => e.fmt(f),
-            SessionError::NotASession => f.write_str("not a session"),
-            SessionError::Unconfirmed { unconfirmed } => write!(f, "{unconfirmed}"),
+            SessionError::NotASession => f.write_str(
+                "nxs runs as the device's member, which is no session to end; set NXS_SESSION to the session's id",
+            ),
+            SessionError::Unconfirmed {
+                unconfirmed,
+                spaces,
+            } => write!(
+                f,
+                "the session's database was not deleted: {unconfirmed} unconfirmed, and still a member of {spaces} space(s), with no relay to send its writes and its removal through"
+            ),
         }
     }
 }
@@ -127,16 +141,37 @@ fn draw() -> String {
 /// What `nxs session end` prints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
+    /// The session that ended.
     pub session: SessionId,
 }
 
-/// Ends the session whose database `opened` is.
-pub async fn end(_opened: Opened) -> Result<Ended, SessionError> {
-    Err(SessionError::NotASession)
+/// Ends the session whose member's database `opened` is, and deletes its folder: its database
+/// and key file. The device's member is no session to end.
+pub async fn end(opened: Opened) -> Result<Ended, SessionError> {
+    let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
+    let files = SessionFiles::of(opened.data(), &session);
+    finish(opened, &files.folder).await?;
+    Ok(Ended { session })
 }
 
-/// Deletes `folder` once nothing in `opened` is unconfirmed.
-async fn finish(_opened: Opened, _folder: &Path) -> Result<(), SessionError> {
+/// Closes `opened` and deletes `folder`, which holds its database, unless something would be
+/// lost: a write no relay has confirmed, or a space the member holds, whose leaving would be one.
+/// Either refuses, and nothing is deleted: a session's member has no relay yet to wait for
+/// (NEX-230), which brings the leaving and the wait.
+async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
+    let unconfirmed = opened.db().sync().current().unconfirmed;
+    let spaces = opened.spaces().iter().filter(|(_, s)| s.is_some()).count();
+    if unconfirmed > 0 || spaces > 0 {
+        return Err(SessionError::Unconfirmed {
+            unconfirmed,
+            spaces,
+        });
+    }
+    drop(opened);
+    fs::remove_dir_all(folder).map_err(|error| InitError::DataDir {
+        path: folder.to_path_buf(),
+        error,
+    })?;
     Ok(())
 }
 
