@@ -251,6 +251,8 @@ pub struct TicketQuery {
     pub within: Option<String>,
     /// Only the tickets carrying this label.
     pub label: Option<String>,
+    /// Only the tickets that mention this one, by key or object id (`nxs ticket mentioned-by`).
+    pub mentioning: Option<String>,
     /// Only the tickets this identity holds, as the ticket stores it, such as `member:<id>`.
     pub assignee: Option<String>,
     /// Only the owner's queue: the questions whose status is `open`, and the tickets whose status
