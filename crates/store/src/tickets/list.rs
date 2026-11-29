@@ -1,6 +1,6 @@
 //! Listing tickets (RFC 0002, "Commands, JSON and the seam", `list`; "Indexes"): the unarchived
 //! tickets of the repository space, narrowed by the filters of a [`TicketQuery`], each as
-//! [`summary`] gives it, in key order.
+//! [`summary`] gives it, in key order or in the `next` order ([`by_rank`]).
 //!
 //! The tickets are read through `byUpdatedAt`, which fixes nothing and so holds every ticket of
 //! the space, and the archived ones are dropped in memory: `byStatus` and `byType` select the
@@ -13,6 +13,7 @@ use nocentraldb::{Object, ObjectId};
 use super::check::TYPES;
 use super::create::repository;
 use super::keys::{self, TICKETS};
+use super::rank::by_rank;
 use super::show::BY_UPDATED_AT;
 use super::summary::{by_key, strings, summary, text};
 use super::{TicketError, TicketPage, TicketQuery};
@@ -22,6 +23,12 @@ use crate::opened::Opened;
 
 /// The type of a question to the owner.
 const QUESTION: &str = "question";
+
+/// The sort by the `next` order.
+const RANK: &str = "rank";
+
+/// The sorts of `list`: key order, the default, and the `next` order.
+const SORTS: [&str; 2] = ["id", RANK];
 
 /// The statuses a ticket has.
 const STATUSES: [&str; 3] = ["open", "in_progress", "closed"];
@@ -50,7 +57,10 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<TicketPage, Tic
             items.push(summary(opened, &space, &object, &main, &members).await?.0);
         }
     }
-    items.sort_by(|a, b| by_key(&a.key, &b.key));
+    match query.sort.as_deref() {
+        Some(RANK) => items.sort_by(by_rank),
+        _ => items.sort_by(|a, b| by_key(&a.key, &b.key)),
+    }
     Ok(TicketPage {
         total: items.len(),
         items,
@@ -58,7 +68,7 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<TicketPage, Tic
     })
 }
 
-/// Refuses a status or a type that is none of the model's.
+/// Refuses a status, a type or a sort that is none of the model's.
 fn check(query: &TicketQuery) -> Result<(), TicketError> {
     if let Some(status) = query
         .status
@@ -68,6 +78,9 @@ fn check(query: &TicketQuery) -> Result<(), TicketError> {
         return Err(TicketError::NotAStatus {
             text: status.clone(),
         });
+    }
+    if let Some(sort) = query.sort.as_ref().filter(|s| !SORTS.contains(&s.as_str())) {
+        return Err(TicketError::NotASort { text: sort.clone() });
     }
     if let Some(kind) = query.types.iter().find(|t| !TYPES.contains(&t.as_str())) {
         return Err(TicketError::NotAType { text: kind.clone() });

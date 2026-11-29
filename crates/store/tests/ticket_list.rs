@@ -261,7 +261,9 @@ fn sort_rank_orders_by_status_priority_type_due_and_key() {
     let opened = checkout.opened();
     let priority = |p: &str| Some(p.to_owned());
     let plain = make(&opened, "feature", "Plain", |t| t.priority = priority("P2"));
-    let started = make(&opened, "feature", "Started", |t| t.priority = priority("P3"));
+    let started = make(&opened, "feature", "Started", |t| {
+        t.priority = priority("P3")
+    });
     checkout.set(&opened, &started.id, "status", "in_progress");
     let bug = make(&opened, "bug", "A bug", |t| t.priority = priority("P2"));
     let unset = make(&opened, "chore", "No priority", |_| {});
@@ -269,14 +271,20 @@ fn sort_rank_orders_by_status_priority_type_due_and_key() {
         t.priority = priority("P2");
         t.due = Some("2026-12-01".to_owned());
     });
-    let urgent = make(&opened, "feature", "Urgent", |t| t.priority = priority("P0"));
+    let urgent = make(&opened, "feature", "Urgent", |t| {
+        t.priority = priority("P0")
+    });
     let due_sooner = make(&opened, "feature", "Due sooner", |t| {
         t.priority = priority("P2");
         t.due = Some("2026-11-30T12:00:00Z".to_owned());
     });
-    let closed = make(&opened, "feature", "Closed", |t| t.priority = priority("P0"));
+    let closed = make(&opened, "feature", "Closed", |t| {
+        t.priority = priority("P0")
+    });
     checkout.close(&opened, &closed.id, "done");
-    let twin = make(&opened, "feature", "Plain too", |t| t.priority = priority("P2"));
+    let twin = make(&opened, "feature", "Plain too", |t| {
+        t.priority = priority("P2")
+    });
     let sort = |s: &str| TicketQuery {
         sort: Some(s.to_owned()),
         ..TicketQuery::default()
