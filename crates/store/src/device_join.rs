@@ -240,34 +240,27 @@ async fn open_waiting(
         DeviceKeys::File(file) => options.key_file(file),
     };
     let db = Db::open(options).await.map_err(InitError::from)?;
-    if exists && !waits(&db.invitation().await.to_string()) {
+    if exists && belongs_to_account(&db).await? {
         return Err(DeviceJoinError::InAccount);
     }
     Ok(db)
 }
 
-/// Whether `invitation` is that of a member waiting to be paired: the first byte of its layout,
-/// the version, is 2 (NoCentralDB RFC 0003, "Invitation"; RFC 0010). The SDK says it no other
-/// way, so the text's first two base64url digits are read after the prefix `ncdb-invite-1:`.
-fn waits(invitation: &str) -> bool {
-    const WAITING_VERSION: u8 = 2;
-    let digit = |c: u8| match c {
-        b'A'..=b'Z' => Some(c - b'A'),
-        b'a'..=b'z' => Some(c - b'a' + 26),
-        b'0'..=b'9' => Some(c - b'0' + 52),
-        b'-' => Some(62),
-        b'_' => Some(63),
-        _ => None,
-    };
-    let Some(body) = invitation.strip_prefix("ncdb-invite-1:") else {
-        return false;
-    };
-    match body.as_bytes() {
-        [a, b, ..] => match (digit(*a), digit(*b)) {
-            (Some(a), Some(b)) => (a << 2) | (b >> 4) == WAITING_VERSION,
-            _ => false,
-        },
-        _ => false,
+/// Whether `db` belongs to an account: whether it holds the account key, which only a device of
+/// an account does. The SDK answers it through `account.pair`, which refuses "a database that
+/// holds no account key, an agent or one waiting to be paired itself" with `NotAllowed`
+/// (NoCentralDB RFC 0010), and has no accessor of its own for it. It is asked to pair a
+/// throwaway agent, waiting in memory: pairing an agent adds it to no space and changes nothing
+/// in `db`, and its answer is dropped with the agent.
+async fn belongs_to_account(db: &Db) -> Result<bool, DeviceJoinError> {
+    let probe = Db::open(OpenOptions::new(model::LOCK).in_memory().pairing().agent())
+        .await
+        .map_err(InitError::from)?;
+    let invitation = probe.invitation().await;
+    match db.account().pair(PairKind::Agent, &invitation).await {
+        Ok(_) => Ok(true),
+        Err(e) if e.code() == ErrorCode::NotAllowed => Ok(false),
+        Err(e) => Err(InitError::from(e).into()),
     }
 }
 

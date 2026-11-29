@@ -1,6 +1,0 @@
-# 2026-11-29 · NEX-103 · A device database waits to be paired when its invitation's layout is version 2, and an existing one is never reopened for pairing
-
-- Decided by: coder on NEX-103
-- Why: `nxs device join` must refuse a device whose database belongs to an account, and NoCentralDB 0.1.0-beta.1 says whether a database waits to be paired only through its invitation, whose layout starts with the version, 2 for a member waiting to be paired (NoCentralDB RFC 0003, "Invitation"; RFC 0010). So `--request` opens a new database with `OpenOptions::pairing()`, and an existing one without it, and reads that byte. A database that belongs to an account is refused with `conflict` before anything changes. A waiting one gives its invitation again. `--answer` on a device without a database is `validation`. `device pair` on a member that may not pair, or for an invitation that is not a waiting device's, is `forbidden`, as for the member commands.
-- Instead of: a mark file beside `device/`, as pm's `agent` mark, which would change RFC 0001's layout on disk; opening every database with `pairing()`, which marks an existing device as one that joins an account.
-- Topics: devices, nocentraldb, cli, v2
