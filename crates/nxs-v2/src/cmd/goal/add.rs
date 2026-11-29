@@ -63,7 +63,7 @@ pub fn run(
         (None, Some(path)) => Some(read_file(&dir.join(path))?),
         (None, None) => None,
     };
-    let focus = args.focus.then(|| match (args.before, args.after) {
+    let focus = args.focus.then_some(match (args.before, args.after) {
         (Some(goal), _) => GoalPlace::Before(goal),
         (None, Some(goal)) => GoalPlace::After(goal),
         (None, None) => GoalPlace::Last,
