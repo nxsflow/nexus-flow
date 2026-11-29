@@ -155,6 +155,7 @@ impl From<Error> for CliError {
             Error::Git(GitError::NotACommit { .. }) => Kind::Validation,
             Error::Git(GitError::Failed { .. }) => Kind::Io,
             Error::Ticket(ticket) => ticket_kind(ticket),
+            Error::Goal(_) => Kind::Validation,
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) => session_kind(session),
         };
