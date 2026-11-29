@@ -15,6 +15,7 @@ mod list;
 mod notes;
 mod pages;
 mod rank;
+mod search;
 mod show;
 mod summary;
 pub mod time;
@@ -27,6 +28,7 @@ pub use error::TicketError;
 pub use lifecycle::{claim, close, reopen};
 pub use list::{list, next};
 pub use notes::note;
+pub use search::search;
 pub(crate) use show::on_main;
 pub use show::show;
 pub use types::{

@@ -91,7 +91,10 @@ fn search_finds_each_ticket_once_with_the_record_of_list() {
     assert_eq!(hits[0].key, ticket.key);
     assert_eq!(hits[0].derived.ready, Some(true));
     assert!(hits[0].notes.is_empty(), "list's record leaves notes empty");
-    assert_eq!(hits[0].description, "", "list's record leaves the texts empty");
+    assert_eq!(
+        hits[0].description, "",
+        "list's record leaves the texts empty"
+    );
 }
 
 #[test]
@@ -123,8 +126,12 @@ fn search_groups_the_matches_by_lane_as_v1_did() {
     let blocked = make(&opened, "needle blocked", |t| {
         t.depends_on = vec![blocker.key.clone()];
     });
-    let ready = make(&opened, "needle ready", |t| t.priority = Some("P2".to_owned()));
-    let claimed = make(&opened, "needle claimed", |t| t.priority = Some("P0".to_owned()));
+    let ready = make(&opened, "needle ready", |t| {
+        t.priority = Some("P2".to_owned())
+    });
+    let claimed = make(&opened, "needle claimed", |t| {
+        t.priority = Some("P0".to_owned())
+    });
     block_on(tickets::claim(&opened, &claimed.key, None)).unwrap();
 
     assert_eq!(
@@ -184,7 +191,10 @@ fn the_search_cache_lives_under_derived_and_deleting_it_changes_no_answer() {
 
     fs::remove_dir_all(&derived).unwrap();
 
-    assert_eq!(block_on(tickets::search(&opened, "haystack")).unwrap(), first);
+    assert_eq!(
+        block_on(tickets::search(&opened, "haystack")).unwrap(),
+        first
+    );
     assert_eq!(found(&opened, "needle"), of(&[&ticket]));
 }
 
@@ -195,7 +205,12 @@ fn a_cache_that_cannot_be_read_is_rebuilt() {
     let ticket = make(&opened, "needle", |_| {});
     assert_eq!(found(&opened, "needle"), of(&[&ticket]));
     let derived = checkout.data.root().join("derived");
-    let member = fs::read_dir(&derived).unwrap().next().unwrap().unwrap().path();
+    let member = fs::read_dir(&derived)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
     fs::write(member.join("search"), "not a cache\n\u{1}\t\\").unwrap();
 
     assert_eq!(found(&opened, "needle"), of(&[&ticket]));
