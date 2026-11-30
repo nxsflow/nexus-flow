@@ -324,7 +324,7 @@ impl Engine {
         ticket: Option<&str>,
         tag: Option<&str>,
     ) -> Result<Member, Error> {
-        Ok(members::add(&self.opened, invitation, role, ticket, tag).await?)
+        Ok(members::add(&self.opened, invitation, role, ticket, tag, None).await?)
     }
 
     /// Removes the member `member`, by its id, from every open space it is a member of, and
