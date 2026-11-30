@@ -198,7 +198,7 @@ fn init_with_md_names_the_paths_codeowners_leaves_uncovered_and_a_rerun_wrote_no
     let text = stdout(&out);
     assert!(
         text.contains(
-            "- `nxs factory install` wrote `factory/CONFIG.md`, `factory/FACTORY.md`, `factory/roles/coder.md`, `factory/roles/pm.md`, `factory/status-note.md`; commit them; `CODEOWNERS` gives no code owner to `factory/CONFIG.md`, `factory/FACTORY.md`, `factory/status-note.md`\n"
+            "- `nxs factory install` wrote `factory/CONFIG.md`, `factory/FACTORY.md`, `factory/merge-gate/gate.toml`, `factory/merge-gate/github-workflow.yml`, `factory/merge-gate/prompt.md`, `factory/merge-gate/verdict.schema.json`, `factory/roles/coder.md`, `factory/roles/pm.md`, `factory/status-note.md`; commit them; `CODEOWNERS` gives no code owner to `factory/CONFIG.md`, `factory/FACTORY.md`, `factory/merge-gate/gate.toml`, `factory/merge-gate/github-workflow.yml`, `factory/merge-gate/prompt.md`, `factory/merge-gate/verdict.schema.json`, `factory/status-note.md`\n"
         ),
         "{text}"
     );
