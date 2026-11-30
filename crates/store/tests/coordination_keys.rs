@@ -2,7 +2,8 @@
 //! A member mints the next key with its tag there as the highest goal or request number of that
 //! tag plus one, so goals and requests share one numbering per tag. A key resolves in either
 //! collection, and two objects with one key fail with `ambiguous_key`, of one collection or of
-//! two (NXS-159).
+//! two (NXS-159). A member that holds a freed tag mints only after a sync, or once it created a
+//! goal or opened a request with that tag itself (NXS-254).
 
 mod common;
 
@@ -327,4 +328,88 @@ fn a_goal_and_a_request_with_one_key_fail_with_ambiguous_key() {
             tickets: both
         })
     );
+}
+
+/// A member id no member of the space has: a removed member's.
+const GONE: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+impl Group {
+    /// A removed member's record with the tag `zz` in the coordination space, and the device
+    /// retagged to `zz`: the device holds a freed tag there.
+    fn take_over_zz(&self) {
+        let opened = self.open();
+        block_on(opened.write(&self.space, |w| {
+            w.create(
+                "spaceMember",
+                [
+                    ("member", Value::from(GONE)),
+                    ("role", Value::from("pm")),
+                    ("tag", Value::from("zz")),
+                ],
+            )
+            .map(drop)
+        }))
+        .unwrap();
+        block_on(members::retag(&opened, &self.me(), "zz")).unwrap();
+    }
+
+    /// The member the device runs as.
+    fn me(&self) -> String {
+        block_on(members::list(&self.open()))
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("the device is listed")
+            .member
+    }
+
+    /// Sets the creator field `field` of the object `id` of `collection` to `member`.
+    fn created_by(&self, collection: &str, id: ObjectId, field: &str, member: &str) {
+        block_on(self.open().write(&self.space, |w| {
+            w.update(collection, id, [(field, Value::from(member))])
+        }))
+        .unwrap();
+    }
+}
+
+#[test]
+fn a_member_with_a_freed_tag_waits_for_a_sync_before_minting_a_coordination_key() {
+    let group = Group::new("coordination-keys-freed");
+    group.take_over_zz();
+    let id = group.goal("zz.3");
+    group.created_by(GOALS, id, "createdBy", GONE);
+
+    let refused = block_on(coordination_keys::mint(&group.open(), &group.space));
+
+    assert_eq!(
+        refused,
+        Err(KeyError::NotSynced {
+            space: group.space,
+            tag: "zz".to_owned()
+        })
+    );
+}
+
+#[test]
+fn a_goal_the_member_created_with_its_freed_tag_lets_it_mint_offline() {
+    let group = Group::new("coordination-keys-freed-own-goal");
+    group.take_over_zz();
+    let id = group.goal("zz.4");
+    group.created_by(GOALS, id, "createdBy", &group.me());
+
+    let key = block_on(coordination_keys::mint(&group.open(), &group.space)).unwrap();
+
+    assert_eq!(key.to_string(), "zz.5");
+}
+
+#[test]
+fn a_request_the_member_opened_with_its_freed_tag_lets_it_mint_offline() {
+    let group = Group::new("coordination-keys-freed-own-request");
+    group.take_over_zz();
+    let id = group.request("zz.6", "open");
+    group.created_by(REQUESTS, id, "openedBy", &group.me());
+
+    let key = block_on(coordination_keys::mint(&group.open(), &group.space)).unwrap();
+
+    assert_eq!(key.to_string(), "zz.7");
 }
