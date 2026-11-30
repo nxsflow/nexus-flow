@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use nocentraldb::{Db, OpenOptions, PairKind, Role};
+use nocentraldb::{Db, Invitation, OpenOptions, PairKind, Role};
 
 use crate::data_dir::DataDir;
 use crate::id::SpaceId;
@@ -96,6 +96,36 @@ pub async fn other_device(folder: &Path) -> String {
         .await
         .expect("the other device's database");
     db.invitation().await.to_string()
+}
+
+/// Pairs a new agent, in `folder`, into the account of the device [`other_device`] made in
+/// `other`, and returns its invitation: another member of another person's account.
+pub async fn other_account_agent(other: &Path, folder: &Path) -> String {
+    let device = Db::open(options(other))
+        .await
+        .expect("the other device's database");
+    let agent = Db::open(options(folder).pairing().agent())
+        .await
+        .expect("the agent's database");
+    let paired = device
+        .account()
+        .pair(PairKind::Agent, &agent.invitation().await)
+        .await
+        .expect("the other device pairs the agent");
+    agent
+        .account()
+        .complete_pairing(&paired.answer)
+        .await
+        .expect("the agent completes its pairing");
+    agent.invitation().await.to_string()
+}
+
+/// The fingerprint of the account of `invitation`, twelve blocks of five digits, as the person
+/// who invites reads it to the person who adds by a second channel (RFC 0001, "Adding another
+/// developer's device").
+pub fn fingerprint(invitation: &str) -> String {
+    let invitation: Invitation = invitation.trim().parse().expect("an invitation");
+    invitation.fingerprint().to_string()
 }
 
 /// Creates a space that the device whose database is in `data` is the only admin of, such as a

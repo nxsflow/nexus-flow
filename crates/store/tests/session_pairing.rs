@@ -100,6 +100,7 @@ fn a_paired_pm_is_an_agent_of_the_account_and_is_added_as_pm() {
         "pm",
         None,
         None,
+        None,
     ))
     .unwrap();
     assert_eq!(added.kind, MemberKind::Agent);
@@ -165,6 +166,7 @@ fn a_wrong_response_fails_and_leaves_pm_unpaired() {
         &setup.device(),
         &started.pairing_request,
         "pm",
+        None,
         None,
         None,
     ));
