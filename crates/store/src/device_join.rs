@@ -237,31 +237,17 @@ async fn open_waiting(
         DeviceKeys::File(file) => options.key_file(file),
     };
     let db = Db::open(options).await.map_err(InitError::from)?;
-    if exists && belongs_to_account(&db).await? {
+    if exists && belongs_to_account(&db) {
         return Err(DeviceJoinError::InAccount);
     }
     Ok(db)
 }
 
-/// Whether `db` belongs to an account: whether it holds the account key, which only a device of
-/// an account does. The SDK answers it through `account.pair`, which refuses "a database that
-/// holds no account key, an agent or one waiting to be paired itself" with `NotAllowed`
-/// (NoCentralDB RFC 0010), and has no accessor of its own for it. It is asked to pair a
-/// throwaway agent, waiting in memory: pairing an agent adds it to no space and changes nothing
-/// in `db`, and its answer is dropped with the agent.
-///
-/// **A temporary stop-gap** (decided by the owner, NXS-275): it is replaced by
-/// `Account::origin()` when the pin moves to NoCentralDB 0.2.0-beta.1 (NXS-277).
-async fn belongs_to_account(db: &Db) -> Result<bool, DeviceJoinError> {
-    let probe = Db::open(OpenOptions::new(model::LOCK).in_memory().pairing().agent())
-        .await
-        .map_err(InitError::from)?;
-    let invitation = probe.invitation().await;
-    match db.account().pair(PairKind::Agent, &invitation).await {
-        Ok(_) => Ok(true),
-        Err(e) if e.code() == ErrorCode::NotAllowed => Ok(false),
-        Err(e) => Err(InitError::from(e).into()),
-    }
+/// Whether `db` belongs to an account: whether it created, paired into or recovered one
+/// (`Account::origin()`; NoCentralDB RFC 0010, "The account space"). A database waiting to be
+/// paired has no origin yet.
+fn belongs_to_account(db: &Db) -> bool {
+    db.account().origin().is_some()
 }
 
 fn database(e: members::MemberError) -> DeviceJoinError {
