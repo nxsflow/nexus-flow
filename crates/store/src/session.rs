@@ -98,10 +98,10 @@ impl From<InitError> for SessionError {
 /// Starts a role session for the repository at or above `dir`, in the data directory `data`,
 /// which must lie outside it: creates its member as a sub-agent and returns its invitation.
 pub async fn start(dir: &Path, data: &DataDir) -> Result<Started, SessionError> {
-    let (session, invitation) = open_new(dir, data, Kind::SubAgent).await?;
+    let (session, member, invitation) = open_new(dir, data, Kind::SubAgent).await?;
     Ok(Started {
         session,
-        member: None,
+        member: Some(member),
         invitation,
     })
 }
@@ -123,7 +123,7 @@ async fn open_new(
     dir: &Path,
     data: &DataDir,
     kind: Kind,
-) -> Result<(SessionId, String), SessionError> {
+) -> Result<(SessionId, String, String), SessionError> {
     let root = RepoRoot::find(dir).map_err(InitError::from)?;
     root.check_data_dir(data).map_err(InitError::from)?;
     let (session, files) = claim(data)?;
@@ -151,7 +151,7 @@ async fn open_new(
         }
     };
     let invitation = db.invitation().await.to_string();
-    Ok((session, invitation))
+    Ok((session, db.member().to_string(), invitation))
 }
 
 /// A new session's id and files, with its folder created: an id whose folder exists already is

@@ -35,10 +35,10 @@ pub struct PairingStarted {
 /// must lie outside it: creates its member as an agent waiting to be paired, and returns its
 /// pairing request.
 pub async fn start_pairing(dir: &Path, data: &DataDir) -> Result<PairingStarted, SessionError> {
-    let (session, pairing_request) = open_new(dir, data, Kind::PairingAgent).await?;
+    let (session, member, pairing_request) = open_new(dir, data, Kind::PairingAgent).await?;
     Ok(PairingStarted {
         session,
-        member: None,
+        member: Some(member),
         pairing_request,
     })
 }
@@ -71,7 +71,7 @@ pub async fn complete_pairing(opened: &Opened, response: &str) -> Result<Started
     let invitation = opened.db().invitation().await.to_string();
     Ok(Started {
         session,
-        member: None,
+        member: Some(opened.db().member().to_string()),
         invitation,
     })
 }

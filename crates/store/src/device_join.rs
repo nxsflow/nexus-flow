@@ -136,7 +136,7 @@ pub async fn request(
     let db = open_waiting(dir, data, keys, true).await?;
     let invitation = db.invitation().await.to_string();
     Ok(Joining {
-        member_id: None,
+        member_id: Some(db.member().to_string()),
         account_fingerprint: None,
         state: JoinState::Waiting,
         invitation,
@@ -170,7 +170,7 @@ pub async fn complete(
     }
     let invitation = db.invitation().await;
     Ok(Joining {
-        member_id: None,
+        member_id: Some(db.member().to_string()),
         account_fingerprint: Some(invitation.fingerprint().to_string()),
         state: JoinState::Paired,
         invitation: invitation.to_string(),
