@@ -1,7 +1,8 @@
 //! For a space without the marker that names its kind (`space_kind_marker.rs`), the store knows
 //! its kind from `nexus-flow.toml` (NEX-95): `[space] repository` is the repository space,
 //! `[space] coordination` the coordination space. Such a space opened by id with no checkout
-//! that names it is of no known kind, and takes no kind-restricted write.
+//! that names it is of no known kind, and takes no kind-restricted write: the store refuses it with
+//! `space_kind_unknown` (NXS-225).
 
 mod common;
 
@@ -57,7 +58,7 @@ fn an_unmarked_space_opened_by_id_without_a_checkout_takes_no_kind_restricted_wr
     assert_eq!(opened.kind(&space), None);
     let err = opened.check_write(&space, "spaceMember").unwrap_err();
     assert_eq!(err.space, None);
-    assert_eq!(err.code(), None);
+    assert_eq!(err.code(), Some("space_kind_unknown"));
     fs::remove_dir_all(&base).unwrap();
 }
 
