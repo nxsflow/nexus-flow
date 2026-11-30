@@ -1,9 +1,8 @@
 //! NEX-144: the keys of the coordination space (RFC 0005, "Goal ids"; RFC 0009, "Request ids").
 //! A member mints the next key with its tag there as the highest goal or request number of that
 //! tag plus one, so goals and requests share one numbering per tag. A key resolves in either
-//! collection, and two objects with one key fail with `ambiguous_key`.
-//!
-//! `requestsRequest` is not declared yet (NEX-159), so these tests write goals only.
+//! collection, and two objects with one key fail with `ambiguous_key`, of one collection or of
+//! two (NXS-159).
 
 mod common;
 
@@ -76,7 +75,34 @@ impl Group {
         .unwrap();
         written.ids[0]
     }
+
+    /// Writes a request with `key` and `status` into the coordination space, addressed to the
+    /// group's one repository, and returns its object id.
+    fn request(&self, key: &str, status: &str) -> ObjectId {
+        let opened = self.open();
+        let records =
+            block_on(opened.find(&self.space, "requestsRepository", "byName", Vec::new())).unwrap();
+        let to = records[0].id();
+        let written = block_on(opened.write(&self.space, |w| {
+            w.create(
+                REQUESTS,
+                [
+                    ("key", Value::from(key)),
+                    ("title", Value::from("A request")),
+                    ("from", Value::from(to)),
+                    ("to", Value::from(to)),
+                    ("status", Value::from(status)),
+                ],
+            )
+            .map(drop)
+        }))
+        .unwrap();
+        written.ids[0]
+    }
 }
+
+/// The collection of the requests (RFC 0009, "The request").
+const REQUESTS: &str = "requestsRequest";
 
 impl Drop for Group {
     fn drop(&mut self) {
@@ -244,5 +270,64 @@ fn the_refusals_name_no_ticket_in_the_coordination_space() {
             .to_string()
             .starts_with("qa.3 names 2 objects of this space: qa.3~"),
         "{shared}"
+    );
+}
+
+#[test]
+fn the_next_key_counts_the_request_numbers_of_every_status_too() {
+    let group = Group::new("coordination-keys-requests");
+    let tag = group.tag();
+    group.goal(&format!("{tag}.3"));
+    for (number, status) in ["open", "accepted", "declined", "done"]
+        .into_iter()
+        .enumerate()
+    {
+        group.request(&format!("{tag}.{}", 9 - number), status);
+    }
+
+    let key = block_on(coordination_keys::mint(&group.open(), &group.space)).unwrap();
+
+    assert_eq!(key.to_string(), format!("{tag}.10"));
+}
+
+#[test]
+fn a_key_resolves_to_its_request() {
+    let group = Group::new("coordination-keys-resolve-request");
+    group.goal("qa.1");
+    let id = group.request("qa.2", "open");
+
+    let resolved = block_on(coordination_keys::resolve(
+        &group.open(),
+        &group.space,
+        "qa.2",
+    ));
+
+    assert_eq!(
+        resolved,
+        Ok(Keyed {
+            collection: REQUESTS,
+            id
+        })
+    );
+}
+
+#[test]
+fn a_goal_and_a_request_with_one_key_fail_with_ambiguous_key() {
+    let group = Group::new("coordination-keys-ambiguous-request");
+    let goal = group.goal("qa.3");
+    let request = group.request("qa.3", "open");
+    let opened = group.open();
+
+    let refused = block_on(coordination_keys::resolve(&opened, &group.space, "qa.3"));
+
+    let mut ids = [goal, request];
+    ids.sort_by_key(ObjectId::to_string);
+    let both = keys::shown(&[("qa.3".to_owned(), ids[0]), ("qa.3".to_owned(), ids[1])]);
+    assert_eq!(
+        refused,
+        Err(KeyError::AmbiguousKey {
+            key: "qa.3".to_owned(),
+            tickets: both
+        })
     );
 }
