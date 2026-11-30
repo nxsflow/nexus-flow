@@ -8,9 +8,9 @@ The values of this repository's factory: how work moves here today. `factory/GEN
 | Product file                       | `factory/GENESIS.md`, the target state. The work moves towards it on the base branch, and the base branch merges into `main` once it is reached. |
 | Designs                            | RFCs in `docs/rfc/`, one per area of GENESIS.md; `docs/rfc/README.md` says how one is written and decided. The owner decides each RFC. |
 | Decision log                       | `factory/decisions/`, one file per decision; `factory/DECISIONS.md` says how to read and write one. Read it with `cargo xtask decisions` (`--current --index` for the decisions in force; `--help` lists every option). |
-| Tracker (the sink)                 | Linear, workspace **nexus-flow**, through its GraphQL API at `https://api.linear.app/graphql`; the cloud environment's proxy adds the key. Never the claude.ai Linear connector, which points at another workspace. |
-| Team                               | `NEX` (Nexus-flow) |
-| Ticket id in commits and PR titles | `NEX-<number>` |
+| Tracker (the sink)                 | Linear, workspace **nocentraldb**, through its GraphQL API at `https://api.linear.app/graphql`; the cloud environment's proxy adds the key. Not the claude.ai Linear connector. Until 2026-11-30 the tickets lived in the workspace **nexus-flow**, team `NEX`; they moved with their numbers, so `NEX-<number>` in the history, RFCs, decision files and code names the ticket `NXS-<number>`. |
+| Team                               | `NXS` (nexus-flow) |
+| Ticket id in commits and PR titles | `NXS-<number>` |
 | Initiative for the daily note      | `nexus-flow` |
 | Label for questions to the owner   | `needs-owner` |
 | Coding agents in parallel          | 4 |
