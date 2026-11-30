@@ -162,7 +162,7 @@ async fn pair_and_add(
     db.account().complete_pairing(&paired.answer).await?;
     let invitation = db.invitation().await.to_string();
     drop(db);
-    let added = members::add(device, &invitation, ROLE, None, None).await?;
+    let added = members::add(device, &invitation, ROLE, None, None, None).await?;
     let tag = added.tag.ok_or_else(|| MemberError::Database {
         message: "the migration member was added without a tag".to_owned(),
     })?;
