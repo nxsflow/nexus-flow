@@ -129,7 +129,7 @@ fn status_sets_a_status_with_a_comment_and_prints_the_goal_as_show_does() {
     assert_eq!(goal["status"], "reached");
     assert_eq!(goal["position"], Value::Null);
     assert_eq!(goal["status_comment"], "20 paying on 2027-03-02");
-    assert_eq!(goal["conflict"], false);
+    assert_eq!(goal["conflict"], Value::Null, "NEX-209");
     let mut keys: Vec<(usize, &str)> = goal
         .as_object()
         .unwrap()
