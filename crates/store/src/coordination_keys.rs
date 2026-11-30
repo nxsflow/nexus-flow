@@ -21,7 +21,7 @@ use nocentraldb::{ObjectId, Value};
 
 use crate::id::SpaceId;
 use crate::opened::Opened;
-use crate::tickets::keys::{self, Key, KeyError};
+use crate::tickets::keys::{self, Key, KeyError, Minted};
 
 /// The collection of the goals (RFC 0005, "The goal").
 pub const GOALS: &str = "goalsGoal";
@@ -45,7 +45,8 @@ pub struct Keyed {
 }
 
 /// The key of the next goal or request the database's member creates in the open coordination
-/// space `space`. A freed tag is refused until the copy has synced, as for a ticket.
+/// space `space`. A freed tag is refused until the copy has synced or holds a key the member
+/// created with it, as for a ticket.
 pub async fn mint(opened: &Opened, space: &SpaceId) -> Result<Key, KeyError> {
     keys::mint_among(opened, space, every_key).await
 }
@@ -56,17 +57,17 @@ pub async fn resolve(opened: &Opened, space: &SpaceId, text: &str) -> Result<Key
     Ok(Keyed { collection, id })
 }
 
-/// The key of every goal of the open space `space` that holds one; a text that is no key is
-/// left out.
-async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Key>, KeyError> {
+/// The key of every goal of the open space `space` that holds one, with its creator; a text that
+/// is no key is left out.
+async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Minted>, KeyError> {
     let mut keys = Vec::new();
     for status in GOAL_STATUSES {
         let goals = opened
             .find(space, GOALS, GOALS_BY_STATUS, vec![Value::from(*status)])
             .await?;
         for goal in &goals {
-            if let Some(key) = goal.get::<&str>("key")?.and_then(|k| k.parse().ok()) {
-                keys.push(key);
+            if let Some(minted) = keys::minted(goal)? {
+                keys.push(minted);
             }
         }
     }
