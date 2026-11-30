@@ -38,6 +38,20 @@ pub struct SyncStatus {
     pub unconfirmed: u64,
     /// When a sync last found nothing behind or unconfirmed, in seconds since the Unix epoch.
     pub synced_at: Option<u64>,
+    /// The spaces whose changes the relay refused, such as a space a relay that does not allow
+    /// its creator refused with `not_allowed`; empty when the relay refused nothing.
+    pub refused: Vec<SpaceRefused>,
+}
+
+/// Changes of one space that the relay refused, by the relay's code. They stay on this device
+/// and reach no other member (RFC 0001, "Creating and finding a space").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceRefused {
+    pub space: SpaceId,
+    /// The relay's code, such as `not_allowed`; never the relay's own text.
+    pub code: String,
+    /// How many of this member's changes in the space the relay refused with it.
+    pub changes: u64,
 }
 
 /// What a sync that timed out still waited for.
@@ -95,6 +109,8 @@ pub enum SyncError {
     NoRelay,
     /// The timeout passed while something was still behind or unconfirmed.
     TimedOut(Behind),
+    /// The relay refused changes of these spaces: they stay on this device.
+    Refused(Vec<SpaceRefused>),
 }
 
 impl fmt::Display for SyncError {
@@ -105,6 +121,7 @@ impl fmt::Display for SyncError {
                 "no relay is set, so the space stays on this device in island mode; nxs sync --relay <url> sets one",
             ),
             SyncError::TimedOut(behind) => write!(f, "sync timed out: {behind}"),
+            SyncError::Refused(_) => f.write_str("the relay refused changes"),
         }
     }
 }
@@ -218,6 +235,7 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
         relay: settings.relay,
         unconfirmed: opened.db().sync().current().unconfirmed,
         synced_at: settings.synced_at,
+        refused: Vec::new(),
     })
 }
 

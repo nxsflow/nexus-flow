@@ -16,7 +16,7 @@ use nexus_flow_store::device_join;
 use nexus_flow_store::model;
 use nexus_flow_store::opened;
 use nexus_flow_store::space::init;
-use nexus_flow_store::sync;
+use nexus_flow_store::sync::{self, SyncError};
 use nexus_flow_store::tickets::{self, NewTicket};
 use nocentraldb::{Db, OpenOptions};
 
@@ -128,4 +128,55 @@ fn a_write_on_one_member_reaches_another_after_both_sync() {
     assert_eq!(read.key, written.key);
     drop(opened);
     devices.cleanup();
+}
+
+/// The space id `nexus-flow.toml` in `repo` names.
+fn space_of(repo: &std::path::Path) -> String {
+    let text = fs::read_to_string(repo.join("nexus-flow.toml")).unwrap();
+    let line = text.lines().find(|l| l.starts_with("repository")).unwrap();
+    line.split('"').nth(1).unwrap().to_owned()
+}
+
+#[test]
+fn a_relay_that_refuses_the_creator_leaves_the_space_local_and_sync_and_status_say_so() {
+    let base = scratch("e2e-refused");
+    let repo = base.join("repo");
+    let data = data_dir(&base.join("data"));
+    block_on(init(&repo, &data, keys(&data))).unwrap();
+    let space = space_of(&repo);
+    let file = fs::read(repo.join("nexus-flow.toml")).unwrap();
+    let relay = TestRelay::start(Options::new()).unwrap();
+    sync::set_relay(&data, &relay.url().parse().unwrap()).unwrap();
+
+    let synced = block_on(sync::sync(&repo, &data, keys(&data), WAIT));
+    let status = block_on(sync::status(&repo, &data, keys(&data))).unwrap();
+
+    let refused = match synced {
+        Err(SyncError::Refused(refused)) => refused,
+        other => panic!("expected the relay's refusal, got {other:?}"),
+    };
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(refused[0].space.to_string(), space);
+    assert_eq!(refused[0].code, "not_allowed");
+    assert!(refused[0].changes > 0);
+    let text = SyncError::Refused(refused.clone()).to_string();
+    assert!(
+        text.contains(&space) && text.contains("not_allowed"),
+        "{text}"
+    );
+    assert_eq!(
+        status.refused, refused,
+        "--status reports it off the network"
+    );
+    assert_eq!(status.synced_at, None, "a refused space never synced");
+    assert_eq!(fs::read(repo.join("nexus-flow.toml")).unwrap(), file);
+    let opened = block_on(opened::repository(&repo, &data, keys(&data))).unwrap();
+    let written = block_on(tickets::create(&opened, ticket("Stays on this device"))).unwrap();
+    let read = block_on(tickets::show(&opened, &written.id)).unwrap();
+    assert_eq!(
+        read.title, "Stays on this device",
+        "the space works locally"
+    );
+    drop(opened);
+    fs::remove_dir_all(&base).unwrap();
 }

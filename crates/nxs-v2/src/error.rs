@@ -158,6 +158,7 @@ impl From<Error> for CliError {
             Error::Open(open) => open_kind(open),
             Error::Sync(SyncError::TimedOut(_)) => Kind::Timeout,
             Error::Sync(SyncError::NoRelay) => Kind::Validation,
+            Error::Sync(SyncError::Refused(_)) => Kind::Validation,
             Error::Sync(SyncError::Open(open)) => open_kind(open),
             // nxs opens a repository, which always has a checkout.
             Error::NoCheckout => Kind::Validation,
