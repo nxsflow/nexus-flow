@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 
 use common::{block_on, options, scratch};
 use nexus_flow_seam::{
-    init_with, DeviceKeys, Direction, Engine, Error, NewRequest, RequestError, RequestFilter,
-    RequestStatus,
+    init_with, Direction, Engine, Error, NewRequest, RequestError, RequestFilter, RequestStatus,
 };
 
 /// Two repositories of one group, run by the member of the data directory `data`: `infra`, named
@@ -98,8 +97,8 @@ fn an_engine_creates_lists_shows_and_comments_on_a_request_for_its_repository() 
     assert_eq!(commented, shown);
     assert_eq!(shown.thread.len(), 1);
     assert_eq!(shown.thread[0].body, "Which events?");
-    assert_eq!(listed, [shown.request.clone()]);
     assert_eq!(shown.request.comments, 1);
+    assert_eq!(listed, [shown.request]);
 }
 
 #[test]
