@@ -189,12 +189,21 @@ struct GoalRow {
 
 impl ReferenceRow {
     /// `<kind> <label> (<state>)`, with `<space id>/<object id>` for a reference without a label.
+    /// A reference to a goal adds its status after the state when the reader resolves it, and
+    /// `not current` when its space is not the current coordination space.
     fn line(&self) -> String {
         let named = match &self.label {
             Some(label) => label.clone(),
             None => format!("{}/{}", self.space, self.id),
         };
-        format!("{} {named} ({})", self.kind, self.state)
+        let mut about = vec![self.state.as_str()];
+        if let Some(goal) = &self.goal {
+            about.extend(goal.goal_status.as_deref());
+            if !goal.current {
+                about.push("not current");
+            }
+        }
+        format!("{} {named} ({})", self.kind, about.join(", "))
     }
 }
 
