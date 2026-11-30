@@ -184,7 +184,7 @@ fn goal_of(object: &Object) -> Result<Goal, GoalError> {
         owner: text("owner")?,
         created_at: text("createdAt")?,
         created_by: text("createdBy")?,
-        conflict: false,
+        conflict: None,
         tickets: None,
     })
 }

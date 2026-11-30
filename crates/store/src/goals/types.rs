@@ -127,8 +127,9 @@ pub struct Goal {
     pub created_at: Option<String>,
     /// The member id of the member that created it.
     pub created_by: Option<String>,
-    /// Whether concurrent writes left its status or rank in conflict.
-    pub conflict: bool,
+    /// Whether concurrent writes left its status or rank in conflict; `None` until NoCentralDB
+    /// can inspect a space (NEX-209), since it cannot be detected before.
+    pub conflict: Option<bool>,
     /// The number of this repository's tickets that serve it; `None` without a repository space.
     pub tickets: Option<u32>,
 }
