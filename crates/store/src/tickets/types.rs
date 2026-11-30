@@ -79,10 +79,26 @@ pub struct NewWork {
     pub commit: Option<String>,
 }
 
+/// A reference to add to a ticket, or to remove from it, as the writer of `nxs ticket ref` gives
+/// it (RFC 0002, "References out of the space").
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewReference {
+    /// `cites`; `serves` is refused until goals are targets.
+    pub kind: String,
+    /// `<space id>/<object id>`, or a key of a ticket in another space the member holds.
+    pub target: String,
+    /// The target's readable name; `nxs` writes one itself when the target resolves and none is
+    /// given.
+    pub label: Option<String>,
+    /// Remove the ticket's reference of this kind to this target instead of adding it.
+    pub remove: bool,
+}
+
 /// A ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam"). Of the
 /// derived state, `ready`, `blocked`, `deferred`, `done`, `on_main` and the flags are computed on
-/// read, and so are `dependents`; `focus` is `None` until its computation lands, and the other
-/// reverse edges and references are empty until later tickets write and read them.
+/// read, and so are `dependents` and each reference's state; `focus` is `None` until its
+/// computation lands, and the other reverse edges are empty until later tickets write and read
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     /// The object id, 32 lowercase hex digits.

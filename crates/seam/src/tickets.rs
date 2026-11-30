@@ -1,14 +1,14 @@
 //! The tickets module on the seam (RFC 0002, "Commands, JSON and the seam"): an open engine
 //! creates a ticket, changes it, claims, closes and reopens it, archives and unarchives tickets,
-//! links work to it, adds a note to it, reads one back, lists them and searches them, the
-//! counterparts of `nxs ticket create`, `update`, `claim`, `close`, `reopen`, `archive`,
-//! `unarchive`, `work`, `note`, `show`, `branch`, `list`, `mentioned-by`, the lanes, `next`
-//! among them, and `search`, with the
-//! derived state computed in the store. A note is append-only: the seam has no symbol that changes or deletes one.
+//! links work to it, refers from it out of its space, adds a note to it, reads one back, lists
+//! them and searches them, the counterparts of `nxs ticket create`, `update`, `claim`, `close`,
+//! `reopen`, `archive`, `unarchive`, `work`, `ref`, `note`, `show`, `branch`, `list`,
+//! `mentioned-by`, the lanes, `next` among them, and `search`, with the derived state computed
+//! in the store. A note is append-only: the seam has no symbol that changes or deletes one.
 
 use nexus_flow_store::tickets::{
-    self, BatchResult, NewNote, NewTicket, NewWork, NextPage, Note, Ticket, TicketClose,
-    TicketQuery, TicketUpdate,
+    self, BatchResult, NewNote, NewReference, NewTicket, NewWork, NextPage, Note, Ticket,
+    TicketClose, TicketQuery, TicketUpdate,
 };
 
 use crate::engine::{Engine, Error};
@@ -73,6 +73,16 @@ impl Engine {
     /// ticket as [`Engine::ticket`] reads it. A refusal writes nothing.
     pub async fn ticket_work(&self, key: &str, work: NewWork) -> Result<Ticket, Error> {
         Ok(tickets::work(&self.opened, key, work).await?)
+    }
+
+    /// Adds `reference` to the ticket `key` names, by key or object id, or removes the ticket's
+    /// reference of its kind to its target, as one change (RFC 0002, "References out of the
+    /// space"): a `cites` reference to a ticket of another repository space, named as
+    /// `<space id>/<object id>` or by a key of another space the member holds; `serves` is refused
+    /// until goals are targets. Returns the ticket as [`Engine::ticket`] reads it, each reference
+    /// with its state for this member. A refusal writes nothing.
+    pub async fn ticket_ref(&self, key: &str, reference: NewReference) -> Result<Ticket, Error> {
+        Ok(tickets::reference(&self.opened, key, reference).await?)
     }
 
     /// Adds `note` to the ticket it names, by key or object id, as one change; returns the note

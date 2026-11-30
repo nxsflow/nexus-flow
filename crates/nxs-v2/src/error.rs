@@ -10,12 +10,15 @@
 //! The coordination commands refuse a second coordination space and a repository name another
 //! repository holds with `conflict`, and a name two records hold with RFC 0009's
 //! `repository_name_ambiguous`. `nxs goal add`, `status` and `edit` refuse with RFC 0005's
-//! `no_coordination_space`, `goal_not_found` and `goal_change_needs_a_person`.
+//! `no_coordination_space`, `goal_not_found` and `goal_change_needs_a_person`. `nxs device join`
+//! refuses a device that belongs to an account with `conflict`, and `nxs device pair` a pairing
+//! this member may not make with `forbidden`.
 
 use nexus_flow_seam::merge_gate::GitError;
 use nexus_flow_seam::{
-    ConfigError, CoordinationError, DataDirError, DecisionError, Error, GoalError, InitError,
-    JoinError, KeyError, MemberError, Problem, RootError, SessionError, SyncError, TicketError,
+    ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError, Error, GoalError,
+    InitError, JoinError, KeyError, MemberError, Problem, RootError, SessionError, SyncError,
+    TicketError,
 };
 
 use crate::output::Format;
@@ -169,6 +172,7 @@ impl From<Error> for CliError {
             Error::Goal(goal) => goal_kind(goal),
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
+            Error::DeviceJoin(join) => device_join_kind(join),
         };
         CliError { kind, msg }
     }
@@ -183,6 +187,20 @@ fn session_kind(e: &SessionError) -> Kind {
         // A role session, or a pm paired already: the session's state refuses it.
         SessionError::NotWaiting { .. } => Kind::Conflict,
         SessionError::Pairing { .. } => Kind::Validation,
+    }
+}
+
+/// A device that belongs to an account already is `conflict`, as a pm paired already is: its
+/// state refuses it. A pairing this member may not make is `forbidden`, as for the member
+/// commands (NEX-99).
+fn device_join_kind(e: &DeviceJoinError) -> Kind {
+    match e {
+        DeviceJoinError::Open(open) => open_kind(open),
+        DeviceJoinError::InAccount => Kind::Conflict,
+        DeviceJoinError::NotAllowed { .. } => Kind::Forbidden,
+        DeviceJoinError::NotRequested
+        | DeviceJoinError::NotAnInvitation { .. }
+        | DeviceJoinError::Pairing { .. } => Kind::Validation,
     }
 }
 
@@ -275,7 +293,7 @@ fn ticket_kind(e: &TicketError) -> Kind {
         TicketError::Key(KeyError::KeyNotFound { .. }) => Kind::KeyNotFound,
         TicketError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
         TicketError::NotATicketSpace { .. } => Kind::NotATicketSpace,
-        TicketError::NoteNotFound { .. } => Kind::NotFound,
+        TicketError::NoteNotFound { .. } | TicketError::NoReference { .. } => Kind::NotFound,
         TicketError::CloseNeedsWork { .. } => Kind::CloseNeedsWork,
         TicketError::CloseNeedsReplacement { .. } => Kind::CloseNeedsReplacement,
         TicketError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,

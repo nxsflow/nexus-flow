@@ -126,6 +126,9 @@ export const tickets = {
       state: nc.oneOf(["open", "merged", "closed"]),
       // For a merged PR: the commit on the base branch, when known.
       commit: nc.string(),
+      // For a PR: the RFC 3339 instant `state` was last set; a link written before this field has
+      // none (NEX-255).
+      stateAt: nc.string(),
       createdAt: nc.string(),
       // RFC 0001's author stop-gap.
       createdBy: nc.string(),

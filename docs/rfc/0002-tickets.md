@@ -237,7 +237,7 @@ A link stays inside its space (NoCentralDB RFC 0004, "Links"), so a ticket refer
 
 **A reference resolves per reader.** It is `ok`, `notAccessible` or `missing` (NoCentralDB RFC 0005, "References into another space"), and the state differs from member to member: a coder is not a member of the coordination space (RFC 0001, "Roles in a space") and sees a goal as `notAccessible`. `label` is what such a reader shows instead of the target. Nothing derived from a reference is stored.
 
-`nxs ticket ref <key> --serves|--cites <target> [--label <text>]` adds a reference, and `--remove` deletes it. `<target>` is `<space id>/<object id>`, or a key of a ticket in another space the member holds, which `nxs` then resolves and labels itself. For `--serves` it is a goal's key or object id in the coordination space `nexus-flow.toml` names; `nxs` resolves the goal there, writes its key and title as `label`, and refuses a second `serves` reference from one ticket to the same goal (RFC 0005, "A ticket serves a goal").
+`nxs ticket ref <key> --serves|--cites <target> [--label <text>]` adds a reference, and `--remove` deletes it; either way it prints the ticket as `show` prints it, as `create` and `work` do (decided by the owner, NXS-116). `<target>` is `<space id>/<object id>`, or a key of a ticket in another space the member holds, which `nxs` then resolves and labels itself. Without `--label`, `nxs` labels a ticket it resolves `<repository name> <key>`, with the name from the coordination space's repository record for the target's space, and `<key> <title>` when no record names that space (decided by the owner, NXS-116). For `--serves` it is a goal's key or object id in the coordination space `nexus-flow.toml` names; `nxs` resolves the goal there, writes its key and title as `label`, and refuses a second `serves` reference from one ticket to the same goal (RFC 0005, "A ticket serves a goal").
 
 ### Notes
 
@@ -400,6 +400,7 @@ None. The owner answered them on 2026-11-20 (NEX-54 to NEX-57, NEX-73), and the 
 - **`search` lists open tickets of unknown readiness after the deferred ones** ("Commands, JSON and the seam"). Decided by the owner on 2026-11-29 (NEX-267). Why: they are open but not known to be workable, a state v1 did not have. *Not taken:* listing them with the blocked ones.
 - **`branch` prints `{key, branch}`** ("Commands, JSON and the seam"). Decided by the owner on 2026-11-29 (NEX-269). Why: like the other ticket commands it prints a record, and a field added later does not break a reader. *Not taken:* a single JSON string, which #275 first shipped and NEX-270 replaces.
 - **A work link records when its state changed** ("Work links", "Derived state"). Decided by the owner on 2026-11-29 (NEX-255). Why: `pr_closed_unmerged` exists to catch a PR closed unmerged after its ticket closed, and without the time of the state change a PR linked before the close and recorded closed later went unflagged; the field is additive. *Not taken:* keeping only `createdAt` and accepting the missed case.
+- **`ref` prints the ticket, and labels a resolved ticket with its repository's name** ("References out of the space"). Decided by the owner on 2026-11-30 (NXS-116). `nxs ticket ref` prints the ticket as `show` prints it; without `--label`, a resolved ticket is labelled `<repository name> <key>` from the coordination space's repository record, else `<key> <title>`. Why: the writer sees every reference with its state, as `create` and `work` print the ticket, and the label names the repository as the RFC's example does wherever the group records it. *Not taken:* printing only the written reference; always `<key> <title>`.
 
 ## History
 
@@ -417,3 +418,4 @@ None. The owner answered them on 2026-11-20 (NEX-54 to NEX-57, NEX-73), and the 
 - 2026-11-29: the owner's rule of NEX-263 (an unnamed output follows v1) written into the text, with `search`'s output under it.
 - 2026-11-29: the owner's answers to NEX-267 (`search`'s place for unknown readiness) and NEX-269 (`branch` prints `{key, branch}`) written into the text.
 - 2026-11-29: the owner's answer to NEX-255 (a work link's `stateAt`) written into the text.
+- 2026-11-30: the owner's answer to NXS-116 (`ref` prints the ticket; the label `nxs` writes for a resolved ticket) written into the text.

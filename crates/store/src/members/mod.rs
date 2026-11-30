@@ -19,6 +19,10 @@
 //! **Pairing.** `pair` answers an agent's pairing request with this device's account, so pm
 //! becomes an agent of it before it is added (RFC 0001, "Starting pm").
 //!
+//! **A paired device.** `paired` writes the record of a device `crate::device_join::pair` paired,
+//! in each space NoCentralDB added it to, with the pairing device's role (RFC 0001, "Joining a
+//! further device").
+//!
 //! **Listing.** `list` gives the repository space's current members in member-id order, each with
 //! its kind and account from its certificate and its role, ticket and tag from its record, and
 //! whether another current member holds the same tag. The device that created the space has the
@@ -40,6 +44,7 @@ use crate::write::WriteError;
 
 mod owner;
 mod pair;
+pub(crate) mod paired;
 pub(crate) mod record;
 mod retag;
 mod role_file;

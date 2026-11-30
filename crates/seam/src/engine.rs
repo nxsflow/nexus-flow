@@ -59,6 +59,7 @@ use nexus_flow_store::decisions::{
     self, Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, NewDecision,
 };
 use nexus_flow_store::device::{RelayUrl, SettingsError};
+use nexus_flow_store::device_join::DeviceJoinError;
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
@@ -127,6 +128,8 @@ pub enum Error {
     /// pm's pairing could not be completed: the engine is the device's, the session is not
     /// waiting to be paired, or the response is not this member's.
     Pairing(SessionError),
+    /// A device could not join an account, or not be paired.
+    DeviceJoin(DeviceJoinError),
     /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
     /// or the reviews are not the forge's list of reviews.
     MergeGateInput(InputError),
@@ -152,6 +155,7 @@ impl fmt::Display for Error {
             Error::Ticket(e) => e.fmt(f),
             Error::Goal(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
+            Error::DeviceJoin(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
         }
     }
@@ -215,6 +219,15 @@ impl From<SessionError> for Error {
         match e {
             SessionError::Open(e) => Error::Open(e),
             e => Error::SessionEnd(e),
+        }
+    }
+}
+
+impl From<DeviceJoinError> for Error {
+    fn from(e: DeviceJoinError) -> Self {
+        match e {
+            DeviceJoinError::Open(e) => Error::Open(e),
+            e => Error::DeviceJoin(e),
         }
     }
 }

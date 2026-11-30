@@ -47,6 +47,9 @@ enum Command {
     /// Write a decision with its topics, tickets and the decisions it supersedes.
     #[command(subcommand)]
     Decision(cmd::decision::DecisionCommand),
+    /// Join a new device to the developer's account, or pair one from a device of it.
+    #[command(subcommand)]
+    Device(cmd::device::DeviceCommand),
     /// Create the repository space and nexus-flow.toml, or name the space the file holds.
     Init,
     /// Add, remove and list the members of the repository's spaces, with their role records.
@@ -139,6 +142,9 @@ fn dispatch(
         Command::Init => return cmd::init::run(dir, options, format),
         Command::Member(command) => {
             cmd::member::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
+        Command::Device(command) => {
+            cmd::device::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
         Command::Session(command) => {
             cmd::session::run(dir, options, command).map(|r| (format.render(&r), 0))
