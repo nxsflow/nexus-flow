@@ -12,6 +12,22 @@ path = "FACTORY.md"
 sha256 = ["bbd4e2bd55fcf22f990ee7886461481d696ea4e5ea729c64ec840842018fc5c0"]
 
 [[file]]
+path = "merge-gate/gate.toml"
+sha256 = ["b530f3ccf5ed26f8ffb6a5834f3658555b05fe63fa8c1685340448ecaab58e9f"]
+
+[[file]]
+path = "merge-gate/github-workflow.yml"
+sha256 = ["93f6ad1ae01893c39ac27567f4a844725b1fe950f8f2430dfdf12e18c91b5e58"]
+
+[[file]]
+path = "merge-gate/prompt.md"
+sha256 = ["e4ad3088a9795af301f40e235f6547d574ef8447c5370475f22df3e0f87beb7d"]
+
+[[file]]
+path = "merge-gate/verdict.schema.json"
+sha256 = ["c59dfa38ab65b150ab7defe76e99155597348e1f41024f698c752923ac3fd77c"]
+
+[[file]]
 path = "roles/coder.md"
 sha256 = ["be6d77aecde1b029afc4f868b1c1c3a022f5e4b8b571415e56951795531761bc"]
 
