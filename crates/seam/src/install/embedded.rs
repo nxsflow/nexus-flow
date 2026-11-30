@@ -26,6 +26,10 @@ pub(crate) const SHIPPED: &str = include_str!(concat!(
 pub(crate) const TEXTS: &[(&str, &[u8])] = &[
     template!("CONFIG.md"),
     template!("FACTORY.md"),
+    template!("merge-gate/gate.toml"),
+    template!("merge-gate/github-workflow.yml"),
+    template!("merge-gate/prompt.md"),
+    template!("merge-gate/verdict.schema.json"),
     template!("roles/coder.md"),
     template!("roles/pm.md"),
     template!("status-note.md"),
