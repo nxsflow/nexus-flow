@@ -11,10 +11,9 @@ use std::path::{Path, PathBuf};
 
 use common::{block_on, options, scratch};
 use nexus_flow_seam::{
-    init_with, Direction, DeviceKeys, Engine, Error, NewRequest, RequestError, RequestFilter,
+    init_with, DeviceKeys, Direction, Engine, Error, NewRequest, RequestError, RequestFilter,
     RequestStatus,
 };
-use nexus_flow_store::testing;
 
 /// Two repositories of one group, run by the member of the data directory `data`: `infra`, named
 /// `central-infra`, which created the coordination space, and `app`, which joined it.
@@ -28,33 +27,19 @@ impl Group {
         Group::set_up(scratch(test), "data")
     }
 
-    /// The group set up by pm, an agent paired into the device's account, with its own data
-    /// directory `agent/`: it is the first admin of the spaces it creates, and adds sessions.
-    fn agent(test: &str) -> Group {
-        let base = scratch(test);
-        let device = options(&base.join("data"));
-        let agent = options(&base.join("agent"));
-        let DeviceKeys::File(keys) = &agent.keys else {
-            panic!("a test keeps its keys in a file")
-        };
-        block_on(testing::paired_agent_data_dir(
-            &device.data,
-            device.keys.clone(),
-            &agent.data,
-            keys,
-        ));
-        Group::set_up(base, "agent")
-    }
-
     fn set_up(base: PathBuf, data: &'static str) -> Group {
         let group = Group { base, data };
         for folder in ["infra", "app"] {
             fs::create_dir_all(group.repo(folder)).unwrap();
             block_on(init_with(&group.repo(folder), group.options())).unwrap();
         }
-        let created = block_on(group.open("infra").coordination_create(Some("central-infra")))
-            .unwrap()
-            .coordination;
+        let created = block_on(
+            group
+                .open("infra")
+                .coordination_create(Some("central-infra")),
+        )
+        .unwrap()
+        .coordination;
         block_on(group.open("app").coordination_join(created, Some("app"))).unwrap();
         group
     }
@@ -118,20 +103,19 @@ fn an_engine_creates_lists_shows_and_comments_on_a_request_for_its_repository() 
 }
 
 #[test]
-fn a_role_session_is_refused_every_request_call() {
-    let group = Group::agent("engine-requests-role-session");
+fn a_role_session_is_refused_every_request_call_and_pm_is_not() {
+    let group = Group::device("engine-requests-role-session");
     let repo = group.repo("app");
-    fs::create_dir_all(repo.join("factory/roles")).unwrap();
-    fs::write(repo.join("factory/roles/coder.md"), "# Role: coder\n").unwrap();
-    let pm = group.open("app");
-    let own = block_on(pm.repository()).unwrap();
-    let key = block_on(pm.request_create(&own, new("central-infra", "Webhook")))
+    let device = group.open("app");
+    let own = block_on(device.repository()).unwrap();
+    let key = block_on(device.request_create(&own, new("central-infra", "Webhook")))
         .unwrap()
         .request
         .key;
     let started = block_on(Engine::session_start_with(&repo, group.options())).unwrap();
-    block_on(pm.member_add(&started.invitation, "coder", None, None, None)).unwrap();
-    let coder = block_on(pm.as_session(started.session)).unwrap();
+    let coder = block_on(group.open("app").as_session(started.session)).unwrap();
+    let pairing = block_on(Engine::session_start_pairing_with(&repo, group.options())).unwrap();
+    let pm = block_on(group.open("app").as_session(pairing.session)).unwrap();
 
     let refusals = [
         block_on(coder.repository()).map(drop),
@@ -140,16 +124,21 @@ fn a_role_session_is_refused_every_request_call() {
         block_on(coder.request(&own, &key)).map(drop),
         block_on(coder.request_comment(&own, &key, "Hi")).map(drop),
     ];
+    let from_pm = block_on(pm.requests(&own, &RequestFilter::default()));
 
     for refused in refusals {
         let refused = refused.unwrap_err();
         assert!(
-            matches!(
-                &refused,
-                Error::Request(RequestError::RoleSession { role }) if role.as_deref() == Some("coder")
-            ),
+            matches!(&refused, Error::Request(RequestError::RoleSession { .. })),
             "{refused:?}"
         );
         assert!(refused.to_string().contains("role session"), "{refused}");
     }
+    assert!(
+        !matches!(
+            from_pm,
+            Err(Error::Request(RequestError::RoleSession { .. }))
+        ),
+        "pm's session is no role session: {from_pm:?}"
+    );
 }
