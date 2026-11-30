@@ -86,7 +86,16 @@ fn a_space_of_unknown_kind_takes_no_kind_restricted_write_and_says_so_by_code() 
         assert_eq!(err.space, None);
         assert_eq!(err.code(), Some("space_kind_unknown"), "{collection}");
     }
-    assert_eq!(space_kind::check_in(MODULES, "everywhere", None), Ok(()));
+}
+
+/// RFC 0001: a write into a space whose kind the store cannot read is refused, even of a
+/// collection every kind of space takes.
+#[test]
+fn a_space_of_unknown_kind_takes_no_write_even_of_a_collection_every_kind_takes() {
+    let err = refused("everywhere", None);
+    assert_eq!(err.code(), Some("space_kind_unknown"));
+    let err = space_kind::check("spaceMember", None).unwrap_err();
+    assert_eq!(err.code(), Some("space_kind_unknown"));
 }
 
 #[test]
