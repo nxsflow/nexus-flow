@@ -484,7 +484,7 @@ fn targets<'a>(
 }
 
 /// Refuses unless this database's member is an admin of `space`.
-async fn admin(space: &Space) -> Result<(), MemberError> {
+pub(crate) async fn admin(space: &Space) -> Result<(), MemberError> {
     let me = space
         .members()
         .list()
