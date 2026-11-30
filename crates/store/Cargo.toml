@@ -18,3 +18,8 @@ toml.workspace = true
 # (`testing`); never enabled in a build that ships. The store's own tests have them without it.
 [features]
 test-support = []
+
+# NoCentralDB's in-process test relay, for the tests that sync one member's write to another
+# (NXS-228). A dev-dependency only: no build that ships links a relay.
+[dev-dependencies]
+ncdb-relay-server.workspace = true
