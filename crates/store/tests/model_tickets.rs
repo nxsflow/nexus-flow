@@ -1,10 +1,9 @@
 //! The tickets module's collections and indexes (RFC 0002, "Collections", "The ticket",
 //! "Indexes", "Work links", "Notes", "References out of the space"): one object of each
 //! collection is written and read back through every index the RFC declares for it, in the one
-//! space the index runs in.
-//!
-//! An equality prefix here fixes `archivedAt` to a value: the Rust SDK at 0.1.0-beta.1 takes no
-//! unset value in `Query::equal`, so the reads of unarchived tickets wait for NoCentralDB.
+//! space the index runs in. An equality prefix fixes `archivedAt` to a value for the archived
+//! tickets, and to unset (`Value::clear()`) for the unarchived ones, as RFC 0002, "Indexes", reads
+//! them.
 
 mod common;
 
@@ -332,20 +331,25 @@ fn a_role_record_carries_the_members_ticket_tag() {
     assert_eq!(read.get::<&str>("tag").unwrap(), Some("ka"));
 }
 
-/// NEX-233: the SDK at 0.1.0-beta.1 matches no unset field in an equality prefix, so `list`
-/// reads every ticket through `byUpdatedAt` and drops the archived ones in memory. Once this
-/// fails, the SDK can select `archivedAt` unset: `tickets::list` then reads the unarchived
-/// tickets through `byStatus` and `byType`, as RFC 0002, "Indexes", declares.
+/// The unarchived tickets are read through `byStatus` and `byType` with `archivedAt` unset
+/// (RFC 0002, "Indexes"), which the SDK selects since 0.2.0-beta.2 (NXS-233).
 #[test]
-fn the_sdk_cannot_yet_select_unarchived_tickets_by_archived_at_unset() {
+fn the_unarchived_tickets_are_read_with_archived_at_unset() {
     let t = tickets();
-    let query =
-        t.db.index("ticketsTicket", "byStatus")
-            .unwrap()
-            .equal(vec![Value::from("open"), Value::clear()]);
+    let (db, space, epic) = (&t.db, &t.space, t.epic);
+    let ticket = |index: &str, equal: Vec<Value>| found(db, space, "ticketsTicket", index, equal);
 
-    assert!(
-        block_on(t.space.find(query)).is_err(),
-        "the SDK selects archivedAt unset: switch tickets::list to byStatus and byType (NEX-233)"
+    assert_eq!(
+        ticket("byStatus", vec!["open".into(), Value::clear()]),
+        [epic]
+    );
+    assert_eq!(
+        ticket("byStatus", vec!["closed".into(), Value::clear()]),
+        [],
+        "the closed feature is archived"
+    );
+    assert_eq!(
+        ticket("byType", vec!["epic".into(), "open".into(), Value::clear()]),
+        [epic]
     );
 }

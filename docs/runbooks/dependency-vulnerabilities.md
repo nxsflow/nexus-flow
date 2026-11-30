@@ -180,15 +180,15 @@ The three crates were merged into zbus 6, and reach us only through nocentraldb'
 store, which pins zbus 5; no safe upgrade exists. NEX-214 drops all three at the pin move that
 takes NoCentralDB's zbus 6 keystore.
 
-Recorded on 2026-11-29 by NEX-264, when RUSTSEC-2026-0620 turned `dependency-audit` red:
+Recorded on 2026-11-30 by NXS-277, when the NoCentralDB pin moved to 0.2.0-beta.2:
 
 | Advisory | Crate | Kind | Expires | Item |
 |---|---|---|---|---|
-| RUSTSEC-2026-0620 | curve25519-dalek 4.1.3, via nocentraldb (ncdb-core → ed25519-dalek 2.2) (nxs-v2) | vulnerability, AVX-512 backend only | 2027-02-28 | NEX-264 |
+| RUSTSEC-2026-0215 | smallstr 0.3.1, via nocentraldb (ncdb-core → yrs 0.28.2) (nxs-v2) | unmaintained | 2027-02-28 | NXS-293 |
 
-4.1.3 selects the affected backend only when built with a nightly compiler, and every build of
-ours uses stable; no fixed 4.x exists. curve25519-dalek 5.0.0 moved to the fixed 5.1.0 in the
-same change.
+No fixed version exists, and only NoCentralDB or yrs can drop it. The same pin move took
+ed25519-dalek and curve25519-dalek 4.1.3 out of the graph, so the exception for RUSTSEC-2026-0620
+(NEX-264) is gone.
 
 Found on 2026-11-29 by NEX-266, once `unsound = "all"` was restored: RUSTSEC-2026-0486 (unsound,
 rustix 1.1.4's xattr functions, via xattr → tar → nexus-flow-cli). Fixed in the same change by
