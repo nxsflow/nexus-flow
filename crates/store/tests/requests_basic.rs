@@ -37,16 +37,11 @@ impl Group {
             fs::create_dir_all(&repo).unwrap();
             block_on(init(&repo, &data, keys(&data))).unwrap();
         }
-        let mut infra = block_on(opened::repository(
-            &base.join("infra"),
-            &data,
-            keys(&data),
-        ))
-        .unwrap();
+        let mut infra =
+            block_on(opened::repository(&base.join("infra"), &data, keys(&data))).unwrap();
         let created = block_on(requests::create(&mut infra, Some("central-infra"))).unwrap();
         drop(infra);
-        let mut app =
-            block_on(opened::repository(&base.join("app"), &data, keys(&data))).unwrap();
+        let mut app = block_on(opened::repository(&base.join("app"), &data, keys(&data))).unwrap();
         block_on(requests::join(&mut app, created.coordination, Some("app"))).unwrap();
         Group {
             base,
@@ -99,7 +94,10 @@ fn a_request_is_created_open_with_a_key_and_shown_with_its_body() {
     let shown = block_on(requests::create_request(
         &app,
         &own,
-        new("central-infra", "A webhook endpoint for the billing provider"),
+        new(
+            "central-infra",
+            "A webhook endpoint for the billing provider",
+        ),
     ))
     .unwrap();
 
@@ -135,13 +133,22 @@ fn the_receiving_side_sees_the_request_incoming() {
     let group = Group::new("request-incoming");
     let app = group.open("app");
     let own = block_on(requests::own_repository(&app)).unwrap();
-    let created =
-        block_on(requests::create_request(&app, &own, new("central-infra", "Webhook"))).unwrap();
+    let created = block_on(requests::create_request(
+        &app,
+        &own,
+        new("central-infra", "Webhook"),
+    ))
+    .unwrap();
     drop(app);
 
     let infra = group.open("infra");
     let theirs = block_on(requests::own_repository(&infra)).unwrap();
-    let shown = block_on(requests::show_request(&infra, &theirs, &created.request.key)).unwrap();
+    let shown = block_on(requests::show_request(
+        &infra,
+        &theirs,
+        &created.request.key,
+    ))
+    .unwrap();
 
     assert_eq!(shown.request.direction, Direction::Incoming);
     assert_eq!(shown.request.id, created.request.id);
@@ -156,9 +163,12 @@ fn a_request_to_a_repository_that_left_is_refused_and_nothing_is_written() {
     let app = group.open("app");
     let own = block_on(requests::own_repository(&app)).unwrap();
 
-    let refused =
-        block_on(requests::create_request(&app, &own, new("central-infra", "Webhook")))
-            .unwrap_err();
+    let refused = block_on(requests::create_request(
+        &app,
+        &own,
+        new("central-infra", "Webhook"),
+    ))
+    .unwrap_err();
 
     assert!(
         matches!(&refused, RequestError::RepositoryLeft { name } if name == "central-infra"),
@@ -180,12 +190,24 @@ fn a_request_to_an_unknown_repository_or_with_no_title_is_refused() {
     let app = group.open("app");
     let own = block_on(requests::own_repository(&app)).unwrap();
 
-    let unknown =
-        block_on(requests::create_request(&app, &own, new("nowhere", "Webhook"))).unwrap_err();
-    let untitled =
-        block_on(requests::create_request(&app, &own, new("central-infra", " "))).unwrap_err();
-    let two_lines =
-        block_on(requests::create_request(&app, &own, new("central-infra", "a\nb"))).unwrap_err();
+    let unknown = block_on(requests::create_request(
+        &app,
+        &own,
+        new("nowhere", "Webhook"),
+    ))
+    .unwrap_err();
+    let untitled = block_on(requests::create_request(
+        &app,
+        &own,
+        new("central-infra", " "),
+    ))
+    .unwrap_err();
+    let two_lines = block_on(requests::create_request(
+        &app,
+        &own,
+        new("central-infra", "a\nb"),
+    ))
+    .unwrap_err();
 
     assert!(
         matches!(unknown, RequestError::Repository(_)),
@@ -255,9 +277,13 @@ fn list_gives_open_and_accepted_requests_of_the_repository_focus_goals_first_the
         },
     ))
     .unwrap();
-    let first = block_on(requests::create_request(&app, &own, new("central-infra", "First")))
-        .unwrap()
-        .request;
+    let first = block_on(requests::create_request(
+        &app,
+        &own,
+        new("central-infra", "First"),
+    ))
+    .unwrap()
+    .request;
     let mut serves_later = new("central-infra", "Serves a later goal");
     serves_later.goal = Some(later.key.clone());
     let second = block_on(requests::create_request(&app, &own, serves_later))
@@ -271,9 +297,13 @@ fn list_gives_open_and_accepted_requests_of_the_repository_focus_goals_first_the
     drop(app);
     let infra = group.open("infra");
     let theirs = block_on(requests::own_repository(&infra)).unwrap();
-    let back = block_on(requests::create_request(&infra, &theirs, new("app", "Back")))
-        .unwrap()
-        .request;
+    let back = block_on(requests::create_request(
+        &infra,
+        &theirs,
+        new("app", "Back"),
+    ))
+    .unwrap()
+    .request;
     drop(infra);
     let app = group.open("app");
 
@@ -307,7 +337,7 @@ fn list_gives_open_and_accepted_requests_of_the_repository_focus_goals_first_the
             back.key.clone()
         ]
     );
-    assert_eq!(incoming, [back.key.clone()]);
+    assert_eq!(incoming, [back.key]);
     assert_eq!(outgoing, [third.key, first.key, second.key]);
     assert!(declined.is_empty());
 }
@@ -319,18 +349,32 @@ fn list_all_gives_the_requests_between_other_repositories_as_other() {
     fs::create_dir_all(&third).unwrap();
     block_on(init(&third, &group.data, keys(&group.data))).unwrap();
     let mut opened = block_on(opened::repository(&third, &group.data, keys(&group.data))).unwrap();
-    block_on(requests::join(&mut opened, group.coordination, Some("third"))).unwrap();
+    block_on(requests::join(
+        &mut opened,
+        group.coordination,
+        Some("third"),
+    ))
+    .unwrap();
     drop(opened);
     let infra = group.open("infra");
     let theirs = block_on(requests::own_repository(&infra)).unwrap();
-    let asked = block_on(requests::create_request(&infra, &theirs, new("third", "Elsewhere")))
-        .unwrap()
-        .request;
+    let asked = block_on(requests::create_request(
+        &infra,
+        &theirs,
+        new("third", "Elsewhere"),
+    ))
+    .unwrap()
+    .request;
     drop(infra);
     let app = group.open("app");
     let own = block_on(requests::own_repository(&app)).unwrap();
 
-    let mine = block_on(requests::list_requests(&app, &own, &RequestFilter::default())).unwrap();
+    let mine = block_on(requests::list_requests(
+        &app,
+        &own,
+        &RequestFilter::default(),
+    ))
+    .unwrap();
     let all = block_on(requests::list_requests(
         &app,
         &own,
@@ -352,13 +396,22 @@ fn a_comment_is_added_to_the_thread_in_order_and_counted() {
     let group = Group::new("request-comment");
     let app = group.open("app");
     let own = block_on(requests::own_repository(&app)).unwrap();
-    let created =
-        block_on(requests::create_request(&app, &own, new("central-infra", "Webhook"))).unwrap();
+    let created = block_on(requests::create_request(
+        &app,
+        &own,
+        new("central-infra", "Webhook"),
+    ))
+    .unwrap();
     let key = created.request.key.clone();
 
     block_on(requests::comment_request(&app, &own, &key, "Which events?")).unwrap();
-    let shown = block_on(requests::comment_request(&app, &own, &key, "Paid and refunded."))
-        .unwrap();
+    let shown = block_on(requests::comment_request(
+        &app,
+        &own,
+        &key,
+        "Paid and refunded.",
+    ))
+    .unwrap();
     let blank = block_on(requests::comment_request(&app, &own, &key, "  ")).unwrap_err();
     let unknown = block_on(requests::comment_request(&app, &own, "zz.9", "Hi")).unwrap_err();
 
@@ -386,8 +439,12 @@ fn show_lists_the_repositorys_tickets_for_the_request_with_their_relation() {
     let group = Group::new("request-tickets");
     let app = group.open("app");
     let own = block_on(requests::own_repository(&app)).unwrap();
-    let created =
-        block_on(requests::create_request(&app, &own, new("central-infra", "Webhook"))).unwrap();
+    let created = block_on(requests::create_request(
+        &app,
+        &own,
+        new("central-infra", "Webhook"),
+    ))
+    .unwrap();
     let waiting = block_on(tickets::create(
         &app,
         NewTicket {
