@@ -193,7 +193,7 @@ fn a_device_adds_a_goal_later_with_every_flag_and_prints_it_as_show_does() {
     assert_eq!(goal["created_by"], me.as_str());
     assert_eq!(goal["status_by"], me.as_str());
     assert_eq!(goal["status_at"], goal["created_at"]);
-    assert_eq!(goal["conflict"], false);
+    assert_eq!(goal["conflict"], Value::Null, "NEX-209");
     assert_eq!(goal["tickets"], json!([]));
     assert_eq!(goal["requests"], json!([]));
 }

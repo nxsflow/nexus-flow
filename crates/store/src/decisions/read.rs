@@ -229,7 +229,7 @@ impl<'a> Reader<'a> {
             supersedes: self.linked(self.older.get(&object.id())).await?,
             pr: object.get::<&str>("pr")?.map(str::to_owned),
             author: text(object, "author")?,
-            edited: false,
+            edited: None,
             deleted: object.deleted(),
             id: line.id,
             handle: line.handle,
