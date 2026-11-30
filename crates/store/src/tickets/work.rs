@@ -1,7 +1,8 @@
 //! Linking work to a ticket (RFC 0002, "Work links"): `work` adds a PR, a branch or an artifact
 //! to a ticket, or updates the ticket's link with the same URL (a PR, an artifact) or branch name
 //! (a branch linked alone), and writes only the fields the writer gives. A new PR is recorded
-//! `open` until a state is given. Recording a PR `closed` on a ticket closed as done reopens it in
+//! `open` until a state is given. Whenever it sets a PR's state, it writes `stateAt`, the instant
+//! it set it (NEX-255). Recording a PR `closed` on a ticket closed as done reopens it in
 //! the same change, with a note that names the PR, when none of its other work links still holds
 //! it: an open or merged PR, a branch or an artifact.
 
@@ -72,6 +73,9 @@ pub async fn work(opened: &Opened, key: &str, work: NewWork) -> Result<Ticket, T
             values.push((field, Value::from(value.as_str())));
         }
     }
+    if work.state.is_some() {
+        values.push(("stateAt", Value::from(now.as_str())));
+    }
     if existing.is_some() && values.is_empty() && !reopen {
         return read(opened, &space_id, id).await;
     }
@@ -92,6 +96,7 @@ pub async fn work(opened: &Opened, key: &str, work: NewWork) -> Result<Ticket, T
                     if work.state.is_none() {
                         if let Some(state) = &state {
                             values.push(("state", Value::from(state.as_str())));
+                            values.push(("stateAt", Value::from(now.as_str())));
                         }
                     }
                     w.create(WORK, values)?;
