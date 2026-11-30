@@ -75,8 +75,8 @@ impl fmt::Display for DecisionError {
             }
             DecisionError::NotATicket { text } => write!(
                 f,
-                "{text:?} is not a ticket label: one is a ticket id like NEX-22, or a range like \
-                 NEX-6 to NEX-13"
+                "{text:?} is not a ticket label: one is a key like ka.42, a range like \
+                 ka.13..ka.23, a ticket id like NEX-22, or a range like NEX-6 to NEX-13"
             ),
             DecisionError::NotAnHttpsUrl { text } => {
                 write!(f, "{text:?} is not an https URL of a pull request")
