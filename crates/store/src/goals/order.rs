@@ -119,6 +119,22 @@ async fn index_of(
     order: &[InFocus],
     text: &str,
 ) -> Result<usize, GoalError> {
+    let id = goal_id(opened, space, text).await?;
+    order
+        .iter()
+        .position(|goal| goal.id == id)
+        .ok_or_else(|| GoalError::NotInFocus {
+            goal: text.to_owned(),
+        })
+}
+
+/// The object id of the goal `text` names, by key or object id, in the open coordination space
+/// `space`.
+pub(super) async fn goal_id(
+    opened: &Opened,
+    space: &SpaceId,
+    text: &str,
+) -> Result<ObjectId, GoalError> {
     let not_found = || GoalError::GoalNotFound {
         goal: text.to_owned(),
     };
@@ -130,12 +146,7 @@ async fn index_of(
     if keyed.collection != GOALS {
         return Err(not_found());
     }
-    order
-        .iter()
-        .position(|goal| goal.id == keyed.id)
-        .ok_or_else(|| GoalError::NotInFocus {
-            goal: text.to_owned(),
-        })
+    Ok(keyed.id)
 }
 
 /// The place of the goal `id` among `order`, `1` for the first; `None` when it is not in focus.

@@ -80,7 +80,7 @@ pub fn run(
     Ok(added.into())
 }
 
-fn read_stdin(stdin: &mut dyn Read) -> Result<String, CliError> {
+pub(super) fn read_stdin(stdin: &mut dyn Read) -> Result<String, CliError> {
     let mut text = String::new();
     stdin.read_to_string(&mut text).map_err(|e| CliError {
         kind: Kind::Io,
@@ -89,7 +89,7 @@ fn read_stdin(stdin: &mut dyn Read) -> Result<String, CliError> {
     Ok(text)
 }
 
-fn read_file(path: &Path) -> Result<String, CliError> {
+pub(super) fn read_file(path: &Path) -> Result<String, CliError> {
     std::fs::read_to_string(path).map_err(|e| CliError {
         kind: Kind::Io,
         msg: format!(
