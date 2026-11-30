@@ -1,0 +1,22 @@
+# The merge gate's rules and settings (RFC 0010, "The merge rules"). nxs merge-gate reads this file
+# from the base branch, never from a pull request's head. Until owners and verdict_authors are
+# filled in, the file cannot be read, and the gate sends every pull request to the owner.
+
+format = 1
+
+# What the gate decides when no rule says otherwise: "owner" or "pm".
+default = "owner"
+
+# The forge logins whose approving review counts as the owner's.
+owners = []
+
+# The forge logins whose comments may carry the verdict.
+verdict_authors = []
+
+[[rule]]
+id = "decided-design"
+effect = "pm"
+text = """
+The pull request only carries out decisions the owner has already made
+and departs from none of them.
+"""
