@@ -25,8 +25,8 @@ use std::path::Path;
 pub struct PairingStarted {
     /// The session's id, the name of its folder, as `NXS_SESSION` names it.
     pub session: SessionId,
-    /// The session member's id, known before it is paired (RFC 0001, R16).
-    pub member: String,
+    /// The session member's id; `None` until NoCentralDB can say it (RFC 0001, R16; NEX-259).
+    pub member: Option<String>,
     /// The pairing request (`ncdb-invite-…`): the member's public keys, without a certificate.
     pub pairing_request: String,
 }
@@ -35,10 +35,10 @@ pub struct PairingStarted {
 /// must lie outside it: creates its member as an agent waiting to be paired, and returns its
 /// pairing request.
 pub async fn start_pairing(dir: &Path, data: &DataDir) -> Result<PairingStarted, SessionError> {
-    let (session, member, pairing_request) = open_new(dir, data, Kind::PairingAgent).await?;
+    let (session, pairing_request) = open_new(dir, data, Kind::PairingAgent).await?;
     Ok(PairingStarted {
         session,
-        member,
+        member: None,
         pairing_request,
     })
 }
@@ -71,7 +71,7 @@ pub async fn complete_pairing(opened: &Opened, response: &str) -> Result<Started
     let invitation = opened.db().invitation().await.to_string();
     Ok(Started {
         session,
-        member: opened.db().member().to_string(),
+        member: None,
         invitation,
     })
 }

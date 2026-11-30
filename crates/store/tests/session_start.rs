@@ -12,7 +12,6 @@ use nexus_flow_store::member_select::{RunAs, SessionFiles};
 use nexus_flow_store::opened;
 use nexus_flow_store::session::{self, SessionError};
 use nexus_flow_store::space::init;
-use nocentraldb::Invitation;
 
 /// The standard and URL-safe base64 alphabets, the one an invitation's text is written in last.
 const STANDARD: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -66,11 +65,9 @@ fn starting_creates_the_sessions_database_and_key_file_and_runs_it() {
     );
     assert!(files.running(), "{files:?}");
     assert!(started.invitation.starts_with("ncdb-invite-1:"));
-    let invitation: Invitation = started.invitation.parse().unwrap();
     assert_eq!(
-        started.member,
-        invitation.member().to_string(),
-        "the session knows its member id before pm adds it (R16)"
+        started.member, None,
+        "the SDK cannot say it before pm adds it"
     );
     let opened = block_on(opened::repository_as(
         &base.join("repo"),

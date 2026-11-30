@@ -8,10 +8,10 @@
 //! blocked epic, as v1's rule 07a does (the owner, NEX-258); the epic itself is in `blocked`.
 //!
 //! The tickets are read through `byUpdatedAt`, which fixes nothing and so holds every ticket of
-//! the space, and the lanes are taken in memory. `byStatus`, `byType` and `byClosedAt` select the
-//! unarchived tickets by `archivedAt` unset, which the Rust SDK can ask for since 0.2.0-beta.2
-//! (NXS-233); reading the lanes through them is a change of its own. The filters are walks over
-//! what was read, as the label filter stays until NoCentralDB indexes sets (R14).
+//! the space, and the lanes are taken in memory: `byStatus`, `byType` and `byClosedAt` select the
+//! unarchived tickets by `archivedAt` unset, which the Rust SDK at 0.1.0-beta.1 cannot ask for
+//! (NEX-233). The filters are walks over what was read, as the label filter stays until
+//! NoCentralDB indexes sets (R14).
 
 use std::collections::HashSet;
 

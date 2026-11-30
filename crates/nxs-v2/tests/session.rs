@@ -29,11 +29,7 @@ fn session_start_prints_the_session_its_member_and_its_invitation() {
         at("session") < at("member") && at("member") < at("invitation"),
         "{text}"
     );
-    assert_eq!(
-        printed["member"].as_str().map(str::len),
-        Some(64),
-        "the session's member id (R16): {printed}"
-    );
+    assert_eq!(printed["member"], serde_json::Value::Null);
     let invitation = printed["invitation"].as_str().unwrap();
     assert!(invitation.starts_with("ncdb-invite-1:"), "{invitation}");
     let session = printed["session"].as_str().unwrap();
@@ -71,8 +67,8 @@ fn session_start_and_engine_session_start_leave_the_same_files() {
         listing(cli["session"].as_str().unwrap()),
         listing(lib.session.as_str())
     );
-    assert_eq!(cli["member"].as_str().map(str::len), Some(64), "{cli}");
-    assert_eq!(lib.member.len(), 64);
+    assert_eq!(cli["member"], serde_json::Value::Null);
+    assert_eq!(lib.member, None);
     fs::remove_dir_all(&base).unwrap();
 }
 

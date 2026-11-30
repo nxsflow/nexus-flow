@@ -45,11 +45,7 @@ fn a_second_device_joins_the_account_and_is_a_member_of_the_space() {
         "{requested}"
     );
     assert_eq!(requested["state"], "waiting");
-    assert_eq!(
-        requested["member_id"].as_str().map(str::len),
-        Some(64),
-        "the waiting device's member id (R16): {requested}"
-    );
+    assert_eq!(requested["member_id"], serde_json::Value::Null);
     assert_eq!(requested["account_fingerprint"], serde_json::Value::Null);
     let invitation = requested["invitation"].as_str().unwrap();
 
@@ -74,8 +70,6 @@ fn a_second_device_joins_the_account_and_is_a_member_of_the_space() {
         "{completed}"
     );
     assert_eq!(completed["state"], "paired");
-    assert_eq!(completed["member_id"], requested["member_id"]);
-    assert_eq!(paired["member_id"], requested["member_id"]);
     assert_eq!(
         completed["account_fingerprint"],
         paired["account_fingerprint"]
