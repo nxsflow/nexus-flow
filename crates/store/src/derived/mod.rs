@@ -9,4 +9,5 @@ pub(crate) mod cycle;
 pub(crate) mod flags;
 pub(crate) mod on_main;
 pub(crate) mod readiness;
+pub(crate) mod search;
 pub(crate) mod titles;
