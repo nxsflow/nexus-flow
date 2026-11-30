@@ -9,7 +9,8 @@
 //!
 //! **Who changes what.** [`person_rule`]: only a person's device sets a status other than
 //! `proposed`, or moves a goal; an agent or a sub-agent is refused with
-//! `goal_change_needs_a_person` before anything is written.
+//! `goal_change_needs_a_person` before anything is written. A goal in focus that leaves it moves
+//! in the order, so an agent may not set even `proposed` on one.
 
 use nocentraldb::{ObjectId, Value};
 
@@ -31,7 +32,6 @@ pub async fn status(opened: &Opened, goal: &str, change: StatusChange) -> Result
     let (space_id, space) = coordination(opened)?;
     let (me, kind) = me(space).await?;
     let id = order::goal_id(opened, &space_id, goal).await?;
-    person_rule(kind, Some(change.status), change.place.is_some())?;
     let object =
         opened
             .get(&space_id, GOALS, id)
@@ -43,6 +43,9 @@ pub async fn status(opened: &Opened, goal: &str, change: StatusChange) -> Result
         .get::<&str>("status")?
         .and_then(|s| s.parse().ok())
         .unwrap_or(GoalStatus::Later);
+    let leaves_focus = was == GoalStatus::Focus && change.status != GoalStatus::Focus;
+    let moves = change.place.is_some() || leaves_focus;
+    person_rule(kind, Some(change.status), moves)?;
     let in_focus = order::in_focus(opened, &space_id).await?;
     let rank = match (change.status, &change.place) {
         (GoalStatus::Focus, None) if was == GoalStatus::Focus => None,
