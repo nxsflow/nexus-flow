@@ -53,7 +53,7 @@ pub(super) async fn summary(
     let mut resolved = Vec::new();
     for dep in links(object, "dependsOn")? {
         if let Some((key, dep)) = linked(opened, space, dep).await? {
-            let (done, on_main, _) = derive(opened, space, &dep, main).await?;
+            let (done, on_main, _, _) = derive(opened, space, &dep, main).await?;
             resolved.push(readiness::resolved(
                 dep.deleted(),
                 text(&dep, "status")?.as_deref(),
@@ -78,7 +78,7 @@ pub(super) async fn summary(
     };
     let status = text(object, "status")?;
     let key = shown_key(opened, space, object).await?;
-    let (done, on_main, work) = derive(opened, space, object, main).await?;
+    let (done, on_main, work, state_at) = derive(opened, space, object, main).await?;
     let cycle = cycle::in_cycle(opened, space, object).await?;
     let mut facts = Facts {
         open: status.as_deref() == Some("open"),
@@ -124,6 +124,7 @@ pub(super) async fn summary(
                     status.as_deref() == Some("closed"),
                     text("closedAt")?.as_deref(),
                     &work,
+                    &state_at,
                 ),
             }
             .list(),
@@ -193,20 +194,23 @@ pub(super) async fn linked(
     Ok(Some((key, object)))
 }
 
-/// Whether the stored ticket `object` is done, whether it is on main as `main` reads it, and its
-/// work links, each with its own `on_main`.
+/// The work links of a ticket and, beside each, its `stateAt`.
+pub(super) type Derivation = (bool, Option<bool>, Vec<WorkLink>, Vec<Option<String>>);
+
+/// Whether the stored ticket `object` is done, whether it is on main as `main` reads it, its work
+/// links, each with its own `on_main`, and beside each its `stateAt`.
 pub(super) async fn derive(
     opened: &Opened,
     space: &SpaceId,
     object: &Object,
     main: &Main,
-) -> Result<(bool, Option<bool>, Vec<WorkLink>), TicketError> {
+) -> Result<Derivation, TicketError> {
     let done = text(object, "status")?.as_deref() == Some("closed")
         && text(object, "resolution")?.as_deref() == Some("done");
-    let mut work = work::links(opened, space, object.id()).await?;
+    let (mut work, state_at) = work::links(opened, space, object.id()).await?;
     let key = text(object, "key")?.unwrap_or_default();
     let on_main = main.ticket(&key, done, &mut work);
-    Ok((done, on_main, work))
+    Ok((done, on_main, work, state_at))
 }
 
 /// The key of the ticket `object` as `nxs` shows it: with `~` and the first digits of its object

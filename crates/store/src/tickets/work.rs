@@ -125,15 +125,16 @@ pub async fn work(opened: &Opened, key: &str, work: NewWork) -> Result<Ticket, T
 }
 
 /// The work links of the ticket `id`, as `show` lists them: in the order they were linked, then
-/// by kind (PR, branch, artifact), then by URL or branch name.
+/// by kind (PR, branch, artifact), then by URL or branch name; beside each, its `stateAt`, which
+/// `show` does not print and the flag `pr_closed_unmerged` reads.
 pub(super) async fn links(
     opened: &Opened,
     space: &SpaceId,
     id: ObjectId,
-) -> Result<Vec<WorkLink>, TicketError> {
+) -> Result<(Vec<WorkLink>, Vec<Option<String>>), TicketError> {
     let mut links = Vec::new();
     for object in stored(opened, space, id).await? {
-        links.push(WorkLink {
+        let link = WorkLink {
             kind: text(&object, "kind")?.unwrap_or_default(),
             url: text(&object, "url")?,
             branch: text(&object, "branch")?,
@@ -141,10 +142,11 @@ pub(super) async fn links(
             commit: text(&object, "commit")?,
             on_main: None,
             created_at: text(&object, "createdAt")?,
-        });
+        };
+        links.push((link, text(&object, "stateAt")?));
     }
     let rank = |kind: &str| KINDS.iter().position(|k| *k == kind);
-    links.sort_by(|a, b| {
+    links.sort_by(|(a, _), (b, _)| {
         (&a.created_at, rank(&a.kind), &a.url, &a.branch).cmp(&(
             &b.created_at,
             rank(&b.kind),
@@ -152,7 +154,7 @@ pub(super) async fn links(
             &b.branch,
         ))
     });
-    Ok(links)
+    Ok(links.into_iter().unzip())
 }
 
 async fn stored(
