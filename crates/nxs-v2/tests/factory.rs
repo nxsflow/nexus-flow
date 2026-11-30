@@ -14,9 +14,13 @@ use std::path::{Path, PathBuf};
 use common::{json, nxs, scratch, stdout};
 use serde_json::{json, Value};
 
-const SHIPPED: [&str; 5] = [
+const SHIPPED: [&str; 9] = [
     "factory/CONFIG.md",
     "factory/FACTORY.md",
+    "factory/merge-gate/gate.toml",
+    "factory/merge-gate/github-workflow.yml",
+    "factory/merge-gate/prompt.md",
+    "factory/merge-gate/verdict.schema.json",
     "factory/roles/coder.md",
     "factory/roles/pm.md",
     "factory/status-note.md",
@@ -139,7 +143,14 @@ fn codeowners_names_its_file_and_the_uncovered_paths_in_the_order_of_files() {
         json(&out)["codeowners"],
         json!({
             "file": ".github/CODEOWNERS",
-            "uncovered": ["factory/CONFIG.md", "factory/status-note.md"],
+            "uncovered": [
+                "factory/CONFIG.md",
+                "factory/merge-gate/gate.toml",
+                "factory/merge-gate/github-workflow.yml",
+                "factory/merge-gate/prompt.md",
+                "factory/merge-gate/verdict.schema.json",
+                "factory/status-note.md",
+            ],
         })
     );
 }
@@ -162,6 +173,10 @@ fn markdown_lists_each_file_with_its_state_and_the_codeowners_gaps() {
         "\
 - `factory/CONFIG.md`: written
 - `factory/FACTORY.md`: written
+- `factory/merge-gate/gate.toml`: written
+- `factory/merge-gate/github-workflow.yml`: written
+- `factory/merge-gate/prompt.md`: written
+- `factory/merge-gate/verdict.schema.json`: written
 - `factory/roles/coder.md`: team
 - `factory/roles/pm.md`: written
 - `factory/status-note.md`: written

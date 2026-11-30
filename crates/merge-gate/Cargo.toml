@@ -12,3 +12,10 @@ publish = false
 pulldown-cmark.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+
+# The tests that hold the files nexus-flow ships under templates/factory/merge-gate/ to RFC 0010
+# (NXS-174): boon validates verdicts against the shipped JSON Schema (draft 2020-12), serde_yaml
+# reads the shipped workflow.
+[dev-dependencies]
+boon = "0.6"
+serde_yaml = "0.9"
