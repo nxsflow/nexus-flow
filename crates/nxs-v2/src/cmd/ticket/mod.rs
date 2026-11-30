@@ -2,9 +2,9 @@
 //! ticket through `Engine::ticket_create`, `update` changes one through `Engine::ticket_update`,
 //! `claim`, `close` and `reopen` move one through its lifecycle ([`lifecycle`]), `archive` and
 //! `unarchive` hide and show tickets with v1's cascades and print v1's batch result
-//! ([`archive`]), `work` links work
-//! to one through `Engine::ticket_work`, `show` reads one through `Engine::ticket`, and each of
-//! them prints the ticket as one record ([`record`]); `branch` prints its branch name through
+//! ([`archive`]), `work` links work to one through `Engine::ticket_work`, `ref` refers from one
+//! out of its space through `Engine::ticket_ref`, `show` reads one through `Engine::ticket`, and
+//! each of them prints the ticket as one record ([`record`]); `branch` prints its branch name through
 //! `Engine::ticket_branch` ([`branch`]); `note` adds a note through
 //! `Engine::ticket_note` and prints the note as `show` lists it; `list` lists tickets through
 //! `Engine::tickets`, each with the first keys of the record, `mentioned-by` lists the tickets
@@ -31,6 +31,7 @@ mod list;
 mod mentioned_by;
 mod note;
 mod record;
+mod ref_;
 mod search;
 mod show;
 mod update;
@@ -85,6 +86,9 @@ pub enum TicketCommand {
     /// Link a PR, a branch or an artifact to a ticket, or update the link with the same URL or
     /// branch.
     Work(work::WorkArgs),
+    /// Cite another repository's ticket from a ticket, or remove the reference; --serves waits
+    /// for goals.
+    Ref(ref_::RefArgs),
     /// Find the tickets whose title, description, design, acceptance criteria or notes hold a
     /// text, ignoring case: the ready and claimed ones first, then the blocked, the deferred and
     /// the closed ones.
@@ -140,6 +144,7 @@ pub fn run(
         TicketCommand::Archived(args) => lane(dir, options, lanes::Lane::Archived(args), format),
         TicketCommand::Recap(args) => lane(dir, options, lanes::Lane::Recap(args), format),
         TicketCommand::Work(args) => work::run(dir, options, args).map(|r| format.render(&r)),
+        TicketCommand::Ref(args) => ref_::run(dir, options, args).map(|r| format.render(&r)),
         TicketCommand::Search(args) => search::run(dir, options, args).map(|l| format.render(&l)),
     };
     match printed {

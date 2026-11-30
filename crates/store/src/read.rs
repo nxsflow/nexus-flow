@@ -1,7 +1,9 @@
 //! Reading the objects of an open space (RFC 0001, "Reading and writing"): one by its id, or
-//! those an index finds.
+//! those an index finds. A reference out of the space resolves against every copy the database
+//! holds (RFC 0002, "References out of the space"), so the spaces held but not open are read too,
+//! through [`Opened::copy`] and [`Opened::copies`].
 
-use nocentraldb::{Object, ObjectId, Value};
+use nocentraldb::{ErrorCode, Object, ObjectId, Space, SpaceModel, Value};
 
 use crate::id::SpaceId;
 use crate::opened::Opened;
@@ -37,6 +39,18 @@ impl Opened {
         let Some((_, Some(held))) = self.spaces().iter().find(|(open, _)| open == space) else {
             return Ok(Vec::new());
         };
+        self.find_in(held, collection, index, equal).await
+    }
+
+    /// Every object of `collection` in the held space `held` that the index `index` finds with
+    /// its equality prefix fixed to `equal`, in index order.
+    pub(crate) async fn find_in(
+        &self,
+        held: &Space,
+        collection: &str,
+        index: &str,
+        equal: Vec<Value>,
+    ) -> Result<Vec<Object>, nocentraldb::Error> {
         let query = self.db().index(collection, index)?.equal(equal).take(PAGE);
         let mut page = held.find(query.clone()).await?;
         let mut objects = std::mem::take(&mut page.items);
@@ -45,5 +59,45 @@ impl Opened {
             objects.append(&mut page.items);
         }
         Ok(objects)
+    }
+}
+
+impl Opened {
+    /// The database's copy of the space `id`, open or not; `None` when it holds no copy of it.
+    pub(crate) async fn copy(&self, id: &SpaceId) -> Result<Option<Space>, nocentraldb::Error> {
+        match self.db().spaces().get(id.0).await {
+            Ok(space) => Ok(Some(space)),
+            Err(e)
+                if matches!(
+                    e.code(),
+                    ErrorCode::NotFound | ErrorCode::SpaceOfAnotherModel
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Every space of this app's model that the database holds a copy of, open or not, in id
+    /// order.
+    pub(crate) async fn copies(&self) -> Result<Vec<(SpaceId, Space)>, nocentraldb::Error> {
+        let mut ids: Vec<SpaceId> = self
+            .db()
+            .spaces()
+            .list()
+            .await?
+            .into_iter()
+            .filter(|info| info.model == SpaceModel::Ours)
+            .map(|info| SpaceId(info.id))
+            .collect();
+        ids.sort_by_key(|id| id.to_string());
+        let mut copies = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(space) = self.copy(&id).await? {
+                copies.push((id, space));
+            }
+        }
+        Ok(copies)
     }
 }

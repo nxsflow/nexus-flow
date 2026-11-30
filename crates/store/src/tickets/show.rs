@@ -3,14 +3,16 @@
 //! record has is filled from the stored ticket, its work links from theirs and its notes oldest
 //! first; `done` and `on_main` of each dependency are derived on read (RFC 0002, "Derived
 //! state"), and so are `dependents` and `mentioned_by`, by one walk over the space's tickets.
-//! `focus`, the other reverse edges and references read `None` or empty until the tickets that compute and write
-//! them land.
+//! References out of the space are read with the state each has for the reader
+//! ([`refs`](super::refs)). `focus` and the other reverse edges read `None` or empty until the
+//! tickets that compute and write them land.
 
 use nocentraldb::{Object, ObjectId, Value};
 
 use super::create::repository;
 use super::keys::{self, TICKETS};
 use super::notes;
+use super::refs;
 use super::summary::{by_key, derive, linked, links, shown_key, summary, text, Summary};
 use super::time;
 use super::{Edge, Ticket, TicketError};
@@ -73,6 +75,7 @@ pub(super) async fn read(
         mentioned_by,
         notes: notes::list(opened, space, id).await?,
         work,
+        references: refs::list(opened, space, id).await?,
         ..ticket
     })
 }
