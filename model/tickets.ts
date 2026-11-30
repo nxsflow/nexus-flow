@@ -3,9 +3,6 @@
 //
 // Every index runs in one space (`scope: "space"`), so a query reads one repository space even
 // where a member holds several (RFC 0002, "Indexes").
-//
-// Left for a later ticket, an additive change: the ticket's `request` and its index `byRequest`
-// (RFC 0009), once `requestsRequest` exists.
 import { nc } from "@nocentraldb/sdk";
 
 const space = { scope: "space" } as const;
@@ -71,6 +68,9 @@ export const tickets = {
       // and never changed; unset for a ticket created in v2 (RFC 0008, "How the ops are
       // replayed").
       v1Id: nc.string(),
+      // The request in the coordination space the ticket serves or waits for, if any (RFC 0009,
+      // "From a request to tickets").
+      request: nc.ref(["requestsRequest"]),
     },
     {
       indexes: {
@@ -90,6 +90,8 @@ export const tickets = {
         byType: nc.index(["type", "status", "archivedAt"], { equal: 3, ...space }),
         byUpdatedAt: nc.index([{ field: "updatedAt", direction: "desc" }], space),
         byV1Id: nc.index(["v1Id"], { equal: 1, ...space }),
+        // A repository's tickets for one request, whatever the reference's state.
+        byRequest: nc.index(["request"], { equal: 1, ...space }),
       },
     },
   ),

@@ -146,20 +146,24 @@ async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Minted>, KeyE
         .await?;
     let mut keys = Vec::new();
     for ticket in &tickets {
-        if let Some(minted) = minted(ticket)? {
+        if let Some(minted) = minted(ticket, "createdBy")? {
             keys.push(minted);
         }
     }
     Ok(keys)
 }
 
-/// The key of `object` and its `createdBy`, or `None` when its `key` is no key.
-pub(crate) fn minted(object: &nocentraldb::Object) -> Result<Option<Minted>, KeyError> {
+/// The key of `object` and the member its field `creator` names, or `None` when its `key` is no
+/// key. A ticket and a goal name their creator in `createdBy`, a request in `openedBy`.
+pub(crate) fn minted(
+    object: &nocentraldb::Object,
+    creator: &str,
+) -> Result<Option<Minted>, KeyError> {
     let Some(key) = object.get::<&str>("key")?.and_then(|k| k.parse().ok()) else {
         return Ok(None);
     };
     Ok(Some(Minted {
         key,
-        created_by: object.get::<&str>("createdBy")?.map(str::to_owned),
+        created_by: object.get::<&str>(creator)?.map(str::to_owned),
     }))
 }

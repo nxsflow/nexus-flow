@@ -44,7 +44,7 @@
         "elsewhere": {
           "rule": 1,
           "since": 3,
-          "targets": ["ticketsTicket", "goalsGoal"],
+          "targets": ["ticketsTicket", "goalsGoal", "requestsRequest"],
           "type": "ncdb/ref"
         },
         "label": { "rule": 1, "since": 3, "type": "ncdb/string" },
@@ -299,6 +299,43 @@
       },
       "since": 5
     },
+    "requestsComment": {
+      "fields": {
+        "at": { "rule": 1, "since": 13, "type": "ncdb/string" },
+        "author": { "rule": 1, "since": 13, "type": "ncdb/string" },
+        "body": { "rule": 1, "since": 13, "type": "ncdb/string" },
+        "kind": {
+          "options": ["comment", "status"],
+          "rule": 1,
+          "since": 13,
+          "type": "ncdb/choice"
+        },
+        "request": {
+          "rule": 1,
+          "since": 13,
+          "targets": ["requestsRequest"],
+          "type": "ncdb/link"
+        },
+        "status": {
+          "options": ["open", "accepted", "declined", "done"],
+          "rule": 1,
+          "since": 13,
+          "type": "ncdb/choice"
+        }
+      },
+      "indexes": {
+        "byRequest": {
+          "equal": 1,
+          "fields": [
+            { "direction": "asc", "field": "request" },
+            { "direction": "asc", "field": "at" }
+          ],
+          "scope": "space",
+          "since": 13
+        }
+      },
+      "since": 13
+    },
     "requestsRepository": {
       "fields": {
         "left": { "rule": 1, "since": 10, "type": "ncdb/boolean" },
@@ -323,6 +360,90 @@
         }
       },
       "since": 10
+    },
+    "requestsRequest": {
+      "fields": {
+        "body": { "rule": 1, "since": 13, "type": "ncdb/string" },
+        "from": {
+          "rule": 1,
+          "since": 13,
+          "targets": ["requestsRepository"],
+          "type": "ncdb/link"
+        },
+        "goal": {
+          "rule": 1,
+          "since": 13,
+          "targets": ["goalsGoal"],
+          "type": "ncdb/link"
+        },
+        "key": { "rule": 1, "since": 13, "type": "ncdb/string" },
+        "openedAt": { "rule": 1, "since": 13, "type": "ncdb/string" },
+        "openedBy": { "rule": 1, "since": 13, "type": "ncdb/string" },
+        "source": {
+          "rule": 1,
+          "since": 13,
+          "targets": ["requestsRequest"],
+          "type": "ncdb/ref"
+        },
+        "status": {
+          "options": ["open", "accepted", "declined", "done"],
+          "rule": 1,
+          "since": 13,
+          "type": "ncdb/choice"
+        },
+        "statusAt": { "rule": 1, "since": 13, "type": "ncdb/string" },
+        "title": { "rule": 1, "since": 13, "type": "ncdb/string" },
+        "to": {
+          "rule": 1,
+          "since": 13,
+          "targets": ["requestsRepository"],
+          "type": "ncdb/link"
+        }
+      },
+      "indexes": {
+        "byFrom": {
+          "equal": 2,
+          "fields": [
+            { "direction": "asc", "field": "from" },
+            { "direction": "asc", "field": "status" },
+            { "direction": "asc", "field": "openedAt" }
+          ],
+          "scope": "space",
+          "since": 13
+        },
+        "byGoal": {
+          "equal": 2,
+          "fields": [
+            { "direction": "asc", "field": "goal" },
+            { "direction": "asc", "field": "status" }
+          ],
+          "scope": "space",
+          "since": 13
+        },
+        "byKey": {
+          "equal": 1,
+          "fields": [{ "direction": "asc", "field": "key" }],
+          "scope": "space",
+          "since": 13
+        },
+        "bySource": {
+          "equal": 1,
+          "fields": [{ "direction": "asc", "field": "source" }],
+          "scope": "space",
+          "since": 13
+        },
+        "byTo": {
+          "equal": 2,
+          "fields": [
+            { "direction": "asc", "field": "to" },
+            { "direction": "asc", "field": "status" },
+            { "direction": "asc", "field": "openedAt" }
+          ],
+          "scope": "space",
+          "since": 13
+        }
+      },
+      "since": 13
     },
     "spaceKind": {
       "fields": {
@@ -440,7 +561,7 @@
         "elsewhere": {
           "rule": 1,
           "since": 6,
-          "targets": ["goalsGoal", "ticketsTicket"],
+          "targets": ["goalsGoal", "ticketsTicket", "requestsRequest"],
           "type": "ncdb/ref"
         },
         "kind": {
@@ -689,6 +810,12 @@
           "targets": ["ticketsTicket"],
           "type": "ncdb/link"
         },
+        "request": {
+          "rule": 1,
+          "since": 13,
+          "targets": ["requestsRequest"],
+          "type": "ncdb/ref"
+        },
         "resolution": {
           "options": ["done", "canceled", "replaced"],
           "rule": 1,
@@ -768,6 +895,12 @@
           ],
           "scope": "space",
           "since": 2
+        },
+        "byRequest": {
+          "equal": 1,
+          "fields": [{ "direction": "asc", "field": "request" }],
+          "scope": "space",
+          "since": 13
         },
         "byStatus": {
           "equal": 2,
@@ -856,9 +989,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:1c36e4d07d243e28a8cfba3c8ca92bf8ed872fdab980e85bcdf9e38b87214652",
+    "hash": "sha256:99473dbbfa70b06d9acb573e76f0d791c552e869cacdfeae3f28f082f9b41bd9",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 12
+    "version": 13
   },
   "plugins": {}
 }
