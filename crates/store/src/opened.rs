@@ -14,8 +14,8 @@
 //! marker, created before the marker existed, takes its kind from `nexus-flow.toml`: the space it
 //! names as `repository` or `coordination`, in the repository opened or the checkout named. A
 //! space of neither, such as an unmarked one opened by id without a checkout, is of no known
-//! kind, and every write checks [`Opened::check_write`] first, so it takes no write of a
-//! collection restricted to some kinds.
+//! kind, and every write checks [`Opened::check_write`] first, so it takes no write, refused with
+//! `space_kind_unknown`.
 //!
 //! A named space the database does not hold yet, such as on a device added but not yet synced,
 //! is open as not held: no read touches the network, so a read answers from what the database
