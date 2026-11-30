@@ -79,9 +79,9 @@ export const status = {
       decision: nc.link("decisionsDecision"),
       // A pull request's URL, when the line is about one.
       pr: nc.string(),
-      // A goal in the coordination space, or another repository's ticket, when the line is about
-      // one. RFC 0007 also names `requestsRequest`, which RFC 0009 adds when it declares it.
-      elsewhere: nc.ref(["goalsGoal", "ticketsTicket"]),
+      // A goal or a request in the coordination space, or another repository's ticket, when the
+      // line is about one.
+      elsewhere: nc.ref(["goalsGoal", "ticketsTicket", "requestsRequest"]),
       // The target's readable name when the line was written.
       label: nc.string(),
       // The note's date, copied, so the indexes can order by it.

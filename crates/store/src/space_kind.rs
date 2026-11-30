@@ -65,6 +65,11 @@ pub const KINDS: &[(&str, &[SpaceKind])] = &[
     ("decisionsSupersession", &[SpaceKind::Repository]),
     ("goalsGoal", &[SpaceKind::Coordination]),
     ("requestsRepository", &[SpaceKind::Coordination]),
+    (
+        "requestsRequest",
+        &[SpaceKind::Coordination, SpaceKind::AdHoc],
+    ),
+    ("requestsComment", &[SpaceKind::Coordination]),
     ("migrationRun", &[SpaceKind::Repository]),
     ("migrationRecord", &[SpaceKind::Repository]),
     ("statusNote", &[SpaceKind::Repository]),

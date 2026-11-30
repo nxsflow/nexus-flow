@@ -201,8 +201,8 @@ fn a_line_takes_the_five_kinds_and_no_other() {
     assert!(refused.is_err(), "kind `shipped` must be refused");
 }
 
-/// `elsewhere` names the collections that exist of RFC 0007's three: a goal in the coordination
-/// space and another repository's ticket. `requestsRequest` is added when RFC 0009 declares it.
+/// `elsewhere` takes a goal in the coordination space and another repository's ticket; a request,
+/// RFC 0007's third target, is tested with the requests (`model_request.rs`).
 #[test]
 fn a_line_refers_to_a_goal_or_another_repositorys_ticket() {
     let (db, space) = open();
