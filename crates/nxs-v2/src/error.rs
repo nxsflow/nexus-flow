@@ -268,7 +268,8 @@ fn member_kind(e: &MemberError) -> Kind {
     match e {
         MemberError::NotAdmin { .. }
         | MemberError::NotAllowed { .. }
-        | MemberError::UnknownAccount { .. } => Kind::Forbidden,
+        | MemberError::UnknownAccount { .. }
+        | MemberError::FingerprintMismatch => Kind::Forbidden,
         MemberError::AlreadyMember { .. } | MemberError::TagHeld { .. } => Kind::Conflict,
         MemberError::NoFreeTag => Kind::NoFreeTag,
         MemberError::NotFound { .. } => Kind::NotFound,
