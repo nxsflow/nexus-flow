@@ -1,9 +1,36 @@
-//! The migration member of a run (RFC 0008, "The migration member").
+//! The migration member of a run (RFC 0008, "The migration member"). [`create`] makes the member
+//! every change of one run is to be signed by, on the device that runs the move:
+//!
+//! 1. It creates the member's keys and database in `<data dir>/migration/<run>/`, as a session's
+//!    folder holds them (`db/` and `member.keys`).
+//! 2. The device pairs it into its own account as an agent, both ends of the pairing in this
+//!    process (NoCentralDB RFC 0010, "Adding a device or an agent to an account").
+//! 3. The device adds it to the repository space as writer, with a `spaceMember` record of role
+//!    `migration` and a free ticket tag (`crate::members::add`; RFC 0001, "Roles in a space").
+//!
+//! [`remove`] ends it: the device removes it from the repository space and deletes its folder.
+//! Its changes stay valid (NoCentralDB RFC 0008, "The cutoff"), and its tag is free again.
+//!
+//! The device checks that it is an admin of the repository space before it creates anything, so a
+//! refusal leaves no folder and no member behind; a failure after the folder is created deletes
+//! it again. A member added on the device holds the space only once it has synced it through a
+//! relay, so nothing writes as the migration member yet (NXS-278).
 
 use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 
-use crate::members::MemberError;
+use nocentraldb::{Db, OpenOptions, PairKind};
+
+use crate::data_dir::DataDir;
+use crate::members::{self, MemberError};
+use crate::model;
+use crate::open::InitError;
 use crate::opened::Opened;
+
+/// The role of the migration member's `spaceMember` record (RFC 0008, "The migration member").
+pub const ROLE: &str = "migration";
 
 /// The migration member of one run, as the device created and added it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,31 +46,127 @@ pub struct MigrationMember {
 /// Why the migration member could not be created or removed.
 #[derive(Debug)]
 pub enum MigrationMemberError {
-    /// Adding or removing it failed, such as on a device that is not an admin of the repository
-    /// space.
+    /// Pairing, adding or removing it failed, such as on a device that is not an admin of the
+    /// repository space.
     Member(MemberError),
+    /// Its folder could not be created or deleted, or its database could not be opened.
+    Open(InitError),
 }
 
 impl fmt::Display for MigrationMemberError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             MigrationMemberError::Member(e) => e.fmt(f),
+            MigrationMemberError::Open(e) => e.fmt(f),
         }
     }
 }
 
 impl std::error::Error for MigrationMemberError {}
 
-/// Creates the migration member of `run` on the device `device` runs as.
+impl From<MemberError> for MigrationMemberError {
+    fn from(e: MemberError) -> Self {
+        MigrationMemberError::Member(e)
+    }
+}
+
+impl From<InitError> for MigrationMemberError {
+    fn from(e: InitError) -> Self {
+        MigrationMemberError::Open(e)
+    }
+}
+
+impl From<nocentraldb::Error> for MigrationMemberError {
+    fn from(e: nocentraldb::Error) -> Self {
+        MigrationMemberError::Member(e.into())
+    }
+}
+
+/// Creates the migration member of `run` on the device `device` runs as, pairs it into the
+/// device's account and adds it to the repository space with role `migration` and a free tag.
 pub async fn create(device: &Opened, run: &str) -> Result<MigrationMember, MigrationMemberError> {
-    let _ = (device, run);
-    todo!("NXS-179")
+    let space = match device.spaces().first() {
+        Some((_, Some(space))) => space,
+        Some((id, None)) => return Err(MemberError::NotHeld { space: *id }.into()),
+        None => {
+            return Err(MemberError::Database {
+                message: "no repository space is open".to_owned(),
+            }
+            .into())
+        }
+    };
+    members::admin(space).await?;
+    let folder = folder(device.data(), run)?;
+    claim(&folder)?;
+    match pair_and_add(device, &folder).await {
+        Ok((member, tag)) => Ok(MigrationMember {
+            run: run.to_owned(),
+            member,
+            tag,
+        }),
+        Err(e) => {
+            let _ = fs::remove_dir_all(&folder);
+            Err(e)
+        }
+    }
 }
 
 /// Removes the migration member `member` from the repository space and deletes its folder.
 pub async fn remove(device: &Opened, member: &MigrationMember) -> Result<(), MigrationMemberError> {
-    let _ = (device, member);
-    todo!("NXS-179")
+    let folder = folder(device.data(), &member.run)?;
+    members::remove(device, &member.member).await?;
+    fs::remove_dir_all(&folder).map_err(|error| InitError::DataDir {
+        path: folder,
+        error,
+    })?;
+    Ok(())
+}
+
+/// The folder of `run`'s migration member in `data`.
+fn folder(data: &DataDir, run: &str) -> Result<PathBuf, InitError> {
+    data.migration(run).map_err(|e| InitError::DataDir {
+        path: data.root().join("migration"),
+        error: io::Error::new(io::ErrorKind::InvalidInput, e),
+    })
+}
+
+/// Creates `folder`, which must not exist yet: a run has one migration member.
+fn claim(folder: &Path) -> Result<(), InitError> {
+    let failed = |error| InitError::DataDir {
+        path: folder.to_path_buf(),
+        error,
+    };
+    if let Some(parent) = folder.parent() {
+        fs::create_dir_all(parent).map_err(failed)?;
+    }
+    fs::create_dir(folder).map_err(failed)
+}
+
+/// Opens the migration member's database in `folder` as an agent waiting to be paired, has the
+/// device pair it and adds it, and returns its member id and tag.
+async fn pair_and_add(
+    device: &Opened,
+    folder: &Path,
+) -> Result<(String, String), MigrationMemberError> {
+    let options = OpenOptions::new(model::LOCK)
+        .pairing()
+        .agent()
+        .path(folder.join("db"))
+        .key_file(folder.join("member.keys"));
+    let db = Db::open(options).await.map_err(InitError::from)?;
+    let paired = device
+        .db()
+        .account()
+        .pair(PairKind::Agent, &db.invitation().await)
+        .await?;
+    db.account().complete_pairing(&paired.answer).await?;
+    let invitation = db.invitation().await.to_string();
+    drop(db);
+    let added = members::add(device, &invitation, ROLE, None, None).await?;
+    let tag = added.tag.ok_or_else(|| MemberError::Database {
+        message: "the migration member was added without a tag".to_owned(),
+    })?;
+    Ok((added.member, tag))
 }
 
 #[cfg(test)]
