@@ -36,6 +36,9 @@
 //! counterparts of `nxs session start --role pm --pairing`, `nxs member pair` and `nxs session
 //! complete-pairing`.
 //!
+//! An open engine adds a goal to the coordination space (RFC 0005): [`Engine::goal_add`], the
+//! counterpart of `nxs goal add`.
+//!
 //! An open engine syncs through the relay the device's settings name (RFC 0001, "Sync"):
 //! [`Engine::sync`] waits until nothing is behind or unconfirmed, and [`Engine::sync_status`]
 //! reads the device's sync state from the local database without the network. [`set_relay`] sets
@@ -56,6 +59,7 @@ use nexus_flow_store::decisions::{
 };
 use nexus_flow_store::device::{RelayUrl, SettingsError};
 use nexus_flow_store::device_join::DeviceJoinError;
+use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError};
@@ -115,6 +119,8 @@ pub enum Error {
     Git(GitError),
     /// A ticket was refused, could not be written, or is not in the local copy.
     Ticket(TicketError),
+    /// A goal was refused, or could not be written.
+    Goal(GoalError),
     /// A session could not be ended: the engine is the device's, or its member's writes would be
     /// lost.
     SessionEnd(SessionError),
@@ -146,6 +152,7 @@ impl fmt::Display for Error {
             Error::Coordination(e) => e.fmt(f),
             Error::Git(e) => e.fmt(f),
             Error::Ticket(e) => e.fmt(f),
+            Error::Goal(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
@@ -227,6 +234,12 @@ impl From<DeviceJoinError> for Error {
 impl From<TicketError> for Error {
     fn from(e: TicketError) -> Self {
         Error::Ticket(e)
+    }
+}
+
+impl From<GoalError> for Error {
+    fn from(e: GoalError) -> Self {
+        Error::Goal(e)
     }
 }
 

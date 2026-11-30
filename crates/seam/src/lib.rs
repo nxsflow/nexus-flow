@@ -3,6 +3,7 @@
 mod device;
 mod engine;
 pub mod genesis;
+mod goals;
 mod init;
 pub mod install;
 pub mod merge_gate;
@@ -20,6 +21,9 @@ pub use nexus_flow_store::decisions::{
 pub use nexus_flow_store::device::{NotARelayUrl, RelayUrl, SettingsError};
 pub use nexus_flow_store::device_join::{
     DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining,
+};
+pub use nexus_flow_store::goals::{
+    Goal, GoalError, GoalPlace, GoalStatus, NewGoal, NotAGoalStatus,
 };
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::SessionVarError;

@@ -46,6 +46,40 @@ pub async fn paired_agent(data: &DataDir, keys: DeviceKeys, folder: &Path) -> St
     agent.invitation().await.to_string()
 }
 
+/// Pairs a new agent into the account of the device whose database is in `data`, with its
+/// database where the data directory `agent` keeps a device's and its keys in `agent_keys`: pm's
+/// own data directory, so that `nxs` and an engine opened with it run as that agent, and the
+/// spaces it creates there have it as their first admin.
+pub async fn paired_agent_data_dir(
+    data: &DataDir,
+    keys: DeviceKeys,
+    agent: &DataDir,
+    agent_keys: &Path,
+) {
+    agent.open().expect("the agent's data directory");
+    let device = open_db(data, keys, None)
+        .await
+        .expect("the device's database");
+    let db = Db::open(
+        OpenOptions::new(model::LOCK)
+            .path(agent.device())
+            .key_file(agent_keys)
+            .pairing()
+            .agent(),
+    )
+    .await
+    .expect("the agent's database");
+    let paired = device
+        .account()
+        .pair(PairKind::Agent, &db.invitation().await)
+        .await
+        .expect("the device pairs the agent");
+    db.account()
+        .complete_pairing(&paired.answer)
+        .await
+        .expect("the agent completes its pairing");
+}
+
 /// The invitation of a sub-agent in `folder`, without a certificate: a role session's, which its
 /// parent agent signs when it adds it (RFC 0001, "Starting a role session").
 pub async fn sub_agent(folder: &Path) -> String {

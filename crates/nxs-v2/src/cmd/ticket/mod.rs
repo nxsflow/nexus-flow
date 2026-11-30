@@ -8,8 +8,9 @@
 //! `Engine::ticket_branch` ([`branch`]); `note` adds a note through
 //! `Engine::ticket_note` and prints the note as `show` lists it; `list` lists tickets through
 //! `Engine::tickets`, each with the first keys of the record, `mentioned-by` lists the tickets
-//! that mention one the same way ([`mentioned_by`]), and v1's lanes `next`, `ready`,
-//! `blocked`, `deferred`, `closed`, `archived` and `recap` print them the same way ([`lanes`]).
+//! that mention one the same way ([`mentioned_by`]), v1's lanes `next`, `ready`, `blocked`,
+//! `deferred`, `closed`, `archived` and `recap` print them the same way ([`lanes`]), and so does
+//! `search` through `Engine::ticket_search` ([`search`]).
 
 use std::io::Read;
 use std::path::Path;
@@ -30,6 +31,7 @@ mod list;
 mod mentioned_by;
 mod note;
 mod record;
+mod search;
 mod show;
 mod update;
 mod work;
@@ -83,6 +85,10 @@ pub enum TicketCommand {
     /// Link a PR, a branch or an artifact to a ticket, or update the link with the same URL or
     /// branch.
     Work(work::WorkArgs),
+    /// Find the tickets whose title, description, design, acceptance criteria or notes hold a
+    /// text, ignoring case: the ready and claimed ones first, then the blocked, the deferred and
+    /// the closed ones.
+    Search(search::SearchArgs),
 }
 
 /// Runs `nxs ticket <verb>` in `dir`, with `stdin` for what `create`, `update`, `close` and
@@ -134,6 +140,7 @@ pub fn run(
         TicketCommand::Archived(args) => lane(dir, options, lanes::Lane::Archived(args), format),
         TicketCommand::Recap(args) => lane(dir, options, lanes::Lane::Recap(args), format),
         TicketCommand::Work(args) => work::run(dir, options, args).map(|r| format.render(&r)),
+        TicketCommand::Search(args) => search::run(dir, options, args).map(|l| format.render(&l)),
     };
     match printed {
         Ok(stdout) => Outcome {
