@@ -41,7 +41,8 @@ fn an_engine_writes_a_decision_and_returns_it_in_full() {
     assert!(added.in_force);
     assert_eq!(added.on_main, Some(true), "no pr: on main once made");
     assert!(added.superseded_by.is_empty());
-    assert!(!added.edited && !added.deleted);
+    assert_eq!(added.edited, None, "NEX-209");
+    assert!(!added.deleted);
     assert_eq!(
         block_on(engine.decisions_with_handle(&added.handle)).unwrap(),
         [added.id]

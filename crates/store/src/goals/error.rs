@@ -1,4 +1,4 @@
-//! Why a goal could not be added.
+//! Why a goal could not be added or changed.
 
 use std::fmt;
 
@@ -7,7 +7,7 @@ use crate::members::MemberKind;
 use crate::tickets::keys::KeyError;
 use crate::write::WriteError;
 
-/// Why a goal could not be added. A refusal writes nothing.
+/// Why a goal could not be added or changed. A refusal writes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GoalError {
     /// `nexus-flow.toml` names no coordination space, so goals have nowhere to live.
@@ -20,13 +20,19 @@ pub enum GoalError {
     TitleNotOneLine,
     /// The owner has neither the prefix `member:` nor `account:`, or nothing after it.
     NotAnIdentity { text: String },
-    /// The member is an agent or a sub-agent, and only a person puts a goal into focus or moves
-    /// it in the order.
+    /// The member is an agent or a sub-agent, and only a person sets a status other than
+    /// `proposed` or moves a goal in the order.
     GoalChangeNeedsAPerson { kind: MemberKind },
     /// No goal of the coordination space has the key or object id.
     GoalNotFound { goal: String },
-    /// The goal to place a goal next to is not in focus.
+    /// The goal to place a goal next to, or the goal to move, is not in focus.
     NotInFocus { goal: String },
+    /// A place in the order was given for a status other than `focus`.
+    PlaceNeedsFocus,
+    /// A goal was to be placed before or after itself.
+    PlaceNextToItself,
+    /// An edit names no field to change and no place.
+    NothingToChange,
     /// A key could not be minted, or one names two goals.
     Key(KeyError),
     /// The store refused the write, or the database failed.
@@ -51,7 +57,7 @@ impl fmt::Display for GoalError {
             ),
             GoalError::GoalChangeNeedsAPerson { kind } => write!(
                 f,
-                "only a person puts a goal into focus or moves it, and this member is a {}; a goal it adds is proposed",
+                "only a person sets a goal's status other than proposed or moves a goal in the order, and this member is a {}; a goal it adds is proposed",
                 match kind {
                     MemberKind::SubAgent => "sub-agent",
                     MemberKind::Agent | MemberKind::Device => "agent",
@@ -62,7 +68,16 @@ impl fmt::Display for GoalError {
             }
             GoalError::NotInFocus { goal } => write!(
                 f,
-                "the goal {goal} is not in focus, so no goal goes next to it in the order"
+                "the goal {goal} is not in focus, and only the goals in focus have a place in the order"
+            ),
+            GoalError::PlaceNeedsFocus => f.write_str(
+                "only a goal that goes into focus takes a place in the order: --before and --after need the status focus",
+            ),
+            GoalError::PlaceNextToItself => {
+                f.write_str("a goal does not go before or after itself")
+            }
+            GoalError::NothingToChange => f.write_str(
+                "nothing to change: name a field to set, or a place with --first, --last, --before or --after",
             ),
             GoalError::Key(e) => e.fmt(f),
             GoalError::Database { message } => f.write_str(message),

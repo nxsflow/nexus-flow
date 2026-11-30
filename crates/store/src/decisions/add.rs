@@ -127,7 +127,7 @@ pub async fn add(opened: &Opened, new: NewDecision) -> Result<Decision, Decision
         pr: checked.pr,
         on_main: derived.on_main,
         author,
-        edited: false,
+        edited: None,
         deleted: false,
     })
 }

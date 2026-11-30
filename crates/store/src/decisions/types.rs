@@ -58,7 +58,9 @@ pub struct Decision {
     pub on_main: Option<bool>,
     /// The member id of the member that wrote it.
     pub author: String,
-    pub edited: bool,
+    /// Whether it was edited after it was written; `None` until NoCentralDB can inspect a space
+    /// (NEX-209), since an edit cannot be detected before.
+    pub edited: Option<bool>,
     pub deleted: bool,
 }
 
