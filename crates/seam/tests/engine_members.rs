@@ -24,7 +24,7 @@ fn an_engine_adds_lists_and_removes_a_member_with_its_role_record() {
     ));
     let engine = block_on(Engine::open_with(&base.join("repo"), setup)).unwrap();
 
-    let added = block_on(engine.member_add(&invitation, "pm", None, None)).unwrap();
+    let added = block_on(engine.member_add(&invitation, "pm", None, None, None)).unwrap();
     let listed = block_on(engine.members()).unwrap();
     let removed = block_on(engine.member_remove(&added.member)).unwrap();
     let after = block_on(engine.members()).unwrap();
@@ -45,7 +45,7 @@ fn a_refused_add_is_a_member_error() {
     block_on(init(&base.join("repo"), &setup.data, setup.keys.clone())).unwrap();
     let engine = block_on(Engine::open_with(&base.join("repo"), setup)).unwrap();
 
-    let err = block_on(engine.member_add("not an invitation", "pm", None, None)).unwrap_err();
+    let err = block_on(engine.member_add("not an invitation", "pm", None, None, None)).unwrap_err();
 
     assert!(
         matches!(err, Error::Member(MemberError::NotAnInvitation { .. })),
@@ -59,7 +59,8 @@ fn an_engine_adds_with_a_tag_and_retags() {
     let (base, invitations) = coder_space("engine-members-retag", &["coder"]);
     let engine = engine(&base);
 
-    let added = block_on(engine.member_add(&invitations[0], "coder", None, Some("ka"))).unwrap();
+    let added =
+        block_on(engine.member_add(&invitations[0], "coder", None, Some("ka"), None)).unwrap();
     let retagged = block_on(engine.member_retag(&added.member, "kb")).unwrap();
     let held = block_on(engine.member_retag(&added.member, "K1")).unwrap_err();
 
@@ -132,12 +133,15 @@ fn engine(base: &std::path::Path) -> Engine {
 fn a_tag_only_a_removed_member_held_is_handed_out_by_tag_and_by_retag() {
     let (base, invitations) = coder_space("engine-members-freed", &["a", "b", "c"]);
     let engine = engine(&base);
-    let removed = block_on(engine.member_add(&invitations[0], "coder", None, Some("ka"))).unwrap();
+    let removed =
+        block_on(engine.member_add(&invitations[0], "coder", None, Some("ka"), None)).unwrap();
     block_on(engine.member_remove(&removed.member)).unwrap();
 
-    let named = block_on(engine.member_add(&invitations[1], "coder", None, Some("ka"))).unwrap();
+    let named =
+        block_on(engine.member_add(&invitations[1], "coder", None, Some("ka"), None)).unwrap();
     block_on(engine.member_remove(&named.member)).unwrap();
-    let other = block_on(engine.member_add(&invitations[2], "coder", None, Some("kb"))).unwrap();
+    let other =
+        block_on(engine.member_add(&invitations[2], "coder", None, Some("kb"), None)).unwrap();
     let retagged = block_on(engine.member_retag(&other.member, "ka")).unwrap();
 
     assert_eq!(named.tag.as_deref(), Some("ka"));
@@ -152,7 +156,7 @@ fn a_tag_only_a_removed_member_held_is_picked_and_then_no_tag_is_free() {
     let removed = {
         let engine = engine(&base);
         let removed =
-            block_on(engine.member_add(&invitations[0], "coder", None, Some("ka"))).unwrap();
+            block_on(engine.member_add(&invitations[0], "coder", None, Some("ka"), None)).unwrap();
         block_on(engine.member_remove(&removed.member)).unwrap();
         removed
     };
@@ -165,8 +169,8 @@ fn a_tag_only_a_removed_member_held_is_picked_and_then_no_tag_is_free() {
     ));
     let engine = engine(&base);
 
-    let picked = block_on(engine.member_add(&invitations[1], "coder", None, None)).unwrap();
-    let none = block_on(engine.member_add(&invitations[2], "coder", None, None)).unwrap_err();
+    let picked = block_on(engine.member_add(&invitations[1], "coder", None, None, None)).unwrap();
+    let none = block_on(engine.member_add(&invitations[2], "coder", None, None, None)).unwrap_err();
 
     assert_ne!(picked.member, removed.member);
     assert_eq!(picked.tag.as_deref(), Some("ka"));
@@ -174,5 +178,45 @@ fn a_tag_only_a_removed_member_held_is_picked_and_then_no_tag_is_free() {
         matches!(none, Error::Member(MemberError::NoFreeTag)),
         "{none:?}"
     );
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn an_engine_adds_another_accounts_device_with_the_fingerprint_a_person_compared() {
+    let base = scratch("engine-members-fingerprint");
+    let setup = options(&base.join("data"));
+    block_on(init(&base.join("repo"), &setup.data, setup.keys.clone())).unwrap();
+    let invitation = block_on(testing::other_device(&base.join("other")));
+    let wrong = block_on(testing::other_device(&base.join("third")));
+    let fingerprint = testing::fingerprint(&invitation);
+    let engine = block_on(Engine::open_with(&base.join("repo"), setup)).unwrap();
+
+    let unconfirmed =
+        block_on(engine.member_add(&invitation, "developer", None, None, None)).unwrap_err();
+    let mismatched = block_on(engine.member_add(
+        &invitation,
+        "developer",
+        None,
+        None,
+        Some(&testing::fingerprint(&wrong)),
+    ))
+    .unwrap_err();
+    let added =
+        block_on(engine.member_add(&invitation, "developer", None, None, Some(&fingerprint)))
+            .unwrap();
+
+    assert!(
+        matches!(
+            unconfirmed,
+            Error::Member(MemberError::UnknownAccount { .. })
+        ),
+        "{unconfirmed:?}"
+    );
+    assert!(
+        matches!(mismatched, Error::Member(MemberError::FingerprintMismatch)),
+        "{mismatched:?}"
+    );
+    assert_eq!(added.account, fingerprint);
+    assert_eq!(added.role.as_deref(), Some("developer"));
     fs::remove_dir_all(&base).unwrap();
 }

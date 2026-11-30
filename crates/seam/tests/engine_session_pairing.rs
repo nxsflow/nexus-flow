@@ -33,7 +33,7 @@ fn pm_pairs_into_the_devices_account_and_is_added_as_pm() {
 
     assert_eq!(completed.session, started.session);
     assert_eq!(completed.member, None);
-    let added = block_on(device.member_add(&completed.invitation, "pm", None, None)).unwrap();
+    let added = block_on(device.member_add(&completed.invitation, "pm", None, None, None)).unwrap();
     assert_eq!(added.kind, MemberKind::Agent);
     assert_eq!(added.role.as_deref(), Some("pm"));
     fs::remove_dir_all(&base).unwrap();

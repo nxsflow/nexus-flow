@@ -34,7 +34,8 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use nocentraldb::{
-    AddMember, Db, Error as SdkError, ErrorCode, Invitation, MemberId, MemberInfo, ObjectId, Space,
+    AddMember, Db, Error as SdkError, ErrorCode, Fingerprint, Invitation, MemberId, MemberInfo,
+    ObjectId, Space,
 };
 
 use crate::id::SpaceId;
@@ -172,6 +173,8 @@ pub enum MemberError {
     /// The invitation's account is new to this device, and a person has not compared its
     /// fingerprint.
     UnknownAccount { message: String },
+    /// The fingerprint a person passed is not the one of the invitation's account.
+    FingerprintMismatch,
     /// NoCentralDB refused a value, such as a certificate that does not hold or this member
     /// removing itself.
     Invalid { message: String },
@@ -236,6 +239,9 @@ impl fmt::Display for MemberError {
             MemberError::NotFound { member } => {
                 write!(f, "{member} is not a member of this repository's spaces")
             }
+            MemberError::FingerprintMismatch => f.write_str(
+                "the fingerprint does not match the invitation's account; compare it with the other developer again, by a second channel",
+            ),
             MemberError::NotAllowed { message }
             | MemberError::UnknownAccount { message }
             | MemberError::Invalid { message }
@@ -284,13 +290,17 @@ impl From<SdkError> for MemberError {
 
 /// Adds the member of `invitation` to the open spaces its `role` belongs in, each with its
 /// `spaceMember` record naming `role`, `ticket` and its tag, `tag` or a free one, and returns it
-/// as the repository space lists it.
+/// as the repository space lists it. `fingerprint` is the invitation's account fingerprint as a
+/// person compared it (RFC 0001, "Adding another developer's device"): a member of an account
+/// this device does not know is added only with it, and a fingerprint that does not match the
+/// invitation's is refused, whether or not the account is known.
 pub async fn add(
     opened: &Opened,
     invitation: &str,
     role: &str,
     ticket: Option<&str>,
     tag: Option<&str>,
+    fingerprint: Option<&str>,
 ) -> Result<Member, MemberError> {
     let parsed: Invitation =
         invitation
@@ -299,6 +309,9 @@ pub async fn add(
             .map_err(|e: SdkError| MemberError::NotAnInvitation {
                 message: e.to_string(),
             })?;
+    let confirmed = fingerprint
+        .map(|given| confirmed(&parsed, given))
+        .transpose()?;
     let role = role.trim();
     if role.is_empty() {
         return Err(MemberError::EmptyRole);
@@ -324,7 +337,7 @@ pub async fn add(
         let before = ids(space).await?;
         let options = AddMember {
             role: space_role.sdk(),
-            fingerprint: None,
+            fingerprint: confirmed,
         };
         let (member, tag) = match (space.members().add(&parsed, options).await, added) {
             (Ok(_), Some(added)) => added,
@@ -346,6 +359,19 @@ pub async fn add(
     let (member, _) = added.expect("the repository space is always a target");
     let (_, repository, _) = &targets[0];
     listed(opened.db(), repository, member).await
+}
+
+/// The fingerprint of `invitation`'s account, when `given` names it. The two are compared
+/// without their whitespace, so the twelve blocks may be passed with or without spaces. A
+/// mismatch does not show the invitation's fingerprint, which a person must compare, not copy.
+fn confirmed(invitation: &Invitation, given: &str) -> Result<Fingerprint, MemberError> {
+    let fingerprint = invitation.fingerprint();
+    let digits = |text: &str| -> String { text.split_whitespace().collect() };
+    if digits(given) == digits(&fingerprint.to_string()) {
+        Ok(fingerprint)
+    } else {
+        Err(MemberError::FingerprintMismatch)
+    }
 }
 
 /// Removes `member` from every open space it is a member of, and returns it as the first of

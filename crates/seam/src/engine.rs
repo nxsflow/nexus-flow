@@ -316,15 +316,19 @@ impl Engine {
     /// [`Engine::members`] lists it. A role other than the frame's own (`owner`, `developer`,
     /// `app`, `migration`) must name a file `factory/roles/<role>.md` in the checkout (RFC 0006,
     /// "The factory's files"), so an engine without a checkout adds only those. Only an admin of
-    /// those spaces adds, and a refusal changes nothing.
+    /// those spaces adds, and a refusal changes nothing. `fingerprint` is the invitation's account
+    /// fingerprint as a person compared it (RFC 0001, "Adding another developer's device"): a
+    /// member of an account this device does not know is added only with it, and one that does
+    /// not match the invitation's is refused.
     pub async fn member_add(
         &self,
         invitation: &str,
         role: &str,
         ticket: Option<&str>,
         tag: Option<&str>,
+        fingerprint: Option<&str>,
     ) -> Result<Member, Error> {
-        Ok(members::add(&self.opened, invitation, role, ticket, tag).await?)
+        Ok(members::add(&self.opened, invitation, role, ticket, tag, fingerprint).await?)
     }
 
     /// Removes the member `member`, by its id, from every open space it is a member of, and

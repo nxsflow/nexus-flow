@@ -50,6 +50,7 @@ fn members_are_listed_in_member_id_order() {
             "coder",
             None,
             None,
+            None,
         ))
         .unwrap();
     }
