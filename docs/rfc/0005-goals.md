@@ -86,7 +86,7 @@ A goal has two ids, as a ticket does (decided by the owner, NEX-64). Its object 
 | `reached` | What `reachedWhen` names is true |
 | `dropped` | No longer pursued |
 
-**Only a person changes a goal's status or its place in the order** (decided by the owner, NEX-58). What is in focus, and in which order, decides what every agent of the group takes on next, so it is the owner's lever (GENESIS.md, "Goals set the focus", and principle 1). `nxs` refuses when the member it runs as is an agent or a sub-agent (NoCentralDB `MemberKind` `agent` or `subAgent`; RFC 0001, "Members"), with the error `goal_change_needs_a_person`. The refusal covers setting a status other than `proposed` and moving a goal in the order. A goal an agent adds is `proposed`. A goal a person adds is `later`, or `focus` with `--focus`. A person may move a goal from any status to any other. The cost is a step for the owner on every goal pm proposes.
+**Only a person changes a goal's status or its place in the order** (decided by the owner, NEX-58). What is in focus, and in which order, decides what every agent of the group takes on next, so it is the owner's lever (GENESIS.md, "Goals set the focus", and principle 1). `nxs` refuses when the member it runs as is an agent or a sub-agent (NoCentralDB `MemberKind` `agent` or `subAgent`; RFC 0001, "Members"), with the error `goal_change_needs_a_person`. The refusal covers setting a status other than `proposed` and moving a goal in the order. A goal in focus that leaves it moves in the order, so an agent may not set even `proposed` on one (decided by the owner, NXS-146); it may set `proposed` on a goal that is `later`, `reached` or `dropped`. A goal an agent adds is `proposed`. A goal a person adds is `later`, or `focus` with `--focus`. A person may move a goal from any status to any other. The cost is a step for the owner on every goal pm proposes.
 
 As with RFC 0009's request statuses, the rule binds `nxs` and the library seam only. Rights apply to a whole space, so a writer of the coordination space that writes through another client can set any status or rank (NoCentralDB RFC 0008, "Roles and rights"). `statusBy` shows which member set them, until R6 as a field the writer writes.
 
@@ -297,6 +297,7 @@ None. The owner answered them on 2026-11-20 (NEX-58 to NEX-64), and the answers 
 
 - **A role session never reads the coordination space** ("A member who reads one space but not the other", "A worked example", "What it does not do"). Decided by the owner on 2026-11-20 (NEX-82), with RFC 0009 (#158). This RFC had given role sessions a row of their own "once it reads the coordination space", after NEX-47; under NEX-82 a role session sees only copies of the requests its tickets wait for, in an ad-hoc space pm gives it, so it always has `focus: null`. Why: pm, a writer of the coordination space, cannot add members there, and a coder would read every request and goal of the group. *Not taken:* role sessions as readers of the coordination space.
 - **`nxs goal add` prints the goal as `nxs goal show` does** ("Public surfaces this RFC brings"). Decided by the owner on 2026-11-29 (NEX-274). Why: a writing command prints what its `show` prints, as `ticket create` does, so an agent reads one shape. *Not taken:* the goal as one row of `nxs goal list`.
+- **An agent may not set `proposed` on a goal in focus** ("Status"). Decided by the owner on 2026-11-30 (NXS-146). Why: a goal in focus that becomes `proposed` leaves the order, and the order is the owner's lever, so the change counts as a move and `nxs` refuses it with `goal_change_needs_a_person`. *Not taken:* letting an agent set `proposed` on any goal, which takes a goal out of focus and changes what every agent of the group takes on next.
 
 ## History
 
@@ -304,3 +305,4 @@ None. The owner answered them on 2026-11-20 (NEX-58 to NEX-64), and the answers 
 - 2026-11-20: decided by the owner (NEX-58 to NEX-64), in #161.
 - 2026-11-20: what a role session sees of goals corrected to RFC 0009's final design (see "Decisions"), in #173 (NEX-83).
 - 2026-11-29: the owner's answer to NEX-274 (`goal add` prints `show`'s record) written into the text.
+- 2026-11-30: the owner's answer to NXS-146 (an agent may not set `proposed` on a goal in focus) written into the text, in #293.
