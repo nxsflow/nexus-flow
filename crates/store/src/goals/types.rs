@@ -127,8 +127,32 @@ pub struct Goal {
     pub created_at: Option<String>,
     /// The member id of the member that created it.
     pub created_by: Option<String>,
-    /// Whether concurrent writes left its status or rank in conflict.
-    pub conflict: bool,
+    /// Whether concurrent writes left its status or rank in conflict; `None` until NoCentralDB
+    /// can inspect a space (NEX-209), since it cannot be detected before.
+    pub conflict: Option<bool>,
     /// The number of this repository's tickets that serve it; `None` without a repository space.
     pub tickets: Option<u32>,
+}
+
+/// A change of a goal's status (RFC 0005, `nxs goal status`). `place` puts a goal that goes into
+/// focus next to another; without one it goes last, or keeps its place when it is in focus
+/// already. `comment` is why the status changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusChange {
+    pub status: GoalStatus,
+    pub place: Option<GoalPlace>,
+    pub comment: Option<String>,
+}
+
+/// A change of a goal's text, or of its place among the goals in focus (RFC 0005,
+/// `nxs goal edit`). A field that is `None` stays as it is; a blank description, `reached_when`
+/// or owner unsets it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GoalEdit {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub reached_when: Option<String>,
+    pub owner: Option<String>,
+    /// Where the goal moves among the goals in focus; it must be in focus.
+    pub place: Option<GoalPlace>,
 }

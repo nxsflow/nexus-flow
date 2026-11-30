@@ -25,7 +25,7 @@ pub struct Record {
     owner: Option<String>,
     created_at: Option<String>,
     created_by: Option<String>,
-    conflict: bool,
+    conflict: Option<bool>,
     tickets: Option<Vec<serde_json::Value>>,
     requests: Vec<serde_json::Value>,
 }
