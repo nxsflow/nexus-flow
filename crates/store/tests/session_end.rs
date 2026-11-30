@@ -1,7 +1,7 @@
 //! Ending a role session (RFC 0001, "Ending a session's member"): `end` removes the session's own
 //! member from the spaces it holds, and deletes its database and key file only once nothing it
 //! wrote is left unconfirmed. A session's member has no relay setting yet (NEX-230), so it holds
-//! no space here: no test relay brings it one (NEX-228). The refusal while writes are unconfirmed
+//! no space here: nothing syncs one to it. The refusal while writes are unconfirmed
 //! is tested on a database that holds some, in the store's unit tests.
 
 mod common;
