@@ -17,8 +17,8 @@
 use nexus_flow_seam::merge_gate::GitError;
 use nexus_flow_seam::{
     ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError, Error, GoalError,
-    InitError, JoinError, KeyError, MemberError, Problem, RootError, SessionError, SyncError,
-    TicketError,
+    InitError, JoinError, KeyError, MemberError, Problem, RequestError, RootError, SessionError,
+    SyncError, TicketError,
 };
 
 use crate::output::Format;
@@ -170,6 +170,7 @@ impl From<Error> for CliError {
             Error::Git(GitError::Failed { .. }) => Kind::Io,
             Error::Ticket(ticket) => ticket_kind(ticket),
             Error::Goal(goal) => goal_kind(goal),
+            Error::Request(request) => request_kind(request),
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
@@ -315,6 +316,29 @@ fn goal_kind(e: &GoalError) -> Kind {
         GoalError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
         GoalError::Key(KeyError::Database { .. }) | GoalError::Database { .. } => Kind::Io,
         _ => Kind::Validation,
+    }
+}
+
+/// A repository that left refuses a new request by its record's state: `conflict`, as a pm paired
+/// already is refused. A role session may not run a request command: `forbidden` (NEX-99). A
+/// request or repository the copy does not hold is `not_found`, and a goal RFC 0005's
+/// `goal_not_found`.
+fn request_kind(e: &RequestError) -> Kind {
+    match e {
+        RequestError::Repository(coordination) => coordination_kind(coordination),
+        RequestError::RepositoryLeft { .. } => Kind::Conflict,
+        RequestError::RoleSession { .. } => Kind::Forbidden,
+        RequestError::RequestNotFound { .. } => Kind::NotFound,
+        RequestError::GoalNotFound { .. } => Kind::GoalNotFound,
+        RequestError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
+        RequestError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
+        RequestError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
+        RequestError::Key(KeyError::KeyNotFound { .. }) => Kind::NotFound,
+        RequestError::Key(KeyError::Database { .. }) | RequestError::Database { .. } => Kind::Io,
+        RequestError::Key(KeyError::NotHeld { .. })
+        | RequestError::NotInGroup { .. }
+        | RequestError::Missing { .. }
+        | RequestError::TitleNotOneLine => Kind::Validation,
     }
 }
 
