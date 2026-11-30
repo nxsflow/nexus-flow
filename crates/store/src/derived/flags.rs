@@ -30,20 +30,27 @@ impl Flags {
     }
 }
 
-/// Whether a PR of `work` was closed without merge after the ticket's last close, at `closed_at`.
-/// A work link keeps no time of the state it records, only when it was linked: a closed PR counts
-/// as closed after the last close when the ticket is not `closed`, has no `closedAt`, or was
-/// closed before the PR was linked.
-pub(crate) fn pr_closed_unmerged(closed: bool, closed_at: Option<&str>, work: &[WorkLink]) -> bool {
+/// Whether a PR of `work` was closed without merge after the ticket's last close, at `closed_at`;
+/// `state_at` holds, beside each link of `work`, the instant its state was last set. A closed PR
+/// counts as closed after the last close when the ticket is not `closed`, has no `closedAt`, or
+/// was closed before the link's `stateAt`, or, for a link written before `stateAt` existed,
+/// before the PR was linked (NEX-255).
+pub(crate) fn pr_closed_unmerged(
+    closed: bool,
+    closed_at: Option<&str>,
+    work: &[WorkLink],
+    state_at: &[Option<String>],
+) -> bool {
     let closed_at = closed_at.filter(|_| closed).and_then(time::seconds);
     work.iter()
-        .filter(|l| l.kind == "pr" && l.state.as_deref() == Some("closed"))
-        .any(|l| match closed_at {
+        .zip(state_at)
+        .filter(|(l, _)| l.kind == "pr" && l.state.as_deref() == Some("closed"))
+        .any(|(l, state_at)| match closed_at {
             None => true,
-            Some(close) => l
-                .created_at
+            Some(close) => state_at
                 .as_deref()
+                .or(l.created_at.as_deref())
                 .and_then(time::seconds)
-                .is_some_and(|linked| linked > close),
+                .is_some_and(|set| set > close),
         })
 }
