@@ -1,8 +1,9 @@
-//! `nxs member add <invitation> --role <role> [--ticket <ref>] [--tag <tag>]`, `nxs member remove
-//! <member>`, `nxs member retag <member> <tag>`, `nxs member pair <request>` and `nxs member list`
-//! (RFC 0001, "Members", "The role record", "Starting pm", "Public surfaces this RFC brings"; RFC
-//! 0002, "Ticket ids"), through the seam's `Engine::member_add`, `member_remove`, `member_retag`,
-//! `member_pair` and `members`.
+//! `nxs member add <invitation> --role <role> [--ticket <ref>] [--tag <tag>] [--fingerprint
+//! <fingerprint>]`, `nxs member remove <member>`, `nxs member retag <member> <tag>`, `nxs member
+//! pair <request>` and `nxs member list` (RFC 0001, "Members", "The role record", "Adding another
+//! developer's device", "Starting pm", "Public surfaces this RFC brings"; RFC 0002, "Ticket ids"),
+//! through the seam's `Engine::member_add`, `member_remove`, `member_retag`, `member_pair` and
+//! `members`.
 //!
 //! `list` prints every current member of the repository space, in member-id order, as an object
 //! with `member`, `kind`, `role`, `ticket`, `parent`, `tag`, `tag_shared` and `account`; `add`,
@@ -50,6 +51,10 @@ pub struct AddArgs {
     /// The member's ticket tag, a letter then a letter or a digit; a free one when left out.
     #[arg(long)]
     tag: Option<String>,
+    /// The fingerprint of the invitation's account, which you compared with the other developer
+    /// by a second channel; needed to add a member of an account this device does not know.
+    #[arg(long)]
+    fingerprint: Option<String>,
 }
 
 /// The arguments of `nxs member remove`.
@@ -112,7 +117,7 @@ pub fn run(
                 &args.role,
                 args.ticket.as_deref(),
                 args.tag.as_deref(),
-                None,
+                args.fingerprint.as_deref(),
             ))?
             .into(),
         ),
