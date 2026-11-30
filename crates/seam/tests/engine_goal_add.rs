@@ -152,7 +152,7 @@ fn a_device_adds_a_goal_later_with_every_field_it_was_given() {
     let created = goal.created_at.clone().unwrap();
     assert!(is_rfc3339_utc(&created), "{created}");
     assert_eq!(goal.status_at, Some(created));
-    assert!(!goal.conflict);
+    assert_eq!(goal.conflict, None, "NEX-209");
     assert_eq!(goal.tickets, Some(0));
     assert_eq!(goal.id.len(), 32, "{}", goal.id);
 }

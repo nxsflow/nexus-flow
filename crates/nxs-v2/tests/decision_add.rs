@@ -152,7 +152,7 @@ fn add_prints_the_decision_as_the_engine_returns_it() {
         "pr": "https://github.com/nxsflow/nexus-flow/pull/9",
         "on_main": null,
         "author": twin.author,
-        "edited": false,
+        "edited": null,
         "deleted": false,
     });
     assert_eq!(printed, expected, "the decision as RFC 0003 prints it");

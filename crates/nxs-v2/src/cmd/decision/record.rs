@@ -29,7 +29,7 @@ pub struct Full {
     pr: Option<String>,
     on_main: Option<bool>,
     author: String,
-    edited: bool,
+    edited: Option<bool>,
     deleted: bool,
 }
 
