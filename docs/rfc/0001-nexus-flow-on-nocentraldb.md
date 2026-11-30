@@ -26,7 +26,7 @@ NoCentralDB's own design is in nocentraldb/nocentraldb, `docs/rfc/`, all decided
 
 ### The dependency on NoCentralDB
 
-nexus-flow depends on NoCentralDB's Rust SDK (`nocentraldb`, NoCentralDB RFC 0009) from crates.io at an exact version in the workspace `Cargo.toml`: `nocentraldb = "=0.1.0-beta.1"`, never a range, a git source or a path (decided by the owner, NEX-211). The pin moves deliberately, one pull request per move, and that pull request carries nothing else. Because `Cargo.toml` and `Cargo.lock` are code-owned, every move waits for the owner (decided in NEX-13).
+nexus-flow depends on NoCentralDB's Rust SDK (`nocentraldb`, NoCentralDB RFC 0009) from crates.io at an exact version in the workspace `Cargo.toml`: `nocentraldb = "=0.2.0-beta.2"`, never a range, a git source or a path (decided by the owner, NEX-211). The pin moves deliberately, one pull request per move, and that pull request carries nothing else. Because `Cargo.toml` and `Cargo.lock` are code-owned, every move waits for the owner (decided in NEX-13).
 
 Only one crate of nexus-flow depends on the SDK: the storage crate under the seam (see "The library seam"). Every other crate reaches NoCentralDB through it, so that a change in NoCentralDB's API at a pin move touches one crate.
 
