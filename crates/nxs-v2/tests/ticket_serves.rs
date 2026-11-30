@@ -179,3 +179,25 @@ fn remove_deletes_the_serves_reference() {
 
     assert_eq!(removed["references"].as_array().unwrap().len(), 0);
 }
+
+#[test]
+fn show_md_prints_a_goal_reference_with_its_goal_status_and_whether_it_is_current() {
+    let device = Device::new("ticket-serves-cli-md");
+    device.coordinate("app");
+    let old = device.goal("Old goal");
+    let ticket = device.create("Serving");
+    device.ok(&["ticket", "ref", &ticket, "--serves", text(&old["key"])]);
+    device.ok(&["space", "leave-coordination"]);
+    device.coordinate("app");
+    let now = device.goal("New goal");
+    device.ok(&["ticket", "ref", &ticket, "--serves", text(&now["key"])]);
+
+    let shown = stdout(&device.nxs(&["ticket", "show", &ticket, "--md"]));
+
+    let expected = format!(
+        "## References\n\n- serves {} Old goal (ok, later, not current)\n- serves {} New goal (ok, later)\n",
+        text(&old["key"]),
+        text(&now["key"])
+    );
+    assert!(shown.contains(&expected), "{shown}");
+}
