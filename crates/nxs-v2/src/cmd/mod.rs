@@ -3,6 +3,7 @@
 pub mod decision;
 pub mod factory;
 pub mod genesis;
+pub mod goal;
 pub mod init;
 pub mod member;
 pub mod merge_gate;

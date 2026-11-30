@@ -9,12 +9,13 @@
 //! `validation`, or `not_found` for a decision to supersede that the local copy does not hold.
 //! The coordination commands refuse a second coordination space and a repository name another
 //! repository holds with `conflict`, and a name two records hold with RFC 0009's
-//! `repository_name_ambiguous`.
+//! `repository_name_ambiguous`. `nxs goal add` refuses with RFC 0005's `no_coordination_space`,
+//! `goal_not_found` and `goal_change_needs_a_person`.
 
 use nexus_flow_seam::merge_gate::GitError;
 use nexus_flow_seam::{
-    ConfigError, CoordinationError, DataDirError, DecisionError, Error, InitError, JoinError,
-    KeyError, MemberError, Problem, RootError, SessionError, SyncError, TicketError,
+    ConfigError, CoordinationError, DataDirError, DecisionError, Error, GoalError, InitError,
+    JoinError, KeyError, MemberError, Problem, RootError, SessionError, SyncError, TicketError,
 };
 
 use crate::output::Format;
@@ -58,6 +59,12 @@ pub enum Kind {
     NoTag,
     /// A ticket closed as done has no work link (RFC 0002).
     CloseNeedsWork,
+    /// `nexus-flow.toml` names no coordination space, where goals live (RFC 0005).
+    NoCoordinationSpace,
+    /// No goal of the coordination space has the key or object id (RFC 0005).
+    GoalNotFound,
+    /// Only a person puts a goal into focus or moves it; this member is an agent (RFC 0005).
+    GoalChangeNeedsAPerson,
     /// A ticket closed as replaced names no ticket that carries the work on (RFC 0002).
     CloseNeedsReplacement,
 }
@@ -82,6 +89,9 @@ impl Kind {
             Kind::NotSynced => "not_synced",
             Kind::NoTag => "no_tag",
             Kind::CloseNeedsWork => "close_needs_work",
+            Kind::NoCoordinationSpace => "no_coordination_space",
+            Kind::GoalNotFound => "goal_not_found",
+            Kind::GoalChangeNeedsAPerson => "goal_change_needs_a_person",
             Kind::CloseNeedsReplacement => "close_needs_replacement",
         }
     }
@@ -155,6 +165,7 @@ impl From<Error> for CliError {
             Error::Git(GitError::NotACommit { .. }) => Kind::Validation,
             Error::Git(GitError::Failed { .. }) => Kind::Io,
             Error::Ticket(ticket) => ticket_kind(ticket),
+            Error::Goal(goal) => goal_kind(goal),
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
         };
@@ -269,6 +280,20 @@ fn ticket_kind(e: &TicketError) -> Kind {
         TicketError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
         TicketError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
         TicketError::Key(KeyError::Database { .. }) | TicketError::Database { .. } => Kind::Io,
+        _ => Kind::Validation,
+    }
+}
+
+/// RFC 0005's codes; a key two goals hold is RFC 0002's `ambiguous_key`.
+fn goal_kind(e: &GoalError) -> Kind {
+    match e {
+        GoalError::NoCoordinationSpace => Kind::NoCoordinationSpace,
+        GoalError::GoalNotFound { .. } => Kind::GoalNotFound,
+        GoalError::GoalChangeNeedsAPerson { .. } => Kind::GoalChangeNeedsAPerson,
+        GoalError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
+        GoalError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
+        GoalError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
+        GoalError::Key(KeyError::Database { .. }) | GoalError::Database { .. } => Kind::Io,
         _ => Kind::Validation,
     }
 }

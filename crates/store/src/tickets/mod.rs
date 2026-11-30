@@ -3,8 +3,9 @@
 //! ([`update`]), claiming it ([`claim`]), closing and reopening it ([`close`], [`reopen`]),
 //! archiving and unarchiving tickets with v1's cascades ([`archive`], [`unarchive`]), adding a
 //! note to it ([`note`]), referring from it out of its space ([`reference`]), reading it as
-//! `nxs ticket show` prints it ([`show`]), giving its branch name ([`branch`]) and listing
-//! tickets as `nxs ticket list` does ([`list`]).
+//! `nxs ticket show` prints it ([`show`]), giving its branch name ([`branch`]), listing tickets
+//! as `nxs ticket list` does ([`list`]) and searching them as `nxs ticket search` does
+//! ([`search`]).
 
 mod archive;
 pub mod branch;
@@ -21,6 +22,7 @@ mod notes;
 mod pages;
 mod rank;
 mod refs;
+mod search;
 mod show;
 mod summary;
 pub mod time;
@@ -36,6 +38,7 @@ pub use lifecycle::{claim, close, reopen};
 pub use list::{list, next};
 pub use notes::note;
 pub use refs::reference;
+pub use search::search;
 pub(crate) use show::on_main;
 pub use show::show;
 pub use types::{

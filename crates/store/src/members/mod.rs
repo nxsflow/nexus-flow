@@ -515,7 +515,7 @@ async fn member(db: &Db, space: &Space, info: &MemberInfo) -> Result<Member, Mem
     })
 }
 
-fn kind(kind: nocentraldb::MemberKind) -> MemberKind {
+pub(crate) fn kind(kind: nocentraldb::MemberKind) -> MemberKind {
     match kind {
         nocentraldb::MemberKind::Agent => MemberKind::Agent,
         nocentraldb::MemberKind::SubAgent => MemberKind::SubAgent,

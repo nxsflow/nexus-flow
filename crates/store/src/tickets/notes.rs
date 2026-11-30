@@ -19,7 +19,7 @@ use crate::opened::Opened;
 pub(super) const NOTES: &str = "ticketsNote";
 
 /// The index of the notes by their ticket, oldest first.
-const BY_TICKET: &str = "byTicket";
+pub(super) const BY_TICKET: &str = "byTicket";
 
 /// Adds `new` to the ticket it names in the repository space of `opened`, as one change; returns
 /// the note as `show` lists it.
