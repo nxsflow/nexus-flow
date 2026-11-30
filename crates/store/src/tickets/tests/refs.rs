@@ -85,6 +85,7 @@ fn a_ticket_of_a_held_space_named_by_its_ids_is_cited_and_resolves_ok() {
             id: target.id.clone(),
             label: Some(format!("{} Elsewhere", target.key)),
             state: "ok".to_owned(),
+            goal: None,
         }]
     );
     let objects = stored(&opened, &ticket.id);
@@ -138,6 +139,7 @@ fn a_ticket_of_a_space_the_reader_does_not_hold_is_not_accessible_with_its_label
             id: target.id.clone(),
             label: Some("nocentraldb ka.12".to_owned()),
             state: "not_accessible".to_owned(),
+            goal: None,
         }]
     );
 }
@@ -235,24 +237,6 @@ fn a_second_cite_of_one_target_writes_no_second_object_and_takes_a_new_label() {
     assert_eq!(again.references[0].label.as_deref(), Some("second ka.1"));
 }
 
-#[test]
-fn serves_is_refused_until_goals_are_targets() {
-    let repo = Repo::new("ticket-ref-serves");
-    let opened = repo.opened();
-    let ticket = create(&opened, new("feature", "Serving"));
-
-    let refused = refer(
-        &opened,
-        &ticket.key,
-        NewReference {
-            kind: "serves".to_owned(),
-            ..cites("cb.3")
-        },
-    );
-
-    assert_eq!(refused, Err(TicketError::ServesNotYet));
-    assert!(stored(&opened, &ticket.id).is_empty());
-}
 
 #[test]
 fn a_ticket_of_the_own_space_is_refused() {

@@ -3,8 +3,8 @@
 //! `<space id>/<object id>` or by a key of another space the member holds, or removes it with
 //! `--remove`, through `Engine::ticket_ref`, and prints the ticket as `nxs ticket show` prints it.
 //! Each reference resolves per reader: `ok` for a member that holds the target's space,
-//! `not_accessible`, with its label, for one that does not. `--serves` is refused until goals are
-//! targets. A refusal is v1's error object and writes nothing.
+//! `not_accessible`, with its label, for one that does not. `--serves` has tests of its own
+//! (`tests/ticket_serves.rs`). A refusal is v1's error object and writes nothing.
 //!
 //! No relay syncs two databases in a test (NEX-228), so the member of both spaces and the member
 //! of one are two devices: one that initialised both repositories, and one that holds only its
@@ -173,22 +173,6 @@ fn remove_deletes_the_reference() {
     assert_eq!(error(&again).0, "not_found");
 }
 
-#[test]
-fn serves_is_refused_with_a_clear_error_until_goals_are_targets() {
-    let device = Device::new("ticket-ref-serves");
-    let citing = device.create("Serving");
-
-    let out = device.nxs(&["ticket", "ref", &citing, "--serves", "cb.3"]);
-
-    assert_eq!(out.code, 1);
-    let (kind, msg) = error(&out);
-    assert_eq!(kind, "validation");
-    assert!(msg.contains("--serves"), "{msg}");
-    assert_eq!(
-        json(&device.nxs(&["ticket", "show", &citing]))["references"],
-        json!([])
-    );
-}
 
 #[test]
 fn a_refusal_names_its_problem_with_a_code() {
