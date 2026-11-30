@@ -252,6 +252,9 @@ async fn open_waiting(
 /// (NoCentralDB RFC 0010), and has no accessor of its own for it. It is asked to pair a
 /// throwaway agent, waiting in memory: pairing an agent adds it to no space and changes nothing
 /// in `db`, and its answer is dropped with the agent.
+///
+/// **A temporary stop-gap** (decided by the owner, NXS-275): it is replaced by
+/// `Account::origin()` when the pin moves to NoCentralDB 0.2.0-beta.1 (NXS-277).
 async fn belongs_to_account(db: &Db) -> Result<bool, DeviceJoinError> {
     let probe = Db::open(OpenOptions::new(model::LOCK).in_memory().pairing().agent())
         .await

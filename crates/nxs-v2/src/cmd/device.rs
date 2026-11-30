@@ -3,7 +3,7 @@
 //! through the seam's `Engine::device_join_request`, `device_join_complete` and `device_pair`.
 //!
 //! Each prints `member_id`, `account_fingerprint` and `state`, `waiting` or `paired`, with the
-//! text the next step takes (working assumption of NEX-275):
+//! text the next step takes (decided by the owner, NXS-275):
 //!
 //! - `join --request`, on the new device, opens its database for pairing and adds `invitation`,
 //!   which `device pair` takes. `member_id` is `null` until NoCentralDB can say it (RFC 0001,

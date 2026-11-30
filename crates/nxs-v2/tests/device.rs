@@ -3,7 +3,7 @@
 //! --request` on a machine of its own and prints its invitation; the developer's first device runs
 //! `nxs device pair <invitation>` and prints the answer; the new device runs `nxs device join
 //! --answer <code>` and belongs to the account. Each prints `member_id`, `account_fingerprint`
-//! and `state`, with the text the next step takes (working assumption of NEX-275). A device that
+//! and `state`, with the text the next step takes (decided by the owner, NXS-275). A device that
 //! already belongs to an account is refused with `conflict`.
 
 mod common;
