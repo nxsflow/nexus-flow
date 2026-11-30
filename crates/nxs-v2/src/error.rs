@@ -10,7 +10,9 @@
 //! The coordination commands refuse a second coordination space and a repository name another
 //! repository holds with `conflict`, and a name two records hold with RFC 0009's
 //! `repository_name_ambiguous`. `nxs goal add`, `status` and `edit` refuse with RFC 0005's
-//! `no_coordination_space`, `goal_not_found` and `goal_change_needs_a_person`. `nxs device join`
+//! `no_coordination_space`, `goal_not_found` and `goal_change_needs_a_person`. The `nxs request`
+//! commands refuse a role session with `forbidden`, a request to a repository that left with
+//! `conflict`, and a request the local copy does not hold with `not_found`. `nxs device join`
 //! refuses a device that belongs to an account with `conflict`, and `nxs device pair` a pairing
 //! this member may not make with `forbidden`.
 
