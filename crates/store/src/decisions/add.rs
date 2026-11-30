@@ -9,8 +9,10 @@
 //! so a writer whose record says `owner` names who decided, as one without a record does
 //! (NEX-238). `author` is always the writer's member id.
 //!
-//! A subject is written with its label alone; `ticket` and `elsewhere` are left for the reads
-//! that resolve a label. The handle is not unique (RFC 0003, "Handles"), so a taken handle is
+//! A subject is written with its label, and with `ticket` when the label is the key of exactly
+//! one ticket of the repository space, found through `ticketsTicket.byKey`, as a mention links
+//! (RFC 0002, "Mentions"). A label that names no ticket there, a key two tickets hold, and a
+//! ticket id of another tracker such as `NEX-22` stay label only. The handle is not unique (RFC 0003, "Handles"), so a taken handle is
 //! written all the same; [`with_handle`] finds every decision of a handle, which is how a writer
 //! learns that its handle was taken already.
 
@@ -24,6 +26,7 @@ use super::{Decision, DecisionError, Linked, NewDecision, Subject, SubjectKind};
 use crate::id::SpaceId;
 use crate::members::{self, record};
 use crate::opened::Opened;
+use crate::tickets::keys::{Key, BY_KEY, TICKETS};
 
 const DECISION: &str = "decisionsDecision";
 const TOPIC: &str = "decisionsTopic";
@@ -38,6 +41,7 @@ pub async fn add(opened: &Opened, new: NewDecision) -> Result<Decision, Decision
     let checked = check(new)?;
     let (space_id, space) = repository(opened)?;
     let supersedes = superseded(opened, &space_id, &checked).await?;
+    let resolved = resolved(opened, &space_id, &checked.subjects).await?;
     let me = me(space).await?;
     let decided_by = match checked.decided_by.clone() {
         Some(given) => given,
@@ -72,12 +76,15 @@ pub async fn add(opened: &Opened, new: NewDecision) -> Result<Decision, Decision
                 ];
                 w.create(TOPIC, values)?;
             }
-            for label in &checked.subjects {
-                let values = [
+            for (label, ticket) in checked.subjects.iter().zip(&resolved) {
+                let mut values = vec![
                     ("decision", Value::from(id)),
                     ("label", Value::from(label.as_str())),
                     ("date", date()),
                 ];
+                if let Some(ticket) = ticket {
+                    values.push(("ticket", Value::from(*ticket)));
+                }
                 w.create(SUBJECT, values)?;
             }
             for (older, _) in &supersedes {
@@ -103,12 +110,13 @@ pub async fn add(opened: &Opened, new: NewDecision) -> Result<Decision, Decision
         subjects: checked
             .subjects
             .into_iter()
-            .map(|label| Subject {
+            .zip(resolved)
+            .map(|(label, ticket)| Subject {
                 label,
                 kind: SubjectKind::Ticket,
                 space: None,
-                object: None,
-                status: None,
+                object: ticket.map(|id| id.to_string()),
+                status: ticket.map(|_| "ok".to_owned()),
             })
             .collect(),
         title: checked.title,
@@ -299,6 +307,34 @@ async fn superseded(
     }
     found.sort_by(|a, b| (&a.0, &a.2.handle).cmp(&(&b.0, &b.2.handle)));
     Ok(found.into_iter().map(|(_, id, l)| (id, l)).collect())
+}
+
+/// For each label of `labels`, the ticket of `space` it names: the one ticket that holds it as
+/// its key, or `None` when the label is no key, or no ticket or several hold it.
+async fn resolved(
+    opened: &Opened,
+    space: &SpaceId,
+    labels: &[String],
+) -> Result<Vec<Option<ObjectId>>, DecisionError> {
+    let mut tickets = Vec::with_capacity(labels.len());
+    for label in labels {
+        if label.parse::<Key>().is_err() {
+            tickets.push(None);
+            continue;
+        }
+        let holders: Vec<ObjectId> = opened
+            .find(space, TICKETS, BY_KEY, vec![Value::from(label.as_str())])
+            .await?
+            .iter()
+            .filter(|ticket| !ticket.deleted())
+            .map(Object::id)
+            .collect();
+        tickets.push(match holders.as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        });
+    }
+    Ok(tickets)
 }
 
 /// The decision `key` names, by object id or by handle.
