@@ -9,6 +9,8 @@ mod error;
 mod order;
 pub mod rank;
 mod status;
+#[cfg(test)]
+mod tests;
 mod types;
 
 pub use add::add;

@@ -48,7 +48,7 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
 }
 
 /// A fresh folder for one test, holding an empty `repo/`; `data/` beside it is not created.
-pub(super) fn scratch(test: &str) -> PathBuf {
+pub(crate) fn scratch(test: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nxs-store-{test}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("repo")).unwrap();
@@ -56,7 +56,7 @@ pub(super) fn scratch(test: &str) -> PathBuf {
 }
 
 /// The data directory at `path`, as `NXS_DATA_DIR` names it.
-pub(super) fn data_dir(path: &Path) -> DataDir {
+pub(crate) fn data_dir(path: &Path) -> DataDir {
     let path = path.to_path_buf();
     DataDir::resolve(Platform::Linux, move |name| {
         (name == "NXS_DATA_DIR").then(|| path.clone().into_os_string())
