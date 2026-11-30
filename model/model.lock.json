@@ -822,6 +822,7 @@
           "since": 2,
           "type": "ncdb/choice"
         },
+        "stateAt": { "rule": 1, "since": 12, "type": "ncdb/string" },
         "ticket": {
           "rule": 1,
           "since": 2,
@@ -855,9 +856,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:cad24e7aa7cec95ecb45396478dfe34e0032d24abc25f3c38ab63bb2502a396e",
+    "hash": "sha256:1c36e4d07d243e28a8cfba3c8ca92bf8ed872fdab980e85bcdf9e38b87214652",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 11
+    "version": 12
   },
   "plugins": {}
 }
