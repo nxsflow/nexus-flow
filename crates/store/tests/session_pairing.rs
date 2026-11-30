@@ -75,8 +75,8 @@ fn starting_pm_opens_a_session_for_pairing_and_prints_its_request() {
     );
     let request: Invitation = started.pairing_request.parse().unwrap();
     assert_eq!(
-        started.member.as_deref(),
-        Some(request.member().to_string().as_str()),
+        started.member,
+        request.member().to_string(),
         "pm knows its member id before it is paired (R16)"
     );
     let files = SessionFiles::of(&setup.pm, &started.session);
@@ -110,7 +110,7 @@ fn a_paired_pm_is_an_agent_of_the_account_and_is_added_as_pm() {
     ))
     .unwrap();
     assert_eq!(added.kind, MemberKind::Agent);
-    assert_eq!(completed.member.as_deref(), Some(added.member.as_str()));
+    assert_eq!(completed.member, added.member);
     assert_eq!(completed.member, started.member, "pairing keeps the member");
     assert_eq!(added.role.as_deref(), Some("pm"));
     let list = block_on(members::list(&device)).unwrap();

@@ -13,9 +13,8 @@
 //! 3. [`complete`] on the new device completes the pairing with that answer. The device then
 //!    belongs to the account, and its invitation carries the account's certificate.
 //!
-//! Until NoCentralDB tells a database its own member id (RFC 0001, R16), the new device's
-//! `member_id` is `None` on its own side; the pairing device reads it from a space it added the
-//! device to.
+//! Each step names the new device's member id (RFC 0001, R16): the new device reads it from its
+//! database, the pairing device from its invitation.
 
 use std::fmt;
 use std::path::Path;
@@ -53,8 +52,8 @@ impl JoinState {
 /// What `nxs device join` returns on the new device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Joining {
-    /// The device's member id; `None` until NoCentralDB can say it (RFC 0001, R16).
-    pub member_id: Option<String>,
+    /// The device's member id (RFC 0001, R16).
+    pub member_id: String,
     /// The fingerprint of the account it belongs to; `None` while it waits to be paired.
     pub account_fingerprint: Option<String>,
     pub state: JoinState,
@@ -66,9 +65,8 @@ pub struct Joining {
 /// What `nxs device pair` returns on the device of the account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevicePaired {
-    /// The new device's member id, read from a space it was added to; `None` when it was added
-    /// to none.
-    pub member_id: Option<String>,
+    /// The new device's member id, read from its invitation (RFC 0001, R16).
+    pub member_id: String,
     /// The fingerprint of the account it was paired into.
     pub account_fingerprint: Option<String>,
     pub state: JoinState,
@@ -136,7 +134,7 @@ pub async fn request(
     let db = open_waiting(dir, data, keys, true).await?;
     let invitation = db.invitation().await.to_string();
     Ok(Joining {
-        member_id: Some(db.member().to_string()),
+        member_id: db.member().to_string(),
         account_fingerprint: None,
         state: JoinState::Waiting,
         invitation,
@@ -170,7 +168,7 @@ pub async fn complete(
     }
     let invitation = db.invitation().await;
     Ok(Joining {
-        member_id: Some(db.member().to_string()),
+        member_id: db.member().to_string(),
         account_fingerprint: Some(invitation.fingerprint().to_string()),
         state: JoinState::Paired,
         invitation: invitation.to_string(),
@@ -201,13 +199,12 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
             }
             _ => DeviceJoinError::Open(InitError::from(e)),
         })?;
-    let member_id = members::paired::write(opened, &before)
+    members::paired::write(opened, &before)
         .await
-        .map_err(database)?
-        .map(|id| id.to_string());
+        .map_err(database)?;
     let account = opened.db().invitation().await.fingerprint().to_string();
     Ok(DevicePaired {
-        member_id,
+        member_id: parsed.member().to_string(),
         account_fingerprint: Some(account),
         state: JoinState::Paired,
         answer: paired.answer.to_string(),

@@ -4,9 +4,8 @@
 //! `session_start_pairing`, `session_complete_pairing` and `session_end`.
 //!
 //! `start` prints `session`, `member` and `invitation`: the session's id, which `NXS_SESSION`
-//! names to run as it, its member's id, `null` until NoCentralDB can say it before pm adds the
-//! member (RFC 0001, R16; decided by the owner, NEX-259; a stop-gap NEX-262 removes), and the
-//! invitation pm adds with `nxs member add`. It holds nothing secret. With `--role pm --pairing`
+//! names to run as it, its member's id, known before pm adds the member (RFC 0001, R16), and
+//! the invitation pm adds with `nxs member add`. It holds nothing secret. With `--role pm --pairing`
 //! it starts pm's own session instead, opened for pairing into the account of the developer who
 //! commissions it, and prints `pairing_request` in place of `invitation`: the request the
 //! developer's device answers with `nxs member pair`. Both flags go together, and pm is the only
@@ -66,13 +65,13 @@ pub enum Printed {
     /// The session `start` started.
     Started {
         session: String,
-        member: Option<String>,
+        member: String,
         invitation: String,
     },
     /// The pm session `start --role pm --pairing` started.
     PairingStarted {
         session: String,
-        member: Option<String>,
+        member: String,
         pairing_request: String,
     },
     /// The session `end` ended.
@@ -171,12 +170,8 @@ impl Render for Printed {
                 member,
                 invitation,
             } => {
-                let member = match member {
-                    Some(member) => format!("member `{member}`"),
-                    None => "member: known once pm has added it".to_owned(),
-                };
                 format!(
-                    "- session `{session}`\n- {member}\n- invitation `{invitation}`\n\nHand the invitation to pm, and run nxs as this session with `NXS_SESSION={session}`.\n"
+                    "- session `{session}`\n- member `{member}`\n- invitation `{invitation}`\n\nHand the invitation to pm, and run nxs as this session with `NXS_SESSION={session}`.\n"
                 )
             }
             Printed::PairingStarted {

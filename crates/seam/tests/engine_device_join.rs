@@ -39,7 +39,7 @@ fn a_second_device_joins_the_account_through_the_seam() {
     let members = block_on(first.members()).unwrap();
     let joined = members
         .iter()
-        .find(|m| Some(&m.member) == paired.member_id.as_ref())
+        .find(|m| m.member == paired.member_id)
         .expect("the new device is a member");
     assert_eq!(joined.kind, MemberKind::Device);
     fs::remove_dir_all(&base).unwrap();

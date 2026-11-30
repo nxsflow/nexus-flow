@@ -72,7 +72,7 @@ fn session_start_and_engine_session_start_leave_the_same_files() {
         listing(lib.session.as_str())
     );
     assert_eq!(cli["member"].as_str().map(str::len), Some(64), "{cli}");
-    assert_eq!(lib.member.as_deref().map(str::len), Some(64));
+    assert_eq!(lib.member.len(), 64);
     fs::remove_dir_all(&base).unwrap();
 }
 

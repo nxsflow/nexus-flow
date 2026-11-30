@@ -6,9 +6,8 @@
 //! (`crate::member_select::SessionFiles`), and returns its invitation, which holds its public
 //! keys and nothing secret. pm adds it from that invitation (`nxs member add`). The session id is
 //! drawn afresh, and the folder is claimed before the database is opened in it, so two sessions
-//! never share one. NoCentralDB beta.1 cannot say a sub-agent's member id before an admin adds
-//! it, so `member` is `None` until it can: a temporary stop-gap until RFC 0001's R16 (decided by
-//! the owner, NEX-259), which NEX-262 removes.
+//! never share one. `member` is the sub-agent's member id, which its database knows before an
+//! admin adds it (RFC 0001, R16).
 //!
 //! **Ending.** [`end`] deletes the session's folder once nothing would be lost with it: no write
 //! of its member that a relay has not confirmed, and no space it still holds, since its leaving
@@ -38,8 +37,8 @@ use crate::repo_root::RepoRoot;
 pub struct Started {
     /// The session's id, the name of its folder, as `NXS_SESSION` names it.
     pub session: SessionId,
-    /// The session member's id; `None` until NoCentralDB can say it (RFC 0001, R16; NEX-259).
-    pub member: Option<String>,
+    /// The session member's id, known before pm adds it (RFC 0001, R16).
+    pub member: String,
     /// The member's invitation (`ncdb-invite-…`): its public keys, without a certificate.
     pub invitation: String,
 }
@@ -101,7 +100,7 @@ pub async fn start(dir: &Path, data: &DataDir) -> Result<Started, SessionError> 
     let (session, member, invitation) = open_new(dir, data, Kind::SubAgent).await?;
     Ok(Started {
         session,
-        member: Some(member),
+        member,
         invitation,
     })
 }

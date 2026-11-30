@@ -60,8 +60,9 @@ fn a_second_device_is_paired_into_the_account_and_joins_the_first_devices_spaces
     ))
     .unwrap();
     assert_eq!(requested.state, JoinState::Waiting);
-    assert!(
-        requested.member_id.is_some(),
+    assert_eq!(
+        requested.member_id.len(),
+        64,
         "the waiting device knows its member id (R16)"
     );
     assert_eq!(requested.account_fingerprint, None, "it has no account yet");
@@ -87,7 +88,7 @@ fn a_second_device_is_paired_into_the_account_and_joins_the_first_devices_spaces
     let listed = block_on(members::list(&first)).unwrap();
     let joined = listed
         .iter()
-        .find(|m| Some(&m.member) == paired.member_id.as_ref())
+        .find(|m| m.member == paired.member_id)
         .unwrap_or_else(|| panic!("the new device is a member of the space: {listed:?}"));
     assert_eq!(joined.kind, MemberKind::Device);
     assert_eq!(joined.account, account, "it belongs to the same account");
@@ -157,11 +158,11 @@ fn the_paired_device_gets_a_record_with_the_pairing_devices_role_and_its_own_tag
     let listed = block_on(members::list(&first)).unwrap();
     let owner = listed
         .iter()
-        .find(|m| Some(&m.member) != paired.member_id.as_ref())
+        .find(|m| m.member != paired.member_id)
         .unwrap();
     let joined = listed
         .iter()
-        .find(|m| Some(&m.member) == paired.member_id.as_ref())
+        .find(|m| m.member == paired.member_id)
         .unwrap();
     assert_eq!(owner.role.as_deref(), Some(members::OWNER));
     assert_eq!(joined.role, owner.role, "{listed:?}");
