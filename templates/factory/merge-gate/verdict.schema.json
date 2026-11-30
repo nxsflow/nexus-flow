@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The merge gate's verdict, format 1",
+  "description": "One verdict per rule of the merge gate, as RFC 0010, \"The verdict\", defines it. The schema checks the verdict's shape; nxs merge-gate decide also checks that base and head are the pull request's, that every rule has exactly one entry, that each outcome is one its rule's effect allows, and that each cited decision is a file at the base commit. Unknown fields are ignored.",
+  "type": "object",
+  "required": ["format", "base", "head", "verdicts"],
+  "properties": {
+    "format": {
+      "description": "The verdict's format: 1.",
+      "const": 1
+    },
+    "base": {
+      "description": "The full object id of the base commit the verdict judged.",
+      "type": "string",
+      "minLength": 1
+    },
+    "head": {
+      "description": "The full object id of the head commit the verdict judged.",
+      "type": "string",
+      "minLength": 1
+    },
+    "verdicts": {
+      "description": "One entry per rule nxs merge-gate rules prints, and none for an id that is not a rule.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": ["rule", "outcome", "reason"],
+      "properties": {
+        "rule": {
+          "description": "The rule's id: genesis.<n> for the rules in GENESIS.md, or an id from gate.toml.",
+          "type": "string",
+          "pattern": "^(genesis\\.[1-9][0-9]*|[a-z][a-z0-9-]{0,62})$"
+        },
+        "outcome": {
+          "description": "For an owner rule: not_concerned, decided, applies or unsure. For a pm rule: met, not_met or unsure.",
+          "enum": ["not_concerned", "decided", "applies", "met", "not_met", "unsure"]
+        },
+        "reason": {
+          "description": "A sentence for people on why the outcome holds.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "decision": { "$ref": "#/$defs/decision" }
+      },
+      "if": {
+        "properties": { "outcome": { "const": "decided" } },
+        "required": ["outcome"]
+      },
+      "then": { "required": ["decision"] },
+      "else": { "not": { "required": ["decision"] } }
+    },
+    "decision": {
+      "description": "The owner's decision a decided outcome carries out.",
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": {
+          "description": "A file in the repository at the base commit that holds the decision, such as a decided RFC, relative to the repository's root.",
+          "type": "string",
+          "pattern": "^[^/]"
+        },
+        "section": {
+          "description": "The part of the file that holds the decision.",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

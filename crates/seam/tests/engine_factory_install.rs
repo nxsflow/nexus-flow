@@ -81,6 +81,10 @@ fn the_shipped_defaults_are_the_least_a_factory_needs() {
         "roles/coder.md",
         "roles/pm.md",
         "status-note.md",
+        "merge-gate/gate.toml",
+        "merge-gate/verdict.schema.json",
+        "merge-gate/prompt.md",
+        "merge-gate/github-workflow.yml",
     ] {
         assert!(paths.contains(&path), "{path} is shipped: {paths:?}");
     }
