@@ -29,7 +29,7 @@ fn a_started_session_runs_and_its_invitation_is_a_sub_agents() {
     assert!(started.invitation.starts_with("ncdb-invite-1:"));
     assert_eq!(started.member, None);
     let device = block_on(Engine::open_with(&base.join("repo"), setup)).unwrap();
-    let refused = block_on(device.member_add(&started.invitation, "coder", None, None));
+    let refused = block_on(device.member_add(&started.invitation, "coder", None, None, None));
     assert!(
         matches!(refused, Err(Error::Member(MemberError::NotAllowed { .. }))),
         "a device added the session, which only its parent agent may: {refused:?}"
