@@ -174,6 +174,17 @@ struct ReferenceRow {
     id: String,
     label: Option<String>,
     state: String,
+    /// `goal_status` and `current`, for a reference to a goal only (RFC 0005).
+    #[serde(flatten)]
+    goal: Option<GoalRow>,
+}
+
+/// What a reference to a goal adds: the goal's status, `null` for a reader who cannot resolve
+/// it, and whether its space is the coordination space `nexus-flow.toml` names.
+#[derive(Debug, Serialize)]
+struct GoalRow {
+    goal_status: Option<String>,
+    current: bool,
 }
 
 impl ReferenceRow {
@@ -288,6 +299,10 @@ impl From<Ticket> for Record {
                     id: r.id,
                     label: r.label,
                     state: r.state,
+                    goal: r.goal.map(|g| GoalRow {
+                        goal_status: g.status,
+                        current: g.current,
+                    }),
                 })
                 .collect(),
         }

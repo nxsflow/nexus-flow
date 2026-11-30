@@ -173,7 +173,6 @@ fn remove_deletes_the_reference() {
     assert_eq!(error(&again).0, "not_found");
 }
 
-
 #[test]
 fn a_refusal_names_its_problem_with_a_code() {
     let device = Device::new("ticket-ref-refusals");

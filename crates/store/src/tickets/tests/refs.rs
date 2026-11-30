@@ -237,7 +237,6 @@ fn a_second_cite_of_one_target_writes_no_second_object_and_takes_a_new_label() {
     assert_eq!(again.references[0].label.as_deref(), Some("second ka.1"));
 }
 
-
 #[test]
 fn a_ticket_of_the_own_space_is_refused() {
     let repo = Repo::new("ticket-ref-own");

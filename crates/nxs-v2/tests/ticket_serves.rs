@@ -87,19 +87,18 @@ fn serves_writes_the_goal_with_its_key_and_title_and_shows_its_status_and_curren
     let goal = device.goal("Win 20 paying customers");
     let ticket = device.create("Checkout page");
 
-    let printed = device.ok(&["ticket", "ref", &ticket, "--serves", text(&goal["key"])]);
+    let out = device.nxs(&["ticket", "ref", &ticket, "--serves", text(&goal["key"])]);
 
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let printed = json(&out);
     assert_eq!(printed, device.ok(&["ticket", "show", &ticket]));
     let reference = &printed["references"][0];
-    let keys: Vec<&str> = reference
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(
-        keys,
-        ["kind", "space", "id", "label", "state", "goal_status", "current"]
+    assert_eq!(reference.as_object().unwrap().len(), 7, "{reference}");
+    let printed_text = stdout(&out);
+    let at = |field: &str| printed_text.rfind(&format!("\"{field}\":")).unwrap();
+    assert!(
+        at("state") < at("goal_status") && at("goal_status") < at("current"),
+        "{printed_text}"
     );
     assert_eq!(reference["kind"], "serves");
     assert_eq!(reference["space"], coordination.as_str());
