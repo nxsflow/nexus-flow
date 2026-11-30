@@ -247,6 +247,7 @@ fn a_work_link_is_read_through_its_ticket_branch_and_url() {
             ("branch", Value::from("ka.2-declare-the-ticket-collections")),
             ("state", Value::from("merged")),
             ("commit", Value::from("c0afa2f")),
+            ("stateAt", Value::from("2026-11-24T11:20:00Z")),
             ("createdAt", Value::from("2026-11-24T10:50:00Z")),
             ("createdBy", Value::from("m2")),
         ],
@@ -265,6 +266,11 @@ fn a_work_link_is_read_through_its_ticket_branch_and_url() {
         [work]
     );
     assert_eq!(work_by("byUrl", vec![url.into()]), [work]);
+    let read = block_on(t.space.get("ticketsWork", work)).unwrap().unwrap();
+    assert_eq!(
+        read.get::<&str>("stateAt").unwrap(),
+        Some("2026-11-24T11:20:00Z")
+    );
 }
 
 #[test]

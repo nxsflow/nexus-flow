@@ -101,7 +101,7 @@ async fn reverse(
         if !links(&ticket, "dependsOn")?.contains(&id) {
             continue;
         }
-        let (done, on_main, _) = derive(opened, space, &ticket, main).await?;
+        let (done, on_main, _, _) = derive(opened, space, &ticket, main).await?;
         edges.push(Edge {
             key: shown_key(opened, space, &ticket).await?,
             status: text(&ticket, "status")?.unwrap_or_default(),

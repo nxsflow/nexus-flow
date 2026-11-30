@@ -1,7 +1,8 @@
 //! Linking work to a ticket (RFC 0002, "Work links"): `work` adds a PR, a branch or an artifact
 //! to a ticket, or updates the ticket's link with the same URL (a PR, an artifact) or branch name
 //! (a branch linked alone), and writes only the fields the writer gives. A new PR is recorded
-//! `open` until a state is given. Recording a PR `closed` on a ticket closed as done reopens it in
+//! `open` until a state is given. Whenever it sets a PR's state, it writes `stateAt`, the instant
+//! it set it (NEX-255). Recording a PR `closed` on a ticket closed as done reopens it in
 //! the same change, with a note that names the PR, when none of its other work links still holds
 //! it: an open or merged PR, a branch or an artifact.
 
@@ -72,6 +73,9 @@ pub async fn work(opened: &Opened, key: &str, work: NewWork) -> Result<Ticket, T
             values.push((field, Value::from(value.as_str())));
         }
     }
+    if work.state.is_some() {
+        values.push(("stateAt", Value::from(now.as_str())));
+    }
     if existing.is_some() && values.is_empty() && !reopen {
         return read(opened, &space_id, id).await;
     }
@@ -92,6 +96,7 @@ pub async fn work(opened: &Opened, key: &str, work: NewWork) -> Result<Ticket, T
                     if work.state.is_none() {
                         if let Some(state) = &state {
                             values.push(("state", Value::from(state.as_str())));
+                            values.push(("stateAt", Value::from(now.as_str())));
                         }
                     }
                     w.create(WORK, values)?;
@@ -120,15 +125,16 @@ pub async fn work(opened: &Opened, key: &str, work: NewWork) -> Result<Ticket, T
 }
 
 /// The work links of the ticket `id`, as `show` lists them: in the order they were linked, then
-/// by kind (PR, branch, artifact), then by URL or branch name.
+/// by kind (PR, branch, artifact), then by URL or branch name; beside each, its `stateAt`, which
+/// `show` does not print and the flag `pr_closed_unmerged` reads.
 pub(super) async fn links(
     opened: &Opened,
     space: &SpaceId,
     id: ObjectId,
-) -> Result<Vec<WorkLink>, TicketError> {
+) -> Result<(Vec<WorkLink>, Vec<Option<String>>), TicketError> {
     let mut links = Vec::new();
     for object in stored(opened, space, id).await? {
-        links.push(WorkLink {
+        let link = WorkLink {
             kind: text(&object, "kind")?.unwrap_or_default(),
             url: text(&object, "url")?,
             branch: text(&object, "branch")?,
@@ -136,10 +142,11 @@ pub(super) async fn links(
             commit: text(&object, "commit")?,
             on_main: None,
             created_at: text(&object, "createdAt")?,
-        });
+        };
+        links.push((link, text(&object, "stateAt")?));
     }
     let rank = |kind: &str| KINDS.iter().position(|k| *k == kind);
-    links.sort_by(|a, b| {
+    links.sort_by(|(a, _), (b, _)| {
         (&a.created_at, rank(&a.kind), &a.url, &a.branch).cmp(&(
             &b.created_at,
             rank(&b.kind),
@@ -147,7 +154,7 @@ pub(super) async fn links(
             &b.branch,
         ))
     });
-    Ok(links)
+    Ok(links.into_iter().unzip())
 }
 
 async fn stored(
