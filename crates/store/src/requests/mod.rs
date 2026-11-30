@@ -30,7 +30,7 @@ use crate::write::WriteError;
 
 mod coordination;
 mod name;
-mod repositories;
+pub(crate) mod repositories;
 
 pub use coordination::{create, join, leave};
 pub use repositories::{list, named};

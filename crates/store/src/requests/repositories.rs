@@ -12,7 +12,7 @@ use crate::space_kind::SpaceKind;
 pub(crate) const COLLECTION: &str = "requestsRepository";
 
 /// The index that lists every record in name order.
-const BY_NAME: &str = "byName";
+pub(crate) const BY_NAME: &str = "byName";
 
 /// A record with its object id.
 pub(crate) struct Record {

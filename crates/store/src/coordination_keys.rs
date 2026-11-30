@@ -5,36 +5,44 @@
 //! **One numbering per tag.** [`mint`] gives the next key a member creates there: the highest
 //! number among the keys with its tag across [`KEYED`], plus one, so the goal `cb.3` and a request
 //! `cb.3` never both come from one member. NoCentralDB queries an index only with its whole
-//! equality prefix fixed, and a goal has no index that fixes nothing, so the goals are read
-//! through `byStatus`, once per status; a goal without a status, which only another client
-//! writes, is not counted.
+//! equality prefix fixed, and neither collection has an index that fixes nothing. So the goals are
+//! read through `byStatus`, once per status, and the requests through `byTo`, once per repository
+//! record and status; a goal without a status, or a request without a status or a `to`, which only
+//! another client writes, is not counted.
 //!
 //! **Resolving.** [`resolve`] finds the object an argument names in any collection of [`KEYED`]:
 //! an object id, a key through each collection's `byKey`, or a key with `~` and the first digits
 //! of one holder's object id. Two objects with one key, of one collection or of two, fail with
 //! `ambiguous_key`, as two tickets do.
-//!
-//! `requestsRequest` is not declared yet (NEX-159), so [`KEYED`] holds the goals alone; the
-//! requests join it, and the numbering, when they are declared.
 
 use nocentraldb::{ObjectId, Value};
 
 use crate::id::SpaceId;
 use crate::opened::Opened;
+use crate::requests::repositories;
 use crate::tickets::keys::{self, Key, KeyError};
 
 /// The collection of the goals (RFC 0005, "The goal").
 pub const GOALS: &str = "goalsGoal";
 
+/// The collection of the requests (RFC 0009, "The request").
+pub const REQUESTS: &str = "requestsRequest";
+
 /// The collections of the coordination space whose objects carry a key, with one numbering per
 /// tag across them all.
-pub const KEYED: &[&str] = &[GOALS];
+pub const KEYED: &[&str] = &[GOALS, REQUESTS];
 
 /// The index of the goals by status, the first of its fields fixed.
 const GOALS_BY_STATUS: &str = "byStatus";
 
 /// Every status a goal can have (RFC 0005, "Status").
 const GOAL_STATUSES: &[&str] = &["proposed", "focus", "later", "reached", "dropped"];
+
+/// The index of the requests by the repository asked and status, both fixed.
+const REQUESTS_BY_TO: &str = "byTo";
+
+/// Every status a request can have (RFC 0009, "Status").
+const REQUEST_STATUSES: &[&str] = &["open", "accepted", "declined", "done"];
 
 /// An object of the coordination space that a key or an object id names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,18 +64,35 @@ pub async fn resolve(opened: &Opened, space: &SpaceId, text: &str) -> Result<Key
     Ok(Keyed { collection, id })
 }
 
-/// The key of every goal of the open space `space` that holds one; a text that is no key is
-/// left out.
+/// The key of every goal and request of the open space `space` that holds one; a text that is no
+/// key is left out.
 async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Key>, KeyError> {
-    let mut keys = Vec::new();
+    let mut objects = Vec::new();
     for status in GOAL_STATUSES {
-        let goals = opened
-            .find(space, GOALS, GOALS_BY_STATUS, vec![Value::from(*status)])
-            .await?;
-        for goal in &goals {
-            if let Some(key) = goal.get::<&str>("key")?.and_then(|k| k.parse().ok()) {
-                keys.push(key);
-            }
+        objects.extend(
+            opened
+                .find(space, GOALS, GOALS_BY_STATUS, vec![Value::from(*status)])
+                .await?,
+        );
+    }
+    let repositories = opened
+        .find(
+            space,
+            repositories::COLLECTION,
+            repositories::BY_NAME,
+            Vec::new(),
+        )
+        .await?;
+    for repository in &repositories {
+        for status in REQUEST_STATUSES {
+            let equal = vec![Value::from(repository.id()), Value::from(*status)];
+            objects.extend(opened.find(space, REQUESTS, REQUESTS_BY_TO, equal).await?);
+        }
+    }
+    let mut keys = Vec::new();
+    for object in &objects {
+        if let Some(key) = object.get::<&str>("key")?.and_then(|k| k.parse().ok()) {
+            keys.push(key);
         }
     }
     Ok(keys)
