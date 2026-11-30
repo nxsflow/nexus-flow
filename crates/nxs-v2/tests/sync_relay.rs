@@ -114,5 +114,11 @@ fn a_relay_that_refuses_the_creator_is_reported_by_sync_and_status() {
     assert_eq!(refused[0]["code"], "not_allowed", "{status}");
     assert!(refused[0]["changes"].as_u64().unwrap() > 0, "{status}");
     assert!(status["synced_at"].is_null(), "{status}");
+    let text = stdout(&nxs(&base, &repo, &["sync", "--status", "--md"]));
+    let line = format!("- space `{space}`: the relay refused ");
+    assert!(
+        text.contains(&line) && text.contains("`not_allowed`"),
+        "{text}"
+    );
     fs::remove_dir_all(&base).unwrap();
 }
