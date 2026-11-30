@@ -1,13 +1,18 @@
 //! Goals in the coordination space (RFC 0005): `add` writes a goal with a key minted for it,
-//! `later`, `focus` at a place in the order, or `proposed` for an agent; `rank` computes the
-//! ranks of the goals in focus.
+//! `later`, `focus` at a place in the order, or `proposed` for an agent; `status` changes a
+//! goal's status and `edit` its text or its place in the order, each writing that goal alone;
+//! `rank` computes the ranks of the goals in focus.
 
 mod add;
+mod edit;
 mod error;
 mod order;
 pub mod rank;
+mod status;
 mod types;
 
 pub use add::add;
+pub use edit::edit;
 pub use error::GoalError;
-pub use types::{Goal, GoalPlace, GoalStatus, NewGoal, NotAGoalStatus};
+pub use status::{person_rule, status};
+pub use types::{Goal, GoalEdit, GoalPlace, GoalStatus, NewGoal, NotAGoalStatus, StatusChange};

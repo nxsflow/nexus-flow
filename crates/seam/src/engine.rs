@@ -36,8 +36,9 @@
 //! counterparts of `nxs session start --role pm --pairing`, `nxs member pair` and `nxs session
 //! complete-pairing`.
 //!
-//! An open engine adds a goal to the coordination space (RFC 0005): [`Engine::goal_add`], the
-//! counterpart of `nxs goal add`.
+//! An open engine adds, changes and edits the goals of the coordination space (RFC 0005):
+//! [`Engine::goal_add`], [`Engine::goal_status`] and [`Engine::goal_edit`], the counterparts of
+//! `nxs goal add`, `nxs goal status` and `nxs goal edit`.
 //!
 //! An open engine syncs through the relay the device's settings name (RFC 0001, "Sync"):
 //! [`Engine::sync`] waits until nothing is behind or unconfirmed, and [`Engine::sync_status`]

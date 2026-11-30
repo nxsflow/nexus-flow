@@ -19,7 +19,7 @@ pub use nexus_flow_store::decisions::{
 };
 pub use nexus_flow_store::device::{NotARelayUrl, RelayUrl, SettingsError};
 pub use nexus_flow_store::goals::{
-    Goal, GoalError, GoalPlace, GoalStatus, NewGoal, NotAGoalStatus,
+    Goal, GoalEdit, GoalError, GoalPlace, GoalStatus, NewGoal, NotAGoalStatus, StatusChange,
 };
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::SessionVarError;

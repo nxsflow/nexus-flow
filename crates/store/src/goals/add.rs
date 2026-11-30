@@ -81,22 +81,33 @@ pub async fn add(opened: &Opened, new: NewGoal) -> Result<Goal, GoalError> {
 
 /// The title is one line and not blank, and the owner, when given, is an identity.
 fn check(new: &NewGoal) -> Result<(), GoalError> {
-    if new.title.trim().is_empty() {
+    check_title(&new.title)?;
+    check_owner(new.owner.as_deref())
+}
+
+/// The title is one line and not blank.
+pub(super) fn check_title(title: &str) -> Result<(), GoalError> {
+    if title.trim().is_empty() {
         return Err(GoalError::Missing { field: "title" });
     }
-    if new.title.contains(['\n', '\r']) {
+    if title.contains(['\n', '\r']) {
         return Err(GoalError::TitleNotOneLine);
-    }
-    if let Some(text) = new.owner.as_deref().filter(|owner| !is_identity(owner)) {
-        return Err(GoalError::NotAnIdentity {
-            text: text.to_owned(),
-        });
     }
     Ok(())
 }
 
+/// The owner, when given, is an identity.
+pub(super) fn check_owner(owner: Option<&str>) -> Result<(), GoalError> {
+    match owner.filter(|owner| !is_identity(owner)) {
+        Some(text) => Err(GoalError::NotAnIdentity {
+            text: text.to_owned(),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// The coordination space `nexus-flow.toml` names, which must be held.
-fn coordination(opened: &Opened) -> Result<(SpaceId, &Space), GoalError> {
+pub(super) fn coordination(opened: &Opened) -> Result<(SpaceId, &Space), GoalError> {
     let (id, space) = opened
         .spaces()
         .iter()
@@ -109,7 +120,7 @@ fn coordination(opened: &Opened) -> Result<(SpaceId, &Space), GoalError> {
 }
 
 /// The member the database runs as in `space`, and its kind from its certificate.
-async fn me(space: &Space) -> Result<(MemberId, MemberKind), GoalError> {
+pub(super) async fn me(space: &Space) -> Result<(MemberId, MemberKind), GoalError> {
     space
         .members()
         .list()
@@ -123,7 +134,7 @@ async fn me(space: &Space) -> Result<(MemberId, MemberKind), GoalError> {
 }
 
 /// The goal `id` of the coordination space `space`, with its place among `in_focus`.
-async fn read(
+pub(super) async fn read(
     opened: &Opened,
     space: &SpaceId,
     id: ObjectId,
