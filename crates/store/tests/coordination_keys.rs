@@ -10,7 +10,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::{block_on, data_dir, keys, scratch};
-use nexus_flow_store::coordination_keys::{self, Keyed, GOALS};
+use nexus_flow_store::coordination_keys::{self, Keyed, GOALS, REQUESTS};
 use nexus_flow_store::data_dir::DataDir;
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::members;
@@ -100,9 +100,6 @@ impl Group {
         written.ids[0]
     }
 }
-
-/// The collection of the requests (RFC 0009, "The request").
-const REQUESTS: &str = "requestsRequest";
 
 impl Drop for Group {
     fn drop(&mut self) {
