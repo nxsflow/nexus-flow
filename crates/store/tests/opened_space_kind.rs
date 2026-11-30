@@ -1,7 +1,7 @@
 //! For a space without the marker that names its kind (`space_kind_marker.rs`), the store knows
 //! its kind from `nexus-flow.toml` (NEX-95): `[space] repository` is the repository space,
 //! `[space] coordination` the coordination space. Such a space opened by id with no checkout
-//! that names it is of no known kind, and takes no kind-restricted write: the store refuses it with
+//! that names it is of no known kind, and takes no write: the store refuses it with
 //! `space_kind_unknown` (NXS-225).
 
 mod common;
@@ -48,7 +48,7 @@ fn a_repository_names_the_kind_of_each_of_its_spaces() {
 }
 
 #[test]
-fn an_unmarked_space_opened_by_id_without_a_checkout_takes_no_kind_restricted_write() {
+fn an_unmarked_space_opened_by_id_without_a_checkout_takes_no_write() {
     let base = scratch("kind-no-git");
     let data = data_dir(&base.join("data"));
     let space = unmarked_space(&data);

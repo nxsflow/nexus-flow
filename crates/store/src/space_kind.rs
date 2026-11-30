@@ -4,15 +4,15 @@
 //! into a space of a kind the table does not name for it. The module RFCs say which kind each
 //! collection belongs in: tickets, decisions, status notes and the move's runs and records in the
 //! repository space (RFC 0002, RFC 0003, RFC 0007, RFC 0008), goals and requests in the coordination space (RFC 0005, RFC 0009), and
-//! in an ad-hoc space only copies of requests (RFC 0009, "Members and roles"). `spaceMember`,
-//! the frame's own, goes into every space nexus-flow adds members to through `nxs member add`:
-//! the repository and the coordination space. `spaceKind`, the marker that names a space's kind,
-//! goes into every kind of space.
+//! in an ad-hoc space only copies of requests and `spaceMember` records (RFC 0009, "Members and
+//! roles"). `spaceMember`, the frame's own, goes into each space nexus-flow uses, the ad-hoc space
+//! pm writes a session's record into too (decided by the owner, NXS-225). `spaceKind`, the marker
+//! that names a space's kind, goes into every kind of space.
 //!
 //! The store knows a space's kind from its marker (`crate::space_marker`), or, for a space
 //! without one, from `nexus-flow.toml`. A space whose kind it does not know, such as an unmarked
-//! one opened by id without a checkout that names it, takes no write of a collection that is
-//! restricted to some kinds.
+//! one opened by id without a checkout that names it, takes no write. A refusal carries one code per kind the write needs
+//! ([`WrongSpace::code`]).
 
 use std::fmt;
 
@@ -25,8 +25,8 @@ pub enum SpaceKind {
     Repository,
     /// A group's coordination space, which `nexus-flow.toml` names as `[space] coordination`.
     Coordination,
-    /// The ad-hoc space pm gives a role session, with copies of requests (RFC 0009, "Members and
-    /// roles").
+    /// The ad-hoc space pm gives a role session, with copies of requests and the session's
+    /// `spaceMember` record (RFC 0009, "Members and roles").
     AdHoc,
 }
 
@@ -50,10 +50,7 @@ impl SpaceKind {
 
 /// Every collection of the model, with the kinds of space it may be written into.
 pub const KINDS: &[(&str, &[SpaceKind])] = &[
-    (
-        "spaceMember",
-        &[SpaceKind::Repository, SpaceKind::Coordination],
-    ),
+    ("spaceMember", &SpaceKind::ALL),
     ("spaceKind", &SpaceKind::ALL),
     ("ticketsTicket", &[SpaceKind::Repository]),
     ("ticketsNote", &[SpaceKind::Repository]),
@@ -89,19 +86,26 @@ pub struct WrongSpace {
 }
 
 impl WrongSpace {
-    /// The error code a module RFC names for this refusal: `not_a_ticket_space` for a ticket
-    /// collection (RFC 0002) and `not_a_repository_space` for a status collection (RFC 0007),
-    /// each written into a space known to be of another kind. `None` where no RFC names one.
+    /// The error code of this refusal, one per kind the write needs (RFC 0001, decided by the
+    /// owner, NXS-225): `not_a_ticket_space` for a ticket collection (RFC 0002),
+    /// `not_a_repository_space` for every other collection of the repository space (RFC 0007),
+    /// `not_a_coordination_space` for a collection of the coordination space, and
+    /// `space_kind_unknown` for a space whose kind the store cannot read. `None` for a collection
+    /// the table does not name, which is no wrong-kind refusal.
     pub fn code(&self) -> Option<&'static str> {
-        self.space?;
-        if !self.belongs_in.contains(&SpaceKind::Repository) {
+        if self.belongs_in.is_empty() {
             return None;
         }
-        match module_of(&self.collection)? {
-            Module::Tickets => Some("not_a_ticket_space"),
-            Module::Status => Some("not_a_repository_space"),
-            _ => None,
+        if self.space.is_none() {
+            return Some("space_kind_unknown");
         }
+        if self.belongs_in.contains(&SpaceKind::Repository) {
+            if module_of(&self.collection) == Some(Module::Tickets) {
+                return Some("not_a_ticket_space");
+            }
+            return Some("not_a_repository_space");
+        }
+        Some("not_a_coordination_space")
     }
 }
 
@@ -160,10 +164,7 @@ pub fn check_in(
             belongs_in: Vec::new(),
         });
     };
-    let allowed = match space {
-        Some(space) => kinds.contains(&space),
-        None => SpaceKind::ALL.iter().all(|kind| kinds.contains(kind)),
-    };
+    let allowed = space.is_some_and(|space| kinds.contains(&space));
     if allowed {
         Ok(())
     } else {
