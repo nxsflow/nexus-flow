@@ -106,10 +106,14 @@ Every v1 op is written by a migration member (NEX-19). `nxs migrate` creates one
 1. It creates the member's keys and database under `<data dir>/migration/<run>/` (RFC 0001, "The local data on disk").
 2. The device pairs it into the developer's account as an `agent` (NoCentralDB RFC 0010, "Adding a device or an agent to an account"), both ends of the pairing in the same process, since the device already belongs to the account.
 3. The device adds it to the repository space as writer, with a `spaceMember` record of role `migration` and a free ticket tag (RFC 0001, "The role record"; RFC 0002, "Ticket ids").
-4. The run writes every change as this member.
+4. The run gives the member its copy of the repository space through a relay of its own, then writes every change as this member (see below).
 5. At the end of the run, the device removes the member and deletes its database. Its changes stay valid (NoCentralDB RFC 0008, "The cutoff"), and its tag becomes free and is reused with its numbering continued (RFC 0002), so no key repeats.
 
 Every change of the move is therefore signed, and its chain shows the developer's account, the migration agent and its `migration` role: the space shows who moved the data, and each change carries who wrote the v1 op it replays. `migration` joins `owner`, `developer` and `app` as a role of the frame that names no role file (RFC 0006, "The factory's files").
+
+**The run's own relay** (decided by the owner, NXS-278). A member added in the same process holds the space only once it syncs, and NoCentralDB syncs only through a relay: it has no export or import of a space and no transport between two databases in one process, and a database signs only as its own member. So `nxs migrate` starts a relay on loopback inside its own process for the run, with NoCentralDB's `ncdb-relay-server` crate (0.2.0-beta.1 and later), keeping its store in memory and admitting only the developer's account. The device and the migration member sync the repository space through it before the replay, and the device syncs the member's changes back from it before the member is removed. The relay stops with the run and keeps nothing. No change leaves the machine through it, so the move still never waits for the network; the changes reach the space's usual relay when the device next syncs. This needs the pin at 0.2.0-beta.1 or later (NXS-277).
+
+*Not taken* (NXS-278): syncing the migration member through the device's usual relay, which makes the move wait for the network and fail without one; waiting for NoCentralDB to transfer a space between two databases in one process, which it does not plan; and having the device write the move's changes itself, which breaks "every change of the move is signed by the migration member".
 
 *Not taken:* writing as the device's own member (the space could not tell the move's changes from the developer's own work), and a sub-agent (a sub-agent is added by an agent, not by a device; NoCentralDB RFC 0003, "Sub-agents get an ad-hoc space"; RFC 0009, "Sub-agents and ad-hoc spaces").
 
@@ -398,7 +402,7 @@ This RFC's design and the owner's answers change four places in RFCs that are al
 
 ### What nexus-flow needs from NoCentralDB
 
-Nothing new is required for the move itself: it writes ordinary changes as an ordinary member. It rests on what RFC 0001 found met: an agent paired into the person's account (R8), and past changes of a removed member staying valid (NoCentralDB RFC 0008, "The cutoff"). It adds `migrationRecord` to R12 (write-once collections), which RFC 0003 asks for, and reads the v2 part of a moved ticket's history only once R6 lands.
+Nothing new is required for the move itself: it writes ordinary changes as an ordinary member. It runs a relay of its own on loopback with `ncdb-relay-server`, which NoCentralDB publishes from 0.2.0-beta.1 (decided by the owner, NXS-278). It rests on what RFC 0001 found met: an agent paired into the person's account (R8), and past changes of a removed member staying valid (NoCentralDB RFC 0008, "The cutoff"). It adds `migrationRecord` to R12 (write-once collections), which RFC 0003 asks for, and reads the v2 part of a moved ticket's history only once R6 lands.
 
 ## What it does not do
 
@@ -437,3 +441,4 @@ None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers 
 - 2026-11-20: published as a draft in #172.
 - 2026-11-20: decided by the owner (NEX-78 to NEX-81), in #172.
 - 2026-11-30: the owner's answer to NXS-220 (the code `v1_unreadable` for a workspace that exists but cannot be read) written into the text.
+- 2026-11-30: the owner's answer to NXS-278 (the run syncs the migration member through a relay of its own on loopback) written into the text.

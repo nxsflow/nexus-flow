@@ -32,7 +32,8 @@ pub struct AddArgs {
     /// A lowercase tag; at least one.
     #[arg(long = "topic", value_name = "tag")]
     topics: Vec<String>,
-    /// A ticket id like NEX-22, or a range like "NEX-6 to NEX-13"; the first names the handle.
+    /// A key like ka.42 or a range like ka.13..ka.23, or a ticket id like NEX-22 or a range like
+    /// "NEX-6 to NEX-13"; the first names the handle.
     #[arg(long = "ticket", value_name = "label")]
     tickets: Vec<String>,
     /// A decision this one supersedes, by handle or object id.
