@@ -304,6 +304,7 @@ The move refuses a workspace it cannot carry faithfully, says why, and changes n
 | The database is at a schema above 9, which a v1 release after this RFC wrote | `v1_format_unknown` | The move cannot read what it does not know; v2 then needs a reader for that schema before it moves the workspace. |
 | A based store (`log_base`), started from a snapshot | `v1_based_store` | Its history before the base is not in the log, so the move cannot replay it in full (NEX-19). The team moves a replica that holds the full log instead, if one exists. |
 | An op whose fold fails in v1's own reducers | `v1_fold_failed` | The views v1 shows could not be rebuilt either; the op is named. |
+| The workspace exists but cannot be read: an I/O error, a broken TOML file or a damaged SQLite database | `v1_unreadable` | The move cannot carry what it cannot read. The message names the file and the cause, never the file's contents, and nothing is changed, so every refusal stays machine-readable (decided by the owner, NXS-220). *Not taken:* showing these cases as a generic error without a code. |
 
 Custom fields and list fields of an `issue-tracker` workspace, which `nxf entry` wrote, are not refused: they have no field in the model (NEX-23), and their ops are kept in their migration records with `outcome` `dropped`. The report lists every ticket that held one, with the field and its last value. Chunks and thread links are kept the same way.
 
@@ -353,7 +354,7 @@ A v1 workspace that belongs to no repository, such as the default workspace v1's
 - `v1_binary`: every `nxf`, `nxm`, `nxc` or v1 `nxs` on `PATH`, with its version, and `v1_service`: whether v1's sync service still has the workspace registered (see "The installed base").
 - `mismatches`: what verifying found, empty unless `state` is a refusal with `verification_failed`.
 
-Every array is present, empty when there is nothing to say, and ordered by `kind`, then by the report's own keys, bytewise. The codes of the errors are those above: `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed` and `verification_failed`.
+Every array is present, empty when there is nothing to say, and ordered by `kind`, then by the report's own keys, bytewise. The codes of the errors are those above: `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed`, `v1_unreadable` and `verification_failed`.
 
 ### The installed base
 
@@ -382,7 +383,7 @@ A v1 binary that stays installed, or is installed again for a rollback, refuses 
 GENESIS.md reserves these for the owner:
 
 - **Command:** `nxs migrate [--check] [--from <path>] [--undo] [--md]`, and the refusal of v2's `nxs` under the names `nxf`, `nxm` and `nxc`.
-- **JSON output:** the report above, its `state` and `reports[].kind` values, and the error codes `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed`, `verification_failed` and `retired_entry_point`.
+- **JSON output:** the report above, its `state` and `reports[].kind` values, and the error codes `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed`, `v1_unreadable`, `verification_failed` and `retired_entry_point`.
 - **Library seam:** `Engine::migrate`, `Engine::migrate_check`, `Engine::migrate_undo`, `MigrateOptions`, `MigrationReport`.
 - **Stored formats:** the collections `migrationRun` and `migrationRecord` with their fields and indexes; the role `migration` in RFC 0001's `spaceMember`; the `v1:` prefix in `createdBy` and `updatedBy`; the first note of a moved ticket; the field `v1Id` and the index `byV1Id` added to RFC 0002's `ticketsTicket`, and the v1 id in RFC 0002's on-main rule; the mapping of a memory's key, category and references; `.nxs/migrated.toml` with its `[header]` table, and the raised header of a moved `.nxs/db.sqlite`; and the migration member's directory `<data dir>/migration/<run>/`.
 
@@ -435,3 +436,4 @@ None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers 
 
 - 2026-11-20: published as a draft in #172.
 - 2026-11-20: decided by the owner (NEX-78 to NEX-81), in #172.
+- 2026-11-30: the owner's answer to NXS-220 (the code `v1_unreadable` for a workspace that exists but cannot be read) written into the text.

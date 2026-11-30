@@ -4,6 +4,7 @@
 //! itself.
 
 mod add;
+mod fingerprint;
 mod list;
 mod owner;
 mod remove;
@@ -137,7 +138,14 @@ impl Repo {
         role: &str,
         ticket: Option<&str>,
     ) -> Result<Member, MemberError> {
-        block_on(members::add(&self.opened(), invitation, role, ticket, None))
+        block_on(members::add(
+            &self.opened(),
+            invitation,
+            role,
+            ticket,
+            None,
+            None,
+        ))
     }
 
     /// Adds with `--tag tag`.
@@ -153,6 +161,23 @@ impl Repo {
             role,
             None,
             Some(tag),
+            None,
+        ))
+    }
+
+    /// Adds as `developer` with `--fingerprint fingerprint`.
+    pub fn add_confirmed(
+        &self,
+        invitation: &str,
+        fingerprint: &str,
+    ) -> Result<Member, MemberError> {
+        block_on(members::add(
+            &self.opened(),
+            invitation,
+            "developer",
+            None,
+            None,
+            Some(fingerprint),
         ))
     }
 }

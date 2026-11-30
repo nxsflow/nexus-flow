@@ -298,3 +298,34 @@ fn a_session_role_without_its_role_file_is_a_validation_error_naming_the_file() 
     );
     assert_eq!(repo.nxs(&["member", "list"]).stdout, before);
 }
+
+#[test]
+fn another_accounts_device_is_added_only_with_the_fingerprint_that_matches() {
+    let repo = Repo::new("member-fingerprint");
+    let invitation = block_on(testing::other_device(&repo.base.join("other")));
+    let other = block_on(testing::other_device(&repo.base.join("third")));
+    let fingerprint = testing::fingerprint(&invitation);
+    let before = repo.nxs(&["member", "list"]).stdout;
+    let add = |extra: &[&str]| {
+        let mut args = vec!["member", "add", &invitation, "--role", "developer"];
+        args.extend_from_slice(extra);
+        repo.nxs(&args)
+    };
+
+    let unconfirmed = add(&[]);
+    let mismatched = add(&["--fingerprint", &testing::fingerprint(&other)]);
+    let unchanged = repo.nxs(&["member", "list"]).stdout;
+    let added = add(&["--fingerprint", &fingerprint]);
+
+    assert_eq!(kind(&unconfirmed), "forbidden");
+    assert_eq!(kind(&mismatched), "forbidden");
+    assert!(
+        !stdout(&mismatched).contains(&fingerprint),
+        "{}",
+        stdout(&mismatched)
+    );
+    assert_eq!(unchanged, before);
+    assert_eq!(added.code, 0, "{}", stdout(&added));
+    assert_eq!(json(&added)["account"], fingerprint.as_str());
+    assert_eq!(json(&added)["role"], "developer");
+}
