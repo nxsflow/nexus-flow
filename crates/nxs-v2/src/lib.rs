@@ -70,7 +70,7 @@ enum Command {
     Prime,
     /// Read the merge gate's rules from the base commit, or decide who merges a pull request.
     MergeGate(cmd::merge_gate::MergeGateArgs),
-    /// Add a goal to the coordination space.
+    /// Add a goal to the coordination space, change its status, or edit it.
     #[command(subcommand)]
     Goal(cmd::goal::GoalCommand),
     /// Create a ticket, change one, link work to one, add a note to one, or show one.

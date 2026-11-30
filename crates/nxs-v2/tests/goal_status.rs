@@ -113,7 +113,7 @@ fn status_sets_a_status_with_a_comment_and_prints_the_goal_as_show_does() {
     let repo = Repo::device("goal-status-cli");
     let key = repo.add("Win 20 paying customers", true);
 
-    let goal = repo.ok(&[
+    let out = repo.nxs(&[
         "goal",
         "status",
         &key,
@@ -122,17 +122,22 @@ fn status_sets_a_status_with_a_comment_and_prints_the_goal_as_show_does() {
         "20 paying on 2027-03-02",
     ]);
 
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let goal = json(&out);
+    let text = stdout(&out);
     assert_eq!(goal["key"], key.as_str());
     assert_eq!(goal["status"], "reached");
     assert_eq!(goal["position"], Value::Null);
     assert_eq!(goal["status_comment"], "20 paying on 2027-03-02");
     assert_eq!(goal["conflict"], false);
-    let keys: Vec<&str> = goal
+    let mut keys: Vec<(usize, &str)> = goal
         .as_object()
         .unwrap()
         .keys()
-        .map(String::as_str)
+        .map(|key| (text.find(&format!("\"{key}\":")).unwrap(), key.as_str()))
         .collect();
+    keys.sort();
+    let keys: Vec<&str> = keys.into_iter().map(|(_, key)| key).collect();
     assert_eq!(
         keys,
         [
@@ -221,7 +226,7 @@ fn edit_moves_a_goal_in_focus_and_changes_its_text() {
     assert_eq!(edited["title"], "B, retitled");
     assert_eq!(edited["description"], "Why it matters.");
     assert_eq!(edited["reached_when"], "It is checked");
-    assert_eq!(edited["position"], 1);
+    assert_eq!(edited["position"], 2, "C, B, A after the moves");
 }
 
 #[test]
