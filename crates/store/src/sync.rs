@@ -48,9 +48,10 @@ pub struct SyncStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpaceRefused {
     pub space: SpaceId,
-    /// The relay's code, such as `not_allowed`; never the relay's own text.
+    /// The relay's code for the space's first refused change, such as `not_allowed`; never the
+    /// relay's own text.
     pub code: String,
-    /// How many of this member's changes in the space the relay refused with it.
+    /// How many of this member's changes in the space the relay refused.
     pub changes: u64,
 }
 
@@ -121,7 +122,17 @@ impl fmt::Display for SyncError {
                 "no relay is set, so the space stays on this device in island mode; nxs sync --relay <url> sets one",
             ),
             SyncError::TimedOut(behind) => write!(f, "sync timed out: {behind}"),
-            SyncError::Refused(_) => f.write_str("the relay refused changes"),
+            SyncError::Refused(refused) => {
+                f.write_str("the relay refused changes, which stay on this device and reach no other member")?;
+                for space in refused {
+                    write!(
+                        f,
+                        "; space {}: {} refused, first with {}",
+                        space.space, space.changes, space.code
+                    )?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -171,7 +182,9 @@ pub async fn sync(
 
 /// Waits until nothing in `opened` is behind or unconfirmed, records the time, and reports the
 /// sync state. With `timeout`, a wait that outlasts it ends in [`SyncError::TimedOut`] with what
-/// is still behind. A database opened without a relay, such as in island mode or as a session's
+/// is still behind. When the relay refused changes of a space, such as a relay that does not
+/// allow the space's creator, the wait ends in [`SyncError::Refused`] once nothing else is behind,
+/// and no sync is recorded: those changes never leave this device. A database opened without a relay, such as in island mode or as a session's
 /// member, which has no relay setting yet, has nothing to wait for, and it ends in
 /// [`SyncError::NoRelay`].
 pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<SyncStatus, SyncError> {
@@ -182,6 +195,10 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
     loop {
         match behind(opened).await? {
             None => {
+                let refused = refused(opened);
+                if !refused.is_empty() {
+                    return Err(SyncError::Refused(refused));
+                }
                 record(opened.data())?;
                 return report(opened).await;
             }
@@ -235,8 +252,27 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
         relay: settings.relay,
         unconfirmed: opened.db().sync().current().unconfirmed,
         synced_at: settings.synced_at,
-        refused: Vec::new(),
+        refused: refused(opened),
     })
+}
+
+/// The changes the relay refused, one entry per open space that has any. The code is that of the
+/// space's first refused change, the cause: once a relay refuses a space's genesis with
+/// `not_allowed`, it refuses every later change of the space with `unknown_space`.
+fn refused(opened: &Opened) -> Vec<SpaceRefused> {
+    opened
+        .spaces()
+        .iter()
+        .filter_map(|(id, space)| {
+            let refused = space.as_ref()?.status().current().refused;
+            let first = refused.first()?;
+            Some(SpaceRefused {
+                space: *id,
+                code: first.code.clone(),
+                changes: refused.len() as u64,
+            })
+        })
+        .collect()
 }
 
 /// The device member's id, from the first open space the database holds.
