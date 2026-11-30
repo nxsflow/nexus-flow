@@ -60,7 +60,10 @@ fn a_second_device_is_paired_into_the_account_and_joins_the_first_devices_spaces
     ))
     .unwrap();
     assert_eq!(requested.state, JoinState::Waiting);
-    assert_eq!(requested.member_id, None, "the SDK cannot say it yet (R16)");
+    assert!(
+        requested.member_id.is_some(),
+        "the waiting device knows its member id (R16)"
+    );
     assert_eq!(requested.account_fingerprint, None, "it has no account yet");
     assert!(
         requested.invitation.starts_with("ncdb-invite-1:"),
@@ -98,6 +101,11 @@ fn a_second_device_is_paired_into_the_account_and_joins_the_first_devices_spaces
     ))
     .unwrap();
     assert_eq!(completed.state, JoinState::Paired);
+    assert_eq!(completed.member_id, requested.member_id);
+    assert_eq!(
+        paired.member_id, requested.member_id,
+        "the device of the account names the member the new device names"
+    );
     assert_eq!(
         completed.account_fingerprint.as_deref(),
         Some(account.as_str())
