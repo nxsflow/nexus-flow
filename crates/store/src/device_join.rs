@@ -57,6 +57,9 @@ pub struct Joining {
     pub member_id: Option<String>,
     /// The fingerprint of the account it belongs to; `None` while it waits to be paired.
     pub account_fingerprint: Option<String>,
+    /// The identity of the account it belongs to, 64 lowercase hex digits, by which a relay's
+    /// allowlist admits it (NoCentralDB RFC 0015); `None` while it waits to be paired.
+    pub account_identity: Option<String>,
     pub state: JoinState,
     /// The device's invitation (`ncdb-invite-…`): without a certificate while it waits, with
     /// the account's once it is paired.
@@ -71,6 +74,8 @@ pub struct DevicePaired {
     pub member_id: Option<String>,
     /// The fingerprint of the account it was paired into.
     pub account_fingerprint: Option<String>,
+    /// The identity of the account it was paired into, 64 lowercase hex digits.
+    pub account_identity: Option<String>,
     pub state: JoinState,
     /// The answer (`ncdb-pair-1:…`) the new device completes its pairing with.
     pub answer: String,
@@ -138,6 +143,7 @@ pub async fn request(
     Ok(Joining {
         member_id: None,
         account_fingerprint: None,
+        account_identity: None,
         state: JoinState::Waiting,
         invitation,
     })
@@ -172,6 +178,7 @@ pub async fn complete(
     Ok(Joining {
         member_id: None,
         account_fingerprint: Some(invitation.fingerprint().to_string()),
+        account_identity: db.account().identity(),
         state: JoinState::Paired,
         invitation: invitation.to_string(),
     })
@@ -209,6 +216,7 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
     Ok(DevicePaired {
         member_id,
         account_fingerprint: Some(account),
+        account_identity: opened.db().account().identity(),
         state: JoinState::Paired,
         answer: paired.answer.to_string(),
     })
