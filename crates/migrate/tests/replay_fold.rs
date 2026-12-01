@@ -95,7 +95,9 @@ fn a_write_that_lost_to_a_concurrent_one_changes_nothing() {
     // Folding the losing write again, as a replica that saw it late would, changes nothing.
     let loser = ops
         .iter()
-        .find(|op| op.field == "title" && op.value.as_deref() != v1_title.as_deref() && op.lamport > 1)
+        .find(|op| {
+            op.field == "title" && op.value.as_deref() != v1_title.as_deref() && op.lamport > 1
+        })
         .unwrap()
         .clone();
     let before = fold.state("ab.1");
