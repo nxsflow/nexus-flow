@@ -291,3 +291,37 @@ fn an_update_sets_and_unsets_fields_links_and_labels_and_deletes_last() {
     assert!(strings(&t, "dependsOn").is_empty());
     assert!(strings(&t, "labels").is_empty());
 }
+
+#[test]
+fn a_deleted_ticket_is_still_found_by_its_v1_id() {
+    let repo = Repo::new("replay-deleted-link");
+    let opened = repo.opened();
+    let run = run(&opened);
+    let mut deleted = created("ab.2", "Gone");
+    deleted.deleted = Some(true);
+    for (position, change) in [created("ab.1", "One"), deleted].into_iter().enumerate() {
+        let id = change.v1_id.clone();
+        block_on(write(
+            &opened,
+            Replayed {
+                record: record(&run, &id, position as i64, &id, Outcome::Applied),
+                ticket: Some(id),
+                changes: vec![change],
+            },
+        ))
+        .unwrap();
+    }
+    block_on(write(
+        &opened,
+        Replayed {
+            record: record(&run, "op-3", 2, "ab.1", Outcome::Applied),
+            ticket: Some("ab.1".to_owned()),
+            changes: vec![TicketChange {
+                links_added: vec![(Relation::Mentions, "ab.2".to_owned())],
+                ..TicketChange::new("ab.1", "ana", AT)
+            }],
+        },
+    ))
+    .unwrap();
+    assert_eq!(strings(&ticket(&opened, "ab.1"), "mentions").len(), 1);
+}
