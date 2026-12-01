@@ -58,6 +58,9 @@ enum Command {
     /// List the repositories of the coordination space.
     #[command(subcommand)]
     Repository(cmd::repository::RepositoryCommand),
+    /// Ask another repository of the group for work, list and show requests, and comment on one.
+    #[command(subcommand)]
+    Request(cmd::request::RequestCommand),
     /// Create, join or leave the repository's coordination space.
     #[command(subcommand)]
     Space(cmd::space::SpaceCommand),
@@ -138,6 +141,9 @@ fn dispatch(
     let result = match command {
         Command::Ticket(command) => return cmd::ticket::run(dir, options, command, format, stdin),
         Command::Goal(command) => return cmd::goal::run(dir, options, command, format, stdin),
+        Command::Request(command) => {
+            return cmd::request::run(dir, options, command, format, stdin)
+        }
         Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
         Command::Init => return cmd::init::run(dir, options, format),
         Command::Member(command) => {
