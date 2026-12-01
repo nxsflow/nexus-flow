@@ -12,8 +12,9 @@ pub enum KeyError {
     NotHeld { space: SpaceId },
     /// The member has no tag in the space, so it cannot mint a key there.
     NoTag { space: SpaceId },
-    /// The member's tag was another member's before, and the member's copy has not completed a
-    /// sync: a key the earlier holder created may not have reached it yet.
+    /// The member's tag was another member's before, and the member's copy has neither completed
+    /// a sync since the database opened nor holds a key the member created with the tag: a key the
+    /// earlier holder created may not have reached it yet.
     NotSynced { space: SpaceId, tag: String },
     /// No ticket of the space holds the key or the object id; in the coordination space, no goal
     /// or request.
