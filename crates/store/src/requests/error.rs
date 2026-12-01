@@ -1,13 +1,13 @@
-//! Why a request could not be created, read or commented on.
+//! Why a request could not be created, read, commented on or moved to another status.
 
 use std::fmt;
 
-use super::CoordinationError;
+use super::{CoordinationError, RequestStatus, RequestTransition};
 use crate::tickets::keys::KeyError;
 use crate::tickets::TicketError;
 use crate::write::WriteError;
 
-/// Why a request could not be created, read or commented on. A refusal writes nothing.
+/// Why a request could not be created, read, commented on or moved to another status. A refusal writes nothing.
 #[derive(Debug)]
 pub enum RequestError {
     /// The coordination space is not named or not held, or a repository name names no record or
@@ -28,6 +28,14 @@ pub enum RequestError {
     GoalNotFound { goal: String },
     /// No request of the coordination space has the key or object id.
     RequestNotFound { request: String },
+    /// `nxs`'s rule has no row for the transition from the request's status, or, with `by_side`,
+    /// the row is the other side's (RFC 0009, "Status"). `request` is the request's key.
+    TransitionNotAllowed {
+        request: String,
+        status: RequestStatus,
+        transition: RequestTransition,
+        by_side: bool,
+    },
     /// A key could not be minted, or one names two objects.
     Key(KeyError),
     /// The store refused the write, or the database failed.
@@ -61,6 +69,29 @@ impl fmt::Display for RequestError {
             RequestError::RequestNotFound { request } => write!(
                 f,
                 "no request of the coordination space has the key or id {request}"
+            ),
+            RequestError::TransitionNotAllowed {
+                request,
+                status,
+                transition,
+                by_side: false,
+            } => write!(
+                f,
+                "the request {request} is {status}, and {transition} is not allowed from {status}: accept takes an open request, decline an open or accepted one, done an accepted one, and reopen a declined or done one"
+            ),
+            RequestError::TransitionNotAllowed {
+                request,
+                status,
+                transition,
+                by_side: true,
+            } => write!(
+                f,
+                "only the {} side may {transition} the request {request}, which is {status}, and this repository is not it",
+                if transition.by_receiving_side() {
+                    "receiving"
+                } else {
+                    "requesting"
+                }
             ),
             RequestError::Key(e) => e.fmt(f),
             RequestError::Database { message } => f.write_str(message),
