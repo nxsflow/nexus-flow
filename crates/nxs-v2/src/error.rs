@@ -10,9 +10,10 @@
 //! The coordination commands refuse a second coordination space and a repository name another
 //! repository holds with `conflict`, and a name two records hold with RFC 0009's
 //! `repository_name_ambiguous`. `nxs goal add`, `status` and `edit` refuse with RFC 0005's
-//! `no_coordination_space`, `goal_not_found` and `goal_change_needs_a_person`. The `nxs request`
-//! commands refuse a role session with `forbidden`, a request to a repository that left with
-//! `conflict`, and a request the local copy does not hold with `not_found`. `nxs device join`
+//! `no_coordination_space`, `goal_not_found` and `goal_change_needs_a_person`, and
+//! `nxs ticket ref --serves` the first two and `goal_already_served`. The `nxs request` commands
+//! refuse a role session with `forbidden`, a request to a repository that left with `conflict`,
+//! and a request the local copy does not hold with `not_found`. `nxs device join`
 //! refuses a device that belongs to an account with `conflict`, and `nxs device pair` a pairing
 //! this member may not make with `forbidden`.
 
@@ -68,6 +69,8 @@ pub enum Kind {
     NoCoordinationSpace,
     /// No goal of the coordination space has the key or object id (RFC 0005).
     GoalNotFound,
+    /// The ticket already serves the goal (RFC 0005).
+    GoalAlreadyServed,
     /// Only a person sets a goal's status other than proposed or moves it; this member is an
     /// agent (RFC 0005).
     GoalChangeNeedsAPerson,
@@ -97,6 +100,7 @@ impl Kind {
             Kind::CloseNeedsWork => "close_needs_work",
             Kind::NoCoordinationSpace => "no_coordination_space",
             Kind::GoalNotFound => "goal_not_found",
+            Kind::GoalAlreadyServed => "goal_already_served",
             Kind::GoalChangeNeedsAPerson => "goal_change_needs_a_person",
             Kind::CloseNeedsReplacement => "close_needs_replacement",
         }
@@ -297,6 +301,8 @@ fn ticket_kind(e: &TicketError) -> Kind {
         TicketError::Key(KeyError::KeyNotFound { .. }) => Kind::KeyNotFound,
         TicketError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
         TicketError::NotATicketSpace { .. } => Kind::NotATicketSpace,
+        TicketError::Goal(e) => goal_kind(e),
+        TicketError::GoalAlreadyServed { .. } => Kind::GoalAlreadyServed,
         TicketError::NoteNotFound { .. } | TicketError::NoReference { .. } => Kind::NotFound,
         TicketError::CloseNeedsWork { .. } => Kind::CloseNeedsWork,
         TicketError::CloseNeedsReplacement { .. } => Kind::CloseNeedsReplacement,

@@ -3,6 +3,7 @@
 use std::fmt;
 
 use super::keys::KeyError;
+use crate::goals::GoalError;
 use crate::id::SpaceId;
 use crate::members::MemberError;
 use crate::write::WriteError;
@@ -84,8 +85,10 @@ pub enum TicketError {
     NotALane { text: String },
     /// A page token without `paginate`, or `paginate` without a limit of at least 1.
     Paging { message: &'static str },
-    /// A `serves` reference names a goal, and goals are no targets yet.
-    ServesNotYet,
+    /// The goal a `serves` reference names could not be resolved in the coordination space.
+    Goal(GoalError),
+    /// The ticket already has a `serves` reference to the goal.
+    GoalAlreadyServed { key: String, goal: String },
     /// A reference's kind is none of those `nxs ticket ref` writes.
     NotAReferenceKind { text: String },
     /// A reference names a ticket of the referring ticket's own space, which is mentioned, not
@@ -213,11 +216,12 @@ impl fmt::Display for TicketError {
                 "{text:?} is no lane; one of next, ready, blocked, deferred, closed, archived, recap"
             ),
             TicketError::Paging { message } => f.write_str(message),
-            TicketError::ServesNotYet => f.write_str(
-                "--serves names a goal of the coordination space, and nxs ticket ref takes no goal yet; cite another repository's ticket with --cites",
-            ),
+            TicketError::Goal(e) => e.fmt(f),
+            TicketError::GoalAlreadyServed { key, goal } => {
+                write!(f, "{key} already serves the goal {goal}")
+            }
             TicketError::NotAReferenceKind { text } => {
-                write!(f, "{text:?} is no reference kind; cites (serves comes with goals)")
+                write!(f, "{text:?} is no reference kind; cites or serves")
             }
             TicketError::CitesOwnSpace { target } => write!(
                 f,
@@ -244,6 +248,12 @@ impl fmt::Display for TicketError {
 }
 
 impl std::error::Error for TicketError {}
+
+impl From<GoalError> for TicketError {
+    fn from(e: GoalError) -> Self {
+        TicketError::Goal(e)
+    }
+}
 
 impl From<KeyError> for TicketError {
     fn from(e: KeyError) -> Self {

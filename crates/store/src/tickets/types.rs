@@ -83,9 +83,10 @@ pub struct NewWork {
 /// it (RFC 0002, "References out of the space").
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewReference {
-    /// `cites`; `serves` is refused until goals are targets.
+    /// `cites` or `serves`.
     pub kind: String,
-    /// `<space id>/<object id>`, or a key of a ticket in another space the member holds.
+    /// For `cites`, `<space id>/<object id>`, or a key of a ticket in another space the member
+    /// holds; for `serves`, a goal's key or object id in the coordination space.
     pub target: String,
     /// The target's readable name; `nxs` writes one itself when the target resolves and none is
     /// given.
@@ -245,6 +246,19 @@ pub struct Reference {
     pub id: String,
     pub label: Option<String>,
     pub state: String,
+    /// What a reference to a goal adds, for the kinds `serves` and `proposed`; `None` for a
+    /// reference to a ticket (RFC 0005, "Public surfaces this RFC brings").
+    pub goal: Option<GoalReference>,
+}
+
+/// What a reference to a goal shows beside its state (RFC 0005, "A ticket serves a goal").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalReference {
+    /// The goal's status, `None` for a reader who cannot resolve the goal.
+    pub status: Option<String>,
+    /// Whether the goal's space is the coordination space `nexus-flow.toml` names; a goal of any
+    /// other coordination space never counts for focus.
+    pub current: bool,
 }
 
 /// What `nxs ticket list` and the lanes ask for (RFC 0002, "Commands, JSON and the seam"): the

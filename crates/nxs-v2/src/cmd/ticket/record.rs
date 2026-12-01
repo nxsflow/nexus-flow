@@ -174,16 +174,36 @@ struct ReferenceRow {
     id: String,
     label: Option<String>,
     state: String,
+    /// `goal_status` and `current`, for a reference to a goal only (RFC 0005).
+    #[serde(flatten)]
+    goal: Option<GoalRow>,
+}
+
+/// What a reference to a goal adds: the goal's status, `null` for a reader who cannot resolve
+/// it, and whether its space is the coordination space `nexus-flow.toml` names.
+#[derive(Debug, Serialize)]
+struct GoalRow {
+    goal_status: Option<String>,
+    current: bool,
 }
 
 impl ReferenceRow {
     /// `<kind> <label> (<state>)`, with `<space id>/<object id>` for a reference without a label.
+    /// A reference to a goal adds its status after the state when the reader resolves it, and
+    /// `not current` when its space is not the current coordination space.
     fn line(&self) -> String {
         let named = match &self.label {
             Some(label) => label.clone(),
             None => format!("{}/{}", self.space, self.id),
         };
-        format!("{} {named} ({})", self.kind, self.state)
+        let mut about = vec![self.state.as_str()];
+        if let Some(goal) = &self.goal {
+            about.extend(goal.goal_status.as_deref());
+            if !goal.current {
+                about.push("not current");
+            }
+        }
+        format!("{} {named} ({})", self.kind, about.join(", "))
     }
 }
 
@@ -288,6 +308,10 @@ impl From<Ticket> for Record {
                     id: r.id,
                     label: r.label,
                     state: r.state,
+                    goal: r.goal.map(|g| GoalRow {
+                        goal_status: g.status,
+                        current: g.current,
+                    }),
                 })
                 .collect(),
         }
