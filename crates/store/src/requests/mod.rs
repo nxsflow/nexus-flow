@@ -1,5 +1,6 @@
-//! The requests module's store half (RFC 0009): for now the coordination space itself and the
-//! repository records in it ("The coordination space", "Repositories in the space").
+//! The requests module's store half (RFC 0009): the coordination space itself and the repository
+//! records in it ("The coordination space", "Repositories in the space"), and the requests and
+//! their threads ("The request", "The thread", "Learning of a request").
 //!
 //! **Creating.** [`create`] makes a coordination space on the member's database, with the marker
 //! that names its kind, writes the record of the checkout's repository into it and names the space
@@ -20,6 +21,12 @@
 //!
 //! **Reading.** [`list`] gives the records of the open coordination space in name order, and
 //! [`named`] the one record of a name, refusing a name two records hold as ambiguous.
+//!
+//! **Requests.** [`create_request`] writes a request from the repository a caller acts for, which
+//! `nxs` takes from `nexus-flow.toml` ([`own_repository`]), to the repository a name gives;
+//! [`list_requests`] and [`show_request`] read them as that repository sees them, and
+//! [`comment_request`] adds a comment to a request's thread. Nothing changes or deletes a thread
+//! entry.
 
 use std::fmt;
 
@@ -29,11 +36,24 @@ use crate::open::InitError;
 use crate::write::WriteError;
 
 mod coordination;
+mod error;
 mod name;
+mod read;
 pub(crate) mod repositories;
+mod side;
+mod types;
+mod write;
 
 pub use coordination::{create, join, leave};
+pub use error::RequestError;
+pub use read::{list_requests, show_request};
 pub use repositories::{list, named};
+pub use side::own_repository;
+pub use types::{
+    Direction, NewRequest, NotARequestStatus, Request, RequestDetail, RequestFilter, RequestGoal,
+    RequestStatus, RequestTicket, ThreadEntry,
+};
+pub use write::{comment_request, create_request};
 
 /// A repository of the group, as its record holds it (RFC 0009, "Repositories in the space").
 #[derive(Debug, Clone, PartialEq, Eq)]
