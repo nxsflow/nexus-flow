@@ -262,3 +262,48 @@ fn add_in_markdown_prints_the_decision_as_a_file_reads() {
          - Topics: decisions, nxs\n"
     );
 }
+
+/// `ADD` without `--decided-by` and its value.
+fn undecided() -> Vec<&'static str> {
+    let at = ADD.iter().position(|a| *a == "--decided-by").unwrap();
+    let mut args = ADD.to_vec();
+    args.drain(at..at + 2);
+    args
+}
+
+#[test]
+fn the_owners_device_is_told_to_pass_decided_by() {
+    let repo = Repo::new("decision-owner-undecided");
+
+    let out = repo.nxs(&undecided());
+
+    assert_eq!(out.code, 1);
+    let error = &json(&out)["error"];
+    assert_eq!(error["kind"], "validation");
+    assert!(
+        error["msg"].as_str().unwrap().contains("--decided-by"),
+        "{error}"
+    );
+    let handle = "2026-11-24-NEX-6-a-decision-in-one-change";
+    assert!(block_on(repo.engine().decisions_with_handle(handle))
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn help_says_when_decided_by_is_required() {
+    let repo = Repo::new("decision-help-decided-by");
+
+    let out = repo.nxs(&["decision", "add", "--help"]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let help = stdout(&out)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (_, flag) = help.split_once("--decided-by <text>").unwrap();
+    let text = flag.split(" --").next().unwrap();
+    assert!(text.contains("role record says owner"), "{text}");
+    assert!(text.contains("has no role record"), "{text}");
+    assert!(text.contains("must give it"), "{text}");
+}
