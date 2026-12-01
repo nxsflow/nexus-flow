@@ -1,4 +1,535 @@
-//! The move's write of one replayed v1 op (RFC 0008, "How the ops are replayed").
+//! The move's write of one replayed v1 op (RFC 0008, "How the ops are replayed", "The migration
+//! records"). [`write`] writes, as one change through the move's write path, the op's difference
+//! to the tickets it touched and the op's migration record, so a reader never sees half an op and
+//! a run that stops can carry on from the next op:
+//!
+//! - A ticket's first change creates it, with a key minted for the member that writes, its v1 id
+//!   in `v1Id`, `createdAt` and `updatedAt` the op's time, `createdBy` and `updatedBy` `v1:` and
+//!   the op's author, and the note "Moved from v1 as `<id>`." with the same author and time.
+//! - A later change sets and unsets the fields, links and labels the op changed, with `updatedAt`
+//!   and `updatedBy` from the op; a deletion or restore comes after them, so a deleted ticket
+//!   keeps its fields.
+//! - An op with no effect writes its record alone.
+//!
+//! Tickets are named by their v1 id and found through `byV1Id`; the caller names only items it
+//! has written a ticket for, or the one this change creates. [`start_run`] writes the run the
+//! records link to.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use nocentraldb::{ObjectId, Value};
+
+use crate::id::SpaceId;
+use crate::opened::Opened;
+use crate::tickets::keys::{self, KeyError, TICKETS};
+use crate::write::{Write, WriteError};
+
+/// The collection of a run.
+const RUNS: &str = "migrationRun";
+/// The collection of the records.
+const RECORDS: &str = "migrationRecord";
+/// The collection of the notes.
+const NOTES: &str = "ticketsNote";
+/// The tickets by v1 id.
+const BY_V1_ID: &str = "byV1Id";
+/// The prefix that tells a v1 author from a member id (RFC 0002, "Who created a ticket").
+const V1_AUTHOR: &str = "v1:";
+
+/// A run as it starts (RFC 0008, "The migration run").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunStart {
+    /// The v1 workspace's identity: its stream id, else its `replica_uuid`.
+    pub workspace: String,
+    /// The `replica_uuid` and `prefix` of the replica the run reads.
+    pub replica: String,
+    /// The migration member's id.
+    pub member: String,
+    /// RFC 3339.
+    pub started_at: String,
+    /// How many ops the run will replay.
+    pub ops: i64,
+}
+
+/// What the move did with an op.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Applied,
+    NoEffect,
+    Dropped,
+    Withheld,
+    LateConflict,
+}
+
+impl Outcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Outcome::Applied => "applied",
+            Outcome::NoEffect => "noEffect",
+            Outcome::Dropped => "dropped",
+            Outcome::Withheld => "withheld",
+            Outcome::LateConflict => "lateConflict",
+        }
+    }
+}
+
+/// An op's migration record, without the ticket it links, which [`Replayed::ticket`] names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record {
+    /// The object id of the run.
+    pub run: String,
+    /// The v1 `op_id`.
+    pub origin: String,
+    pub position: i64,
+    /// Domain, target kind, op type and field, joined by `/`.
+    pub kind: String,
+    /// The v1 item id or memory key.
+    pub item: String,
+    pub author: Option<String>,
+    pub wall_clock: Option<String>,
+    pub lamport: i64,
+    pub site: i64,
+    pub key_id: Option<String>,
+    pub sig: Option<String>,
+    pub provenance: String,
+    /// The op's canonical bytes, base64url.
+    pub payload: Option<String>,
+    pub outcome: Outcome,
+}
+
+/// A scalar field's value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Field {
+    Text(String),
+    Int(i64),
+}
+
+/// A relation field that holds several tickets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relation {
+    DependsOn,
+    ContributesTo,
+    Mentions,
+}
+
+impl Relation {
+    fn field(self) -> &'static str {
+        match self {
+            Relation::DependsOn => "dependsOn",
+            Relation::ContributesTo => "contributesTo",
+            Relation::Mentions => "mentions",
+        }
+    }
+}
+
+/// What one op changed on one ticket, named by v1 ids.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketChange {
+    /// The ticket's v1 item id.
+    pub v1_id: String,
+    /// Whether this change creates the ticket.
+    pub create: bool,
+    /// Scalar fields set, by their v2 name.
+    pub set: Vec<(&'static str, Field)>,
+    /// Scalar fields unset.
+    pub unset: Vec<&'static str>,
+    /// The parent, by v1 id: `Some(None)` unsets it, `None` leaves it.
+    pub parent: Option<Option<String>>,
+    pub links_added: Vec<(Relation, String)>,
+    pub links_removed: Vec<(Relation, String)>,
+    pub labels_added: Vec<String>,
+    pub labels_removed: Vec<String>,
+    /// `Some(true)` deletes the ticket after its fields, `Some(false)` restores it first.
+    pub deleted: Option<bool>,
+    /// The op's v1 author, as v1 wrote it.
+    pub author: String,
+    /// The op's time, RFC 3339.
+    pub at: String,
+}
+
+impl TicketChange {
+    /// A change of the ticket `v1_id` that changes nothing yet, by `author` at `at`.
+    pub fn new(v1_id: &str, author: &str, at: &str) -> TicketChange {
+        TicketChange {
+            v1_id: v1_id.to_owned(),
+            create: false,
+            set: Vec::new(),
+            unset: Vec::new(),
+            parent: None,
+            links_added: Vec::new(),
+            links_removed: Vec::new(),
+            labels_added: Vec::new(),
+            labels_removed: Vec::new(),
+            deleted: None,
+            author: author.to_owned(),
+            at: at.to_owned(),
+        }
+    }
+
+    /// The v1 ids of the other tickets it names.
+    fn named(&self) -> impl Iterator<Item = &str> {
+        let parent = self.parent.iter().flatten().map(String::as_str);
+        let links = self
+            .links_added
+            .iter()
+            .chain(&self.links_removed)
+            .map(|(_, id)| id.as_str());
+        parent.chain(links)
+    }
+}
+
+/// One replayed op: its record, the ticket the record links, and what it changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replayed {
+    pub record: Record,
+    /// The v1 id of the ticket the op wrote to, for a flow op on an item that has one.
+    pub ticket: Option<String>,
+    /// The tickets it changed; at most one is created.
+    pub changes: Vec<TicketChange>,
+}
+
+/// Why a replayed op could not be written. Nothing of it is written.
+#[derive(Debug)]
+pub enum ReplayError {
+    /// The repository space is not open, or not held.
+    NoSpace,
+    /// A v1 id names no ticket, and the change does not create it.
+    UnknownItem {
+        v1_id: String,
+    },
+    /// One change creates more than one ticket.
+    TwoCreates,
+    Key(KeyError),
+    Write(WriteError),
+    Database(nocentraldb::Error),
+}
+
+impl fmt::Display for ReplayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ReplayError::NoSpace => write!(f, "the repository space is not held"),
+            ReplayError::UnknownItem { v1_id } => {
+                write!(f, "the v1 item {v1_id} has no ticket yet")
+            }
+            ReplayError::TwoCreates => write!(f, "one replayed op creates one ticket at most"),
+            ReplayError::Key(e) => e.fmt(f),
+            ReplayError::Write(e) => e.fmt(f),
+            ReplayError::Database(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ReplayError {}
+
+impl From<KeyError> for ReplayError {
+    fn from(e: KeyError) -> Self {
+        ReplayError::Key(e)
+    }
+}
+
+impl From<WriteError> for ReplayError {
+    fn from(e: WriteError) -> Self {
+        ReplayError::Write(e)
+    }
+}
+
+impl From<nocentraldb::Error> for ReplayError {
+    fn from(e: nocentraldb::Error) -> Self {
+        ReplayError::Database(e)
+    }
+}
+
+/// Writes a run as it starts, in state `replaying`, and returns its object id.
+pub async fn start_run(opened: &Opened, start: RunStart) -> Result<String, ReplayError> {
+    let space = repository(opened)?;
+    let mut run = None;
+    opened
+        .write_as_move(&space, |w| {
+            run = Some(w.create(
+                RUNS,
+                [
+                    ("workspace", Value::from(start.workspace.as_str())),
+                    ("replica", Value::from(start.replica.as_str())),
+                    ("member", Value::from(start.member.as_str())),
+                    ("startedAt", Value::from(start.started_at.as_str())),
+                    ("state", Value::from("replaying")),
+                    ("ops", Value::from(start.ops)),
+                ],
+            )?);
+            Ok(())
+        })
+        .await?;
+    Ok(run.expect("the run is created in the change").to_string())
+}
+
+/// Writes `replayed` into the repository space of `opened` as one change of the move.
+pub async fn write(opened: &Opened, replayed: Replayed) -> Result<(), ReplayError> {
+    let space = repository(opened)?;
+    let mut creates = replayed.changes.iter().filter(|c| c.create);
+    let created = creates.next().map(|c| c.v1_id.clone());
+    if creates.next().is_some() {
+        return Err(ReplayError::TwoCreates);
+    }
+    let key = match created {
+        Some(_) => Some(keys::mint(opened, &space).await?.to_string()),
+        None => None,
+    };
+    let mut tickets: HashMap<String, ObjectId> = HashMap::new();
+    let named = replayed
+        .changes
+        .iter()
+        .flat_map(|c| c.named().chain((!c.create).then_some(c.v1_id.as_str())))
+        .chain(replayed.ticket.as_deref());
+    for v1_id in named {
+        if created.as_deref() == Some(v1_id) || tickets.contains_key(v1_id) {
+            continue;
+        }
+        let id = find(opened, &space, v1_id)
+            .await?
+            .ok_or_else(|| ReplayError::UnknownItem {
+                v1_id: v1_id.to_owned(),
+            })?;
+        tickets.insert(v1_id.to_owned(), id);
+    }
+    let run: ObjectId = replayed
+        .record
+        .run
+        .parse()
+        .map_err(|_| ReplayError::UnknownItem {
+            v1_id: replayed.record.run.clone(),
+        })?;
+    opened
+        .write_as_move(&space, |w| {
+            if let (Some(change), Some(key)) = (replayed.changes.iter().find(|c| c.create), &key) {
+                let id = create(w, change, key, &tickets)?;
+                tickets.insert(change.v1_id.clone(), id);
+            }
+            for change in replayed.changes.iter().filter(|c| !c.create) {
+                update(w, change, &tickets)?;
+            }
+            let ticket = replayed.ticket.as_ref().map(|v1_id| tickets[v1_id]);
+            record(w, &replayed.record, run, ticket)?;
+            Ok(())
+        })
+        .await?;
+    Ok(())
+}
+
+/// The repository space: the first open space, which must be held.
+fn repository(opened: &Opened) -> Result<SpaceId, ReplayError> {
+    match opened.spaces().first() {
+        Some((id, Some(_))) => Ok(*id),
+        _ => Err(ReplayError::NoSpace),
+    }
+}
+
+/// The ticket that holds the v1 id `v1_id`.
+async fn find(
+    opened: &Opened,
+    space: &SpaceId,
+    v1_id: &str,
+) -> Result<Option<ObjectId>, ReplayError> {
+    let found = opened
+        .find(space, TICKETS, BY_V1_ID, vec![Value::from(v1_id)])
+        .await?;
+    Ok(found.first().map(|t| t.id()))
+}
+
+fn author(author: &str) -> String {
+    format!("{V1_AUTHOR}{author}")
+}
+
+fn field(value: &Field) -> Value {
+    match value {
+        Field::Text(text) => Value::from(text.as_str()),
+        Field::Int(n) => Value::from(*n),
+    }
+}
+
+/// The ticket ids of the v1 ids `ids`, which the caller resolved.
+fn ids<'a>(
+    tickets: &HashMap<String, ObjectId>,
+    ids: impl Iterator<Item = &'a String>,
+) -> Vec<ObjectId> {
+    ids.map(|id| tickets[id]).collect()
+}
+
+/// The values of the relations and labels a change adds.
+fn added(change: &TicketChange, tickets: &HashMap<String, ObjectId>) -> Vec<(&'static str, Value)> {
+    let mut values = Vec::new();
+    for relation in [
+        Relation::DependsOn,
+        Relation::ContributesTo,
+        Relation::Mentions,
+    ] {
+        let of = change
+            .links_added
+            .iter()
+            .filter(|(r, _)| *r == relation)
+            .map(|(_, id)| id);
+        let of = ids(tickets, of);
+        if !of.is_empty() {
+            values.push((relation.field(), Value::add(of)));
+        }
+    }
+    if !change.labels_added.is_empty() {
+        values.push((
+            "labels",
+            Value::add(change.labels_added.iter().map(String::as_str)),
+        ));
+    }
+    values
+}
+
+/// The values of the relations and labels a change removes.
+fn removed(
+    change: &TicketChange,
+    tickets: &HashMap<String, ObjectId>,
+) -> Vec<(&'static str, Value)> {
+    let mut values = Vec::new();
+    for relation in [
+        Relation::DependsOn,
+        Relation::ContributesTo,
+        Relation::Mentions,
+    ] {
+        let of = change
+            .links_removed
+            .iter()
+            .filter(|(r, _)| *r == relation)
+            .map(|(_, id)| id);
+        let of = ids(tickets, of);
+        if !of.is_empty() {
+            values.push((relation.field(), Value::remove(of)));
+        }
+    }
+    if !change.labels_removed.is_empty() {
+        values.push((
+            "labels",
+            Value::remove(change.labels_removed.iter().map(String::as_str)),
+        ));
+    }
+    values
+}
+
+/// The scalar fields and the parent a change sets or unsets.
+fn scalars(
+    change: &TicketChange,
+    tickets: &HashMap<String, ObjectId>,
+) -> Vec<(&'static str, Value)> {
+    let mut values: Vec<(&'static str, Value)> = change
+        .set
+        .iter()
+        .map(|(name, v)| (*name, field(v)))
+        .collect();
+    values.extend(change.unset.iter().map(|name| (*name, Value::clear())));
+    match &change.parent {
+        Some(Some(parent)) => values.push(("parent", Value::from(tickets[parent]))),
+        Some(None) => values.push(("parent", Value::clear())),
+        None => {}
+    }
+    values
+}
+
+/// Creates the ticket of `change`, with the key `key` and its first note.
+fn create(
+    w: &mut Write<'_, '_>,
+    change: &TicketChange,
+    key: &str,
+    tickets: &HashMap<String, ObjectId>,
+) -> Result<ObjectId, WriteError> {
+    let by = author(&change.author);
+    let mut values = vec![
+        ("key", Value::from(key)),
+        ("v1Id", Value::from(change.v1_id.as_str())),
+        ("createdAt", Value::from(change.at.as_str())),
+        ("updatedAt", Value::from(change.at.as_str())),
+        ("createdBy", Value::from(by.as_str())),
+        ("updatedBy", Value::from(by.as_str())),
+    ];
+    values.extend(scalars(change, tickets));
+    values.extend(added(change, tickets));
+    let id = w.create(TICKETS, values)?;
+    let note = format!("Moved from v1 as `{}`.", change.v1_id);
+    w.create(
+        NOTES,
+        [
+            ("ticket", Value::from(id)),
+            ("body", Value::from(note.as_str())),
+            ("createdAt", Value::from(change.at.as_str())),
+            ("createdBy", Value::from(by.as_str())),
+        ],
+    )?;
+    if change.deleted == Some(true) {
+        w.delete(TICKETS, id)?;
+    }
+    Ok(id)
+}
+
+/// Writes what `change` changed on its existing ticket; a deletion comes after its fields.
+fn update(
+    w: &mut Write<'_, '_>,
+    change: &TicketChange,
+    tickets: &HashMap<String, ObjectId>,
+) -> Result<(), WriteError> {
+    let id = tickets[&change.v1_id];
+    if change.deleted == Some(false) {
+        w.restore(TICKETS, id)?;
+    }
+    let by = author(&change.author);
+    let mut values = vec![
+        ("updatedAt", Value::from(change.at.as_str())),
+        ("updatedBy", Value::from(by.as_str())),
+    ];
+    values.extend(scalars(change, tickets));
+    values.extend(added(change, tickets));
+    w.update(TICKETS, id, values)?;
+    let removed = removed(change, tickets);
+    if !removed.is_empty() {
+        w.update(TICKETS, id, removed)?;
+    }
+    if change.deleted == Some(true) {
+        w.delete(TICKETS, id)?;
+    }
+    Ok(())
+}
+
+/// Creates the op's migration record.
+fn record(
+    w: &mut Write<'_, '_>,
+    record: &Record,
+    run: ObjectId,
+    ticket: Option<ObjectId>,
+) -> Result<(), WriteError> {
+    let mut values = vec![
+        ("run", Value::from(run)),
+        ("source", Value::from("op")),
+        ("origin", Value::from(record.origin.as_str())),
+        ("position", Value::from(record.position)),
+        ("kind", Value::from(record.kind.as_str())),
+        ("item", Value::from(record.item.as_str())),
+        ("lamport", Value::from(record.lamport)),
+        ("site", Value::from(record.site)),
+        ("provenance", Value::from(record.provenance.as_str())),
+        ("outcome", Value::from(record.outcome.as_str())),
+    ];
+    if let Some(ticket) = ticket {
+        values.push(("ticket", Value::from(ticket)));
+    }
+    let optional = [
+        ("author", &record.author),
+        ("wallClock", &record.wall_clock),
+        ("keyId", &record.key_id),
+        ("sig", &record.sig),
+        ("payload", &record.payload),
+    ];
+    for (name, value) in optional {
+        if let Some(value) = value {
+            values.push((name, Value::from(value.as_str())));
+        }
+    }
+    w.create(RECORDS, values)?;
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests;

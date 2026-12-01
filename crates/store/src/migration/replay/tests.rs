@@ -75,7 +75,12 @@ fn stored(opened: &Opened, id: nocentraldb::ObjectId) -> Object {
 }
 
 fn notes(opened: &Opened, ticket: &Object) -> Vec<Object> {
-    find(opened, "ticketsNote", "byTicket", vec![Value::from(ticket.id())])
+    find(
+        opened,
+        "ticketsNote",
+        "byTicket",
+        vec![Value::from(ticket.id())],
+    )
 }
 
 fn records(opened: &Opened, run: &str) -> Vec<Object> {
