@@ -1,7 +1,8 @@
 //! `nxs init` (RFC 0001, "Creating and finding a space"): gives the repository its space through
 //! the seam's `init`, which ends with the factory's install and GENESIS's create (RFC 0006, RFC
 //! 0004), and prints what it did to the space, followed by the two installs' reports as `nxs
-//! factory install` and `nxs genesis create` print them (NEX-243).
+//! factory install` and `nxs genesis create` print them (NEX-243). It names the identity of the
+//! device's account, which a relay's allowlist admits it by (NXS-294).
 
 use std::path::Path;
 
@@ -26,6 +27,9 @@ pub struct Init {
     sync: &'static str,
     /// Whether the root holds a v1 workspace, `.nxs/`, which was left as it was.
     v1_workspace: bool,
+    /// The identity of the device's account, 64 lowercase hex digits, by which a relay's
+    /// allowlist admits it; `null` while the device waits to be paired.
+    account_identity: Option<String>,
     /// What the factory's install did, as `nxs factory install` prints it.
     factory: Install,
     /// What GENESIS's create did, as `nxs genesis create` prints it.
@@ -61,6 +65,7 @@ impl From<&Report> for Init {
                 SyncMode::Relay => "relay",
             },
             v1_workspace: report.v1_workspace,
+            account_identity: report.account_identity.clone(),
             factory: Install::from(&report.factory),
             genesis: Create::from(&report.genesis),
         }
@@ -84,6 +89,11 @@ impl Render for Init {
             "relay" => "the space syncs through the relay set on this device; `nxs sync` waits until nothing is behind or unconfirmed".to_owned(),
             _ => "no relay is set, so the space stays on this device in island mode; `nxs sync --relay <url>` connects it".to_owned(),
         });
+        if let Some(identity) = &self.account_identity {
+            lines.push(format!(
+                "the account's identity is `{identity}`; a relay's allowlist admits the account by it"
+            ));
+        }
         if self.v1_workspace {
             lines.push(
                 "the v1 data in `.nxs/` was not moved into the space and is left as it was"

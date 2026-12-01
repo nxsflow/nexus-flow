@@ -2424,9 +2424,9 @@ checksum = "6cc46bac87ef8093eed6f272babb833b6443374399985ac8ed28471ee0918545"
 
 [[package]]
 name = "libc"
-version = "0.2.186"
+version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68ab91017fe16c622486840e4c83c9a37afeff978bd239b5293d61ece587de66"
+checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libredox"
@@ -2609,6 +2609,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "ncdb-relay"
+version = "0.2.0-beta.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a552a2f1b2d3b7d3ebd344664c819b9efa9fba73c17d946ea996cea38a114d6"
+dependencies = [
+ "base64",
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "ncdb-core",
+ "rusqlite",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "ncdb-relay-server"
+version = "0.2.0-beta.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d809cb19a924d6e664cb06d9af8c1c166b3b05b069a1c72c4a6c7779737d9f4a"
+dependencies = [
+ "ed25519-dalek",
+ "futures-util",
+ "getrandom 0.4.3",
+ "httparse",
+ "libc",
+ "ncdb-core",
+ "ncdb-relay",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "nexus-chat"
 version = "0.224.0"
 dependencies = [
@@ -2741,6 +2772,7 @@ dependencies = [
 name = "nexus-flow-store"
 version = "0.224.0"
 dependencies = [
+ "ncdb-relay-server",
  "nocentraldb",
  "toml",
 ]
