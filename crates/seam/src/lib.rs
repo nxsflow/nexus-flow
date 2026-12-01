@@ -7,6 +7,7 @@ mod goals;
 mod init;
 pub mod install;
 pub mod merge_gate;
+mod requests;
 mod tickets;
 
 pub use engine::{set_relay, Engine, Error, Options};
@@ -29,7 +30,11 @@ pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::SessionVarError;
 pub use nexus_flow_store::members::{Member, MemberError, MemberKind, TicketRef};
 pub use nexus_flow_store::repo_root::RootError;
-pub use nexus_flow_store::requests::{Coordination, CoordinationError, Repository};
+pub use nexus_flow_store::requests::{
+    Coordination, CoordinationError, Direction, NewRequest, NotARequestStatus, Repository, Request,
+    RequestDetail, RequestError, RequestFilter, RequestGoal, RequestStatus, RequestTicket,
+    ThreadEntry,
+};
 pub use nexus_flow_store::session::{
     Ended as SessionEnded, PairingStarted as SessionPairingStarted, SessionError,
     Started as SessionStarted,
