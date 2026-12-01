@@ -21,6 +21,9 @@ version = "0.224.0"
 # `cargo test -p xtask sdk_pin` fails on any other form of this entry.
 [workspace.dependencies]
 nocentraldb = "=0.2.0-beta.2"
+# NoCentralDB's relay server, from the same tag as the SDK (NXS-277), for its in-process test relay
+# (`ncdb_relay_server::local::TestRelay`): the store's tests sync two members through it (NXS-228).
+ncdb-relay-server = "=0.2.0-beta.2"
 
 # What the v2 crates after NEX-212 build with, declared once here so that those tickets touch neither
 # this file nor the lockfile: NEX-97 (nxs-v2: clap, serde, serde_json), NEX-169 (merge-gate:

@@ -28,6 +28,9 @@ pub struct Init {
     pub sync: SyncMode,
     /// Whether the root holds a v1 workspace, `.nxs/`, which was left as it was.
     pub v1_workspace: bool,
+    /// The identity of the device's account, 64 lowercase hex digits, by which a relay's
+    /// allowlist admits it (NoCentralDB RFC 0015); `None` while the device waits to be paired.
+    pub account_identity: Option<String>,
     /// What the factory's install did, as `Engine::factory_install(false)` reports it.
     pub factory: factory::Report,
     /// What GENESIS's create did, as `Engine::genesis_create(_, false)` reports it. When it
@@ -49,6 +52,7 @@ pub async fn init_with(dir: &Path, options: Options) -> Result<Init, Error> {
         created,
         sync,
         v1_workspace,
+        account_identity,
     } = space::init(dir, &options.data, options.keys).await?;
     let root = RepoRoot::find(dir).map_err(InitError::Root)?;
     let factory =
@@ -59,6 +63,7 @@ pub async fn init_with(dir: &Path, options: Options) -> Result<Init, Error> {
         created,
         sync,
         v1_workspace,
+        account_identity,
         factory,
         genesis,
     })

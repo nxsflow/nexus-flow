@@ -2,7 +2,7 @@
 //! "Ending a session's member", "The library seam"): the seam's counterparts of `nxs session
 //! start` and `end`. A started session runs, so an engine reopens on it with `as_session`; its
 //! invitation is a sub-agent's, which only its parent agent, pm, can add. pm adding it and the
-//! session then reading the space through a relay waits for a test relay (NEX-228).
+//! session then reading the space through a relay is the store's `sync_session_relay.rs` test.
 
 mod common;
 

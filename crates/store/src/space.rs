@@ -50,6 +50,9 @@ pub struct InitReport {
     pub sync: SyncMode,
     /// Whether the root holds a v1 workspace, `.nxs/`, which was left as it was.
     pub v1_workspace: bool,
+    /// The identity of the device's account, 64 lowercase hex digits, by which a relay's
+    /// allowlist admits it (NoCentralDB RFC 0015); `None` while the device waits to be paired.
+    pub account_identity: Option<String>,
 }
 
 impl InitReport {
@@ -104,6 +107,7 @@ pub async fn init(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<InitRe
         Err(e) => return Err(e.into()),
     };
     let (db, relay) = open_in(&root, data, RunAs::Device(keys), Network::Relay).await?;
+    let account_identity = db.account().identity();
     let sync = match relay {
         Some(_) => SyncMode::Relay,
         None => SyncMode::Island,
@@ -129,6 +133,7 @@ pub async fn init(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<InitRe
         created,
         sync,
         v1_workspace: root.path().join(V1_WORKSPACE).symlink_metadata().is_ok(),
+        account_identity,
     })
 }
 
