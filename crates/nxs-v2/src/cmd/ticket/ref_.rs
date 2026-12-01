@@ -1,7 +1,8 @@
 //! `nxs ticket ref <key> (--serves | --cites) <target> [--label <text>] [--remove]` (RFC 0002,
 //! "References out of the space"): adds a reference from the ticket out of its space, or removes
 //! it, through `Engine::ticket_ref`, and prints the ticket as `nxs ticket show` prints it. The
-//! checks are the store's; `--serves` is refused until goals are targets.
+//! checks are the store's: `--serves` takes a goal of the coordination space (RFC 0005, "A ticket
+//! serves a goal").
 
 use std::path::Path;
 
@@ -18,7 +19,8 @@ use crate::error::CliError;
 pub struct RefArgs {
     /// The ticket's key, such as ka.42, or its object id.
     key: String,
-    /// A goal of the coordination space the ticket serves; refused until goals are targets.
+    /// A goal the ticket serves: its key, such as cb.3, or its object id in the coordination
+    /// space.
     #[arg(long, value_name = "goal")]
     serves: Option<String>,
     /// Another repository's ticket the ticket cites: <space id>/<object id>, or a key of a
@@ -26,7 +28,7 @@ pub struct RefArgs {
     #[arg(long, value_name = "target")]
     cites: Option<String>,
     /// The target's readable name, such as nocentraldb ka.12; nxs writes one itself for a target
-    /// it holds.
+    /// it holds, and a goal's key and title for a goal.
     #[arg(long, value_name = "text")]
     label: Option<String>,
     /// Remove the ticket's reference of this kind to the target instead of adding it.

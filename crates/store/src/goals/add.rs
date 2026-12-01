@@ -163,7 +163,7 @@ fn tickets(opened: &Opened) -> Option<u32> {
 }
 
 /// A goal as its object holds it; a goal without a status reads as `later`.
-fn goal_of(object: &Object) -> Result<Goal, GoalError> {
+pub(super) fn goal_of(object: &Object) -> Result<Goal, GoalError> {
     let text = |field: &str| -> Result<Option<String>, GoalError> {
         Ok(object.get::<&str>(field)?.map(str::to_owned))
     };

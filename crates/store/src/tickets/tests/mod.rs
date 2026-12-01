@@ -13,6 +13,7 @@ mod notes;
 mod refs;
 mod reopen;
 mod resolve;
+mod serves;
 mod show;
 mod update;
 mod work;
