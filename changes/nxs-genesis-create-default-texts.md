@@ -1,0 +1,7 @@
+---
+type: changed
+---
+[en]
+`nxs genesis create` writes the GENESIS template and the genesis guide in place of their placeholders. The template has a section for each part of a product description (what we build, who it is for, principles, no-gos, trade-offs, limits, architecture) and five default rules on what comes back to the owner under the `<!-- nexus-flow: owner-rules -->` mark, which `nxs merge-gate rules` reads. The guide says how to write each section and how to keep the rules readable for the merge gate. A repository that installed the placeholder guide sees it as `older_default`, and `nxs genesis create --update` replaces it; a GENESIS already written stays as it is.
+[de]
+`nxs genesis create` schreibt die GENESIS-Vorlage und den Genesis-Leitfaden anstelle ihrer Platzhalter. Die Vorlage hat einen Abschnitt für jeden Teil einer Produktbeschreibung (was wir bauen, für wen, Prinzipien, No-Gos, Abwägungen, Grenzen, Architektur) und fünf Standardregeln dafür, was zum Owner zurückkommt, unter der Markierung `<!-- nexus-flow: owner-rules -->`, die `nxs merge-gate rules` liest. Der Leitfaden sagt, wie jeder Abschnitt geschrieben wird und wie die Regeln für das Merge-Gate lesbar bleiben. Ein Repository, das den Platzhalter-Leitfaden installiert hat, sieht ihn als `older_default`, und `nxs genesis create --update` ersetzt ihn; eine bereits geschriebene GENESIS bleibt, wie sie ist.
