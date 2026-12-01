@@ -101,9 +101,14 @@ impl Group {
     }
 
     fn show(&self, key: &str) -> RequestDetail {
-        let app = self.open("app");
-        let own = block_on(requests::own_repository(&app)).unwrap();
-        block_on(requests::show_request(&app, &own, key)).unwrap()
+        self.show_as("app", key)
+    }
+
+    /// The request `key` as the repository of `folder` sees it.
+    fn show_as(&self, folder: &str, key: &str) -> RequestDetail {
+        let opened = self.open(folder);
+        let own = block_on(requests::own_repository(&opened)).unwrap();
+        block_on(requests::show_request(&opened, &own, key)).unwrap()
     }
 
     /// A new request brought to `status` by allowed transitions; returns its key.
@@ -164,7 +169,7 @@ fn every_row_of_the_table_is_allowed_and_writes_one_status_entry() {
             "the entry and the status are written at one instant"
         );
         assert_eq!(moved.request.comments, 0, "a status entry is no comment");
-        assert_eq!(group.show(&key), moved);
+        assert_eq!(group.show_as(side(receiving), &key), moved);
     }
 }
 
