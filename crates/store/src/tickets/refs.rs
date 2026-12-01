@@ -10,8 +10,12 @@
 //! target's space holds the target, not deleted, `not_accessible` when the reader holds no copy
 //! of that space, `missing` otherwise. Nothing derived from a reference is stored.
 //!
-//! `serves` waits for goals as targets and is refused; a ticket of the own space is mentioned,
-//! not cited, and is refused too.
+//! A `serves` target is a goal's key or object id in the coordination space `nexus-flow.toml`
+//! names (RFC 0005, "A ticket serves a goal"), labelled with the goal's key and title; a second
+//! `serves` to one goal is refused, and two written concurrently are read as one. A reference of
+//! the kind `serves` or `proposed` names a goal, and shows the goal's status for a reader who
+//! resolves it and whether its space is the current coordination space. A ticket of the own space
+//! is mentioned, not cited, and is refused.
 
 use nocentraldb::{Object, ObjectId, Reference as Target, Space, Value};
 
@@ -19,7 +23,8 @@ use super::create::{me, repository};
 use super::keys::{self, KeyError, BY_KEY, TICKETS};
 use super::show::read;
 use super::time;
-use super::{NewReference, Reference, Ticket, TicketError};
+use super::{GoalReference, NewReference, Reference, Ticket, TicketError};
+use crate::goals::refs as goals;
 use crate::id::SpaceId;
 use crate::opened::Opened;
 use crate::requests::{self, CoordinationError};
@@ -33,10 +38,17 @@ const BY_TICKET: &str = "byTicket";
 /// The goals, the other collection a reference's target may be in.
 const GOALS: &str = "goalsGoal";
 
+/// The kind of a reference to a goal the ticket serves.
+const SERVES: &str = "serves";
+
+/// The kinds of reference whose target is a goal.
+const GOAL_KINDS: [&str; 2] = [SERVES, "proposed"];
+
 /// Adds `new` to the ticket of the repository space of `opened` that `key` names, by key or
 /// object id, or removes the ticket's reference of its kind to its target, as one change;
-/// returns the ticket as [`show`](super::show) reads it. A second reference of one kind to one
-/// target writes no second object: a label given replaces the stored one.
+/// returns the ticket as [`show`](super::show) reads it. A second `cites` of one target writes no
+/// second object: a label given replaces the stored one. A second `serves` of one goal is
+/// refused.
 pub async fn reference(
     opened: &Opened,
     key: &str,
@@ -48,7 +60,12 @@ pub async fn reference(
         return Err(TicketError::NotATicketSpace { space: space_id });
     }
     let id = keys::resolve(opened, &space_id, key).await?;
-    let target = target(opened, &space_id, &new.target).await?;
+    let (target, goal_label) = if new.kind == SERVES {
+        let (target, label) = goals::target(opened, &new.target).await?;
+        (target, Some(label))
+    } else {
+        (target(opened, &space_id, &new.target).await?, None)
+    };
     let same: Vec<Object> = stored(opened, &space_id, id, &new.kind)
         .await?
         .into_iter()
@@ -72,6 +89,12 @@ pub async fn reference(
         return read(opened, &space_id, id).await;
     }
     if let Some(existing) = same.first() {
+        if new.kind == SERVES {
+            return Err(TicketError::GoalAlreadyServed {
+                key: key.to_owned(),
+                goal: new.target,
+            });
+        }
         let stored = existing.get::<&str>("label")?;
         if let Some(label) = new.label.as_deref().filter(|l| Some(*l) != stored) {
             opened
@@ -82,7 +105,7 @@ pub async fn reference(
         }
         return read(opened, &space_id, id).await;
     }
-    let label = match new.label {
+    let label = match new.label.or(goal_label) {
         Some(label) => Some(label),
         None => labelled(opened, target).await?,
     };
@@ -109,12 +132,14 @@ pub async fn reference(
 
 /// The references of the ticket `id` of the open space `space`, as `show` lists them, each with
 /// the state it has for this database's member: in the order they were written, then by kind,
-/// space and object id.
+/// space and object id. Of the references of one goal kind to one goal, the first alone is
+/// listed, so two written concurrently read as one.
 pub(super) async fn list(
     opened: &Opened,
     space: &SpaceId,
     id: ObjectId,
 ) -> Result<Vec<Reference>, TicketError> {
+    let current = goals::current(opened);
     let mut references = Vec::new();
     for object in opened
         .find(space, REFERENCES, BY_TICKET, vec![Value::from(id)])
@@ -126,37 +151,61 @@ pub(super) async fn list(
         let Some(target) = object.get::<Target>("target")? else {
             continue;
         };
-        let state = match state(opened, target).await? {
-            State::Ok(_) => "ok",
-            State::NotAccessible => "not_accessible",
-            State::Missing => "missing",
-        };
+        let resolved = state(opened, target).await?;
         let text = |field| -> Result<Option<String>, TicketError> {
             Ok(object.get::<&str>(field)?.map(str::to_owned))
+        };
+        let kind = text("kind")?.unwrap_or_default();
+        let goal = if GOAL_KINDS.contains(&kind.as_str()) {
+            let status = match &resolved {
+                State::Ok(GOALS, goal) => Some(goals::status(goal)?),
+                _ => None,
+            };
+            Some(GoalReference {
+                status,
+                current: current.is_some_and(|space| space.0 == target.space),
+            })
+        } else {
+            None
+        };
+        let state = match resolved {
+            State::Ok(..) => "ok",
+            State::NotAccessible => "not_accessible",
+            State::Missing => "missing",
         };
         references.push((
             text("createdAt")?,
             Reference {
-                kind: text("kind")?.unwrap_or_default(),
+                kind,
                 space: target.space.to_string(),
                 id: target.id.to_string(),
                 label: text("label")?,
                 state: state.to_owned(),
+                goal,
             },
         ));
     }
     references.sort_by(|(a_at, a), (b_at, b)| {
         (a_at, &a.kind, &a.space, &a.id).cmp(&(b_at, &b.kind, &b.space, &b.id))
     });
-    Ok(references.into_iter().map(|(_, r)| r).collect())
+    let mut listed: Vec<Reference> = Vec::with_capacity(references.len());
+    for (_, reference) in references {
+        let twin = |r: &Reference| {
+            r.goal.is_some()
+                && (&r.kind, &r.space, &r.id) == (&reference.kind, &reference.space, &reference.id)
+        };
+        if reference.goal.is_none() || !listed.iter().any(twin) {
+            listed.push(reference);
+        }
+    }
+    Ok(listed)
 }
 
 /// The checks that need no database: the kind, and a label that is one line, not blank, and
 /// given only with an addition.
 fn check(new: &NewReference) -> Result<(), TicketError> {
     match new.kind.as_str() {
-        "cites" => {}
-        "serves" => return Err(TicketError::ServesNotYet),
+        "cites" | SERVES => {}
         _ => {
             return Err(TicketError::NotAReferenceKind {
                 text: new.kind.clone(),
@@ -235,8 +284,8 @@ async fn by_key(opened: &Opened, own: &SpaceId, key: &str) -> Result<Target, Tic
 
 /// What the database holds of a reference's target.
 enum State {
-    /// The target, not deleted, in a collection a reference may name.
-    Ok(Object),
+    /// The target, not deleted, in the collection a reference may name that holds it.
+    Ok(&'static str, Object),
     /// No copy of the target's space.
     NotAccessible,
     /// A copy of the space, without the target.
@@ -249,7 +298,7 @@ async fn state(opened: &Opened, target: Target) -> Result<State, TicketError> {
     };
     for collection in [TICKETS, GOALS] {
         if let Some(object) = held(&space, collection, target.id).await? {
-            return Ok(State::Ok(object));
+            return Ok(State::Ok(collection, object));
         }
     }
     Ok(State::Missing)
@@ -270,7 +319,7 @@ async fn held(
 /// when a repository record of the coordination space names its space, `<key> <title>`
 /// otherwise; `None` when the target does not resolve.
 async fn labelled(opened: &Opened, target: Target) -> Result<Option<String>, TicketError> {
-    let State::Ok(object) = state(opened, target).await? else {
+    let State::Ok(_, object) = state(opened, target).await? else {
         return Ok(None);
     };
     let key = object.get::<&str>("key")?.unwrap_or_default().to_owned();
