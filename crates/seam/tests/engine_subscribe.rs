@@ -140,3 +140,27 @@ fn a_synced_remote_write_produces_a_change_with_origin_remote() {
     drop((writer, reader));
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn a_burst_of_local_writes_produces_one_change() {
+    let base = scratch("engine-subscribe-burst");
+    let repo = base.join("repo");
+    let setup = options(&base.join("data"));
+    block_on(init(&repo, &setup.data, setup.keys.clone())).unwrap();
+    let engine = block_on(Engine::open_with(&repo, setup)).unwrap();
+    let mut changes = engine.subscribe();
+
+    block_on(engine.ticket_create(ticket("The first write"))).unwrap();
+    block_on(engine.ticket_create(ticket("The second write"))).unwrap();
+
+    assert_eq!(
+        next_within(&mut changes, WAIT),
+        Some(Change {
+            space: space_of(&repo),
+            origin: Origin::Local,
+        })
+    );
+    assert_eq!(next_within(&mut changes, QUIET), None, "a second change");
+    drop(engine);
+    fs::remove_dir_all(&base).unwrap();
+}
