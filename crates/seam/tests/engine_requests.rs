@@ -1,7 +1,8 @@
-//! NXS-160: the seam's counterparts of `nxs request create`, `list`, `show` and `comment` (RFC
-//! 0009, "Public surfaces this RFC brings", library seam): `Engine::request_create`,
-//! `Engine::requests`, `Engine::request` and `Engine::request_comment`, each acting for the
-//! repository a caller passes; `Engine::repository` gives the checkout's, the one `nxs` passes. A
+//! NXS-160, NXS-161: the seam's counterparts of `nxs request create`, `list`, `show`, `comment`
+//! and of `accept`, `decline`, `done` and `reopen` (RFC 0009, "Public surfaces this RFC brings",
+//! library seam): `Engine::request_create`, `Engine::requests`, `Engine::request`,
+//! `Engine::request_comment` and `Engine::request_transition`, each acting for the repository a
+//! caller passes; `Engine::repository` gives the checkout's, the one `nxs` passes. A
 //! role session is refused every one of them (RFC 0009, "Members and roles").
 
 mod common;
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use common::{block_on, options, scratch};
 use nexus_flow_seam::{
     init_with, Direction, Engine, Error, NewRequest, RequestError, RequestFilter, RequestStatus,
+    RequestTransition,
 };
 
 /// Two repositories of one group, run by the member of the data directory `data`: `infra`, named
@@ -102,6 +104,63 @@ fn an_engine_creates_lists_shows_and_comments_on_a_request_for_its_repository() 
 }
 
 #[test]
+fn an_engine_moves_a_request_by_nxss_rule_for_the_side_it_acts_for() {
+    let group = Group::device("engine-request-transition");
+    let app = group.open("app");
+    let infra = group.open("infra");
+    let asking = block_on(app.repository()).unwrap();
+    let asked = block_on(infra.repository()).unwrap();
+    let key = block_on(app.request_create(&asking, new("central-infra", "Webhook")))
+        .unwrap()
+        .request
+        .key;
+
+    let by_asking =
+        block_on(app.request_transition(&asking, &key, RequestTransition::Accept, None))
+            .unwrap_err();
+    let accepted =
+        block_on(infra.request_transition(&asked, &key, RequestTransition::Accept, Some("On it")))
+            .unwrap();
+    let again = block_on(infra.request_transition(&asked, &key, RequestTransition::Accept, None))
+        .unwrap_err();
+    let no_reason =
+        block_on(infra.request_transition(&asked, &key, RequestTransition::Decline, None))
+            .unwrap_err();
+
+    assert!(
+        matches!(
+            by_asking,
+            Error::Request(RequestError::TransitionNotAllowed { by_side: true, .. })
+        ),
+        "{by_asking:?}"
+    );
+    assert_eq!(accepted.request.status, RequestStatus::Accepted);
+    assert_eq!(accepted.thread.len(), 1);
+    assert_eq!(accepted.thread[0].kind, "status");
+    assert_eq!(accepted.thread[0].body, "On it");
+    assert_eq!(accepted, block_on(infra.request(&asked, &key)).unwrap());
+    assert!(
+        matches!(
+            again,
+            Error::Request(RequestError::TransitionNotAllowed {
+                status: RequestStatus::Accepted,
+                transition: RequestTransition::Accept,
+                by_side: false,
+                ..
+            })
+        ),
+        "{again:?}"
+    );
+    assert!(
+        matches!(
+            no_reason,
+            Error::Request(RequestError::Missing { field: "reason" })
+        ),
+        "{no_reason:?}"
+    );
+}
+
+#[test]
 fn a_role_session_is_refused_every_request_call_and_pm_is_not() {
     let group = Group::device("engine-requests-role-session");
     let repo = group.repo("app");
@@ -122,6 +181,7 @@ fn a_role_session_is_refused_every_request_call_and_pm_is_not() {
         block_on(coder.requests(&own, &RequestFilter::default())).map(drop),
         block_on(coder.request(&own, &key)).map(drop),
         block_on(coder.request_comment(&own, &key, "Hi")).map(drop),
+        block_on(coder.request_transition(&own, &key, RequestTransition::Accept, None)).map(drop),
     ];
     let from_pm = block_on(pm.requests(&own, &RequestFilter::default()));
 

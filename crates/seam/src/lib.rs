@@ -33,7 +33,7 @@ pub use nexus_flow_store::repo_root::RootError;
 pub use nexus_flow_store::requests::{
     Coordination, CoordinationError, Direction, NewRequest, NotARequestStatus, Repository, Request,
     RequestDetail, RequestError, RequestFilter, RequestGoal, RequestStatus, RequestTicket,
-    ThreadEntry,
+    RequestTransition, ThreadEntry,
 };
 pub use nexus_flow_store::session::{
     Ended as SessionEnded, PairingStarted as SessionPairingStarted, SessionError,

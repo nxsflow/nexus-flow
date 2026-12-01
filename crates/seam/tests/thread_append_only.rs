@@ -2,7 +2,7 @@
 //! offers no command that edits or deletes one. The seam's public functions are read from its
 //! source: none of them names a thread, an entry or a comment together with a verb that changes or
 //! deletes, and the seam re-exports nothing of the store's write path. `Engine::request_comment`
-//! adds an entry and is the seam's only symbol that writes one.
+//! and `Engine::request_transition` add an entry (NXS-161), and neither changes one.
 
 use std::fs;
 use std::path::{Path, PathBuf};
