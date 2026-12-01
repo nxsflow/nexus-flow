@@ -453,11 +453,12 @@ impl Engine {
         Ok(decisions::show(&self.opened, key).await?)
     }
 
-    /// A stream of changes to the local database, from now on, for a view that redraws (RFC
-    /// 0001, "The library seam", R3): one [`Change`](crate::Change) per fold, with its space
-    /// and whether it was this member's own write or came by sync, bursts coalesced. It never
-    /// touches the network; a change sync brings arrives once it is in the local database.
-    /// Dropping it stops it.
+    /// A stream of changes to the whole local database, from now on, for a view that redraws
+    /// (RFC 0001, "The library seam", R3): every space the member's database holds, not only
+    /// the spaces this engine opened. Each [`Change`](crate::Change) names its space, so a view
+    /// of one space filters by it, and its origin: this member's own write or one sync brought.
+    /// One change per fold, bursts coalesced. It never touches the network; a change sync
+    /// brings arrives once it is in the local database. Dropping it stops it.
     pub fn subscribe(&self) -> Subscription {
         subscribe::subscribe(&self.opened)
     }

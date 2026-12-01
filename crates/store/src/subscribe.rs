@@ -1,6 +1,8 @@
-//! A stream of changes to the local database (RFC 0001, "The library seam": `Engine::subscribe`;
-//! requirement R3), for a view that redraws: one [`Change`] per fold, with the space it touched
-//! and whether it was this member's own write or came by sync.
+//! A stream of changes to the whole local database (RFC 0001, "The library seam":
+//! `Engine::subscribe`; requirement R3), for a view that redraws: one [`Change`] per fold, with
+//! the space it touched and whether it was this member's own write or came by sync. It covers
+//! every space the database holds, not only the spaces opened; a caller that shows one space
+//! filters by `space`.
 //!
 //! It follows NoCentralDB's change event (`Db::changes`), which yields one change per collection
 //! a fold touched. A change here names no collection and no object, so the changes the feed has
