@@ -13,7 +13,8 @@
 //! `no_coordination_space`, `goal_not_found` and `goal_change_needs_a_person`, and
 //! `nxs ticket ref --serves` the first two and `goal_already_served`. The `nxs request` commands
 //! refuse a role session with `forbidden`, a request to a repository that left with `conflict`,
-//! and a request the local copy does not hold with `not_found`. `nxs device join`
+//! a request the local copy does not hold with `not_found`, and a move `nxs`'s rule does not allow
+//! with RFC 0009's `request_transition_not_allowed`. `nxs device join`
 //! refuses a device that belongs to an account with `conflict`, and `nxs device pair` a pairing
 //! this member may not make with `forbidden`.
 
@@ -76,6 +77,9 @@ pub enum Kind {
     GoalChangeNeedsAPerson,
     /// A ticket closed as replaced names no ticket that carries the work on (RFC 0002).
     CloseNeedsReplacement,
+    /// `nxs`'s rule has no row for the request's status and the transition, or the row is the
+    /// other side's; the message names both (RFC 0009).
+    RequestTransitionNotAllowed,
 }
 
 impl Kind {
@@ -103,6 +107,7 @@ impl Kind {
             Kind::GoalAlreadyServed => "goal_already_served",
             Kind::GoalChangeNeedsAPerson => "goal_change_needs_a_person",
             Kind::CloseNeedsReplacement => "close_needs_replacement",
+            Kind::RequestTransitionNotAllowed => "request_transition_not_allowed",
         }
     }
 }
@@ -330,11 +335,13 @@ fn goal_kind(e: &GoalError) -> Kind {
 /// A repository that left refuses a new request by its record's state: `conflict`, as a pm paired
 /// already is refused. A role session may not run a request command: `forbidden` (NEX-99). A
 /// request or repository the copy does not hold is `not_found`, and a goal RFC 0005's
-/// `goal_not_found`.
+/// `goal_not_found`. A move `nxs`'s rule does not allow is RFC 0009's
+/// `request_transition_not_allowed`, and one without its reason `validation`.
 fn request_kind(e: &RequestError) -> Kind {
     match e {
         RequestError::Repository(coordination) => coordination_kind(coordination),
         RequestError::RepositoryLeft { .. } => Kind::Conflict,
+        RequestError::TransitionNotAllowed { .. } => Kind::RequestTransitionNotAllowed,
         RequestError::RoleSession { .. } => Kind::Forbidden,
         RequestError::RequestNotFound { .. } => Kind::NotFound,
         RequestError::GoalNotFound { .. } => Kind::GoalNotFound,
