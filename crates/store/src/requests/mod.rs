@@ -25,8 +25,9 @@
 //! **Requests.** [`create_request`] writes a request from the repository a caller acts for, which
 //! `nxs` takes from `nexus-flow.toml` ([`own_repository`]), to the repository a name gives;
 //! [`list_requests`] and [`show_request`] read them as that repository sees them, and
-//! [`comment_request`] adds a comment to a request's thread. Nothing changes or deletes a thread
-//! entry.
+//! [`comment_request`] adds a comment to a request's thread. [`transition_request`] moves a
+//! request to another status by `nxs`'s rule, with an entry of kind `status` in its thread.
+//! Nothing changes or deletes a thread entry.
 
 use std::fmt;
 
@@ -41,6 +42,7 @@ mod name;
 mod read;
 pub(crate) mod repositories;
 mod side;
+mod status;
 mod types;
 mod write;
 
@@ -49,6 +51,7 @@ pub use error::RequestError;
 pub use read::{list_requests, show_request};
 pub use repositories::{list, named};
 pub use side::own_repository;
+pub use status::{transition_request, RequestTransition};
 pub use types::{
     Direction, NewRequest, NotARequestStatus, Request, RequestDetail, RequestFilter, RequestGoal,
     RequestStatus, RequestTicket, ThreadEntry,
