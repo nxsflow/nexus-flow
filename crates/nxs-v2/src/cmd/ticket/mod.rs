@@ -86,8 +86,8 @@ pub enum TicketCommand {
     /// Link a PR, a branch or an artifact to a ticket, or update the link with the same URL or
     /// branch.
     Work(work::WorkArgs),
-    /// Cite another repository's ticket from a ticket, or remove the reference; --serves waits
-    /// for goals.
+    /// Name a goal a ticket serves, or cite another repository's ticket from it, or remove the
+    /// reference.
     Ref(ref_::RefArgs),
     /// Find the tickets whose title, description, design, acceptance criteria or notes hold a
     /// text, ignoring case: the ready and claimed ones first, then the blocked, the deferred and
