@@ -30,7 +30,13 @@ impl Relay {
             .account()
             .identity()
             .expect("the device belongs to an account");
-        Relay::start(Options::new().allow_identity(&identity))
+        Relay::allowing_identity(&identity)
+    }
+
+    /// A relay whose allowlist names only the account `identity`, 64 lowercase hex digits, as an
+    /// operator writes it into `RELAY_ALLOWED_ACCOUNTS` (NXS-294).
+    pub fn allowing_identity(identity: &str) -> Relay {
+        Relay::start(Options::new().allow_identity(identity))
     }
 
     fn start(options: Options) -> Relay {
