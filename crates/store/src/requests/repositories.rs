@@ -41,7 +41,7 @@ fn record(object: &Object) -> Result<Record, CoordinationError> {
 }
 
 /// The open coordination space: the one `nexus-flow.toml` names, or the space opened by id.
-fn coordination(opened: &Opened) -> Result<SpaceId, CoordinationError> {
+pub(crate) fn coordination(opened: &Opened) -> Result<SpaceId, CoordinationError> {
     opened
         .spaces()
         .iter()

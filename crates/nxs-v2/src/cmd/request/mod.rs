@@ -1,0 +1,88 @@
+//! `nxs request` (RFC 0009, "Public surfaces this RFC brings"): one noun and a verb, each acting
+//! for the repository `nexus-flow.toml` names, which `Engine::repository` gives. `create` writes a
+//! request through `Engine::request_create`, `list` reads them through `Engine::requests`, `show`
+//! reads one through `Engine::request`, and `comment` adds a thread entry through
+//! `Engine::request_comment`. `create`, `show` and `comment` print the request as `show` does,
+//! `list` the requests as rows ([`record`]). No verb edits or deletes a thread entry.
+//!
+//! The request commands run as the member a command runs as (RFC 0001, "Reading and writing"):
+//! the session `NXS_SESSION` names when it is set, otherwise the device. A role session is
+//! refused every one of them with `forbidden` (RFC 0009, "Members and roles").
+
+use std::io::Read;
+use std::path::Path;
+
+use clap::Subcommand;
+use nexus_flow_seam::{DataDirError, Engine, Options, Repository, SessionId};
+
+use crate::block_on::block_on;
+use crate::error::{CliError, Kind};
+use crate::output::Format;
+use crate::Outcome;
+
+mod basic;
+mod record;
+
+/// The verbs of `nxs request`.
+#[derive(Debug, Subcommand)]
+pub enum RequestCommand {
+    /// Ask another repository of the group for work, by its name.
+    Create(basic::CreateArgs),
+    /// List the repository's requests, incoming and outgoing, open or accepted by default: those
+    /// that serve a goal in focus first, then oldest first.
+    List(basic::ListArgs),
+    /// Show a request, by key or object id, with its thread and this repository's tickets for it.
+    Show(basic::ShowArgs),
+    /// Add a comment to a request's thread.
+    Comment(basic::CommentArgs),
+}
+
+/// Runs `nxs request <verb>` in `dir`, with `stdin` for a body read from it.
+pub fn run(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    command: RequestCommand,
+    format: Format,
+    stdin: &mut dyn Read,
+) -> Outcome {
+    let printed = match command {
+        RequestCommand::Create(args) => {
+            basic::create(dir, options, args, stdin).map(|r| format.render(&r))
+        }
+        RequestCommand::List(args) => basic::list(dir, options, args).map(|r| format.render(&r)),
+        RequestCommand::Show(args) => basic::show(dir, options, args).map(|r| format.render(&r)),
+        RequestCommand::Comment(args) => {
+            basic::comment(dir, options, args, stdin).map(|r| format.render(&r))
+        }
+    };
+    match printed {
+        Ok(stdout) => Outcome {
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+            code: 0,
+        },
+        Err(e) => e.outcome(format),
+    }
+}
+
+/// The engine of the member the command runs as, and the repository it acts for.
+fn open(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+) -> Result<(Engine, Repository), CliError> {
+    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = match std::env::var("NXS_SESSION") {
+        Ok(text) if !text.is_empty() => {
+            let session: SessionId =
+                text.parse()
+                    .map_err(|e: nexus_flow_seam::NotASessionId| CliError {
+                        kind: Kind::Validation,
+                        msg: e.to_string(),
+                    })?;
+            block_on(engine.as_session(session))?
+        }
+        _ => engine,
+    };
+    let repository = block_on(engine.repository())?;
+    Ok((engine, repository))
+}
