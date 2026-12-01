@@ -6,14 +6,31 @@
 
 use nocentraldb::{Object, Value};
 
-use super::{start_run, write, Field, Outcome, Record, Relation, Replayed, RunStart, TicketChange};
+use super::{
+    start_run, Field, MovedTickets, Outcome, Record, Relation, Replayed, RunStart, TicketChange,
+};
 use crate::members::tests::{block_on, Repo, DEVICE_TAG};
 use crate::opened::Opened;
 use crate::tickets::keys::TICKETS;
 
+thread_local! {
+    /// The tickets the test's run wrote, as a run keeps them; [`run`] starts it empty.
+    static MOVED: std::cell::RefCell<MovedTickets> = std::cell::RefCell::default();
+}
+
+/// Writes `replayed` as the test's run.
+async fn write(opened: &Opened, replayed: super::Replayed) -> Result<(), super::ReplayError> {
+    let mut moved = MOVED.with(|m| std::mem::take(&mut *m.borrow_mut()));
+    let written = super::write(opened, &mut moved, replayed).await;
+    MOVED.with(|m| *m.borrow_mut() = moved);
+    written
+}
+
 const AT: &str = "2025-03-04T05:06:07Z";
 
+/// Starts the test's run, with no ticket written yet.
 fn run(opened: &Opened) -> String {
+    MOVED.with(|m| *m.borrow_mut() = MovedTickets::default());
     block_on(start_run(
         opened,
         RunStart {

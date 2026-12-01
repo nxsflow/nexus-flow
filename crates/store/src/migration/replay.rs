@@ -11,9 +11,10 @@
 //!   keeps its fields.
 //! - An op with no effect writes its record alone.
 //!
-//! Tickets are named by their v1 id and found through `byV1Id`; the caller names only items it
-//! has written a ticket for, or the one this change creates. [`start_run`] writes the run the
-//! records link to.
+//! Tickets are named by their v1 id. The run keeps the tickets it wrote in [`MovedTickets`],
+//! deleted ones included, which an index does not find; a ticket it does not hold there is looked
+//! up through `byV1Id`. The caller names only items that have a ticket, or the one this change
+//! creates. [`start_run`] writes the run the records link to.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -239,6 +240,19 @@ impl From<nocentraldb::Error> for ReplayError {
     }
 }
 
+/// The tickets a run has written, by v1 id.
+#[derive(Debug, Default)]
+pub struct MovedTickets {
+    ids: HashMap<String, ObjectId>,
+}
+
+impl MovedTickets {
+    /// Whether the v1 item `v1_id` has a ticket the run wrote.
+    pub fn contains(&self, v1_id: &str) -> bool {
+        self.ids.contains_key(v1_id)
+    }
+}
+
 /// Writes a run as it starts, in state `replaying`, and returns its object id.
 pub async fn start_run(opened: &Opened, start: RunStart) -> Result<String, ReplayError> {
     let space = repository(opened)?;
@@ -263,7 +277,11 @@ pub async fn start_run(opened: &Opened, start: RunStart) -> Result<String, Repla
 }
 
 /// Writes `replayed` into the repository space of `opened` as one change of the move.
-pub async fn write(opened: &Opened, replayed: Replayed) -> Result<(), ReplayError> {
+pub async fn write(
+    opened: &Opened,
+    moved: &mut MovedTickets,
+    replayed: Replayed,
+) -> Result<(), ReplayError> {
     let space = repository(opened)?;
     let mut creates = replayed.changes.iter().filter(|c| c.create);
     let created = creates.next().map(|c| c.v1_id.clone());
@@ -282,6 +300,10 @@ pub async fn write(opened: &Opened, replayed: Replayed) -> Result<(), ReplayErro
         .chain(replayed.ticket.as_deref());
     for v1_id in named {
         if created.as_deref() == Some(v1_id) || tickets.contains_key(v1_id) {
+            continue;
+        }
+        if let Some(id) = moved.ids.get(v1_id) {
+            tickets.insert(v1_id.to_owned(), *id);
             continue;
         }
         let id = find(opened, &space, v1_id)
@@ -312,6 +334,7 @@ pub async fn write(opened: &Opened, replayed: Replayed) -> Result<(), ReplayErro
             Ok(())
         })
         .await?;
+    moved.ids.extend(tickets);
     Ok(())
 }
 
