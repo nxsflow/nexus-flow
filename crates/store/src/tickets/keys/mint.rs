@@ -9,7 +9,9 @@
 //! **A freed tag.** A tag passes on once its member is removed (NEX-73), and the guard on that
 //! sits at minting (NEX-236): a member whose tag a removed member's record carries mints only
 //! once its copy of the space has completed a sync since the database opened, which shows it
-//! every key the tag's earlier holders created.
+//! every key the tag's earlier holders created, or once its copy holds a key it created itself
+//! with that tag (NEX-246). That first key came after a full sync, so the copy already holds the
+//! earlier holders' keys, and keys are never deleted: from then on the member mints offline.
 
 use nocentraldb::{MemberId, Space};
 
@@ -22,18 +24,19 @@ use crate::opened::Opened;
 const EVERY_TICKET: &str = "byUpdatedAt";
 
 /// The key of the next ticket the database's member creates in the open space `space`. A freed
-/// tag is refused until the copy has synced.
+/// tag is refused until the copy has synced or holds a key the member created with it.
 pub async fn mint(opened: &Opened, space: &SpaceId) -> Result<Key, KeyError> {
     mint_among(opened, space, every_key).await
 }
 
 /// The key of the next object the database's member creates in the open space `space`, among
 /// the keys `every_key` reads there: [`mint`] reads the tickets', the coordination space the
-/// goals' and requests'. A freed tag is refused until the copy has synced.
+/// goals' and requests'. A freed tag is refused until the copy has synced or holds a key the
+/// member created with it.
 pub(crate) async fn mint_among(
     opened: &Opened,
     space: &SpaceId,
-    every_key: impl AsyncFnOnce(&Opened, &SpaceId) -> Result<Vec<Key>, KeyError>,
+    every_key: impl AsyncFnOnce(&Opened, &SpaceId) -> Result<Vec<Minted>, KeyError>,
 ) -> Result<Key, KeyError> {
     let synced = held(opened, space)?
         .status()
@@ -52,12 +55,18 @@ pub(crate) async fn mint_synced(
     next_key(opened, space, synced, every_key).await
 }
 
+/// A key in a copy of a space, with the member that created its object, if the object names one.
+pub(crate) struct Minted {
+    pub key: Key,
+    pub created_by: Option<String>,
+}
+
 /// The member's tag and the highest number among `every_key`'s keys with it, plus one.
 async fn next_key(
     opened: &Opened,
     space: &SpaceId,
     synced: bool,
-    every_key: impl AsyncFnOnce(&Opened, &SpaceId) -> Result<Vec<Key>, KeyError>,
+    every_key: impl AsyncFnOnce(&Opened, &SpaceId) -> Result<Vec<Minted>, KeyError>,
 ) -> Result<Key, KeyError> {
     let held = held(opened, space)?;
     let me = me(held).await?;
@@ -66,17 +75,24 @@ async fn next_key(
         .and_then(|r| r.tag)
         .and_then(|t| t.parse::<Tag>().ok())
         .ok_or(KeyError::NoTag { space: *space })?;
-    if !synced && freed(opened, held, me, tag).await? {
+    let keys: Vec<Minted> = every_key(opened, space)
+        .await?
+        .into_iter()
+        .filter(|minted| minted.key.tag == tag)
+        .collect();
+    let mine = me.to_string();
+    let created_one = keys
+        .iter()
+        .any(|minted| minted.created_by.as_deref() == Some(mine.as_str()));
+    if !synced && !created_one && freed(opened, held, me, tag).await? {
         return Err(KeyError::NotSynced {
             space: *space,
             tag: tag.to_string(),
         });
     }
-    let highest = every_key(opened, space)
-        .await?
-        .into_iter()
-        .filter(|key| key.tag == tag)
-        .map(|key| key.number)
+    let highest = keys
+        .iter()
+        .map(|minted| minted.key.number)
         .max()
         .unwrap_or(0);
     Ok(Key {
@@ -122,17 +138,32 @@ async fn freed(opened: &Opened, space: &Space, me: MemberId, tag: Tag) -> Result
         .any(|(member, held)| held == Some(tag) && member != me && !current.contains(&member)))
 }
 
-/// The key of every ticket in the open space `space` that holds one; a text that is no key is
-/// left out.
-async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Key>, KeyError> {
+/// The key of every ticket in the open space `space` that holds one, with its creator; a text
+/// that is no key is left out.
+async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Minted>, KeyError> {
     let tickets = opened
         .find(space, TICKETS, EVERY_TICKET, Vec::new())
         .await?;
     let mut keys = Vec::new();
     for ticket in &tickets {
-        if let Some(key) = ticket.get::<&str>("key")?.and_then(|k| k.parse().ok()) {
-            keys.push(key);
+        if let Some(minted) = minted(ticket, "createdBy")? {
+            keys.push(minted);
         }
     }
     Ok(keys)
+}
+
+/// The key of `object` and the member its field `creator` names, or `None` when its `key` is no
+/// key. A ticket and a goal name their creator in `createdBy`, a request in `openedBy`.
+pub(crate) fn minted(
+    object: &nocentraldb::Object,
+    creator: &str,
+) -> Result<Option<Minted>, KeyError> {
+    let Some(key) = object.get::<&str>("key")?.and_then(|k| k.parse().ok()) else {
+        return Ok(None);
+    };
+    Ok(Some(Minted {
+        key,
+        created_by: object.get::<&str>(creator)?.map(str::to_owned),
+    }))
 }
