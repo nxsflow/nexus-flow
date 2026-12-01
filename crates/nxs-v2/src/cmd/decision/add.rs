@@ -42,7 +42,8 @@ pub struct AddArgs {
     /// The https URL of the pull request whose code the decision describes.
     #[arg(long, value_name = "url")]
     pr: Option<String>,
-    /// Who decided; the writer's role from its role record when left out.
+    /// Who decided. Left out, it is the writer's role from its role record; a writer whose role
+    /// record says owner, or that has no role record, must give it.
     #[arg(long, value_name = "text")]
     decided_by: Option<String>,
     /// The day it was decided, YYYY-MM-DD; today's in UTC when left out.
