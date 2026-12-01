@@ -16,7 +16,7 @@
 //! up through `byV1Id`. The caller names only items that have a ticket, or the one this change
 //! creates. [`start_run`] writes the run the records link to.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use nocentraldb::{ObjectId, Value};
@@ -32,6 +32,8 @@ const RUNS: &str = "migrationRun";
 const RECORDS: &str = "migrationRecord";
 /// The collection of the notes.
 const NOTES: &str = "ticketsNote";
+/// The records by run, in position order.
+const BY_RUN: &str = "byRun";
 /// The tickets by v1 id.
 const BY_V1_ID: &str = "byV1Id";
 /// The prefix that tells a v1 author from a member id (RFC 0002, "Who created a ticket").
@@ -63,6 +65,18 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    fn parse(text: &str) -> Option<Outcome> {
+        [
+            Outcome::Applied,
+            Outcome::NoEffect,
+            Outcome::Dropped,
+            Outcome::Withheld,
+            Outcome::LateConflict,
+        ]
+        .into_iter()
+        .find(|o| o.as_str() == text)
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Outcome::Applied => "applied",
@@ -336,6 +350,131 @@ pub async fn write(
         .await?;
     moved.ids.extend(tickets);
     Ok(())
+}
+
+/// The scalar fields of a ticket that a v1 item's fields map to, text and then the priority.
+const TEXTS: &[&str] = &[
+    "type",
+    "title",
+    "description",
+    "design",
+    "completionCriterion",
+    "status",
+    "due",
+    "deferUntil",
+    "assignee",
+    "closingComment",
+    "closedAt",
+    "archivedAt",
+];
+
+/// A moved ticket as the space holds it, named by v1 ids: what verifying compares with v1's fold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MovedTicket {
+    pub key: String,
+    /// The scalar fields v1's item fields map to, those that are set.
+    pub fields: BTreeMap<String, Field>,
+    /// The parent's v1 id.
+    pub parent: Option<String>,
+    pub depends_on: BTreeSet<String>,
+    pub contributes_to: BTreeSet<String>,
+    pub mentions: BTreeSet<String>,
+    pub labels: BTreeSet<String>,
+    pub deleted: bool,
+}
+
+/// Every ticket of `moved` as the space holds it, by v1 id. A link to a ticket the run did not
+/// write is named by its object id.
+pub async fn moved(
+    opened: &Opened,
+    moved: &MovedTickets,
+) -> Result<BTreeMap<String, MovedTicket>, ReplayError> {
+    let space = repository(opened)?;
+    let v1: HashMap<ObjectId, &str> = moved
+        .ids
+        .iter()
+        .map(|(v1, id)| (*id, v1.as_str()))
+        .collect();
+    let name = |id: ObjectId| {
+        v1.get(&id)
+            .map_or_else(|| id.to_string(), |s| (*s).to_owned())
+    };
+    let mut tickets = BTreeMap::new();
+    for (v1_id, id) in &moved.ids {
+        let Some(object) = opened.get(&space, TICKETS, *id).await? else {
+            continue;
+        };
+        let mut ticket = MovedTicket {
+            key: object.get::<&str>("key")?.unwrap_or_default().to_owned(),
+            deleted: object.deleted(),
+            parent: object.get::<ObjectId>("parent")?.map(name),
+            ..MovedTicket::default()
+        };
+        for field in TEXTS {
+            if let Some(text) = object.get::<&str>(field)? {
+                ticket
+                    .fields
+                    .insert((*field).to_owned(), Field::Text(text.to_owned()));
+            }
+        }
+        if let Some(priority) = object.get::<i64>("priority")? {
+            ticket
+                .fields
+                .insert("priority".to_owned(), Field::Int(priority));
+        }
+        for (relation, set) in [
+            (Relation::DependsOn, &mut ticket.depends_on),
+            (Relation::ContributesTo, &mut ticket.contributes_to),
+            (Relation::Mentions, &mut ticket.mentions),
+        ] {
+            for value in object
+                .get::<&[Value]>(relation.field())?
+                .unwrap_or_default()
+            {
+                set.insert(name(ObjectId::try_from(value)?));
+            }
+        }
+        for value in object.get::<&[Value]>("labels")?.unwrap_or_default() {
+            ticket.labels.insert(<&str>::try_from(value)?.to_owned());
+        }
+        tickets.insert(v1_id.clone(), ticket);
+    }
+    Ok(tickets)
+}
+
+/// An op's migration record as the space holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredRecord {
+    pub origin: String,
+    pub position: i64,
+    pub kind: String,
+    pub item: String,
+    pub outcome: Outcome,
+}
+
+/// The records of the run `run`, in position order.
+pub async fn records(opened: &Opened, run: &str) -> Result<Vec<StoredRecord>, ReplayError> {
+    let space = repository(opened)?;
+    let run: ObjectId = run.parse().map_err(|_| ReplayError::UnknownItem {
+        v1_id: run.to_owned(),
+    })?;
+    let found = opened
+        .find(&space, RECORDS, BY_RUN, vec![Value::from(run)])
+        .await?;
+    let mut records = Vec::with_capacity(found.len());
+    for object in found {
+        let text = |name| -> Result<String, nocentraldb::Error> {
+            Ok(object.get::<&str>(name)?.unwrap_or_default().to_owned())
+        };
+        records.push(StoredRecord {
+            origin: text("origin")?,
+            position: object.get::<i64>("position")?.unwrap_or_default(),
+            kind: text("kind")?,
+            item: text("item")?,
+            outcome: Outcome::parse(&text("outcome")?).unwrap_or(Outcome::Applied),
+        });
+    }
+    Ok(records)
 }
 
 /// The repository space: the first open space, which must be held.

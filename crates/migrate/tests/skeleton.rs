@@ -8,7 +8,7 @@
 use std::path::Path;
 
 const RFC: &str = "RFC 0008";
-const WORKSPACE_DEPS: &[&str] = &["nexus-flow-core"];
+const WORKSPACE_DEPS: &[&str] = &["nexus-flow-core", "nexus-flow-store"];
 /// The v1 crates the crate itself may link: flow's reducer, for the replay's fold.
 const V1_FOLD: &[&str] = &["nexus-flow-core"];
 /// The workspace crates the tests may link besides [`WORKSPACE_DEPS`]: v1's foundation, whose

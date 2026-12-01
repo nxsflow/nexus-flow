@@ -2752,6 +2752,7 @@ name = "nexus-flow-migrate"
 version = "0.224.0"
 dependencies = [
  "nexus-flow-core",
+ "nexus-flow-store",
  "nxs-foundation",
  "rusqlite",
  "serde",

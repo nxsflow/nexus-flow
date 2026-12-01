@@ -16,6 +16,8 @@ toml.workspace = true
 # replayed": "with v1's own reducers"), in an in-memory v1 store; the reader above still reads v1's
 # data by its format (NXS-181).
 nexus-flow-core = { path = "../core" }
+# The store, which alone writes into NoCentralDB: the replay writes each op through its move write path.
+nexus-flow-store = { path = "../store" }
 
 # v1's foundation, for the tests only: they check that v1's own `assess_open` refuses a workspace the
 # move has marked (NEX-180). The crate itself reads v1's data by its format and links no v1 crate,
