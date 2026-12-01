@@ -2,16 +2,20 @@
 //! `Engine::decisions_full` with `--full`: the index of the decisions the filters select, oldest
 //! first, or the same decisions in full. A Markdown index line ends with the decision's handle, or
 //! with its object id where the local copy holds another decision of that handle, through
-//! `Engine::decisions_with_handle`, so every line names a key `nxs decision show` accepts.
+//! `Engine::decisions_with_handle`, so every line names a key `nxs decision show` accepts. An empty
+//! list prints `{"decisions":[]}` in JSON and one line in Markdown, so an empty answer is never
+//! empty output: that no decision is recorded, or with a filter that none matches.
 
 use std::path::Path;
 
 use clap::Args;
 use nexus_flow_seam::{DataDirError, DecisionFilter, DecisionIndexLine, Engine, Options};
+use serde::Serialize;
 
-use super::record::{Full, Line, List};
+use super::record::{Full, Gap, Line, List};
 use crate::block_on::block_on;
 use crate::error::CliError;
+use crate::output::Render;
 
 /// The arguments of `nxs decision list`; the filters combine.
 #[derive(Debug, Args)]
@@ -35,8 +39,28 @@ pub struct ListArgs {
 
 /// What `nxs decision list` reads: index lines, or decisions in full.
 pub enum Listed {
-    Index(List<Line>),
-    Full(List<Full>),
+    Index(Selected<Line>),
+    Full(Selected<Full>),
+}
+
+/// The decisions the filters selected, and whether any filter was given: the list as
+/// [`List`] prints it, and in Markdown a line of its own when it is empty.
+#[derive(Debug, Serialize)]
+pub struct Selected<T> {
+    #[serde(flatten)]
+    list: List<T>,
+    #[serde(skip)]
+    filtered: bool,
+}
+
+impl<T: Render + Gap + Serialize> Render for Selected<T> {
+    fn markdown(&self) -> String {
+        match (self.list.decisions.is_empty(), self.filtered) {
+            (false, _) => self.list.markdown(),
+            (true, false) => "No decisions are recorded.\n".to_owned(),
+            (true, true) => "No decision matches the filters.\n".to_owned(),
+        }
+    }
 }
 
 /// Reads the decisions `args` selects.
@@ -45,6 +69,8 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: ListArgs,
 ) -> Result<Listed, CliError> {
+    let filtered =
+        args.current || args.ticket.is_some() || args.topic.is_some() || args.since.is_some();
     let filter = DecisionFilter {
         current: args.current,
         ticket: args.ticket,
@@ -54,12 +80,18 @@ pub fn run(
     let engine = block_on(Engine::open_with(dir, options()?))?;
     if args.full {
         let decisions = block_on(engine.decisions_full(&filter))?;
-        return Ok(Listed::Full(List {
-            decisions: decisions.into_iter().map(Full::from).collect(),
+        return Ok(Listed::Full(Selected {
+            list: List {
+                decisions: decisions.into_iter().map(Full::from).collect(),
+            },
+            filtered,
         }));
     }
     let lines = block_on(engine.decisions(&filter))?;
-    Ok(Listed::Index(index(&engine, lines)?))
+    Ok(Listed::Index(Selected {
+        list: index(&engine, lines)?,
+        filtered,
+    }))
 }
 
 /// The index lines `lines` as `nxs decision list` prints them: each ends with its handle in
