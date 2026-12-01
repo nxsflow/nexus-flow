@@ -4,6 +4,8 @@
 //! admin of its space, and a space whose every ticket tag is held. Only the store may name the SDK
 //! (NEX-89), so these live here.
 //!
+//! [`relay`] starts NoCentralDB's in-process test relay, for the tests that sync through `nxs`.
+//!
 //! Every database here lives in a folder the caller names, with its keys in a file there: a test
 //! machine has no key store.
 
@@ -15,6 +17,9 @@ use crate::data_dir::DataDir;
 use crate::id::SpaceId;
 use crate::model;
 use crate::open::{open_db, DeviceKeys};
+
+#[cfg(feature = "test-support")]
+pub mod relay;
 
 /// Opens a new member's database in `folder`, with its keys in a file there.
 fn options(folder: &Path) -> OpenOptions {

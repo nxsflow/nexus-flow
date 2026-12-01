@@ -2,8 +2,9 @@
 //! further device", "Public surfaces this RFC brings"): the new device runs `nxs device join
 //! --request` on a machine of its own and prints its invitation; the developer's first device runs
 //! `nxs device pair <invitation>` and prints the answer; the new device runs `nxs device join
-//! --answer <code>` and belongs to the account. Each prints `member_id`, `account_fingerprint`
-//! and `state`, with the text the next step takes (decided by the owner, NXS-275). A device that
+//! --answer <code>` and belongs to the account. Each prints `member_id`, `account_fingerprint`,
+//! `account_identity` (NXS-294) and `state`, with the text the next step takes (decided by the
+//! owner, NXS-275). A device that
 //! already belongs to an account is refused with `conflict`.
 
 mod common;
@@ -41,7 +42,13 @@ fn a_second_device_joins_the_account_and_is_a_member_of_the_space() {
     let requested = json(&requested);
     assert_eq!(
         keys(&requested),
-        ["account_fingerprint", "invitation", "member_id", "state"],
+        [
+            "account_fingerprint",
+            "account_identity",
+            "invitation",
+            "member_id",
+            "state"
+        ],
         "{requested}"
     );
     assert_eq!(requested["state"], "waiting");
@@ -54,7 +61,13 @@ fn a_second_device_joins_the_account_and_is_a_member_of_the_space() {
     let paired = json(&paired);
     assert_eq!(
         keys(&paired),
-        ["account_fingerprint", "answer", "member_id", "state"],
+        [
+            "account_fingerprint",
+            "account_identity",
+            "answer",
+            "member_id",
+            "state"
+        ],
         "{paired}"
     );
     assert_eq!(paired["state"], "paired");
@@ -66,7 +79,13 @@ fn a_second_device_joins_the_account_and_is_a_member_of_the_space() {
     let completed = json(&completed);
     assert_eq!(
         keys(&completed),
-        ["account_fingerprint", "invitation", "member_id", "state"],
+        [
+            "account_fingerprint",
+            "account_identity",
+            "invitation",
+            "member_id",
+            "state"
+        ],
         "{completed}"
     );
     assert_eq!(completed["state"], "paired");

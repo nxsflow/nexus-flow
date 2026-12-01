@@ -73,6 +73,7 @@ fn row(member: &Member) -> Value {
         "tag": member.tag,
         "tag_shared": member.tag_shared,
         "account": member.account,
+        "account_identity": member.account_identity,
     })
 }
 
@@ -233,8 +234,8 @@ fn outside_a_repository_it_says_to_run_nxs_init() {
     fs::remove_dir_all(&base).unwrap();
 }
 
-/// The golden file `name`, with the device's member id, tag and account filled in: all three are
-/// drawn anew in every test, the tag picked by the member id.
+/// The golden file `name`, with the device's member id, tag, account and account identity filled
+/// in: all are drawn anew in every test, the tag picked by the member id.
 fn golden(name: &str, device: &Member) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
@@ -247,6 +248,13 @@ fn golden(name: &str, device: &Member) -> String {
             device.tag.as_deref().expect("the device has a tag"),
         )
         .replace("{account}", &device.account)
+        .replace(
+            "{account_identity}",
+            device
+                .account_identity
+                .as_deref()
+                .expect("the device's account has an identity"),
+        )
 }
 
 #[test]

@@ -6,8 +6,10 @@
 //! `members`.
 //!
 //! `list` prints every current member of the repository space, in member-id order, as an object
-//! with `member`, `kind`, `role`, `ticket`, `parent`, `tag`, `tag_shared` and `account`; `add`,
-//! `remove` and `retag` print the member they changed as the same object. A ticket is written
+//! with `member`, `kind`, `role`, `ticket`, `parent`, `tag`, `tag_shared`, `account` and
+//! `account_identity`; `add`, `remove` and `retag` print the member they changed as the same
+//! object. `account_identity` is the 64 hex digits a relay's allowlist admits the account by, on
+//! the members of this device's own account, and `null` on another's (NXS-294). A ticket is written
 //! `<space id>/<object id>`. `pair` pairs a pm session into this device's account as an agent and
 //! prints `response`, which pm completes its pairing with; pm joins no space by it.
 
@@ -91,6 +93,7 @@ pub struct Row {
     tag: Option<String>,
     tag_shared: bool,
     account: String,
+    account_identity: Option<String>,
 }
 
 /// What `nxs member` prints: one member for `add`, `remove` and `retag`, every member for
@@ -150,6 +153,7 @@ impl From<Member> for Row {
             tag: member.tag,
             tag_shared: member.tag_shared,
             account: member.account,
+            account_identity: member.account_identity,
         }
     }
 }
@@ -166,12 +170,12 @@ impl Render for Printed {
             }
         };
         let mut text = String::from(
-            "| member | kind | role | ticket | parent | tag | tag_shared | account |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n",
+            "| member | kind | role | ticket | parent | tag | tag_shared | account | account_identity |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
         );
         for row in rows {
             let cell = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
             text.push_str(&format!(
-                "| `{}` | {} | {} | {} | {} | {} | {} | {} |\n",
+                "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} |\n",
                 row.member,
                 row.kind,
                 cell(&row.role),
@@ -179,7 +183,8 @@ impl Render for Printed {
                 cell(&row.parent),
                 cell(&row.tag),
                 row.tag_shared,
-                row.account
+                row.account,
+                cell(&row.account_identity)
             ));
         }
         text
