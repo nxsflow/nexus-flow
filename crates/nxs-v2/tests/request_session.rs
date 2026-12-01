@@ -1,4 +1,4 @@
-//! NXS-160: a role session running any `nxs request` command is refused with `forbidden` (RFC
+//! NXS-160, NXS-161: a role session running any `nxs request` command is refused with `forbidden` (RFC
 //! 0009, "Members and roles"): the request commands run as the session `NXS_SESSION` names, and
 //! a role session is not a member of the coordination space. This file's one test sets the
 //! process's environment, so no other test reads it while it changes.
@@ -40,6 +40,18 @@ fn a_role_session_running_any_request_command_is_refused_with_forbidden() {
         nxs(&base, &repo, &["request", "list"]),
         nxs(&base, &repo, &["request", "show", &key]),
         nxs(&base, &repo, &["request", "comment", &key, "--body", "Hi"]),
+        nxs(&base, &repo, &["request", "accept", &key]),
+        nxs(
+            &base,
+            &repo,
+            &["request", "decline", &key, "--reason", "No"],
+        ),
+        nxs(&base, &repo, &["request", "done", &key]),
+        nxs(
+            &base,
+            &repo,
+            &["request", "reopen", &key, "--reason", "Again"],
+        ),
     ];
     std::env::remove_var("NXS_SESSION");
 

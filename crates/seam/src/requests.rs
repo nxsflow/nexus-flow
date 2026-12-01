@@ -1,11 +1,12 @@
 //! The requests module on the seam (RFC 0009, "Public surfaces this RFC brings"): an open engine
-//! creates, lists, shows and comments on the requests of the coordination space, the counterparts
-//! of `nxs request create`, `list`, `show` and `comment`. Every call acts for the repository a
+//! creates, lists, shows, comments on and moves the requests of the coordination space, the
+//! counterparts of `nxs request create`, `list`, `show`, `comment`, and `accept`, `decline`, `done`
+//! and `reopen`. Every call acts for the repository a
 //! caller passes, as RFC 0009 asks: `nxs` passes the checkout's, which [`Engine::repository`]
 //! gives, and manufakt.io the one the person chooses from [`Engine::repositories`].
 
 use nexus_flow_store::requests::{
-    self, NewRequest, Repository, Request, RequestDetail, RequestFilter,
+    self, NewRequest, Repository, Request, RequestDetail, RequestFilter, RequestTransition,
 };
 
 use crate::engine::{Engine, Error};
@@ -66,5 +67,27 @@ impl Engine {
         body: &str,
     ) -> Result<RequestDetail, Error> {
         Ok(requests::comment_request(&self.opened, repository, request, body).await?)
+    }
+
+    /// Takes `transition` on the request `request` names, by key or object id, as `repository`,
+    /// with `text` as its reason or comment, and returns the request as [`Engine::request`] does
+    /// (RFC 0009, "Status"). The request's status and a thread entry of kind `status` are written
+    /// in one change. A transition `nxs`'s rule has no row for, or one the other side takes, is
+    /// refused with [`RequestError::TransitionNotAllowed`]; a decline or a reopen without a
+    /// reason with [`RequestError::Missing`]. A refusal writes nothing.
+    ///
+    /// [`RequestError::TransitionNotAllowed`]: nexus_flow_store::requests::RequestError::TransitionNotAllowed
+    /// [`RequestError::Missing`]: nexus_flow_store::requests::RequestError::Missing
+    pub async fn request_transition(
+        &self,
+        repository: &Repository,
+        request: &str,
+        transition: RequestTransition,
+        text: Option<&str>,
+    ) -> Result<RequestDetail, Error> {
+        Ok(
+            requests::transition_request(&self.opened, repository, request, transition, text)
+                .await?,
+        )
     }
 }
