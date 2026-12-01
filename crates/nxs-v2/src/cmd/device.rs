@@ -2,12 +2,14 @@
 //! <invitation>` (RFC 0001, "Joining a further device", "Public surfaces this RFC brings"),
 //! through the seam's `Engine::device_join_request`, `device_join_complete` and `device_pair`.
 //!
-//! Each prints `member_id`, `account_fingerprint` and `state`, `waiting` or `paired`, with the
-//! text the next step takes (decided by the owner, NXS-275):
+//! Each prints `member_id`, `account_fingerprint`, `account_identity` and `state`, `waiting` or
+//! `paired`, with the text the next step takes (decided by the owner, NXS-275). The identity, 64
+//! lowercase hex digits, is what a relay's allowlist admits the account by (NXS-294):
 //!
 //! - `join --request`, on the new device, opens its database for pairing and adds `invitation`,
 //!   which `device pair` takes. `member_id` is `null` until NoCentralDB can say it (RFC 0001,
-//!   R16), and `account_fingerprint` is `null`: the device has no account yet. A device that
+//!   R16), and `account_fingerprint` and `account_identity` are `null`: the device has no account
+//!   yet. A device that
 //!   belongs to an account already is refused with `conflict`.
 //! - `pair`, on a device of the account, pairs the new device and adds `answer`, which `join
 //!   --answer` takes. NoCentralDB adds the new device as admin to every space where this device
@@ -64,6 +66,7 @@ pub enum Printed {
     Joining {
         member_id: Option<String>,
         account_fingerprint: Option<String>,
+        account_identity: Option<String>,
         state: &'static str,
         invitation: String,
     },
@@ -71,6 +74,7 @@ pub enum Printed {
     Paired {
         member_id: Option<String>,
         account_fingerprint: Option<String>,
+        account_identity: Option<String>,
         state: &'static str,
         answer: String,
     },
@@ -102,6 +106,7 @@ impl From<DeviceJoining> for Printed {
         Printed::Joining {
             member_id: joining.member_id,
             account_fingerprint: joining.account_fingerprint,
+            account_identity: joining.account_identity,
             state: joining.state.as_str(),
             invitation: joining.invitation,
         }
@@ -113,6 +118,7 @@ impl From<DevicePaired> for Printed {
         Printed::Paired {
             member_id: paired.member_id,
             account_fingerprint: paired.account_fingerprint,
+            account_identity: paired.account_identity,
             state: paired.state.as_str(),
             answer: paired.answer,
         }
@@ -129,6 +135,7 @@ impl Render for Printed {
             Printed::Joining {
                 member_id,
                 account_fingerprint,
+                account_identity,
                 state,
                 invitation,
             } => {
@@ -138,20 +145,23 @@ impl Render for Printed {
                     "This device belongs to the account. An admin of a space it is not in yet adds it with `nxs member add <invitation>`."
                 };
                 format!(
-                    "- member_id {}\n- account_fingerprint {}\n- state {state}\n- invitation `{invitation}`\n\n{next}\n",
+                    "- member_id {}\n- account_fingerprint {}\n- account_identity {}\n- state {state}\n- invitation `{invitation}`\n\n{next}\n",
                     shown(member_id, "unknown yet"),
                     shown(account_fingerprint, "none yet"),
+                    shown(account_identity, "none yet"),
                 )
             }
             Printed::Paired {
                 member_id,
                 account_fingerprint,
+                account_identity,
                 state,
                 answer,
             } => format!(
-                "- member_id {}\n- account_fingerprint {}\n- state {state}\n- answer `{answer}`\n\nHand the answer to the new device, which completes its pairing with `nxs device join --answer <code>`.\n",
+                "- member_id {}\n- account_fingerprint {}\n- account_identity {}\n- state {state}\n- answer `{answer}`\n\nHand the answer to the new device, which completes its pairing with `nxs device join --answer <code>`.\n",
                 shown(member_id, "unknown: it was added to no space"),
                 shown(account_fingerprint, "none"),
+                shown(account_identity, "none"),
             ),
         }
     }

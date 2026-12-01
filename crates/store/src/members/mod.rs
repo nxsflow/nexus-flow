@@ -135,6 +135,10 @@ pub struct Member {
     /// The fingerprint of the account its certificate chain leads to: twelve blocks of five
     /// digits, as a person compares it.
     pub account: String,
+    /// The identity of that account, 64 lowercase hex digits, by which a relay's allowlist admits
+    /// it (NoCentralDB RFC 0015), when it is this device's own account; `None` for another's,
+    /// which NoCentralDB does not tell a member.
+    pub account_identity: Option<String>,
 }
 
 /// Why a member could not be added, removed or listed.
@@ -424,9 +428,13 @@ pub async fn list(opened: &Opened) -> Result<Vec<Member>, MemberError> {
 
 /// The current members of `space`, in member-id order, with their records.
 pub(crate) async fn list_in(db: &Db, space: &Space) -> Result<Vec<Member>, MemberError> {
+    let own = Own {
+        account: db.invitation().await.fingerprint().to_string(),
+        identity: db.account().identity(),
+    };
     let mut members = Vec::new();
     for info in space.members().list().await? {
-        members.push(member(db, space, &info).await?);
+        members.push(member(db, space, &info, &own).await?);
     }
     let holders = |tag: &str| {
         members
@@ -531,9 +539,26 @@ async fn listed(db: &Db, space: &Space, member: MemberId) -> Result<Member, Memb
         .ok_or(MemberError::NotFound { member })
 }
 
+/// This device's own account: its fingerprint and its identity.
+struct Own {
+    account: String,
+    identity: Option<String>,
+}
+
 /// The member `info` describes, with its record in `space`.
-async fn member(db: &Db, space: &Space, info: &MemberInfo) -> Result<Member, MemberError> {
+async fn member(
+    db: &Db,
+    space: &Space,
+    info: &MemberInfo,
+    own: &Own,
+) -> Result<Member, MemberError> {
     let record = record::read(db, space, info.id).await?;
+    let account = info.account.to_string();
+    let account_identity = if account == own.account {
+        own.identity.clone()
+    } else {
+        None
+    };
     Ok(Member {
         member: info.id.to_string(),
         kind: kind(info.kind),
@@ -542,7 +567,8 @@ async fn member(db: &Db, space: &Space, info: &MemberInfo) -> Result<Member, Mem
         parent: None,
         tag: record.and_then(|r| r.tag),
         tag_shared: false,
-        account: info.account.to_string(),
+        account,
+        account_identity,
     })
 }
 

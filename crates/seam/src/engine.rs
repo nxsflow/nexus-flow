@@ -40,10 +40,11 @@
 //! [`Engine::goal_add`], [`Engine::goal_status`] and [`Engine::goal_edit`], the counterparts of
 //! `nxs goal add`, `nxs goal status` and `nxs goal edit`.
 //!
-//! An open engine creates, lists, shows and comments on the requests of the coordination space,
-//! acting for the repository a caller passes (RFC 0009): [`Engine::request_create`],
-//! [`Engine::requests`], [`Engine::request`] and [`Engine::request_comment`], the counterparts of
-//! `nxs request create`, `list`, `show` and `comment`. [`Engine::repository`] gives the record of
+//! An open engine creates, lists, shows, comments on and moves the requests of the coordination
+//! space, acting for the repository a caller passes (RFC 0009): [`Engine::request_create`],
+//! [`Engine::requests`], [`Engine::request`], [`Engine::request_comment`] and
+//! [`Engine::request_transition`], the counterparts of `nxs request create`, `list`, `show`,
+//! `comment`, and `accept`, `decline`, `done` and `reopen`. [`Engine::repository`] gives the record of
 //! the checkout's repository, the one `nxs` acts for.
 //!
 //! An open engine syncs through the relay the device's settings name (RFC 0001, "Sync"):
@@ -106,7 +107,7 @@ pub enum Error {
     /// The repository, its `nexus-flow.toml` or the database could not be opened, or the session
     /// is not running.
     Open(InitError),
-    /// Sync did not finish: no relay is set, or the timeout passed.
+    /// Sync did not finish: no relay is set, the timeout passed, or the relay refused changes.
     Sync(SyncError),
     /// The engine was opened on a space without a checkout, so it has no `factory/` to install
     /// into.

@@ -1,9 +1,10 @@
 //! `nxs request` (RFC 0009, "Public surfaces this RFC brings"): one noun and a verb, each acting
 //! for the repository `nexus-flow.toml` names, which `Engine::repository` gives. `create` writes a
 //! request through `Engine::request_create`, `list` reads them through `Engine::requests`, `show`
-//! reads one through `Engine::request`, and `comment` adds a thread entry through
-//! `Engine::request_comment`. `create`, `show` and `comment` print the request as `show` does,
-//! `list` the requests as rows ([`record`]). No verb edits or deletes a thread entry.
+//! reads one through `Engine::request`, `comment` adds a thread entry through
+//! `Engine::request_comment`, and `accept`, `decline`, `done` and `reopen` move the request by
+//! `nxs`'s rule through `Engine::request_transition` ([`status`]). Every verb but `list` prints the
+//! request as `show` does, and `list` the requests as rows ([`record`]). No verb edits or deletes a thread entry.
 //!
 //! The request commands run as the member a command runs as (RFC 0001, "Reading and writing"):
 //! the session `NXS_SESSION` names when it is set, otherwise the device. A role session is
@@ -13,7 +14,7 @@ use std::io::Read;
 use std::path::Path;
 
 use clap::Subcommand;
-use nexus_flow_seam::{DataDirError, Engine, Options, Repository, SessionId};
+use nexus_flow_seam::{DataDirError, Engine, Options, Repository, RequestTransition, SessionId};
 
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
@@ -22,6 +23,7 @@ use crate::Outcome;
 
 mod basic;
 mod record;
+mod status;
 
 /// The verbs of `nxs request`.
 #[derive(Debug, Subcommand)]
@@ -35,6 +37,14 @@ pub enum RequestCommand {
     Show(basic::ShowArgs),
     /// Add a comment to a request's thread.
     Comment(basic::CommentArgs),
+    /// Accept an open request addressed to this repository.
+    Accept(status::CommentedArgs),
+    /// Decline an open or accepted request addressed to this repository, with a reason.
+    Decline(status::ReasonedArgs),
+    /// Mark an accepted request addressed to this repository done.
+    Done(status::CommentedArgs),
+    /// Reopen a declined or done request this repository asked, with a reason.
+    Reopen(status::ReasonedArgs),
 }
 
 /// Runs `nxs request <verb>` in `dir`, with `stdin` for a body read from it.
@@ -54,6 +64,18 @@ pub fn run(
         RequestCommand::Comment(args) => {
             basic::comment(dir, options, args, stdin).map(|r| format.render(&r))
         }
+        RequestCommand::Accept(args) => args
+            .run(dir, options, RequestTransition::Accept)
+            .map(|r| format.render(&r)),
+        RequestCommand::Decline(args) => args
+            .run(dir, options, RequestTransition::Decline)
+            .map(|r| format.render(&r)),
+        RequestCommand::Done(args) => args
+            .run(dir, options, RequestTransition::Done)
+            .map(|r| format.render(&r)),
+        RequestCommand::Reopen(args) => args
+            .run(dir, options, RequestTransition::Reopen)
+            .map(|r| format.render(&r)),
     };
     match printed {
         Ok(stdout) => Outcome {

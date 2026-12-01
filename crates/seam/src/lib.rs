@@ -33,14 +33,14 @@ pub use nexus_flow_store::repo_root::RootError;
 pub use nexus_flow_store::requests::{
     Coordination, CoordinationError, Direction, NewRequest, NotARequestStatus, Repository, Request,
     RequestDetail, RequestError, RequestFilter, RequestGoal, RequestStatus, RequestTicket,
-    ThreadEntry,
+    RequestTransition, ThreadEntry,
 };
 pub use nexus_flow_store::session::{
     Ended as SessionEnded, PairingStarted as SessionPairingStarted, SessionError,
     Started as SessionStarted,
 };
 pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};
-pub use nexus_flow_store::sync::{Behind, SpaceBehind, SyncError, SyncStatus};
+pub use nexus_flow_store::sync::{Behind, SpaceBehind, SpaceRefused, SyncError, SyncStatus};
 pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
 pub use nexus_flow_store::tickets::{
     ArchiveReason, BatchResult, Derived, Edge, FocusGoal, GoalReference, Holder, NewNote,
