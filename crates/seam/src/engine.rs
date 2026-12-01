@@ -74,6 +74,7 @@ use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
 use nexus_flow_store::session::{self, Ended, PairingStarted, SessionError, Started};
 use nexus_flow_store::space::{DeviceKeys, InitError};
+use nexus_flow_store::subscribe::{self, Subscription};
 use nexus_flow_store::sync::{self, SyncError, SyncStatus};
 use nexus_flow_store::tickets::TicketError;
 
@@ -450,6 +451,15 @@ impl Engine {
     /// several decisions is an error that lists their object ids.
     pub async fn decision(&self, key: &DecisionKey) -> Result<Decision, Error> {
         Ok(decisions::show(&self.opened, key).await?)
+    }
+
+    /// A stream of changes to the local database, from now on, for a view that redraws (RFC
+    /// 0001, "The library seam", R3): one [`Change`](crate::Change) per fold, with its space
+    /// and whether it was this member's own write or came by sync, bursts coalesced. It never
+    /// touches the network; a change sync brings arrives once it is in the local database.
+    /// Dropping it stops it.
+    pub fn subscribe(&self) -> Subscription {
+        subscribe::subscribe(&self.opened)
     }
 
     /// Waits until nothing in the open spaces is behind or unconfirmed, and reports the sync
