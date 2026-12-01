@@ -1,11 +1,10 @@
 //! `nxs sync` (RFC 0001, "Sync"; "Public surfaces this RFC brings"): `--relay <url>` stores the
 //! device's relay in the data directory, never in `nexus-flow.toml`; `--status` prints `member`,
-//! `relay`, `unconfirmed` and `synced_at` from the local database without the network; a plain
-//! command never waits for sync; `--watch` keeps the database open.
+//! `relay`, `unconfirmed`, `synced_at` and `refused` from the local database without the network;
+//! a plain command never waits for sync; `--watch` keeps the database open.
 //!
-//! No NoCentralDB relay is published for an embedder's tests (NEX-227): the relay here is a TCP
-//! listener that counts connections and never answers. A write reaching another member waits for
-//! NEX-228.
+//! The relay here is a TCP listener that counts connections and never answers; `sync_relay.rs`
+//! syncs through NoCentralDB's test relay (NXS-228).
 
 mod common;
 
@@ -118,7 +117,7 @@ fn a_relay_url_that_is_not_ws_or_wss_is_refused_and_not_stored() {
 }
 
 #[test]
-fn status_prints_member_relay_unconfirmed_and_synced_at_without_the_network() {
+fn status_prints_member_relay_unconfirmed_synced_at_and_refused_without_the_network() {
     let (base, repo) = repository("sync-status");
     let relay = SilentRelay::start();
     set_relay(&base, &repo, &relay.url);
@@ -132,14 +131,16 @@ fn status_prints_member_relay_unconfirmed_and_synced_at_without_the_network() {
     assert!(
         at("member") < at("relay")
             && at("relay") < at("unconfirmed")
-            && at("unconfirmed") < at("synced_at"),
+            && at("unconfirmed") < at("synced_at")
+            && at("synced_at") < at("refused"),
         "{text}"
     );
-    assert_eq!(status.as_object().unwrap().len(), 4, "{text}");
+    assert_eq!(status.as_object().unwrap().len(), 5, "{text}");
     assert_eq!(status["member"].as_str().map(str::len), Some(64));
     assert_eq!(status["relay"], relay.url.as_str());
     assert!(status["unconfirmed"].as_u64().unwrap() > 0, "{status}");
     assert!(status["synced_at"].is_null(), "{status}");
+    assert_eq!(status["refused"], serde_json::json!([]), "{status}");
     thread::sleep(Duration::from_millis(500));
     assert_eq!(relay.connections(), 0, "--status went online");
     fs::remove_dir_all(&base).unwrap();

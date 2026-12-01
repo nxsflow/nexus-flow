@@ -1,0 +1,6 @@
+# 2026-11-30 · NXS-228 · A space the relay refused ends sync in refused, with the code of its first refused change
+
+- Decided by: coder on NXS-228; the output (`refused` kind, `--status` field) is provisional until the owner approves the PR
+- Why: NoCentralDB 0.2.0-beta.2 no longer counts a refused change as unconfirmed, so a relay that refuses the creator made `nxs sync` finish and record `synced_at` for a space that never left the device. `Engine::sync` now ends in `SyncError::Refused` once nothing else is behind, records no sync, and `nxs sync` fails with the error kind `refused` (exit 1). `SyncStatus` and `nxs sync --status` carry `refused`: one entry per space with `space`, `code` and `changes`. The code is that of the space's first refused change, the cause: after refusing a genesis with `not_allowed`, the relay refuses each later change of the space with `unknown_space`. Refused changes stay on the device for good (NoCentralDB RFC 0002), so every later sync of that member reports them again.
+- Instead of: one entry per space and code, which shows `unknown_space` beside `not_allowed` for one cause; reporting the refusal only in the error, which leaves `--status`, the off-network view RFC 0001 names, silent; or `validation`/`io`, which an agent cannot tell from a bad setting or a failed disk.
+- Topics: sync, nxs, errors, relay

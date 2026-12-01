@@ -6,9 +6,8 @@
 //! `not_accessible`, with its label, for one that does not. `--serves` has tests of its own
 //! (`tests/ticket_serves.rs`). A refusal is v1's error object and writes nothing.
 //!
-//! No relay syncs two databases in a test (NEX-228), so the member of both spaces and the member
-//! of one are two devices: one that initialised both repositories, and one that holds only its
-//! own.
+//! The member of both spaces and the member of one are two devices that never sync: one that
+//! initialised both repositories, and one that holds only its own.
 
 mod common;
 

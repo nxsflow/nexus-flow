@@ -106,7 +106,7 @@ pub enum Error {
     /// The repository, its `nexus-flow.toml` or the database could not be opened, or the session
     /// is not running.
     Open(InitError),
-    /// Sync did not finish: no relay is set, or the timeout passed.
+    /// Sync did not finish: no relay is set, the timeout passed, or the relay refused changes.
     Sync(SyncError),
     /// The engine was opened on a space without a checkout, so it has no `factory/` to install
     /// into.

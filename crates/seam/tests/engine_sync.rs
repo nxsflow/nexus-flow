@@ -3,8 +3,8 @@
 //! behind or unconfirmed, within a timeout, and `sync_status` reads the local database without
 //! the network. `set_relay` sets the device's relay in the data directory.
 //!
-//! No NoCentralDB relay is published for an embedder's tests (NEX-227): the relay here is a TCP
-//! listener that counts connections and never answers.
+//! The relay here is a TCP listener that counts connections and never answers; NoCentralDB's
+//! test relay syncs `nxs sync` end to end in nxs-v2's `sync_relay.rs` (NXS-228).
 
 mod common;
 

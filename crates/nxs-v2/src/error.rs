@@ -2,7 +2,8 @@
 //! `{"error":{"kind":"<code>","msg":"<message>"}}` on stdout with exit code 1, where `kind` is a
 //! stable code an agent matches on and `msg` is for a person. With `--md`, `error: <msg>` goes to
 //! stderr instead, as v1's human output does. The codes are v1's, `no_key_store` (NEX-224) and
-//! `timeout` (NEX-102); the member commands use v1's `forbidden` and `not_found` (NEX-99), and
+//! `timeout` (NEX-102) and
+//! `refused` (NXS-228); the member commands use v1's `forbidden` and `not_found` (NEX-99), and
 //! `no_free_tag` from RFC 0002 (NEX-108), and `nxs ticket close` RFC 0002's `close_needs_work` and
 //! `close_needs_replacement` (NEX-113); a retired v1 entry point is `retired_entry_point`
 //! (RFC 0008, NEX-191); `nxs decision add` refuses with
@@ -42,6 +43,9 @@ pub enum Kind {
     NoKeyStore,
     /// `nxs sync --timeout` passed while something was still behind or unconfirmed (NEX-102).
     Timeout,
+    /// The relay refused changes of a space, such as a relay that does not allow the space's
+    /// creator, so they stay on this device (NXS-228).
+    Refused,
     /// This member may not do it, such as a member that is not an admin adding or removing one.
     Forbidden,
     /// What the command names does not exist, such as a member that is not one.
@@ -87,6 +91,7 @@ impl Kind {
             Kind::Io => "io",
             Kind::NoKeyStore => "no_key_store",
             Kind::Timeout => "timeout",
+            Kind::Refused => "refused",
             Kind::Forbidden => "forbidden",
             Kind::NotFound => "not_found",
             Kind::NoFreeTag => "no_free_tag",
@@ -164,6 +169,7 @@ impl From<Error> for CliError {
             Error::Open(open) => open_kind(open),
             Error::Sync(SyncError::TimedOut(_)) => Kind::Timeout,
             Error::Sync(SyncError::NoRelay) => Kind::Validation,
+            Error::Sync(SyncError::Refused(_)) => Kind::Refused,
             Error::Sync(SyncError::Open(open)) => open_kind(open),
             // nxs opens a repository, which always has a checkout.
             Error::NoCheckout => Kind::Validation,

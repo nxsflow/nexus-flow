@@ -48,6 +48,19 @@ pub struct Status {
     unconfirmed: u64,
     /// When a sync last found nothing behind or unconfirmed, in RFC 3339 UTC; `null` until then.
     synced_at: Option<String>,
+    /// The spaces whose changes the relay refused, such as a space whose creator the relay does
+    /// not allow; empty when it refused nothing (NXS-228).
+    refused: Vec<Refused>,
+}
+
+/// One space whose changes the relay refused.
+#[derive(Debug, Serialize)]
+pub struct Refused {
+    space: String,
+    /// The relay's code for the space's first refused change, such as `not_allowed`.
+    code: String,
+    /// How many of this member's changes in the space the relay refused.
+    changes: u64,
 }
 
 /// Runs `nxs sync` in `dir`.
@@ -95,6 +108,15 @@ impl From<SyncStatus> for Status {
             relay: status.relay.map(|r| r.to_string()),
             unconfirmed: status.unconfirmed,
             synced_at: status.synced_at.map(rfc3339),
+            refused: status
+                .refused
+                .into_iter()
+                .map(|r| Refused {
+                    space: r.space.to_string(),
+                    code: r.code,
+                    changes: r.changes,
+                })
+                .collect(),
         }
     }
 }
@@ -114,8 +136,15 @@ impl Render for Status {
             Some(at) => format!("last synced at {at}"),
             None => "never synced".to_owned(),
         };
+        let refused = self.refused.iter().map(|r| {
+            format!(
+                "space `{}`: the relay refused {} changes, first with `{}`; they stay on this device",
+                r.space, r.changes, r.code
+            )
+        });
         [member, relay, unconfirmed, synced]
-            .iter()
+            .into_iter()
+            .chain(refused)
             .map(|line| format!("- {line}\n"))
             .collect()
     }

@@ -2,10 +2,9 @@
 //! the relay its settings name. A command opens it and never waits; `sync` waits until nothing is
 //! behind or unconfirmed, within a timeout; `status` reads the local database alone.
 //!
-//! No NoCentralDB relay is published for an embedder's tests (NEX-227), so the relay here is a
-//! TCP listener that counts the connections it is offered and never answers: enough to see that a
-//! command connects, that it does not wait, and that `status` makes no network call. A write
-//! reaching another member through a real relay waits for NEX-228.
+//! The relay here is a TCP listener that counts the connections it is offered and never answers:
+//! enough to see that a command connects, that it does not wait, and that `status` makes no
+//! network call. `sync_end_to_end.rs` syncs through NoCentralDB's test relay (NXS-228).
 
 mod common;
 
