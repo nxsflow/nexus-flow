@@ -39,7 +39,7 @@ pub enum DecisionError {
     /// The decision it would supersede was made after it, on `date`.
     SupersedesLater { key: String, date: String },
     /// Who decided is not given, and the writer's role record does not say it: the member has
-    /// none, or the ticket it names cannot be read.
+    /// none, its role is `owner` or missing, or the ticket it names cannot be read.
     NoRole,
     /// No decision of that handle or object id is in the local copy.
     Unknown { key: String },
@@ -106,7 +106,7 @@ impl fmt::Display for DecisionError {
                  decisions made on or before its own date"
             ),
             DecisionError::NoRole => {
-                f.write_str("this member's role record does not say who decided: name who decided")
+                f.write_str("this member's role record does not say who decided: pass --decided-by")
             }
             DecisionError::Unknown { key } => {
                 write!(f, "no decision {key} is in the local copy")
