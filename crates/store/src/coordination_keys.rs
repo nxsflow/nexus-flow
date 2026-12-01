@@ -20,7 +20,7 @@ use nocentraldb::{ObjectId, Value};
 use crate::id::SpaceId;
 use crate::opened::Opened;
 use crate::requests::repositories;
-use crate::tickets::keys::{self, Key, KeyError};
+use crate::tickets::keys::{self, Key, KeyError, Minted};
 
 /// The collection of the goals (RFC 0005, "The goal").
 pub const GOALS: &str = "goalsGoal";
@@ -53,7 +53,8 @@ pub struct Keyed {
 }
 
 /// The key of the next goal or request the database's member creates in the open coordination
-/// space `space`. A freed tag is refused until the copy has synced, as for a ticket.
+/// space `space`. A freed tag is refused until the copy has synced or holds a key the member
+/// created with it, as for a ticket.
 pub async fn mint(opened: &Opened, space: &SpaceId) -> Result<Key, KeyError> {
     keys::mint_among(opened, space, every_key).await
 }
@@ -64,16 +65,17 @@ pub async fn resolve(opened: &Opened, space: &SpaceId, text: &str) -> Result<Key
     Ok(Keyed { collection, id })
 }
 
-/// The key of every goal and request of the open space `space` that holds one; a text that is no
-/// key is left out.
-async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Key>, KeyError> {
-    let mut objects = Vec::new();
+/// The key of every goal and request of the open space `space` that holds one, with its creator:
+/// a goal's `createdBy`, a request's `openedBy`. A text that is no key is left out.
+async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Minted>, KeyError> {
+    let mut keys = Vec::new();
     for status in GOAL_STATUSES {
-        objects.extend(
-            opened
-                .find(space, GOALS, GOALS_BY_STATUS, vec![Value::from(*status)])
-                .await?,
-        );
+        let goals = opened
+            .find(space, GOALS, GOALS_BY_STATUS, vec![Value::from(*status)])
+            .await?;
+        for goal in &goals {
+            keys.extend(keys::minted(goal, "createdBy")?);
+        }
     }
     let repositories = opened
         .find(
@@ -86,13 +88,9 @@ async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Key>, KeyErro
     for repository in &repositories {
         for status in REQUEST_STATUSES {
             let equal = vec![Value::from(repository.id()), Value::from(*status)];
-            objects.extend(opened.find(space, REQUESTS, REQUESTS_BY_TO, equal).await?);
-        }
-    }
-    let mut keys = Vec::new();
-    for object in &objects {
-        if let Some(key) = object.get::<&str>("key")?.and_then(|k| k.parse().ok()) {
-            keys.push(key);
+            for request in &opened.find(space, REQUESTS, REQUESTS_BY_TO, equal).await? {
+                keys.extend(keys::minted(request, "openedBy")?);
+            }
         }
     }
     Ok(keys)
