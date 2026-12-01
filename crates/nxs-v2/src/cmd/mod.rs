@@ -11,6 +11,7 @@ pub mod merge_gate;
 pub mod merge_gate_decide;
 pub mod prime;
 pub mod repository;
+pub mod request;
 pub mod session;
 pub mod space;
 pub mod sync;
