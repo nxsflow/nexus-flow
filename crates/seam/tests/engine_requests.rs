@@ -115,34 +115,17 @@ fn an_engine_moves_a_request_by_nxss_rule_for_the_side_it_acts_for() {
         .request
         .key;
 
-    let by_asking = block_on(app.request_transition(
-        &asking,
-        &key,
-        RequestTransition::Accept,
-        None,
-    ))
-    .unwrap_err();
-    let accepted = block_on(infra.request_transition(
-        &asked,
-        &key,
-        RequestTransition::Accept,
-        Some("On it"),
-    ))
-    .unwrap();
-    let again = block_on(infra.request_transition(
-        &asked,
-        &key,
-        RequestTransition::Accept,
-        None,
-    ))
-    .unwrap_err();
-    let no_reason = block_on(infra.request_transition(
-        &asked,
-        &key,
-        RequestTransition::Decline,
-        None,
-    ))
-    .unwrap_err();
+    let by_asking =
+        block_on(app.request_transition(&asking, &key, RequestTransition::Accept, None))
+            .unwrap_err();
+    let accepted =
+        block_on(infra.request_transition(&asked, &key, RequestTransition::Accept, Some("On it")))
+            .unwrap();
+    let again = block_on(infra.request_transition(&asked, &key, RequestTransition::Accept, None))
+        .unwrap_err();
+    let no_reason =
+        block_on(infra.request_transition(&asked, &key, RequestTransition::Decline, None))
+            .unwrap_err();
 
     assert!(
         matches!(

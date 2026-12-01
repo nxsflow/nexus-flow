@@ -55,7 +55,12 @@ impl Group {
         for name in ["app", "web"] {
             let mut joining =
                 block_on(opened::repository(&base.join(name), &data, keys(&data))).unwrap();
-            block_on(requests::join(&mut joining, created.coordination, Some(name))).unwrap();
+            block_on(requests::join(
+                &mut joining,
+                created.coordination,
+                Some(name),
+            ))
+            .unwrap();
         }
         Group { base, data }
     }
@@ -118,7 +123,10 @@ impl Group {
             Open => &[],
             Accepted => &[("infra", Accept, None)],
             Declined => &[("infra", Decline, Some("Out of scope"))],
-            Done => &[("infra", Accept, None), ("infra", RequestTransition::Done, None)],
+            Done => &[
+                ("infra", Accept, None),
+                ("infra", RequestTransition::Done, None),
+            ],
         };
         for (folder, transition, text) in path {
             self.take(folder, &key, *transition, *text).unwrap();
@@ -156,7 +164,12 @@ fn every_row_of_the_table_is_allowed_and_writes_one_status_entry() {
             .take(side(receiving), &key, transition, Some(&text))
             .unwrap_or_else(|e| panic!("{from} by {}: {e}", transition.as_str()));
 
-        assert_eq!(moved.request.status, to, "{from} by {}", transition.as_str());
+        assert_eq!(
+            moved.request.status,
+            to,
+            "{from} by {}",
+            transition.as_str()
+        );
         assert_eq!(moved.thread.len(), before + 1);
         let entry = moved.thread.last().unwrap();
         assert_eq!(entry.kind, "status");
@@ -180,7 +193,12 @@ fn accept_and_done_take_an_optional_comment() {
 
     let accepted = group.take("infra", &key, Accept, None).unwrap();
     let done = group
-        .take("infra", &key, RequestTransition::Done, Some("Shipped in v3"))
+        .take(
+            "infra",
+            &key,
+            RequestTransition::Done,
+            Some("Shipped in v3"),
+        )
         .unwrap();
 
     assert_eq!(accepted.thread.last().unwrap().body, "");
