@@ -40,6 +40,12 @@
 //! [`Engine::goal_add`], [`Engine::goal_status`] and [`Engine::goal_edit`], the counterparts of
 //! `nxs goal add`, `nxs goal status` and `nxs goal edit`.
 //!
+//! An open engine creates, lists, shows and comments on the requests of the coordination space,
+//! acting for the repository a caller passes (RFC 0009): [`Engine::request_create`],
+//! [`Engine::requests`], [`Engine::request`] and [`Engine::request_comment`], the counterparts of
+//! `nxs request create`, `list`, `show` and `comment`. [`Engine::repository`] gives the record of
+//! the checkout's repository, the one `nxs` acts for.
+//!
 //! An open engine syncs through the relay the device's settings name (RFC 0001, "Sync"):
 //! [`Engine::sync`] waits until nothing is behind or unconfirmed, and [`Engine::sync_status`]
 //! reads the device's sync state from the local database without the network. [`set_relay`] sets
@@ -65,7 +71,7 @@ use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError};
 use nexus_flow_store::opened::{self, Opened};
-use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository};
+use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
 use nexus_flow_store::session::{self, Ended, PairingStarted, SessionError, Started};
 use nexus_flow_store::space::{DeviceKeys, InitError};
 use nexus_flow_store::sync::{self, SyncError, SyncStatus};
@@ -122,6 +128,8 @@ pub enum Error {
     Ticket(TicketError),
     /// A goal was refused, or could not be written.
     Goal(GoalError),
+    /// A request was refused, could not be written, or is not in the local copy.
+    Request(RequestError),
     /// A session could not be ended: the engine is the device's, or its member's writes would be
     /// lost.
     SessionEnd(SessionError),
@@ -154,6 +162,7 @@ impl fmt::Display for Error {
             Error::Git(e) => e.fmt(f),
             Error::Ticket(e) => e.fmt(f),
             Error::Goal(e) => e.fmt(f),
+            Error::Request(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
@@ -241,6 +250,12 @@ impl From<TicketError> for Error {
 impl From<GoalError> for Error {
     fn from(e: GoalError) -> Self {
         Error::Goal(e)
+    }
+}
+
+impl From<RequestError> for Error {
+    fn from(e: RequestError) -> Self {
+        Error::Request(e)
     }
 }
 

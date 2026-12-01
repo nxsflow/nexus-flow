@@ -22,6 +22,7 @@ mod notes;
 mod pages;
 mod rank;
 mod refs;
+pub(crate) mod requested;
 mod search;
 mod show;
 mod summary;
