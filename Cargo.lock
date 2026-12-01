@@ -2772,6 +2772,7 @@ dependencies = [
 name = "nexus-flow-store"
 version = "0.224.0"
 dependencies = [
+ "futures-core",
  "ncdb-relay-server",
  "nocentraldb",
  "toml",

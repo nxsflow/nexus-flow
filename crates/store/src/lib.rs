@@ -3,6 +3,7 @@
 //! will hold the model, opening member databases, members and role records, sync and derived
 //! state. It is not public: the facade re-exports what an embedder needs, never the SDK whole.
 
+use futures_core as _;
 use nocentraldb as _;
 
 pub mod config;

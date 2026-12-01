@@ -13,6 +13,9 @@ nocentraldb.workspace = true
 # Reads and writes nexus-flow.toml (RFC 0001, "Creating and finding a space"), at the version the
 # workspace already declares.
 toml.workspace = true
+# The `Stream` trait the SDK's change feed (`Db::changes`) implements but does not re-export, to
+# poll it for `subscribe` (NXS-105), at the version the lockfile already resolves through the SDK.
+futures-core = "0.3"
 # NoCentralDB's in-process test relay, for `testing::relay`, with `test-support` only (NXS-228).
 ncdb-relay-server = { workspace = true, optional = true }
 
