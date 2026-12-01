@@ -288,6 +288,44 @@ fn an_ambiguous_handle_is_refused_with_its_object_ids_and_its_lines_end_with_the
 }
 
 #[test]
+fn an_empty_list_prints_a_line_in_markdown_and_an_empty_array_in_json() {
+    let repo = Repo::new("decision-read-empty");
+    let none = json!({"id": "", "author": ""});
+
+    for args in [
+        vec!["decision", "list", "--md"],
+        vec!["decision", "list", "--full", "--md"],
+    ] {
+        let out = repo.nxs(&args);
+        assert_eq!(out.code, 0, "{args:?}: {}", stdout(&out));
+        assert_eq!(
+            stdout(&out),
+            golden("decision-list-empty.md", &none),
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        stdout(&repo.nxs(&["decision", "list"])),
+        "{\"decisions\":[]}\n"
+    );
+
+    repo.add(SPACES);
+    for args in [
+        vec!["decision", "list", "--topic", "goals", "--md"],
+        vec!["decision", "list", "--ticket", "NEX-16", "--full", "--md"],
+        vec!["decision", "list", "--since", "2026-11-16", "--md"],
+    ] {
+        let out = repo.nxs(&args);
+        assert_eq!(out.code, 0, "{args:?}: {}", stdout(&out));
+        assert_eq!(
+            stdout(&out),
+            golden("decision-list-no-match.md", &none),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
 fn an_unknown_key_is_not_found_and_since_must_be_a_date() {
     let repo = Repo::new("decision-read-refused");
 
