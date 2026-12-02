@@ -30,6 +30,7 @@ pub mod space;
 pub mod space_kind;
 pub mod space_marker;
 pub mod status;
+pub mod subscribe;
 pub mod sync;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
