@@ -44,7 +44,7 @@ pub enum InitError {
     /// A space id in `nexus-flow.toml` is not one.
     SpaceId { file: PathBuf, error: NotASpaceId },
     /// The device's keys live in the platform's key store, and this machine has none that can
-    /// be reached (NEX-224).
+    /// be reached (NEX-224). Its message names how a cloud session joins instead (NXS-288).
     KeyStoreUnavailable,
     /// The device's settings in the data directory could not be read.
     Settings(SettingsError),
@@ -75,7 +75,10 @@ impl fmt::Display for InitError {
             ),
             InitError::SpaceId { file, error } => write!(f, "{}: {error}", file.display()),
             InitError::KeyStoreUnavailable => f.write_str(
-                "this machine has no key store that nxs can reach, and nxs keeps the device's keys only there",
+                "this machine has no key store that nxs can reach, and nxs keeps the device's keys only there. \
+                 A container, such as a cloud session, is never a device and does not run nxs init: \
+                 run nxs init on your own device; in the session, run nxs session start --role pm --pairing; \
+                 on the device, nxs member pair <request>; in the session, nxs session complete-pairing <response>",
             ),
             InitError::Settings(e) => e.fmt(f),
             InitError::Database { message } => {
