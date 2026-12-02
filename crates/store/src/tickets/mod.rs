@@ -4,8 +4,8 @@
 //! archiving and unarchiving tickets with v1's cascades ([`archive`], [`unarchive`]), adding a
 //! note to it ([`note`]), referring from it out of its space ([`reference`]), reading it as
 //! `nxs ticket show` prints it ([`show`]), giving its branch name ([`branch`]), listing tickets
-//! as `nxs ticket list` does ([`list`]) and searching them as `nxs ticket search` does
-//! ([`search`]).
+//! as `nxs ticket list` does ([`list`]), searching them as `nxs ticket search` does
+//! ([`search`]) and reading one's history as `nxs ticket history` prints it ([`history`]).
 
 mod archive;
 pub mod branch;
@@ -13,6 +13,7 @@ pub mod check;
 mod create;
 mod error;
 mod fields;
+mod history;
 pub mod keys;
 mod lanes;
 mod lifecycle;
@@ -35,6 +36,7 @@ pub use archive::{archive, unarchive, ArchiveReason, BatchResult, RootOutcome};
 pub use branch::branch;
 pub use create::create;
 pub use error::TicketError;
+pub use history::{history, History, V1Change, WAITS_FOR};
 pub use lifecycle::{claim, close, reopen};
 pub use list::{list, next};
 pub use notes::note;
