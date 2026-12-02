@@ -1,0 +1,6 @@
+# 2026-12-01 · NXS-135 · The GENESIS template is a skeleton of this factory's sections, with five default owner rules
+
+- Decided by: coder on NXS-135, drafted for the owner's approval in the PR
+- Why: the template takes the sections of this repository's own GENESIS (what we build, who it is for, principles, no-gos, trade-offs, limits, architecture, what comes back to the owner) as a skeleton with square-bracket prompts, which render visibly where angle brackets would vanish as HTML; it fills in only what every factory needs: the no-gos on weakened gates and on secrets in kept records, and five rules under the mark (what a user sees first, stored formats, what cannot be undone, money, changes to GENESIS, CODEOWNERS, merge rules, release workflows and branch rules). The guide carries the how-to, so the team's file holds no instructions that would outlive their use. A test holds both texts free of this repository's names.
+- Instead of: a copy of this repository's GENESIS with its product removed, which would leave rules about nexus-flow itself in every team's file; or an empty list under the mark, which the merge gate reads as no rules and the team might never fill.
+- Topics: genesis, templates

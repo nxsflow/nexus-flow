@@ -5,4 +5,7 @@
 
 [[file]]
 path = "genesis-guide.md"
-sha256 = ["178a36d65f21da7fc426579131ecd29cda4fc23d4ae45d2f7b10c6dc502c83bc"]
+sha256 = [
+    "178a36d65f21da7fc426579131ecd29cda4fc23d4ae45d2f7b10c6dc502c83bc",
+    "d94a9cda7cbcbc4e509c10b40d3c9f34e4ee01a43d145b2dc6cf2c2fa6213e82",
+]
