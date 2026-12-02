@@ -148,3 +148,29 @@ fn init_on_a_machine_with_no_key_store_refuses() {
     );
     fs::remove_dir_all(&base).unwrap();
 }
+
+/// NXS-288: the refusal in a container with no key store, such as a Claude Code cloud session,
+/// names the path RFC 0001 ("Starting pm") gives it, and prints the same bytes as its golden file.
+/// Linux only, as above.
+#[cfg(target_os = "linux")]
+#[test]
+fn no_key_store_names_how_a_cloud_session_joins() {
+    let base = scratch("err-no-key-store-golden");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_nxs-v2"))
+        .arg("init")
+        .current_dir(base.join("repo"))
+        .env("NXS_DATA_DIR", base.join("data"))
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            "unix:path=/nonexistent/nxs-v2-test-bus",
+        )
+        .output()
+        .expect("run nxs-v2");
+
+    let golden =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/no-key-store.json");
+    let golden = fs::read_to_string(&golden).expect("read the golden file");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), golden);
+    fs::remove_dir_all(&base).unwrap();
+}
