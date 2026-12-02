@@ -21,6 +21,12 @@
 //!   id of an item that did not move.
 //!
 //! Scope and reading position have no place in a decision and stay in the migration records.
+//!
+//! A memory forgotten at the time of the move becomes no decision (NEX-80); its ops keep their
+//! records, and `finish` reports it as `forgotten_memory`, with its key, its last introduction and
+//! body, and when it was forgotten. A memory forgotten and then restored is not forgotten.
+
+use std::collections::HashMap;
 
 use nexus_flow_store::decisions::date::{is_date, today};
 use nexus_flow_store::migration::memories::{self, MemoryDecision, MemoryDecisionError};
@@ -78,6 +84,21 @@ impl From<MemoryDecisionError> for MemoryError {
 pub struct Moved {
     /// The keys of the memories written as decisions, in the order they were written.
     pub decisions: Vec<String>,
+    /// The memories forgotten at the time of the move, oldest first: the run report's
+    /// `forgotten_memory` entries (RFC 0008, "The report").
+    pub forgotten: Vec<ForgottenMemory>,
+}
+
+/// A memory forgotten at the time of the move, which becomes no decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgottenMemory {
+    pub key: String,
+    /// Its last introduction, if it had one.
+    pub introduction: Option<String>,
+    /// The last body v1's view held for it before it was forgotten.
+    pub body: Option<String>,
+    /// When it was forgotten: the wall clock of the forget that won.
+    pub forgotten_at: String,
 }
 
 /// The replay of one run's memory ops.
@@ -86,6 +107,8 @@ pub struct MemoryReplay {
     fold: MemoryStore,
     /// The memory keys, in the order of their first op.
     keys: Vec<String>,
+    /// The last body v1's view held for each memory while it was remembered.
+    bodies: HashMap<String, String>,
     /// Record-only changes name no ticket.
     none: MovedTickets,
 }
@@ -97,6 +120,7 @@ impl MemoryReplay {
             run: run.to_owned(),
             fold: MemoryStore::open_in_memory(FOLD_SITE),
             keys: Vec::new(),
+            bodies: HashMap::new(),
             none: MovedTickets::default(),
         }
     }
@@ -116,7 +140,8 @@ impl MemoryReplay {
         let key = op.target_id.as_str();
         let before = self.row(key);
         self.fold.apply(&[v1_op(op)]);
-        let outcome = if self.row(key) == before {
+        let after = self.row(key);
+        let outcome = if after == before {
             Outcome::NoEffect
         } else {
             Outcome::Applied
@@ -130,6 +155,14 @@ impl MemoryReplay {
         if !self.keys.iter().any(|k| k == key) {
             self.keys.push(key.to_owned());
         }
+        if let Some(MemoryRow {
+            active: true,
+            body: Some(body),
+            ..
+        }) = after
+        {
+            self.bodies.insert(key.to_owned(), body);
+        }
         Ok(Some(outcome))
     }
 
@@ -142,9 +175,20 @@ impl MemoryReplay {
     ) -> Result<Moved, MemoryError> {
         let mut moved = Moved::default();
         for key in &self.keys {
-            let Some(row) = self.row(key).filter(|row| row.active) else {
+            let Some(row) = self.row(key) else {
                 continue;
             };
+            if !row.active {
+                if let Some(body) = self.bodies.get(key) {
+                    moved.forgotten.push(ForgottenMemory {
+                        key: key.clone(),
+                        introduction: row.introduction,
+                        body: Some(body.clone()),
+                        forgotten_at: row.updated,
+                    });
+                }
+                continue;
+            }
             memories::write(opened, tickets, &decision(&row)).await?;
             moved.decisions.push(key.clone());
         }
