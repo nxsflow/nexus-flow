@@ -13,7 +13,7 @@ use std::thread::{self, Thread};
 
 use nexus_flow_core::store::Store;
 use nexus_flow_migrate::replay::flow::FlowReplay;
-use nexus_flow_migrate::replay::memories::{ForgottenMemory, MemoryReplay, Moved};
+use nexus_flow_migrate::replay::memories::{title, topic, ForgottenMemory, MemoryReplay, Moved};
 use nexus_flow_migrate::v1_reader::V1Op;
 use nexus_flow_store::data_dir::{DataDir, Platform};
 use nexus_flow_store::decisions::{self, Decision, DecisionFilter};
@@ -297,4 +297,32 @@ fn a_forgotten_then_restored_memory_becomes_a_decision_and_a_forgotten_one_is_re
         3,
         "a forgotten memory's ops keep their records"
     );
+}
+
+#[test]
+fn a_title_is_one_line_of_at_most_200_characters_and_a_topic_a_lowercase_tag() {
+    let word = "x".repeat(250);
+    assert_eq!(
+        title(None, &word, "k"),
+        "x".repeat(200),
+        "a first word longer than 200 is cut inside it"
+    );
+    assert_eq!(
+        title(Some("  "), "\n\n  body line  \nmore", "k"),
+        "body line"
+    );
+    assert_eq!(title(Some("one\ntwo"), "body", "k"), "one");
+    assert_eq!(title(None, "", "the-key"), "the-key");
+    let umlauts = format!("{} ä", "ü".repeat(199));
+    assert_eq!(
+        title(None, &umlauts, "k"),
+        "ü".repeat(199),
+        "counted in characters"
+    );
+    assert_eq!(topic("f-0a1B2c"), Some("f-0a1b2c".to_owned()));
+    assert_eq!(
+        topic("Auth  Tokens__v2!"),
+        Some("auth-tokens-v2".to_owned())
+    );
+    assert_eq!(topic("::"), None);
 }
