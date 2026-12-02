@@ -13,7 +13,7 @@ use std::thread::{self, Thread};
 
 use nexus_flow_core::store::Store;
 use nexus_flow_migrate::replay::flow::FlowReplay;
-use nexus_flow_migrate::replay::memories::{MemoryReplay, Moved};
+use nexus_flow_migrate::replay::memories::{ForgottenMemory, MemoryReplay, Moved};
 use nexus_flow_migrate::v1_reader::V1Op;
 use nexus_flow_store::data_dir::{DataDir, Platform};
 use nexus_flow_store::decisions::{self, Decision, DecisionFilter};
@@ -262,4 +262,39 @@ fn memories_are_written_oldest_first_and_every_memory_op_writes_its_record_alone
         .find(|d| d.topics == ["zeta"])
         .unwrap();
     assert_eq!(zeta.body, "First written, reworded.");
+}
+
+#[test]
+fn a_forgotten_then_restored_memory_becomes_a_decision_and_a_forgotten_one_is_reported() {
+    let mut m = memory("2025-03-04");
+    m.set_introduction("dropped", "We ship on Fridays", "ana");
+    m.remember("dropped", "Ship on Fridays.", "ana");
+    m.remember("restored", "Review every PR.", "ana");
+    m.set_wall_clock("2025-03-05T09:00:00Z");
+    m.forget("dropped", "bo");
+    m.forget("restored", "bo");
+    m.set_wall_clock("2025-03-06T09:00:00Z");
+    m.remember("restored", "Review every PR, twice.", "cy");
+    let run = run("memories-forgotten", None, &m);
+    assert_eq!(run.moved.decisions, ["restored"]);
+    let found = all_decisions(&run.opened);
+    assert_eq!(found.len(), 1, "a forgotten memory is no decision");
+    assert_eq!(found[0].body, "Review every PR, twice.");
+    assert_eq!(found[0].date, "2025-03-06");
+    assert_eq!(found[0].decided_by, "cy");
+    assert_eq!(
+        run.moved.forgotten,
+        [ForgottenMemory {
+            key: "dropped".to_owned(),
+            introduction: Some("We ship on Fridays".to_owned()),
+            body: Some("Ship on Fridays.".to_owned()),
+            forgotten_at: "2025-03-05T09:00:00Z".to_owned(),
+        }]
+    );
+    let records = block_on(replay::records(&run.opened, &run.run)).unwrap();
+    assert_eq!(
+        records.iter().filter(|r| r.item == "dropped").count(),
+        3,
+        "a forgotten memory's ops keep their records"
+    );
 }
