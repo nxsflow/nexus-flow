@@ -31,7 +31,7 @@ use crate::data_dir::DataDir;
 use crate::device::RelayUrl;
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::RunAs;
-use crate::open::{open_in, open_member, DeviceKeys, InitError, Network};
+use crate::open::{open_db, open_in, open_member, DeviceKeys, InitError, Network};
 use crate::repo_root::RepoRoot;
 use crate::space_kind::{self, SpaceKind, WrongSpace};
 use crate::space_marker::{self, Marked};
@@ -163,6 +163,24 @@ impl Opened {
         self.marked.retain(|(held, _)| held != id);
     }
 
+    /// The same spaces and checkout, open on the database `db` of another member, which syncs
+    /// through `relay`: what a run of the move writes through as its migration member
+    /// (`crate::migration::run`).
+    pub(crate) async fn beside(
+        &self,
+        db: Db,
+        relay: Option<RelayUrl>,
+    ) -> Result<Opened, InitError> {
+        let member = Member {
+            db,
+            data: &self.data,
+            session: None,
+            relay,
+        };
+        let ids = self.spaces.iter().map(|(id, _)| *id).collect();
+        open(member, ids, self.kinds.clone(), self.checkout.clone()).await
+    }
+
     /// Looks again for the open spaces the database did not hold, which sync may have brought.
     pub(crate) async fn refresh(&mut self) -> Result<(), InitError> {
         for (id, space) in &mut self.spaces {
@@ -222,19 +240,49 @@ pub(crate) async fn repository_on(
 ) -> Result<Opened, InitError> {
     let root = RepoRoot::find(dir)?;
     let config = Config::read(&root)?;
-    let kinds = named_kinds(&config, &root)?;
-    let ids = kinds.iter().map(|&(id, _)| id).collect();
     let session = session_of(&run_as);
     let (db, relay) = open_in(&root, data, run_as, network).await?;
-    let checkout = Checkout {
-        path: root.path().to_path_buf(),
-        base: config.base,
-    };
     let member = Member {
         db,
         data,
         session,
         relay,
+    };
+    on_repository(member, &root, config).await
+}
+
+/// [`repository`], syncing through `relay` instead of the relay the device's settings name, such
+/// as a run's own relay on loopback (`crate::migration::run`).
+pub(crate) async fn repository_through(
+    dir: &Path,
+    data: &DataDir,
+    keys: DeviceKeys,
+    relay: RelayUrl,
+) -> Result<Opened, InitError> {
+    let root = RepoRoot::find(dir)?;
+    let config = Config::read(&root)?;
+    root.check_data_dir(data)?;
+    let db = open_db(data, keys, Some(&relay)).await?;
+    let member = Member {
+        db,
+        data,
+        session: None,
+        relay: Some(relay),
+    };
+    on_repository(member, &root, config).await
+}
+
+/// `member`'s database open on the spaces `config` names, with the checkout at `root`.
+async fn on_repository(
+    member: Member<'_>,
+    root: &RepoRoot,
+    config: Config,
+) -> Result<Opened, InitError> {
+    let kinds = named_kinds(&config, root)?;
+    let ids = kinds.iter().map(|&(id, _)| id).collect();
+    let checkout = Checkout {
+        path: root.path().to_path_buf(),
+        base: config.base,
     };
     open(member, ids, kinds, Some(checkout)).await
 }

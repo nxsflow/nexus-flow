@@ -103,7 +103,10 @@ fn the_moves_changes_are_the_migration_members_and_the_device_holds_them_after_t
     let device = device(&repo, &data);
     let records = block_on(replay::records(&device, &id)).unwrap();
     assert_eq!(
-        records.iter().map(|r| r.origin.as_str()).collect::<Vec<_>>(),
+        records
+            .iter()
+            .map(|r| r.origin.as_str())
+            .collect::<Vec<_>>(),
         ["op-0", "op-1"],
         "the device holds every record of the run"
     );
@@ -141,7 +144,10 @@ fn the_runs_relay_stops_with_the_run_and_keeps_nothing() {
         address.starts_with("127.0.0.1:"),
         "{address} is on loopback"
     );
-    assert!(TcpStream::connect(&address).is_ok(), "it runs during the run");
+    assert!(
+        TcpStream::connect(&address).is_ok(),
+        "it runs during the run"
+    );
     block_on(started.end()).unwrap();
 
     assert!(
