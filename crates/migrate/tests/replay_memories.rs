@@ -287,7 +287,7 @@ fn a_forgotten_then_restored_memory_becomes_a_decision_and_a_forgotten_one_is_re
         [ForgottenMemory {
             key: "dropped".to_owned(),
             introduction: Some("We ship on Fridays".to_owned()),
-            body: Some("Ship on Fridays.".to_owned()),
+            body: "Ship on Fridays.".to_owned(),
             forgotten_at: "2025-03-05T09:00:00Z".to_owned(),
         }]
     );

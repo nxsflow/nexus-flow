@@ -96,7 +96,7 @@ pub struct ForgottenMemory {
     /// Its last introduction, if it had one.
     pub introduction: Option<String>,
     /// The last body v1's view held for it before it was forgotten.
-    pub body: Option<String>,
+    pub body: String,
     /// When it was forgotten: the wall clock of the forget that won.
     pub forgotten_at: String,
 }
@@ -183,7 +183,7 @@ impl MemoryReplay {
                     moved.forgotten.push(ForgottenMemory {
                         key: key.clone(),
                         introduction: row.introduction,
-                        body: Some(body.clone()),
+                        body: body.clone(),
                         forgotten_at: row.updated,
                     });
                 }
