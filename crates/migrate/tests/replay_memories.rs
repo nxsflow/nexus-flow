@@ -3,6 +3,7 @@
 //! mapping (RFC 0008, "Memories"; RFC 0003, "Migration"). A forgotten memory becomes no decision,
 //! and is reported as `forgotten_memory`.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::pin;
@@ -86,6 +87,8 @@ struct Run {
     opened: Opened,
     run: String,
     moved: Moved,
+    /// The keys of the moved tickets, by v1 id.
+    keys: BTreeMap<String, String>,
     /// Each memory op's outcome, in order.
     outcomes: Vec<Option<Outcome>>,
     memory_ops: usize,
@@ -119,10 +122,16 @@ fn run(test: &str, flow: Option<&Store>, memory: &MemoryStore) -> Run {
         position += 1;
     }
     let moved = block_on(memories.finish(&opened, tickets.tickets())).unwrap();
+    let keys = block_on(replay::moved(&opened, tickets.tickets()))
+        .unwrap()
+        .into_iter()
+        .map(|(v1_id, ticket)| (v1_id, ticket.key))
+        .collect();
     Run {
         opened,
         run,
         moved,
+        keys,
         outcomes,
         memory_ops: memory_ops.len(),
     }
@@ -201,20 +210,26 @@ fn a_memory_becomes_a_decision_by_nex_21s_mapping() {
     assert_eq!(tokens.instead_of, "carried over from memory");
     assert_eq!(tokens.handle, "2025-03-04-no-ticket-auth-tokens-v2");
     assert_eq!(tokens.topics, ["arch-rules", "auth-tokens-v2"]);
-    let subjects: Vec<(&str, bool)> = tokens
-        .subjects
-        .iter()
-        .map(|s| (s.label.as_str(), s.object.is_some()))
-        .collect();
-    assert_eq!(subjects.len(), 2, "{subjects:?}");
-    assert!(
-        subjects.contains(&("ab.gone", false)),
-        "an item that did not move is named by its v1 id: {subjects:?}"
+    let about = |label: &str| -> Vec<String> {
+        let filter = DecisionFilter {
+            ticket: Some(label.to_owned()),
+            ..DecisionFilter::default()
+        };
+        block_on(decisions::list_full(&run.opened, &filter))
+            .unwrap()
+            .into_iter()
+            .map(|d| d.handle)
+            .collect()
+    };
+    assert_eq!(
+        about("ab.gone"),
+        std::slice::from_ref(&tokens.handle),
+        "an item that did not move is named by its v1 id"
     );
-    let moved = subjects.iter().find(|(l, _)| *l != "ab.gone").unwrap();
-    assert!(
-        moved.1 && moved.0.ends_with(".1"),
-        "a moved item is named by its ticket's key and linked: {subjects:?}"
+    assert_eq!(
+        about(&run.keys["ab.moved"]),
+        std::slice::from_ref(&tokens.handle),
+        "a moved item is named by its ticket's key"
     );
     let plain = found
         .iter()
