@@ -209,7 +209,8 @@ pub(super) async fn derive(
         && text(object, "resolution")?.as_deref() == Some("done");
     let (mut work, state_at) = work::links(opened, space, object.id()).await?;
     let key = text(object, "key")?.unwrap_or_default();
-    let on_main = main.ticket(&key, done, &mut work);
+    let v1_id = text(object, "v1Id")?;
+    let on_main = main.ticket(&key, v1_id.as_deref(), done, &mut work);
     Ok((done, on_main, work, state_at))
 }
 

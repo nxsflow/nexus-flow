@@ -10,6 +10,11 @@
 //! of its tag from its first number to its last, both included. A range never spans two tags: one
 //! whose ends have two tags, or whose first number is above its last, names its two ends and
 //! nothing between them.
+//!
+//! A title also names a moved ticket's v1 id (RFC 0008, "Closed items and their work"), such as
+//! `6j6v.pzkb`, as a token standing alone: the character before it is no ASCII letter, digit, `_`
+//! or `.`, and the one after it no ASCII letter, digit or `_`, nor a `.` that a letter, digit or
+//! `_` follows. A range of v1 ids does not exist, so the v1 id is matched alone.
 
 use crate::members::tags::Tag;
 use crate::tickets::keys::Key;
@@ -17,6 +22,8 @@ use crate::tickets::keys::Key;
 /// What one title names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Title {
+    /// The title as written, which a v1 id is looked for in.
+    text: String,
     /// Each key named, as a range of one tag: a key alone is a range from its number to itself.
     ranges: Vec<(Tag, u64, u64)>,
     /// Each PR number written `(#n)`.
@@ -29,6 +36,7 @@ impl Title {
     pub(super) fn parse(title: &str) -> Title {
         let bytes = title.as_bytes();
         let mut named = Title {
+            text: title.to_owned(),
             merged: merged(title),
             ..Title::default()
         };
@@ -73,6 +81,11 @@ impl Title {
         self.ranges
             .iter()
             .any(|(tag, first, last)| *tag == key.tag && (*first..=*last).contains(&key.number))
+    }
+
+    /// Whether the title names the v1 id `id` as a token standing alone.
+    pub(crate) fn names_v1_id(&self, id: &str) -> bool {
+        names_token(&self.text, id)
     }
 
     /// Whether the title writes the PR number `number` as `(#number)`.
@@ -134,6 +147,25 @@ fn merged(title: &str) -> Option<u64> {
         .find(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))?
         .parse()
         .ok()
+}
+
+/// Whether `text` holds `token` standing alone: after no letter, digit, `_` or `.`, and before no
+/// letter, digit or `_`, nor a `.` that one of those follows.
+pub(crate) fn names_token(text: &str, token: &str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    text.match_indices(token).any(|(at, _)| {
+        let end = at + token.len();
+        let before = at == 0 || !is_word(bytes[at - 1]) && bytes[at - 1] != b'.';
+        let after = match bytes.get(end) {
+            None => true,
+            Some(b'.') => !bytes.get(end + 1).is_some_and(|b| is_word(*b)),
+            Some(b) => !is_word(*b),
+        };
+        before && after
+    })
 }
 
 pub(crate) fn is_word(byte: u8) -> bool {
