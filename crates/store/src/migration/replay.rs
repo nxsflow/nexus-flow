@@ -257,7 +257,7 @@ impl From<nocentraldb::Error> for ReplayError {
 /// The tickets a run has written, by v1 id.
 #[derive(Debug, Default)]
 pub struct MovedTickets {
-    ids: HashMap<String, ObjectId>,
+    pub(super) ids: HashMap<String, ObjectId>,
 }
 
 impl MovedTickets {

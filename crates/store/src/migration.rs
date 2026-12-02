@@ -45,5 +45,6 @@ pub fn check(collection: &str, by_move: bool) -> Result<(), MoveOnly> {
     }
 }
 
+pub mod closed;
 pub mod member;
 pub mod replay;
