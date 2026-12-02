@@ -240,6 +240,7 @@ pub(crate) async fn repository_on(
 ) -> Result<Opened, InitError> {
     let root = RepoRoot::find(dir)?;
     let config = Config::read(&root)?;
+    let kinds = named_kinds(&config, &root)?;
     let session = session_of(&run_as);
     let (db, relay) = open_in(&root, data, run_as, network).await?;
     let member = Member {
@@ -248,7 +249,7 @@ pub(crate) async fn repository_on(
         session,
         relay,
     };
-    on_repository(member, &root, config).await
+    on_repository(member, &root, config, kinds).await
 }
 
 /// [`repository`], syncing through `relay` instead of the relay the device's settings name, such
@@ -261,6 +262,7 @@ pub(crate) async fn repository_through(
 ) -> Result<Opened, InitError> {
     let root = RepoRoot::find(dir)?;
     let config = Config::read(&root)?;
+    let kinds = named_kinds(&config, &root)?;
     root.check_data_dir(data)?;
     let db = open_db(data, keys, Some(&relay)).await?;
     let member = Member {
@@ -269,16 +271,16 @@ pub(crate) async fn repository_through(
         session: None,
         relay: Some(relay),
     };
-    on_repository(member, &root, config).await
+    on_repository(member, &root, config, kinds).await
 }
 
-/// `member`'s database open on the spaces `config` names, with the checkout at `root`.
+/// `member`'s database open on the spaces `config` names, `kinds`, with the checkout at `root`.
 async fn on_repository(
     member: Member<'_>,
     root: &RepoRoot,
     config: Config,
+    kinds: Vec<(SpaceId, SpaceKind)>,
 ) -> Result<Opened, InitError> {
-    let kinds = named_kinds(&config, root)?;
     let ids = kinds.iter().map(|&(id, _)| id).collect();
     let checkout = Checkout {
         path: root.path().to_path_buf(),
