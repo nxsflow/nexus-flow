@@ -1,6 +1,6 @@
 # The owner approves every change to these paths (factory/CONFIG.md, merge rule): CI and
 # release automation, the release tree and the installer, the workspace manifests and
-# lockfiles, and the factory's rules and designs: its product file, its values, its process,
+# lockfiles, and the factory's rules and designs: its product file, its goals, its values, its process,
 # and the role files that define when pm may merge without the owner. The RFCs in docs/rfc/
 # are out until the merge gate (RFC 0010) runs (NEX-86): pm merges a PR there only when it
 # writes in the owner's own ticket answers, and an implementation PR must not touch them. Branch protection on main and v2 requires a code owner's review, so a
@@ -15,6 +15,7 @@
 /Cargo.lock @cabcookie
 /agent-sidecar/package-lock.json @cabcookie
 /factory/GENESIS.md @cabcookie
+/factory/GOALS.md @cabcookie
 /factory/CONFIG.md @cabcookie
 /factory/FACTORY.md @cabcookie
 /factory/roles/ @cabcookie

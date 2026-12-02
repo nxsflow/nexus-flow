@@ -89,11 +89,19 @@ A PR that implements code never touches `docs/rfc/`: an implementation that need
 
 At the time in CONFIG.md, post the status update FACTORY.md describes on the initiative, with its health. Keep it short enough to read on a phone. It has these sections, in this order:
 
-1. **What changed on the base branch.** The diff on the base branch between the last note and this one: the two commits, the compare link, and the files and lines changed per area (crates, docs and RFCs, factory, CI). Then one line per area on what the diff did, and whether the base branch has taken in everything new on `main`.
-2. **How far the target state is.** For each area of GENESIS.md, what `nxs` can do towards it on the base branch today, each point proven by a test or a command you ran, named and linked. An area with no proof yet is listed as "not proven yet".
-3. **RFCs.** Which RFCs are drafted, which are decided, and which areas of GENESIS.md have none yet; what changed since the last note.
-4. **Decisions waiting for the owner.** Every open ticket labelled for the owner's questions, most important first: what it blocks, the options and your recommendation, with its link.
-5. **Approvals waiting for the owner.** Every PR the merge rule reserves for the owner, most important first: what it changes, what waits for it, and whether its CI is green.
+1. **Goals.** A table with one row for every goal in `factory/GOALS.md`, and these columns: the goal; where it stands now; what is missing or blocks it, with links; and a light: 🟢 on course, 🟡 at risk, 🔴 off course or not moving. Under the table, two or three lines: your honest assessment of the goals, and the one decision of the owner that would move them most.
+2. **How automatic the chain runs.** Since the last note:
+   - Who merged the PRs: the owner, you, or through the top of a stack.
+   - How many approvals the owner gave, by kind.
+   - How many questions the owner answered, by kind: a product decision, a spec, a release, privacy or legal, a correction of you, or one you could have answered alone. Count the questions answered in chat as well as on needs-owner tickets.
+   - What the owner had to do by hand.
+   - Incidents.
+   - The factory's one blocker right now.
+3. **What changed on the base branch.** The diff on the base branch between the last note and this one: the two commits, the compare link, and the files and lines changed per area (crates, docs and RFCs, factory, CI). Then one line per area on what the diff did, and whether the base branch has taken in everything new on `main`.
+4. **How far the target state is.** For each area of GENESIS.md, what `nxs` can do towards it on the base branch today, each point proven by a test or a command you ran, named and linked. An area with no proof yet is listed as "not proven yet".
+5. **RFCs.** Which RFCs are drafted, which are decided, and which areas of GENESIS.md have none yet; what changed since the last note.
+6. **Decisions waiting for the owner.** Every open ticket labelled for the owner's questions, most important first: what it blocks, the options and your recommendation, with its link.
+7. **Approvals waiting for the owner.** Every PR the merge rule reserves for the owner, most important first: what it changes, what waits for it, and whether its CI is green.
 
 Then the rest:
 

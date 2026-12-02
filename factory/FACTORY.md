@@ -111,11 +111,15 @@ A decision the owner made carries the owner's name and the date. A decision that
 
 pm posts one note a day as a status update on the initiative in CONFIG.md, which sits above all projects. The update sets the initiative's health (on track, at risk, off track) and says, in plain words:
 
-1. What shipped, with PR and ticket.
-2. Which PRs wait for the owner, the one that blocks most first.
-3. What broke or is blocked.
-4. What pm decided without the owner.
-5. The open questions to the owner, each linked to its ticket.
+1. Where each goal in `factory/GOALS.md` stands, with a light (on course, at risk, off course), pm's honest assessment, and the one owner decision that would move the goals most.
+2. How automatic the chain ran: who merged, what the owner approved, answered or did by hand, the incidents, and the factory's one blocker.
+3. What shipped, with PR and ticket.
+4. Which PRs wait for the owner, the one that blocks most first.
+5. What broke or is blocked.
+6. What pm decided without the owner.
+7. The open questions to the owner, each linked to its ticket.
+
+`roles/pm.md` gives the note's sections in full.
 
 ## Running it
 
