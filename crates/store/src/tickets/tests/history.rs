@@ -98,7 +98,10 @@ fn a_moved_tickets_history_lists_every_op_record_in_v1_order() {
     let ops = [
         created(record(&run, "op-a", 0, "ab.1", "task/item/create/"), "ab.1"),
         created(record(&run, "op-b", 1, "ab.2", "task/item/create/"), "ab.2"),
-        retitled(record(&run, "op-c", 2, "ab.1", "task/item/set/title"), "ab.1"),
+        retitled(
+            record(&run, "op-c", 2, "ab.1", "task/item/set/title"),
+            "ab.1",
+        ),
         Replayed {
             record: Record {
                 outcome: Outcome::NoEffect,

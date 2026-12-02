@@ -404,7 +404,9 @@ pub async fn moved_ticket(repo: &Path, data: &DataDir, keys: DeviceKeys) -> Stri
             .await
             .expect("the op is moved");
     }
-    replay::moved(&opened, &moved).await.expect("the tickets read")["ab.1"]
+    replay::moved(&opened, &moved)
+        .await
+        .expect("the tickets read")["ab.1"]
         .key
         .clone()
 }

@@ -32,7 +32,11 @@ impl Repo {
     /// Moves the v1 item `ab.1` in, as a run of the move writes it, and returns its key.
     fn moved(&self) -> String {
         let setup = options(&self.base.join("data"));
-        block_on(moved_ticket(&self.base.join("repo"), &setup.data, setup.keys))
+        block_on(moved_ticket(
+            &self.base.join("repo"),
+            &setup.data,
+            setup.keys,
+        ))
     }
 }
 
@@ -42,7 +46,13 @@ impl Drop for Repo {
     }
 }
 
-fn change(position: i64, origin: &str, kind: &str, author: &str, outcome: &str) -> serde_json::Value {
+fn change(
+    position: i64,
+    origin: &str,
+    kind: &str,
+    author: &str,
+    outcome: &str,
+) -> serde_json::Value {
     json!({
         "position": position,
         "origin": origin,
