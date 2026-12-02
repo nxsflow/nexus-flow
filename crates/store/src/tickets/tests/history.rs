@@ -51,7 +51,7 @@ fn created(record: Record, v1_id: &str) -> Replayed {
     let change = TicketChange {
         create: true,
         set: vec![
-            ("type", Field::Text("task".to_owned())),
+            ("type", Field::Text("bug".to_owned())),
             ("title", Field::Text(format!("Item {v1_id}"))),
         ],
         ..TicketChange::new(v1_id, "ana", "2025-03-01T05:06:07Z")
@@ -142,7 +142,7 @@ fn a_moved_tickets_history_lists_every_op_record_in_v1_order() {
 fn a_ticket_made_in_v2_reports_that_its_history_waits_for_r6() {
     let repo = Repo::new("ticket-history-v2");
     let opened = repo.opened();
-    let ticket = create(&opened, new("task", "Made in v2"));
+    let ticket = create(&opened, new("chore", "Made in v2"));
 
     let history = block_on(tickets::history(&opened, &ticket.key)).unwrap();
 
