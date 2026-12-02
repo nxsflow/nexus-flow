@@ -149,6 +149,8 @@ pm is paired once into the account of the developer who commissions it (NoCentra
 
 A new pm, when the developer replaces one, is paired the same way.
 
+A container, such as a Claude Code cloud session, is never a device: it never runs `nxs init` and never holds device keys. A device keeps its keys only in the platform's key store, and a container has none that `nxs` can reach, so `nxs init` there refuses with `no_key_store`, and its message names the steps above: `nxs init` on the developer's own device, then `nxs session start --role pm --pairing` in the session, `nxs member pair` on the device, and `nxs session complete-pairing` in the session (NXS-288). A session's keys live in a key file beside its member database ("The local data on disk").
+
 #### Starting a role session
 
 No secret travels between sessions. A starting session creates its own keys and hands pm an invitation; pm adds it.
@@ -409,3 +411,4 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - 2026-11-30: the owner's answer to NXS-225 (one error code per required space kind, `space_kind_unknown`, and `spaceMember` in ad-hoc spaces) written into the text.
 - 2026-11-30: the NXS-225 codes corrected to the owner's rule: a decision needs a repository space (RFC 0003), so it is refused with `not_a_repository_space`, not `not_a_coordination_space` (NXS-280).
 - 2026-11-30: the owner's answer to NXS-222 (CI builds over a scratch copy of the base lock until NoCentralDB offers a lock-against-lock check) written into the text.
+- 2026-12-01: "Starting pm" says a container never runs `nxs init` or holds device keys, and that `no_key_store` names the steps a cloud session takes instead (NXS-288).
