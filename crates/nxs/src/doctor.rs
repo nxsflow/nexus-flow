@@ -5,7 +5,7 @@
 //! spine and registers NO product reducer, so the diagnosis is identical whatever modules are
 //! active. `doctor` and `status` render the SAME report (status is the terse alias).
 
-use crate::error::{NxfError, Result};
+use crate::error::{ErrorKind, NxfError, Result};
 use nxs_foundation::schema::{self, SchemaCompat};
 use nxs_foundation::workspace::Workspace;
 use rusqlite::Connection;
@@ -21,6 +21,9 @@ pub enum SchemaStatus {
     Degraded,
     /// The db's floor is above this binary — refuse to touch it; upgrade nxs.
     Incompatible,
+    /// nexus-flow v2 moved the workspace to NoCentralDB (NXS-84): this release reads it, read-only.
+    /// Whatever its header says, the move is the answer, never "upgrade nxs".
+    Moved,
 }
 
 impl From<&SchemaCompat> for SchemaStatus {
@@ -68,6 +71,10 @@ pub struct Diagnosis {
     /// The backup makes it recoverable; re-run `nxs init` once the `.nxs/` is removed, or remove the
     /// beads block/hook by hand. False on a clean workspace.
     pub beads_residue: bool,
+    /// When the workspace moved to NoCentralDB (NXS-84): that it moved, into which space, and that
+    /// `nxs migrate --undo` rolls the move back. Absent from `--json` for a workspace that did not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved: Option<String>,
 }
 
 /// Diagnose the resolved workspace. Opens a raw connection (no product store), so a db a newer
@@ -78,6 +85,8 @@ pub fn diagnose(ws: &Workspace) -> Result<Diagnosis> {
     let conn = Connection::open(&path).map_err(|e| db_err(&path, e))?;
 
     let compat = schema::assess_open(&conn).map_err(|e| db_err(&path, e))?;
+    let moved = nxs_foundation::moved::Moved::read(&ws.dir)
+        .map_err(|msg| NxfError::new(ErrorKind::Conflict, msg))?;
     let schema_version = schema::schema_version(&conn).map_err(|e| db_err(&path, e))?;
     let op_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM ops", [], |r| r.get(0))
@@ -111,12 +120,16 @@ pub fn diagnose(ws: &Workspace) -> Result<Diagnosis> {
         active_modules: ws.config.active_modules.clone(),
         schema_version,
         schema_supported: schema::SCHEMA_VERSION,
-        schema_status: SchemaStatus::from(&compat),
+        schema_status: match moved {
+            Some(_) => SchemaStatus::Moved,
+            None => SchemaStatus::from(&compat),
+        },
         sync_bound: ws.dir.join("sync.toml").is_file(),
         op_count,
         duplicate_coordinates,
         integrity_ok: integrity == "ok",
         beads_residue,
+        moved: moved.map(|m| m.notice()),
     })
 }
 

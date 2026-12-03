@@ -124,6 +124,26 @@ fn unreadable(path: &Path, why: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WriteRefused(pub String);
 
+/// Run a CLI command and hand a write the store refused back as the command's ordinary error
+/// ([`ErrorKind::Conflict`](crate::error::ErrorKind::Conflict), carrying the refusal), so it
+/// renders and exits like every other refused command. flow's and memory's write paths have no error
+/// to return from the store, so the refusal travels as a [`WriteRefused`] panic up to here; any
+/// other panic carries on unwinding untouched.
+pub fn refused_writes_as_errors<T>(
+    command: impl FnOnce() -> crate::error::Result<T>,
+) -> crate::error::Result<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(command)) {
+        Ok(result) => result,
+        Err(payload) => match payload.downcast::<WriteRefused>() {
+            Ok(refused) => Err(crate::error::NxfError::new(
+                crate::error::ErrorKind::Conflict,
+                refused.0,
+            )),
+            Err(other) => std::panic::resume_unwind(other),
+        },
+    }
+}
+
 static NOTICE_SINK: OnceLock<fn(&str)> = OnceLock::new();
 static NOTICED: AtomicBool = AtomicBool::new(false);
 
@@ -209,5 +229,37 @@ application_id = 4
         .unwrap();
         let err = Moved::read(dir.path()).unwrap_err();
         assert!(err.contains("format 2"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod refused_writes {
+    use super::*;
+    use crate::error::{ErrorKind, NxfError};
+
+    #[test]
+    fn a_refused_write_becomes_the_commands_ordinary_error() {
+        let err = refused_writes_as_errors::<()>(|| {
+            std::panic::panic_any(WriteRefused("this write was not made".into()))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Conflict);
+        assert_eq!(err.msg, "this write was not made");
+    }
+
+    #[test]
+    fn any_other_panic_carries_on_unwinding() {
+        let caught =
+            std::panic::catch_unwind(|| refused_writes_as_errors::<()>(|| panic!("a bug")))
+                .unwrap_err();
+        assert_eq!(caught.downcast_ref::<&str>(), Some(&"a bug"));
+    }
+
+    #[test]
+    fn a_command_that_returns_is_left_alone() {
+        assert_eq!(
+            refused_writes_as_errors(|| Ok::<_, NxfError>(7)).unwrap(),
+            7
+        );
     }
 }

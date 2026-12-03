@@ -583,6 +583,22 @@ pub fn run() -> ExitCode {
     }
 }
 
+/// A workspace v2's `nxs migrate` moved opens read-only (NXS-84): the store's notice goes to
+/// standard error, never into a `--json` answer. A write the store refused travels as a
+/// [`WriteRefused`](nxs_foundation::moved::WriteRefused) panic where the write path has no error to
+/// hand back, and each persona's CLI turns it into its ordinary error
+/// ([`refused_writes_as_errors`](nxs_foundation::moved::refused_writes_as_errors)), so the hook
+/// prints no panic report for it. Any other panic reports as before.
+fn say_why_a_moved_workspace_is_read_only() {
+    nxs_foundation::moved::set_notice_sink(|notice| eprintln!("note: {notice}"));
+    let bug = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !info.payload().is::<nxs_foundation::moved::WriteRefused>() {
+            bug(info)
+        }
+    }));
+}
+
 /// **A dead service program link is loud on EVERY invocation** (nxf 6j6v.dcpk (c)).
 ///
 /// The background agent does not name a binary, it names an alias — and when that alias points at
@@ -605,22 +621,6 @@ pub fn run() -> ExitCode {
 /// this must not touch. That is not the reporting class going to the wrong place — the same fact
 /// reaches an app and an agent as a `service_not_running` entry in chat's `warnings` array (nxf
 /// 6j6v.0j12); this is the channel for the four surfaces that have no receipt at all.
-/// A workspace v2's `nxs migrate` moved opens read-only (NXS-84): the store's notice goes to
-/// standard error, never into a `--json` answer, and a write the store refused prints its refusal
-/// alone instead of a panic report. The refusal is a panic only where the write path has no error to
-/// hand back; its payload type tells it from a bug, which still reports as before.
-fn say_why_a_moved_workspace_is_read_only() {
-    nxs_foundation::moved::set_notice_sink(|notice| eprintln!("note: {notice}"));
-    let bug = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| match info
-        .payload()
-        .downcast_ref::<nxs_foundation::moved::WriteRefused>(
-    ) {
-        Some(refused) => eprintln!("error: {}", refused.0),
-        None => bug(info),
-    }));
-}
-
 fn say_if_the_service_program_is_gone() {
     if let Some(line) = dead_service_program_line() {
         eprintln!("{line}");
@@ -1339,6 +1339,11 @@ fn doctor_cmd(json: bool, db: Option<&str>) -> Result<()> {
         Incompatible => format!(
             "v{} (INCOMPATIBLE — written by a newer nxs; upgrade nxs (this one speaks v{}))",
             d.schema_version, d.schema_supported
+        ),
+        Moved => format!(
+            "v{} (MOVED — {})",
+            d.schema_version,
+            d.moved.as_deref().unwrap_or_default()
         ),
     };
     println!("nxs workspace at {}", d.workspace);
