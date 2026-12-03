@@ -351,6 +351,8 @@ fn request_kind(e: &RequestError) -> Kind {
         RequestError::RoleSession { .. } => Kind::Forbidden,
         RequestError::RequestNotFound { .. } => Kind::NotFound,
         RequestError::GoalNotFound { .. } => Kind::GoalNotFound,
+        RequestError::Ticket(ticket) => ticket_kind(ticket),
+        RequestError::NotLinked { .. } => Kind::NotFound,
         RequestError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
         RequestError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
         RequestError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
