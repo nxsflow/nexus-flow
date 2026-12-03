@@ -24,7 +24,7 @@ use crate::open::{DeviceKeys, InitError, Network};
 use crate::opened::{repository_on, Opened};
 
 /// How often a wait looks at the SDK's reports.
-const POLL: Duration = Duration::from_millis(100);
+pub(crate) const POLL: Duration = Duration::from_millis(100);
 
 /// What `nxs sync --status` reports (RFC 0001, "Public surfaces this RFC brings").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,7 +211,7 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
 }
 
 /// What is still behind or unconfirmed; `None` when nothing is.
-async fn behind(opened: &mut Opened) -> Result<Option<Behind>, InitError> {
+pub(crate) async fn behind(opened: &mut Opened) -> Result<Option<Behind>, InitError> {
     opened.refresh().await?;
     let sync = opened.db().sync().current();
     let spaces: Vec<SpaceBehind> = opened
