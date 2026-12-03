@@ -103,3 +103,17 @@ fn before_init_it_fails_with_no_workspace() {
     );
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn a_device_waiting_to_be_paired_fails_with_not_found() {
+    let base = scratch("account-identity-waiting");
+    let repo = base.join("repo");
+    init(&base, &repo);
+    ok(new_device(&base, &repo, &["device", "join", "--request"]));
+
+    let out = new_device(&base, &repo, &["account", "identity"]);
+
+    assert_eq!(out.code, 1, "{}", stdout(&out));
+    assert_eq!(json(&out)["error"]["kind"], "not_found", "{}", stdout(&out));
+    fs::remove_dir_all(&base).unwrap();
+}
