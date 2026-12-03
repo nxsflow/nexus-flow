@@ -7,7 +7,7 @@ use std::path::Path;
 use clap::Args;
 use nexus_flow_seam::{DataDirError, Options};
 
-use super::{engine, open};
+use super::open;
 use crate::block_on::block_on;
 use crate::cmd::ticket::record::Record;
 use crate::error::CliError;
@@ -43,6 +43,6 @@ pub fn unlink(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: UnlinkArgs,
 ) -> Result<Record, CliError> {
-    let engine = engine(dir, options)?;
+    let engine = crate::run_as::engine(dir, options)?;
     Ok(block_on(engine.request_unlink(&args.ticket))?.into())
 }

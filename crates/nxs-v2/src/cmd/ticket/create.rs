@@ -13,7 +13,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, NewTicket, Options};
+use nexus_flow_seam::{DataDirError, NewTicket, Options};
 use serde::Deserialize;
 
 use super::read_stdin;
@@ -124,7 +124,7 @@ pub fn run(
         }
         None => from_flags(dir, args, stdin)?,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let created = block_on(engine.ticket_create(ticket))?;
     Ok(if quiet {
         Created::Key(created.key)
