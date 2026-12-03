@@ -15,7 +15,15 @@ fn workspace() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("db.sqlite");
     let mut store = Store::open(db.to_str().unwrap(), 1).unwrap();
-    store.emit_unfolded("demo", "thing", "t1", "title", "set", Some("hello".into()), "ann");
+    store.emit_unfolded(
+        "demo",
+        "thing",
+        "t1",
+        "title",
+        "set",
+        Some("hello".into()),
+        "ann",
+    );
     drop(store);
     (dir, db)
 }
@@ -67,7 +75,11 @@ fn a_product_open_reads_a_moved_workspace_and_names_the_move() {
     assert_eq!(store.moved().map(|m| m.space.as_str()), Some(SPACE));
     drop(store);
 
-    assert_eq!(files(dir.path()), before, "not a byte of the workspace changed");
+    assert_eq!(
+        files(dir.path()),
+        before,
+        "not a byte of the workspace changed"
+    );
 }
 
 #[test]
@@ -79,23 +91,32 @@ fn a_write_to_a_moved_workspace_is_refused_and_says_why() {
     let mut store = Store::open_allowing_moved(db.to_str().unwrap(), 1).unwrap();
     store.seal_if_moved().unwrap();
     let err = store
-        .try_emit("demo", "thing", "t2", "title", "set", Some("x".into()), "ann")
+        .try_emit(
+            "demo",
+            "thing",
+            "t2",
+            "title",
+            "set",
+            Some("x".into()),
+            "ann",
+        )
         .unwrap_err()
         .to_string();
     assert!(err.contains("moved to NoCentralDB"), "{err}");
     assert!(err.contains(SPACE), "{err}");
     assert!(err.contains("nxs migrate --undo"), "{err}");
     assert!(
-        store
-            .connection()
-            .execute("DELETE FROM ops", [])
-            .is_err(),
+        store.connection().execute("DELETE FROM ops", []).is_err(),
         "a write past the store's own entries is refused too"
     );
     assert_eq!(store.op_count(), 1);
     drop(store);
 
-    assert_eq!(files(dir.path()), before, "not a byte of the workspace changed");
+    assert_eq!(
+        files(dir.path()),
+        before,
+        "not a byte of the workspace changed"
+    );
 }
 
 #[test]
@@ -129,7 +150,11 @@ fn an_open_that_writes_refuses_a_moved_workspace_and_says_why() {
     assert!(err.contains(SPACE), "{err}");
     assert!(err.contains("nxs migrate --undo"), "{err}");
 
-    assert_eq!(files(dir.path()), before, "not a byte of the workspace changed");
+    assert_eq!(
+        files(dir.path()),
+        before,
+        "not a byte of the workspace changed"
+    );
 }
 
 #[test]
@@ -146,7 +171,11 @@ fn a_marked_workspace_whose_header_was_not_raised_is_read_only_all_the_same() {
     drop(store);
     assert!(Store::open(db.to_str().unwrap(), 1).is_err());
 
-    assert_eq!(files(dir.path()), before, "not a byte of the workspace changed");
+    assert_eq!(
+        files(dir.path()),
+        before,
+        "not a byte of the workspace changed"
+    );
 }
 
 #[test]
@@ -182,4 +211,42 @@ fn the_raised_header_without_a_marker_is_refused_as_before() {
         .expect("refused")
         .to_string();
     assert!(err.contains("upgrade nxs"), "{err}");
+}
+
+#[test]
+fn a_wal_left_with_ops_in_it_is_read_and_stays_as_it_is() {
+    let (dir, db) = workspace();
+    {
+        // A writer that left its log un-checkpointed, as a crash would: the second op is only in
+        // `db.sqlite-wal`.
+        let mut store = Store::open(db.to_str().unwrap(), 1).unwrap();
+        store
+            .connection()
+            .execute_batch("PRAGMA journal_mode=WAL;")
+            .unwrap();
+        store
+            .connection()
+            .set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                true,
+            )
+            .unwrap();
+        store.emit_unfolded("demo", "thing", "t2", "title", "set", None, "ann");
+    }
+    std::fs::write(dir.path().join(MARKER_FILE), marker()).unwrap();
+    assert!(dir.path().join("db.sqlite-wal").exists());
+    let before = files(dir.path());
+
+    let mut store = Store::open_allowing_moved(db.to_str().unwrap(), 1).unwrap();
+    store.seal_if_moved().unwrap();
+    assert_eq!(store.op_count(), 2, "the op in the WAL is read");
+    drop(store);
+
+    // The database and its log are as they were: the WAL was read, not checkpointed. The `-shm`
+    // file is left out on purpose — it is SQLite's shared-memory index of the WAL, which every
+    // reader of a WAL database updates, and it holds no data.
+    let after = files(dir.path());
+    for name in ["db.sqlite", "db.sqlite-wal"] {
+        assert_eq!(after.get(name), before.get(name), "{name} changed");
+    }
 }
