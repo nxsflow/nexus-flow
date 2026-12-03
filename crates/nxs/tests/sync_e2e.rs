@@ -350,6 +350,58 @@ fn a_machine_renamed_between_passes_is_listed_under_its_new_name_without_a_resta
 }
 
 #[test]
+fn the_relay_from_before_presence_answers_the_announcement_only_after_reading_it() {
+    assert_answers_only_after_the_body(&spawn_relay_from_before_presence());
+}
+
+/// Sends `POST /streams/s/machines` to `relay` in two writes, headers then body, as `ureq` does, and
+/// asserts the relay answers only once the body is in. A relay that answers on the headers alone
+/// closes a connection the client is still writing to, and on macOS the client's read then fails with
+/// `Invalid argument (os error 22)` instead of returning the status (NXS-295). The window it waits is
+/// a lower bound: a slow machine can only make this pass, never fail.
+fn assert_answers_only_after_the_body(relay: &str) {
+    use std::io::{Read, Write};
+    let addr = relay.trim_start_matches("http://");
+    let mut conn = std::net::TcpStream::connect(addr).unwrap();
+    let body = b"{}";
+    write!(
+        conn,
+        "POST /streams/s/machines HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .unwrap();
+    conn.set_read_timeout(Some(std::time::Duration::from_millis(300)))
+        .unwrap();
+    let mut early = [0u8; 64];
+    match conn.read(&mut early) {
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) => {}
+        other => panic!(
+            "answered before the body arrived: {:?}",
+            other.map(|n| String::from_utf8_lossy(&early[..n]).into_owned())
+        ),
+    }
+    conn.write_all(body).unwrap();
+    conn.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    let mut answer = Vec::new();
+    let mut chunk = [0u8; 256];
+    while !answer.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = conn.read(&mut chunk).unwrap();
+        assert!(n > 0, "the relay closed without answering");
+        answer.extend_from_slice(&chunk[..n]);
+    }
+    assert!(
+        answer.starts_with(b"HTTP/1.1 404"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+}
+
+#[test]
 fn a_service_against_a_relay_from_before_presence_syncs_on_and_says_presence_is_unsupported() {
     // New client, old relay (6j6v.f0b5's compatibility clause): the announcement meets a 404, the
     // pass is still a success, the ops still converge, and reading the machines names the gap
