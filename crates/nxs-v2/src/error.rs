@@ -17,13 +17,16 @@
 //! a request the local copy does not hold with `not_found`, and a move `nxs`'s rule does not allow
 //! with RFC 0009's `request_transition_not_allowed`. `nxs device join`
 //! refuses a device that belongs to an account with `conflict`, and `nxs device pair` a pairing
-//! this member may not make with `forbidden`.
+//! this member may not make with `forbidden`. A write into the wrong kind of space prints the
+//! store's code for the kind the write needs, `not_a_ticket_space`, `not_a_repository_space` or
+//! `not_a_coordination_space`, or `space_kind_unknown` for a space whose kind the store cannot
+//! read (decided by the owner, NXS-225); a refusal without a code is `validation`.
 
 use nexus_flow_seam::merge_gate::GitError;
 use nexus_flow_seam::{
     ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError, Error, GoalError,
     InitError, JoinError, KeyError, MemberError, Problem, RequestError, RootError, SessionError,
-    SyncError, TicketError,
+    SyncError, TicketError, WriteError, WrongSpace,
 };
 
 use crate::output::Format;
@@ -63,6 +66,15 @@ pub enum Kind {
     AmbiguousKey,
     /// The space holds no tickets, such as a coordination space (RFC 0002).
     NotATicketSpace,
+    /// The write needs a repository space, and the space is of another kind (RFC 0007; decided
+    /// by the owner, NXS-225).
+    NotARepositorySpace,
+    /// The write needs a coordination space, and the space is of another kind (decided by the
+    /// owner, NXS-225).
+    NotACoordinationSpace,
+    /// The store cannot read the kind of the space written into, so it takes no write (decided
+    /// by the owner, NXS-225).
+    SpaceKindUnknown,
     /// The member holds a freed tag and its copy has not synced yet: run `nxs sync` (RFC 0002,
     /// NEX-247).
     NotSynced,
@@ -104,6 +116,9 @@ impl Kind {
             Kind::KeyNotFound => "key_not_found",
             Kind::AmbiguousKey => "ambiguous_key",
             Kind::NotATicketSpace => "not_a_ticket_space",
+            Kind::NotARepositorySpace => "not_a_repository_space",
+            Kind::NotACoordinationSpace => "not_a_coordination_space",
+            Kind::SpaceKindUnknown => "space_kind_unknown",
             Kind::NotSynced => "not_synced",
             Kind::NoTag => "no_tag",
             Kind::CloseNeedsWork => "close_needs_work",
@@ -274,6 +289,7 @@ fn coordination_kind(e: &CoordinationError) -> Kind {
         CoordinationError::NotFound { .. } => Kind::NotFound,
         CoordinationError::Ambiguous { .. } => Kind::RepositoryNameAmbiguous,
         CoordinationError::Database { .. } => Kind::Io,
+        CoordinationError::Write(WriteError::WrongSpace(e)) => wrong_space_kind(e),
         CoordinationError::Write(_)
         | CoordinationError::NoCheckout
         | CoordinationError::NotJoined
@@ -302,8 +318,8 @@ fn member_kind(e: &MemberError) -> Kind {
         | MemberError::NoWorkingTree { .. }
         | MemberError::NotATag { .. }
         | MemberError::NotHeld { .. }
-        | MemberError::Invalid { .. }
-        | MemberError::WrongSpace(_) => Kind::Validation,
+        | MemberError::Invalid { .. } => Kind::Validation,
+        MemberError::WrongSpace(e) => wrong_space_kind(e),
     }
 }
 
@@ -363,10 +379,24 @@ fn request_kind(e: &RequestError) -> Kind {
     }
 }
 
+/// The store's code for a write into the wrong kind of space, one per kind the write needs
+/// (decided by the owner, NXS-225); `validation` for a refusal that carries none, such as a
+/// collection the model does not name.
+fn wrong_space_kind(e: &WrongSpace) -> Kind {
+    match e.code() {
+        Some("not_a_ticket_space") => Kind::NotATicketSpace,
+        Some("not_a_repository_space") => Kind::NotARepositorySpace,
+        Some("not_a_coordination_space") => Kind::NotACoordinationSpace,
+        Some("space_kind_unknown") => Kind::SpaceKindUnknown,
+        _ => Kind::Validation,
+    }
+}
+
 fn decision_kind(e: &DecisionError) -> Kind {
     match e {
         DecisionError::SupersedesUnknown { .. } | DecisionError::Unknown { .. } => Kind::NotFound,
         DecisionError::Database { .. } => Kind::Io,
+        DecisionError::WrongSpace(e) => wrong_space_kind(e),
         _ => Kind::Validation,
     }
 }
