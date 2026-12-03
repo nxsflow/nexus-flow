@@ -43,11 +43,12 @@ fn ok(name: &str, dir: &Path, args: &[&str]) -> (String, String) {
     )
 }
 
+/// A refused command, with v1's ordinary exit code for one: 1, not a panic's 101.
 fn refused(name: &str, dir: &Path, args: &[&str]) -> String {
     let out = bin(name, dir)
         .args(args)
         .assert()
-        .failure()
+        .code(1)
         .get_output()
         .clone();
     format!(
@@ -224,7 +225,51 @@ fn every_write_is_refused_and_says_why() {
         &["send", "--no-ref", "--to", "pm", "after the move"],
     ));
 
+    // With `--json`, the refusal is v1's ordinary error envelope on stdout.
+    let out = bin("nxf", dir)
+        .args([
+            "create",
+            "--type",
+            "chore",
+            "--title",
+            "after the move",
+            "--priority",
+            "1",
+            "--description",
+            "refused",
+            "--json",
+        ])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("the error envelope on stdout");
+    assert_eq!(envelope["error"]["kind"], "conflict", "{envelope}");
+    says_why(envelope["error"]["msg"].as_str().unwrap());
+
     unchanged(&before, &files(dir));
     let (board, _) = ok("nxf", dir, &["list", "--json"]);
     assert!(!board.contains("after the move"), "{board}");
+}
+
+#[test]
+fn doctor_and_migrate_name_the_move_instead_of_upgrade_nxs() {
+    let tmp = moved_workspace();
+    let dir = tmp.path();
+    let before = files(dir);
+
+    let (report, _) = ok("nxs", dir, &["doctor"]);
+    says_why(&report);
+    assert!(!report.contains("upgrade nxs"), "{report}");
+    let (json, _) = ok("nxs", dir, &["doctor", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["schema_status"], "moved", "{json}");
+    says_why(json["moved"].as_str().expect("the notice"));
+
+    let refusal = refused("nxs", dir, &["migrate"]);
+    says_why(&refusal);
+    assert!(!refusal.contains("upgrade nxs"), "{refusal}");
+
+    unchanged(&before, &files(dir));
 }
