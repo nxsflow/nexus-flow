@@ -211,7 +211,7 @@ What replaces v1's `.nxs/`: each member nexus-flow runs as has one NoCentralDB d
 ```
 <data dir>/
   device/                 # the device member's NoCentralDB database, with all its spaces (NoCentralDB RFC 0006); its format is NoCentralDB's
-  sessions/<session id>/  # one session member's database (db/), its key file (member.keys), and for pm the empty mark agent, so pm always reopens as an agent (NoCentralDB 0.1.0-beta.1 takes a member's kind only from the open options; decided by the owner, NEX-265); created by `nxs session start`, removed by `nxs session end`
+  sessions/<session id>/  # one session member's database (db/), its key file (member.keys), once `nxs sync --relay` has run as the session its own settings (member.toml: its relay and its last sync, as device.toml holds the device's; NXS-230), and for pm the empty mark agent, so pm always reopens as an agent (NoCentralDB 0.1.0-beta.1 takes a member's kind only from the open options; decided by the owner, NEX-265); created by `nxs session start`, removed by `nxs session end`
   derived/<member id>/    # nexus-flow's rebuildable cache, if any (see "Derived state"); deletable at any time
   migration/<run>/        # the migration member's database and keys, for one run of RFC 0008's move; removed at its end
 ```

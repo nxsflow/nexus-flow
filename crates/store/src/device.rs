@@ -1,8 +1,8 @@
-//! The device member's own settings (RFC 0001, "Sync", **One relay per member database.**): the
-//! relay the device's database syncs through, and when `nxs sync` last found nothing behind or
-//! unconfirmed. They live in `device.toml` in the data directory, never in `nexus-flow.toml`:
-//! which relay a machine syncs through is the machine's choice, and a URL may carry a host a team
-//! keeps private.
+//! A member's own settings (RFC 0001, "Sync", **One relay per member database.**): the relay the
+//! member's database syncs through, and when `nxs sync` last found nothing behind or unconfirmed.
+//! The device's member keeps them in `device.toml` in the data directory, and a session's member
+//! in `member.toml` in its session's folder (NXS-230), never in `nexus-flow.toml`: which relay a
+//! machine syncs through is the machine's choice, and a URL may carry a host a team keeps private.
 //!
 //! ```toml
 //! relay = "wss://relay.example.org"   # optional: without it the database is in island mode
@@ -14,7 +14,7 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use toml::{Table, Value};
@@ -70,7 +70,7 @@ impl FromStr for RelayUrl {
     }
 }
 
-/// Why `device.toml` could not be read or written.
+/// Why a member's settings file could not be read or written.
 #[derive(Debug)]
 pub struct SettingsError {
     pub file: PathBuf,
@@ -85,7 +85,7 @@ impl fmt::Display for SettingsError {
 
 impl std::error::Error for SettingsError {}
 
-/// The device member's settings, from `device.toml`.
+/// A member's settings: the device's from `device.toml`, a session's from its `member.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceSettings {
     /// The relay the database syncs through; `None` in island mode.
@@ -96,14 +96,18 @@ pub struct DeviceSettings {
 }
 
 impl DeviceSettings {
-    /// Reads the settings in `data`; a missing file holds none.
+    /// Reads the device's settings in `data`; a missing file holds none.
     pub fn read(data: &DataDir) -> Result<Self, SettingsError> {
-        let file = data.settings();
+        Self::read_file(&data.settings())
+    }
+
+    /// Reads the settings in `file`; a missing file holds none.
+    pub fn read_file(file: &Path) -> Result<Self, SettingsError> {
         let fail = |problem: String| SettingsError {
-            file: file.clone(),
+            file: file.to_path_buf(),
             problem,
         };
-        let text = match fs::read_to_string(&file) {
+        let text = match fs::read_to_string(file) {
             Ok(text) => text,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(fail(e.to_string())),
@@ -133,11 +137,20 @@ impl DeviceSettings {
         Ok(settings)
     }
 
-    /// Writes the settings into `data`, creating the directory if needed.
+    /// Writes the settings as the device's into `data`, creating the directory if needed.
     pub fn write(&self, data: &DataDir) -> Result<(), SettingsError> {
         let file = data.settings();
-        let fail = |e: io::Error| SettingsError {
+        data.open().map_err(|e| SettingsError {
             file: file.clone(),
+            problem: e.to_string(),
+        })?;
+        self.write_file(&file)
+    }
+
+    /// Writes the settings into `file`, whose folder must exist.
+    pub fn write_file(&self, file: &Path) -> Result<(), SettingsError> {
+        let fail = |e: io::Error| SettingsError {
+            file: file.to_path_buf(),
             problem: e.to_string(),
         };
         let mut table = Table::new();
@@ -148,7 +161,6 @@ impl DeviceSettings {
             let seconds = i64::try_from(seconds).unwrap_or(i64::MAX);
             table.insert("synced_at".to_owned(), Value::Integer(seconds));
         }
-        data.open().map_err(fail)?;
-        fs::write(&file, table.to_string()).map_err(fail)
+        fs::write(file, table.to_string()).map_err(fail)
     }
 }

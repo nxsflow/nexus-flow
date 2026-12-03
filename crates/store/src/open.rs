@@ -6,7 +6,8 @@
 //! The device's database syncs, while it is open, through the relay the device's settings name,
 //! and works in island mode without one (RFC 0001, "Sync"). Opening never waits for sync; a
 //! caller that must not touch the network, such as `nxs sync --status`, opens it
-//! [`Network::Offline`]. A session's member has no relay setting yet, so it opens in island mode.
+//! [`Network::Offline`]. A session's member syncs through the relay its own settings name, in its
+//! session's folder, never through the device's (NXS-230).
 
 use std::fmt;
 use std::io;
@@ -57,7 +58,7 @@ pub enum InitError {
 /// Whether an open database may reach the relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Network {
-    /// It syncs through the relay the device's settings name, if any.
+    /// It syncs through the relay the member's own settings name, if any.
     Relay,
     /// It stays off the network, whatever the settings name.
     Offline,
@@ -160,9 +161,9 @@ pub(crate) async fn open_db(
 }
 
 /// Opens the database of the member `run_as` names in `data`, with the relay it syncs through:
-/// the device's settings name it for the device's member with [`Network::Relay`]; a session's
-/// member and an offline open have none. A session that is not running is refused before
-/// anything is created, the data directory included.
+/// with [`Network::Relay`], the one the member's own settings name, the device's `device.toml`
+/// or the session's `member.toml`; an offline open has none. A session that is not running is
+/// refused before anything is created, the data directory included.
 pub(crate) async fn open_member(
     data: &DataDir,
     run_as: RunAs,
@@ -191,8 +192,16 @@ pub(crate) async fn open_member(
             } else {
                 options.sub_agent()
             };
+            let relay = match network {
+                Network::Relay => DeviceSettings::read_file(&files.settings)?.relay,
+                Network::Offline => None,
+            };
             let options = options.path(files.database).key_file(files.keys);
-            Ok((Db::open(options).await?, None))
+            let options = match &relay {
+                Some(relay) => options.relay(relay.as_str()),
+                None => options,
+            };
+            Ok((Db::open(options).await?, relay))
         }
     }
 }
