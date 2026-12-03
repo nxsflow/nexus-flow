@@ -3,9 +3,8 @@
 //! prints and its exit code, so that a test runs `nxs` in its own process with the options it
 //! names. `main.rs` calls it with the environment's options.
 //!
-//! Output is JSON by default and Markdown with `--md` (`output`), except `nxs account identity`,
-//! which prints the bare account identity in both, for a relay's allowlist; an error is v1's error
-//! object (`error`). A command that succeeds with a warning, such as `nxs decision add` writing a handle
+//! Output is JSON by default and Markdown with `--md` (`output`); an error is v1's error object
+//! (`error`). A command that succeeds with a warning, such as `nxs decision add` writing a handle
 //! taken already, prints `warning: <text>` on stderr, in both formats.
 
 use std::ffi::OsString;
@@ -45,7 +44,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print this device's account identity alone, for a relay's allowlist.
+    /// Print this device's account identity; with --md alone, for a relay's allowlist.
     #[command(subcommand)]
     Account(cmd::account::AccountCommand),
     /// Write a decision with its topics, tickets and the decisions it supersedes.
@@ -151,7 +150,9 @@ fn dispatch(
         }
         Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
         Command::Init => return cmd::init::run(dir, options, format),
-        Command::Account(command) => cmd::account::run(dir, options, command).map(|line| (line, 0)),
+        Command::Account(command) => {
+            cmd::account::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
         Command::Member(command) => {
             cmd::member::run(dir, options, command).map(|r| (format.render(&r), 0))
         }

@@ -1,8 +1,8 @@
-//! `nxs account identity` (NXS-308): this device's account identity, 64 lowercase hex digits, on
-//! a line of its own and nothing else, so it can go straight into a relay's allowlist
-//! (`RELAY_ALLOWED_ACCOUNTS`). It prints the same line with or without `--md`; an error is the
-//! error object, as for every command. The JSON of `nxs init`, `nxs device pair`, `nxs device
-//! join` and `nxs member list` carries the same identity as `account_identity` (NXS-294).
+//! `nxs account identity` (NXS-308): this device's account identity, 64 lowercase hex digits, as
+//! `{"account_identity": …}` in JSON, and with `--md` alone on a line and nothing else, so it can
+//! go straight into a relay's allowlist (`RELAY_ALLOWED_ACCOUNTS`). An error is the error object,
+//! as for every command. The JSON of `nxs init`, `nxs device pair`, `nxs device join` and
+//! `nxs member list` carries the same identity as `account_identity` (NXS-294).
 //!
 //! It reads the identity through `Engine::account_identity`, from the device's database, not from
 //! the space's members: a device paired a moment ago has its account's identity before its copy
@@ -12,28 +12,43 @@ use std::path::Path;
 
 use clap::Subcommand;
 use nexus_flow_seam::{DataDirError, Engine, Options};
+use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
+use crate::output::Render;
 
 /// The verbs of `nxs account`.
 #[derive(Debug, Subcommand)]
 pub enum AccountCommand {
-    /// Print this device's account identity alone, for a relay's allowlist.
+    /// Print this device's account identity; with --md alone, for a relay's allowlist.
     Identity,
 }
 
-/// Runs `nxs account <verb>` in `dir` and returns the line it prints.
+/// What `nxs account identity` prints.
+#[derive(Debug, Serialize)]
+pub struct Identity {
+    account_identity: String,
+}
+
+impl Render for Identity {
+    /// The bare identity and a newline: valid Markdown, and safe to copy into an allowlist.
+    fn markdown(&self) -> String {
+        format!("{}\n", self.account_identity)
+    }
+}
+
+/// Runs `nxs account <verb>` in `dir`.
 pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: AccountCommand,
-) -> Result<String, CliError> {
+) -> Result<Identity, CliError> {
     let AccountCommand::Identity = command;
     let engine = block_on(Engine::open_with(dir, options()?))?;
-    let identity = engine.account_identity().ok_or_else(|| CliError {
+    let account_identity = engine.account_identity().ok_or_else(|| CliError {
         kind: Kind::NotFound,
         msg: "this device belongs to no account yet: finish `nxs device join` first".to_owned(),
     })?;
-    Ok(format!("{identity}\n"))
+    Ok(Identity { account_identity })
 }
