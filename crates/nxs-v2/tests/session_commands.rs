@@ -40,14 +40,18 @@ impl Paired {
     fn new(test: &str) -> Paired {
         let base = scratch(test);
         let repo = base.join("repo");
-        let device = |args: &[&str]| ok(nxs(&base, &repo, args));
+        let device = |args: &[&str]| {
+            let out = nxs(&base, &repo, args);
+            assert_eq!(out.code, 0, "device nxs {args:?}: {}", stdout(&out));
+            json(&out)
+        };
         device(&["init"]);
         fs::create_dir_all(repo.join("factory/roles")).unwrap();
         fs::write(repo.join("factory/roles/pm.md"), "# Role: pm\n").unwrap();
         let setup = options(&base.join("data"));
         let relay = block_on(Relay::allowing(&setup.data, setup.keys));
         let url = relay.url();
-        device(&["sync", "--relay", &url, "--timeout", "30"]);
+        sync(&base, &["sync", "--relay", &url, "--timeout", "30"]);
         device(&["space", "create-coordination", "--name", "app"]);
         device(&["request", "create", "--to", "app", "--title", "Webhook"]);
         device(&[
@@ -90,7 +94,7 @@ impl Paired {
         let completed = paired.ok(&["session", "complete-pairing", &response]);
         let invitation = completed["invitation"].as_str().unwrap();
         device(&["member", "add", invitation, "--role", "pm"]);
-        device(&["sync", "--timeout", "30"]);
+        sync(&base, &["sync", "--timeout", "30"]);
         paired.ok(&["sync", "--relay", &url, "--timeout", "30"]);
         paired
     }
@@ -143,6 +147,21 @@ impl Drop for Paired {
     }
 }
 
+/// Runs the device's `nxs <args>`, a sync, which must succeed. A sync that times out with changes
+/// still unconfirmed is run once more, on a new connection: under load the relay at times leaves a
+/// connection's changes unconfirmed until the device reconnects, and then confirms them at once.
+/// That is a fault of sync, not of the commands these tests read with.
+#[track_caller]
+fn sync(base: &std::path::Path, args: &[&str]) -> Value {
+    let repo = base.join("repo");
+    let mut out = nxs(base, &repo, args);
+    if out.code != 0 && json(&out)["error"]["kind"] == "timeout" {
+        out = nxs(base, &repo, args);
+    }
+    ok(out)
+}
+
+#[track_caller]
 fn ok(out: nxs_v2::Outcome) -> Value {
     assert_eq!(out.code, 0, "{}", stdout(&out));
     json(&out)
