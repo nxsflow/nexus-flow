@@ -103,7 +103,10 @@ impl Moved {
     /// The refusal of an open that does not read a moved workspace (sync, init, the trust store):
     /// those write to it, so they do not run on it at all.
     pub fn open_refusal(&self) -> String {
-        format!("this command does not run on a moved workspace: {}", self.notice())
+        format!(
+            "this command does not run on a moved workspace: {}",
+            self.notice()
+        )
     }
 }
 

@@ -514,6 +514,7 @@ pub fn command() -> clap::Command {
 pub fn run() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
     say_if_the_service_program_is_gone();
+    say_why_a_moved_workspace_is_read_only();
     // **The restart's hook, for the one self-update path this crate does not dispatch** (nxf
     // 6j6v.wxz0): the deprecated `nxf self-update` runs inside `nexus-flow-cli`, which cannot link
     // the chat engine — so it is handed the hook here, before the persona is routed.
@@ -604,6 +605,22 @@ pub fn run() -> ExitCode {
 /// this must not touch. That is not the reporting class going to the wrong place — the same fact
 /// reaches an app and an agent as a `service_not_running` entry in chat's `warnings` array (nxf
 /// 6j6v.0j12); this is the channel for the four surfaces that have no receipt at all.
+/// A workspace v2's `nxs migrate` moved opens read-only (NXS-84): the store's notice goes to
+/// standard error, never into a `--json` answer, and a write the store refused prints its refusal
+/// alone instead of a panic report. The refusal is a panic only where the write path has no error to
+/// hand back; its payload type tells it from a bug, which still reports as before.
+fn say_why_a_moved_workspace_is_read_only() {
+    nxs_foundation::moved::set_notice_sink(|notice| eprintln!("note: {notice}"));
+    let bug = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| match info
+        .payload()
+        .downcast_ref::<nxs_foundation::moved::WriteRefused>(
+    ) {
+        Some(refused) => eprintln!("error: {}", refused.0),
+        None => bug(info),
+    }));
+}
+
 fn say_if_the_service_program_is_gone() {
     if let Some(line) = dead_service_program_line() {
         eprintln!("{line}");

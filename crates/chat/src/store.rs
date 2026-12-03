@@ -758,11 +758,14 @@ impl ChatStore {
         }
     }
 
+    /// A workspace that moved to NoCentralDB opens READ-ONLY (NXS-84), so its old threads can still
+    /// be read with v1: see [`Substrate::open_allowing_moved`]. Every write to it is refused.
     pub fn open(path: &str, site: i64) -> rusqlite::Result<ChatStore> {
-        let mut inner = Substrate::open(path, site)?;
+        let mut inner = Substrate::open_allowing_moved(path, site)?;
         let upgraded = schema::try_apply_chat_views(inner.connection())?;
         inner.register_reducer(Box::new(MessageReducer));
         Self::materialize_views(&mut inner, upgraded)?;
+        inner.seal_if_moved()?;
         Ok(ChatStore {
             inner,
             refused_posts: std::sync::atomic::AtomicU32::new(0),

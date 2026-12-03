@@ -31,7 +31,12 @@ fn bin(name: &str, dir: &Path) -> Command {
 }
 
 fn ok(name: &str, dir: &Path, args: &[&str]) -> (String, String) {
-    let out = bin(name, dir).args(args).assert().success().get_output().clone();
+    let out = bin(name, dir)
+        .args(args)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
     (
         String::from_utf8(out.stdout).unwrap(),
         String::from_utf8(out.stderr).unwrap(),
@@ -39,7 +44,12 @@ fn ok(name: &str, dir: &Path, args: &[&str]) -> (String, String) {
 }
 
 fn refused(name: &str, dir: &Path, args: &[&str]) -> String {
-    let out = bin(name, dir).args(args).assert().failure().get_output().clone();
+    let out = bin(name, dir)
+        .args(args)
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
     format!(
         "{}{}",
         String::from_utf8(out.stdout).unwrap(),
@@ -51,7 +61,11 @@ fn refused(name: &str, dir: &Path, args: &[&str]) -> String {
 fn moved_workspace() -> TempDir {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path();
-    ok("nxf", dir, &["init", "--quiet", "--plugin", "issue-tracker"]);
+    ok(
+        "nxf",
+        dir,
+        &["init", "--quiet", "--plugin", "issue-tracker"],
+    );
     ok("nxm", dir, &["init"]);
     ok("nxc", dir, &["init"]);
     ok(
@@ -125,8 +139,24 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+/// Not a byte of the workspace changed: the files that differ are named, not dumped.
+fn unchanged(before: &BTreeMap<String, Vec<u8>>, after: &BTreeMap<String, Vec<u8>>) {
+    let changed: Vec<&String> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|name| before.get(*name) != after.get(*name))
+        .collect();
+    assert!(
+        changed.is_empty(),
+        "these files of the workspace changed: {changed:?}"
+    );
+}
+
 fn says_why(text: &str) {
-    assert!(text.contains("moved to NoCentralDB"), "says it moved:\n{text}");
+    assert!(
+        text.contains("moved to NoCentralDB"),
+        "says it moved:\n{text}"
+    );
     assert!(text.contains(SPACE), "names the space:\n{text}");
     assert!(
         text.contains("nxs migrate --undo"),
@@ -152,7 +182,7 @@ fn the_board_the_memories_and_the_chat_threads_still_read_and_say_why() {
     assert!(chat.contains(MESSAGE), "the chat thread reads:\n{chat}");
     says_why(&notice);
 
-    assert_eq!(files(dir), before, "reading changed no byte of the workspace");
+    unchanged(&before, &files(dir));
 }
 
 #[test]
@@ -194,7 +224,7 @@ fn every_write_is_refused_and_says_why() {
         &["send", "--no-ref", "--to", "pm", "after the move"],
     ));
 
-    assert_eq!(files(dir), before, "a refused write changed no byte");
+    unchanged(&before, &files(dir));
     let (board, _) = ok("nxf", dir, &["list", "--json"]);
     assert!(!board.contains("after the move"), "{board}");
 }

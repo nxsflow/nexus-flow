@@ -1822,11 +1822,16 @@ fn refused(code: std::os::raw::c_int, msg: String) -> rusqlite::Error {
 }
 
 /// A connection to an existing database file that cannot write it: no CREATE, so a missing file is
-/// an error rather than a new one; `query_only`; and no checkpoint when it closes, so a WAL that is
-/// there stays as it is. Not `SQLITE_OPEN_READ_ONLY`, which fails on a WAL file whose `-shm` is gone
-/// (the purge's read-only open in `crates/server` does the same).
+/// an error rather than a new one; and `query_only`. Not `SQLITE_OPEN_READ_ONLY`, which fails on a
+/// WAL file whose `-shm` is gone (the purge's read-only open in `crates/server` does the same).
+///
+/// **A WAL that is there stays as it is**: when the file has one, the connection does not
+/// checkpoint on close, which would move its pages into `db.sqlite`. When it has none, the close
+/// does checkpoint — an empty log, so nothing moves — because that is what removes the `-wal` and
+/// `-shm` files the read itself made, and leaves the directory as it found it.
 fn read_only_connection(path: &str) -> rusqlite::Result<Connection> {
     use rusqlite::OpenFlags;
+    let had_wal = Path::new(&format!("{path}-wal")).exists();
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -1834,10 +1839,12 @@ fn read_only_connection(path: &str) -> rusqlite::Result<Connection> {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.execute_batch("PRAGMA busy_timeout=5000;")?;
-    conn.set_db_config(
-        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
-        true,
-    )?;
+    if had_wal {
+        conn.set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            true,
+        )?;
+    }
     conn.execute_batch("PRAGMA query_only = ON;")?;
     Ok(conn)
 }
