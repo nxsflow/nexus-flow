@@ -121,6 +121,12 @@ impl Fold {
         ids
     }
 
+    /// The custom fields v1's views hold set for the item `id`, by field; a cleared field is not
+    /// among them.
+    pub fn custom_fields(&self, id: &str) -> BTreeMap<String, String> {
+        self.store.custom_fields_of(id).unwrap_or_default()
+    }
+
     fn item(&self, row: ItemRow) -> ItemState {
         let mut fields = BTreeMap::new();
         let texts = [

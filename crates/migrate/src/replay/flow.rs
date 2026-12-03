@@ -1,6 +1,7 @@
 //! The replay of v1's flow ops (RFC 0008, "How the ops are replayed"): one change per op, in v1's
 //! order, each with the op's migration record. Ops on items, edges and labels are replayed here;
-//! notes in [`notes`](super::notes).
+//! notes in [`notes`](super::notes); what the model has no field for is kept only in its record
+//! ([`dropped`](super::dropped)).
 //!
 //! For each op, [`FlowReplay::replay`] folds it with v1's reducers ([`Fold`]) and compares the
 //! state of the item it touched with the state it last wrote for that item; the difference is the
@@ -21,6 +22,7 @@ use nexus_flow_store::migration::replay::{
 };
 use nexus_flow_store::opened::Opened;
 
+use super::dropped::{self, CustomFields, DroppedField};
 use super::fold::{Fold, FoldError, ItemState, Value};
 use super::notes::Notes;
 use super::record::record;
@@ -67,6 +69,7 @@ pub struct FlowReplay {
     /// The items whose ticket lacks a link to an item that has no ticket yet.
     waiting: BTreeSet<String>,
     notes: Notes,
+    custom_fields: CustomFields,
     tickets: MovedTickets,
 }
 
@@ -80,6 +83,7 @@ impl FlowReplay {
             written: HashMap::new(),
             waiting: BTreeSet::new(),
             notes: Notes::new(ops),
+            custom_fields: CustomFields::default(),
             tickets: MovedTickets::default(),
         }
     }
@@ -109,6 +113,7 @@ impl FlowReplay {
         match op.target_kind.as_str() {
             "item" | "edge" | "label" => self.item(opened, op, position).await.map(Some),
             "note" => self.note(opened, op, position).await.map(Some),
+            _ if dropped::is_dropped(op) => self.drop(opened, op, position).await.map(Some),
             _ => Ok(None),
         }
     }
@@ -177,6 +182,38 @@ impl FlowReplay {
             self.written.insert(id, state);
         }
         Ok(outcome)
+    }
+
+    /// The run report's `dropped` entries: every ticket that held a custom field, with the field
+    /// and its last value, by ticket and then field.
+    pub async fn dropped(&self, opened: &Opened) -> Result<Vec<DroppedField>, FlowError> {
+        let keys = replay::moved(opened, &self.tickets).await?;
+        let name = |item: &str| {
+            keys.get(item)
+                .map_or_else(|| item.to_owned(), |t| t.key.clone())
+        };
+        Ok(self.custom_fields.report(&self.fold, name))
+    }
+
+    /// Keeps an op the model has no field for only in its record.
+    async fn drop(
+        &mut self,
+        opened: &Opened,
+        op: &V1Op,
+        position: i64,
+    ) -> Result<Outcome, FlowError> {
+        self.fold.step(op)?;
+        self.custom_fields.add(op);
+        let item = dropped::item(op);
+        let ticket = item.clone().filter(|i| self.written.contains_key(i));
+        let replayed = Replayed {
+            record: record(&self.run, op, position, item.as_deref(), Outcome::Dropped),
+            ticket,
+            changes: Vec::new(),
+            notes: Vec::new(),
+        };
+        replay::write(opened, &mut self.tickets, replayed).await?;
+        Ok(Outcome::Dropped)
     }
 
     /// Replays an op on a note.
