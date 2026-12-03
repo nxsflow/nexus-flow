@@ -3,8 +3,9 @@
 //! prints and its exit code, so that a test runs `nxs` in its own process with the options it
 //! names. `main.rs` calls it with the environment's options.
 //!
-//! Output is JSON by default and Markdown with `--md` (`output`); an error is v1's error object
-//! (`error`). A command that succeeds with a warning, such as `nxs decision add` writing a handle
+//! Output is JSON by default and Markdown with `--md` (`output`), except `nxs account identity`,
+//! which prints the bare account identity in both, for a relay's allowlist; an error is v1's error
+//! object (`error`). A command that succeeds with a warning, such as `nxs decision add` writing a handle
 //! taken already, prints `warning: <text>` on stderr, in both formats.
 
 use std::ffi::OsString;
