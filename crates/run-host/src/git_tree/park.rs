@@ -180,6 +180,25 @@ fn ahead_of_the_remote(
     Ok(count != "0")
 }
 
+/// A park branch of this run at HEAD that HEAD is not on: what `checkout -q -b` leaves when it is ended after it wrote
+/// the branch and before it moved HEAD, as a restarted host ends the child its predecessor left running. The retry
+/// takes it, so one park never leaves two branches (NXS-295).
+fn left_at_head(git: &mut Git<'_, '_>, run: &RunId, dir: &Path) -> Result<Option<String>, Stopped> {
+    let pattern = format!("refs/heads/nxs/park/run-{run}/");
+    let listed = git.text(
+        "left",
+        dir,
+        &[
+            "for-each-ref",
+            "--points-at",
+            "HEAD",
+            "--format=%(refname:short)",
+            &pattern,
+        ],
+    )?;
+    Ok(listed.lines().next().map(str::to_owned))
+}
+
 /// Saves what the tree holds, or says there is nothing to save. A HEAD on the run's own branch is used as it is; a HEAD
 /// on the local default branch or detached gets a fresh park branch, unless it is clean and holds nothing the base
 /// lacks: ancestry, not inequality, so a clean HEAD behind the base gets no empty branch. With no base known (`default`
@@ -222,8 +241,17 @@ pub(crate) fn save_work(
             if !dirty && behind_or_at {
                 return Ok(ParkOutcome::Clean { branch: current });
             }
-            let branch = format!("nxs/park/run-{run}/{}", compact(git.cx.now()));
-            git.run("branch", dir, &["checkout", "-q", "-b", &branch])?;
+            let branch = match left_at_head(git, run, dir)? {
+                Some(branch) => {
+                    git.run("branch", dir, &["checkout", "-q", &branch, "--"])?;
+                    branch
+                }
+                None => {
+                    let branch = format!("nxs/park/run-{run}/{}", compact(git.cx.now()));
+                    git.run("branch", dir, &["checkout", "-q", "-b", &branch])?;
+                    branch
+                }
+            };
             (branch, true)
         }
     };
