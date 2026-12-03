@@ -141,6 +141,7 @@ fn an_items_first_op_creates_its_ticket_with_a_minted_key_its_v1_id_and_the_firs
             record: record(&run, "op-1", 0, "ab.1", Outcome::Applied),
             ticket: Some("ab.1".to_owned()),
             changes: vec![created("ab.1", "Crash")],
+            notes: Vec::new(),
         },
     ))
     .unwrap();
@@ -188,6 +189,7 @@ fn keys_are_minted_in_the_order_items_are_first_replayed() {
                 record: record(&run, id, position as i64, id, Outcome::Applied),
                 ticket: Some((*id).to_owned()),
                 changes: vec![created(id, id)],
+                notes: Vec::new(),
             },
         ))
         .unwrap();
@@ -213,6 +215,7 @@ fn an_op_with_no_effect_writes_only_its_record() {
             record: record(&run, "op-1", 0, "ab.1", Outcome::Applied),
             ticket: Some("ab.1".to_owned()),
             changes: vec![created("ab.1", "Crash")],
+            notes: Vec::new(),
         },
     ))
     .unwrap();
@@ -224,6 +227,7 @@ fn an_op_with_no_effect_writes_only_its_record() {
             record: record(&run, "op-2", 1, "ab.1", Outcome::NoEffect),
             ticket: Some("ab.1".to_owned()),
             changes: vec![],
+            notes: Vec::new(),
         },
     ))
     .unwrap();
@@ -250,6 +254,7 @@ fn an_update_sets_and_unsets_fields_links_and_labels_and_deletes_last() {
                 record: record(&run, id, position as i64, id, Outcome::Applied),
                 ticket: Some((*id).to_owned()),
                 changes: vec![created(id, id)],
+                notes: Vec::new(),
             },
         ))
         .unwrap();
@@ -268,6 +273,7 @@ fn an_update_sets_and_unsets_fields_links_and_labels_and_deletes_last() {
                 labels_added: vec!["rfc".to_owned()],
                 ..TicketChange::new("ab.2", "ben", later)
             }],
+            notes: Vec::new(),
         },
     ))
     .unwrap();
@@ -300,6 +306,7 @@ fn an_update_sets_and_unsets_fields_links_and_labels_and_deletes_last() {
                 deleted: Some(true),
                 ..TicketChange::new("ab.2", "ben", later)
             }],
+            notes: Vec::new(),
         },
     ))
     .unwrap();
@@ -325,6 +332,7 @@ fn a_deleted_ticket_is_still_found_by_its_v1_id() {
                 record: record(&run, &id, position as i64, &id, Outcome::Applied),
                 ticket: Some(id),
                 changes: vec![change],
+                notes: Vec::new(),
             },
         ))
         .unwrap();
@@ -338,6 +346,7 @@ fn a_deleted_ticket_is_still_found_by_its_v1_id() {
                 links_added: vec![(Relation::Mentions, "ab.2".to_owned())],
                 ..TicketChange::new("ab.1", "ana", AT)
             }],
+            notes: Vec::new(),
         },
     ))
     .unwrap();
@@ -346,7 +355,9 @@ fn a_deleted_ticket_is_still_found_by_its_v1_id() {
 
 /// The notes the test's run moved, by v1 note id.
 fn moved_notes(opened: &Opened) -> std::collections::BTreeMap<String, super::MovedNote> {
-    MOVED.with(|m| block_on(super::moved_notes(opened, &m.borrow()))).unwrap()
+    MOVED
+        .with(|m| block_on(super::moved_notes(opened, &m.borrow())))
+        .unwrap()
 }
 
 #[test]
@@ -389,7 +400,11 @@ fn a_moved_note_keeps_its_v1_author_and_time_and_leaves_its_ticket_as_it_was() {
         .expect("the moved note is on its ticket");
     assert_eq!(text(note, "createdBy").as_deref(), Some("v1:ben"));
     assert_eq!(text(note, "createdAt").as_deref(), Some(later));
-    assert_eq!(text(&t, "updatedAt").as_deref(), Some(AT), "a note dates no ticket");
+    assert_eq!(
+        text(&t, "updatedAt").as_deref(),
+        Some(AT),
+        "a note dates no ticket"
+    );
     let moved = moved_notes(&opened);
     assert_eq!(moved["op-2"].ticket, "ab.1");
     assert_eq!(moved["op-2"].body, "Seen on Linux too");

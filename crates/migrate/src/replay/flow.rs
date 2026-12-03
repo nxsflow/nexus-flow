@@ -144,6 +144,7 @@ impl FlowReplay {
             record: record(&self.run, op, position, item.as_deref(), outcome),
             ticket,
             changes,
+            notes: Vec::new(),
         };
         replay::write(opened, &mut self.tickets, replayed).await?;
         for (id, state, partial) in planned {
