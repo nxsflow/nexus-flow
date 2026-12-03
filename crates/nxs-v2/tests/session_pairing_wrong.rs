@@ -1,7 +1,8 @@
 //! `nxs session complete-pairing` with a wrong response (RFC 0001, "Starting pm"): it fails, and
 //! pm stays unpaired, still waiting for the response meant for it. Completing runs as the
 //! session, so it reads `NXS_SESSION` and `NXS_DATA_DIR` from the process's environment, which
-//! only the one test of this file sets.
+//! only the one test of this file sets, and only while pm's commands run: every command reads
+//! `NXS_SESSION`, and the device's must run as the device.
 
 mod common;
 
@@ -16,6 +17,16 @@ fn pm(base: &Path, dir: &Path, args: &[&str]) -> Outcome {
     let data = base.join("pm-data");
     let argv = std::iter::once("nxs").chain(args.iter().copied());
     nxs_v2::run(argv, dir, || Ok(options(&data)))
+}
+
+/// Runs `nxs <args>` in `dir` as the session `session`, on pm's machine.
+fn as_session(base: &Path, dir: &Path, session: &str, args: &[&str]) -> Outcome {
+    std::env::set_var("NXS_DATA_DIR", base.join("pm-data"));
+    std::env::set_var("NXS_SESSION", session);
+    let out = pm(base, dir, args);
+    std::env::remove_var("NXS_SESSION");
+    std::env::remove_var("NXS_DATA_DIR");
+    out
 }
 
 #[test]
@@ -33,13 +44,18 @@ fn a_wrong_response_fails_and_leaves_pm_unpaired() {
         paired["response"].as_str().unwrap().to_owned()
     };
     let wrong = response(&request(&theirs));
-    std::env::set_var("NXS_DATA_DIR", base.join("pm-data"));
-    std::env::set_var("NXS_SESSION", ours["session"].as_str().unwrap());
+    let session = ours["session"].as_str().unwrap();
 
-    let refused = pm(&base, &repo, &["session", "complete-pairing", &wrong]);
-    let garbage = pm(
+    let refused = as_session(
         &base,
         &repo,
+        session,
+        &["session", "complete-pairing", &wrong],
+    );
+    let garbage = as_session(
+        &base,
+        &repo,
+        session,
         &["session", "complete-pairing", "ncdb-pair-1:x"],
     );
     let unpaired = nxs(
@@ -48,9 +64,12 @@ fn a_wrong_response_fails_and_leaves_pm_unpaired() {
         &["member", "add", &request(&ours), "--role", "pm"],
     );
     let right = response(&request(&ours));
-    let completed = pm(&base, &repo, &["session", "complete-pairing", &right]);
-    std::env::remove_var("NXS_SESSION");
-    std::env::remove_var("NXS_DATA_DIR");
+    let completed = as_session(
+        &base,
+        &repo,
+        session,
+        &["session", "complete-pairing", &right],
+    );
 
     for outcome in [&refused, &garbage] {
         assert_eq!(outcome.code, 1, "{}", stdout(outcome));
