@@ -56,14 +56,43 @@ impl Moved {
     /// is one this release cannot read — a workspace that says it moved is never opened as if it
     /// had not.
     pub fn read(dir: &Path) -> Result<Option<Moved>, String> {
-        let _ = (dir, unreadable);
-        Ok(None)
+        let path = dir.join(MARKER_FILE);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(unreadable(&path, &e.to_string())),
+        };
+        let moved: Moved = toml::from_str(&text).map_err(|e| unreadable(&path, &e.to_string()))?;
+        if moved.format != MARKER_FORMAT {
+            return Err(unreadable(
+                &path,
+                &format!(
+                    "it has format {}, and this nxs reads format {MARKER_FORMAT}; a newer nxs wrote it",
+                    moved.format
+                ),
+            ));
+        }
+        Ok(Some(moved))
     }
 
     /// The three things the last v1 release says about a moved workspace: that it moved, to which
     /// space, and that `nxs migrate --undo` rolls the move back.
     pub fn notice(&self) -> String {
-        String::new()
+        let when = if self.migrated_at.is_empty() {
+            String::new()
+        } else {
+            format!(" on {}", self.migrated_at)
+        };
+        let by = if self.by.is_empty() {
+            "nxs v2".to_string()
+        } else {
+            self.by.clone()
+        };
+        format!(
+            "this workspace moved to NoCentralDB{when}, into the space {}; this nxs (v1) opens it \
+             read-only. To roll the move back, run `nxs migrate --undo` with {by}.",
+            self.space
+        )
     }
 
     /// The refusal of a write to a workspace opened read-only because it moved.
