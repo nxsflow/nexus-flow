@@ -79,6 +79,11 @@ fn relay_from_before_presence() -> String {
     .layer(axum::middleware::from_fn(
         |req: axum::extract::Request, next: axum::middleware::Next| async move {
             if req.uri().path().ends_with("/machines") {
+                // Read the announcement before answering. Answered on the headers alone, hyper
+                // closes a connection the client is still writing to, and on macOS the client's
+                // read then fails with `Invalid argument (os error 22)` instead of returning the
+                // 404 (NXS-295).
+                let _ = axum::body::to_bytes(req.into_body(), usize::MAX).await;
                 axum::http::StatusCode::NOT_FOUND.into_response()
             } else {
                 next.run(req).await
