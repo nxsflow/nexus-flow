@@ -1,7 +1,7 @@
 //! Sync as a session's member (RFC 0001, "Sync"; NEX-98's member a command runs as): the relay in
-//! the device's settings is the device member's, and a session's member has no relay setting yet.
-//! So a session's database opens in island mode, a sync on it has no relay to wait for, and its
-//! status reports neither the device's relay nor the device's last sync.
+//! the device's settings is the device member's, never a session's. A session's member without a
+//! relay setting of its own (NXS-230) opens in island mode, a sync on it has no relay to wait for,
+//! and its status reports neither the device's relay nor the device's last sync.
 
 mod common;
 
