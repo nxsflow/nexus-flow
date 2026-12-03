@@ -26,7 +26,7 @@ use nexus_flow_seam::merge_gate::GitError;
 use nexus_flow_seam::{
     ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError, Error, GoalError,
     InitError, JoinError, KeyError, MemberError, Problem, RequestError, RootError, SessionError,
-    SyncError, TicketError, WriteError, WrongSpace,
+    SyncError, TicketError, WrongSpace,
 };
 
 use crate::output::Format;
@@ -282,6 +282,9 @@ fn join_kind(e: &JoinError) -> Kind {
 /// A name another repository holds is `conflict`, as a second coordination space is; a space the
 /// device does not hold yet is `validation`, as for the member commands (NEX-99).
 fn coordination_kind(e: &CoordinationError) -> Kind {
+    if let Some(refusal) = nexus_flow_seam::coordination_wrong_space(e) {
+        return wrong_space_kind(refusal);
+    }
     match e {
         CoordinationError::File(join) => join_kind(join),
         CoordinationError::Open(open) => open_kind(open),
@@ -289,7 +292,6 @@ fn coordination_kind(e: &CoordinationError) -> Kind {
         CoordinationError::NotFound { .. } => Kind::NotFound,
         CoordinationError::Ambiguous { .. } => Kind::RepositoryNameAmbiguous,
         CoordinationError::Database { .. } => Kind::Io,
-        CoordinationError::Write(WriteError::WrongSpace(e)) => wrong_space_kind(e),
         CoordinationError::Write(_)
         | CoordinationError::NoCheckout
         | CoordinationError::NotJoined
