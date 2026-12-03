@@ -40,6 +40,7 @@ pub use nexus_flow_store::session::{
     Started as SessionStarted,
 };
 pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};
+pub use nexus_flow_store::space_kind::{SpaceKind, WrongSpace};
 pub use nexus_flow_store::subscribe::{Change, Origin, Subscription};
 pub use nexus_flow_store::sync::{Behind, SpaceBehind, SpaceRefused, SyncError, SyncStatus};
 pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
@@ -48,6 +49,7 @@ pub use nexus_flow_store::tickets::{
     NewReference, NewTicket, NewWork, NextPage, Note, Reference, RootOutcome, Ticket, TicketClose,
     TicketError, TicketQuery, TicketRequest, TicketUpdate, WorkLink,
 };
+pub use nexus_flow_store::write::WriteError;
 
 /// The store's test helpers, for the tests of the crates above the seam: invitations of members
 /// nexus-flow cannot start yet.
