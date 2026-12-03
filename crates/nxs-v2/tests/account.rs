@@ -1,6 +1,7 @@
-//! `nxs account identity` (NXS-308): the account's identity alone, 64 lowercase hex digits and a
-//! newline, so it can go straight into a relay's allowlist (`RELAY_ALLOWED_ACCOUNTS`). The JSON
-//! commands that carry it as `account_identity` are unchanged (`account_identity.rs`).
+//! `nxs account identity` (NXS-308): `{"account_identity": …}` in JSON, and with `--md` the
+//! account's identity alone, 64 lowercase hex digits and a newline, so it can go straight into a
+//! relay's allowlist (`RELAY_ALLOWED_ACCOUNTS`). The JSON commands that carry it as
+//! `account_identity` are unchanged (`account_identity.rs`).
 
 mod common;
 
@@ -31,7 +32,7 @@ fn init(base: &Path, repo: &Path) -> String {
 }
 
 #[test]
-fn prints_the_identity_init_names_alone_ending_in_a_newline() {
+fn prints_the_identity_init_names_in_json_and_alone_with_md() {
     let base = scratch("account-identity");
     let repo = base.join("repo");
     let identity = init(&base, &repo);
@@ -40,10 +41,14 @@ fn prints_the_identity_init_names_alone_ending_in_a_newline() {
     let md = nxs(&base, &repo, &["account", "identity", "--md"]);
 
     assert_eq!(out.code, 0, "{}", stdout(&out));
-    assert_eq!(stdout(&out), format!("{identity}\n"));
+    assert_eq!(
+        stdout(&out),
+        format!("{{\"account_identity\":\"{identity}\"}}\n")
+    );
     assert!(out.stderr.is_empty(), "{:?}", out.stderr);
     assert_eq!(md.code, 0, "{}", stdout(&md));
     assert_eq!(stdout(&md), format!("{identity}\n"));
+    assert!(md.stderr.is_empty(), "{:?}", md.stderr);
     fs::remove_dir_all(&base).unwrap();
 }
 
@@ -52,7 +57,7 @@ fn a_relay_that_allows_what_it_printed_admits_the_space() {
     let base = scratch("account-identity-relay");
     let repo = base.join("repo");
     init(&base, &repo);
-    let printed = stdout(&nxs(&base, &repo, &["account", "identity"]));
+    let printed = stdout(&nxs(&base, &repo, &["account", "identity", "--md"]));
     let relay = Relay::allowing_identity(printed.trim_end_matches('\n'));
 
     let synced = ok(nxs(
@@ -80,10 +85,9 @@ fn a_paired_device_prints_the_identity_of_the_account_it_joined() {
         &["device", "join", "--answer", &answer],
     ));
 
-    let out = new_device(&base, &repo, &["account", "identity"]);
+    let out = ok(new_device(&base, &repo, &["account", "identity"]));
 
-    assert_eq!(out.code, 0, "{}", stdout(&out));
-    assert_eq!(stdout(&out), format!("{identity}\n"));
+    assert_eq!(out["account_identity"], identity.as_str(), "{out}");
     fs::remove_dir_all(&base).unwrap();
 }
 
