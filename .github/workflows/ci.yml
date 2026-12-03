@@ -152,7 +152,7 @@ jobs:
       || github.event.label.name == 'ci' || github.event.label.name == 'macos')
       && (contains(github.event.pull_request.labels.*.name, 'ci')
       || (!github.event.pull_request.draft
-      && (github.event.pull_request.stack == null
+      && (!github.event.pull_request.stack
       || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -163,7 +163,7 @@ jobs:
         && (inputs.full || github.ref_name == 'main'
         || (startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'release/v'))))
         || (github.event_name == 'pull_request' && !github.event.pull_request.draft
-        && (github.event.pull_request.stack == null
+        && (!github.event.pull_request.stack
         || github.event.pull_request.stack.position == github.event.pull_request.stack.size)) }}
     steps:
       - uses: actions/checkout@v5
@@ -629,7 +629,7 @@ jobs:
       || github.event.label.name == 'ci' || github.event.label.name == 'macos')
       && (contains(github.event.pull_request.labels.*.name, 'ci')
       || (!github.event.pull_request.draft
-      && (github.event.pull_request.stack == null
+      && (!github.event.pull_request.stack
       || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: windows-latest
     timeout-minutes: 30
@@ -1182,7 +1182,7 @@ jobs:
       || github.event.label.name == 'ci' || github.event.label.name == 'macos')
       && (contains(github.event.pull_request.labels.*.name, 'ci')
       || (!github.event.pull_request.draft
-      && (github.event.pull_request.stack == null
+      && (!github.event.pull_request.stack
       || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: ubuntu-latest
     # A cold release build of the relay with the AWS SDK is ~10 min; three times that is a hang.
@@ -1226,7 +1226,7 @@ jobs:
       || github.event.label.name == 'ci' || github.event.label.name == 'macos')
       && (contains(github.event.pull_request.labels.*.name, 'ci')
       || (!github.event.pull_request.draft
-      && (github.event.pull_request.stack == null
+      && (!github.event.pull_request.stack
       || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: ubuntu-latest
     # Normally about a minute; the margin covers a cold cargo-deny install. See `quality-gates`.

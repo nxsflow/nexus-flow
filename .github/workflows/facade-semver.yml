@@ -63,7 +63,7 @@ jobs:
       || github.event.label.name == 'ci')
       && (contains(github.event.pull_request.labels.*.name, 'ci')
       || (!github.event.pull_request.draft
-      && (github.event.pull_request.stack == null
+      && (!github.event.pull_request.stack
       || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: ubuntu-latest
     # Normally a few minutes; the margin covers a cold cargo cache (6j6v.6n9m).
