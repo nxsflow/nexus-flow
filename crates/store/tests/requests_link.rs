@@ -211,11 +211,11 @@ fn linking_to_a_request_with_a_goal_makes_a_ticket_that_serves_none_serve_it() {
             .map(|r| r.id.clone())
             .collect()
     };
-    assert_eq!(serves(&linked), [first.id.clone()]);
+    assert_eq!(serves(&linked), [first.id.as_str()]);
     let label = linked.references[0].label.clone().unwrap();
     assert_eq!(label, format!("{} Win 20 paying customers", first.key));
-    assert_eq!(serves(&kept), [second.id.clone()]);
-    assert_eq!(serves(&again), [first.id.clone()]);
+    assert_eq!(serves(&kept), [second.id.as_str()]);
+    assert_eq!(serves(&again), [first.id.as_str()]);
     assert_eq!(again.request, linked.request);
 }
 
