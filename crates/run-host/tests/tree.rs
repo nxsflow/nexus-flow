@@ -451,6 +451,29 @@ fn a_prepare_after_the_remote_moved_stands_at_the_new_commit() {
     assert_eq!(bench.head(), moved);
 }
 
+/// A park whose `checkout -q -b` was killed after it wrote the branch and before it moved HEAD left a branch of this
+/// run at HEAD, with HEAD beside it. The retry takes that branch rather than make a second (NXS-295).
+#[test]
+fn a_park_branch_of_this_run_at_head_that_head_never_reached_is_taken_not_doubled() {
+    let bench = Bench::new();
+    let tree = bench.prepared();
+    std::fs::write(bench.dir.join("stray.rs"), b"work").unwrap();
+    let run = fresh_run();
+    let left = format!("nxs/park/run-{run}/left-by-a-killed-checkout");
+    run_git(&bench.dir, &["branch", &left]);
+
+    let ParkOutcome::Committed { branch, commit } = park_outcome(bench.park(&tree, &run)) else {
+        panic!("not committed");
+    };
+    assert_eq!(branch, left);
+    assert_eq!(
+        bench.park_branches(),
+        vec![left],
+        "one branch, not a second"
+    );
+    assert!(run_git(&bench.dir, &["show", "--stat", &commit]).contains("stray.rs"));
+}
+
 /// A failed fetch comes after the rescue: the retry finds HEAD on the park branch, and has to name it again.
 #[test]
 fn found_is_kept_across_a_failed_fetch() {
