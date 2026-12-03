@@ -58,12 +58,21 @@ fn session_invitation_prints_the_invitation_again() {
         &["session", "start", "--role", "pm", "--pairing"],
     ));
     let pm_session = started["session"].as_str().unwrap();
-    let waiting = as_session(&base, &repo, "pm-data", pm_session, &["session", "invitation"]);
+    let waiting = as_session(
+        &base,
+        &repo,
+        "pm-data",
+        pm_session,
+        &["session", "invitation"],
+    );
     assert_eq!(waiting.code, 1, "{}", stdout(&waiting));
     let error = &json(&waiting)["error"];
     assert_eq!(error["kind"], "conflict", "{error}");
     let message = error["msg"].as_str().unwrap();
-    assert!(message.contains("nxs session complete-pairing"), "{message}");
+    assert!(
+        message.contains("nxs session complete-pairing"),
+        "{message}"
+    );
 
     // Paired, pm prints what complete-pairing printed.
     let request = started["pairing_request"].as_str().unwrap();
@@ -77,7 +86,13 @@ fn session_invitation_prints_the_invitation_again() {
         &["session", "complete-pairing", response],
     );
     assert_eq!(completed.code, 0, "{}", stdout(&completed));
-    let paired = as_session(&base, &repo, "pm-data", pm_session, &["session", "invitation"]);
+    let paired = as_session(
+        &base,
+        &repo,
+        "pm-data",
+        pm_session,
+        &["session", "invitation"],
+    );
     assert_eq!(paired.code, 0, "{}", stdout(&paired));
     assert_eq!(stdout(&paired), stdout(&completed));
     fs::remove_dir_all(&base).unwrap();

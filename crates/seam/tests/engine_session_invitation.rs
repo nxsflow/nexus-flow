@@ -42,8 +42,11 @@ fn a_role_session_gets_the_invitation_start_gave() {
     let repo = base.join("repo");
     let setup = options(&base.join("data"));
     block_on(init(&repo, &setup.data, setup.keys.clone())).unwrap();
-    let started =
-        block_on(Engine::session_start_with(&repo, options(&base.join("data")))).unwrap();
+    let started = block_on(Engine::session_start_with(
+        &repo,
+        options(&base.join("data")),
+    ))
+    .unwrap();
     let engine = block_on(Engine::open_with(&repo, setup)).unwrap();
     let session = block_on(engine.as_session(started.session.clone())).unwrap();
 
