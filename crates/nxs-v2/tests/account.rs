@@ -74,7 +74,11 @@ fn a_paired_device_prints_the_identity_of_the_account_it_joined() {
     let invitation = requested["invitation"].as_str().unwrap().to_owned();
     let paired = ok(nxs(&base, &repo, &["device", "pair", &invitation]));
     let answer = paired["answer"].as_str().unwrap().to_owned();
-    ok(new_device(&base, &repo, &["device", "join", "--answer", &answer]));
+    ok(new_device(
+        &base,
+        &repo,
+        &["device", "join", "--answer", &answer],
+    ));
 
     let out = new_device(&base, &repo, &["account", "identity"]);
 
@@ -91,6 +95,11 @@ fn before_init_it_fails_with_no_workspace() {
     let out = nxs(&base, &repo, &["account", "identity"]);
 
     assert_eq!(out.code, 1, "{}", stdout(&out));
-    assert_eq!(json(&out)["error"]["kind"], "no_workspace", "{}", stdout(&out));
+    assert_eq!(
+        json(&out)["error"]["kind"],
+        "no_workspace",
+        "{}",
+        stdout(&out)
+    );
     fs::remove_dir_all(&base).unwrap();
 }

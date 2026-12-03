@@ -1,5 +1,6 @@
 //! One module per command.
 
+pub mod account;
 pub mod decision;
 pub mod device;
 pub mod factory;
