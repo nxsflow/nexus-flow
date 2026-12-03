@@ -233,23 +233,7 @@ fn spawn_relay_with_clock() -> (String, Arc<AtomicI64>) {
 /// before 6j6v.f0b5 answers (manufakt.io's runs v0.35.0): every other route as before, `404` on
 /// `/streams/{id}/machines`.
 fn spawn_relay_from_before_presence() -> String {
-    let ops = Arc::new(nxs_server::store::SqliteOpStore::open_in_memory().unwrap());
-    let registry = Arc::new(nxs_server::registry::SqlitePrefixRegistry::open_in_memory().unwrap());
-    let router = nxs_server::app::app(ops, registry).layer(axum::middleware::from_fn(
-        |req: axum::extract::Request, next: axum::middleware::Next| async move {
-            if req.uri().path().ends_with("/machines") {
-                // Read the announcement before answering. Answered on the headers alone, hyper
-                // closes a connection the client is still writing to, and on macOS the client's
-                // read then fails with `Invalid argument (os error 22)` instead of returning the
-                // 404 (NXS-295).
-                let _ = axum::body::to_bytes(req.into_body(), usize::MAX).await;
-                axum::http::StatusCode::NOT_FOUND.into_response()
-            } else {
-                next.run(req).await
-            }
-        },
-    ));
-    serve(router)
+    spawn_relay_failing_presence(axum::http::StatusCode::NOT_FOUND)
 }
 
 fn serve(router: axum::Router) -> String {
@@ -468,9 +452,9 @@ fn spawn_relay_failing_presence(status: axum::http::StatusCode) -> String {
                 // Read the announcement's body before answering, as a real handler does. Answered
                 // with the body still unread, hyper closes a connection the client is still
                 // writing to, and on macOS the client's read then fails with `Invalid argument
-                // (os error 22)` instead of returning the status this test is about. Intermittent
-                // on the hosted macOS runner (main c1970c5, 2026-10-19), and reproduced under CPU
-                // load (6j6v.2dn0).
+                // (os error 22)` instead of returning the status a test is about. Intermittent
+                // on the hosted macOS runner (main c1970c5, 2026-10-19), reproduced under CPU load
+                // (6j6v.2dn0), and seen again on the 404 of the relay from before presence (NXS-295).
                 let _ = axum::body::to_bytes(req.into_body(), usize::MAX).await;
                 status.into_response()
             } else {
