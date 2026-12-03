@@ -229,11 +229,7 @@ fn a_file_maps_to_a_decision_by_rfc_0003() {
         decision.body,
         "- Note: kept as written\n\nThe record.\n\nMore text."
     );
-    let labels: Vec<&str> = decision
-        .subjects
-        .iter()
-        .map(|s| s.label.as_str())
-        .collect();
+    let labels: Vec<&str> = decision.subjects.iter().map(|s| s.label.as_str()).collect();
     assert_eq!(labels, vec!["NEX-6", "NEX-7", "NEX-8", "NEX-12"]);
     assert_eq!(decision.pr, None);
 }
@@ -296,7 +292,9 @@ fn a_supersession_links_the_older_decision_in_this_run_or_an_earlier_one() {
     );
     assert!(!by("2026-11-10-NEX-9-zz-the-older-call").in_force);
     assert!(by("2026-11-12-NEX-3-the-third-call").in_force);
-    assert!(!by("2026-11-12-NEX-3-the-third-call").body.contains("Supersedes"));
+    assert!(!by("2026-11-12-NEX-3-the-third-call")
+        .body
+        .contains("Supersedes"));
 }
 
 #[test]
@@ -332,7 +330,9 @@ fn a_supersedes_naming_a_file_the_folder_does_not_hold_stays_in_the_body_and_is_
 #[test]
 fn every_file_of_this_repository_round_trips_to_its_heading() {
     let repo = Repo::new("this-repository");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(DIR);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(DIR);
     let mut files: Vec<(String, String)> = std::fs::read_dir(&source)
         .unwrap()
         .map(|entry| {
