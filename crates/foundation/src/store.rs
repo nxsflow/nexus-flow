@@ -205,6 +205,21 @@ impl Store {
         })
     }
 
+    /// Stub (NXS-84 red step).
+    pub fn open_allowing_moved(path: &str, site: i64) -> rusqlite::Result<Store> {
+        Store::open(path, site)
+    }
+
+    /// Stub (NXS-84 red step).
+    pub fn seal_if_moved(&mut self) -> rusqlite::Result<()> {
+        Ok(())
+    }
+
+    /// Stub (NXS-84 red step).
+    pub fn moved(&self) -> Option<&crate::moved::Moved> {
+        None
+    }
+
     /// The schema version this database carried **before** this open migrated it — `0` for a file
     /// that had never been stamped, and equal to [`schema::SCHEMA_VERSION`] for the steady-state
     /// reopen that migrated nothing.
