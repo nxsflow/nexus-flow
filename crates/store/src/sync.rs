@@ -10,6 +10,12 @@
 //!
 //! The wait polls the SDK's reports on the calling thread: the SDK syncs on a thread of its own,
 //! and nxs brings no async runtime.
+//!
+//! A database opened while another handle of the same files syncs, such as the database of a
+//! command that returned while its push was answered, can count changes as unconfirmed that the
+//! relay confirmed, and no sync on that open corrects it (NoCentralDB's NXS-320). Until NXS-320 is
+//! fixed, the wait opens the database again once it is connected with nothing behind and the
+//! same changes unconfirmed for [`STUCK`] (NXS-317).
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -27,6 +33,11 @@ use crate::opened::{repository_on, Opened};
 
 /// How often a wait looks at the SDK's reports.
 pub(crate) const POLL: Duration = Duration::from_millis(100);
+
+/// How long a wait lets a connected database with nothing behind keep the same changes
+/// unconfirmed before it opens the database again: a push the relay answers takes milliseconds.
+/// A stop-gap for NXS-320, removed with its fix.
+const STUCK: Duration = Duration::from_secs(2);
 
 /// What `nxs sync --status` reports (RFC 0001, "Public surfaces this RFC brings").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,8 +229,14 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
         return Err(SyncError::NoRelay);
     }
     let deadline = timeout.map(|t| Instant::now() + t);
+    let mut stuck = Stuck::default();
     loop {
-        match behind(opened).await? {
+        let behind = behind(opened).await?;
+        if stuck.reopen(behind.as_ref()) && opened.reopen().await? {
+            stuck = Stuck::default();
+            continue;
+        }
+        match behind {
             None => {
                 let refused = refused(opened);
                 if !refused.is_empty() {
@@ -232,6 +249,37 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
                 return Err(SyncError::TimedOut(behind))
             }
             Some(_) => thread::sleep(POLL),
+        }
+    }
+}
+
+/// Since when a wait has seen a connected database with nothing behind keep the same number of
+/// changes unconfirmed (NXS-320).
+#[derive(Default)]
+struct Stuck {
+    since: Option<(Instant, u64)>,
+}
+
+impl Stuck {
+    /// Records what the wait sees now; whether the database has been stuck for [`STUCK`], so the
+    /// wait opens it again.
+    fn reopen(&mut self, behind: Option<&Behind>) -> bool {
+        let unconfirmed = match behind {
+            Some(b) if b.connection == "connected" && b.error.is_none() && b.spaces.is_empty() => {
+                b.unconfirmed
+            }
+            _ => 0,
+        };
+        if unconfirmed == 0 {
+            self.since = None;
+            return false;
+        }
+        match self.since {
+            Some((at, count)) if count == unconfirmed => at.elapsed() >= STUCK,
+            _ => {
+                self.since = Some((Instant::now(), unconfirmed));
+                false
+            }
         }
     }
 }

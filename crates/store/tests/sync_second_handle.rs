@@ -11,7 +11,6 @@ use common::{block_on, data_dir, keys, scratch};
 use ncdb_relay_server::local::{Options, TestRelay};
 use nexus_flow_store::data_dir::DataDir;
 use nexus_flow_store::model;
-use nexus_flow_store::opened;
 use nexus_flow_store::space::init;
 use nexus_flow_store::sync;
 use nocentraldb::{Db, OpenOptions};
