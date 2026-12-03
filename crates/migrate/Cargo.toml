@@ -16,6 +16,9 @@ toml.workspace = true
 # replayed": "with v1's own reducers"), in an in-memory v1 store; the reader above still reads v1's
 # data by its format (NXS-181).
 nexus-flow-core = { path = "../core" }
+# v1's memory reducer, which the replay folds the memory ops with, as it folds the flow ops with
+# flow's (RFC 0008, "Memories"; NXS-183).
+nexus-memory = { path = "../memory" }
 # The store, which alone writes into NoCentralDB: the replay writes each op through its move write path.
 nexus-flow-store = { path = "../store" }
 

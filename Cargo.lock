@@ -2753,6 +2753,7 @@ version = "0.224.0"
 dependencies = [
  "nexus-flow-core",
  "nexus-flow-store",
+ "nexus-memory",
  "nxs-foundation",
  "rusqlite",
  "serde",

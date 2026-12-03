@@ -265,6 +265,11 @@ impl MovedTickets {
     pub fn contains(&self, v1_id: &str) -> bool {
         self.ids.contains_key(v1_id)
     }
+
+    /// The ticket the run wrote for the v1 item `v1_id`.
+    pub(crate) fn get(&self, v1_id: &str) -> Option<ObjectId> {
+        self.ids.get(v1_id).copied()
+    }
 }
 
 /// Writes a run as it starts, in state `replaying`, and returns its object id.
@@ -478,7 +483,7 @@ pub async fn records(opened: &Opened, run: &str) -> Result<Vec<StoredRecord>, Re
 }
 
 /// The repository space: the first open space, which must be held.
-fn repository(opened: &Opened) -> Result<SpaceId, ReplayError> {
+pub(super) fn repository(opened: &Opened) -> Result<SpaceId, ReplayError> {
     match opened.spaces().first() {
         Some((id, Some(_))) => Ok(*id),
         _ => Err(ReplayError::NoSpace),
@@ -486,7 +491,7 @@ fn repository(opened: &Opened) -> Result<SpaceId, ReplayError> {
 }
 
 /// The ticket that holds the v1 id `v1_id`.
-async fn find(
+pub(super) async fn find(
     opened: &Opened,
     space: &SpaceId,
     v1_id: &str,
