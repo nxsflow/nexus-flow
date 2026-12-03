@@ -165,3 +165,25 @@ fn a_note_becomes_a_note_of_its_ticket_with_its_v1_author_and_time() {
     assert_eq!(record.item, "s1.a");
     assert!(holds(&moved.data, b"Seen on Linux too"));
 }
+
+#[test]
+fn a_note_before_its_items_first_op_waits_for_the_change_that_creates_the_ticket() {
+    let mut v1 = Store::open_in_memory(1);
+    v1.set_wall_clock("2025-02-01T00:00:00Z");
+    v1.create_item("s1.a", "bug", "Crash on start", "ana");
+    v1.set_wall_clock("2025-02-03T10:00:00Z");
+    let note = v1.add_note("s1.a", "Written before the item arrived", "ben");
+    let mut ops = v1_ops(v1.export());
+    let at = ops.iter().position(|op| op.op_id == note).unwrap();
+    let early = ops.remove(at);
+    ops.insert(0, early);
+
+    let moved = run("notes-waiting", &ops);
+
+    assert_eq!(moved.outcome(&note), Some(Outcome::NoEffect));
+    let notes = block_on(replay::moved_notes(&moved.opened, moved.replay.tickets())).unwrap();
+    assert_eq!(notes[&note].ticket, "s1.a");
+    assert_eq!(notes[&note].body, "Written before the item arrived");
+    assert_eq!(notes[&note].created_by, "v1:ben");
+    assert_eq!(notes[&note].created_at, "2025-02-03T10:00:00Z");
+}
