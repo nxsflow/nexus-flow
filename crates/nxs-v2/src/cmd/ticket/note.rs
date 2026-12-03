@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, NewNote, Options};
+use nexus_flow_seam::{DataDirError, NewNote, Options};
 
 use super::record::NoteRow;
 use crate::block_on::block_on;
@@ -42,7 +42,7 @@ pub fn run(
     } else {
         args.text
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let note = block_on(engine.ticket_note(NewNote {
         ticket: args.key,
         body,

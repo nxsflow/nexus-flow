@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, NewDecision, Options};
+use nexus_flow_seam::{DataDirError, NewDecision, Options};
 
 use super::record::Full;
 use crate::block_on::block_on;
@@ -84,7 +84,7 @@ pub fn run(
         slug: args.slug,
         body,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let added = block_on(engine.decision_add(decision))?;
     let others: Vec<String> = block_on(engine.decisions_with_handle(&added.handle))?
         .into_iter()

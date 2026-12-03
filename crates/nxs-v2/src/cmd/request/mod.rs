@@ -14,10 +14,10 @@ use std::io::Read;
 use std::path::Path;
 
 use clap::Subcommand;
-use nexus_flow_seam::{DataDirError, Engine, Options, Repository, RequestTransition, SessionId};
+use nexus_flow_seam::{DataDirError, Engine, Options, Repository, RequestTransition};
 
 use crate::block_on::block_on;
-use crate::error::{CliError, Kind};
+use crate::error::CliError;
 use crate::output::Format;
 use crate::Outcome;
 
@@ -92,19 +92,7 @@ fn open(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
 ) -> Result<(Engine, Repository), CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
-    let engine = match std::env::var("NXS_SESSION") {
-        Ok(text) if !text.is_empty() => {
-            let session: SessionId =
-                text.parse()
-                    .map_err(|e: nexus_flow_seam::NotASessionId| CliError {
-                        kind: Kind::Validation,
-                        msg: e.to_string(),
-                    })?;
-            block_on(engine.as_session(session))?
-        }
-        _ => engine,
-    };
+    let engine = crate::run_as::engine(dir, options)?;
     let repository = block_on(engine.repository())?;
     Ok((engine, repository))
 }
