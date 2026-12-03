@@ -12,8 +12,9 @@
 //!
 //! **Ending.** [`end`] deletes the session's folder once nothing would be lost with it: no write
 //! of its member that a relay has not confirmed, and no space it still holds, since its leaving
-//! would be such a write. A session's member has no relay setting yet (NEX-230), so a session
-//! that holds a space or wrote is refused, and nothing is deleted; one that holds nothing ends.
+//! would be such a write. `end` neither leaves the spaces nor waits on the session's relay yet
+//! (NXS-310), so a session that holds a space or wrote is refused, and nothing is deleted; one
+//! that holds nothing ends.
 
 use std::collections::hash_map::RandomState;
 use std::fmt;
@@ -204,8 +205,8 @@ pub async fn end(opened: Opened) -> Result<Ended, SessionError> {
 
 /// Closes `opened` and deletes `folder`, which holds its database, unless something would be
 /// lost: a write no relay has confirmed, or a space the member holds, whose leaving would be one.
-/// Either refuses, and nothing is deleted: a session's member has no relay yet to wait for
-/// (NEX-230), which brings the leaving and the wait.
+/// Either refuses, and nothing is deleted: `end` does not leave the spaces or wait on the
+/// session's relay yet, which NXS-310 brings.
 async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
     let unconfirmed = opened.db().sync().current().unconfirmed;
     let spaces = opened.spaces().iter().filter(|(_, s)| s.is_some()).count();

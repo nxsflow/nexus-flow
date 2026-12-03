@@ -12,9 +12,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nexus_flow_core::model::{EdgeKind, ItemRow, Op};
+use nexus_flow_core::model::{EdgeKind, ItemRow};
 use nexus_flow_core::store::Store;
 
+use super::record::v1_op;
 use crate::v1_reader::V1Op;
 
 /// v1's flow domain.
@@ -190,24 +191,5 @@ fn touched(op: &V1Op) -> Option<String> {
             .filter(|id| !id.is_empty())
             .map(str::to_owned),
         _ => None,
-    }
-}
-
-/// The op as v1's reducers take it.
-fn v1_op(op: &V1Op) -> Op {
-    Op {
-        op_id: op.op_id.clone(),
-        lamport: op.lamport,
-        site: op.site,
-        domain: op.domain.clone(),
-        target_kind: op.target_kind.clone(),
-        target_id: op.target_id.clone(),
-        field: op.field.clone(),
-        op_type: op.op_type.clone(),
-        value: op.value.clone(),
-        author: op.author.clone().unwrap_or_default(),
-        wall_clock: op.wall_clock.clone().unwrap_or_default(),
-        key_id: op.key_id.clone(),
-        sig: op.sig.clone(),
     }
 }

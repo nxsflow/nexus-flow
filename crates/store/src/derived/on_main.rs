@@ -2,8 +2,9 @@
 //! local git and never fetched, so it is as fresh as the last `git fetch` of the base branch.
 //!
 //! - A done ticket is on main when a commit reachable from the base branch names its key in its
-//!   title, a range included, or when it has work links and every one is an artifact. A ticket
-//!   that is not done is not on main.
+//!   title, a range included, or, for a moved ticket, its v1 id (RFC 0008, "Closed items and
+//!   their work"), or when it has work links and every one is an artifact. A ticket that is not
+//!   done is not on main.
 //! - A PR is on main when its recorded commit is reachable from the base branch, or, without one,
 //!   when a commit on the base branch names the ticket's key and the PR's number, `(#143)`. The
 //!   PR's number is the last segment of its URL's path, when that is a number.
@@ -51,9 +52,16 @@ impl Main {
         }
     }
 
-    /// Whether the ticket with the stored key `key` is on main, given whether it is `done`, and
-    /// each of its work links `links`, whose own `on_main` this sets.
-    pub(crate) fn ticket(&self, key: &str, done: bool, links: &mut [WorkLink]) -> Option<bool> {
+    /// Whether the ticket with the stored key `key`, and the v1 id `v1_id` when the move brought
+    /// it, is on main, given whether it is `done`, and each of its work links `links`, whose own
+    /// `on_main` this sets.
+    pub(crate) fn ticket(
+        &self,
+        key: &str,
+        v1_id: Option<&str>,
+        done: bool,
+        links: &mut [WorkLink],
+    ) -> Option<bool> {
         let key = key.parse::<Key>().ok();
         for link in links.iter_mut() {
             link.on_main = self.link(key.as_ref(), link);
@@ -67,10 +75,10 @@ impl Main {
         if !links.is_empty() && links.iter().all(|l| l.kind == "artifact") {
             return Some(true);
         }
-        let Some(key) = key else {
-            return Some(false);
-        };
-        Some(self.titles()?.iter().any(|t| t.names(&key)))
+        let titles = self.titles()?;
+        Some(titles.iter().any(|t| {
+            key.as_ref().is_some_and(|k| t.names(k)) || v1_id.is_some_and(|id| t.names_v1_id(id))
+        }))
     }
 
     /// Whether "on main" can be known at all: `false` without a checkout.

@@ -1,7 +1,11 @@
-//! `nxs sync` (RFC 0001, "Sync"): `--relay <url>` sets the device's relay in the data directory;
-//! `--status` reports the sync state from the local database without the network; `--watch`
-//! keeps the database open, and so syncing, until the process is stopped; otherwise it waits until
-//! nothing is behind or unconfirmed, bounded by `--timeout <seconds>`.
+//! `nxs sync` (RFC 0001, "Sync"): `--relay <url>` sets the relay of the member it runs as in the
+//! data directory; `--status` reports the sync state from the local database without the network;
+//! `--watch` keeps the database open, and so syncing, until the process is stopped; otherwise it
+//! waits until nothing is behind or unconfirmed, bounded by `--timeout <seconds>`.
+//!
+//! It runs as the session `NXS_SESSION` names, when it names one, and then opens that session's
+//! database from the environment, as `nxs session end` does, never the device's: a session's
+//! machine, such as a cloud container, has no device (NXS-230). Otherwise it runs as the device.
 
 use std::path::Path;
 use std::thread;
@@ -9,13 +13,17 @@ use std::time::Duration;
 
 use clap::Args;
 use nexus_flow_seam::{
-    set_relay, DataDirError, Engine, Error, Options, RelayUrl, SyncError, SyncStatus,
+    set_relay, set_relay_from_env, DataDirError, Engine, Error, Options, RelayUrl, SyncError,
+    SyncStatus,
 };
 use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
 use crate::output::Render;
+
+/// The variable that names the session a command runs as.
+const NXS_SESSION: &str = "NXS_SESSION";
 
 /// How long `--watch` waits in one look before it looks again, and rests once synced.
 const WATCH_STEP: Duration = Duration::from_secs(1);
@@ -32,7 +40,8 @@ pub struct SyncArgs {
     /// Stop waiting after this many seconds, report what is still behind, and fail.
     #[arg(long, value_name = "seconds")]
     timeout: Option<u64>,
-    /// Set the relay this device syncs through, in its data directory.
+    /// Set the relay the member syncs through, in the data directory: the session's NXS_SESSION
+    /// names, otherwise this device's.
     #[arg(long, value_name = "url")]
     relay: Option<String>,
 }
@@ -40,9 +49,9 @@ pub struct SyncArgs {
 /// What `nxs sync` prints (RFC 0001, "Public surfaces this RFC brings").
 #[derive(Debug, Serialize)]
 pub struct Status {
-    /// The device member's id; `null` while the database holds none of the repository's spaces.
+    /// The member's id; `null` while the database holds none of the repository's spaces.
     member: Option<String>,
-    /// The relay the device syncs through; `null` in island mode.
+    /// The relay the member syncs through; `null` in island mode.
     relay: Option<String>,
     /// This member's changes no relay has confirmed yet.
     unconfirmed: u64,
@@ -69,20 +78,44 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: SyncArgs,
 ) -> Result<Status, CliError> {
+    let relay = args.relay.as_deref().map(relay_url).transpose()?;
+    if std::env::var_os(NXS_SESSION).is_some_and(|v| !v.is_empty()) {
+        return as_session(dir, relay, args);
+    }
     let options = options()?;
-    if let Some(url) = &args.relay {
-        let relay: RelayUrl = url
-            .parse()
-            .map_err(|e: nexus_flow_seam::NotARelayUrl| CliError {
-                kind: Kind::Validation,
-                msg: e.to_string(),
-            })?;
-        set_relay(&options, &relay)?;
+    if let Some(relay) = &relay {
+        set_relay(&options, relay)?;
     }
     if args.status {
         return Ok(block_on(Engine::sync_status_with(dir, options))?.into());
     }
-    let mut engine = block_on(Engine::open_with(dir, options))?;
+    let engine = block_on(Engine::open_with(dir, options))?;
+    wait(engine, args)
+}
+
+/// Runs `nxs sync` in `dir` as the session `NXS_SESSION` names, from the environment.
+fn as_session(dir: &Path, relay: Option<RelayUrl>, args: SyncArgs) -> Result<Status, CliError> {
+    if let Some(relay) = &relay {
+        set_relay_from_env(relay)?;
+    }
+    if args.status {
+        return Ok(block_on(Engine::sync_status(dir))?.into());
+    }
+    let engine = block_on(Engine::open(dir))?;
+    wait(engine, args)
+}
+
+/// `url` as a relay's URL, or a validation error.
+fn relay_url(url: &str) -> Result<RelayUrl, CliError> {
+    url.parse()
+        .map_err(|e: nexus_flow_seam::NotARelayUrl| CliError {
+            kind: Kind::Validation,
+            msg: e.to_string(),
+        })
+}
+
+/// Waits on `engine` until nothing is behind or unconfirmed, or keeps it syncing with `--watch`.
+fn wait(mut engine: Engine, args: SyncArgs) -> Result<Status, CliError> {
     if args.watch {
         return Err(watch(&mut engine).into());
     }

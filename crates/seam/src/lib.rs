@@ -10,7 +10,7 @@ pub mod merge_gate;
 mod requests;
 mod tickets;
 
-pub use engine::{set_relay, Engine, Error, Options};
+pub use engine::{set_relay, set_relay_from_env, set_session_relay, Engine, Error, Options};
 pub use init::{init, init_with, Init};
 pub use nexus_flow_store::config::{ConfigError, Problem};
 pub use nexus_flow_store::coordination::JoinError;

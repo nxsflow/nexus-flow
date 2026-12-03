@@ -3,7 +3,8 @@
 //!
 //! A session's folder, `sessions/<session id>/` in the data directory, holds its member's
 //! database in `db/` and that member's keys in the file `member.keys`; a session agent has no key
-//! store of its own. A session runs while both exist: `nxs session start` creates them and
+//! store of its own. Once `nxs sync --relay` has run as the session, the folder also holds the
+//! member's settings in `member.toml`: its relay and its last sync (NXS-230). A session runs while both exist: `nxs session start` creates them and
 //! `nxs session end` removes them. A role session's member is opened as a sub-agent; pm's session,
 //! which `nxs session start --role pm --pairing` starts, holds the mark `agent` beside them and
 //! is opened as an agent, the kind it is paired as (RFC 0001, "Starting pm").
@@ -74,6 +75,8 @@ pub struct SessionFiles {
     pub keys: PathBuf,
     /// The mark of pm's session, whose member is an agent rather than a sub-agent.
     pub agent: PathBuf,
+    /// The member's settings: its relay and its last sync, as `device.toml` holds the device's.
+    pub settings: PathBuf,
 }
 
 impl SessionFiles {
@@ -86,6 +89,7 @@ impl SessionFiles {
             database: folder.join("db"),
             keys: folder.join("member.keys"),
             agent: folder.join("agent"),
+            settings: folder.join("member.toml"),
             folder,
         }
     }
