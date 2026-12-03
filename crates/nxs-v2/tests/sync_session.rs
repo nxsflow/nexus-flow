@@ -50,7 +50,11 @@ fn a_paired_pm_session_syncs_through_its_own_relay_and_reads_the_space() {
     let setup = options(&base.join("data"));
     let relay = block_on(Relay::allowing(&setup.data, setup.keys));
     let url = relay.url();
-    ok(nxs(&base, &repo, &["sync", "--relay", &url, "--timeout", "30"]));
+    ok(nxs(
+        &base,
+        &repo,
+        &["sync", "--relay", &url, "--timeout", "30"],
+    ));
 
     // The session pairs as pm, as in the report: session start, member pair, complete-pairing,
     // and the device adds it.
@@ -72,7 +76,11 @@ fn a_paired_pm_session_syncs_through_its_own_relay_and_reads_the_space() {
         &["session", "complete-pairing", &response],
     ));
     let invitation = completed["invitation"].as_str().unwrap();
-    ok(nxs(&base, &repo, &["member", "add", invitation, "--role", "pm"]));
+    ok(nxs(
+        &base,
+        &repo,
+        &["member", "add", invitation, "--role", "pm"],
+    ));
     let created = ok(nxs(
         &base,
         &repo,
@@ -127,7 +135,12 @@ fn a_paired_pm_session_syncs_through_its_own_relay_and_reads_the_space() {
     );
 
     // A session that is not running is named, and the pairing steps are not offered.
-    let gone = as_session(&base, &repo, "0123456789abcdef", &["sync", "--timeout", "1"]);
+    let gone = as_session(
+        &base,
+        &repo,
+        "0123456789abcdef",
+        &["sync", "--timeout", "1"],
+    );
     assert_eq!(gone.code, 1, "{}", stdout(&gone));
     let msg = json(&gone)["error"]["msg"].as_str().unwrap().to_owned();
     assert!(msg.contains("0123456789abcdef"), "{msg}");

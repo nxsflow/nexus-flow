@@ -18,8 +18,7 @@ use std::time::{Duration, Instant};
 
 use common::{block_on, options, scratch};
 use nexus_flow_seam::{
-    set_relay_from_env, set_session_relay, Engine, Error, InitError, RelayUrl, SessionId,
-    SyncError,
+    set_relay_from_env, set_session_relay, Engine, Error, InitError, RelayUrl, SessionId, SyncError,
 };
 use nexus_flow_store::space::init;
 
@@ -83,7 +82,11 @@ fn a_session_that_is_not_running_gets_no_relay_and_is_named() {
     block_on(init(&base.join("repo"), &setup.data, setup.keys.clone())).unwrap();
     let session: SessionId = "0123456789abcdef".parse().unwrap();
 
-    let refused = set_session_relay(&setup, &session, &"wss://relay.example.org".parse().unwrap());
+    let refused = set_session_relay(
+        &setup,
+        &session,
+        &"wss://relay.example.org".parse().unwrap(),
+    );
 
     match refused {
         Err(Error::Open(e @ InitError::NoSession { .. })) => {
@@ -114,6 +117,9 @@ fn the_relay_and_status_from_the_environment_are_the_sessions() {
     let status = status.unwrap();
     assert_eq!(status.relay, Some(relay));
     let device = block_on(Engine::sync_status_with(&repo, setup)).unwrap();
-    assert_eq!(device.relay, None, "the session's relay was set on the device");
+    assert_eq!(
+        device.relay, None,
+        "the session's relay was set on the device"
+    );
     fs::remove_dir_all(&base).unwrap();
 }

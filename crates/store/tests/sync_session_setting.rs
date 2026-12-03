@@ -79,8 +79,7 @@ fn a_sessions_relay_is_written_into_its_own_folder_and_not_the_devices_settings(
     let base = scratch("session-relay-own-file");
     let (data, session) = repository_with_session(&base);
 
-    sync::set_session_relay(&data, &session, &"wss://relay.example.org".parse().unwrap())
-        .unwrap();
+    sync::set_session_relay(&data, &session, &"wss://relay.example.org".parse().unwrap()).unwrap();
 
     let files = SessionFiles::of(&data, &session);
     let text = fs::read_to_string(&files.settings).expect("the session's member.toml");
@@ -142,7 +141,11 @@ fn a_session_opens_on_its_own_relay_and_waits_on_it_never_on_the_devices() {
         session_relay.connected_within(Duration::from_secs(10)),
         "the session's database syncs with the session's relay"
     );
-    assert_eq!(device_relay.connections(), 0, "the device's relay was reached");
+    assert_eq!(
+        device_relay.connections(),
+        0,
+        "the device's relay was reached"
+    );
     drop(opened);
     fs::remove_dir_all(&base).unwrap();
 }
@@ -154,8 +157,12 @@ fn a_sessions_status_reports_its_relay_off_the_network() {
     let relay = SilentRelay::start();
     sync::set_session_relay(&data, &session, &relay.url.parse().unwrap()).unwrap();
 
-    let status =
-        block_on(sync::status_as(&base.join("repo"), &data, RunAs::Session(session))).unwrap();
+    let status = block_on(sync::status_as(
+        &base.join("repo"),
+        &data,
+        RunAs::Session(session),
+    ))
+    .unwrap();
 
     assert_eq!(status.relay.map(|r| r.to_string()), Some(relay.url.clone()));
     assert_eq!(status.synced_at, None);

@@ -67,7 +67,8 @@ enum Command {
     /// Start a role session's member, or end the session NXS_SESSION names.
     #[command(subcommand)]
     Session(cmd::session::SessionCommand),
-    /// Sync this device's database with its relay, report its sync state, or set its relay.
+    /// Sync the member's database with its relay, report its sync state, or set its relay:
+    /// the session's NXS_SESSION names, otherwise this device's.
     Sync(cmd::sync::SyncArgs),
     /// Install the factory's shipped defaults under factory/.
     #[command(subcommand)]

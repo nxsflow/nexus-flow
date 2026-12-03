@@ -47,11 +47,12 @@
 //! `comment`, and `accept`, `decline`, `done` and `reopen`. [`Engine::repository`] gives the record of
 //! the checkout's repository, the one `nxs` acts for.
 //!
-//! An open engine syncs through the relay the device's settings name (RFC 0001, "Sync"):
+//! An open engine syncs through the relay its member's own settings name (RFC 0001, "Sync"):
 //! [`Engine::sync`] waits until nothing is behind or unconfirmed, and [`Engine::sync_status`]
-//! reads the device's sync state from the local database without the network. [`set_relay`] sets
-//! the device's relay, in the data directory. A session's member has no relay setting yet, so an
-//! engine on it syncs with none.
+//! reads the sync state of the member a command runs as from the local database without the
+//! network. [`set_relay`] sets the device's relay, in the data directory, and
+//! [`set_session_relay`] a running session's, in its folder; [`set_relay_from_env`] sets the relay
+//! of the member a command runs as. A session never syncs through the device's relay (NXS-230).
 
 use std::fmt;
 use std::path::Path;
@@ -273,6 +274,29 @@ pub fn set_relay(options: &Options, relay: &RelayUrl) -> Result<(), Error> {
     Ok(sync::set_relay(&options.data, relay)?)
 }
 
+/// Sets the relay the running session `session`'s member syncs through, in its folder in the data
+/// directory `options` names; the device's relay is left alone. An engine opened on the session
+/// afterwards syncs through it. A session that is not running is refused, naming it, and nothing
+/// is written.
+pub fn set_session_relay(
+    options: &Options,
+    session: &SessionId,
+    relay: &RelayUrl,
+) -> Result<(), Error> {
+    Ok(sync::set_session_relay(&options.data, session, relay)?)
+}
+
+/// Sets the relay of the member a command runs as, as [`Engine::open`] selects it: the session's
+/// when `NXS_SESSION` names one, with [`set_session_relay`], otherwise the device's, with
+/// [`set_relay`], in the data directory from the environment.
+pub fn set_relay_from_env(relay: &RelayUrl) -> Result<(), Error> {
+    let (options, run_as) = from_env()?;
+    match run_as {
+        RunAs::Session(session) => set_session_relay(&options, &session, relay),
+        RunAs::Device(_) => set_relay(&options, relay),
+    }
+}
+
 /// A member's database, open on the spaces a caller reads.
 #[derive(Debug)]
 pub struct Engine {
@@ -471,13 +495,16 @@ impl Engine {
         Ok(sync::wait(&mut self.opened, timeout).await?)
     }
 
-    /// The sync state of the device's database for the repository at or above `repository`,
-    /// read from the local database: it opens the database off the network.
+    /// The sync state of the member a command runs as, for the repository at or above
+    /// `repository`, read from the local database: it opens the database off the network. Like
+    /// [`Engine::open`], it runs as the session `NXS_SESSION` names, otherwise as the device.
     pub async fn sync_status(repository: &Path) -> Result<SyncStatus, Error> {
-        Self::sync_status_with(repository, Options::from_env()?).await
+        let (options, run_as) = from_env()?;
+        Ok(sync::status_as(repository, &options.data, run_as).await?)
     }
 
-    /// [`Engine::sync_status`], with the data directory and keys `options` names.
+    /// The sync state of the device's database, as [`Engine::sync_status`] reads it, with the data
+    /// directory and keys `options` names.
     pub async fn sync_status_with(
         repository: &Path,
         options: Options,
