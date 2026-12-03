@@ -1,5 +1,6 @@
 ---
 type: added
+facade: changed
 ---
 [en]
 A workspace that nexus-flow v2 moved to NoCentralDB with `nxs migrate` now opens read-only in this release, instead of being refused with "written by a newer nxs — upgrade nxs". `nxf`, `nxm` and `nxc` still read its board, its memories and its chat threads, and say on standard error that the workspace moved, into which space, and that `nxs migrate --undo` (run with nxs v2) rolls the move back. Every write is refused with the same explanation, and nothing in `.nxs/` is written: not the database, not its log, not the signing key. `nxs sync` and `nxs init` do not run on a moved workspace and say why.
