@@ -1,5 +1,6 @@
-//! The replay of v1's flow ops on items, edges and labels (RFC 0008, "How the ops are replayed"):
-//! one change per op, in v1's order, each with the op's migration record.
+//! The replay of v1's flow ops (RFC 0008, "How the ops are replayed"): one change per op, in v1's
+//! order, each with the op's migration record. Ops on items, edges and labels are replayed here;
+//! notes in [`notes`](super::notes).
 //!
 //! For each op, [`FlowReplay::replay`] folds it with v1's reducers ([`Fold`]) and compares the
 //! state of the item it touched with the state it last wrote for that item; the difference is the
@@ -21,6 +22,7 @@ use nexus_flow_store::migration::replay::{
 use nexus_flow_store::opened::Opened;
 
 use super::fold::{Fold, FoldError, ItemState, Value};
+use super::notes::Notes;
 use super::record::record;
 use crate::v1_reader::V1Op;
 
@@ -64,6 +66,7 @@ pub struct FlowReplay {
     written: HashMap<String, ItemState>,
     /// The items whose ticket lacks a link to an item that has no ticket yet.
     waiting: BTreeSet<String>,
+    notes: Notes,
     tickets: MovedTickets,
 }
 
@@ -75,6 +78,7 @@ impl FlowReplay {
             fold: Fold::new(),
             written: HashMap::new(),
             waiting: BTreeSet::new(),
+            notes: Notes::default(),
             tickets: MovedTickets::default(),
         }
     }
@@ -90,23 +94,38 @@ impl FlowReplay {
     }
 
     /// Replays `op`, the op at `position` in v1's order, as one change of the repository space of
-    /// `opened`, and returns what the move did with it. An op that is not on an item, an edge or a
-    /// label of flow is not replayed here and returns `None`.
+    /// `opened`, and returns what the move did with it. An op that is not flow's, or of a kind
+    /// this replay does not know, is not replayed and returns `None`.
     pub async fn replay(
         &mut self,
         opened: &Opened,
         op: &V1Op,
         position: i64,
     ) -> Result<Option<Outcome>, FlowError> {
-        if op.domain != "task" || !matches!(op.target_kind.as_str(), "item" | "edge" | "label") {
+        if op.domain != "task" {
             return Ok(None);
         }
+        match op.target_kind.as_str() {
+            "item" | "edge" | "label" => self.item(opened, op, position).await.map(Some),
+            "note" => self.note(opened, op, position).await.map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// Replays an op on an item, an edge or a label.
+    async fn item(
+        &mut self,
+        opened: &Opened,
+        op: &V1Op,
+        position: i64,
+    ) -> Result<Outcome, FlowError> {
         let touched = self.fold.step(op)?;
         let author = op.author.as_deref().unwrap_or_default();
         let at = op.wall_clock.as_deref().unwrap_or_default();
         let mut planned: Vec<(String, ItemState, bool)> = Vec::new();
         let mut changes = Vec::new();
         let item = touched.into_iter().next();
+        let mut notes = Vec::new();
         if let Some(item) = &item {
             if let Some(target) = self.fold.state(item) {
                 let creating = !self.written.contains_key(item);
@@ -118,6 +137,7 @@ impl FlowReplay {
                 }
                 planned.push((item.clone(), writable, partial));
                 if creating {
+                    notes = self.notes.waiting_for(item);
                     for waiting in self.waiting.iter().filter(|w| *w != item) {
                         let Some(target) = self.fold.state(waiting) else {
                             continue;
@@ -144,7 +164,7 @@ impl FlowReplay {
             record: record(&self.run, op, position, item.as_deref(), outcome),
             ticket,
             changes,
-            notes: Vec::new(),
+            notes,
         };
         replay::write(opened, &mut self.tickets, replayed).await?;
         for (id, state, partial) in planned {
@@ -155,7 +175,28 @@ impl FlowReplay {
             }
             self.written.insert(id, state);
         }
-        Ok(Some(outcome))
+        Ok(outcome)
+    }
+
+    /// Replays an op on a note.
+    async fn note(
+        &mut self,
+        opened: &Opened,
+        op: &V1Op,
+        position: i64,
+    ) -> Result<Outcome, FlowError> {
+        self.fold.step(op)?;
+        let written = &self.written;
+        let note = self.notes.replay(op, |item| written.contains_key(item));
+        let ticket = note.item.clone().filter(|i| written.contains_key(i));
+        let replayed = Replayed {
+            record: record(&self.run, op, position, note.item.as_deref(), note.outcome),
+            ticket,
+            changes: Vec::new(),
+            notes: note.notes,
+        };
+        replay::write(opened, &mut self.tickets, replayed).await?;
+        Ok(note.outcome)
     }
 }
 

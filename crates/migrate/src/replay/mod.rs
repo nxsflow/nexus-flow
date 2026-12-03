@@ -6,4 +6,5 @@
 pub mod flow;
 pub mod fold;
 pub mod memories;
+mod notes;
 mod record;
