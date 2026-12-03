@@ -370,3 +370,47 @@ fn decision_kind(e: &DecisionError) -> Kind {
         _ => Kind::Validation,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use nexus_flow_seam::{DecisionError, Error, MemberError, SpaceKind, WrongSpace};
+
+    use super::CliError;
+
+    fn refusal(space: Option<SpaceKind>, belongs_in: &[SpaceKind]) -> WrongSpace {
+        WrongSpace {
+            collection: "decisionsDecision".to_owned(),
+            space,
+            belongs_in: belongs_in.to_vec(),
+        }
+    }
+
+    fn printed(e: Error) -> &'static str {
+        CliError::from(e).kind.as_str()
+    }
+
+    #[test]
+    fn a_write_into_a_space_of_unknown_kind_prints_space_kind_unknown() {
+        let e = refusal(None, &[SpaceKind::Repository]);
+
+        assert_eq!(
+            printed(Error::Decision(DecisionError::WrongSpace(e.clone()))),
+            "space_kind_unknown"
+        );
+        assert_eq!(
+            printed(Error::Member(MemberError::WrongSpace(e))),
+            "space_kind_unknown"
+        );
+    }
+
+    #[test]
+    fn a_refusal_without_a_code_falls_back_to_validation() {
+        let e = refusal(Some(SpaceKind::Coordination), &[]);
+        assert_eq!(e.code(), None);
+
+        assert_eq!(
+            printed(Error::Decision(DecisionError::WrongSpace(e))),
+            "validation"
+        );
+    }
+}
