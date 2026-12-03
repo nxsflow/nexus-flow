@@ -9,7 +9,7 @@ name: commit-roles
 on:
   pull_request:
     branches: [v2]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
 
 env:
   CARGO_TERM_COLOR: always
@@ -17,12 +17,28 @@ env:
 permissions:
   contents: read
 
+# A `labeled` run for a label this workflow ignores does no work (the merge train, NXS-318), so it
+# gets a group of its own and cannot cancel the PR's running check.
 concurrency:
-  group: commit-roles-${{ github.ref }}
+  group: >-
+    commit-roles-${{ github.ref }}${{ contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+    && github.event.label.name != 'ci'
+    && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   commit-roles:
+    # The merge train (NXS-318; the reasoning is at `on:` in ci.yml): on a pull request this runs only
+    # with the label `ci`, or for a PR that is not a draft and is outside any stack or the top of
+    # one. Skipped, it reports as passing, which is why a middle PR of a stack is never merged alone.
+    if: >-
+      github.event_name != 'pull_request'
+      || ((!contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+      || github.event.label.name == 'ci')
+      && (contains(github.event.pull_request.labels.*.name, 'ci')
+      || (!github.event.pull_request.draft
+      && (github.event.pull_request.stack == null
+      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -35,13 +51,15 @@ jobs:
       # Event data flows through env, never interpolated into shell.
       - name: Fetch the base branch and main
         env:
-          BASE_REF: ${{ github.base_ref }}
+          # A stack top checks every commit of the stack, against the branch the stack targets.
+          BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
         run: |
           git fetch --no-tags origin "$BASE_REF"
           git fetch --no-tags origin main
 
       - name: Every commit carries a Role trailer
         env:
-          BASE_REF: ${{ github.base_ref }}
+          # A stack top checks every commit of the stack, against the branch the stack targets.
+          BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: cargo xtask commit-roles "origin/$BASE_REF" --head "$HEAD_SHA" --exclude origin/main

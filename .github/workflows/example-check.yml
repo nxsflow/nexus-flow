@@ -43,13 +43,19 @@ on:
       - "crates/foundation/**"
       - "Cargo.toml"
       - ".github/workflows/example-check.yml"
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
 
+# A `labeled` run for a label this workflow ignores does no work (the merge train, NXS-318), so it
+# gets a group of its own and cannot cancel the PR's running check.
 concurrency:
-  group: example-check-${{ github.ref }}
+  group: >-
+    example-check-${{ github.ref }}${{ contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+    && github.event.label.name != 'ci'
+    && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -57,6 +63,17 @@ permissions:
 
 jobs:
   check:
+    # The merge train (NXS-318; the reasoning is at `on:` in ci.yml): on a pull request this runs only
+    # with the label `ci`, or for a PR that is not a draft and is outside any stack or the top of
+    # one. Skipped, it reports as passing, which is why a middle PR of a stack is never merged alone.
+    if: >-
+      github.event_name != 'pull_request'
+      || ((!contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+      || github.event.label.name == 'ci')
+      && (contains(github.event.pull_request.labels.*.name, 'ci')
+      || (!github.event.pull_request.draft
+      && (github.event.pull_request.stack == null
+      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: ubuntu-latest
     # Normally under 10 minutes; the margin covers a cold cargo cache (6j6v.6n9m).
     timeout-minutes: 30

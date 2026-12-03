@@ -13,7 +13,7 @@ name: changelog-check
 # it; before the rule, an omitted marker was indistinguishable from "checked, no impact".
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
 
 env:
   CARGO_TERM_COLOR: always
@@ -28,12 +28,28 @@ permissions:
 # One run per ref (6j6v.6e0e): a rapid second push to a PR branch supersedes the first, so the
 # in-flight run is answering a question nobody is asking any more. Mirrors the group content-ci.yml
 # already had. This workflow only runs on `pull_request`, so the group only ever holds PR runs.
+# A `labeled` run for a label this workflow ignores does no work (the merge train, NXS-318), so it
+# gets a group of its own and cannot cancel the PR's running check.
 concurrency:
-  group: changelog-check-${{ github.ref }}
+  group: >-
+    changelog-check-${{ github.ref }}${{ contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+    && github.event.label.name != 'ci' && github.event.label.name != 'skip-changelog'
+    && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   changelog-check:
+    # The merge train (NXS-318; the reasoning is at `on:` in ci.yml): on a pull request this runs only
+    # with the label `ci`, or for a PR that is not a draft and is outside any stack or the top of
+    # one. Skipped, it reports as passing, which is why a middle PR of a stack is never merged alone.
+    if: >-
+      github.event_name != 'pull_request'
+      || ((!contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+      || github.event.label.name == 'ci' || github.event.label.name == 'skip-changelog')
+      && (contains(github.event.pull_request.labels.*.name, 'ci')
+      || (!github.event.pull_request.draft
+      && (github.event.pull_request.stack == null
+      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -48,13 +64,15 @@ jobs:
       - name: Fetch base branch
         if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
         env:
-          BASE_REF: ${{ github.base_ref }}
+          # A stack top judges the whole stack, against the branch the stack targets.
+          BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
         run: git fetch --no-tags origin "$BASE_REF"
 
       - name: Require changelog fragment (EN+DE)
         if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
         env:
-          BASE_REF: ${{ github.base_ref }}
+          # A stack top judges the whole stack, against the branch the stack targets.
+          BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
         run: cargo xtask changelog check "origin/$BASE_REF"
 
       # Every entry's stored `notes` must still render from its own `items` (PR #326 review, Code
