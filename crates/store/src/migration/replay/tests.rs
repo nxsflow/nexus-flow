@@ -7,7 +7,8 @@
 use nocentraldb::{Object, Value};
 
 use super::{
-    start_run, Field, MovedTickets, Outcome, Record, Relation, Replayed, RunStart, TicketChange,
+    start_run, Field, MovedTickets, NoteChange, Outcome, Record, Relation, Replayed, RunStart,
+    TicketChange,
 };
 use crate::members::tests::{block_on, Repo, DEVICE_TAG};
 use crate::opened::Opened;
@@ -341,4 +342,100 @@ fn a_deleted_ticket_is_still_found_by_its_v1_id() {
     ))
     .unwrap();
     assert_eq!(strings(&ticket(&opened, "ab.1"), "mentions").len(), 1);
+}
+
+/// The notes the test's run moved, by v1 note id.
+fn moved_notes(opened: &Opened) -> std::collections::BTreeMap<String, super::MovedNote> {
+    MOVED.with(|m| block_on(super::moved_notes(opened, &m.borrow()))).unwrap()
+}
+
+#[test]
+fn a_moved_note_keeps_its_v1_author_and_time_and_leaves_its_ticket_as_it_was() {
+    let repo = Repo::new("replay-note");
+    let opened = repo.opened();
+    let run = run(&opened);
+    block_on(write(
+        &opened,
+        Replayed {
+            record: record(&run, "op-1", 0, "ab.1", Outcome::Applied),
+            ticket: Some("ab.1".to_owned()),
+            changes: vec![created("ab.1", "Crash")],
+            notes: vec![],
+        },
+    ))
+    .unwrap();
+    let later = "2025-03-05T00:00:00Z";
+
+    block_on(write(
+        &opened,
+        Replayed {
+            record: record(&run, "op-2", 1, "ab.1", Outcome::Applied),
+            ticket: Some("ab.1".to_owned()),
+            changes: vec![],
+            notes: vec![NoteChange {
+                body: Some("Seen on Linux too".to_owned()),
+                ..NoteChange::new("op-2", "ab.1", "ben", later)
+            }],
+        },
+    ))
+    .unwrap();
+
+    let t = ticket(&opened, "ab.1");
+    let listed = notes(&opened, &t);
+    assert_eq!(listed.len(), 2, "the first note and the moved one");
+    let note = listed
+        .iter()
+        .find(|n| text(n, "body").as_deref() == Some("Seen on Linux too"))
+        .expect("the moved note is on its ticket");
+    assert_eq!(text(note, "createdBy").as_deref(), Some("v1:ben"));
+    assert_eq!(text(note, "createdAt").as_deref(), Some(later));
+    assert_eq!(text(&t, "updatedAt").as_deref(), Some(AT), "a note dates no ticket");
+    let moved = moved_notes(&opened);
+    assert_eq!(moved["op-2"].ticket, "ab.1");
+    assert_eq!(moved["op-2"].body, "Seen on Linux too");
+    assert!(!moved["op-2"].deleted);
+}
+
+#[test]
+fn a_withheld_note_is_created_deleted_with_an_empty_body_and_its_record_has_no_payload() {
+    let repo = Repo::new("replay-note-withheld");
+    let opened = repo.opened();
+    let run = run(&opened);
+    block_on(write(
+        &opened,
+        Replayed {
+            record: record(&run, "op-1", 0, "ab.1", Outcome::Applied),
+            ticket: Some("ab.1".to_owned()),
+            changes: vec![created("ab.1", "Crash")],
+            notes: vec![],
+        },
+    ))
+    .unwrap();
+    let mut withheld = record(&run, "op-2", 1, "ab.1", Outcome::Withheld);
+    withheld.payload = None;
+
+    block_on(write(
+        &opened,
+        Replayed {
+            record: withheld,
+            ticket: Some("ab.1".to_owned()),
+            changes: vec![],
+            notes: vec![NoteChange::new("op-2", "ab.1", "ben", AT)],
+        },
+    ))
+    .unwrap();
+
+    let t = ticket(&opened, "ab.1");
+    assert_eq!(notes(&opened, &t).len(), 1, "only the first note is listed");
+    let moved = moved_notes(&opened);
+    assert!(moved["op-2"].deleted);
+    assert_eq!(moved["op-2"].body, "");
+    assert_eq!(moved["op-2"].created_by, "v1:ben");
+    let records = records(&opened, &run);
+    let second = records
+        .iter()
+        .find(|r| text(r, "origin").as_deref() == Some("op-2"))
+        .unwrap();
+    assert_eq!(text(second, "outcome").as_deref(), Some("withheld"));
+    assert_eq!(text(second, "payload"), None);
 }
