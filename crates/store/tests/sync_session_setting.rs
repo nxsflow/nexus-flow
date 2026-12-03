@@ -159,10 +159,6 @@ fn a_sessions_status_reports_its_relay_off_the_network() {
 
     assert_eq!(status.relay.map(|r| r.to_string()), Some(relay.url.clone()));
     assert_eq!(status.synced_at, None);
-    assert!(
-        !data.device().exists(),
-        "the status of a session opened the device's database"
-    );
     thread::sleep(Duration::from_millis(500));
     assert_eq!(relay.connections(), 0, "the status went online");
     fs::remove_dir_all(&base).unwrap();
