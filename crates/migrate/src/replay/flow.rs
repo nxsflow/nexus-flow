@@ -71,14 +71,15 @@ pub struct FlowReplay {
 }
 
 impl FlowReplay {
-    /// The replay of the run whose object id is `run`, before its first op.
-    pub fn new(run: &str) -> FlowReplay {
+    /// The replay of the run whose object id is `run`, which replays `ops`, before its first op.
+    /// The replay reads the ops ahead for the notes that end redacted, whose text it withholds.
+    pub fn new(run: &str, ops: &[V1Op]) -> FlowReplay {
         FlowReplay {
             run: run.to_owned(),
             fold: Fold::new(),
             written: HashMap::new(),
             waiting: BTreeSet::new(),
-            notes: Notes::default(),
+            notes: Notes::new(ops),
             tickets: MovedTickets::default(),
         }
     }
