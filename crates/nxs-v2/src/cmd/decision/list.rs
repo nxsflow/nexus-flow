@@ -77,7 +77,7 @@ pub fn run(
         topic: args.topic,
         since: args.since,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     if args.full {
         let decisions = block_on(engine.decisions_full(&filter))?;
         return Ok(Listed::Full(Selected {

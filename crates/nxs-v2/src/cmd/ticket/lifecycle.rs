@@ -9,7 +9,7 @@ use std::io::Read;
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, Options, TicketClose};
+use nexus_flow_seam::{DataDirError, Options, TicketClose};
 
 use super::read_stdin;
 use super::record::Record;
@@ -58,7 +58,7 @@ pub fn claim(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: ClaimArgs,
 ) -> Result<Record, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     Ok(block_on(engine.ticket_claim(&args.key, args.assignee.as_deref()))?.into())
 }
 
@@ -78,7 +78,7 @@ pub fn close(
         resolution: args.resolution,
         replaced_by: args.replaced_by,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     Ok(block_on(engine.ticket_close(&args.key, close))?.into())
 }
 
@@ -87,6 +87,6 @@ pub fn reopen(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: ReopenArgs,
 ) -> Result<Record, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     Ok(block_on(engine.ticket_reopen(&args.key, &args.reason))?.into())
 }

@@ -6,10 +6,9 @@ use std::path::Path;
 
 use clap::{Args, Subcommand};
 use nexus_flow_seam::install::factory::Report;
-use nexus_flow_seam::{DataDirError, Engine, Options};
+use nexus_flow_seam::{DataDirError, Options};
 use serde::Serialize;
 
-use crate::block_on::block_on;
 use crate::error::CliError;
 use crate::output::Render;
 
@@ -56,7 +55,7 @@ pub fn run(
     command: FactoryCommand,
 ) -> Result<Install, CliError> {
     let FactoryCommand::Install(args) = command;
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     Ok(engine.factory_install(args.update)?.into())
 }
 
