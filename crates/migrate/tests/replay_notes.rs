@@ -1,5 +1,6 @@
 //! NXS-182: the move replays v1's notes as `ticketsNote` objects, with their v1 author and time
-//! (RFC 0008, "What each change writes").
+//! (RFC 0008, "What each change writes"), and withholds the text of a redacted note ("Redacted
+//! notes").
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -109,7 +110,7 @@ fn run(test: &str, ops: &[V1Op]) -> Run {
         },
     ))
     .unwrap();
-    let mut replay = FlowReplay::new(&run);
+    let mut replay = FlowReplay::new(&run, ops);
     let outcomes = ops
         .iter()
         .enumerate()
@@ -186,4 +187,73 @@ fn a_note_before_its_items_first_op_waits_for_the_change_that_creates_the_ticket
     assert_eq!(notes[&note].body, "Written before the item arrived");
     assert_eq!(notes[&note].created_by, "v1:ben");
     assert_eq!(notes[&note].created_at, "2025-02-03T10:00:00Z");
+}
+
+/// `bytes` in base64url without padding, as a migration record's payload holds an op.
+fn base64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..=chunk.len() {
+            out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_redacted_notes_text_appears_nowhere_in_the_space() {
+    let mut v1 = Store::open_in_memory(1);
+    v1.set_wall_clock("2025-02-01T00:00:00Z");
+    v1.create_item("s1.a", "bug", "Crash on start", "ana");
+    v1.set_wall_clock("2025-02-03T10:00:00Z");
+    let kept = v1.add_note("s1.a", "Kept: the fix is in the loader", "ben");
+    let secret = v1.add_note("s1.a", "Call me at +49 170 5550199", "ben");
+    v1.set_wall_clock("2025-02-04T09:00:00Z");
+    v1.redact_note(&secret, "ana");
+    let exported = v1.export();
+    let payload = |id: &str| {
+        let op = exported.iter().find(|op| op.op_id == id).unwrap();
+        base64url(&op.canonical_bytes())
+    };
+    let redact = exported
+        .iter()
+        .find(|op| op.target_kind == "note" && op.op_type == "set")
+        .unwrap()
+        .op_id
+        .clone();
+    let ops = v1_ops(exported.clone());
+
+    let moved = run("notes-redacted", &ops);
+
+    assert_eq!(moved.outcome(&secret), Some(Outcome::Withheld));
+    assert_eq!(moved.outcome(&redact), Some(Outcome::Withheld));
+    let notes = block_on(replay::moved_notes(&moved.opened, moved.replay.tickets())).unwrap();
+    let withheld = &notes[&secret];
+    assert!(withheld.deleted, "a redacted note is created deleted");
+    assert_eq!(withheld.body, "");
+    assert_eq!(withheld.ticket, "s1.a");
+    assert_eq!(withheld.created_by, "v1:ben");
+    assert_eq!(withheld.created_at, "2025-02-03T10:00:00Z");
+    let records = block_on(replay::records(&moved.opened, &moved.run)).unwrap();
+    for op in [&secret, &redact] {
+        let record = records.iter().find(|r| &r.origin == op).unwrap();
+        assert_eq!(record.outcome, Outcome::Withheld);
+        assert_eq!(record.item, "s1.a");
+    }
+    assert!(holds(&moved.data, b"Kept: the fix is in the loader"));
+    assert!(holds(&moved.data, payload(&kept).as_bytes()));
+    assert!(
+        !holds(&moved.data, b"+49 170 5550199"),
+        "the redacted text is not in the space"
+    );
+    assert!(
+        !holds(&moved.data, payload(&secret).as_bytes()),
+        "the redacted note's op is not in its record"
+    );
+    assert!(!holds(&moved.data, payload(&redact).as_bytes()));
 }
