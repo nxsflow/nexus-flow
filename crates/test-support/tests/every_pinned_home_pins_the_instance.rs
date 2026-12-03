@@ -122,12 +122,16 @@ fn runs_init(body: &str) -> bool {
 /// reads its rules from and `genesis create` checks for a tracked GENESIS. The storage crate's
 /// suites (NEX-158) are v2's as well: they call the store's `init` as a function with the data
 /// directory named, and the only `init` verb they run is `git init`, for the scratch repositories
-/// whose remote `origin` names a repository in a coordination space.
+/// whose remote `origin` names a repository in a coordination space. The move's suites (NXS-185)
+/// are the same: they call the store's `init` as a function with `NXS_DATA_DIR` named, run no
+/// binary, and the only `init` verb they run is `git init`, for the scratch repositories whose
+/// base branch names the v1 ids of closed items.
 const V2_INIT_SUITES: &[&str] = &[
     "crates/nxs-v2/tests",
     "crates/seam/tests",
     "crates/merge-gate/tests",
     "crates/store/tests",
+    "crates/migrate/tests",
 ];
 
 /// Does `body` reach a pinned `$HOME` at all — by any of the three sanctioned routes?
