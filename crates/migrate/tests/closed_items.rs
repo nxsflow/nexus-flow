@@ -173,7 +173,7 @@ fn replay_all(opened: &Opened, ops: &[V1Op]) -> FlowReplay {
         },
     ))
     .unwrap();
-    let mut replay = FlowReplay::new(&run);
+    let mut replay = FlowReplay::new(&run, ops);
     for (position, op) in ops.iter().enumerate() {
         block_on(replay.replay(opened, op, position as i64)).unwrap();
     }
