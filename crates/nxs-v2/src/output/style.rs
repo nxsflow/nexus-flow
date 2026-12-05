@@ -66,6 +66,12 @@ impl Style {
         self.paint(GREEN, text)
     }
 
+    /// `text` in red: what failed inside a screen, where [`Style::error`]'s three stderr lines
+    /// do not fit.
+    pub fn failed(&self, text: &str) -> String {
+        self.paint(RED, text)
+    }
+
     /// `text` in yellow: a caution inside a screen, such as a `!` line, where
     /// [`Style::warning`]'s whole stderr line does not fit.
     pub fn caution(&self, text: &str) -> String {
