@@ -34,7 +34,8 @@
 //! pm's session for pairing, [`Engine::member_pair`] pairs it into the device's account, and
 //! [`Engine::session_complete_pairing`] completes the pairing as pm (RFC 0001, "Starting pm"), the
 //! counterparts of `nxs session start --role pm --pairing`, `nxs member pair` and `nxs session
-//! complete-pairing`.
+//! complete-pairing`. [`Engine::session_invitation`] gives the session's invitation again, the
+//! counterpart of `nxs session invitation`.
 //!
 //! An open engine adds, changes and edits the goals of the coordination space (RFC 0005):
 //! [`Engine::goal_add`], [`Engine::goal_status`] and [`Engine::goal_edit`], the counterparts of
@@ -136,8 +137,9 @@ pub enum Error {
     /// A session could not be ended: the engine is the device's, or its member's writes would be
     /// lost.
     SessionEnd(SessionError),
-    /// pm's pairing could not be completed: the engine is the device's, the session is not
-    /// waiting to be paired, or the response is not this member's.
+    /// pm's pairing could not be completed, or a session's invitation not given: the engine is
+    /// the device's, the session is not waiting to be paired or still waits, or the response is
+    /// not this member's.
     Pairing(SessionError),
     /// A device could not join an account, or not be paired.
     DeviceJoin(DeviceJoinError),
@@ -570,6 +572,20 @@ impl Engine {
     /// that is not this member's changes nothing, and the session still waits to be paired.
     pub async fn session_complete_pairing(&self, response: &str) -> Result<Started, Error> {
         session::complete_pairing(&self.opened, response)
+            .await
+            .map_err(|e| match e {
+                SessionError::Open(e) => Error::Open(e),
+                e => Error::Pairing(e),
+            })
+    }
+
+    /// The invitation of the session this engine runs as, as [`Engine::session_start`] or
+    /// [`Engine::session_complete_pairing`] returned it, for a session whose output was lost
+    /// (RFC 0001, "Starting pm", "Starting a role session"). It holds nothing secret. pm still
+    /// waiting to be paired has no invitation yet, and is refused with [`SessionError::Waiting`];
+    /// an engine on the device's member is no session.
+    pub async fn session_invitation(&self) -> Result<Started, Error> {
+        session::invitation(&self.opened)
             .await
             .map_err(|e| match e {
                 SessionError::Open(e) => Error::Open(e),

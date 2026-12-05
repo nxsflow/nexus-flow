@@ -124,7 +124,7 @@ pub struct Ticket {
     pub updated_at: Option<String>,
     pub closed_at: Option<String>,
     pub archived_at: Option<String>,
-    /// The request it serves or waits for (RFC 0009); `None` until requests exist.
+    /// The request it serves or waits for (RFC 0009).
     pub request: Option<TicketRequest>,
     pub derived: Derived,
     pub description: String,
@@ -162,12 +162,18 @@ pub struct Holder {
     pub role: Option<String>,
 }
 
-/// The request a ticket serves or waits for (RFC 0009).
+/// The request a ticket serves or waits for (RFC 0009, "From a request to tickets"). A reader
+/// that does not hold the request, such as a role session, knows only its id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TicketRequest {
+    /// The request's object id.
     pub id: String,
-    pub key: String,
-    pub relation: String,
+    /// Its key; `None` for a reader that does not hold it.
+    pub key: Option<String>,
+    /// `serves` when the request is addressed to the ticket's repository, `waits` otherwise;
+    /// `None` for a reader that does not hold it.
+    pub relation: Option<String>,
+    /// Its status; `None` for a reader that does not hold it.
     pub status: Option<String>,
 }
 

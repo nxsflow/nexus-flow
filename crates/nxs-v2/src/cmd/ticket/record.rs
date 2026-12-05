@@ -72,8 +72,8 @@ struct HolderRow {
 #[derive(Debug, Serialize)]
 struct RequestRow {
     id: String,
-    key: String,
-    relation: String,
+    key: Option<String>,
+    relation: Option<String>,
     status: Option<String>,
 }
 

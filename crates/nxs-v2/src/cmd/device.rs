@@ -95,7 +95,7 @@ pub fn run(
             ..
         }) => block_on(Engine::device_join_complete_with(dir, options()?, &answer))?.into(),
         DeviceCommand::Pair(args) => {
-            let engine = block_on(Engine::open_with(dir, options()?))?;
+            let engine = crate::run_as::engine(dir, options)?;
             block_on(engine.device_pair(&args.invitation))?.into()
         }
     })

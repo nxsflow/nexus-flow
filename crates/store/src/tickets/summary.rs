@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 use nocentraldb::{Object, ObjectId, Value};
 
 use super::keys::{shown, Key, BY_KEY, TICKETS};
+use super::request;
 use super::time;
 use super::work;
 use super::{Derived, Edge, Holder, Ticket, TicketError, WorkLink};
@@ -110,7 +111,7 @@ pub(super) async fn summary(
         updated_at: text("updatedAt")?,
         closed_at: text("closedAt")?,
         archived_at: text("archivedAt")?,
-        request: None,
+        request: request::of(opened, space, object).await?,
         derived: Derived {
             ready: readiness.ready,
             blocked: readiness.blocked,
