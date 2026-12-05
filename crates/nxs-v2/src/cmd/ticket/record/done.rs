@@ -1,5 +1,5 @@
 //! The write commands in a terminal (NXS-331, card B4): `create`, `update`, `claim`, `close`,
-//! `reopen`, `work`, `ref` and `note` print one line, a `✓`, the verb and the key, and `create`
+//! `reopen`, `work`, `ref`, `note`, and `nxs request link` and `unlink` print one line, a `✓`, the verb and the key, and `create`
 //! its branch name on a second line. JSON and Markdown print the ticket, or the note, as before.
 
 use serde::{Serialize, Serializer};
@@ -21,6 +21,10 @@ pub enum Verb {
     Linked {
         link: String,
     },
+    /// `nxs request link`.
+    LinkedRequest,
+    /// `nxs request unlink`.
+    UnlinkedRequest,
     /// `ref`, with the kind of the reference, its target as given, and whether it was removed.
     Referenced {
         kind: String,
@@ -92,6 +96,19 @@ impl Render for Done {
                     .map_or_else(|| link.clone(), show::link);
                 line(style, &format!("Linked {linked} to {key}"))
             }
+            Verb::LinkedRequest => {
+                let request = self.record.row.request.as_ref();
+                let key_of = request
+                    .and_then(|r| r.key.clone())
+                    .or_else(|| request.map(|r| r.id.clone()))
+                    .unwrap_or_default();
+                let mut text = format!("Linked {key} to request {}", style.ticket(&key_of));
+                if let Some(relation) = request.and_then(|r| r.relation.as_ref()) {
+                    text.push_str(&format!(" — {relation}"));
+                }
+                line(style, &text)
+            }
+            Verb::UnlinkedRequest => line(style, &format!("Unlinked {key} from its request")),
             Verb::Referenced {
                 kind,
                 target,

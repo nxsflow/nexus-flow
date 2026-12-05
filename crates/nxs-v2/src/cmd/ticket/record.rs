@@ -36,7 +36,7 @@ pub struct Row {
     updated_at: Option<String>,
     closed_at: Option<String>,
     archived_at: Option<String>,
-    request: Option<RequestRow>,
+    pub(super) request: Option<RequestRow>,
     ready: Option<bool>,
     pub(super) blocked: Option<bool>,
     pub(super) deferred: Option<bool>,
@@ -77,7 +77,7 @@ pub(super) struct HolderRow {
 }
 
 #[derive(Debug, Serialize)]
-struct RequestRow {
+pub(super) struct RequestRow {
     id: String,
     key: Option<String>,
     relation: Option<String>,
