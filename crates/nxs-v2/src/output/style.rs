@@ -65,6 +65,26 @@ impl Style {
         self.paint(BOLD, key)
     }
 
+    /// What is done or in force, in green.
+    pub fn ok(&self, text: &str) -> String {
+        self.paint(GREEN, text)
+    }
+
+    /// What needs a look, in yellow.
+    pub fn caution(&self, text: &str) -> String {
+        self.paint(YELLOW, text)
+    }
+
+    /// A ticket in a list, in cyan.
+    pub fn ticket(&self, text: &str) -> String {
+        self.paint(CYAN, text)
+    }
+
+    /// A page's title, bold and underlined.
+    pub fn title(&self, text: &str) -> String {
+        self.paint("1;4", text)
+    }
+
     /// A ticket's type in its colour: bug red, feature and epic magenta, chore and question
     /// cyan, any other plain.
     pub fn kind(&self, kind: &str) -> String {
