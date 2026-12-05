@@ -1,0 +1,226 @@
+//! Every command runs as the session `NXS_SESSION` names (RFC 0001, "Reading and writing": the
+//! member a command runs as; NXS-313, finding F9): on a session's machine with no key store, such
+//! as a cloud container, a paired pm session reads the space with `nxs member`, `nxs ticket`,
+//! `nxs decision`, `nxs prime` and `nxs request`, and never sees the `no_key_store` refusal.
+//!
+//! The session's commands run the `nxs-v2` binary in a process of its own, with `NXS_SESSION`
+//! and `NXS_DATA_DIR` set and D-Bus pointed at nothing, so the Secret Service is unreachable, as
+//! in `errors.rs`. Linux only, for that reason. This process's environment is never changed, so
+//! the tests run side by side.
+
+#![cfg(target_os = "linux")]
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use common::{block_on, json, nxs, options, scratch, stdout};
+use nexus_flow_seam::testing::relay::Relay;
+use serde_json::Value;
+
+/// A repository whose device wrote a ticket, a decision and a request, and a pm session paired
+/// into the device's account and synced through the device's relay, on a machine of its own.
+struct Paired {
+    base: PathBuf,
+    session: String,
+    /// The test relay; it serves until the test ends.
+    _relay: Relay,
+}
+
+/// The output of a run of the binary.
+struct Run {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Paired {
+    fn new(test: &str) -> Paired {
+        let base = scratch(test);
+        let repo = base.join("repo");
+        let device = |args: &[&str]| {
+            let out = nxs(&base, &repo, args);
+            assert_eq!(out.code, 0, "device nxs {args:?}: {}", stdout(&out));
+            json(&out)
+        };
+        device(&["init"]);
+        fs::create_dir_all(repo.join("factory/roles")).unwrap();
+        fs::write(repo.join("factory/roles/pm.md"), "# Role: pm\n").unwrap();
+        let setup = options(&base.join("data"));
+        let relay = block_on(Relay::allowing(&setup.data, setup.keys));
+        let url = relay.url();
+        sync(&base, &["sync", "--relay", &url, "--timeout", "30"]);
+        device(&["space", "create-coordination", "--name", "app"]);
+        device(&["request", "create", "--to", "app", "--title", "Webhook"]);
+        device(&[
+            "ticket",
+            "create",
+            "--type",
+            "feature",
+            "--title",
+            "For pm",
+            "--description",
+            "Written on the device",
+        ]);
+        device(&[
+            "decision",
+            "add",
+            "--title",
+            "Sessions read the space",
+            "--why",
+            "Because it holds",
+            "--instead-of",
+            "The option not taken",
+            "--decided-by",
+            "Carsten",
+            "--topic",
+            "sessions",
+        ]);
+
+        let mut paired = Paired {
+            base: base.clone(),
+            session: String::new(),
+            _relay: relay,
+        };
+        let started = paired.ok(&["session", "start", "--role", "pm", "--pairing"]);
+        paired.session = started["session"].as_str().unwrap().to_owned();
+        let request = started["pairing_request"].as_str().unwrap();
+        let response = device(&["member", "pair", request])["response"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let completed = paired.ok(&["session", "complete-pairing", &response]);
+        let invitation = completed["invitation"].as_str().unwrap();
+        device(&["member", "add", invitation, "--role", "pm"]);
+        sync(&base, &["sync", "--timeout", "30"]);
+        paired.ok(&["sync", "--relay", &url, "--timeout", "30"]);
+        paired
+    }
+
+    /// Runs `nxs-v2 <args>` in the repository on the session's machine: no key store, the data
+    /// directory `pm-data`, and `NXS_SESSION` naming the session once it has one.
+    fn run(&self, args: &[&str]) -> Run {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_nxs-v2"));
+        command
+            .args(args)
+            .current_dir(self.base.join("repo"))
+            .env("NXS_DATA_DIR", self.base.join("pm-data"))
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                "unix:path=/nonexistent/nxs-v2-test-bus",
+            )
+            .env_remove("NXS_SESSION");
+        if !self.session.is_empty() {
+            command.env("NXS_SESSION", &self.session);
+        }
+        let out = command.output().expect("run nxs-v2");
+        Run {
+            code: out.status.code(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        }
+    }
+
+    /// [`Paired::run`], which must succeed without a word about a key store; returns its stdout,
+    /// JSON unless `--md` is among `args`.
+    fn read(&self, args: &[&str]) -> String {
+        let run = self.run(args);
+        let both = format!("{}{}", run.stdout, run.stderr);
+        assert_eq!(run.code, Some(0), "nxs {args:?} as the session: {both}");
+        assert!(!both.contains("no_key_store"), "{both}");
+        assert!(!both.contains("key store"), "{both}");
+        run.stdout
+    }
+
+    /// [`Paired::read`] as JSON.
+    fn ok(&self, args: &[&str]) -> Value {
+        let text = self.read(args);
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("JSON ({e}): {text}"))
+    }
+}
+
+impl Drop for Paired {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+/// Runs the device's `nxs <args>`, a sync, which must succeed. A sync that times out with changes
+/// still unconfirmed is run once more, on a new connection: under load the relay at times leaves a
+/// connection's changes unconfirmed until the device reconnects, and then confirms them at once.
+/// That is a fault of sync, not of the commands these tests read with. NXS-317 fixes the fault and
+/// removes this retry.
+#[track_caller]
+fn sync(base: &std::path::Path, args: &[&str]) -> Value {
+    let repo = base.join("repo");
+    let mut out = nxs(base, &repo, args);
+    if out.code != 0 && json(&out)["error"]["kind"] == "timeout" {
+        out = nxs(base, &repo, args);
+    }
+    ok(out)
+}
+
+#[track_caller]
+fn ok(out: nxs_v2::Outcome) -> Value {
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    json(&out)
+}
+
+#[test]
+fn nxs_member_list_runs_as_the_session_without_a_key_store() {
+    let paired = Paired::new("session-cmd-member");
+
+    let members = paired.ok(&["member", "list"]);
+
+    let roles: Vec<&str> = members
+        .as_array()
+        .unwrap_or_else(|| panic!("a list: {members}"))
+        .iter()
+        .filter_map(|m| m["role"].as_str())
+        .collect();
+    assert!(roles.contains(&"pm"), "{members}");
+}
+
+#[test]
+fn nxs_ticket_list_runs_as_the_session_without_a_key_store() {
+    let paired = Paired::new("session-cmd-ticket");
+
+    let json = paired.ok(&["ticket", "list"]).to_string();
+    let md = paired.read(&["ticket", "list", "--md"]);
+
+    assert!(json.contains("For pm"), "{json}");
+    assert!(md.contains("For pm"), "{md}");
+}
+
+#[test]
+fn nxs_decision_list_runs_as_the_session_without_a_key_store() {
+    let paired = Paired::new("session-cmd-decision");
+
+    let json = paired.ok(&["decision", "list"]).to_string();
+    let md = paired.read(&["decision", "list", "--md"]);
+
+    assert!(json.contains("Sessions read the space"), "{json}");
+    assert!(md.contains("Sessions read the space"), "{md}");
+}
+
+#[test]
+fn nxs_prime_runs_as_the_session_without_a_key_store() {
+    let paired = Paired::new("session-cmd-prime");
+
+    let json = paired.ok(&["prime"]).to_string();
+    let md = paired.read(&["prime", "--md"]);
+
+    assert!(json.contains("Sessions read the space"), "{json}");
+    assert!(md.contains("Sessions read the space"), "{md}");
+}
+
+#[test]
+fn nxs_request_list_runs_as_the_session_without_a_key_store() {
+    let paired = Paired::new("session-cmd-request");
+
+    let requests = paired.ok(&["request", "list"]).to_string();
+
+    assert!(requests.contains("Webhook"), "{requests}");
+}

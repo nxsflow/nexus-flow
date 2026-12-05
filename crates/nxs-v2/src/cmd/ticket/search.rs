@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, Options};
+use nexus_flow_seam::{DataDirError, Options};
 
 use super::list::Listed;
 use super::record::Row;
@@ -25,7 +25,7 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: SearchArgs,
 ) -> Result<Listed, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let found = block_on(engine.ticket_search(&args.text))?;
     Ok(Listed::All(found.iter().map(Row::from).collect()))
 }

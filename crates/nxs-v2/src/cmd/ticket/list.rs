@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, NextPage, Options, TicketQuery};
+use nexus_flow_seam::{DataDirError, NextPage, Options, TicketQuery};
 use serde::Serialize;
 
 use super::record::Row;
@@ -84,7 +84,7 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: ListArgs,
 ) -> Result<Listed, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let (limited, paginate) = (args.limit.is_some(), args.paginate);
     let query = TicketQuery {
         status: args.status,

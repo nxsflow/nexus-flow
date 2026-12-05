@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, NewWork, Options};
+use nexus_flow_seam::{DataDirError, NewWork, Options};
 
 use super::record::Record;
 use crate::block_on::block_on;
@@ -46,6 +46,6 @@ pub fn run(
         state: args.state,
         commit: args.commit,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     Ok(block_on(engine.ticket_work(&args.key, work))?.into())
 }

@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, Options, TicketQuery};
+use nexus_flow_seam::{DataDirError, Options, TicketQuery};
 
 use super::list::{listed, Listed};
 use crate::block_on::block_on;
@@ -96,7 +96,7 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     lane: Lane,
 ) -> Result<Listed, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let named = |lane: &str, query: TicketQuery| TicketQuery {
         lane: Some(lane.to_owned()),
         ..query

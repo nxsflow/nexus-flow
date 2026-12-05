@@ -1,4 +1,5 @@
-//! Why a request could not be created, read, commented on or moved to another status.
+//! Why a request could not be created, read, commented on, moved to another status or linked to a
+//! ticket.
 
 use std::fmt;
 
@@ -38,6 +39,10 @@ pub enum RequestError {
     },
     /// A key could not be minted, or one names two objects.
     Key(KeyError),
+    /// The ticket a link or an unlink names could not be read or written.
+    Ticket(TicketError),
+    /// The ticket an unlink names is linked to no request.
+    NotLinked { ticket: String },
     /// The store refused the write, or the database failed.
     Database { message: String },
 }
@@ -94,6 +99,10 @@ impl fmt::Display for RequestError {
                 }
             ),
             RequestError::Key(e) => e.fmt(f),
+            RequestError::Ticket(e) => e.fmt(f),
+            RequestError::NotLinked { ticket } => {
+                write!(f, "the ticket {ticket} is linked to no request")
+            }
             RequestError::Database { message } => f.write_str(message),
         }
     }

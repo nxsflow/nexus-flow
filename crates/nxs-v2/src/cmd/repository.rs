@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use clap::Subcommand;
-use nexus_flow_seam::{DataDirError, Engine, Options, Repository};
+use nexus_flow_seam::{DataDirError, Options, Repository};
 use serde::Serialize;
 
 use crate::block_on::block_on;
@@ -49,7 +49,7 @@ pub fn run(
     command: RepositoryCommand,
 ) -> Result<Listed, CliError> {
     let RepositoryCommand::List = command;
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let repositories = block_on(engine.repositories())?;
     Ok(Listed(repositories.into_iter().map(Row::from).collect()))
 }

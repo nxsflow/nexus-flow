@@ -9,7 +9,9 @@
 //! a space of the kind its caller names.
 //!
 //! A v1 workspace (`.nxs/`) beside it is never opened or written: the space starts empty, and
-//! the report says the v1 data was not moved (RFC 0008 designs the move).
+//! the report says the v1 data was not moved (RFC 0008 designs the move). A checkout without
+//! `.nxs/` may still come from a repository that uses v1: the report names the files only v1
+//! writes into the tree ([`v1_markers`]), so the move is run where `.nxs/` is.
 
 use std::path::Path;
 
@@ -23,6 +25,8 @@ use crate::opened;
 use crate::repo_root::{RepoRoot, RootError};
 use crate::space_kind::SpaceKind;
 use crate::space_marker;
+
+pub mod v1_markers;
 
 pub use crate::open::{DeviceKeys, InitError};
 
@@ -50,6 +54,9 @@ pub struct InitReport {
     pub sync: SyncMode,
     /// Whether the root holds a v1 workspace, `.nxs/`, which was left as it was.
     pub v1_workspace: bool,
+    /// The files only v1 writes into the tree that the root holds, as paths relative to it
+    /// ([`v1_markers::find`]); empty in a repository that never used v1.
+    pub v1_markers: Vec<String>,
     /// The identity of the device's account, 64 lowercase hex digits, by which a relay's
     /// allowlist admits it (NoCentralDB RFC 0015); `None` while the device waits to be paired.
     pub account_identity: Option<String>,
@@ -83,6 +90,11 @@ impl InitReport {
         if self.v1_workspace {
             lines.push(format!(
                 "the v1 data in {V1_WORKSPACE}/ was not moved into the space and is left as it was"
+            ));
+        } else if !self.v1_markers.is_empty() {
+            lines.push(format!(
+                "this repository was used with v1 ({}), but its v1 workspace {V1_WORKSPACE}/ is not in this checkout; run nxs migrate where {V1_WORKSPACE}/ is",
+                self.v1_markers.join(", ")
             ));
         }
         if self.created {
@@ -133,6 +145,7 @@ pub async fn init(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<InitRe
         created,
         sync,
         v1_workspace: root.path().join(V1_WORKSPACE).symlink_metadata().is_ok(),
+        v1_markers: v1_markers::find(root.path()),
         account_identity,
     })
 }

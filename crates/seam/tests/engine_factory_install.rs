@@ -1,6 +1,7 @@
-//! `Engine::factory_install(update)` (RFC 0006, "Public surfaces this RFC brings"): the seam's
-//! counterpart of `nxs factory install`, which installs the defaults `nxs` embeds from
-//! `templates/factory/` into the `factory/` of the engine's checkout.
+//! `Engine::factory_install(repository, update)` (RFC 0006, "Public surfaces this RFC brings";
+//! NXS-300): the seam's counterpart of `nxs factory install`, which installs the defaults `nxs`
+//! embeds from `templates/factory/` into the `factory/` at the root of the repository at or above
+//! `repository`. It opens no database, so it needs neither a data directory nor the device's keys.
 
 mod common;
 
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use common::{block_on, options, scratch};
 use nexus_flow_seam::install::factory::Defaults;
 use nexus_flow_seam::install::shipped::{Shipped, State};
-use nexus_flow_seam::{init_with, Engine, Error};
+use nexus_flow_seam::{init_with, Engine, Error, RootError};
 
 /// The shipped defaults in nexus-flow's source tree.
 fn templates() -> PathBuf {
@@ -36,15 +37,15 @@ fn tree(dir: &Path) -> Vec<String> {
     out
 }
 
-/// A repository given its space, without the `factory/` `init` installs, and an engine open on
-/// it.
-fn engine(test: &str) -> (PathBuf, Engine) {
+/// A repository given its space, without the `factory/` `init` installs, and without the data
+/// directory `init` made: the install must not need it.
+fn repository(test: &str) -> PathBuf {
     let base = scratch(test);
     let repo = base.join("repo");
     block_on(init_with(&repo, options(&base.join("data")))).unwrap();
     fs::remove_dir_all(repo.join("factory")).unwrap();
-    let engine = block_on(Engine::open_with(&repo, options(&base.join("data")))).unwrap();
-    (repo, engine)
+    fs::remove_dir_all(base.join("data")).unwrap();
+    repo
 }
 
 // --- the embedded defaults -----------------------------------------------------------------------
@@ -101,13 +102,13 @@ fn neither_genesis_nor_the_genesis_guide_is_a_factory_default() {
     }
 }
 
-// --- the engine ----------------------------------------------------------------------------------
+// --- the seam ------------------------------------------------------------------------------------
 
 #[test]
 fn factory_install_writes_the_embedded_defaults_into_the_checkout() {
-    let (repo, engine) = engine("engine-factory-install");
+    let repo = repository("engine-factory-install");
 
-    let report = engine.factory_install(false).unwrap();
+    let report = Engine::factory_install(&repo, false).unwrap();
 
     let defaults = Defaults::embedded();
     let expected: Vec<String> = defaults
@@ -127,23 +128,23 @@ fn factory_install_writes_the_embedded_defaults_into_the_checkout() {
 
 #[test]
 fn factory_install_again_with_update_finds_every_file_current() {
-    let (_repo, engine) = engine("engine-factory-again");
-    engine.factory_install(false).unwrap();
+    let repo = repository("engine-factory-again");
+    Engine::factory_install(&repo, false).unwrap();
 
-    let report = engine.factory_install(true).unwrap();
+    let report = Engine::factory_install(&repo, true).unwrap();
 
     assert!(report.files.iter().all(|f| f.state == State::Current));
 }
 
 #[test]
 fn factory_install_keeps_a_team_changed_role_file_byte_identical() {
-    let (repo, engine) = engine("engine-factory-team");
+    let repo = repository("engine-factory-team");
     let file = repo.join("factory/roles/coder.md");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "# Our coder\n").unwrap();
 
     for update in [false, true] {
-        let report = engine.factory_install(update).unwrap();
+        let report = Engine::factory_install(&repo, update).unwrap();
         let coder = report
             .files
             .iter()
@@ -155,21 +156,47 @@ fn factory_install_keeps_a_team_changed_role_file_byte_identical() {
 }
 
 #[test]
-fn factory_install_needs_a_checkout() {
-    let base = scratch("engine-factory-no-checkout");
+fn factory_install_opens_no_database() {
+    // A repository that only names its space, as a cloud session's checkout does: no data
+    // directory, no keys, no database on this machine.
+    let base = scratch("engine-factory-no-database");
     let repo = base.join("repo");
-    let report = block_on(init_with(&repo, options(&base.join("data")))).unwrap();
-    fs::remove_dir_all(repo.join("factory")).unwrap();
-    let space = report.space.parse().unwrap();
-    let engine = block_on(Engine::open_space_with(
-        space,
-        None,
-        options(&base.join("data")),
-    ))
-    .unwrap();
+    block_on(init_with(&repo, options(&base.join("data")))).unwrap();
+    let toml = fs::read(repo.join("nexus-flow.toml")).unwrap();
+    fs::remove_dir_all(&base).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("nexus-flow.toml"), toml).unwrap();
 
-    let result = engine.factory_install(false);
+    let report = Engine::factory_install(&repo, false).unwrap();
 
-    assert!(matches!(result, Err(Error::NoCheckout)), "{result:?}");
+    assert!(report.files.iter().all(|f| f.state == State::Written));
+    assert!(repo.join("factory/roles/coder.md").is_file());
+    assert!(!base.join("data").exists(), "no data directory was made");
+}
+
+#[test]
+fn factory_install_finds_the_root_from_a_folder_inside_it() {
+    let repo = repository("engine-factory-subfolder");
+    let inside = repo.join("src/deep");
+    fs::create_dir_all(&inside).unwrap();
+
+    let report = Engine::factory_install(&inside, false).unwrap();
+
+    assert!(report.files.iter().all(|f| f.path.starts_with("factory/")));
+    assert!(repo.join("factory/FACTORY.md").is_file());
+    assert!(!inside.join("factory").exists());
+}
+
+#[test]
+fn factory_install_outside_a_repository_is_refused_and_writes_nothing() {
+    let base = scratch("engine-factory-no-repo");
+    let repo = base.join("repo");
+
+    let result = Engine::factory_install(&repo, false);
+
+    assert!(
+        matches!(result, Err(Error::Root(RootError::NotFound { .. }))),
+        "{result:?}"
+    );
     assert!(!repo.join("factory").exists());
 }
