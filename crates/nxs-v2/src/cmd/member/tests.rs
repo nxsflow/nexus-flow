@@ -185,3 +185,15 @@ fn pair_prints_the_response_whole_on_a_line_of_its_own() {
         )
     );
 }
+
+#[test]
+fn the_tickets_key_is_cyan_with_colour() {
+    let coloured = Style {
+        color: true,
+        ..style(false)
+    };
+
+    let screen = Printed::All(vec![owner(), coder()]).pretty(&coloured);
+
+    assert!(screen.contains("\x1b[36mNXS-323\x1b[0m"), "{screen:?}");
+}
