@@ -1,6 +1,7 @@
 //! `nxs ticket create` (RFC 0002, "Commands, JSON and the seam"), through the seam's
 //! `Engine::ticket_create`: it mints the ticket's key, writes the ticket in one change and prints
-//! it as `nxs ticket show` prints it, or, with `-q`, its key alone on one line. The checks are the
+//! it as `nxs ticket show` prints it, in a terminal one line and its branch name ([`Done`]),
+//! or, with `-q`, its key alone on one line. The checks are the
 //! store's, so a missing flag is refused with the same message as an empty one.
 //!
 //! The description comes from `--description`, from `--description-file`, or from stdin when
@@ -17,7 +18,7 @@ use nexus_flow_seam::{DataDirError, NewTicket, Options};
 use serde::Deserialize;
 
 use super::read_stdin;
-use super::record::Record;
+use super::record::{Done, Verb};
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
 
@@ -75,7 +76,8 @@ pub struct CreateArgs {
 pub enum Created {
     /// With `-q`: the key as `nxs` shows it.
     Key(String),
-    Ticket(Box<Record>),
+    /// The ticket, which a terminal shows in one line with its branch name.
+    Ticket(Box<Done>),
 }
 
 /// The ticket as `nxs ticket create -` reads it from stdin.
@@ -126,11 +128,14 @@ pub fn run(
     };
     let engine = crate::run_as::engine(dir, options)?;
     let created = block_on(engine.ticket_create(ticket))?;
-    Ok(if quiet {
-        Created::Key(created.key)
-    } else {
-        Created::Ticket(Box::new(created.into()))
-    })
+    if quiet {
+        return Ok(Created::Key(created.key));
+    }
+    let branch = block_on(engine.ticket_branch(&created.id))?;
+    Ok(Created::Ticket(Box::new(Done {
+        verb: Verb::Created { branch },
+        record: created.into(),
+    })))
 }
 
 fn from_flags(dir: &Path, args: CreateArgs, stdin: &mut dyn Read) -> Result<NewTicket, CliError> {
