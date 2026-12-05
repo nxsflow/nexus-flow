@@ -106,3 +106,68 @@ pub fn run(
         decisions: index(&engine, rules)?,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plain() -> Style {
+        Style {
+            color: false,
+            width: 80,
+            verbose: false,
+            now: 0,
+        }
+    }
+
+    fn prime(role: Option<Role>) -> Prime {
+        Prime {
+            role,
+            decisions: List {
+                decisions: Vec::new(),
+            },
+        }
+    }
+
+    fn coder(ticket: Option<&str>, ticket_key: Option<&str>) -> Role {
+        Role {
+            role: "coder".to_owned(),
+            role_file: "factory/roles/coder.md".to_owned(),
+            ticket: ticket.map(str::to_owned),
+            ticket_key: ticket_key.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn the_screen_shows_the_role_block_first_then_the_decisions() {
+        let screen = prime(Some(coder(Some("5d0e/a03e"), Some("NXS-336")))).pretty(&plain());
+
+        assert_eq!(
+            screen,
+            "Role\n\
+             \x20 role       coder\n\
+             \x20 role file  factory/roles/coder.md\n\
+             \x20 ticket     NXS-336\n\
+             \n\
+             Decisions in force (0)\n"
+        );
+    }
+
+    #[test]
+    fn the_screens_ticket_falls_back_to_the_ref_and_is_left_out_without_one() {
+        let by_ref = prime(Some(coder(Some("5d0e/a03e"), None))).pretty(&plain());
+        let none = prime(Some(coder(None, None))).pretty(&plain());
+
+        assert!(by_ref.contains("  ticket     5d0e/a03e\n"), "{by_ref}");
+        assert!(!none.contains("ticket"), "{none}");
+        assert!(
+            none.ends_with("factory/roles/coder.md\n\nDecisions in force (0)\n"),
+            "{none}"
+        );
+    }
+
+    #[test]
+    fn without_a_role_block_the_screen_is_the_decisions_alone() {
+        assert_eq!(prime(None).pretty(&plain()), "Decisions in force (0)\n");
+    }
+}
