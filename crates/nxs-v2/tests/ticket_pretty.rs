@@ -258,7 +258,10 @@ fn next_leaves_out_an_empty_tier_and_the_hint_without_a_ready_ticket() {
 
     let screen = repo.screen(60, &["ticket", "next"]);
 
-    assert!(screen.starts_with("In progress — claimed, can close\n"), "{screen}");
+    assert!(
+        screen.starts_with("In progress — claimed, can close\n"),
+        "{screen}"
+    );
     assert!(!screen.contains("Started epics"), "{screen}");
     assert!(!screen.contains("Ready"), "{screen}");
     assert!(!screen.contains("take one"), "{screen}");
@@ -411,9 +414,15 @@ fn show_leaves_the_object_id_to_verbose() {
     let plain = repo.screen(100, &["ticket", "show", key]);
     let verbose = repo.screen(100, &["-v", "ticket", "show", key]);
 
-    assert!(plain.starts_with(&format!("{key}  chore · ○ open\nPlain\n")), "{plain}");
+    assert!(
+        plain.starts_with(&format!("{key}  chore · ○ open\nPlain\n")),
+        "{plain}"
+    );
     assert!(!plain.contains(id), "{plain}");
-    assert!(verbose.lines().any(|l| l.contains("Id") && l.contains(id)), "{verbose}");
+    assert!(
+        verbose.lines().any(|l| l.contains("Id") && l.contains(id)),
+        "{verbose}"
+    );
 }
 
 #[test]
@@ -422,9 +431,230 @@ fn show_json_and_markdown_stay_as_they_were() {
     let key = repo.create("feature", "One", &[]);
     let (base, dir) = (&repo.base, repo.base.join("repo"));
 
-    let json = nxs_on(terminal(100), base, &dir, &["ticket", "show", &key, "--json"]);
+    let json = nxs_on(
+        terminal(100),
+        base,
+        &dir,
+        &["ticket", "show", &key, "--json"],
+    );
     let md = nxs_on(terminal(100), base, &dir, &["ticket", "show", &key, "--md"]);
 
     assert_eq!(json, nxs(base, &dir, &["ticket", "show", &key]));
     assert_eq!(md, nxs(base, &dir, &["ticket", "show", &key, "--md"]));
+}
+
+// B4: the write commands.
+
+impl Repo {
+    /// `nxs ticket create` in a terminal: its stdout.
+    fn create_on_screen(&self, kind: &str, title: &str, args: &[&str]) -> String {
+        let mut all = vec![
+            "ticket",
+            "create",
+            "--type",
+            kind,
+            "--title",
+            title,
+            "--description",
+            "Why it exists",
+        ];
+        all.extend_from_slice(args);
+        self.screen(100, &all)
+    }
+}
+
+#[test]
+fn create_prints_one_line_and_the_branch_below_it() {
+    let repo = Repo::new("pretty-create");
+
+    let screen = repo.create_on_screen(
+        "feature",
+        "Let a member see its role",
+        &["--priority", "P1"],
+    );
+
+    let key = repo.ok(&["ticket", "list"])[0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let branch = repo.ok(&["ticket", "branch", &key])["branch"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        screen,
+        format!("✓ Created {key}  feature · P1  Let a member see its role\n  branch  {branch}\n")
+    );
+}
+
+#[test]
+fn create_quiet_prints_the_key_alone() {
+    let repo = Repo::new("pretty-create-quiet");
+
+    let screen = repo.create_on_screen("chore", "Quiet", &["-q"]);
+
+    let key = repo.ok(&["ticket", "list"])[0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(screen, format!("{key}\n"));
+}
+
+#[test]
+fn the_lifecycle_verbs_print_one_line_each() {
+    let repo = Repo::new("pretty-lifecycle");
+    let key = repo.create("feature", "Lifecycle", &[]);
+
+    let claimed = repo.screen(
+        100,
+        &["ticket", "claim", &key, "--assignee", "account:carsten"],
+    );
+    let worked = repo.screen(
+        100,
+        &[
+            "ticket",
+            "work",
+            &key,
+            "--pr",
+            "https://github.com/o/r/pull/355",
+        ],
+    );
+    let closed = repo.screen(100, &["ticket", "close", &key, "--reason", "Shipped"]);
+    let reopened = repo.screen(100, &["ticket", "reopen", &key, "--reason", "Again"]);
+    let updated = repo.screen(100, &["ticket", "update", &key, "--set", "title=Renamed"]);
+
+    assert_eq!(
+        claimed,
+        format!("✓ Claimed {key} — in progress, held by carsten\n")
+    );
+    assert_eq!(worked, format!("✓ Linked PR #355 to {key}\n"));
+    assert_eq!(closed, format!("✓ Closed {key} as done — work: PR #355\n"));
+    assert_eq!(reopened, format!("✓ Reopened {key} — open\n"));
+    assert_eq!(updated, format!("✓ Updated {key}  Renamed\n"));
+}
+
+#[test]
+fn close_as_replaced_names_the_ticket_that_carries_on() {
+    let repo = Repo::new("pretty-close-replaced");
+    let old = repo.create("feature", "Old", &[]);
+    let new = repo.create("feature", "New", &[]);
+
+    let closed = repo.screen(
+        100,
+        &[
+            "ticket",
+            "close",
+            &old,
+            "--reason",
+            "Moved",
+            "--as",
+            "replaced",
+            "--replaced-by",
+            &new,
+        ],
+    );
+
+    assert_eq!(
+        closed,
+        format!("✓ Closed {old} as replaced — replaced by {new}\n")
+    );
+}
+
+#[test]
+fn note_ref_and_branch_print_one_line() {
+    let repo = Repo::new("pretty-note");
+    let key = repo.create("feature", "Noted", &[]);
+    let far = repo.ok(&[
+        "ticket",
+        "create",
+        "--type",
+        "chore",
+        "--title",
+        "Far",
+        "--description",
+        "Why",
+    ]);
+    let space = fs::read_to_string(repo.base.join("repo/nexus-flow.toml")).unwrap();
+    let space = space
+        .lines()
+        .find(|l| l.trim_start().starts_with("repository"))
+        .and_then(|l| l.split('"').nth(1))
+        .unwrap()
+        .to_owned();
+    let target = format!(
+        "{}/{}",
+        space.chars().rev().collect::<String>(),
+        far["id"].as_str().unwrap()
+    );
+
+    let noted = repo.screen(100, &["ticket", "note", &key, "A note"]);
+    let cited = repo.screen(
+        100,
+        &[
+            "ticket", "ref", &key, "--cites", &target, "--label", "far ka.1",
+        ],
+    );
+    let uncited = repo.screen(
+        100,
+        &["ticket", "ref", &key, "--cites", &target, "--remove"],
+    );
+    let branch = repo.screen(100, &["ticket", "branch", &key]);
+
+    assert_eq!(noted, format!("✓ Added a note to {key}\n"));
+    assert_eq!(cited, format!("✓ {key} cites far ka.1\n"));
+    assert_eq!(uncited, format!("✓ {key} no longer cites {target}\n"));
+    let name = repo.ok(&["ticket", "branch", &key])["branch"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(branch, format!("{name}\n"));
+}
+
+#[test]
+fn archive_and_unarchive_count_the_tickets() {
+    let repo = Repo::new("pretty-archive");
+    let key = repo.create("feature", "Archived", &[]);
+    repo.ok(&[
+        "ticket", "close", &key, "--reason", "No", "--as", "canceled",
+    ]);
+    let open = repo.create("feature", "Still open", &[]);
+
+    let archived = repo.screen(100, &["ticket", "archive", &key]);
+    let unarchived = repo.screen(100, &["ticket", "unarchive", &key]);
+    let refused = repo.screen(100, &["ticket", "archive", &open]);
+
+    assert_eq!(archived, "✓ Archived 1 ticket\n");
+    assert_eq!(unarchived, "✓ Unarchived 1 ticket\n");
+    let reason = repo.ok(&["ticket", "archive", &open])["results"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        refused,
+        format!("nothing archived\n  not archived {open}: {reason}\n")
+    );
+}
+
+#[test]
+fn the_write_commands_json_stays_as_it_was() {
+    let repo = Repo::new("pretty-write-formats");
+    let (base, dir) = (&repo.base, repo.base.join("repo"));
+    let key = repo.create("feature", "One", &[]);
+
+    let json = nxs_on(
+        terminal(100),
+        base,
+        &dir,
+        &["ticket", "claim", &key, "--json"],
+    );
+    let md = nxs_on(terminal(100), base, &dir, &["ticket", "show", &key, "--md"]);
+    let updated_md = nxs_on(
+        terminal(100),
+        base,
+        &dir,
+        &["ticket", "update", &key, "--set", "title=One", "--md"],
+    );
+
+    assert_eq!(json, nxs(base, &dir, &["ticket", "show", &key]));
+    assert_eq!(updated_md, md);
 }
