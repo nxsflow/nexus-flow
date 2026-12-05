@@ -29,7 +29,7 @@ pub enum DecisionCommand {
 }
 
 /// Runs `nxs decision <verb>` in `dir` and returns what it prints: the result on stdout, and
-/// each warning as `warning: <text>` on stderr, in both formats.
+/// each warning on stderr, as [`Format::warning`] prints it.
 pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
@@ -56,7 +56,7 @@ pub fn run(
             stdout: stdout.into_bytes(),
             stderr: warnings
                 .iter()
-                .map(|w| format!("warning: {w}\n"))
+                .map(|w| format.warning(w))
                 .collect::<String>()
                 .into_bytes(),
             code: 0,
