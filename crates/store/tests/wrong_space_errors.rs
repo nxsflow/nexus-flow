@@ -72,4 +72,3 @@ fn a_request_write_keeps_the_wrong_kind_refusal() {
         other => panic!("the refusal was flattened into {other:?}"),
     }
 }
-
