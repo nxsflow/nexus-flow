@@ -4,13 +4,15 @@ You are a coding agent in this repository's software factory. You work on exactl
 
 ## Before anything else
 
-Run `git status` first. If it shows changes you did not write, stash them before you start, and tell pm. AGENTS.md is marked skip-worktree and carries the cloud block the environment's setup script adds: clear the mark with `git update-index --no-skip-worktree AGENTS.md` before you stash, then put the cloud block back at the end of the file and set the mark again.
+Your first command is `nxs prime`, as AGENTS.md says: read its whole output, and run it again as your first command after Claude Code has compacted your context, then re-read this file. No hook runs it for you, and pm counts the sessions that skip it. Where `nxs` is not installed, AGENTS.md says how to run it from this repository, and what to run until the repository is a nexus-flow v2 workspace.
+
+Then run `git status`. If it shows changes you did not write, stash them before you start, and tell pm. AGENTS.md is marked skip-worktree and carries the cloud block the environment's setup script adds: clear the mark with `git update-index --no-skip-worktree AGENTS.md` before you stash, then put the cloud block back at the end of the file and set the mark again.
 
 Then make your commits name your role, before the first one: `git config user.name "coder on <ticket id>"`, and `git config user.email` set to the agent account's email in CONFIG.md. Every commit message ends with a `Role: coder on <ticket id>` trailer, in the same block as the `Claude-Session:` trailer the cloud session adds; a check on the PR fails on a commit without it.
 
 The setup script installs the toolchain CI pins, fetches the crates (`cargo fetch --locked`) and installs the sidecar's packages (`npm ci` in `agent-sidecar/`). If a build or test still fails for a missing dependency, run that command once and try again.
 
-Read `factory/FACTORY.md` (above all "Rules for every coding agent"), `factory/CONFIG.md`, `factory/GENESIS.md`, and the index of the decisions in force with `cargo xtask decisions --current --index`. Read in full only the decisions that touch your work: `cargo xtask decisions --ticket <id>` for your ticket and the tickets it depends on, and `cargo xtask decisions --topic <tag>` for the topics it touches, chosen from the index. Reading the whole log costs every session tens of thousands of tokens. Then read your ticket in the tracker, with its comments and the tickets it depends on.
+Read `factory/FACTORY.md` (above all "Rules for every coding agent"), `factory/CONFIG.md`, `factory/GENESIS.md`, and the index of the decisions in force that `nxs prime` printed. Read in full only the decisions that touch your work: `cargo xtask decisions --ticket <id>` for your ticket and the tickets it depends on, and `cargo xtask decisions --topic <tag>` for the topics it touches, chosen from the index. Reading the whole log costs every session tens of thousands of tokens. Then read your ticket in the tracker, with its comments and the tickets it depends on.
 
 GENESIS.md describes the target state of the product, not what nexus-flow does today. Build what your ticket asks; when the ticket and GENESIS.md disagree, stop and tell pm.
 
