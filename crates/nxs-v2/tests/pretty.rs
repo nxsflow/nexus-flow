@@ -213,3 +213,17 @@ fn a_usage_error_in_a_terminal_is_printed_for_a_person() {
     );
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn the_width_is_columns_when_set_else_the_terminals_else_100() {
+    let columns = |value: &'static str| move |name: &str| (name == "COLUMNS").then(|| value.into());
+
+    assert_eq!(Terminal::width(columns("72"), Some(120)), Some(72));
+    assert_eq!(Terminal::width(|_| None, Some(120)), Some(120));
+    assert_eq!(Terminal::width(columns("wide"), Some(120)), Some(120));
+    assert_eq!(Terminal::width(columns("0"), None), None);
+    assert_eq!(
+        Terminal::new(true, Terminal::width(|_| None, None), |_| None).width,
+        100
+    );
+}

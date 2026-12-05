@@ -41,4 +41,13 @@ impl Terminal {
             width: width.unwrap_or(DEFAULT_WIDTH),
         }
     }
+
+    /// The terminal's width: `COLUMNS` when `env` sets it to a positive number, otherwise
+    /// `measured`, what the terminal reports.
+    pub fn width(
+        _env: impl Fn(&str) -> Option<OsString>,
+        _measured: Option<usize>,
+    ) -> Option<usize> {
+        None
+    }
 }
