@@ -227,3 +227,33 @@ fn in_a_terminal_link_and_unlink_print_one_line_each() {
     .replace("{request}", &key);
     assert_eq!(format!("{linked}{unlinked}"), golden);
 }
+
+#[test]
+fn in_a_terminal_show_names_the_request_a_linked_ticket_has() {
+    let group = Group::new("request-link-show-pretty");
+    let key = group.request(&[]);
+    let ticket = group.ticket("app", "Bill through the webhook");
+    let terminal = nxs_v2::Terminal::new(true, Some(100), |name| {
+        (name == "NO_COLOR").then(|| "1".into())
+    });
+    let shown = || {
+        let out = nxs_on(
+            terminal,
+            &group.base,
+            &group.base.join("app"),
+            &["ticket", "show", &ticket],
+        );
+        assert_eq!(out.code, 0, "{}", common::stderr(&out));
+        stdout(&out)
+    };
+    let before = shown();
+    group.ok("app", &["request", "link", &key, &ticket]);
+
+    let linked = shown();
+
+    assert!(!before.contains("Request"), "{before}");
+    assert!(
+        linked.lines().any(|l| l == format!("Request  {key}")),
+        "{linked}"
+    );
+}
