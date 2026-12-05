@@ -45,6 +45,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print this device's account identity; with --md alone, for a relay's allowlist.
+    #[command(subcommand)]
+    Account(cmd::account::AccountCommand),
     /// Write a decision with its topics, tickets and the decisions it supersedes.
     #[command(subcommand)]
     Decision(cmd::decision::DecisionCommand),
@@ -148,6 +151,9 @@ fn dispatch(
         }
         Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
         Command::Init => return cmd::init::run(dir, options, format),
+        Command::Account(command) => {
+            cmd::account::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
         Command::Member(command) => {
             cmd::member::run(dir, options, command).map(|r| (format.render(&r), 0))
         }

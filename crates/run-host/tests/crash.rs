@@ -274,6 +274,26 @@ fn the_withdraw_script_survives_an_abort_at_a_sample_of_occurrences_of_every_bou
     );
 }
 
+/// The restart ends the git child the abort left running. Ended after `checkout -q -b` wrote the park branch and before
+/// it moved HEAD onto it, that child leaves a branch of this run at HEAD with HEAD beside it, and the retry has to take
+/// that branch rather than make a second. The sweep's `after_git_released_before_result` at the park's checkout lands
+/// there only when the kill wins the race, as on the three-core hosted macOS runner (NXS-295); this puts the tree in
+/// that state before the park, every time.
+#[test]
+fn a_park_branch_left_by_a_checkout_killed_before_it_moved_head_is_the_one_the_retry_takes() {
+    let box_ = Crashbox::new("withdraw");
+    assert!(box_.run_until_abort(Boundary::BeforeSignal, 1));
+    let dir = box_.v2_dir();
+    let left = format!("nxs/park/run-{}/left-by-a-killed-checkout", box_.run_id());
+    git(&dir, &["branch", &left]);
+    box_.restart_and_run_to_completion();
+    assert_the_list(&box_, "withdraw", "a killed park checkout");
+    assert!(
+        git(&dir, &["branch", "--list", &left]).contains(&left),
+        "the one park branch is the one the killed checkout left"
+    );
+}
+
 // ---- the pass over the real GitTree (§12.11) ------------------------------------------------------------------------
 
 /// "A git child of this engine never outlives the engine": when a restarted host made its first call, no git of an

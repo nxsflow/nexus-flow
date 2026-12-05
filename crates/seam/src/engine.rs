@@ -394,6 +394,14 @@ impl Engine {
         Ok(members::pair(&self.opened, request).await?)
     }
 
+    /// The identity of the account this engine's member belongs to, as a relay's allowlist names
+    /// it: 64 lowercase hex digits, the `account_identity` [`Engine::members`] names on this
+    /// account's rows. `None` for a member that holds no account. It reads no space and needs no
+    /// sync, so a device paired a moment ago already has it (NXS-308).
+    pub fn account_identity(&self) -> Option<String> {
+        members::account_identity(&self.opened)
+    }
+
     /// The current members of the repository space, in member-id order, with their role records.
     pub async fn members(&self) -> Result<Vec<Member>, Error> {
         Ok(members::list(&self.opened).await?)
