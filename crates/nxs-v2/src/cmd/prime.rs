@@ -62,6 +62,19 @@ impl Role {
         self.ticket_key.as_deref().or(self.ticket.as_deref())
     }
 
+    /// The role block for a person: the ticket's key in cyan, or its ref, and no ticket row when
+    /// the record names no ticket.
+    fn pretty(&self, style: &Style) -> String {
+        let mut text = format!(
+            "Role\n  role       {}\n  role file  {}\n",
+            self.role, self.role_file
+        );
+        if let Some(ticket) = self.shown_ticket() {
+            text.push_str(&format!("  ticket     {}\n", style.ticket(ticket)));
+        }
+        text
+    }
+
     fn markdown(&self) -> String {
         let mut text = format!(
             "# Role\n\n- role: {}\n- role_file: {}\n",
@@ -87,9 +100,14 @@ impl Render for Prime {
         format!("{role}# Decisions in force\n\n{lines}")
     }
 
-    /// The decisions in force as `nxs decision list --current` prints them for a person.
+    /// The role block under "Role", one labelled row per field, then the decisions in force as
+    /// `nxs decision list --current` prints them for a person.
     fn pretty(&self, style: &Style) -> String {
-        self.decisions.pretty(style)
+        let role = match &self.role {
+            Some(role) => format!("{}\n", role.pretty(style)),
+            None => String::new(),
+        };
+        format!("{role}{}", self.decisions.pretty(style))
     }
 }
 
