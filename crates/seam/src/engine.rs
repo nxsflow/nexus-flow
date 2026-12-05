@@ -72,7 +72,7 @@ use nexus_flow_store::device_join::DeviceJoinError;
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
-use nexus_flow_store::members::{self, Member, MemberError};
+use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::repo_root::{RepoRoot, RootError};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
@@ -478,6 +478,15 @@ impl Engine {
             ..DecisionFilter::default()
         };
         self.decisions(&current).await
+    }
+
+    /// The role block of `nxs prime` (RFC 0003, "`nxs prime`"): run as a session, the role its
+    /// role record in the repository space gives it, the role file `factory/roles/<role>.md`, the
+    /// ticket the record names and that ticket's key when the local copy holds it. The record is
+    /// the only source. `None`, not an error, for the device's member, a session without a record
+    /// and a record without a role. It reads the local copy only.
+    pub async fn session_role(&self) -> Result<Option<SessionRole>, Error> {
+        Ok(members::session_role(&self.opened).await?)
     }
 
     /// One decision by handle or object id, in full: `nxs decision show`. A handle that names

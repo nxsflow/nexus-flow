@@ -50,6 +50,7 @@ pub(crate) mod record;
 mod retag;
 mod role_file;
 mod roles;
+mod session_role;
 pub mod tags;
 mod taken;
 
@@ -58,6 +59,7 @@ pub use owner::OWNER;
 pub use pair::pair;
 pub use retag::retag;
 pub use roles::{space_role, SpaceRole};
+pub use session_role::{session_role, SessionRole};
 
 use tags::Tag;
 use taken::Taken;

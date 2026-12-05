@@ -28,6 +28,18 @@ pub async fn show(opened: &Opened, text: &str) -> Result<Ticket, TicketError> {
     read(opened, &space, id).await
 }
 
+/// The key of the ticket `ticket` names, as `show` prints it; `None` when the local copy holds
+/// no such ticket in an open space.
+pub async fn key_of(
+    opened: &Opened,
+    ticket: &members::TicketRef,
+) -> Result<Option<String>, TicketError> {
+    match opened.get(&ticket.space, TICKETS, ticket.object).await? {
+        Some(object) => Ok(Some(shown_key(opened, &ticket.space, &object).await?)),
+        None => Ok(None),
+    }
+}
+
 /// The ticket `id` of the open space `space`, as `show` prints it.
 pub(super) async fn read(
     opened: &Opened,
