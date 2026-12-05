@@ -218,6 +218,8 @@ fn session_kind(e: &SessionError) -> Kind {
         SessionError::Unconfirmed { .. } => Kind::Conflict,
         // A role session, or a pm paired already: the session's state refuses it.
         SessionError::NotWaiting { .. } => Kind::Conflict,
+        // pm still waits to be paired: the session's state refuses it, as the reverse does.
+        SessionError::Waiting { .. } => Kind::Conflict,
         SessionError::Pairing { .. } => Kind::Validation,
     }
 }
