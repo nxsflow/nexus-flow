@@ -109,15 +109,11 @@ A decision the owner made carries the owner's name and the date. A decision that
 
 ## How the owner hears back
 
-pm posts one note a day as a status update on the initiative in CONFIG.md, which sits above all projects. The update sets the initiative's health (on track, at risk, off track) and says, in plain words:
+pm writes one note a day, in German, as a new Claude Docs doc titled `nexus-flow · Tagesnotiz · <YYYY-MM-DD>`. It replaces the status update on the initiative. The note covers the 24 hours before its run and never builds on an earlier one; the owner deletes each note once worked through, and pm never deletes one. It names no ticket ids or PR numbers, lists no merged PRs or tickets, and holds no queue of waiting items: that queue is the coordinator's. A decision the owner makes in a note's comments goes into its ticket or a decision file the same day. The note says, in plain words:
 
-1. Where each goal in `factory/GOALS.md` stands, with a light (on course, at risk, off course), pm's honest assessment, and the one owner decision that would move the goals most.
-2. How automatic the chain ran: who merged, what the owner approved, answered or did by hand, the incidents, and the factory's one blocker.
-3. What shipped, with PR and ticket.
-4. Which PRs wait for the owner, the one that blocks most first.
-5. What broke or is blocked.
-6. What pm decided without the owner.
-7. The open questions to the owner, each linked to its ticket.
+1. **Ziele.** Where each goal in `factory/GOALS.md` stands, in a table with its date, what is missing until its milestone and a light (on course, at risk, off course), then pm's honest assessment and the one owner decision that would move the goals most.
+2. **Wie automatisch die Kette lief.** In numbers: the merges by the owner, by pm and through a stack's top; by kind of change, how many, who merged them, and the median and longest wait from the last green check on the head to the merge; what would speed the chain up; the incidents; and the factory's one blocker.
+3. **Was ein Entwickler jetzt kann.** What a developer using nexus-flow can do now, released (stable or beta) and on the base branch only.
 
 `roles/pm.md` gives the note's sections in full.
 

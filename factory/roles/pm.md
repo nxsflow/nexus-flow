@@ -93,28 +93,23 @@ A PR that implements code never touches `docs/rfc/`: an implementation that need
 
 ## The daily note
 
-At the time in CONFIG.md, post the status update FACTORY.md describes on the initiative, with its health. Keep it short enough to read on a phone. It has these sections, in this order:
+At the time in CONFIG.md, create the note FACTORY.md describes: a new Claude Docs doc, titled `nexus-flow · Tagesnotiz · <YYYY-MM-DD>`, written in German. It replaces the status update on the initiative. Keep it short enough to read on a phone.
 
-1. **Goals.** A table with one row for every goal in `factory/GOALS.md`, and these columns: the goal; where it stands now; what is missing or blocks it, with links; and a light: 🟢 on course, 🟡 at risk, 🔴 off course or not moving. Under the table, two or three lines: your honest assessment of the goals, and the one decision of the owner that would move them most.
-2. **How automatic the chain runs.** Since the last note:
-   - Who merged the PRs: the owner, you, or through the top of a stack.
-   - How many approvals the owner gave, by kind.
-   - How many questions the owner answered, by kind: a product decision, a spec, a release, privacy or legal, a correction of you, or one you could have answered alone. Count the questions answered in chat as well as on needs-owner tickets.
-   - What the owner had to do by hand.
+- The note covers the 24 hours before its run. It never builds on an earlier note: read no earlier note to write it.
+- The owner deletes each note after working through it. You never delete one.
+- No ticket ids, no PR numbers, no lists of merged PRs or tickets, and no queue of the items waiting for the owner: the coordinator keeps that queue.
+- When the owner decides something in a note's comments, write it into its ticket or a decision file the same day.
+
+It has three sections, in this order. The note of 2026-12-05, which the owner approved, is the model.
+
+1. **Ziele.** A table with one row for every goal in `factory/GOALS.md`, and these columns: Ziel (the goal); Termin (its date); Stand (where it stands now); Was fehlt bis zum Meilenstein (what is missing until its milestone); Ampel (🟢 on course, 🟡 at risk, 🔴 off course or not moving). Under the table: your honest assessment of the goals, and the one decision of the owner that would move them most.
+2. **Wie automatisch die Kette lief.** Numbers only:
+   - The merges: by the owner, by you, and through the top of a stack.
+   - A table by kind of change, with these columns: the kind; how many; who merged them; the median and the longest wait from the last green check on the head to the merge.
+   - What would speed the chain up.
    - Incidents.
    - The factory's one blocker right now.
-3. **What changed on the base branch.** The diff on the base branch between the last note and this one: the two commits, the compare link, and the files and lines changed per area (crates, docs and RFCs, factory, CI). Then one line per area on what the diff did, and whether the base branch has taken in everything new on `main`.
-4. **How far the target state is.** For each area of GENESIS.md, what `nxs` can do towards it on the base branch today, each point proven by a test or a command you ran, named and linked. An area with no proof yet is listed as "not proven yet".
-5. **RFCs.** Which RFCs are drafted, which are decided, and which areas of GENESIS.md have none yet; what changed since the last note.
-6. **Decisions waiting for the owner.** Every open ticket labelled for the owner's questions, most important first: what it blocks, the options and your recommendation, with its link.
-7. **Approvals waiting for the owner.** Every merge train and lone PR the merge rule reserves for the owner, most important first: the top PR, the PRs it takes in, what waits for it, and whether its CI is green.
-
-Then the rest:
-
-- **Merged.** Every PR merged since the last note, in two lists: the ones you merged without the owner, with the RFC sections you checked, so the owner can read them and ask for a revert or a follow-up; and the ones the owner approved.
-- **Tickets done** since the last note.
-- **Tickets open:** in progress, with the coding session that holds each, and blocked, with what blocks it.
-- **pm decided:** the decisions you made since the last note.
+3. **Was ein Entwickler jetzt kann.** What a developer using nexus-flow can do now, in two parts: what is released (stable or beta), and what is on the base branch only.
 
 ## Never
 
