@@ -1,6 +1,6 @@
 //! What `nxs` knows of where it prints (NXS-330): whether stdout is a terminal, whether colour is
-//! wanted there, and the terminal's width. `main.rs` reads them from the process; a test names
-//! them. Only whether stdout is a terminal chooses the format; no other environment variable does.
+//! wanted there, and the terminal's width, `COLUMNS` when it is set, else what the terminal
+//! reports, else [`DEFAULT_WIDTH`]. `main.rs` reads them from the process; a test names them. Only whether stdout is a terminal chooses the format; no other environment variable does.
 
 use std::ffi::OsString;
 
@@ -44,10 +44,11 @@ impl Terminal {
 
     /// The terminal's width: `COLUMNS` when `env` sets it to a positive number, otherwise
     /// `measured`, what the terminal reports.
-    pub fn width(
-        _env: impl Fn(&str) -> Option<OsString>,
-        _measured: Option<usize>,
-    ) -> Option<usize> {
-        None
+    pub fn width(env: impl Fn(&str) -> Option<OsString>, measured: Option<usize>) -> Option<usize> {
+        env("COLUMNS")
+            .and_then(|c| c.to_str()?.trim().parse::<usize>().ok())
+            .filter(|&w| w > 0)
+            .or(measured)
+            .filter(|&w| w > 0)
     }
 }

@@ -18,4 +18,5 @@ Only whether stdout is a terminal decides. Colour is off when `NO_COLOR` is set 
 
 - **F1:** environment variables such as `CLAUDECODE` are not read; only whether stdout is a terminal decides.
 - **F2:** `--md` stays the Markdown format, for agents and for text to paste into a ticket or a PR.
+- **F3:** a list shows five columns by default: key, type, status, priority and title; `-v` adds assignee, labels and due. More generally, the pretty view leaves out what nobody types (object ids, account fields, file lists) and shows it with `-v`.
 - **F4:** the pretty format lives only in the CLI (`crates/nxs-v2/src/output/` and the command modules). The seam and the JSON do not change.
