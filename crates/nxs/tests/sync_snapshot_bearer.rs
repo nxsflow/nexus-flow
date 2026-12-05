@@ -533,3 +533,85 @@ fn take_snapshot_at_the_library_seam_sends_the_bearer_and_refuses_what_the_verb_
     assert_eq!(gate.seen(), Vec::<Option<String>>::new(), "no request");
     assert_eq!(refused.kind, ErrorKind::Validation, "{}", refused.msg);
 }
+
+/// The gate refuses — 401, 403, or a request without the bearer — only once it has read the
+/// request's body. Answered on the headers alone, hyper closes a connection the client is still
+/// writing to, and the client's read can fail with a reset (on macOS `Invalid argument (os error
+/// 22)`) instead of returning the status the refusal tests are about (NXS-295, NXS-323).
+#[test]
+fn the_gate_refuses_only_after_reading_the_request_body() {
+    let (relay, gate) = gated_relay();
+    for (mode, status) in [
+        (ALWAYS_401, "401"),
+        (ALWAYS_403, "403"),
+        (BEARER_ONLY, "401"),
+    ] {
+        gate.set(mode);
+        // The first request behind the gate lists the processes before it is answered; a whole
+        // request takes that wait, so it cannot hide an early answer below.
+        let _ = raw_request(&relay, b"{}", None);
+        assert_answers_only_after_the_body(&relay, status);
+    }
+    gate.set(OPEN);
+}
+
+/// Sends `POST /streams/s/ops` to `relay`, headers and then `body` after `pause` (when given), and
+/// returns what the relay answered within `pause` before the body was sent, and its answer after.
+fn raw_request(
+    relay: &str,
+    body: &[u8],
+    pause: Option<std::time::Duration>,
+) -> (std::io::Result<Vec<u8>>, Vec<u8>) {
+    use std::io::{Read, Write};
+    let addr = relay.trim_start_matches("http://");
+    let mut conn = std::net::TcpStream::connect(addr).unwrap();
+    write!(
+        conn,
+        "POST /streams/s/ops HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .unwrap();
+    let early = match pause {
+        Some(pause) => {
+            conn.set_read_timeout(Some(pause)).unwrap();
+            let mut buf = [0u8; 64];
+            conn.read(&mut buf).map(|n| buf[..n].to_vec())
+        }
+        None => Ok(Vec::new()),
+    };
+    // Written even after an early answer: that is the write a real client is still making.
+    let _ = conn.write_all(body);
+    conn.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    let mut answer = Vec::new();
+    let mut chunk = [0u8; 256];
+    while !answer.windows(4).any(|w| w == b"\r\n\r\n") {
+        match conn.read(&mut chunk) {
+            Ok(n) if n > 0 => answer.extend_from_slice(&chunk[..n]),
+            _ => break,
+        }
+    }
+    (early, answer)
+}
+
+/// Asserts `relay` answers a two-write request only once its body is in, and then with `status`.
+/// The window it waits is a lower bound: a slow machine can only make this pass, never fail.
+fn assert_answers_only_after_the_body(relay: &str, status: &str) {
+    let (early, answer) = raw_request(relay, b"{}", Some(std::time::Duration::from_millis(300)));
+    match early {
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) => {}
+        other => panic!(
+            "{status}: answered before the body arrived: {:?}",
+            other.map(|b| String::from_utf8_lossy(&b).into_owned())
+        ),
+    }
+    assert!(
+        answer.starts_with(format!("HTTP/1.1 {status}").as_bytes()),
+        "{status}: {}",
+        String::from_utf8_lossy(&answer)
+    );
+}
