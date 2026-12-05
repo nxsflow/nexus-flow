@@ -122,7 +122,7 @@ A decision is written in one call, `nxs decision add`, which is one NoCentralDB 
 The command checks before it writes, and refuses with a message that names the problem:
 
 - `title`, `why`, `insteadOf` and at least one topic are present; `title` is one line of at most 200 characters, counted in characters. The limit is v1's for a memory's introduction, for the same reason: `nxs prime` prints every title in force to every session, so a title has to say the rule, not announce it.
-- Each topic is a lowercase tag.
+- Each topic is a lowercase tag. The topic `all` marks a rule for every role: `nxs prime` prints it whatever topics a role file names ("`nxs prime`").
 - `date` is a real calendar date, today's in UTC unless `--date` gives one. A decision recorded after the fact, such as one the owner made in a meeting, carries the day it was made.
 - Each ticket label is an RFC 0002 key or range of keys (`ka.42`, `ka.13..ka.23`), or a ticket id or range of them as today (`NEX-22`, `NEX-6 to NEX-13`), kept as plain text for decisions moved from v1 or from Linear (decided by the owner, NEX-207).
 - Each decision it supersedes exists in the local copy, is not this decision, and is not dated after it.
@@ -238,7 +238,18 @@ In Markdown, a decision in full, as `nxs decision show` and `--full --md` print 
 
 ### `nxs prime`
 
-`nxs prime` prints what a session reads before it starts, and again after its context is compacted: who it is, and the rules in force. It has two parts, the role and the decisions.
+`nxs prime` prints what a session reads before it starts, and again after its context is compacted: how to use `nxs`, who it is, its work, and the rules in force. It has four parts, always in this order: the usage, the role, the tickets and the decisions. Every part but the usage and the decisions may be absent.
+
+**The usage** (decided by the owner on 2026-12-05, NXS-339). A short fixed text per module, compiled into the binary, as v1's `nxs prime` does: the few commands a session needs from that module, and the rules its `--help` does not teach. Each module's RFC owns its text, under a section "In `nxs prime`", and a change to the text is a change to that RFC; the text is not read from any file, so every session of one `nxs` version reads the same lines. The modules print in a fixed order, the frame first:
+
+| Module | `module` | Its text |
+| --- | --- | --- |
+| The frame | `nxs` | RFC 0001, "In `nxs prime`" |
+| goals | `goals` | RFC 0005, "In `nxs prime`" |
+| tickets | `tickets` | RFC 0002, "In `nxs prime`" |
+| decisions | `decisions` | this RFC, "In `nxs prime`" |
+
+A module whose RFC has no such section prints no usage text, and gets its place in this table with the RFC change that gives it one. The usage part does not depend on the member, the role or the local copy: it prints the same with or without a role block, and before the first sync.
 
 **The role** (decided by the owner on 2026-12-05, NXS-326, NXS-336). When `nxs prime` runs as a session, the member `NXS_SESSION` names (RFC 0001, "Reading and writing"), it reads that member's role record in the repository space (RFC 0001, "The role record") and prints:
 
@@ -247,41 +258,114 @@ In Markdown, a decision in full, as `nxs decision show` and `--full --md` print 
 - `ticket`: the record's `ticket`, the `nc.ref` as `<space id>/<object id>`, as `nxs member list` prints it, or `null` when the record names no ticket;
 - `ticket_key`: the key of that ticket, such as `NXS-336`, read from the ticket in the local copy (RFC 0002), or `null` when the record names no ticket or the local copy does not hold it, for example before the session's first sync.
 
-The record is the only source. `nxs prime` never takes the role or the ticket from an environment variable, a file or anything else a session can edit: the record is written by the member that added the session and signed by it, so a session cannot change who it is by changing its own environment. `NXS_SESSION` only selects which member opens the database, as it does for every command. A member with no role record, or with a record that holds no role (one only `nxs member retag` wrote), gets no role block; that is not an error, and the decisions part prints as before. Run as a device, without `NXS_SESSION`, `nxs prime` prints no role block either: a device's role is a role of the frame, which names no role file.
+The record is the only source. `nxs prime` never takes the role or the ticket from an environment variable, a file or anything else a session can edit: the record is written by the member that added the session, so a session does not change who it is by changing its own environment. `NXS_SESSION` only selects which member opens the database, as it does for every command. A member with no role record, or with a record that holds no role (one only `nxs member retag` wrote), gets no role block; that is not an error, and the decisions part prints as before. Run as a device, without `NXS_SESSION`, `nxs prime` prints no role block either: a device's role is a role of the frame, which names no role file.
+
+**The role file's `prime` block** (decided by the owner on 2026-12-05, NXS-339). With a role block, `nxs prime` reads one block of the role file, its front matter, as it is in the working tree (RFC 0006, "Which copy is the truth"). It is the one place nexus-flow reads inside the factory's files (RFC 0006, "The factory's files"). The block chooses the tickets part and the topics of the decisions part, so a role's whole description stays in its one file:
+
+```markdown
+---
+prime:
+  tickets: own
+  topics: [tickets, rfc, review]
+---
+
+# Role: coding agent
+```
+
+- **Where the block is.** The file's first line is exactly `---`, and the block ends at the next line that is exactly `---`. A file whose first line is anything else has no block; a `---` further down is a Markdown rule, not a block.
+- **What it holds.** The lines between are a YAML mapping. nexus-flow reads its key `prime` and nothing else: other keys, such as the `name` and `description` an agent framework reads, are the team's. A block without `prime` counts as no block.
+- **What `prime` holds.** A mapping with these keys, each optional, and no others:
+  - `tickets`: `next` or `own`. `next` prints the open tickets as `nxs ticket next --limit <limit>` does (RFC 0002), for a role such as pm that picks work; `own` prints the session's ticket as `nxs ticket show <ticket_key>` does, for a role such as coder that works on one. Without `tickets` there is no tickets part.
+  - `limit`: a whole number from 1 to 100, the `--limit` of `next`. It is allowed only with `tickets: next`, and is 7 when absent, so `tickets: next` alone prints what `nxs ticket next --limit 7` prints.
+  - `topics`: a list of one or more topics, each a lowercase tag as a decision's topic is ("Writing a decision"). Without `topics`, the decisions part prints every decision in force.
+- **No block, no change.** A role file without a block, or without `prime`, gives no tickets part and every decision in force, as `nxs prime` printed before the block existed. A role without a role block (a device, or a member without a role record) reads no file.
+
+**An invalid block does not stop `nxs prime`.** A block that is not valid YAML, a `prime` that is not a mapping, an unknown key under `prime`, a `tickets` other than `next` or `own`, a `limit` out of range, a `limit` with `own`, or a topic that is not a lowercase tag makes the whole `prime` block invalid, and so does a role file that is missing from the working tree. `nxs prime` then prints what it prints with no block, no tickets part and every decision in force, adds `role_file_error` to the role block, and exits 0. Why: a session that cannot read its rules is worse off than one that reads all of them, and the error, in the output the session reads first, tells it what to report. *Not taken:* refusing with a non-zero exit, which leaves the session with no rules at all (the reason #371 gave for not refusing on a missing ticket); ignoring the invalid keys and using the rest, which hides a typo such as `topic:` behind a silently longer output. `role_file_error` is `{code, message}`, with the code `role_file_missing` or `invalid_prime_block` and a message that names the file and, for a bad block, the key and what is wrong with it.
+
+**The tickets** (decided by the owner on 2026-12-05, NXS-339). With `tickets` in a valid block, `nxs prime` prints the tickets part from the local copy, as the ticket commands it names would print them:
+
+- `tickets: next`: `{kind: "next", limit, next}`, where `limit` is the limit applied, the block's or 7, and `next` is what `nxs ticket next --limit <limit> --json` prints, `{items, total}` (RFC 0002, "Commands, JSON and the seam").
+- `tickets: own`: `{kind: "own", ticket}`, where `ticket` is what `nxs ticket show <ticket_key> --json` prints, or `null` when the role record names no ticket or the local copy does not hold it. `nxs prime` does not sync to fetch it.
 
 **The decisions** are the index of the decisions in force: what `nxs decision list --current` prints. A line says ` · not yet on main` for a decision that is not on main yet, so an agent knows the rule holds while the code it describes may be missing from its checkout. The headers are enough to know every rule (GENESIS.md, "Decisions and rules"); an agent reads a decision in full with `nxs decision show` when it needs the reasons.
 
-In JSON, `nxs prime --json` prints the role block as keys beside `decisions`, before it, and `decisions` is unchanged, byte for byte what it was without them:
+With `topics` in a valid block, the decisions part holds only the decisions in force that have at least one of those topics, and every decision in force with the topic `all`, in the same order (decided by the owner on 2026-12-05, NXS-339). `all` is an ordinary topic ("Writing a decision") that marks a rule for every role, so no role's topics can hide it. Why: the log holds hundreds of decisions, and a session reads this part at every start and after every compaction; a role sees the rules of its topics, and the rules for everyone are never hidden. *Not taken:* always every decision in force, which costs every session several hundred lines; topics without `all`, which can hide a rule every session needs. Without `topics`, or with an invalid block, the part holds every decision in force, as before.
+
+In JSON, `nxs prime --json` prints the parts as keys of one object, in this order: `usage`, the role block's keys, `tickets`, `decision_topics` and `decisions`. `usage` is a list of `{module, text}`, one per module of the table above, in its order, where `text` is the module's text as Markdown. `decision_topics` is the block's `topics`, sorted and without repeats, followed by `all`, as `nxs prime` applied them. `decisions` is what `nxs decision list --current` prints, or with `decision_topics` the part of it those topics select, in the same shape:
 
 ```json
 {
+  "usage": [
+    { "module": "nxs", "text": "…" },
+    { "module": "goals", "text": "…" },
+    { "module": "tickets", "text": "…" },
+    { "module": "decisions", "text": "…" }
+  ],
   "role": "coder",
   "role_file": "factory/roles/coder.md",
   "ticket": "5d0e…/a03e…",
   "ticket_key": "NXS-336",
+  "tickets": { "kind": "own", "ticket": { "key": "NXS-336", … } },
+  "decision_topics": ["review", "rfc", "tickets", "all"],
   "decisions": [ … ]
 }
 ```
 
-With no role block, the four keys are absent, not `null`, so the output is `{ "decisions": [ … ] }` as before. With a role block, all four are present; `ticket` and `ticket_key` are `null` when they have no value.
+`usage` and `decisions` are always present. With no role block, `role`, `role_file`, `ticket`, `ticket_key` are absent, not `null`; with a role block all four are present, and `ticket` and `ticket_key` are `null` when they have no value. `role_file_error` follows `ticket_key` when the block is invalid and is absent otherwise. `tickets` is absent without a tickets part, and `decision_topics` without a topic filter, so a member with no role block, or a role file with no block, gets `{ "usage": [ … ], "decisions": [ … ] }`.
 
-In Markdown, `nxs prime --md` prints the role block first, under the heading "Role", then the decisions under the heading "Decisions in force", as before:
+In Markdown, `nxs prime --md` prints the same parts in the same order, each under an H1, and the decisions part last:
 
 ```markdown
+# Using nxs
+
+## nxs
+
+…
+
+## tickets
+
+…
+
 # Role
 
 - role: coder
 - role_file: factory/roles/coder.md
 - ticket: NXS-336
 
+# Your ticket
+
+…
+
 # Decisions in force
+
+Only the topics review, rfc, tickets and all; `nxs decision list --current` prints every decision in force.
 
 2026-11-15 · NEX-15 · One NoCentralDB space per repository … · 2026-11-15-NEX-15-one-space-per-repository
 ```
 
-The `ticket` line shows the key, or the `nc.ref` when the local copy does not hold the ticket, and is left out when the record names no ticket. With no role block, the Markdown starts with "# Decisions in force", as before. The formatted screen in a terminal (RFC 0001, "Reading and writing") shows the role block first too, then the decisions.
+- **"Using nxs"** holds one H2 per module, named by its `module`, with the module's text under it.
+- **"Role"**: the `ticket` line shows the key, or the `nc.ref` when the local copy does not hold the ticket, and is left out when the record names no ticket. With `role_file_error`, a last line reads `- role_file_error: <message>`.
+- **The tickets part** is "# Next tickets" followed by what `nxs ticket next --limit <limit> --md` prints, or "# Your ticket" followed by what `nxs ticket show <ticket_key> --md` prints. When `own` finds no ticket, the line under the heading says why: the role record names no ticket, or the ticket is not in the local copy yet and `nxs sync` fetches it.
+- **"Decisions in force"** prints, with a topic filter, the line above before the index, naming the topics as `decision_topics` lists them; without one it prints the index alone, as before.
 
-`nxs prime` reads the local copy only and does not sync (RFC 0001, "Reading and writing"). It writes no file and installs no hook (GENESIS.md, "Decisions and rules"). The other parts a session may need, such as its ticket's text, are designed by the RFCs of the modules they come from.
+The formatted screen in a terminal (RFC 0001, "Reading and writing") shows the same parts in the same order.
+
+`nxs prime` reads the local copy and the role file in the working tree only, and does not sync (RFC 0001, "Reading and writing"). It writes no file and installs no hook (GENESIS.md, "Decisions and rules").
+
+### In `nxs prime`
+
+The decisions module's usage text, under the module name `decisions` ("`nxs prime`"):
+
+```text
+    nxs decision list --current            # every rule in force, one line each
+    nxs decision show <handle>             # one decision, with why and the option not taken
+    nxs decision list --full --topic <tag> # the decisions on one topic, in full
+    nxs decision add --title "<the rule>" --why "<why>" --instead-of "<the option not taken>" --topic <tag>
+
+A decision is never changed: a rule that changes is a new decision with `--supersedes <handle>`. Give the topic `all` to a rule every role must see.
+```
+
+The text is a first one, for the owner to change; a change to it is a change to this RFC.
 
 ### The library seam
 
@@ -294,18 +378,20 @@ The `ticket` line shows the key, or the `nc.ref` when the local copy does not ho
 | `Engine::decisions_full(&DecisionFilter) -> Vec<Decision>` | The same decisions in full: `nxs decision list --full` |
 | `Engine::decision(&DecisionKey) -> Decision` | One decision by handle or object id; an ambiguous handle is an error that lists the matches |
 | `Engine::decisions_with_handle(&str) -> Vec<String>` | The object ids (32 lowercase hex digits, as `Decision.id`) of the decisions in the local copy that carry this handle; `nxs decision add` calls it after the write and warns on stderr when another decision holds the handle (decided by the owner, NEX-237) |
-| `Engine::rules_in_force() -> Vec<DecisionIndexLine>` | What `nxs prime` prints as its decisions part |
+| `Engine::session_role() -> Option<SessionRole>` | The role block of `nxs prime`: `None` for a device, for a member without a role record, and for a record without a role |
+| `Engine::rules_in_force(topics: &[String]) -> Vec<DecisionIndexLine>` | What `nxs prime` prints as its decisions part: every decision in force when `topics` is empty, else those with one of `topics` or with `all` |
 
-`NewDecision`, `Decision`, `DecisionFilter` (`current`, `ticket`, `topic`, `since`), `DecisionKey` (a handle or an `ObjectId`), `DecisionIndexLine` and `Subject` are the types they take and return; their fields are the JSON fields above. The index and the full text are two symbols with two return types rather than one with a flag, so a caller's type says which it holds. Every `nxs decision` verb has its counterpart here (the decision on CLI and library parity stays in force). There is deliberately no symbol that changes or deletes a decision.
+`NewDecision`, `Decision`, `DecisionFilter` (`current`, `ticket`, `topic`, `since`), `DecisionKey` (a handle or an `ObjectId`), `DecisionIndexLine`, `Subject` and `SessionRole` (`role`, `role_file`, `ticket`, `ticket_key`, as `nxs prime` prints them) are the types they take and return; their fields are the JSON fields above. The index and the full text are two symbols with two return types rather than one with a flag, so a caller's type says which it holds. Every `nxs decision` verb has its counterpart here (the decision on CLI and library parity stays in force). There is deliberately no symbol that changes or deletes a decision.
 
 ### Public surfaces this RFC brings
 
 GENESIS.md reserves these for the owner:
 
-- **Commands:** `nxs decision add --title <text> --why <text> --instead-of <text> --topic <tag>… [--ticket <label>…] [--supersedes <handle or id>…] [--pr <url>] [--decided-by <text>] [--date <YYYY-MM-DD>] [--slug <slug>] [--body <text> | --body-file <path>]`, `nxs decision list [--full] [--current] [--ticket <label>] [--topic <tag>] [--since <YYYY-MM-DD>]`, `nxs decision show <handle or id>`, and `nxs prime` with its role and decisions parts. Flat, as RFC 0001's commands are.
-- **JSON output:** the fields under "Reading decisions", and `role`, `role_file`, `ticket`, `ticket_key` and `decisions` in `nxs prime`.
-- **Markdown output:** the decision as a file reads today, the index line of `cargo xtask decisions --index` with the decision's handle at its end, and `nxs prime`'s "Role" and "Decisions in force" sections.
+- **Commands:** `nxs decision add --title <text> --why <text> --instead-of <text> --topic <tag>… [--ticket <label>…] [--supersedes <handle or id>…] [--pr <url>] [--decided-by <text>] [--date <YYYY-MM-DD>] [--slug <slug>] [--body <text> | --body-file <path>]`, `nxs decision list [--full] [--current] [--ticket <label>] [--topic <tag>] [--since <YYYY-MM-DD>]`, `nxs decision show <handle or id>`, and `nxs prime` with its usage, role, tickets and decisions parts. Flat, as RFC 0001's commands are.
+- **JSON output:** the fields under "Reading decisions", and `usage`, `role`, `role_file`, `ticket`, `ticket_key`, `role_file_error`, `tickets`, `decision_topics` and `decisions` in `nxs prime`.
+- **Markdown output:** the decision as a file reads today, the index line of `cargo xtask decisions --index` with the decision's handle at its end, `nxs prime`'s "Using nxs", "Role", "Next tickets" or "Your ticket", and "Decisions in force" sections, and the decisions module's usage text under "In `nxs prime`".
 - **Library seam:** the `Engine` symbols and types above.
+- **Role file:** the `prime` block of a role file's front matter, as "`nxs prime`" defines it, and the topic `all`.
 - **Stored formats:** the collections `decisionsDecision`, `decisionsTopic`, `decisionsSubject` and `decisionsSupersession` with their fields and indexes, the handle format, and the 200-character title.
 
 ### What nexus-flow needs from NoCentralDB
@@ -360,13 +446,15 @@ A file has no PR link, and its decision is on main, since the file itself was me
 - `factory/roles/coder.md` and `factory/roles/pm.md` read the index with `cargo xtask decisions --current --index`, which becomes `nxs decision list --current`. They read the decisions of a ticket or a topic in full with `cargo xtask decisions --ticket <id>` and `--topic <tag>`, which become `nxs decision list --full --ticket <id>` and `--full --topic <tag>`: without `--full` they would get only the index lines. Both role files are under CODEOWNERS, so that change waits for the owner.
 - `factory/FACTORY.md`, "The decision log", names the same commands, and `factory/CONFIG.md` and `factory/DECISIONS.md` describe `cargo xtask decisions` and its options.
 
+**The topic `all`.** The decisions in `factory/decisions/` that hold for every role get the topic `all` in their files before the move, so that the move carries it and no role's topic filter hides them ("`nxs prime`"). pm prepares the list, and the owner checks it; a moved decision cannot get a topic afterwards ("Append-only"), only a new decision that supersedes it.
+
 `cargo xtask decisions --check`, the CI gate, reads the files and prints no decision, so the change does not touch it.
 
 **A v1 memory**, by the mapping the owner decided in NEX-21: the introduction becomes `title`, the body becomes `body`, the date of the last write becomes `date`, the author becomes `decidedBy`, `tickets` is `no ticket`, the memory's key becomes a topic, and `why` and `insteadOf` read "carried over from memory". The handle is `<date>-no-ticket-<key as a slug>`. What becomes of a memory's category, scope, references to board items and reading position, which NEX-21's mapping does not name, and of forgotten memories, is RFC 0008's; this RFC's subjects can hold a memory's references to tickets as labels.
 
 ## Open questions
 
-None. The owner answered them on 2026-11-20 (NEX-51 to NEX-53), and the answers are written into the text above: the handle under "Handles", when a decision's PR counts as on main under "Derived state", and that nothing is offered before R13 under "Personal data and erasure".
+None. The owner answered the first questions on 2026-11-20 (NEX-51 to NEX-53), and the answers are written into the text above: the handle under "Handles", when a decision's PR counts as on main under "Derived state", and that nothing is offered before R13 under "Personal data and erasure". The owner's answers to NXS-339 are written into "`nxs prime`" and "The library seam".
 
 ## Decisions
 
@@ -377,6 +465,13 @@ None. The owner answered them on 2026-11-20 (NEX-51 to NEX-53), and the answers 
 
 - **`nxs prime` prints the session's role, role file and ticket from its signed role record** ("`nxs prime`"). Decided by the owner on 2026-12-05 (NXS-326, question 1, comment of 2026-12-05 12:18:40 UTC; NXS-336). Why: a session gets who it is back after its context is compacted from the same command that gives it the rules, and the signed record cannot be changed by the session it describes. The record holds the ticket as an `nc.ref`, so `ticket` prints that ref, as `nxs member list` does, and `ticket_key` the key when the local copy holds the ticket (decided by the owner on 2026-12-05, NXS-336, comment of 2026-12-05 17:23:24 UTC). *Not taken:* reading the role from a variable the session can edit; `ticket` as the key alone, which loses the ticket silently before a sync; refusing when the ticket is missing, which leaves a session without its rules.
 
+- **`nxs prime` starts with a short usage text per module, compiled into the binary** ("`nxs prime`", "In `nxs prime`"). Decided by the owner on 2026-12-05 (NXS-339, question 1, answer (a); comment of 2026-12-05 17:49:50 UTC, "Ich stimme den Empfehlungen zu"). Why: it is what v1 does, a session gets the commands it needs without running a second command, and since no hook cuts the output off (NXS-326) a few lines more are fine. Each module's RFC owns its text. *Not taken:* one line pointing to `nxs guide`, which a session must follow and may not; no usage text, leaving the commands to the role files.
+- **A role file's `prime` block chooses the tickets part** ("`nxs prime`"). Decided by the owner on 2026-12-05 (NXS-339, question 2, answer (a); comment of 2026-12-05 17:49:50 UTC, "Ich stimme den Empfehlungen zu"). Why: the owner asked for it in the role's Markdown, and it keeps a role's whole description in one file; `tickets: next` prints the open tickets as `nxs ticket next --limit` does, 7 unless the block gives a `limit`, `tickets: own` the session's ticket as `nxs ticket show` does, and no block prints no tickets part. It is the one exception to RFC 0006's rule that nexus-flow reads nothing inside the factory's files. *Not taken:* a per-role setting in `nexus-flow.toml`, away from where the role is described; deriving the part from whether the role record names a ticket, which no role could change.
+- **A role file's `prime` block may name topics, and `nxs prime` then prints only the decisions in force with one of them, plus every one with the topic `all`** ("`nxs prime`", "Writing a decision", "Migration"). Decided by the owner on 2026-12-05 (NXS-339, question 3, answer (c); comment of 2026-12-05 17:49:50 UTC, "Ich stimme den Empfehlungen zu"). Why: the log holds several hundred decisions, which every session would read at every start and after every compaction; a role reads the rules of its topics, and a rule for everyone, tagged `all`, is never hidden. No topics prints every decision in force, as before. *Not taken:* always every decision in force; topics without an `all` that always prints.
+
+- **The details of `nxs prime`'s new parts** ("`nxs prime`"). Decided by the owner on 2026-12-05 (NXS-339, follow-up questions 1 to 5; comment of 2026-12-05 20:27:37 UTC, agreeing to the recommendations except for question 2). The `prime` block is YAML front matter between `---` lines, read only at the key `prime`, other keys left to the team (1a). `limit` is optional with `tickets: next`, 7 when absent, as the original question's `nxs ticket next --limit 7`, and from 1 to 100 when given (2b). An invalid block, or a missing role file, makes `nxs prime` print as with no block, add `role_file_error` and exit 0 (3a). The output's shape is `usage` as `{module, text}`, `tickets` as `{kind, limit, next}` or `{kind, ticket}`, `decision_topics` beside `decisions`, and the headings "Using nxs", "Next tickets" and "Your ticket" (4a). The frame, goals, tickets and decisions print a usage text, in that order; genesis and factory print none, and status and requests get one with the RFC change that gives it (5a). Why: YAML front matter is the most common, and agent frameworks read it in role files already; a default of 7 lets a role write `tickets: next` alone; a broken role file must not leave a session without its rules; one shape per part. *Not taken:* TOML front matter or a fenced block; a required `limit`, or none when absent; failing, or using the valid keys of an invalid block; a usage text for every module, or for the frame, tickets and decisions only.
+- **`Engine::session_role` returns the role block** ("The library seam"). Decided by the owner on 2026-12-05 (NXS-339, follow-up question 6, answer (a); comment of 2026-12-05 20:27:37 UTC, agreeing to the recommendations except for question 2). Why: an app needs the role block `nxs prime` shows, and the seam named no symbol for it. *Not taken:* one `Engine::prime()` that returns every part, which can follow if apps want it.
+
 ## History
 
 - 2026-11-17: published as a draft in #159.
@@ -386,3 +481,4 @@ None. The owner answered them on 2026-11-20 (NEX-51 to NEX-53), and the answers 
 - 2026-11-27: the owner's answer to NEX-238 (no role record: refuse, naming `--decided-by`) written into the text.
 - 2026-11-29: the owner's answer to NEX-207 (ticket keys and old labels on a decision; the key in a handle) written into the text.
 - 2026-12-05: the owner's answers to NXS-326, question 1 (`nxs prime` prints the session's role, role file and ticket from its role record), and to NXS-336 (`ticket` is the record's ref, `ticket_key` its key), written into "`nxs prime`".
+- 2026-12-05: the owner's answers to NXS-339, questions 1 to 3 (a usage text per module; a `prime` block in the role file for the tickets part; a topic filter with `all`) and the follow-up questions 1 to 6 (the block's syntax, `limit` defaulting to 7, an invalid block, the output's shape, the modules with a usage text, `Engine::session_role`), written into "`nxs prime`", "Writing a decision", "The library seam" and "Migration", in #373.

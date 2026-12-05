@@ -44,7 +44,7 @@ factory/
 
 **Two neighbours are not part of the factory module.** A repository may keep its GENESIS.md in `factory/`, as this one does; where `nxs genesis create` writes it is RFC 0004's. And `factory/decisions/` holds this repository's decision log only until decisions move into NoCentralDB (RFC 0003, RFC 0008); the factory module neither installs nor reads it.
 
-**nexus-flow reads nothing inside the files.** They are prompts for agents and text for people, and their shape is the team's (GENESIS.md, "Strong opinions on what, open on how"). nexus-flow reads only which files exist:
+**nexus-flow reads nothing inside the files, except one block of a role file.** They are prompts for agents and text for people, and their shape is the team's (GENESIS.md, "Strong opinions on what, open on how"). The one exception is a role file's front matter: `nxs prime` reads its key `prime`, which chooses the tickets part a session of that role reads and the topics of its decisions (RFC 0003, "`nxs prime`"; decided by the owner on 2026-12-05, NXS-339). RFC 0003 defines that block's format and what an invalid block does; every other line of a role file, and every other file in `factory/`, nexus-flow does not read. Apart from that block, nexus-flow reads only which files exist:
 
 - **A role exists when its file exists.** The role's name is the file's name without `.md`, and it matches `^[a-z][a-z0-9-]{0,62}$`. The names of the frame's own roles in RFC 0001, "The role record" (`owner`, `developer`, `app`, `migration`) are not role names, so a role file cannot be named after them; `pm` is a role and has its file.
 - **A session's role names a role file.** The role a `spaceMember` record gives a session (RFC 0001, "The role record") is the name of a file in `factory/roles/`. `nxs member add <invitation> --role <role>` for a session refuses a role that has no file in the working tree, and says which file is missing, so no session holds a role nobody wrote down.
@@ -179,7 +179,7 @@ GENESIS.md reserves these for the owner:
 
 - **Command:** `nxs factory install [--update]`, which `nxs init` also runs, without `--update`. And a refusal added to `nxs member add` (RFC 0001): a session's role must name a file in `factory/roles/`.
 - **JSON output** of `nxs factory install`: `files` (each with `path` and `state`: `written`, `current`, `older_default`, `updated`, `team` or `retired`), `codeowners` (`file`, `uncovered`, or `null`).
-- **Stored formats:** the `factory/` folder at the repository's root and its layout; a role's name as its file's name, and the pattern it matches; that `nexus-flow.toml` holds every value a command reads and CONFIG.md none.
+- **Stored formats:** the `factory/` folder at the repository's root and its layout; a role's name as its file's name, and the pattern it matches; that `nexus-flow.toml` holds every value a command reads and CONFIG.md none; and that a role file's front matter may hold the `prime` block RFC 0003 defines, the one thing inside the files nexus-flow reads.
 - **Library seam:** `Engine::factory_install(repository: &Path, update: bool)`, an associated function like `Engine::genesis_create` that opens no database (NXS-300), the counterpart of the command, returning the same report (the decision on CLI and library parity stays in force).
 
 ### What nexus-flow needs from NoCentralDB
@@ -189,7 +189,7 @@ Nothing. The factory's files stay in git, and its running state lives in RFC 000
 ## What it does not do
 
 - **It does not stop a session from editing its own rules.** A session reads its working tree, so it can change a role file and act on the change at once. The guard is at the merge: what judges a pull request reads the base branch, and the paths are under CODEOWNERS. A repository without CODEOWNERS, or on a forge without it, has no such guard; `nxs factory install` reports it but cannot make one.
-- **It does not read a role's content.** nexus-flow checks that a role's file exists, not what it says; a role file that is empty or wrong is the team's to find.
+- **It does not read a role's content.** nexus-flow checks that a role's file exists, not what it says, apart from the `prime` block `nxs prime` reads (RFC 0003); a role file that is empty or wrong is the team's to find, and `nxs prime` reports only an invalid `prime` block.
 - **It does not count lanes.** pm applies CONFIG.md's limit itself in v2, so a pm that miscounts can open one lane too many; nothing in nexus-flow refuses it yet.
 - **It does not read a session's framework handle.** The handle is a comment pm writes on the ticket, in the framework's shape. A reader has to find it among the comments, and a session started by hand, outside pm, has no handle anywhere unless someone writes it there.
 - **It does not bring a new default to a team that changed the old one.** A `team` file never gets a newer default; the team reads the release notes and changes its file itself.
@@ -217,6 +217,7 @@ None. The owner answered the one question this draft left open on 2026-11-20 (NE
 - **`migration` joins the frame's own roles** ("The factory's files"). Decided by the owner on 2026-11-20, when deciding RFC 0008 (#172). Why: the member that moves a v1 workspace holds the role `migration` in its `spaceMember` record, and a role file of that name would make it a session role. *Not taken:* writing the move as the device's own member, which would need no role of its own but could not tell the move's changes from the developer's work.
 - **`nxs init` reports what factory install and genesis create wrote** ("Installing the shipped defaults"). Decided by the owner on 2026-11-28 (NEX-243). Why: `nxs init` writes files a person must commit, and its output should name them. *Not taken:* keeping `nxs init`'s output as it was, which leaves `git status` as the only way to find them.
 - **A retired path whose file is missing is not listed** ("Installing the shipped defaults"). Decided by the owner on 2026-11-29 (NEX-235). Why: a file that is neither shipped nor present needs no action from anyone, and the report keeps the six states this RFC names; `retired` keeps meaning "a file you may want to delete is here". *Not taken:* a seventh state such as `retired_missing`; listing it as `retired` whether or not the file is present.
+- **`nxs prime` reads a role file's `prime` block** ("The factory's files", "What it does not do"). Decided by the owner on 2026-12-05 (NXS-339, question 2, answer (a); comment of 2026-12-05 17:49:50 UTC, "Ich stimme den Empfehlungen zu"). Why: the owner asked for the tickets part a session reads to be set per role in the role's Markdown, and the role file is where a role is described; the exception is one small block of one documented format, and the rest of the factory's files stay unread. *Not taken:* a per-role setting in `nexus-flow.toml`, which keeps this rule whole but puts the setting away from the role; deriving the tickets part without a setting.
 
 ## History
 
@@ -227,3 +228,4 @@ None. The owner answered the one question this draft left open on 2026-11-20 (NE
 - 2026-11-29: the owner's answer to NEX-235 (a retired path whose file is missing is not listed) written into the text.
 - 2026-12-04: the owner's answer to NXS-300 (`nxs factory install` opens no database and works without a key store; the seam `Engine::factory_install(repository, update)` is an associated function) written into the text.
 - 2026-12-04: the owner's answer to NXS-289 (with no CODEOWNERS file, `codeowners` stays `null` and the Markdown output says the repository has none) written into the text.
+- 2026-12-05: the owner's answer to NXS-339, question 2 (`nxs prime` reads a role file's `prime` block, RFC 0003), written into "The factory's files", in #373.
