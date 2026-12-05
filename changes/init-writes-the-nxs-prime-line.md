@@ -1,0 +1,7 @@
+---
+type: added
+---
+[en]
+`nxs init` writes one line into `AGENTS.md` at the repository's root that asks every session to run `nxs prime` at its start and after every context compaction, and to read its whole output. It appends the line only when no line of the file is that line yet, creates `AGENTS.md` when there is none, changes nothing else in the file and leaves v1's managed block as it is. It also appends `@AGENTS.md` to `CLAUDE.md`, so Claude Code reads `AGENTS.md`, or creates `CLAUDE.md` with that line. The output names what it did: `agents_md` is `added` or `present`, `claude_md` is `added`, `created` or `present`. Run again, `nxs init` changes neither file.
+[de]
+`nxs init` schreibt eine Zeile in `AGENTS.md` im Wurzelverzeichnis des Repositorys, die jede Sitzung bittet, `nxs prime` zu Beginn und nach jeder Kontextverdichtung auszuführen und seine ganze Ausgabe zu lesen. Es hängt die Zeile nur an, wenn noch keine Zeile der Datei diese Zeile ist, legt `AGENTS.md` an, wenn es keine gibt, ändert sonst nichts an der Datei und lässt den verwalteten Block von v1 unverändert. Außerdem hängt es `@AGENTS.md` an `CLAUDE.md` an, damit Claude Code `AGENTS.md` liest, oder legt `CLAUDE.md` mit dieser Zeile an. Die Ausgabe nennt, was es getan hat: `agents_md` ist `added` oder `present`, `claude_md` ist `added`, `created` oder `present`. Ein zweites `nxs init` ändert keine der beiden Dateien.

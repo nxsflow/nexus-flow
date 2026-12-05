@@ -3,10 +3,12 @@
 //! 0004), and prints what it did to the space, followed by the two installs' reports as `nxs
 //! factory install` and `nxs genesis create` print them (NEX-243). It names the identity of the
 //! device's account, which a relay's allowlist admits it by (NXS-294), and the files only v1
-//! writes into the tree, in a checkout of a v1 repository without `.nxs/` (NXS-290).
+//! writes into the tree, in a checkout of a v1 repository without `.nxs/` (NXS-290), and what it
+//! did to `AGENTS.md` and `CLAUDE.md` (NXS-338).
 
 use std::path::Path;
 
+use nexus_flow_seam::install::agents_md::{AgentsMd, ClaudeMd};
 use nexus_flow_seam::{init_with, DataDirError, Init as Report, Options, SyncMode};
 use serde::Serialize;
 
@@ -38,6 +40,11 @@ pub struct Init {
     /// The identity of the device's account, 64 lowercase hex digits, by which a relay's
     /// allowlist admits it; `null` while the device waits to be paired.
     account_identity: Option<String>,
+    /// What `nxs init` did to `AGENTS.md`: `added` the `nxs prime` line, or found it `present`.
+    agents_md: &'static str,
+    /// What `nxs init` did to `CLAUDE.md`: `added` `@AGENTS.md`, `created` the file with it, or
+    /// found it `present`.
+    claude_md: &'static str,
     /// What the factory's install did, as `nxs factory install` prints it.
     factory: Install,
     /// What GENESIS's create did, as `nxs genesis create` prints it.
@@ -75,6 +82,15 @@ impl From<&Report> for Init {
             v1_workspace: report.v1_workspace,
             v1_markers: report.v1_markers.clone(),
             account_identity: report.account_identity.clone(),
+            agents_md: match report.agents_md {
+                AgentsMd::Added => "added",
+                AgentsMd::Present => "present",
+            },
+            claude_md: match report.claude_md {
+                ClaudeMd::Added => "added",
+                ClaudeMd::Created => "created",
+                ClaudeMd::Present => "present",
+            },
             factory: Install::from(&report.factory),
             genesis: Create::from(&report.genesis),
         }
@@ -103,6 +119,19 @@ impl Render for Init {
                 "the account's identity is `{identity}`; a relay's allowlist admits the account by it"
             ));
         }
+        lines.push(
+            match self.agents_md {
+                "added" => "added the line asking for `nxs prime` to `AGENTS.md`; commit it",
+                _ => "`AGENTS.md` already asks for `nxs prime`",
+            }
+            .to_owned(),
+        );
+        lines.push(match self.claude_md {
+            "added" => "added `@AGENTS.md` to `CLAUDE.md`, so Claude Code reads `AGENTS.md`; commit it",
+            "created" => "created `CLAUDE.md` with `@AGENTS.md`, so Claude Code reads `AGENTS.md`; commit it",
+            _ => "`CLAUDE.md` already imports `AGENTS.md`",
+        }
+        .to_owned());
         if self.v1_workspace {
             lines.push(
                 "the v1 data in `.nxs/` was not moved into the space and is left as it was"
@@ -127,8 +156,8 @@ impl Render for Init {
         text
     }
 
-    /// The checklist (NXS-332, card B7): the space, its sync, the factory, GENESIS, CODEOWNERS,
-    /// v1 and the only admin, then the account's identity.
+    /// The checklist (NXS-332, card B7): the space, its sync, the factory, GENESIS, `AGENTS.md`,
+    /// `CLAUDE.md`, CODEOWNERS, v1 and the only admin, then the account's identity.
     fn pretty(&self, style: &Style) -> String {
         let mut text = "nexus-flow is set up in this repository\n\n".to_owned();
         text.push_str(&checklist::print(&self.rows(style), style));
@@ -169,6 +198,21 @@ impl Init {
         });
         rows.push(self.factory.row());
         rows.push(self.genesis.row());
+        rows.push(match self.agents_md {
+            "added" => {
+                Row::new(Mark::Done, "AGENTS.md", "nxs prime line added").then("commit AGENTS.md")
+            }
+            _ => Row::new(Mark::Done, "AGENTS.md", "asks for nxs prime"),
+        });
+        rows.push(match self.claude_md {
+            "present" => Row::new(Mark::Done, "CLAUDE.md", "imports AGENTS.md"),
+            done => Row::new(
+                Mark::Done,
+                "CLAUDE.md",
+                format!("imports AGENTS.md ({done})"),
+            )
+            .then("commit CLAUDE.md"),
+        });
         rows.push(checklist::codeowners(self.codeowners(), "factory/"));
         if self.v1_workspace {
             rows.push(Row::new(Mark::Warning, "v1", ".nxs/ was left as it was"));

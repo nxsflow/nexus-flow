@@ -85,6 +85,8 @@ fn init_prints_a_checklist_with_the_next_steps_at_the_right() {
              \x20 ○ sync        island — no relay set                    → nxs sync --relay <url>\n\
              \x20 ✓ factory     9 files written                          → commit factory/\n\
              \x20 ✓ genesis     2 files written                          → fill in factory/GENESIS.md\n\
+             \x20 ✓ AGENTS.md   nxs prime line added                     → commit AGENTS.md\n\
+             \x20 ✓ CLAUDE.md   imports AGENTS.md (created)              → commit CLAUDE.md\n\
              \x20 ! CODEOWNERS  none — no owner reviews changes to factory/\n\
              \x20 ! admin       this device is the space's only admin — add a second admin device\n\
              \n  account identity  {}  (for a relay's allowlist)\n",
@@ -113,7 +115,30 @@ fn init_run_again_finds_the_space_and_writes_nothing() {
     );
     assert!(lines.contains(&"  ✓ factory     nothing written"), "{text}");
     assert!(lines.contains(&"  ✓ genesis     nothing written"), "{text}");
+    assert!(
+        lines.contains(&"  ✓ AGENTS.md   asks for nxs prime"),
+        "{text}"
+    );
+    assert!(
+        lines.contains(&"  ✓ CLAUDE.md   imports AGENTS.md"),
+        "{text}"
+    );
     assert!(!text.contains("admin"), "{text}");
+}
+
+#[test]
+fn init_with_a_claude_md_of_its_own_adds_the_import_to_it() {
+    let dir = Scratch::new("pretty-init-claude-md");
+    write(&dir.repo(), "CLAUDE.md", "# Claude\n");
+
+    let text = stdout(&dir.on(plain(100), &["init"]));
+
+    assert!(
+        text.contains(
+            "  ✓ CLAUDE.md   imports AGENTS.md (added)                → commit CLAUDE.md\n"
+        ),
+        "{text}"
+    );
 }
 
 #[test]
