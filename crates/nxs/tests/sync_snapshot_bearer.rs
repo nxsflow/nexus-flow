@@ -95,6 +95,11 @@ fn gated_relay() -> (String, Arc<Gate>) {
                     }
                     _ => axum::http::StatusCode::UNAUTHORIZED,
                 };
+                // Read the body before refusing, as a real handler does. Answered on the headers
+                // alone, hyper closes a connection the client is still writing to, and the
+                // client's read can fail with a reset instead of returning the refusal
+                // (NXS-295, NXS-323).
+                let _ = axum::body::to_bytes(req.into_body(), usize::MAX).await;
                 axum::response::IntoResponse::into_response(status)
             }
         },
