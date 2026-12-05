@@ -14,7 +14,7 @@ use super::decision::list::index;
 use super::decision::record::{Line, List};
 use crate::block_on::block_on;
 use crate::error::CliError;
-use crate::output::Render;
+use crate::output::{Render, Style};
 
 /// What `nxs prime` prints: `{ "decisions": [ … ] }` in JSON, as `nxs decision list --current`
 /// prints it, and in Markdown its index lines under the heading "Decisions in force".
@@ -31,6 +31,11 @@ impl Render for Prime {
             return "# Decisions in force\n".to_owned();
         }
         format!("# Decisions in force\n\n{lines}")
+    }
+
+    /// The decisions in force as `nxs decision list --current` prints them for a person.
+    fn pretty(&self, style: &Style) -> String {
+        self.decisions.pretty(style)
     }
 }
 

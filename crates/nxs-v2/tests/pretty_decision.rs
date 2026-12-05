@@ -205,7 +205,9 @@ fn the_index_in_colour_dims_the_date_and_handle_and_dims_the_superseded_group() 
         "the group's heading is dim: {text}"
     );
     assert!(
-        text.contains("  \x1b[2m2026-11-20\x1b[0m  \x1b[2mNEX-1\x1b[0m  \x1b[2mThe old rule\x1b[0m\n"),
+        text.contains(
+            "  \x1b[2m2026-11-20\x1b[0m  \x1b[2mNEX-1\x1b[0m  \x1b[2mThe old rule\x1b[0m\n"
+        ),
         "a superseded row is dim: {text}"
     );
     assert!(text.contains(&format!("\x1b[2m{old}\x1b[0m\n")), "{text}");
@@ -314,7 +316,10 @@ fn show_in_colour_has_a_bold_underlined_title_and_in_force_in_green() {
         "2026-11-21",
     ]);
 
-    let text = stdout(&repo.on(coloured(80), &["decision", "show", "2026-11-21-NEX-3-a-short-rule"]));
+    let text = stdout(&repo.on(
+        coloured(80),
+        &["decision", "show", "2026-11-21-NEX-3-a-short-rule"],
+    ));
 
     assert!(
         text.starts_with(
@@ -362,9 +367,8 @@ fn show_wraps_the_body_and_names_the_superseded_and_superseding_handles() {
         "{old_page}"
     );
     assert!(
-        new_page.contains(
-            "\n2026-11-24 · NEX-2 · decided by Carsten · in force · not yet on main\n"
-        ),
+        new_page
+            .contains("\n2026-11-24 · NEX-2 · decided by Carsten · in force · not yet on main\n"),
         "{new_page}"
     );
     assert!(
@@ -414,7 +418,10 @@ fn list_full_prints_each_decision_as_show_does_separated_by_a_rule() {
 
     let old_page = stdout(&repo.on(plain(40), &["decision", "show", &old]));
     let new_page = stdout(&repo.on(plain(40), &["decision", "show", &new]));
-    assert_eq!(full, format!("{old_page}\n{}\n\n{new_page}", "─".repeat(40)));
+    assert_eq!(
+        full,
+        format!("{old_page}\n{}\n\n{new_page}", "─".repeat(40))
+    );
 }
 
 #[test]
