@@ -321,3 +321,92 @@ pub async fn clear_device_tag(repo: &Path, data: &DataDir, keys: DeviceKeys) {
         .await
         .expect("the tag is cleared");
 }
+
+/// Moves the v1 item `ab.1` into the repository space of the checkout at `repo` as a run of the
+/// move writes it (RFC 0008, "How the ops are replayed"): its create by `ana`, an op on another
+/// item, then a retitle by `ben` and a set that had no effect. Returns the moved ticket's key.
+pub async fn moved_ticket(repo: &Path, data: &DataDir, keys: DeviceKeys) -> String {
+    use crate::migration::replay::{
+        self, Field, MovedTickets, Outcome, Record, Replayed, RunStart, TicketChange,
+    };
+
+    let opened = crate::opened::repository(repo, data, keys)
+        .await
+        .expect("the repository opens");
+    let run = replay::start_run(
+        &opened,
+        RunStart {
+            workspace: "stream-1".to_owned(),
+            replica: "uuid-1 ab".to_owned(),
+            member: "m".repeat(64),
+            started_at: "2026-12-01T00:00:00Z".to_owned(),
+            ops: 4,
+        },
+    )
+    .await
+    .expect("the run starts");
+    let record = |origin: &str, position: i64, item: &str, kind: &str, author: &str| Record {
+        run: run.clone(),
+        origin: origin.to_owned(),
+        position,
+        kind: kind.to_owned(),
+        item: item.to_owned(),
+        author: Some(author.to_owned()),
+        wall_clock: Some(format!("2025-03-0{}T05:06:07Z", position + 1)),
+        lamport: position + 1,
+        site: 1,
+        key_id: None,
+        sig: None,
+        provenance: "unsigned".to_owned(),
+        payload: Some("cGF5bG9hZA".to_owned()),
+        outcome: Outcome::Applied,
+    };
+    let create = |v1_id: &str, author: &str, at: &str| TicketChange {
+        create: true,
+        set: vec![
+            ("type", Field::Text("bug".to_owned())),
+            ("title", Field::Text(format!("Item {v1_id}"))),
+        ],
+        ..TicketChange::new(v1_id, author, at)
+    };
+    let retitle = TicketChange {
+        set: vec![("title", Field::Text("Retitled".to_owned()))],
+        ..TicketChange::new("ab.1", "ben", "2025-03-03T05:06:07Z")
+    };
+    let ops = [
+        Replayed {
+            record: record("op-a", 0, "ab.1", "task/item/create/", "ana"),
+            ticket: Some("ab.1".to_owned()),
+            changes: vec![create("ab.1", "ana", "2025-03-01T05:06:07Z")],
+        },
+        Replayed {
+            record: record("op-b", 1, "ab.2", "task/item/create/", "ana"),
+            ticket: Some("ab.2".to_owned()),
+            changes: vec![create("ab.2", "ana", "2025-03-02T05:06:07Z")],
+        },
+        Replayed {
+            record: record("op-c", 2, "ab.1", "task/item/set/title", "ben"),
+            ticket: Some("ab.1".to_owned()),
+            changes: vec![retitle],
+        },
+        Replayed {
+            record: Record {
+                outcome: Outcome::NoEffect,
+                ..record("op-d", 3, "ab.1", "task/item/set/title", "ben")
+            },
+            ticket: Some("ab.1".to_owned()),
+            changes: Vec::new(),
+        },
+    ];
+    let mut moved = MovedTickets::default();
+    for op in ops {
+        replay::write(&opened, &mut moved, op)
+            .await
+            .expect("the op is moved");
+    }
+    replay::moved(&opened, &moved)
+        .await
+        .expect("the tickets read")["ab.1"]
+        .key
+        .clone()
+}

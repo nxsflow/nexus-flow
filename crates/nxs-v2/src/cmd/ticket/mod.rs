@@ -5,7 +5,8 @@
 //! ([`archive`]), `work` links work to one through `Engine::ticket_work`, `ref` refers from one
 //! out of its space through `Engine::ticket_ref`, `show` reads one through `Engine::ticket`, and
 //! each of them prints the ticket as one record ([`record`]); `branch` prints its branch name through
-//! `Engine::ticket_branch` ([`branch`]); `note` adds a note through
+//! `Engine::ticket_branch` ([`branch`]); `history` prints its history through
+//! `Engine::ticket_history` ([`history`]); `note` adds a note through
 //! `Engine::ticket_note` and prints the note as `show` lists it; `list` lists tickets through
 //! `Engine::tickets`, each with the first keys of the record, `mentioned-by` lists the tickets
 //! that mention one the same way ([`mentioned_by`]), v1's lanes `next`, `ready`, `blocked`,
@@ -25,6 +26,7 @@ use crate::Outcome;
 mod archive;
 mod branch;
 mod create;
+mod history;
 mod lanes;
 mod lifecycle;
 mod list;
@@ -67,6 +69,9 @@ pub enum TicketCommand {
     Show(show::ShowArgs),
     /// Print a ticket's branch name: its key, a hyphen, and a slug of its title.
     Branch(branch::BranchArgs),
+    /// A ticket's history: a moved ticket's v1 ops from its migration records, oldest first;
+    /// the changes made in v2 wait for R6.
+    History(history::HistoryArgs),
     /// The work to take up now: the claimed tickets that can close, each started epic with its
     /// open children, then the ready rest, in the order of priority, type, due date and key.
     Next(Box<lanes::NextArgs>),
@@ -136,6 +141,7 @@ pub fn run(
         }
         TicketCommand::Show(args) => show::run(dir, options, args).map(|r| format.render(&r)),
         TicketCommand::Branch(args) => branch::run(dir, options, args).map(|b| format.render(&b)),
+        TicketCommand::History(args) => history::run(dir, options, args).map(|h| format.render(&h)),
         TicketCommand::Next(args) => lane(dir, options, lanes::Lane::Next(*args), format),
         TicketCommand::Ready(args) => lane(dir, options, lanes::Lane::Ready(args), format),
         TicketCommand::Blocked(args) => lane(dir, options, lanes::Lane::Blocked(args), format),
