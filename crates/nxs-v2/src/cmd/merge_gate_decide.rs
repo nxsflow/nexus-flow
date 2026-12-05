@@ -9,8 +9,9 @@ use nexus_flow_seam::merge_gate::{DecideReport, Reason, RuleRef};
 use nexus_flow_seam::Engine;
 use serde::Serialize;
 
+use crate::cmd::pretty::{fields, Paint};
 use crate::error::{CliError, Kind};
-use crate::output::Render;
+use crate::output::{Render, Style};
 
 /// The files `nxs merge-gate decide` reads its inputs from.
 pub struct DecideFiles {
@@ -153,8 +154,6 @@ fn reason(reason: Reason) -> ReasonOut {
 
 impl Render for Decision {
     fn markdown(&self) -> String {
-        let code = |s: &str| format!("`{s}`");
-        let list = |items: &[String]| items.iter().map(|s| code(s)).collect::<Vec<_>>().join(", ");
         let mut text = format!(
             "- decision `{}`, status `{}`: {}\n- base `{}`, head `{}`\n- owner approved the head: {}\n\n## Reasons\n\n",
             self.decision,
@@ -165,52 +164,103 @@ impl Render for Decision {
             if self.owner_approved { "yes" } else { "no" },
         );
         for r in &self.reasons {
-            let line = match r.code {
-                "rules_unreadable" => {
-                    let errors = r.errors.iter().flatten().map(|e| {
-                        let rule = match &e.rule {
-                            Some(RuleAt::Id(id)) => format!(", rule `{id}`"),
-                            Some(RuleAt::Position(n)) => format!(", rule {n}"),
-                            None => String::new(),
-                        };
-                        format!("`{}`: `{}`{rule}", e.source, e.code)
-                    });
-                    format!(
-                        "the rules cannot be read: {}",
-                        errors.collect::<Vec<_>>().join("; ")
-                    )
-                }
-                "verdict_invalid" => format!(
-                    "no valid verdict: {}",
-                    r.detail
-                        .iter()
-                        .flatten()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ),
-                "codeowners" => format!(
-                    "CODEOWNERS covers {}",
-                    list(r.paths.as_deref().unwrap_or_default())
-                ),
-                "changes_requested" => format!(
-                    "`{}` requested changes",
-                    r.by.as_deref().unwrap_or_default()
-                ),
-                "unsure" | "applies" => format!(
-                    "rule `{}`: {}",
-                    r.rule.as_deref().unwrap_or_default(),
-                    r.reason.as_deref().unwrap_or_default()
-                ),
-                "pm_rule" => format!(
-                    "pm rules met: {}",
-                    list(r.rules.as_deref().unwrap_or_default())
-                ),
-                _ => "the default decides".to_string(),
-            };
+            let line = r.text(&|s| format!("`{s}`"));
             text.push_str(&format!("- `{}`: {line}\n", r.code));
         }
         text
+    }
+
+    /// The decision and the status in colour with the description, then the reasons as a list;
+    /// the commits and the owner's approval only with `-v`.
+    fn pretty(&self, style: &Style) -> String {
+        let coloured = |value: &str| match value {
+            "pm" | "success" => style.green(value),
+            "owner" | "pending" => style.yellow(value),
+            _ => value.to_owned(),
+        };
+        let mut text = format!(
+            "{} · {}  {}\n",
+            coloured(self.decision),
+            coloured(self.status),
+            style.dim(&self.description)
+        );
+        if style.verbose {
+            text.push('\n');
+            text.push_str(&fields(
+                style,
+                &[
+                    ("base", self.base.clone()),
+                    ("head", self.head.clone()),
+                    (
+                        "owner approved",
+                        if self.owner_approved { "yes" } else { "no" }.to_owned(),
+                    ),
+                ],
+            ));
+        }
+        if !self.reasons.is_empty() {
+            text.push('\n');
+        }
+        for r in &self.reasons {
+            text.push_str(&format!("  - {}: {}\n", r.code, r.text(&|s| s.to_owned())));
+        }
+        text
+    }
+}
+
+impl ReasonOut {
+    /// What the reason says, each code, path, login or rule written as `quote` writes it.
+    fn text(&self, quote: &dyn Fn(&str) -> String) -> String {
+        let list = |items: &[String]| {
+            items
+                .iter()
+                .map(|s| quote(s))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match self.code {
+            "rules_unreadable" => {
+                let errors = self.errors.iter().flatten().map(|e| {
+                    let rule = match &e.rule {
+                        Some(RuleAt::Id(id)) => format!(", rule {}", quote(id)),
+                        Some(RuleAt::Position(n)) => format!(", rule {n}"),
+                        None => String::new(),
+                    };
+                    format!("{}: {}{rule}", quote(e.source), quote(e.code))
+                });
+                format!(
+                    "the rules cannot be read: {}",
+                    errors.collect::<Vec<_>>().join("; ")
+                )
+            }
+            "verdict_invalid" => format!(
+                "no valid verdict: {}",
+                self.detail
+                    .iter()
+                    .flatten()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+            "codeowners" => format!(
+                "CODEOWNERS covers {}",
+                list(self.paths.as_deref().unwrap_or_default())
+            ),
+            "changes_requested" => format!(
+                "{} requested changes",
+                quote(self.by.as_deref().unwrap_or_default())
+            ),
+            "unsure" | "applies" => format!(
+                "rule {}: {}",
+                quote(self.rule.as_deref().unwrap_or_default()),
+                self.reason.as_deref().unwrap_or_default()
+            ),
+            "pm_rule" => format!(
+                "pm rules met: {}",
+                list(self.rules.as_deref().unwrap_or_default())
+            ),
+            _ => "the default decides".to_string(),
+        }
     }
 }
 

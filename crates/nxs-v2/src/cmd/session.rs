@@ -37,8 +37,9 @@ use nexus_flow_seam::{
 use serde::Serialize;
 
 use crate::block_on::block_on;
+use crate::cmd::pretty::{fields, short, Paint};
 use crate::error::{CliError, Kind};
-use crate::output::Render;
+use crate::output::{Render, Style};
 
 /// The variable that names the session `nxs session end` ends.
 const NXS_SESSION: &str = "NXS_SESSION";
@@ -237,6 +238,71 @@ impl Render for Printed {
             Printed::Ended { session } => {
                 format!("- session `{session}` ended: its database and keys are deleted\n")
             }
+        }
+    }
+
+    /// A `✓` line with the session's id in full, the invitation or request whole on a line of
+    /// its own, and what to do with it.
+    fn pretty(&self, style: &Style) -> String {
+        match self {
+            Printed::Started {
+                session,
+                member,
+                invitation,
+                verb,
+            } => {
+                let first = match verb {
+                    Verb::Start => style.green(&format!("✓ started session {session}")),
+                    Verb::CompletePairing => style.green(&format!("✓ paired session {session}")),
+                    Verb::Invitation => format!("session {session}"),
+                };
+                let member = match member {
+                    Some(member) => short(style, member),
+                    None => style.dim("known once pm has added it"),
+                };
+                let hand = match verb {
+                    Verb::CompletePairing => style.hint(
+                        "hand the invitation to the developer, who adds pm with",
+                        "nxs member add <invitation> --role pm",
+                    ),
+                    Verb::Start | Verb::Invitation => style.hint(
+                        "hand the invitation to pm, who adds it with",
+                        "nxs member add <invitation> --role <role>",
+                    ),
+                };
+                format!(
+                    "{first}\n\n{}\n{invitation}\n\n{hand}{}",
+                    fields(style, &[("member", member)]),
+                    style.hint(
+                        "run nxs as this session with",
+                        &format!("NXS_SESSION={session}")
+                    )
+                )
+            }
+            Printed::PairingStarted {
+                session,
+                pairing_request,
+                ..
+            } => format!(
+                "{}\n\n{pairing_request}\n\n{}{}",
+                style.green(&format!(
+                    "✓ started pm's session {session}, open for pairing"
+                )),
+                style.hint(
+                    "hand the pairing request to the developer, who answers it on a device with",
+                    "nxs member pair <request>"
+                ),
+                style.hint(
+                    "then run",
+                    &format!("NXS_SESSION={session} nxs session complete-pairing <response>")
+                )
+            ),
+            Printed::Ended { session } => format!(
+                "{}\n",
+                style.green(&format!(
+                    "✓ ended session {session}: its database and keys are deleted"
+                ))
+            ),
         }
     }
 }
