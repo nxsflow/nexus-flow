@@ -485,4 +485,4 @@ The owner's answer to NXS-339 (1a, 2a, 3c) settles that `nxs prime` prints a com
 - 2026-11-27: the owner's answer to NEX-238 (no role record: refuse, naming `--decided-by`) written into the text.
 - 2026-11-29: the owner's answer to NEX-207 (ticket keys and old labels on a decision; the key in a handle) written into the text.
 - 2026-12-05: the owner's answers to NXS-326, question 1 (`nxs prime` prints the session's role, role file and ticket from its role record), and to NXS-336 (`ticket` is the record's ref, `ticket_key` its key), written into "`nxs prime`".
-- 2026-12-05: the owner's answers to NXS-339, questions 1 to 3 (a usage text per module; a `prime` block in the role file for the tickets part; a topic filter with `all`), written into "`nxs prime`", "Writing a decision" and "Migration", with details listed under "Open questions".
+- 2026-12-05: the owner's answers to NXS-339, questions 1 to 3 (a usage text per module; a `prime` block in the role file for the tickets part; a topic filter with `all`), written into "`nxs prime`", "Writing a decision" and "Migration", with details listed under "Open questions", in #373.

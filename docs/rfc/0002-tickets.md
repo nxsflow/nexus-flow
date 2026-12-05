@@ -440,4 +440,4 @@ None. The owner answered them on 2026-11-20 (NEX-54 to NEX-57, NEX-73), and the 
 - 2026-11-29: the owner's answers to NEX-267 (`search`'s place for unknown readiness) and NEX-269 (`branch` prints `{key, branch}`) written into the text.
 - 2026-11-29: the owner's answer to NEX-255 (a work link's `stateAt`) written into the text.
 - 2026-11-30: the owner's answer to NXS-116 (`ref` prints the ticket; the label `nxs` writes for a resolved ticket) written into the text.
-- 2026-12-05: the owner's answer to NXS-339, question 1 (a usage text per module in `nxs prime`), written into "In `nxs prime`".
+- 2026-12-05: the owner's answer to NXS-339, question 1 (a usage text per module in `nxs prime`), written into "In `nxs prime`", in #373.

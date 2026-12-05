@@ -323,4 +323,4 @@ None. The owner answered them on 2026-11-20 (NEX-58 to NEX-64), and the answers 
 - 2026-11-20: what a role session sees of goals corrected to RFC 0009's final design (see "Decisions"), in #173 (NEX-83).
 - 2026-11-29: the owner's answer to NEX-274 (`goal add` prints `show`'s record) written into the text.
 - 2026-11-30: the owner's answer to NXS-146 (an agent may not set `proposed` on a goal in focus) written into the text, in #293.
-- 2026-12-05: the owner's answer to NXS-339, question 1 (a usage text per module in `nxs prime`), written into "In `nxs prime`".
+- 2026-12-05: the owner's answer to NXS-339, question 1 (a usage text per module in `nxs prime`), written into "In `nxs prime`", in #373.

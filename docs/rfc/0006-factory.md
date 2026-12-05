@@ -228,4 +228,4 @@ None. The owner answered the one question this draft left open on 2026-11-20 (NE
 - 2026-11-29: the owner's answer to NEX-235 (a retired path whose file is missing is not listed) written into the text.
 - 2026-12-04: the owner's answer to NXS-300 (`nxs factory install` opens no database and works without a key store; the seam `Engine::factory_install(repository, update)` is an associated function) written into the text.
 - 2026-12-04: the owner's answer to NXS-289 (with no CODEOWNERS file, `codeowners` stays `null` and the Markdown output says the repository has none) written into the text.
-- 2026-12-05: the owner's answer to NXS-339, question 2 (`nxs prime` reads a role file's `prime` block, RFC 0003), written into "The factory's files".
+- 2026-12-05: the owner's answer to NXS-339, question 2 (`nxs prime` reads a role file's `prime` block, RFC 0003), written into "The factory's files", in #373.
