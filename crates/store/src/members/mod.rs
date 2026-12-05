@@ -417,6 +417,13 @@ pub(crate) async fn spaces_of<'a>(
     Ok((id, spaces))
 }
 
+/// The identity of the account the opened database belongs to, as a relay's allowlist names it:
+/// 64 lowercase hex digits. `None` for a database that holds no account, such as a device still
+/// waiting to be paired. It needs no space and no sync.
+pub fn account_identity(opened: &Opened) -> Option<String> {
+    opened.db().account().identity()
+}
+
 /// The current members of the repository space, in member-id order, with their records. A
 /// repository space the database does not hold yet has none.
 pub async fn list(opened: &Opened) -> Result<Vec<Member>, MemberError> {
