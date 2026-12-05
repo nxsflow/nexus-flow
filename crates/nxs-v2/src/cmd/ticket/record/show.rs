@@ -1,7 +1,7 @@
 //! `nxs ticket show` in a terminal (NXS-331, card B3): a header line with the key, type,
 //! priority, status and holder; the title; the fields that are set in two columns, times told
 //! relative to now; the texts under their headings, wrapped to the width and indented two
-//! spaces; the relations and the work, one line each; and the notes as a timeline, oldest first.
+//! spaces; the relations, the request it is linked to, and the work, one line each; and the notes as a timeline, oldest first.
 //! The object id, and an author's whole fingerprint, only with `-v`.
 
 use super::{EdgeRow, NoteRow, Record, WorkRow};
@@ -149,6 +149,15 @@ fn relations(record: &Record, style: &Style) -> Vec<Vec<String>> {
         record.replaced_by.iter().map(|k| style.ticket(k)).collect(),
     );
     named("Replaces", keys(&record.replaces));
+    named(
+        "Request",
+        record
+            .row
+            .request
+            .iter()
+            .map(|r| style.ticket(r.key.as_deref().unwrap_or(&r.id)))
+            .collect(),
+    );
     named("Work", record.work.iter().map(|w| work(w, style)).collect());
     named(
         "References",
