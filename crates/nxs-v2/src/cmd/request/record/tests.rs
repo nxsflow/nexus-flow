@@ -209,15 +209,15 @@ fn show_names_the_goal_and_verbose_adds_the_ids_and_times() {
     );
     assert!(!plain.contains("link one"), "{plain}");
     assert!(
-        verbose.contains("  id         00112233445566778899aabbccddeeff\n"),
+        verbose.contains("  id          00112233445566778899aabbccddeeff\n"),
         "{verbose}"
     );
     assert!(
-        verbose.contains(&format!("  opened by  {AUTHOR}\n")),
+        verbose.contains(&format!("  opened by   {AUTHOR}\n")),
         "{verbose}"
     );
     assert!(
-        verbose.contains("  opened     2026-12-05T11:57:00Z\n"),
+        verbose.contains("  opened      2026-12-05T11:57:00Z\n"),
         "{verbose}"
     );
 }

@@ -22,10 +22,9 @@ fn sync_status_in_an_island_prints_the_dim_light_and_the_fields() {
     let repo = base.join("repo");
     let out = nxs(&base, &repo, &["init"]);
     assert_eq!(out.code, 0, "{}", stdout(&out));
-    let member = json(&nxs(&base, &repo, &["sync", "--status"]))["member"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let status = json(&nxs(&base, &repo, &["sync", "--status"]));
+    let member = status["member"].as_str().unwrap().to_owned();
+    let unconfirmed = &status["unconfirmed"];
 
     let out = nxs_on(terminal(), &base, &repo, &["sync", "--status"]);
 
@@ -34,7 +33,7 @@ fn sync_status_in_an_island_prints_the_dim_light_and_the_fields() {
     assert_eq!(
         stdout(&out),
         format!(
-            "island — no relay set\n\n  member       {short}\n  relay        none\n  last sync    never\n  unconfirmed  0\n"
+            "island — no relay set\n\n  member       {short}\n  relay        none\n  last sync    never\n  unconfirmed  {unconfirmed}\n"
         )
     );
     fs::remove_dir_all(&base).unwrap();

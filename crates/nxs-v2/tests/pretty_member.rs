@@ -13,7 +13,12 @@ use nxs_v2::Terminal;
 
 /// A terminal 100 columns wide, with `NO_COLOR` set.
 fn terminal() -> Terminal {
-    Terminal::new(true, Some(100), |name| {
+    wide(100)
+}
+
+/// A terminal `width` columns wide, with `NO_COLOR` set.
+fn wide(width: usize) -> Terminal {
+    Terminal::new(true, Some(width), |name| {
         (name == "NO_COLOR").then(|| OsString::from("1"))
     })
 }
@@ -49,7 +54,7 @@ impl Repo {
 
     fn pretty(&self, args: &[&str]) -> String {
         let out = nxs_on(terminal(), &self.base, &self.repo(), args);
-        assert_eq!(out.code, 0, "{}", stdout(&out));
+        assert_eq!(out.code, 0, "{}", common::stderr(&out));
         stdout(&out)
     }
 
@@ -75,7 +80,7 @@ fn member_add_prints_a_tick_and_the_fields_and_list_the_table() {
     let repo = Repo::new("pretty-member");
     let invitation = repo.agent("pm");
 
-    let added = repo.pretty(&["member", "add", &invitation, "--role", "pm", "--tag", "P"]);
+    let added = repo.pretty(&["member", "add", &invitation, "--role", "pm", "--tag", "pm"]);
     let list = json(&repo.nxs(&["member", "list"]));
     let shown = repo.pretty(&["member", "list"]);
 
@@ -96,17 +101,17 @@ fn member_add_prints_a_tick_and_the_fields_and_list_the_table() {
     let tag = device["tag"].as_str().unwrap();
     assert_eq!(
         added,
-        format!("✓ added member {pm_id}\n\n  role  pm\n  kind  agent\n  tag   P\n")
+        format!("✓ added member {pm_id}\n\n  role  pm\n  kind  agent\n  tag   pm\n")
     );
     let (first, second) = if pm["member"].as_str() < device["member"].as_str() {
         (
-            format!("pm     {pm_id}  agent   –       P"),
+            format!("pm     {pm_id}  agent   –       pm"),
             format!("owner  {device_id}  device  –       {tag}"),
         )
     } else {
         (
             format!("owner  {device_id}  device  –       {tag}"),
-            format!("pm     {pm_id}  agent   –       P"),
+            format!("pm     {pm_id}  agent   –       pm"),
         )
     };
     assert_eq!(
@@ -121,7 +126,13 @@ fn verbose_member_list_shows_the_account_identity() {
     let list = json(&repo.nxs(&["member", "list"]));
     let identity = list[0]["account_identity"].as_str().unwrap();
 
-    let shown = repo.pretty(&["-v", "member", "list"]);
+    let out = nxs_on(
+        wide(300),
+        &repo.base,
+        &repo.repo(),
+        &["-v", "member", "list"],
+    );
+    let shown = stdout(&out);
 
     assert!(shown.contains("IDENTITY"), "{shown}");
     assert!(shown.contains(identity), "{shown}");

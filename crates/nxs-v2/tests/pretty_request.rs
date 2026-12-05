@@ -53,7 +53,7 @@ impl Group {
 
     fn pretty(&self, folder: &str, args: &[&str]) -> String {
         let out = nxs_on(terminal(), &self.base, &self.base.join(folder), args);
-        assert_eq!(out.code, 0, "{}", stdout(&out));
+        assert_eq!(out.code, 0, "{}", common::stderr(&out));
         stdout(&out)
     }
 }

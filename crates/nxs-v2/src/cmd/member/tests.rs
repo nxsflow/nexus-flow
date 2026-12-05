@@ -99,7 +99,11 @@ fn list_without_sessions_on_a_ticket_counts_only_members() {
 
 #[test]
 fn verbose_list_adds_the_account_fields_and_the_full_ids() {
-    let screen = Printed::All(vec![owner()]).pretty(&style(true));
+    let wide = Style {
+        width: 250,
+        ..style(true)
+    };
+    let screen = Printed::All(vec![owner()]).pretty(&wide);
 
     let lines: Vec<&str> = screen.lines().collect();
     assert_eq!(
