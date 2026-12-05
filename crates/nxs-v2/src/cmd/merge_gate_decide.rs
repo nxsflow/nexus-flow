@@ -213,3 +213,6 @@ impl Render for Decision {
         text
     }
 }
+
+#[cfg(test)]
+mod tests;

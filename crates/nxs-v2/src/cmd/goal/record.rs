@@ -28,6 +28,24 @@ pub struct Record {
     conflict: Option<bool>,
     tickets: Option<Vec<serde_json::Value>>,
     requests: Vec<serde_json::Value>,
+    /// The verb that wrote the goal; only the pretty view names it.
+    #[serde(skip)]
+    verb: Verb,
+}
+
+/// The verb that wrote a goal.
+#[derive(Debug, Clone, Copy)]
+pub enum Verb {
+    Add,
+    Status,
+    Edit,
+}
+
+impl Record {
+    /// The goal, as `verb` wrote it.
+    pub fn by(self, verb: Verb) -> Self {
+        Record { verb, ..self }
+    }
 }
 
 impl From<Goal> for Record {
@@ -49,6 +67,7 @@ impl From<Goal> for Record {
             conflict: goal.conflict,
             tickets: goal.tickets.map(|_| Vec::new()),
             requests: Vec::new(),
+            verb: Verb::Add,
         }
     }
 }
@@ -80,3 +99,6 @@ impl Render for Record {
         text
     }
 }
+
+#[cfg(test)]
+mod tests;

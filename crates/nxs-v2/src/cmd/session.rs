@@ -77,6 +77,8 @@ pub enum Printed {
         session: String,
         member: Option<String>,
         invitation: String,
+        #[serde(skip)]
+        verb: Verb,
     },
     /// The pm session `start --role pm --pairing` started.
     PairingStarted {
@@ -86,6 +88,34 @@ pub enum Printed {
     },
     /// The session `end` ended.
     Ended { session: String },
+}
+
+/// The verb that printed a session's invitation.
+#[derive(Debug, Clone, Copy)]
+pub enum Verb {
+    Start,
+    CompletePairing,
+    Invitation,
+}
+
+impl Printed {
+    /// The session's invitation, as `verb` printed it.
+    fn by(self, by: Verb) -> Self {
+        match self {
+            Printed::Started {
+                session,
+                member,
+                invitation,
+                ..
+            } => Printed::Started {
+                session,
+                member,
+                invitation,
+                verb: by,
+            },
+            other => other,
+        }
+    }
 }
 
 /// Runs `nxs session` in `dir`.
@@ -119,12 +149,14 @@ pub fn run(
         SessionCommand::CompletePairing { response } => {
             require_session("complete-pairing completes the pairing of")?;
             let engine = block_on(Engine::open(dir))?;
-            Ok(block_on(engine.session_complete_pairing(&response))?.into())
+            let paired: Printed = block_on(engine.session_complete_pairing(&response))?.into();
+            Ok(paired.by(Verb::CompletePairing))
         }
         SessionCommand::Invitation => {
             require_session("invitation prints the invitation of")?;
             let engine = block_on(Engine::open(dir))?;
-            Ok(block_on(engine.session_invitation())?.into())
+            let printed: Printed = block_on(engine.session_invitation())?.into();
+            Ok(printed.by(Verb::Invitation))
         }
         SessionCommand::End => {
             require_session("end ends")?;
@@ -140,6 +172,7 @@ impl From<SessionStarted> for Printed {
             session: started.session.to_string(),
             member: started.member,
             invitation: started.invitation,
+            verb: Verb::Start,
         }
     }
 }
@@ -184,6 +217,7 @@ impl Render for Printed {
                 session,
                 member,
                 invitation,
+                ..
             } => {
                 let member = match member {
                     Some(member) => format!("member `{member}`"),
@@ -206,3 +240,6 @@ impl Render for Printed {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

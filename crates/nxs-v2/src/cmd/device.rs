@@ -166,3 +166,6 @@ impl Render for Printed {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

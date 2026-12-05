@@ -140,3 +140,6 @@ impl Render for Printed {
         text
     }
 }
+
+#[cfg(test)]
+mod tests;

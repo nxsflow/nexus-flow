@@ -66,3 +66,6 @@ impl Render for Listed {
         text
     }
 }
+
+#[cfg(test)]
+mod tests;
