@@ -318,12 +318,31 @@ Named here, designed later by rewriting this RFC:
 - **Which tickets serve a new goal.** A model's proposal to the owner when a goal is added (GENESIS.md). The proposal is stored now, as a reference of kind `proposed` (RFC 0005, "What the re-evaluation stores"); the flow that writes and confirms it is designed later.
 - **A request's tickets.** How pm turns a request into tickets and reports back, on the ticket's `request` field above, is decided in RFC 0009 ("From a request to tickets").
 
+### In `nxs prime`
+
+The tickets module's usage text, under the module name `tickets` (RFC 0003, "`nxs prime`"):
+
+```text
+    nxs ticket next --limit 7              # the ready tickets, in the order to take them
+    nxs ticket show <key>                  # one ticket, with its notes, links and derived state
+    nxs ticket claim <key>                 # take it before you start
+    nxs ticket note <key> "<what you learned>"
+    nxs ticket work <key> --pr <url>       # link the pull request, or --branch, or --artifact
+    nxs ticket close <key> --reason "<why it is done>"
+    nxs ticket create --type <type> --title "<text>" --description "<text>"
+
+A ticket closes as done only with a work link, and every close needs a reason.
+```
+
+RFC 0003 places it in `nxs prime`'s output; this RFC owns its text, and a change to it is a change to this RFC (decided by the owner on 2026-12-05, NXS-339). The text is a first one, for the owner to change.
+
 ### Public surfaces this RFC brings
 
 GENESIS.md reserves these for the owner:
 
 - **Commands:** the `nxs ticket` verbs and flags in the table above, and, on RFC 0001's member commands, `nxs member add --tag <tag>` and `nxs member retag <member> <tag>`; `nxs member list` gains `tag` and the marker `tag_shared`.
 - **JSON output:** the ticket record, `list`'s envelope, `show`'s additions, the `assignee` object, the `flags` values and the error codes above.
+- **`nxs prime`:** the tickets module's usage text under "In `nxs prime`".
 - **Library seam:** the `Engine::ticket*` symbols and their types above.
 - **Stored formats:** the `request` field and `byRequest` index, which RFC 0009 brings and this RFC declares; the `v1Id` field and `byV1Id` index, and the v1 id in the on-main rule, which RFC 0008 brings; the `v1:` prefix of `createdBy` and `updatedBy` on moved records; `goalsGoal` as a target and `proposed` as a kind of `ticketsReference`, which RFC 0005 brings; the collections `ticketsTicket`, `ticketsNote`, `ticketsWork` and `ticketsReference` with their fields and indexes; the `tag` field this RFC adds to RFC 0001's `spaceMember`; the `type`, `status`, `resolution`, `kind` and `state` values; the key format `<tag>.<number>`; the `member:` and `account:` prefixes of `assignee`; and the branch-name rule.
 
@@ -402,6 +421,8 @@ None. The owner answered them on 2026-11-20 (NEX-54 to NEX-57, NEX-73), and the 
 - **A work link records when its state changed** ("Work links", "Derived state"). Decided by the owner on 2026-11-29 (NEX-255). Why: `pr_closed_unmerged` exists to catch a PR closed unmerged after its ticket closed, and without the time of the state change a PR linked before the close and recorded closed later went unflagged; the field is additive. *Not taken:* keeping only `createdAt` and accepting the missed case.
 - **`ref` prints the ticket, and labels a resolved ticket with its repository's name** ("References out of the space"). Decided by the owner on 2026-11-30 (NXS-116). `nxs ticket ref` prints the ticket as `show` prints it; without `--label`, a resolved ticket is labelled `<repository name> <key>` from the coordination space's repository record, else `<key> <title>`. Why: the writer sees every reference with its state, as `create` and `work` print the ticket, and the label names the repository as the RFC's example does wherever the group records it. *Not taken:* printing only the written reference; always `<key> <title>`.
 
+- **`nxs prime` prints this module's usage text** ("In `nxs prime`"). Decided by the owner on 2026-12-05 (NXS-339, question 1, answer (a); comment of 2026-12-05 17:49:50 UTC, "Ich stimme den Empfehlungen zu"). Why: a session gets the few commands it needs at its start and after every compaction, from text compiled into the binary as v1's is, and each module's RFC owns its text; RFC 0003 places it. *Not taken:* one line pointing to `nxs guide`; no usage text.
+
 ## History
 
 - 2026-11-17: published as a draft in #160.
@@ -419,3 +440,4 @@ None. The owner answered them on 2026-11-20 (NEX-54 to NEX-57, NEX-73), and the 
 - 2026-11-29: the owner's answers to NEX-267 (`search`'s place for unknown readiness) and NEX-269 (`branch` prints `{key, branch}`) written into the text.
 - 2026-11-29: the owner's answer to NEX-255 (a work link's `stateAt`) written into the text.
 - 2026-11-30: the owner's answer to NXS-116 (`ref` prints the ticket; the label `nxs` writes for a resolved ticket) written into the text.
+- 2026-12-05: the owner's answer to NXS-339, question 1 (a usage text per module in `nxs prime`), written into "In `nxs prime`", in #373.
