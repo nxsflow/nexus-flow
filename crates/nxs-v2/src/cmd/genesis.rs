@@ -64,19 +64,28 @@ pub fn run(dir: &Path, command: GenesisCommand, format: Format) -> Outcome {
         Err(e) => return CliError::from(e).outcome(format),
     };
     let stdout = format.render(&Create::from(&report)).into_bytes();
-    refused_unless_written(&report, stdout)
+    refused_unless_written(&report, stdout, format)
 }
 
-/// The outcome of a command that ran GENESIS's create, printing `stdout`: when `report` is
-/// refused, the error naming GENESIS goes to stderr and the exit code is 1.
-pub fn refused_unless_written(report: &Report, stdout: Vec<u8>) -> Outcome {
+/// The outcome of a command that ran GENESIS's create, printing `stdout` in `format`: when
+/// `report` is refused, the error naming GENESIS goes to stderr and the exit code is 1. In the
+/// pretty format the error is the three-line layout, with `git restore` as what to do.
+pub fn refused_unless_written(report: &Report, stdout: Vec<u8>, format: Format) -> Outcome {
     if report.is_refused() {
-        let msg = format!(
-            "{PATH} is missing from the working tree but git still tracks it; nothing was written. Restore it from git, such as with `git checkout -- {PATH}` or `git restore {PATH}`"
-        );
+        let stderr = match format {
+            Format::Pretty(style) => style.error(
+                Kind::Conflict.as_str(),
+                &format!(
+                    "{PATH} is missing from the working tree but git still tracks it; nothing was written; run git restore {PATH}"
+                ),
+            ),
+            Format::Json | Format::Md => format!(
+                "error: {PATH} is missing from the working tree but git still tracks it; nothing was written. Restore it from git, such as with `git checkout -- {PATH}` or `git restore {PATH}`\n"
+            ),
+        };
         return Outcome {
             stdout,
-            stderr: format!("error: {msg}\n").into_bytes(),
+            stderr: stderr.into_bytes(),
             code: 1,
         };
     }

@@ -258,6 +258,9 @@ fn a_tracked_genesis_missing_from_the_tree_is_the_three_line_error_with_the_chec
         let dir = Scratch::new(&format!("pretty-tracked-{}", command.len()));
         let repo = dir.repo();
         git(&repo, &["init", "-q"]);
+        if command[0] == "genesis" {
+            assert_eq!(dir.nxs(&["init"]).code, 0);
+        }
         write(&repo, GENESIS, "ours");
         git(&repo, &["add", GENESIS]);
         git(&repo, &["commit", "-q", "-m", "genesis"]);
@@ -275,9 +278,8 @@ fn a_tracked_genesis_missing_from_the_tree_is_the_three_line_error_with_the_chec
             "{command:?}"
         );
         assert!(
-            stdout(&out).contains(
-                "  ! genesis     factory/GENESIS.md is missing but tracked in git"
-            ),
+            stdout(&out)
+                .contains("  ! genesis     factory/GENESIS.md is missing but tracked in git"),
             "{command:?}: {}",
             stdout(&out)
         );

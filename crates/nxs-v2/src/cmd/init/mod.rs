@@ -60,7 +60,7 @@ pub fn run(
         Err(e) => return e.outcome(format),
     };
     let stdout = format.render(&Init::from(&report)).into_bytes();
-    refused_unless_written(&report.genesis, stdout)
+    refused_unless_written(&report.genesis, stdout, format)
 }
 
 impl From<&Report> for Init {
