@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, GoalPlace, GoalStatus, Options, StatusChange};
+use nexus_flow_seam::{DataDirError, GoalPlace, GoalStatus, Options, StatusChange};
 
 use super::record::Record;
 use crate::block_on::block_on;
@@ -52,7 +52,7 @@ pub fn run(
         place,
         comment: args.comment,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let goal = block_on(engine.goal_status(&args.goal, change))?;
     Ok(goal.into())
 }

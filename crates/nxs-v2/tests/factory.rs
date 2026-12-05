@@ -215,3 +215,55 @@ fn outside_a_repository_install_says_to_run_nxs_init_and_writes_nothing() {
     assert_eq!(json(&out)["error"]["kind"], "no_workspace");
     assert!(!repo.join("factory").exists());
 }
+
+/// NXS-300: the install opens no database, so `nxs` never asks for the data directory or the
+/// device's keys.
+#[test]
+fn install_never_asks_for_the_data_directory_or_the_keys() {
+    let (_base, repo) = repository("factory-install-no-options");
+
+    let out = nxs_v2::run(["nxs", "factory", "install"], &repo, || {
+        panic!("nxs factory install asked for the data directory and the keys")
+    });
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    for path in SHIPPED {
+        assert!(repo.join(path).is_file(), "{path} is written");
+    }
+}
+
+/// NXS-300: in a container with no key store and no data directory, such as a Claude Code cloud
+/// session's checkout that holds only `nexus-flow.toml`, the install succeeds. Linux only:
+/// pointing D-Bus at nothing leaves the Secret Service unreachable, while macOS and Windows
+/// always have a key store.
+#[cfg(target_os = "linux")]
+#[test]
+fn install_succeeds_on_a_machine_with_no_key_store() {
+    let (base, repo) = repository("factory-install-no-key-store");
+    fs::remove_dir_all(base.join("data")).unwrap();
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nxs-v2"))
+        .args(["factory", "install"])
+        .current_dir(&repo)
+        .env("NXS_DATA_DIR", base.join("data"))
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            "unix:path=/nonexistent/nxs-v2-test-bus",
+        )
+        .output()
+        .expect("run nxs-v2");
+
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let value: Value = serde_json::from_slice(&out.stdout).expect("JSON on stdout");
+    assert_eq!(value["files"].as_array().unwrap().len(), SHIPPED.len());
+    for path in SHIPPED {
+        assert!(repo.join(path).is_file(), "{path} is written");
+    }
+    assert!(!base.join("data").exists(), "no data directory was made");
+    fs::remove_dir_all(&base).unwrap();
+}

@@ -16,7 +16,7 @@
 use std::path::Path;
 
 use clap::{Args, Subcommand};
-use nexus_flow_seam::{DataDirError, Engine, Member, Options};
+use nexus_flow_seam::{DataDirError, Member, Options};
 use serde::Serialize;
 
 use crate::block_on::block_on;
@@ -112,7 +112,7 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: MemberCommand,
 ) -> Result<Printed, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     Ok(match command {
         MemberCommand::Add(args) => Printed::One(
             block_on(engine.member_add(
