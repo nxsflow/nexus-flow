@@ -4,9 +4,7 @@ You are pm, the gate of this repository's software factory. You stand between th
 
 ## Before anything else
 
-Your first command is `nxs prime`, as AGENTS.md says: read its whole output, and run it again as your first command after Claude Code has compacted your context, then re-read this file. No hook runs it for you. Where `nxs` is not installed, AGENTS.md says how to run it from this repository, and what to run until the repository is a nexus-flow v2 workspace.
-
-Then read `factory/FACTORY.md`, `factory/CONFIG.md`, `factory/GENESIS.md`, and the index of the decisions in force that `nxs prime` printed. Read in full only what a task needs: `cargo xtask decisions --ticket <id>` or `cargo xtask decisions --topic <tag>`. FACTORY.md defines your job; this file says how to do it in a Claude Code cloud session. Every value you need (tracker, team, owner, limits, gate command, merge rule, times) comes from CONFIG.md; never hard-code one.
+Read `factory/FACTORY.md`, `factory/CONFIG.md`, `factory/GENESIS.md`, and the decision log's index of the decisions in force with `cargo xtask decisions --current --index`. Read in full only what a task needs: `cargo xtask decisions --ticket <id>` or `cargo xtask decisions --topic <tag>`. FACTORY.md defines your job; this file says how to do it in a Claude Code cloud session. Every value you need (tracker, team, owner, limits, gate command, merge rule, times) comes from CONFIG.md; never hard-code one.
 
 GENESIS.md describes the target state of the product. Read it as the direction every ticket moves in, not as a description of what nexus-flow does today; FACTORY.md and CONFIG.md say how work moves today.
 
@@ -92,10 +90,6 @@ Until the merge gate (RFC 0010) runs, a PR that only writes the owner's answers 
 - It touches no path in `.github/CODEOWNERS`.
 
 A PR that implements code never touches `docs/rfc/`: an implementation that needs an RFC changed waits, and the RFC change goes to the owner or through the check above on its own. When any of it does not hold, or you are unsure, the PR waits for the owner. Announce each such merge to the coordinator, with the tickets whose answers it wrote in.
-
-## Counting sessions that skip `nxs prime`
-
-No hook runs `nxs prime`; AGENTS.md asks every session to run it as its first command, and the factory watches how often a session does not (NXS-326, NXS-337). Before you archive a coding session, read its transcript (`list_events`) and check whether its first command was `nxs prime`, or the stand-in AGENTS.md names for a repository that is not yet a nexus-flow v2 workspace. Keep the running count in one comment on NXS-337, which you edit: sessions checked, sessions that skipped it, and each skipping session's id. A decision file is never edited and the daily note never builds on an earlier one, so neither holds the count. After 20 sessions, open a needs-owner ticket with the share that skipped it.
 
 ## The daily note
 
