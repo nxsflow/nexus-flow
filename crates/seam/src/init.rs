@@ -29,7 +29,7 @@ pub struct Init {
     /// Whether the root holds a v1 workspace, `.nxs/`, which was left as it was.
     pub v1_workspace: bool,
     /// The files only v1 writes into the tree that the root holds, as paths relative to it:
-    /// `NEXUS_MEMORY.md` with v1's generated header, `.nxs-personas`, and `AGENTS.md` or
+    /// `NEXUS_MEMORY.md` with v1's generated header, `.nxs-personas/`, and `AGENTS.md` or
     /// `CLAUDE.md` with v1's managed block (RFC 0008). Empty in a repository that never used v1.
     pub v1_markers: Vec<String>,
     /// The identity of the device's account, 64 lowercase hex digits, by which a relay's

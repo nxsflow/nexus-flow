@@ -15,7 +15,7 @@ const MANAGED_BLOCK: &str = "<!-- BEGIN NEXUS v:1";
 const PERSONAS: &str = ".nxs-personas";
 
 /// The markers under `root`, as paths relative to it, in a fixed order: `NEXUS_MEMORY.md`,
-/// `.nxs-personas`, `AGENTS.md`, `CLAUDE.md`. A file that cannot be read is no marker.
+/// `.nxs-personas/`, `AGENTS.md`, `CLAUDE.md`. A file that cannot be read is no marker.
 pub fn find(root: &Path) -> Vec<String> {
     let mut found = Vec::new();
     let memory = "NEXUS_MEMORY.md";
@@ -23,7 +23,7 @@ pub fn find(root: &Path) -> Vec<String> {
         found.push(memory.to_owned());
     }
     if root.join(PERSONAS).is_dir() {
-        found.push(PERSONAS.to_owned());
+        found.push(format!("{PERSONAS}/"));
     }
     for doc in ["AGENTS.md", "CLAUDE.md"] {
         if has_line(&root.join(doc), MANAGED_BLOCK) {
