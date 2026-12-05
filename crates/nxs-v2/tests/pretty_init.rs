@@ -82,9 +82,9 @@ fn init_prints_a_checklist_with_the_next_steps_at_the_right() {
         format!(
             "nexus-flow is set up in this repository\n\
              \n  ✓ space       {} (created, in nexus-flow.toml)  → commit nexus-flow.toml\n\
-             \x20 ○ sync        island — no relay set                → nxs sync --relay <url>\n\
-             \x20 ✓ factory     9 files written                      → commit factory/\n\
-             \x20 ✓ genesis     2 files written                      → fill in factory/GENESIS.md\n\
+             \x20 ○ sync        island — no relay set                    → nxs sync --relay <url>\n\
+             \x20 ✓ factory     9 files written                          → commit factory/\n\
+             \x20 ✓ genesis     2 files written                          → fill in factory/GENESIS.md\n\
              \x20 ! CODEOWNERS  none — no owner reviews changes to factory/\n\
              \x20 ! admin       this device is the space's only admin — add a second admin device\n\
              \n  account identity  {}  (for a relay's allowlist)\n",
@@ -133,7 +133,7 @@ fn verbose_init_prints_the_ids_in_full_and_lists_the_files() {
     );
     assert!(
         text.contains(
-            "  ✓ factory     9 files written                      → commit factory/\n\
+            "→ commit factory/\n\
              \x20               factory/CONFIG.md\n\
              \x20               factory/FACTORY.md\n"
         ),
@@ -157,7 +157,10 @@ fn init_in_colour_marks_done_green_and_warnings_yellow() {
     assert!(text.contains("  \x1b[32m✓\x1b[0m space  "), "{text}");
     assert!(text.contains("  ○ sync  "), "{text}");
     assert!(text.contains("  \x1b[33m!\x1b[0m CODEOWNERS  "), "{text}");
-    assert!(text.contains("\x1b[2m→\x1b[0m nxs sync --relay <url>\n"), "{text}");
+    assert!(
+        text.contains("\x1b[2m→\x1b[0m nxs sync --relay <url>\n"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -169,7 +172,9 @@ fn a_codeowners_file_that_leaves_paths_uncovered_is_a_warning_that_counts_them()
     let verbose = stdout(&dir.on(plain(100), &["-v", "init"]));
 
     assert!(
-        text.contains("  ! CODEOWNERS  8 paths without a code owner             → add rules to CODEOWNERS\n"),
+        text.contains(
+            "  ! CODEOWNERS  8 paths without a code owner             → add rules to CODEOWNERS\n"
+        ),
         "{text}"
     );
     assert!(

@@ -12,8 +12,9 @@ use nexus_flow_seam::{Engine, Problem, RootError};
 use serde::Serialize;
 
 use crate::cmd::factory::list;
+use crate::cmd::init::checklist::{self, Mark, Row};
 use crate::error::{CliError, Kind};
-use crate::output::{Format, Render};
+use crate::output::{Format, Render, Style};
 use crate::Outcome;
 
 /// The subcommands of `nxs genesis`.
@@ -135,9 +136,52 @@ impl Render for Create {
         });
         text
     }
+
+    /// GENESIS's lines of `nxs init`'s checklist (NXS-332, card B7).
+    fn pretty(&self, style: &Style) -> String {
+        let codeowners = self
+            .codeowners()
+            .map(|(file, paths)| (file, paths.to_vec()));
+        checklist::print(
+            &[self.row(), checklist::codeowners(codeowners, PATH)],
+            style,
+        )
+    }
 }
 
 impl Create {
+    /// GENESIS's line of `nxs init`'s checklist: a GENESIS git tracks but the tree lacks, or the
+    /// files written and filling in GENESIS.
+    pub fn row(&self) -> Row {
+        if self.files.iter().any(|f| f.state == "tracked") {
+            return Row::new(
+                Mark::Warning,
+                "genesis",
+                format!("{PATH} is missing but tracked in git"),
+            )
+            .then(format!("git restore {PATH}"));
+        }
+        let written: Vec<String> = self
+            .files
+            .iter()
+            .filter(|f| matches!(f.state, "written" | "updated"))
+            .map(|f| f.path.clone())
+            .collect();
+        let next = if written.iter().any(|p| p == PATH) {
+            format!("fill in {PATH}")
+        } else {
+            "commit factory/".to_owned()
+        };
+        checklist::written("genesis", written, &next)
+    }
+
+    /// The CODEOWNERS file and the paths it leaves uncovered; `None` without one.
+    pub fn codeowners(&self) -> Option<(&str, &[String])> {
+        self.codeowners
+            .as_ref()
+            .map(|c| (c.file.as_str(), c.uncovered.as_slice()))
+    }
+
     /// The report in one Markdown line, as `nxs init --md` prints it: the files written, a
     /// GENESIS that was not written because git tracks it, and whether CODEOWNERS covers GENESIS.
     pub fn summary(&self) -> String {
