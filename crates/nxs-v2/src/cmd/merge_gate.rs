@@ -200,3 +200,6 @@ impl Render for Rules {
         text
     }
 }
+
+#[cfg(test)]
+mod tests;
