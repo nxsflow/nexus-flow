@@ -10,7 +10,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, GoalPlace, NewGoal, Options};
+use nexus_flow_seam::{DataDirError, GoalPlace, NewGoal, Options};
 
 use super::record::Record;
 use crate::block_on::block_on;
@@ -75,7 +75,7 @@ pub fn run(
         owner: args.owner,
         focus,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let added = block_on(engine.goal_add(goal))?;
     Ok(added.into())
 }

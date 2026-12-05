@@ -29,17 +29,41 @@ on:
     # merge into it gets the same full push run main gets. Only the push trigger names it: a dispatch
     # on `v2` stays a debug run unless `-f full=true`, like any other branch.
     branches: [main, v2, "release/[0-9]+.[0-9]+"]
-  pull_request:
-  # Dispatching this workflow on a branch is how an agent gets CI as its gate (the memory
-  # `gates-run-in-ci-not-locally`). Since 6j6v.ee3e such a dispatch is a DEBUG-ONLY run by default —
-  # the same jobs a `pull_request` run gets, no `Tests (release)`, no hosted macOS lane — because
-  # it is dispatched after every coder push, and the release profile plus the macOS lane roughly
-  # doubled each of those runs for an answer nobody needed until the merge.
+  # MERGE TRAINS (NXS-318). Lanes keep their PRs as drafts; pm stacks them (GitHub stacks), marks
+  # them ready bottom to top, and the owner merges the top, which takes the whole stack in. So a
+  # `pull_request` run does work only when one of these holds, and is skipped otherwise:
   #
-  # `-f full=true` asks for the FULL both-profile gate on the branch (the escape hatch of 6j6v.6e0e
-  # for the profile staggering below). It belongs ONCE per work order, before the merge, and it is
-  # what `.github/scripts/require-green-ci.sh` demands before a staging rehearsal can be tagged off a
-  # branch. A dispatch on `main` or on a `release/<major>.<minor>` line is always full.
+  #   - the PR carries the label `ci` (a lane asking for a debug run on its draft);
+  #   - the PR is not a draft and is outside any stack;
+  #   - the PR is not a draft and is the top of its stack (`stack.position == stack.size`; the
+  #     `stack` object is null outside a stack, and only the top holds every change of the stack).
+  #
+  # The decision is the `lint` job's `if:`, which every long job `needs`, and the same `if:` on
+  # the three jobs that do not need `lint`. It is a job-level `if:`, never a `paths:` filter, so a
+  # required check always reports (a skipped job counts as passing) instead of hanging at
+  # "pending". That is also the risk the train carries: a middle PR's checks are green because they
+  # were skipped, so a middle PR is never merged on its own, only through the top.
+  #
+  # A run that does work for a non-draft PR (outside a stack, or the top of one) is the FULL gate,
+  # `Tests (release)` and the hosted macOS lane included: it is the merge gate. A draft with `ci` is
+  # a debug run, and the `macos` label adds the hosted macOS lane to it.
+  #
+  # `ready_for_review` starts the gate when pm marks a PR ready; `labeled` does work only for the
+  # labels `ci` and `macos` (every other label is skipped, in its own concurrency group, so adding
+  # `skip-changelog` never cancels a running gate). The same condition guards the other
+  # `pull_request` workflows that cost more than a minute; change one, change them all.
+  #
+  # The expression appears in this file in: `concurrency`, the `if:` of `lint`,
+  # `platform-gates-windows`, `relay-install-dynamodb` and `dependency-audit`, and `lint`'s `full`.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  # Dispatching this workflow on a branch is a debug run by default (6j6v.ee3e): the jobs a draft's
+  # `ci` run gets, no `Tests (release)`, no hosted macOS lane.
+  #
+  # `-f full=true` asks for the FULL both-profile gate on the branch. The merge gate is the
+  # `pull_request` run above since NXS-318, so the factory dispatches no full gate; it stays for
+  # `.github/scripts/require-green-ci.sh`, which demands one before a staging rehearsal can be
+  # tagged off a branch. A dispatch on `main` or on a `release/<major>.<minor>` line is always full.
   workflow_dispatch:
     inputs:
       full:
@@ -69,6 +93,9 @@ env:
 # One run per ref (6j6v.6e0e). Three pushes to a PR branch used to mean three FULL concurrent runs,
 # two of them already answered by the third — with no `concurrency` group nothing cancelled them.
 #
+# Except a `labeled` run for any label but `ci` and `macos` (NXS-318): it does no work, so it gets
+# a group of its own (the run id) and cannot cancel the PR's running gate.
+#
 # Cancels on `pull_request`, and on a `workflow_dispatch` on any ref that is NOT `main` and NOT a
 # `release/<major>.<minor>` maintenance line (6j6v.ee3e): a coder dispatches after every push, and a
 # superseded dispatch used to run to its end while the next one queued behind it (run 41433828026
@@ -80,7 +107,10 @@ env:
 # push run for its whole length, and the push run is already the full proof — so nobody dispatches
 # on `main`. (`release/v<X.Y.Z>` preparation branches are not maintenance lines; see `push:`.)
 concurrency:
-  group: ci-${{ github.ref }}
+  group: >-
+    ci-${{ github.ref }}${{ github.event.action == 'labeled'
+    && github.event.label.name != 'ci' && github.event.label.name != 'macos'
+    && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: >-
     ${{ github.event_name == 'pull_request'
     || (github.event_name == 'workflow_dispatch' && github.ref_name != 'main'
@@ -104,16 +134,26 @@ jobs:
   # on its own runner) and the drift gates and lean builds in `quality-gates`, which still run there
   # ahead of the tests — moving them would add a second cold compile here for no earlier verdict.
   #
-  # It is also where the run decides whether it is a FULL gate (output `full`): a push to `main` or
-  # a `release/<major>.<minor>` line, a dispatch there, or a dispatch with `-f full=true`. Every
-  # release-profile step and the hosted macOS lane run only then; a pull request and a default
-  # branch dispatch are debug-only. The same condition is spelled once more in `run-name` above
+  # It is also where the run decides whether it does work at all on a `pull_request` (its `if:`, the
+  # merge train of NXS-318, see `on:`), and whether it is a FULL gate (output `full`): every push
+  # (to `main`, `v2` or a `release/<major>.<minor>` line), a dispatch on `main` or such a line, a
+  # dispatch with `-f full=true`, and a `pull_request` run for a PR that is not a draft and is
+  # outside any stack or the top of one. Every release-profile step and the hosted macOS lane run
+  # only then; a draft's `ci` run and a default branch dispatch are debug-only. The same condition is spelled once more in `run-name` above
   # (cosmetic: the release gate reads the `Tests (release)` step's conclusion, not the title).
   # "Maintenance line" is spelled `release/` but not `release/v` here and in `concurrency`, which
   # is wider than the `push:` filter's `release/[0-9]+.[0-9]+` (expressions have no regex); a
   # dispatch on some other `release/x` ref is treated as a maintenance line — full, never
   # cancelled — which errs toward MORE gate, not less.
   lint:
+    if: >-
+      github.event_name != 'pull_request'
+      || ((github.event.action != 'labeled'
+      || github.event.label.name == 'ci' || github.event.label.name == 'macos')
+      && (contains(github.event.pull_request.labels.*.name, 'ci')
+      || (!github.event.pull_request.draft
+      && (!github.event.pull_request.stack
+      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -121,7 +161,10 @@ jobs:
         ${{ github.event_name == 'push'
         || (github.event_name == 'workflow_dispatch'
         && (inputs.full || github.ref_name == 'main'
-        || (startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'release/v')))) }}
+        || (startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'release/v'))))
+        || (github.event_name == 'pull_request' && !github.event.pull_request.draft
+        && (!github.event.pull_request.stack
+        || github.event.pull_request.stack.position == github.event.pull_request.stack.size)) }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -158,8 +201,9 @@ jobs:
       #
       # Then the check: the committed lock is what a rebuild writes, model.ts is an additive change of
       # the lock on the base, and the lock keeps the base lock's model id and a model version no lower
-      # than its own (NEX-223). The base is the PR's base branch (HEAD is the merge commit), the
-      # previous tip on a push, `v2` on a dispatch. A dispatch on a branch behind v2's model fails as if it removed
+      # than its own (NEX-223). The base is the PR's base branch (HEAD is the merge commit), or for a
+      # PR in a stack the branch the whole stack targets (NXS-318), the previous tip on a push, `v2`
+      # on a dispatch. A dispatch on a branch behind v2's model fails as if it removed
       # v2's newer fields; merging v2 in answers it. Then the script's harness, with the same ncdb.
       #
       # Only where model/ exists: `main` and its maintenance lines have none, and run none of this.
@@ -190,7 +234,7 @@ jobs:
       - name: Model lock - rebuilt, and the model only grows
         if: steps.ncdb.outputs.version != ''
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
           BEFORE: ${{ github.event.before }}
         run: |
           case "$GITHUB_EVENT_NAME" in
@@ -272,7 +316,7 @@ jobs:
         id: scope
         shell: bash
         env:
-          NXF_FULL: ${{ inputs.full }}
+          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "the sidecar suite and bundle, the xtask drift gates, the lean builds and cargo test --all"
 
@@ -540,9 +584,10 @@ jobs:
       # STAGGERED, NOT DROPPED (6j6v.6e0e). This one step is the most expensive thing in CI — a
       # second full optimizing compile of the workspace, measured at 288–393s, ~54% of the machine
       # time of an entire run (release steps across all three jobs: 427s of 793s, mean of 6 PR runs).
-      # It now runs on every `push` to `main` and to every `release/<major>.<minor>` line, and on
-      # demand via a FULL `workflow_dispatch` (`-f full=true`, 6j6v.ee3e) — but not on the
-      # `pull_request` event and not on a default branch dispatch. The `lint` job's `full` output
+      # It runs on every `push` to `main`, `v2` and every `release/<major>.<minor>` line, on the
+      # merge gate of a pull request (a non-draft PR outside a stack or at the top of one, NXS-318),
+      # and on demand via a FULL `workflow_dispatch` (`-f full=true`, 6j6v.ee3e) — but not on a
+      # draft's `ci` run and not on a default branch dispatch. The `lint` job's `full` output
       # carries that decision to every release-profile step in this file.
       #
       # Coverage of anything that SHIPS is unchanged: a release is cut by tagging a commit on `main`
@@ -578,6 +623,14 @@ jobs:
   # `matrix` context, so the split is what lets each say its own rule plainly.
   platform-gates-windows:
     name: Platform gates (windows-latest)
+    if: >-
+      github.event_name != 'pull_request'
+      || ((github.event.action != 'labeled'
+      || github.event.label.name == 'ci' || github.event.label.name == 'macos')
+      && (contains(github.event.pull_request.labels.*.name, 'ci')
+      || (!github.event.pull_request.draft
+      && (!github.event.pull_request.stack
+      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -588,7 +641,7 @@ jobs:
         id: scope
         shell: bash
         env:
-          NXF_FULL: ${{ inputs.full }}
+          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "clippy on nxs, nxs-service and nexus-run-host for Windows"
 
@@ -682,7 +735,7 @@ jobs:
         id: scope
         shell: bash
         env:
-          NXF_FULL: ${{ inputs.full }}
+          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "clippy on nxs and nxs-service for macOS"
 
@@ -730,22 +783,20 @@ jobs:
   # takes IOPM assertions — is a far larger surface, and it has no business there. `cargo xtask
   # macos-tests check` reads this very line and fails if it ever stops being a GitHub-hosted image.
   #
-  # ── WHEN IT RUNS, AND WHY NOT ON EVERY PULL REQUEST ──────────────────────────────────────────
+  # ── WHEN IT RUNS, AND WHY NOT ON EVERY PUSH ──────────────────────────────────────────────────
   #
-  # `if: needs.lint.outputs.full == 'true'` — the same staggering as `Tests (release)`, for the
-  # reason the ticket's own measurement gives. (Until 6j6v.ee3e it was the job above's
-  # `github.event_name != 'pull_request'`; a default branch dispatch skips this lane now too.) This repo is PRIVATE and GitHub
-  # bills macOS runner minutes at 10x (linux 1x, windows 2x), so a lane that compiles this
-  # workspace is the most expensive thing in the file by an order of magnitude. The process rule
-  # this pairs with is what makes that safe: after mitigating the review findings and BEFORE the
-  # merge, `ci.yml` is dispatched once on the branch with `-f full=true` — so this lane, and the
-  # release-profile steps, run there. Once per WORK ORDER instead of once per PUSH, and still ahead
-  # of the merge.
+  # `needs.lint.outputs.full == 'true'` — the same staggering as `Tests (release)`, for the reason
+  # the ticket's own measurement gives — or a pull request carrying the `macos` label, which adds
+  # this lane to a draft's `ci` run (NXS-318). This repo is PRIVATE and GitHub bills macOS runner
+  # minutes at 10x (linux 1x, windows 2x), so a lane that compiles this workspace is the most
+  # expensive thing in the file by an order of magnitude. What makes that safe is the merge train
+  # (NXS-318, see `on:`): a pull request's full run happens once, when pm marks the PR outside a
+  # stack or the top of a stack ready, so this lane runs once per TRAIN instead of once per PUSH,
+  # and still ahead of the merge.
   #
-  # When 6j6v.zc9q flips the repository to public the calculus changes on both sides: hosted
-  # runners are free for public repositories (`macos-latest` included), and a fork cannot dispatch
-  # a workflow at all — so `pull_request` gets added to the condition then, and a `paths:` filter
-  # becomes worth its complexity for the wall clock. Neither is worth paying for today.
+  # When 6j6v.zc9q flips the repository to public, hosted runners are free for public repositories
+  # (`macos-latest` included), and a `paths:` filter may become worth its complexity for the wall
+  # clock. It is not worth paying for today.
   #
   # ── SCOPE ────────────────────────────────────────────────────────────────────────────────────
   #
@@ -780,7 +831,9 @@ jobs:
   macos-tests:
     name: macOS tests (hosted)
     needs: lint
-    if: needs.lint.outputs.full == 'true'
+    if: >-
+      needs.lint.outputs.full == 'true'
+      || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos'))
     runs-on: macos-latest
     # Generous next to the 30 of the jobs above, because this one COMPILES the workspace rather
     # than linting one package, and a cold cache on a 3-core hosted Mac is the worst case it has.
@@ -793,7 +846,7 @@ jobs:
         id: scope
         shell: bash
         env:
-          NXF_FULL: ${{ inputs.full }}
+          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "the macOS test lane"
 
@@ -851,7 +904,7 @@ jobs:
         id: scope
         shell: bash
         env:
-          NXF_FULL: ${{ inputs.full }}
+          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "clippy and the Postgres parity tests"
 
@@ -928,7 +981,7 @@ jobs:
         id: scope
         shell: bash
         env:
-          NXF_FULL: ${{ inputs.full }}
+          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "the Postgres TLS suites"
 
@@ -1062,7 +1115,7 @@ jobs:
         id: scope
         shell: bash
         env:
-          NXF_FULL: ${{ inputs.full }}
+          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "clippy and the DynamoDB Local tests"
 
@@ -1123,6 +1176,14 @@ jobs:
   # carry no `dynamodb`. That broke 0.217.0 through 0.220.0 unnoticed; this runs the consumer's
   # command on the tree. ubuntu-latest has the C toolchain and `cmake` aws-lc-sys needs.
   relay-install-dynamodb:
+    if: >-
+      github.event_name != 'pull_request'
+      || ((github.event.action != 'labeled'
+      || github.event.label.name == 'ci' || github.event.label.name == 'macos')
+      && (contains(github.event.pull_request.labels.*.name, 'ci')
+      || (!github.event.pull_request.draft
+      && (!github.event.pull_request.stack
+      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: ubuntu-latest
     # A cold release build of the relay with the AWS SDK is ~10 min; three times that is a hang.
     timeout-minutes: 30
@@ -1134,7 +1195,7 @@ jobs:
         id: scope
         shell: bash
         env:
-          NXF_FULL: ${{ inputs.full }}
+          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "cargo install of nxf-relay with the dynamodb feature"
 
@@ -1159,6 +1220,14 @@ jobs:
   # it is a second workflow and not one this job calls.
   # Process: docs/runbooks/dependency-vulnerabilities.md.
   dependency-audit:
+    if: >-
+      github.event_name != 'pull_request'
+      || ((github.event.action != 'labeled'
+      || github.event.label.name == 'ci' || github.event.label.name == 'macos')
+      && (contains(github.event.pull_request.labels.*.name, 'ci')
+      || (!github.event.pull_request.draft
+      && (!github.event.pull_request.stack
+      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: ubuntu-latest
     # Normally about a minute; the margin covers a cold cargo-deny install. See `quality-gates`.
     timeout-minutes: 15

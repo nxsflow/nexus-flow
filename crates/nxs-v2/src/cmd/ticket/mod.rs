@@ -30,7 +30,7 @@ mod lifecycle;
 mod list;
 mod mentioned_by;
 mod note;
-mod record;
+pub(crate) mod record;
 mod ref_;
 mod search;
 mod show;

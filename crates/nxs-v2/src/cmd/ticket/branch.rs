@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, Options};
+use nexus_flow_seam::{DataDirError, Options};
 use serde::Serialize;
 
 use crate::block_on::block_on;
@@ -39,7 +39,7 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: BranchArgs,
 ) -> Result<Branch, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let ticket = block_on(engine.ticket(&args.key))?;
     let branch = block_on(engine.ticket_branch(&ticket.id))?;
     Ok(Branch {

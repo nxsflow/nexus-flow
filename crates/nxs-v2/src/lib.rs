@@ -19,6 +19,7 @@ mod cmd;
 mod error;
 mod output;
 mod retired;
+mod run_as;
 mod v1_notice;
 
 use error::CliError;
@@ -167,7 +168,7 @@ fn dispatch(
         Command::MergeGate(args) => cmd::merge_gate::run(dir, args, format),
         Command::Genesis(command) => return cmd::genesis::run(dir, command, format),
         Command::Factory(command) => {
-            cmd::factory::run(dir, options, command).map(|r| (format.render(&r), 0))
+            cmd::factory::run(dir, command).map(|r| (format.render(&r), 0))
         }
         Command::Repository(command) => {
             cmd::repository::run(dir, options, command).map(|r| (format.render(&r), 0))

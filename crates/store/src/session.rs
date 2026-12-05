@@ -60,6 +60,8 @@ pub enum SessionError {
     /// The response is no pairing response, or not one for this session's member; nothing
     /// changed, and the session still waits to be paired.
     Pairing { message: String },
+    /// pm's session still waits to be paired, so it has no certified invitation to print yet.
+    Waiting { session: SessionId },
 }
 
 impl fmt::Display for SessionError {
@@ -83,6 +85,10 @@ impl fmt::Display for SessionError {
             SessionError::Pairing { message } => write!(
                 f,
                 "the pairing was not completed, and the session still waits to be paired: {message}"
+            ),
+            SessionError::Waiting { session } => write!(
+                f,
+                "session {session} still waits to be paired, so it has no invitation yet: run nxs session complete-pairing <response> first"
             ),
         }
     }
@@ -185,6 +191,26 @@ fn draw() -> String {
     hasher.write_u128(nanos);
     hasher.write_u32(std::process::id());
     format!("{:016x}", hasher.finish())
+}
+
+/// The invitation of the session whose member's database `opened` is, as `start` or
+/// [`complete_pairing`] returned it: it is derived from the member's keys and database, so it can
+/// be given again at any time. A role session's is its sub-agent invitation; pm's carries the
+/// account's certificate once paired, and pm still waiting to be paired has none yet. The
+/// device's member is no session.
+pub async fn invitation(opened: &Opened) -> Result<Started, SessionError> {
+    let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
+    let waiting = SessionFiles::of(opened.data(), &session).is_agent()
+        && opened.db().account().identity().is_none();
+    if waiting {
+        return Err(SessionError::Waiting { session });
+    }
+    let invitation = opened.db().invitation().await.to_string();
+    Ok(Started {
+        session,
+        member: None,
+        invitation,
+    })
 }
 
 /// What `nxs session end` prints.

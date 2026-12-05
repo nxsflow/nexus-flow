@@ -99,6 +99,8 @@ nexus-flow ships the least a factory needs to run (GENESIS.md, the `factory` row
 
 It never deletes a file, never writes a path the shipped list does not name, and never touches a role the team added. It never commits: what it writes lands in the working tree and reaches the base branch through a pull request, which CODEOWNERS sends to the owner. Even `--update` therefore changes nothing in force without the owner's review.
 
+It opens no database, so it works without a key store, as `nxs genesis create` does (decided by the owner, NXS-300); `nxs init` runs it the same way. *Not taken:* keeping it a method on an open `Engine`, which needs the device's keys, so a cloud session without a key store refreshes the factory's defaults by hand or from a machine that has one.
+
 `nxs init` (RFC 0001) runs the same install as its last step, without `--update`. Its JSON carries the install's report under a `factory` key, and the genesis report (RFC 0004) under a `genesis` key, each exactly as the command prints it; `--md` adds a line for each. So the person who ran it sees which files to commit. On an upgrade of nexus-flow, nothing is installed until someone runs `nxs factory install`.
 
 **CODEOWNERS is reported, never written.** The roles and the merge rules must be under CODEOWNERS for the merge gate to hold (GENESIS.md, "The merge gate"). `nxs factory install` reads the repository's CODEOWNERS file, in the places and order GitHub looks for it (`.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`), and reports which of the factory's paths no rule in it covers. It never writes CODEOWNERS: that file is the team's own, and a change to it comes back to the owner (GENESIS.md, "What has to come back through me").
@@ -120,7 +122,7 @@ It never deletes a file, never writes a path the shipped list does not name, and
 }
 ```
 
-`codeowners` is `null` when the repository has no CODEOWNERS file; `uncovered` lists paths in the same order as `files`.
+`codeowners` is `null` when the repository has no CODEOWNERS file; `uncovered` lists paths in the same order as `files`. With no CODEOWNERS file, the Markdown output (`--md`) adds a line saying that the repository has no CODEOWNERS file (decided by the owner, NXS-289). *Not taken:* reporting `{"file": null, "uncovered": [...]}` with every shipped path, which changes the `null` case of the JSON output; leaving it as it is, where the largest gap, a repository in which nothing is code-owned, shows as no report at all.
 
 *Not taken:* replacing an unchanged default on upgrade without being asked (a team's way of working would change because someone updated a binary, which no one chose); merging a team's changes with a new default (the result is a prompt nobody wrote, and a merge conflict in a role file is one more thing for the owner to review); and a manifest committed in the team's repository that records which version was installed (one more file to keep in step and to review, where the hashes in `nxs` answer the same question).
 
@@ -178,7 +180,7 @@ GENESIS.md reserves these for the owner:
 - **Command:** `nxs factory install [--update]`, which `nxs init` also runs, without `--update`. And a refusal added to `nxs member add` (RFC 0001): a session's role must name a file in `factory/roles/`.
 - **JSON output** of `nxs factory install`: `files` (each with `path` and `state`: `written`, `current`, `older_default`, `updated`, `team` or `retired`), `codeowners` (`file`, `uncovered`, or `null`).
 - **Stored formats:** the `factory/` folder at the repository's root and its layout; a role's name as its file's name, and the pattern it matches; that `nexus-flow.toml` holds every value a command reads and CONFIG.md none.
-- **Library seam:** `Engine::factory_install(update: bool)`, the counterpart of the command, returning the same report (the decision on CLI and library parity stays in force).
+- **Library seam:** `Engine::factory_install(repository: &Path, update: bool)`, an associated function like `Engine::genesis_create` that opens no database (NXS-300), the counterpart of the command, returning the same report (the decision on CLI and library parity stays in force).
 
 ### What nexus-flow needs from NoCentralDB
 
@@ -223,3 +225,5 @@ None. The owner answered the one question this draft left open on 2026-11-20 (NE
 - 2026-11-20: `migration` added to the frame's roles, from RFC 0008 (see "Decisions"), in #173 (NEX-83).
 - 2026-11-28: the owner's answer to NEX-243 (`nxs init` reports the factory and genesis reports) written into the text.
 - 2026-11-29: the owner's answer to NEX-235 (a retired path whose file is missing is not listed) written into the text.
+- 2026-12-04: the owner's answer to NXS-300 (`nxs factory install` opens no database and works without a key store; the seam `Engine::factory_install(repository, update)` is an associated function) written into the text.
+- 2026-12-04: the owner's answer to NXS-289 (with no CODEOWNERS file, `codeowners` stays `null` and the Markdown output says the repository has none) written into the text.

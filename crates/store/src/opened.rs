@@ -53,6 +53,9 @@ pub struct Opened {
     /// The data directory it lives in, which holds the device's settings.
     data: DataDir,
     session: Option<SessionId>,
+    /// Where the device member's keys live, for [`Opened::reopen`]; `None` for a session's
+    /// database and for a database the store opened for another member.
+    keys: Option<DeviceKeys>,
     /// The relay it syncs through; `None` in island mode or when opened off the network.
     relay: Option<RelayUrl>,
     spaces: Vec<(SpaceId, Option<Space>)>,
@@ -82,6 +85,7 @@ impl Opened {
             db,
             data,
             session: Some(session),
+            keys: None,
             relay,
         };
         open(member, ids, kinds, checkout).await
@@ -175,6 +179,7 @@ impl Opened {
             db,
             data: &self.data,
             session: None,
+            keys: None,
             relay,
         };
         let ids = self.spaces.iter().map(|(id, _)| *id).collect();
@@ -189,6 +194,32 @@ impl Opened {
             }
         }
         self.mark().await
+    }
+
+    /// Opens the member's database again, on the same spaces and through the same relay, and
+    /// drops the database it replaces. Returns `false`, and changes nothing, for a database the
+    /// store opened for another member, which it cannot open again.
+    ///
+    /// A stop-gap for NoCentralDB's NXS-320, which `crate::sync::wait` calls: a database opened
+    /// while another handle of the same files syncs can count changes as unconfirmed that the
+    /// relay confirmed, until it is opened again. It is removed with NXS-320's fix.
+    pub(crate) async fn reopen(&mut self) -> Result<bool, InitError> {
+        let db = match (&self.session, &self.keys) {
+            (Some(session), _) => {
+                let run_as = RunAs::Session(session.clone());
+                open_member(&self.data, run_as, Network::Relay).await?.0
+            }
+            (None, Some(keys)) => open_db(&self.data, keys.clone(), self.relay.as_ref()).await?,
+            (None, None) => return Ok(false),
+        };
+        let mut spaces = Vec::with_capacity(self.spaces.len());
+        for (id, _) in &self.spaces {
+            spaces.push((*id, get(&db, *id).await?));
+        }
+        self.spaces = spaces;
+        self.db = db;
+        self.mark().await?;
+        Ok(true)
     }
 }
 
@@ -241,12 +272,13 @@ pub(crate) async fn repository_on(
     let root = RepoRoot::find(dir)?;
     let config = Config::read(&root)?;
     let kinds = named_kinds(&config, &root)?;
-    let session = session_of(&run_as);
+    let (session, keys) = member_of(&run_as);
     let (db, relay) = open_in(&root, data, run_as, network).await?;
     let member = Member {
         db,
         data,
         session,
+        keys,
         relay,
     };
     on_repository(member, &root, config, kinds).await
@@ -264,11 +296,12 @@ pub(crate) async fn repository_through(
     let config = Config::read(&root)?;
     let kinds = named_kinds(&config, &root)?;
     root.check_data_dir(data)?;
-    let db = open_db(data, keys, Some(&relay)).await?;
+    let db = open_db(data, keys.clone(), Some(&relay)).await?;
     let member = Member {
         db,
         data,
         session: None,
+        keys: Some(keys),
         relay: Some(relay),
     };
     on_repository(member, &root, config, kinds).await
@@ -302,6 +335,7 @@ pub(crate) async fn created(
         db,
         data,
         session: None,
+        keys: None,
         relay,
     };
     open(member, vec![id], Vec::new(), None).await
@@ -326,7 +360,7 @@ pub async fn space_as(
     data: &DataDir,
     run_as: RunAs,
 ) -> Result<Opened, InitError> {
-    let session = session_of(&run_as);
+    let (session, keys) = member_of(&run_as);
     let ((db, relay), kinds, checkout) = match git {
         Some(dir) => {
             let root = RepoRoot::find(dir)?;
@@ -349,15 +383,17 @@ pub async fn space_as(
         db,
         data,
         session,
+        keys,
         relay,
     };
     open(member, vec![id], kinds, checkout).await
 }
 
-fn session_of(run_as: &RunAs) -> Option<SessionId> {
+/// The session `run_as` names, or the device's keys.
+fn member_of(run_as: &RunAs) -> (Option<SessionId>, Option<DeviceKeys>) {
     match run_as {
-        RunAs::Device(_) => None,
-        RunAs::Session(session) => Some(session.clone()),
+        RunAs::Device(keys) => (None, Some(keys.clone())),
+        RunAs::Session(session) => (Some(session.clone()), None),
     }
 }
 
@@ -375,6 +411,7 @@ struct Member<'a> {
     db: Db,
     data: &'a DataDir,
     session: Option<SessionId>,
+    keys: Option<DeviceKeys>,
     relay: Option<RelayUrl>,
 }
 
@@ -392,6 +429,7 @@ async fn open(
         db: member.db,
         data: member.data.clone(),
         session: member.session,
+        keys: member.keys,
         relay: member.relay,
         spaces,
         kinds,

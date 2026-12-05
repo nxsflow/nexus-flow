@@ -1,7 +1,8 @@
-//! `nxs session start [--role pm --pairing]`, `nxs session complete-pairing <response>` and `nxs
-//! session end` (RFC 0001, "Starting pm", "Starting a role session", "Ending a session's member",
-//! "Public surfaces this RFC brings"), through the seam's `Engine::session_start`,
-//! `session_start_pairing`, `session_complete_pairing` and `session_end`.
+//! `nxs session start [--role pm --pairing]`, `nxs session complete-pairing <response>`, `nxs
+//! session invitation` and `nxs session end` (RFC 0001, "Starting pm", "Starting a role session",
+//! "Ending a session's member", "Public surfaces this RFC brings"), through the seam's
+//! `Engine::session_start`, `session_start_pairing`, `session_complete_pairing`,
+//! `session_invitation` and `session_end`.
 //!
 //! `start` prints `session`, `member` and `invitation`: the session's id, which `NXS_SESSION`
 //! names to run as it, its member's id, `null` until NoCentralDB can say it before pm adds the
@@ -16,6 +17,11 @@
 //! device's response, and prints `session`, `member` and `invitation`, as `start` does: the
 //! invitation now carries the account's certificate, and the device adds pm with `nxs member add
 //! <invitation> --role pm`. A wrong response fails, and pm stays unpaired.
+//!
+//! `invitation` prints the invitation of the session `NXS_SESSION` names again, in the shape
+//! `start` and `complete-pairing` print it, so a lost output costs no new pairing: the invitation
+//! is derived from the session's own keys and database. pm still waiting to be paired has no
+//! invitation yet, and is refused with `conflict` and told to run `complete-pairing` first.
 //!
 //! `end` ends the session `NXS_SESSION` names and prints `session`. It runs as that session, so
 //! it opens the session's database from the environment, as `Engine::open` does, and never the
@@ -55,6 +61,9 @@ pub enum SessionCommand {
         /// The response `nxs member pair` printed (`ncdb-pair-…`).
         response: String,
     },
+    /// Print the invitation of the session NXS_SESSION names again, as start or
+    /// complete-pairing printed it.
+    Invitation,
     /// End the session NXS_SESSION names, and delete its database and keys.
     End,
 }
@@ -111,6 +120,11 @@ pub fn run(
             require_session("complete-pairing completes the pairing of")?;
             let engine = block_on(Engine::open(dir))?;
             Ok(block_on(engine.session_complete_pairing(&response))?.into())
+        }
+        SessionCommand::Invitation => {
+            require_session("invitation prints the invitation of")?;
+            let engine = block_on(Engine::open(dir))?;
+            Ok(block_on(engine.session_invitation())?.into())
         }
         SessionCommand::End => {
             require_session("end ends")?;
