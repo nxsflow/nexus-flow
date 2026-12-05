@@ -21,6 +21,7 @@ mod next;
 mod pretty;
 
 pub use next::Next;
+pub(super) use pretty::shown;
 
 /// The arguments of `nxs ticket list`.
 #[derive(Debug, Args)]

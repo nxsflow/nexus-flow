@@ -2,12 +2,15 @@
 //! ([`Record`]) (RFC 0002, "Commands, JSON and the seam"): the fields of a ticket in `list`, then
 //! those `show` adds, in the RFC's order, with snake_case keys, `[]` for an empty list and
 //! `null` for an unset value, so every record has the same keys. The Markdown gives a heading, the fields that are set, the texts below, and the notes
-//! oldest first, each as `nxs ticket note` prints it ([`NoteRow`]).
+//! oldest first, each as `nxs ticket note` prints it ([`NoteRow`]). In a terminal, `show`
+//! prints a page for a person ([`show`]).
 
 use nexus_flow_seam::{Edge, Holder, Note, Ticket};
 use serde::Serialize;
 
-use crate::output::Render;
+use crate::output::{Render, Style};
+
+mod show;
 
 /// A ticket as `list` prints it: the first keys of `show`'s record.
 #[derive(Debug, Serialize)]
@@ -327,6 +330,11 @@ impl From<Ticket> for Record {
 }
 
 impl Render for Record {
+    /// The ticket as a page for a person: header, title, fields, texts, relations and notes.
+    fn pretty(&self, style: &Style) -> String {
+        show::screen(self, style)
+    }
+
     /// `# <key> · <type> · <title>`, a list of the fields that are set, the description, design,
     /// completion criterion and closing comment under headings of their own when they are not
     /// empty, the work links, one line each, under `## Work`, the references, one line each,
