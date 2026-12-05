@@ -17,6 +17,6 @@
 
 ## Security considerations
 
-<!-- If this touches sync, the relay, auth, storage or the on-disk format: what could go wrong for a user's data or keys, and why it does not. Otherwise write "Not applicable." -->
+<!-- If this touches sync, the relay, auth, storage or the on-disk format: what could go wrong for a user's data or keys, and why it does not. Otherwise write "Not applicable." A weakness you found and did not fix does not belong here: send it to pm. -->
 
 Follow-up: <!-- The GitHub handle of the person who understands this change and answers review on it, with its @. Required. -->
