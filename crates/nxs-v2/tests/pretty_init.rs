@@ -233,3 +233,53 @@ fn genesis_create_alone_prints_its_lines_of_the_checklist() {
          \x20 ! CODEOWNERS  none — no owner reviews changes to factory/GENESIS.md\n"
     );
 }
+
+/// Runs git in `dir` without the machine's configuration; panics when git fails.
+fn git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}");
+}
+
+#[test]
+fn a_tracked_genesis_missing_from_the_tree_is_the_three_line_error_with_the_checklist() {
+    const GENESIS: &str = "factory/GENESIS.md";
+    for command in [&["init"][..], &["genesis", "create"][..]] {
+        let dir = Scratch::new(&format!("pretty-tracked-{}", command.len()));
+        let repo = dir.repo();
+        git(&repo, &["init", "-q"]);
+        write(&repo, GENESIS, "ours");
+        git(&repo, &["add", GENESIS]);
+        git(&repo, &["commit", "-q", "-m", "genesis"]);
+        fs::remove_file(repo.join(GENESIS)).unwrap();
+
+        let out = dir.on(plain(100), command);
+
+        assert_eq!(out.code, 1, "{command:?}");
+        assert_eq!(
+            stderr(&out),
+            "✗ factory/GENESIS.md is missing from the working tree but git still tracks it; \
+             nothing was written\n\
+             \x20 run git restore factory/GENESIS.md\n\
+             \x20 [conflict]\n",
+            "{command:?}"
+        );
+        assert!(
+            stdout(&out).contains(
+                "  ! genesis     factory/GENESIS.md is missing but tracked in git"
+            ),
+            "{command:?}: {}",
+            stdout(&out)
+        );
+    }
+}
