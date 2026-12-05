@@ -126,3 +126,45 @@ fn verbose_member_list_shows_the_account_identity() {
     assert!(shown.contains("IDENTITY"), "{shown}");
     assert!(shown.contains(identity), "{shown}");
 }
+
+#[test]
+fn the_ticket_column_shows_the_key_of_a_ticket_this_space_holds() {
+    let repo = Repo::new("pretty-member-ticket");
+    let created = repo.nxs(&[
+        "ticket",
+        "create",
+        "--type",
+        "chore",
+        "--title",
+        "Rotate the keys",
+        "--description",
+        "Why it exists",
+    ]);
+    assert_eq!(created.code, 0, "{}", stdout(&created));
+    let ticket = json(&created);
+    let toml = fs::read_to_string(repo.repo().join("nexus-flow.toml")).unwrap();
+    let space_id = toml
+        .lines()
+        .find(|l| l.starts_with("repository"))
+        .and_then(|l| l.split('"').nth(1))
+        .unwrap();
+    let reference = format!("{space_id}/{}", ticket["id"].as_str().unwrap());
+    let invitation = repo.agent("coder");
+    let out = repo.nxs(&[
+        "member",
+        "add",
+        &invitation,
+        "--role",
+        "coder",
+        "--ticket",
+        &reference,
+    ]);
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+
+    let shown = repo.pretty(&["member", "list"]);
+
+    let key = ticket["key"].as_str().unwrap();
+    let coder = shown.lines().find(|l| l.starts_with("coder")).unwrap();
+    assert!(coder.contains(&format!("  {key}  ")), "{shown}");
+    assert!(shown.ends_with("\n2 members\n"), "{shown}");
+}
