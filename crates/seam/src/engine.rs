@@ -115,7 +115,8 @@ pub enum Error {
     Sync(SyncError),
     /// No `nexus-flow.toml` was found at or above the folder the factory's install was given.
     Root(RootError),
-    /// Installing the factory's defaults could not read or write a file.
+    /// Installing the factory's defaults, or writing `AGENTS.md` or `CLAUDE.md`, could not read
+    /// or write a file.
     Install(InstallError),
     /// `init` could not create GENESIS: a file or git could not be read, or a file written.
     Genesis(genesis::GenesisError),

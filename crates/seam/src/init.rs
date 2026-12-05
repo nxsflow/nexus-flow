@@ -3,7 +3,8 @@
 //! when the repository has none, and otherwise naming the space the file already holds. It ends
 //! with the factory's install (RFC 0006, "Installing the shipped defaults") and then GENESIS's
 //! create (RFC 0004, "Installing the template"), both without `update`, so it never replaces a
-//! file that is there.
+//! file that is there, and last writes the `nxs prime` line into `AGENTS.md` and the import of
+//! `AGENTS.md` into `CLAUDE.md` where they are missing.
 //!
 //! As with `Engine::open`, `init` takes the data directory from the environment and keeps the
 //! device's keys in the platform's key store, and `init_with` names both.
@@ -15,6 +16,7 @@ use nexus_flow_store::space::{self, InitError, InitReport, SyncMode};
 
 use crate::engine::{Error, Options};
 use crate::genesis;
+use crate::install::agents_md::{self, AgentsMd, ClaudeMd};
 use crate::install::factory::{self, Defaults};
 
 /// What `init` did: the space's part, then the factory's install and GENESIS's create.
@@ -41,9 +43,16 @@ pub struct Init {
     /// [refuses](genesis::Report::is_refused), GENESIS is tracked in git but missing, and nothing
     /// was written there.
     pub genesis: genesis::Report,
+    /// What `init` did to `AGENTS.md` at the repository's root: added the `nxs prime` line, or
+    /// found it present.
+    pub agents_md: AgentsMd,
+    /// What `init` did to `CLAUDE.md` at the repository's root: added `@AGENTS.md`, created the
+    /// file with it, or found it present.
+    pub claude_md: ClaudeMd,
 }
 
-/// Gives the repository at or above `dir` its space, then installs the factory and GENESIS.
+/// Gives the repository at or above `dir` its space, then installs the factory and GENESIS, and
+/// writes the `nxs prime` line into `AGENTS.md` and its import into `CLAUDE.md`.
 /// When no `nexus-flow.toml` is found from `dir` upward, `dir` becomes the root.
 pub async fn init(dir: &Path) -> Result<Init, Error> {
     init_with(dir, Options::from_env()?).await
@@ -63,6 +72,7 @@ pub async fn init_with(dir: &Path, options: Options) -> Result<Init, Error> {
     let factory =
         factory::install(root.path(), &Defaults::embedded(), false).map_err(Error::Install)?;
     let genesis = genesis::create(root.path(), false).map_err(Error::Genesis)?;
+    let (agents_md, claude_md) = agents_md::write(root.path()).map_err(Error::Install)?;
     Ok(Init {
         space,
         created,
@@ -72,5 +82,7 @@ pub async fn init_with(dir: &Path, options: Options) -> Result<Init, Error> {
         account_identity,
         factory,
         genesis,
+        agents_md,
+        claude_md,
     })
 }
