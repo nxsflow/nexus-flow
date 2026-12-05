@@ -11,7 +11,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use common::{json, options, scratch, stdout};
+use common::{json, nxs_on, options, scratch, stdout};
 use serde_json::{json, Value};
 
 /// Two repositories of one group, run by the device of `data/`: `infra`, named `central-infra`,
@@ -200,4 +200,30 @@ fn an_unknown_ticket_or_request_is_refused() {
     assert_eq!(kind(&unlink_unknown), "key_not_found");
     let shown = group.ok("app", &["ticket", "show", &ticket]);
     assert_eq!(shown["request"], Value::Null);
+}
+
+#[test]
+fn in_a_terminal_link_and_unlink_print_one_line_each() {
+    let group = Group::new("request-link-pretty");
+    let key = group.request(&[]);
+    let ticket = group.ticket("app", "Bill through the webhook");
+    let terminal = nxs_v2::Terminal::new(true, Some(100), |name| {
+        (name == "NO_COLOR").then(|| "1".into())
+    });
+    let on_screen = |args: &[&str]| {
+        let out = nxs_on(terminal, &group.base, &group.base.join("app"), args);
+        assert_eq!(out.code, 0, "{}", common::stderr(&out));
+        stdout(&out)
+    };
+
+    let linked = on_screen(&["request", "link", &key, &ticket]);
+    let unlinked = on_screen(&["request", "unlink", &ticket]);
+
+    let golden = fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/request-link.pretty"),
+    )
+    .unwrap()
+    .replace("{ticket}", &ticket)
+    .replace("{request}", &key);
+    assert_eq!(format!("{linked}{unlinked}"), golden);
 }
