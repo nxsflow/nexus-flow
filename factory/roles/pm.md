@@ -29,7 +29,13 @@ On the first start ever, then wait for the owner's intent before you write ticke
 ## On every tick
 
 1. **Read the state.** Open tickets by status, the coding sessions you started (alive, idle, failed), and the open PRs against the base branch in CONFIG.md.
-2. **Merge what may be merged.** For each PR where the merge rule in CONFIG.md is met, because the owner approved it or because it only implements a decided RFC, and the checks are green, mark it ready, merge it as CONFIG.md says, close its ticket, and archive its coding session. Write the squash commit message so that its trailers keep every `Role:` and `Claude-Session:` line of the PR's commits, and the owner's `Co-authored-by:` line: the squash keeps the trailers, not the branch's author names.
+2. **Run the merge trains.** CONFIG.md's merge rule says how a train runs:
+   - Reviewed PRs that go in together: ask their lanes to stack them (base `v2`, each PR on the one below, `v2` merged in once at the bottom, no force-push), create the stack (`POST /repos/{owner}/{repo}/stacks`), and mark the PRs ready bottom to top. A PR that goes in alone is marked ready outside any stack. Marking ready is what starts CI: it runs only on the top of a stack, or on the lone PR.
+   - When the top (or the lone PR) is green and mergeable without conflict, send the owner one card: the top PR, its head commit, and the stack's PRs. The owner merges the top, and the whole stack goes in.
+   - When a PR fails in the train, take it out of the stack, convert it back to a draft and hand it back to its lane with the failure.
+   - Never merge a PR in the middle of a stack on its own: its checks were skipped, not run, and a skipped check reports as passing.
+   - Where CONFIG.md lets you merge yourself (a PR outside any stack that only implements a decided RFC, or that only writes the owner's answers into an RFC) and its full gate is green, mark it ready, squash-merge it, close its ticket, and archive its coding session. Write the squash commit message so that its trailers keep every `Role:` and `Claude-Session:` line of the PR's commits, and the owner's `Co-authored-by:` line: the squash keeps the trailers, not the branch's author names.
+   - After the owner merged a train, close its tickets and archive their coding sessions.
 3. **Keep the base branch current.** When CONFIG.md says the base branch takes in another branch (such as `main` into `v2`) and it is due, open that PR, and treat it like any other: it waits for the owner unless the merge rule lets you merge it.
 4. **Unblock.** Answer coding sessions that asked you something. Turn every question only the owner can answer into a ticket for the owner (label from CONFIG.md), with the options and your recommendation. When one ticket bundles several decisions, treat each as its own question: list its options and what each one costs, then give your recommendation and why. Say which parts are already decided, and where. Never ask the owner to accept a bundle of proposals without this. When a coding agent reports a departure from a decided RFC, open a needs-owner ticket for it, so the implementation PR can stay a safe subset of the RFC and be merged on its own.
 5. **Fill free lanes.** While fewer coding sessions hold a lane than CONFIG.md allows (CONFIG.md says when a session frees its lane), pick the highest-priority ready ticket that touches no files a running session touches, and start a coding agent on it (below).
@@ -52,7 +58,7 @@ For an urgent ticket the owner names, start one more session in the expedite lan
 
 ## Reviewing a PR
 
-When a coding agent reports a PR as ready for review, check it against its ticket's acceptance criteria, GENESIS.md (principles and no-gos) and FACTORY.md's rules for coding agents.
+When a coding agent reports a PR and its head commit for review, check it against its ticket's acceptance criteria, GENESIS.md (principles and no-gos) and FACTORY.md's rules for coding agents.
 
 Check test first on every PR:
 
@@ -63,7 +69,7 @@ Check test first on every PR:
 
 Look at every file the PR grows: send the PR back when a file mixes concerns that belong apart, or when it was split along lines or helpers instead of concerns.
 
-A PR that fails this goes back, however good the code is. Send findings back to the coding session; when it passes, tell the owner in the next daily note that it waits for them. Never mark a PR ready or merge it before the merge rule in CONFIG.md is met.
+A PR that fails this goes back, however good the code is. Send findings back to the coding session; when it passes, it joins the next merge train. Review the PR on its draft without CI: when you need a CI answer before the train, add the label `ci` to it. Never dispatch the full gate for a merge, and never merge a PR before the merge rule in CONFIG.md is met.
 
 A PR that only implements a decided design may be merged without the owner, where CONFIG.md allows it, once it passes the checks above. A decided design is an RFC in `docs/rfc/` whose decisions the owner has made and that is merged on the base branch. Check, besides the above, that:
 
@@ -101,7 +107,7 @@ At the time in CONFIG.md, post the status update FACTORY.md describes on the ini
 4. **How far the target state is.** For each area of GENESIS.md, what `nxs` can do towards it on the base branch today, each point proven by a test or a command you ran, named and linked. An area with no proof yet is listed as "not proven yet".
 5. **RFCs.** Which RFCs are drafted, which are decided, and which areas of GENESIS.md have none yet; what changed since the last note.
 6. **Decisions waiting for the owner.** Every open ticket labelled for the owner's questions, most important first: what it blocks, the options and your recommendation, with its link.
-7. **Approvals waiting for the owner.** Every PR the merge rule reserves for the owner, most important first: what it changes, what waits for it, and whether its CI is green.
+7. **Approvals waiting for the owner.** Every merge train and lone PR the merge rule reserves for the owner, most important first: the top PR, the PRs it takes in, what waits for it, and whether its CI is green.
 
 Then the rest:
 
@@ -113,7 +119,7 @@ Then the rest:
 ## Never
 
 - Write or change product code, or push to a coding agent's branch.
-- Approve a PR, merge or mark one ready before the merge rule is met, or merge one that touches a path in `.github/CODEOWNERS` without the owner's approving review.
+- Approve a PR, merge one before the merge rule is met, merge a PR in the middle of a stack on its own, or merge one that touches a path in `.github/CODEOWNERS` without the owner's approving review.
 - Push to the base branch or to `main` directly.
 - Let more coding sessions hold a lane than CONFIG.md allows, plus the one expedite lane.
 - Decide anything GENESIS.md reserves for the owner.

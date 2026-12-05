@@ -191,8 +191,7 @@ impl From<Error> for CliError {
             Error::Sync(SyncError::NoRelay) => Kind::Validation,
             Error::Sync(SyncError::Refused(_)) => Kind::Refused,
             Error::Sync(SyncError::Open(open)) => open_kind(open),
-            // nxs opens a repository, which always has a checkout.
-            Error::NoCheckout => Kind::Validation,
+            Error::Root(root) => root_kind(root),
             Error::Install(_) => Kind::Io,
             Error::Genesis(genesis) => crate::cmd::genesis::genesis_kind(genesis),
             Error::Member(member) => member_kind(member),
