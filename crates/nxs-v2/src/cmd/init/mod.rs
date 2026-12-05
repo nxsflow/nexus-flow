@@ -14,8 +14,12 @@ use crate::block_on::block_on;
 use crate::cmd::factory::Install;
 use crate::cmd::genesis::{refused_unless_written, Create};
 use crate::error::CliError;
-use crate::output::{Format, Render};
+use crate::output::{Format, Render, Style};
 use crate::Outcome;
+
+pub(crate) mod checklist;
+
+use checklist::{short, Mark, Row};
 
 /// What `nxs init` prints.
 #[derive(Debug, Serialize)]
@@ -56,7 +60,7 @@ pub fn run(
         Err(e) => return e.outcome(format),
     };
     let stdout = format.render(&Init::from(&report)).into_bytes();
-    refused_unless_written(&report.genesis, stdout)
+    refused_unless_written(&report.genesis, stdout, format)
 }
 
 impl From<&Report> for Init {
@@ -121,5 +125,85 @@ impl Render for Init {
         text.push_str(&self.factory.summary());
         text.push_str(&self.genesis.summary());
         text
+    }
+
+    /// The checklist (NXS-332, card B7): the space, its sync, the factory, GENESIS, CODEOWNERS,
+    /// v1 and the only admin, then the account's identity.
+    fn pretty(&self, style: &Style) -> String {
+        let mut text = "nexus-flow is set up in this repository\n\n".to_owned();
+        text.push_str(&checklist::print(&self.rows(style), style));
+        if let Some(identity) = &self.account_identity {
+            text.push_str(&format!(
+                "\n  account identity  {}  {}\n",
+                short(identity, 6, 2, style),
+                style.dim("(for a relay's allowlist)")
+            ));
+        }
+        text
+    }
+}
+
+impl Init {
+    /// The lines of the checklist.
+    fn rows(&self, style: &Style) -> Vec<Row> {
+        let space = short(&self.space, 4, 4, style);
+        let mut rows = vec![if self.created {
+            Row::new(
+                Mark::Done,
+                "space",
+                format!("{space} (created, in nexus-flow.toml)"),
+            )
+            .then("commit nexus-flow.toml")
+        } else {
+            Row::new(
+                Mark::Done,
+                "space",
+                format!("{space} (already in nexus-flow.toml)"),
+            )
+        }];
+        rows.push(match self.sync {
+            "relay" => Row::new(Mark::Done, "sync", "relay set on this device"),
+            _ => {
+                Row::new(Mark::Open, "sync", "island — no relay set").then("nxs sync --relay <url>")
+            }
+        });
+        rows.push(self.factory.row());
+        rows.push(self.genesis.row());
+        rows.push(checklist::codeowners(self.codeowners(), "factory/"));
+        if self.v1_workspace {
+            rows.push(Row::new(Mark::Warning, "v1", ".nxs/ was left as it was"));
+        } else if !self.v1_markers.is_empty() {
+            rows.push(
+                Row::new(
+                    Mark::Warning,
+                    "v1",
+                    "used with v1, but .nxs/ is not in this checkout",
+                )
+                .then("nxs migrate where .nxs/ is")
+                .listing(self.v1_markers.clone()),
+            );
+        }
+        if self.created {
+            rows.push(Row::new(
+                Mark::Warning,
+                "admin",
+                "this device is the space's only admin — add a second admin device",
+            ));
+        }
+        rows
+    }
+
+    /// The CODEOWNERS file, and the factory's and GENESIS's paths it leaves uncovered.
+    fn codeowners(&self) -> Option<(&str, Vec<String>)> {
+        let (file, factory) = self.factory.codeowners()?;
+        let mut uncovered = factory.to_vec();
+        if let Some((_, genesis)) = self.genesis.codeowners() {
+            for path in genesis {
+                if !uncovered.contains(path) {
+                    uncovered.push(path.clone());
+                }
+            }
+        }
+        Some((file, uncovered))
     }
 }

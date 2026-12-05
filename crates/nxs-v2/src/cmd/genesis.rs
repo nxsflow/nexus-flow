@@ -12,8 +12,9 @@ use nexus_flow_seam::{Engine, Problem, RootError};
 use serde::Serialize;
 
 use crate::cmd::factory::list;
+use crate::cmd::init::checklist::{self, Mark, Row};
 use crate::error::{CliError, Kind};
-use crate::output::{Format, Render};
+use crate::output::{Format, Render, Style};
 use crate::Outcome;
 
 /// The subcommands of `nxs genesis`.
@@ -63,19 +64,28 @@ pub fn run(dir: &Path, command: GenesisCommand, format: Format) -> Outcome {
         Err(e) => return CliError::from(e).outcome(format),
     };
     let stdout = format.render(&Create::from(&report)).into_bytes();
-    refused_unless_written(&report, stdout)
+    refused_unless_written(&report, stdout, format)
 }
 
-/// The outcome of a command that ran GENESIS's create, printing `stdout`: when `report` is
-/// refused, the error naming GENESIS goes to stderr and the exit code is 1.
-pub fn refused_unless_written(report: &Report, stdout: Vec<u8>) -> Outcome {
+/// The outcome of a command that ran GENESIS's create, printing `stdout` in `format`: when
+/// `report` is refused, the error naming GENESIS goes to stderr and the exit code is 1. In the
+/// pretty format the error is the three-line layout, with `git restore` as what to do.
+pub fn refused_unless_written(report: &Report, stdout: Vec<u8>, format: Format) -> Outcome {
     if report.is_refused() {
-        let msg = format!(
-            "{PATH} is missing from the working tree but git still tracks it; nothing was written. Restore it from git, such as with `git checkout -- {PATH}` or `git restore {PATH}`"
-        );
+        let stderr = match format {
+            Format::Pretty(style) => style.error(
+                Kind::Conflict.as_str(),
+                &format!(
+                    "{PATH} is missing from the working tree but git still tracks it; nothing was written; run git restore {PATH}"
+                ),
+            ),
+            Format::Json | Format::Md => format!(
+                "error: {PATH} is missing from the working tree but git still tracks it; nothing was written. Restore it from git, such as with `git checkout -- {PATH}` or `git restore {PATH}`\n"
+            ),
+        };
         return Outcome {
             stdout,
-            stderr: format!("error: {msg}\n").into_bytes(),
+            stderr: stderr.into_bytes(),
             code: 1,
         };
     }
@@ -135,9 +145,52 @@ impl Render for Create {
         });
         text
     }
+
+    /// GENESIS's lines of `nxs init`'s checklist (NXS-332, card B7).
+    fn pretty(&self, style: &Style) -> String {
+        let codeowners = self
+            .codeowners()
+            .map(|(file, paths)| (file, paths.to_vec()));
+        checklist::print(
+            &[self.row(), checklist::codeowners(codeowners, PATH)],
+            style,
+        )
+    }
 }
 
 impl Create {
+    /// GENESIS's line of `nxs init`'s checklist: a GENESIS git tracks but the tree lacks, or the
+    /// files written and filling in GENESIS.
+    pub fn row(&self) -> Row {
+        if self.files.iter().any(|f| f.state == "tracked") {
+            return Row::new(
+                Mark::Warning,
+                "genesis",
+                format!("{PATH} is missing but tracked in git"),
+            )
+            .then(format!("git restore {PATH}"));
+        }
+        let written: Vec<String> = self
+            .files
+            .iter()
+            .filter(|f| matches!(f.state, "written" | "updated"))
+            .map(|f| f.path.clone())
+            .collect();
+        let next = if written.iter().any(|p| p == PATH) {
+            format!("fill in {PATH}")
+        } else {
+            "commit factory/".to_owned()
+        };
+        checklist::written("genesis", written, &next)
+    }
+
+    /// The CODEOWNERS file and the paths it leaves uncovered; `None` without one.
+    pub fn codeowners(&self) -> Option<(&str, &[String])> {
+        self.codeowners
+            .as_ref()
+            .map(|c| (c.file.as_str(), c.uncovered.as_slice()))
+    }
+
     /// The report in one Markdown line, as `nxs init --md` prints it: the files written, a
     /// GENESIS that was not written because git tracks it, and whether CODEOWNERS covers GENESIS.
     pub fn summary(&self) -> String {
