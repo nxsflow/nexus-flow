@@ -26,8 +26,9 @@ use nexus_flow_seam::{DataDirError, DeviceJoining, DevicePaired, Engine, Options
 use serde::Serialize;
 
 use crate::block_on::block_on;
+use crate::cmd::pretty::{fields, short};
 use crate::error::CliError;
-use crate::output::Render;
+use crate::output::{Render, Style};
 
 /// The verbs of `nxs device`.
 #[derive(Debug, Subcommand)]
@@ -165,4 +166,95 @@ impl Render for Printed {
             ),
         }
     }
+
+    /// The state as the first line, the member and the account's fingerprint aligned, the code
+    /// whole on a line of its own, and the next step; the identity only with `-v`.
+    fn pretty(&self, style: &Style) -> String {
+        match self {
+            Printed::Joining {
+                state, invitation, ..
+            } if *state == "waiting" => format!(
+                "○ waiting to be paired\n\n{invitation}\n\n{}{}",
+                style.hint(
+                    "pair it on a device of your account with",
+                    "nxs device pair <invitation>"
+                ),
+                style.hint("then run here", "nxs device join --answer <code>")
+            ),
+            Printed::Joining {
+                member_id,
+                account_fingerprint,
+                account_identity,
+                invitation,
+                ..
+            } => format!(
+                "{}\n\n{}\n{invitation}\n\n{}",
+                style.ok("✓ this device belongs to the account"),
+                account(
+                    style,
+                    member_id,
+                    "unknown yet",
+                    account_fingerprint,
+                    account_identity
+                ),
+                style.hint(
+                    "an admin of a space it is not in yet adds it with",
+                    "nxs member add <invitation>"
+                )
+            ),
+            Printed::Paired {
+                member_id,
+                account_fingerprint,
+                account_identity,
+                answer,
+                ..
+            } => format!(
+                "{}\n\n{}\n{answer}\n\n{}",
+                style.ok("✓ paired the new device"),
+                account(
+                    style,
+                    member_id,
+                    "added to no space",
+                    account_fingerprint,
+                    account_identity
+                ),
+                style.hint(
+                    "hand the answer to the new device, which completes its pairing with",
+                    "nxs device join --answer <code>"
+                )
+            ),
+        }
+    }
 }
+
+/// A device's member and its account's fingerprint aligned, and with `-v` the identity.
+fn account(
+    style: &Style,
+    member: &Option<String>,
+    no_member: &str,
+    fingerprint: &Option<String>,
+    identity: &Option<String>,
+) -> String {
+    let mut shown = vec![
+        (
+            "member",
+            member
+                .as_deref()
+                .map_or_else(|| style.dim(no_member), |m| short(style, m)),
+        ),
+        (
+            "fingerprint",
+            fingerprint.clone().unwrap_or_else(|| style.dim("none")),
+        ),
+    ];
+    if style.verbose {
+        shown.push((
+            "identity",
+            identity.clone().unwrap_or_else(|| style.dim("none")),
+        ));
+    }
+    fields(style, &shown)
+}
+
+#[cfg(test)]
+mod tests;

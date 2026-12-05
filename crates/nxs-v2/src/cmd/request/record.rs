@@ -8,7 +8,9 @@ use nexus_flow_seam::{Request, RequestDetail, RequestGoal, RequestTicket, Thread
 use serde::Serialize;
 
 use crate::cmd::repository::Row as RepositoryRow;
-use crate::output::Render;
+use crate::output::{Render, Style};
+
+mod pretty;
 
 /// The goal a request serves.
 #[derive(Debug, Serialize)]
@@ -197,6 +199,10 @@ impl Render for Shown {
         }
         text
     }
+
+    fn pretty(&self, style: &Style) -> String {
+        pretty::shown(self, style)
+    }
 }
 
 fn known(value: Option<bool>) -> String {
@@ -235,9 +241,16 @@ impl Render for Listed {
         }
         text
     }
+
+    fn pretty(&self, style: &Style) -> String {
+        pretty::listed(self, style)
+    }
 }
 
 /// `text` as a table cell: a `|` in it escaped.
 fn cell(text: &str) -> String {
     text.replace('|', "\\|")
 }
+
+#[cfg(test)]
+mod tests;
