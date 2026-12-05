@@ -7,7 +7,9 @@
 use nexus_flow_seam::{Decision, DecisionIndexLine, Linked};
 use serde::Serialize;
 
-use crate::output::Render;
+use crate::output::{Render, Style};
+
+mod pretty;
 
 /// A decision in full, as RFC 0003, "Reading decisions", prints it.
 #[derive(Debug, Serialize)]
@@ -127,6 +129,27 @@ impl Render for Full {
         }
         text
     }
+
+    /// The decision as a page (NXS-332, card B6).
+    fn pretty(&self, style: &Style) -> String {
+        pretty::page(self, style)
+    }
+}
+
+/// A decision `nxs decision add` wrote: in JSON and Markdown the decision in full, and for a
+/// person one line, `✓ Recorded <handle>`.
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct Recorded(pub Full);
+
+impl Render for Recorded {
+    fn markdown(&self) -> String {
+        self.0.markdown()
+    }
+
+    fn pretty(&self, style: &Style) -> String {
+        format!("{} Recorded {}\n", style.ok("✓"), self.0.handle)
+    }
 }
 
 /// One index line, as RFC 0003, "Reading decisions", prints it: the first eight fields of the
@@ -195,24 +218,42 @@ pub struct List<T> {
     pub decisions: Vec<T>,
 }
 
-/// What separates two decisions in a list's Markdown.
-pub trait Gap {
+/// What separates two decisions in a list's Markdown, and how a list of them prints for a
+/// person.
+pub trait Gap: Sized {
     const GAP: &'static str;
+
+    /// The decisions `list` as a screen for a person.
+    fn screen(list: &[Self], style: &Style) -> String;
 }
 
 impl Gap for Full {
     /// A blank line, as `cargo xtask decisions` separates decisions in full.
     const GAP: &'static str = "\n";
+
+    /// Each decision as a page, separated by a rule.
+    fn screen(list: &[Self], style: &Style) -> String {
+        pretty::pages(list, style)
+    }
 }
 
 impl Gap for Line {
     const GAP: &'static str = "";
+
+    /// The index under "Decisions in force (n)", the superseded decisions in a group of their own.
+    fn screen(list: &[Self], style: &Style) -> String {
+        pretty::index(list, style)
+    }
 }
 
 impl<T: Render + Gap> Render for List<T> {
     fn markdown(&self) -> String {
         let blocks: Vec<String> = self.decisions.iter().map(Render::markdown).collect();
         blocks.join(T::GAP)
+    }
+
+    fn pretty(&self, style: &Style) -> String {
+        T::screen(&self.decisions, style)
     }
 }
 

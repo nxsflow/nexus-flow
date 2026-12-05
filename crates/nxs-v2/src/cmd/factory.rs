@@ -10,8 +10,9 @@ use nexus_flow_seam::install::factory::Report;
 use nexus_flow_seam::Engine;
 use serde::Serialize;
 
+use crate::cmd::init::checklist::{self, Row};
 use crate::error::CliError;
-use crate::output::Render;
+use crate::output::{Render, Style};
 
 /// The subcommands of `nxs factory`.
 #[derive(Debug, Subcommand)]
@@ -81,6 +82,24 @@ impl From<&Report> for Install {
 }
 
 impl Install {
+    /// The factory's line of `nxs init`'s checklist: the files written, and committing them.
+    pub fn row(&self) -> Row {
+        let written = self
+            .files
+            .iter()
+            .filter(|f| matches!(f.state, "written" | "updated"))
+            .map(|f| f.path.clone())
+            .collect();
+        checklist::written("factory", written, "commit factory/")
+    }
+
+    /// The CODEOWNERS file and the factory's paths it leaves uncovered; `None` without one.
+    pub fn codeowners(&self) -> Option<(&str, &[String])> {
+        self.codeowners
+            .as_ref()
+            .map(|c| (c.file.as_str(), c.uncovered.as_slice()))
+    }
+
     /// The report in one Markdown line, as `nxs init --md` prints it: the files written, and
     /// the factory's paths no CODEOWNERS rule covers.
     pub fn summary(&self) -> String {
@@ -143,5 +162,16 @@ impl Render for Install {
             }
         }
         out
+    }
+
+    /// The factory's lines of `nxs init`'s checklist (NXS-332, card B7).
+    fn pretty(&self, style: &Style) -> String {
+        let codeowners = self
+            .codeowners()
+            .map(|(file, paths)| (file, paths.to_vec()));
+        checklist::print(
+            &[self.row(), checklist::codeowners(codeowners, "factory/")],
+            style,
+        )
     }
 }

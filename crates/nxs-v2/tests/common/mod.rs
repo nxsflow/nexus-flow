@@ -41,6 +41,18 @@ pub fn nxs(base: &Path, dir: &Path, args: &[&str]) -> Outcome {
     nxs_v2::run(argv, dir, || Ok(options(&data)))
 }
 
+/// Runs `nxs <args>` in `dir`, printing to `terminal`, with the data directory `base/data`.
+pub fn nxs_on(terminal: nxs_v2::Terminal, base: &Path, dir: &Path, args: &[&str]) -> Outcome {
+    let data = base.join("data");
+    let argv = std::iter::once("nxs").chain(args.iter().copied());
+    nxs_v2::run_in(terminal, argv, dir, || Ok(options(&data)))
+}
+
+/// The outcome's stderr, as text.
+pub fn stderr(outcome: &Outcome) -> String {
+    String::from_utf8(outcome.stderr.clone()).expect("utf-8")
+}
+
 /// The outcome's stdout, as text.
 pub fn stdout(outcome: &Outcome) -> String {
     String::from_utf8(outcome.stdout.clone()).expect("utf-8")

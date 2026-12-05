@@ -3,7 +3,8 @@
 //! v1's cascades: archiving hides a closed epic with its subtree only when all of it is closed,
 //! unarchiving shows a ticket with the archived tickets above it. Each prints v1's batch result,
 //! `{"<verb>": [keys], "results": [{id, status, reason}]}`, and exits 0 when the batch ran, a
-//! refused root included, as v1's `nxf archive` does.
+//! refused root included, as v1's `nxf archive` does. In a terminal it counts the tickets in
+//! one `✓` line.
 
 use std::path::Path;
 
@@ -12,9 +13,10 @@ use nexus_flow_seam::{BatchResult, DataDirError, Options};
 use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Serialize, Serializer};
 
+use super::record::line;
 use crate::block_on::block_on;
 use crate::error::CliError;
-use crate::output::Render;
+use crate::output::{Render, Style};
 
 /// The arguments of `nxs ticket archive` and `nxs ticket unarchive`.
 #[derive(Debug, Args)]
@@ -94,6 +96,22 @@ impl Serialize for Printed {
 }
 
 impl Render for Printed {
+    /// `✓ Archived <n> tickets`, or `nothing archived`, then each refused root dimmed.
+    fn pretty(&self, style: &Style) -> String {
+        let n = self.result.affected.len();
+        let mut text = match n {
+            0 => format!("{}\n", style.dim(&format!("nothing {}", self.verb))),
+            1 => line(style, &format!("{} 1 ticket", capitalized(self.verb))),
+            n => line(style, &format!("{} {n} tickets", capitalized(self.verb))),
+        };
+        for outcome in self.outcomes().filter(|o| o.reason.is_some()) {
+            let reason = outcome.reason.unwrap_or("failed");
+            let refused = format!("not {} {}: {reason}", self.verb, outcome.id);
+            text.push_str(&format!("  {}\n", style.dim(&refused)));
+        }
+        text
+    }
+
     /// v1's lines: what the batch changed, or `nothing <verb>`, then each refused root.
     fn markdown(&self) -> String {
         let affected = &self.result.affected;
@@ -113,4 +131,12 @@ impl Render for Printed {
         }
         text
     }
+}
+
+/// `verb` with its first letter a capital.
+fn capitalized(verb: &str) -> String {
+    let mut chars = verb.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }

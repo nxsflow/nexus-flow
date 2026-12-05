@@ -1,14 +1,15 @@
 //! `nxs ticket work <key> (--pr <url> [--branch <name>] | --branch <name> | --artifact <url>)
 //! [--state open|merged|closed] [--commit <sha>]` (RFC 0002, "Work links"): adds a work link to
 //! the ticket, or updates its link with the same URL or branch, through `Engine::ticket_work`,
-//! and prints the ticket as `nxs ticket show` prints it. The checks are the store's.
+//! and prints the ticket as `nxs ticket show` prints it, in a terminal one line
+//! ([`Done`]). The checks are the store's.
 
 use std::path::Path;
 
 use clap::Args;
 use nexus_flow_seam::{DataDirError, NewWork, Options};
 
-use super::record::Record;
+use super::record::{Done, Verb};
 use crate::block_on::block_on;
 use crate::error::CliError;
 
@@ -38,7 +39,13 @@ pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: WorkArgs,
-) -> Result<Record, CliError> {
+) -> Result<Done, CliError> {
+    let link = args
+        .pr
+        .clone()
+        .or_else(|| args.artifact.clone())
+        .or_else(|| args.branch.clone())
+        .unwrap_or_default();
     let work = NewWork {
         pr: args.pr,
         branch: args.branch,
@@ -47,5 +54,9 @@ pub fn run(
         commit: args.commit,
     };
     let engine = crate::run_as::engine(dir, options)?;
-    Ok(block_on(engine.ticket_work(&args.key, work))?.into())
+    let ticket = block_on(engine.ticket_work(&args.key, work))?;
+    Ok(Done {
+        verb: Verb::Linked { link },
+        record: ticket.into(),
+    })
 }

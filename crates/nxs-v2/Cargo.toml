@@ -12,6 +12,9 @@ nexus-flow-seam = { path = "../seam" }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The terminal's width, which the pretty format cuts titles to (NXS-330); the version nxs-ui already
+# resolves, so the lockfile gains only this edge.
+terminal_size = "0.3"
 
 # The seam's test helpers make the invitations of members nexus-flow cannot start yet.
 [dev-dependencies]

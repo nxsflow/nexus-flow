@@ -9,7 +9,7 @@ use std::path::Path;
 use clap::Args;
 use nexus_flow_seam::{DataDirError, GoalPlace, GoalStatus, Options, StatusChange};
 
-use super::record::Record;
+use super::record::{Record, Verb};
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
 
@@ -54,5 +54,5 @@ pub fn run(
     };
     let engine = crate::run_as::engine(dir, options)?;
     let goal = block_on(engine.goal_status(&args.goal, change))?;
-    Ok(goal.into())
+    Ok(Record::from(goal).by(Verb::Status))
 }

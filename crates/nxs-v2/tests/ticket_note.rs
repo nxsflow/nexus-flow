@@ -212,5 +212,5 @@ fn no_command_or_flag_changes_a_note() {
         let changes = words.iter().any(|w| CHANGES.contains(w));
         assert!(!changes, "nxs ticket {verb} would change a note");
     }
-    assert_eq!(flags, ["--md", "--reply-to", "-h"]);
+    assert_eq!(flags, ["--json", "--md", "--reply-to", "-h", "-v"]);
 }
