@@ -2,7 +2,7 @@
 //! 0006, "Installing the shipped defaults"; RFC 0004, "Installing the template"): a new
 //! repository gets the shipped defaults, GENESIS and the guide, and `init` run again, or after the
 //! team changed them, leaves every one of those files as it was. An existing GENESIS, with any
-//! bytes, is unchanged after `init` and after `Engine::factory_install(true)`.
+//! bytes, is unchanged after `init` and after `Engine::factory_install(repository, true)`.
 
 mod common;
 
@@ -165,9 +165,8 @@ fn factory_install_with_update_leaves_genesis_unchanged() {
         let repo = base.join("repo");
         init(&base);
         fs::write(repo.join(PATH), &bytes).unwrap();
-        let engine = block_on(Engine::open_with(&repo, options(&base.join("data")))).unwrap();
 
-        engine.factory_install(true).unwrap();
+        Engine::factory_install(&repo, true).unwrap();
 
         assert_eq!(fs::read(repo.join(PATH)).unwrap(), bytes, "{name}");
         fs::remove_dir_all(&base).unwrap();
