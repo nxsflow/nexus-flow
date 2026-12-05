@@ -31,7 +31,7 @@ pub struct Init {
     /// The identity of the device's account, 64 lowercase hex digits, by which a relay's
     /// allowlist admits it (NoCentralDB RFC 0015); `None` while the device waits to be paired.
     pub account_identity: Option<String>,
-    /// What the factory's install did, as `Engine::factory_install(false)` reports it.
+    /// What the factory's install did, as `Engine::factory_install(repository, false)` reports it.
     pub factory: factory::Report,
     /// What GENESIS's create did, as `Engine::genesis_create(_, false)` reports it. When it
     /// [refuses](genesis::Report::is_refused), GENESIS is tracked in git but missing, and nothing
