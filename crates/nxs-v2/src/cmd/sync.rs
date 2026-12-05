@@ -20,7 +20,9 @@ use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
-use crate::output::Render;
+use crate::output::{Render, Style};
+
+mod pretty;
 
 /// The variable that names the session a command runs as.
 const NXS_SESSION: &str = "NXS_SESSION";
@@ -180,6 +182,10 @@ impl Render for Status {
             .chain(refused)
             .map(|line| format!("- {line}\n"))
             .collect()
+    }
+
+    fn pretty(&self, style: &Style) -> String {
+        pretty::status(self, style)
     }
 }
 
