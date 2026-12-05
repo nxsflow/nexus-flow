@@ -16,12 +16,14 @@
 use std::path::Path;
 
 use clap::{Args, Subcommand};
-use nexus_flow_seam::{DataDirError, Member, Options};
+use nexus_flow_seam::{DataDirError, Engine, Member, Options};
 use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::error::CliError;
-use crate::output::Render;
+use crate::output::{Render, Style};
+
+mod pretty;
 
 /// The verbs of `nxs member`.
 #[derive(Debug, Subcommand)]
@@ -165,10 +167,21 @@ pub fn run(
         MemberCommand::List => Printed::All(
             block_on(engine.members())?
                 .into_iter()
-                .map(Row::from)
+                .map(|member| Row::from(member).keyed(&engine))
                 .collect(),
         ),
     })
+}
+
+impl Row {
+    /// The row with the key of its ticket, when the repository's space holds the ticket.
+    fn keyed(mut self, engine: &Engine) -> Row {
+        let object = self.ticket.as_deref().and_then(|t| t.rsplit('/').next());
+        self.ticket_key = object
+            .and_then(|object| block_on(engine.ticket(object)).ok())
+            .map(|ticket| ticket.key);
+        self
+    }
 }
 
 impl From<Member> for Row {
@@ -218,6 +231,10 @@ impl Render for Printed {
             ));
         }
         text
+    }
+
+    fn pretty(&self, style: &Style) -> String {
+        pretty::printed(self, style)
     }
 }
 
