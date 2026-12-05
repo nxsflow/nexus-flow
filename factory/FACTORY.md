@@ -19,7 +19,7 @@ flowchart TD
     pr --> approve{Owner approves?}
     approve -->|changes asked| pr
     approve -->|yes| main["main<br/>pm merges"]
-    main -.->|"daily note: diff, what works, communication, decisions, approvals"| source
+    main -.->|"daily note: goals, how automatic the chain ran, what a developer can do"| source
 ```
 
 - **Source: the owner.** Says what to build, in GENESIS.md and in conversation with pm. Approves every merge that the merge rule in CONFIG.md reserves for the owner.
@@ -27,7 +27,7 @@ flowchart TD
 - **Gate: pm.** The one agent between the tracker and the coding agents. It decides what runs, reviews what comes back, and is the only agent the owner talks to.
 - **Drain: the coding agents.** As many as CONFIG.md allows, each on one ticket.
 
-The factory runs for days without the owner, up to the point where a PR is ready. The merge rule in CONFIG.md says which PRs wait for the owner's review, such as every design decision, and which pm may merge itself, such as a faithful implementation of a decided design. The owner's review is the bottleneck by design; pm keeps it small by listing the waiting PRs in the daily note and keeping PRs small.
+The factory runs for days without the owner, up to the point where a PR is ready. The merge rule in CONFIG.md says which PRs wait for the owner's review, such as every design decision, and which pm may merge itself, such as a faithful implementation of a decided design. The owner's review is the bottleneck by design; pm keeps it small by handing each waiting PR to the coordinator as one merge card and keeping PRs small.
 
 ## The life of a ticket
 
@@ -39,7 +39,7 @@ A ticket moves through these steps. Each step has one owner, and nothing skips a
 4. **Assigned.** pm hands the ticket to a coding agent, if a lane is free and no running agent touches the same files.
 5. **Built.** The agent works on the ticket's own branch, runs the gate until it is green, and opens a draft PR that names the ticket.
 6. **Reviewed.** pm reviews the PR against the ticket and GENESIS.md. The agent fixes what pm, CI or a reviewer finds.
-7. **Waiting for the owner.** When the merge rule in CONFIG.md reserves the PR for the owner, pm lists it in the daily note, and it waits until the owner approves it. A PR the merge rule lets pm merge skips this step, and pm lists it in the next daily note after the merge. CONFIG.md says whether the PR still holds its lane while it waits; its coding session stays open either way, to answer review.
+7. **Waiting for the owner.** When the merge rule in CONFIG.md reserves the PR for the owner, pm hands it to the coordinator as a merge card, and it waits until the owner approves it. A PR the merge rule lets pm merge skips this step, and pm announces the merge to the coordinator. CONFIG.md says whether the PR still holds its lane while it waits; its coding session stays open either way, to answer review.
 8. **Merged.** pm merges, closes the ticket, and archives the coding session, which frees its lane if it still held one.
 
 A ticket that depends on an unmerged PR does not wait: its agent branches from that PR (a stacked PR), and pm merges the stack in order.
@@ -109,15 +109,11 @@ A decision the owner made carries the owner's name and the date. A decision that
 
 ## How the owner hears back
 
-pm posts one note a day as a status update on the initiative in CONFIG.md, which sits above all projects. The update sets the initiative's health (on track, at risk, off track) and says, in plain words:
+pm writes one note a day, in German, as a new Claude Docs doc titled `nexus-flow · Tagesnotiz · <YYYY-MM-DD>`. It replaces the status update on the initiative. The note covers the 24 hours before its run and never builds on an earlier one; the owner deletes each note once worked through, and pm never deletes one. It names no ticket ids or PR numbers, lists no merged PRs or tickets, and holds no queue of waiting items: that queue is the coordinator's. A decision the owner makes in a note's comments goes into its ticket or a decision file the same day. The note says, in plain words:
 
-1. Where each goal in `factory/GOALS.md` stands, with a light (on course, at risk, off course), pm's honest assessment, and the one owner decision that would move the goals most.
-2. How automatic the chain ran: who merged, what the owner approved, answered or did by hand, the incidents, and the factory's one blocker.
-3. What shipped, with PR and ticket.
-4. Which PRs wait for the owner, the one that blocks most first.
-5. What broke or is blocked.
-6. What pm decided without the owner.
-7. The open questions to the owner, each linked to its ticket.
+1. **Ziele.** Where each goal in `factory/GOALS.md` stands, in a table with its date, what is missing until its milestone and a light (on course, at risk, off course), then pm's honest assessment and the one owner decision that would move the goals most.
+2. **Wie automatisch die Kette lief.** In numbers: the merges by the owner, by pm and through a stack's top; by kind of change, how many, who merged them, and the median and longest wait from the last green check on the head to the merge; what would speed the chain up; the incidents; and the factory's one blocker.
+3. **Was ein Entwickler jetzt kann.** What a developer using nexus-flow can do now, released (stable or beta) and on the base branch only.
 
 `roles/pm.md` gives the note's sections in full.
 
