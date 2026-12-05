@@ -136,7 +136,8 @@ pub fn run(
         }
         TicketCommand::Show(args) => show::run(dir, options, args).map(|r| format.render(&r)),
         TicketCommand::Branch(args) => branch::run(dir, options, args).map(|b| format.render(&b)),
-        TicketCommand::Next(args) => lane(dir, options, lanes::Lane::Next(*args), format),
+        TicketCommand::Next(args) => lanes::run(dir, options, lanes::Lane::Next(*args))
+            .map(|l| format.render(&list::Next(l))),
         TicketCommand::Ready(args) => lane(dir, options, lanes::Lane::Ready(args), format),
         TicketCommand::Blocked(args) => lane(dir, options, lanes::Lane::Blocked(args), format),
         TicketCommand::Deferred(args) => lane(dir, options, lanes::Lane::Deferred(args), format),
