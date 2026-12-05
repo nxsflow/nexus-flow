@@ -11,8 +11,9 @@ use nexus_flow_seam::Engine;
 use serde::Serialize;
 
 use crate::cmd::merge_gate_decide::{self, DecideFiles, Decision};
+use crate::cmd::pretty::fields;
 use crate::error::CliError;
-use crate::output::{Format, Render};
+use crate::output::{Format, Render, Style};
 
 /// The subcommands of `nxs merge-gate`.
 #[derive(Debug, Args)]
@@ -196,6 +197,72 @@ impl Render for Rules {
                 rule.source,
                 rule.text.trim_end()
             ));
+        }
+        text
+    }
+
+    /// The commit, the settings aligned and each rule with its text under it; rules that cannot
+    /// be read a red line and the errors as a list. The commit in full only with `-v`.
+    fn pretty(&self, style: &Style) -> String {
+        let base = if style.verbose {
+            self.base.clone()
+        } else {
+            self.base.chars().take(7).collect()
+        };
+        if !self.readable {
+            let mut text = style.failed(&format!(
+                "✗ the rules at {base} cannot be read, so the gate sends every pull request to the owner"
+            ));
+            text.push_str("\n\n");
+            for error in &self.errors {
+                let rule = match &error.rule {
+                    Some(RuleAt::Id(id)) => format!(", rule {id}"),
+                    Some(RuleAt::Position(n)) => format!(", rule {n}"),
+                    None => String::new(),
+                };
+                text.push_str(&format!("  - {}: {}{rule}\n", error.source, error.code));
+            }
+            return text;
+        }
+        let logins = |logins: &Option<Vec<String>>| {
+            logins
+                .iter()
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut text = format!("rules at {base}\n\n");
+        text.push_str(&fields(
+            style,
+            &[
+                ("default", self.default.unwrap_or_default().to_owned()),
+                ("owners", logins(&self.owners)),
+                ("verdict authors", logins(&self.verdict_authors)),
+            ],
+        ));
+        let heads: Vec<Vec<String>> = self
+            .rules
+            .iter()
+            .map(|rule| {
+                let effect = match rule.effect {
+                    "pm" => style.ok(rule.effect),
+                    "owner" => style.caution(rule.effect),
+                    other => other.to_owned(),
+                };
+                vec![style.key(&rule.id), effect, style.dim(rule.source)]
+            })
+            .collect();
+        let table = style.table(&heads);
+        for (head, rule) in table.lines().zip(&self.rules) {
+            text.push_str(&format!("\n{head}\n"));
+            for line in rule.text.trim_end().lines() {
+                if line.is_empty() {
+                    text.push('\n');
+                } else {
+                    text.push_str(&format!("    {line}\n"));
+                }
+            }
         }
         text
     }
