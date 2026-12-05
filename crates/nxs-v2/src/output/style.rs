@@ -6,6 +6,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::Terminal;
 
+mod text;
+mod time;
+
 /// The ANSI codes the pretty format uses.
 const RESET: &str = "0";
 const BOLD: &str = "1";
@@ -55,6 +58,56 @@ impl Style {
     /// `text` dimmed: what a person reads second.
     pub fn dim(&self, text: &str) -> String {
         self.paint(DIM, text)
+    }
+
+    /// A key, such as a ticket's `NXS-330`, in bold.
+    pub fn key(&self, key: &str) -> String {
+        self.paint(BOLD, key)
+    }
+
+    /// A ticket's type in its colour: bug red, feature and epic magenta, chore and question
+    /// cyan, any other plain.
+    pub fn kind(&self, kind: &str) -> String {
+        match kind {
+            "bug" => self.paint(RED, kind),
+            "feature" | "epic" => self.paint(MAGENTA, kind),
+            "chore" | "question" => self.paint(CYAN, kind),
+            _ => kind.to_owned(),
+        }
+    }
+
+    /// A ticket's status with its sign and colour: `○ open`, a yellow `● in progress`, a green
+    /// `✓ done` for `closed`, a red `✗ blocked` and a dim `◌ deferred`; any other as it is.
+    pub fn status(&self, status: &str) -> String {
+        match status {
+            "open" => "○ open".to_owned(),
+            "in_progress" => self.paint(YELLOW, "● in progress"),
+            "closed" => self.paint(GREEN, "✓ done"),
+            "blocked" => self.paint(RED, "✗ blocked"),
+            "deferred" => self.dim("◌ deferred"),
+            _ => status.to_owned(),
+        }
+    }
+
+    /// A priority: a red `P0`, a yellow `P1`, `P2` to `P4` plain, and none a dim `–`.
+    pub fn priority(&self, priority: Option<i64>) -> String {
+        match priority {
+            Some(0) => self.paint(RED, "P0"),
+            Some(1) => self.paint(YELLOW, "P1"),
+            Some(p) => format!("P{p}"),
+            None => self.dim("–"),
+        }
+    }
+
+    /// A footer: a blank line, then `text` dimmed on a line of its own.
+    pub fn footer(&self, text: &str) -> String {
+        format!("\n{}\n", self.dim(text))
+    }
+
+    /// A hint line: what to do, dimmed, then the command that does it, such as
+    /// "take one: nxs ticket claim NXS-323".
+    pub fn hint(&self, what: &str, command: &str) -> String {
+        format!("{} {command}\n", self.dim(&format!("{what}:")))
     }
 
     /// An error as stderr prints it: a red `✗ <what failed>`, the dimmed hint when there is one,

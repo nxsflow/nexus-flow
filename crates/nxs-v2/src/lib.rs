@@ -25,10 +25,11 @@ mod run_as;
 mod terminal;
 mod v1_notice;
 
+pub use output::Style;
 pub use terminal::Terminal;
 
 use error::CliError;
-use output::{Format, Style};
+use output::Format;
 
 /// What a run of `nxs` prints, and its exit code.
 #[derive(Debug, Clone, PartialEq, Eq)]
