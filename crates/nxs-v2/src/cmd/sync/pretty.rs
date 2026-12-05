@@ -2,7 +2,7 @@
 //! fields aligned, then each space whose changes the relay refused, with what to do.
 
 use super::{Refused, Status};
-use crate::cmd::pretty::{count, fields, short, space, Paint};
+use crate::cmd::pretty::{count, fields, short, space};
 use crate::output::Style;
 
 /// The indent of a refusal's second line, under its first's text.
@@ -60,19 +60,19 @@ pub fn status(status: &Status, style: &Style) -> String {
 fn light(status: &Status, style: &Style) -> String {
     let refused: u64 = status.refused.iter().map(|r| r.changes).sum();
     if refused > 0 {
-        style.red(&format!(
+        style.failed(&format!(
             "✗ {} refused by the relay",
             count(refused, "change", "changes")
         ))
     } else if status.relay.is_none() {
         style.dim("island — no relay set")
     } else if status.unconfirmed > 0 {
-        style.yellow(&format!(
+        style.caution(&format!(
             "○ {} not confirmed yet",
             count(status.unconfirmed, "change", "changes")
         ))
     } else {
-        style.green("✓ in sync")
+        style.ok("✓ in sync")
     }
 }
 

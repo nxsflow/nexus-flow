@@ -7,7 +7,7 @@
 use nexus_flow_seam::Goal;
 use serde::Serialize;
 
-use crate::cmd::pretty::{fields, Paint};
+use crate::cmd::pretty::fields;
 use crate::output::{Render, Style};
 
 /// One goal, with its keys in the order RFC 0005 lists them.
@@ -133,7 +133,7 @@ impl Render for Record {
             some("status by", &self.status_by);
             some("status comment", &self.status_comment);
         }
-        let mut text = format!("{}\n\n{}", style.green(&first), fields(style, &shown));
+        let mut text = format!("{}\n\n{}", style.ok(&first), fields(style, &shown));
         if let Some(description) = &self.description {
             text.push_str(&format!("\n{}\n", description.trim_end()));
         }

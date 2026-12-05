@@ -37,7 +37,7 @@ use nexus_flow_seam::{
 use serde::Serialize;
 
 use crate::block_on::block_on;
-use crate::cmd::pretty::{fields, short, Paint};
+use crate::cmd::pretty::{fields, short};
 use crate::error::{CliError, Kind};
 use crate::output::{Render, Style};
 
@@ -252,8 +252,8 @@ impl Render for Printed {
                 verb,
             } => {
                 let first = match verb {
-                    Verb::Start => style.green(&format!("✓ started session {session}")),
-                    Verb::CompletePairing => style.green(&format!("✓ paired session {session}")),
+                    Verb::Start => style.ok(&format!("✓ started session {session}")),
+                    Verb::CompletePairing => style.ok(&format!("✓ paired session {session}")),
                     Verb::Invitation => format!("session {session}"),
                 };
                 let member = match member {
@@ -285,7 +285,7 @@ impl Render for Printed {
                 ..
             } => format!(
                 "{}\n\n{pairing_request}\n\n{}{}",
-                style.green(&format!(
+                style.ok(&format!(
                     "✓ started pm's session {session}, open for pairing"
                 )),
                 style.hint(
@@ -299,7 +299,7 @@ impl Render for Printed {
             ),
             Printed::Ended { session } => format!(
                 "{}\n",
-                style.green(&format!(
+                style.ok(&format!(
                     "✓ ended session {session}: its database and keys are deleted"
                 ))
             ),

@@ -9,7 +9,7 @@ use nexus_flow_seam::merge_gate::{DecideReport, Reason, RuleRef};
 use nexus_flow_seam::Engine;
 use serde::Serialize;
 
-use crate::cmd::pretty::{fields, Paint};
+use crate::cmd::pretty::fields;
 use crate::error::{CliError, Kind};
 use crate::output::{Render, Style};
 
@@ -174,8 +174,8 @@ impl Render for Decision {
     /// the commits and the owner's approval only with `-v`.
     fn pretty(&self, style: &Style) -> String {
         let coloured = |value: &str| match value {
-            "pm" | "success" => style.green(value),
-            "owner" | "pending" => style.yellow(value),
+            "pm" | "success" => style.ok(value),
+            "owner" | "pending" => style.caution(value),
             _ => value.to_owned(),
         };
         let mut text = format!(

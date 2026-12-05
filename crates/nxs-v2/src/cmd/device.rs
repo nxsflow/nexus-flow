@@ -26,7 +26,7 @@ use nexus_flow_seam::{DataDirError, DeviceJoining, DevicePaired, Engine, Options
 use serde::Serialize;
 
 use crate::block_on::block_on;
-use crate::cmd::pretty::{fields, short, Paint};
+use crate::cmd::pretty::{fields, short};
 use crate::error::CliError;
 use crate::output::{Render, Style};
 
@@ -189,7 +189,7 @@ impl Render for Printed {
                 ..
             } => format!(
                 "{}\n\n{}\n{invitation}\n\n{}",
-                style.green("✓ this device belongs to the account"),
+                style.ok("✓ this device belongs to the account"),
                 account(
                     style,
                     member_id,
@@ -210,7 +210,7 @@ impl Render for Printed {
                 ..
             } => format!(
                 "{}\n\n{}\n{answer}\n\n{}",
-                style.green("✓ paired the new device"),
+                style.ok("✓ paired the new device"),
                 account(
                     style,
                     member_id,

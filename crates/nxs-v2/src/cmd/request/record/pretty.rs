@@ -4,7 +4,7 @@
 //! conversation and the linked tickets, or a hint to link one.
 
 use super::{Entry, Listed, Row, Shown, Ticket};
-use crate::cmd::pretty::{count, fields, short, Paint};
+use crate::cmd::pretty::{count, fields, short};
 use crate::output::Style;
 
 /// The groups of `list`, in order, by direction.
@@ -154,9 +154,9 @@ fn route(row: &Row) -> String {
 fn status(style: &Style, status: &str) -> String {
     match status {
         "open" => "○ open".to_owned(),
-        "accepted" => style.yellow("● accepted"),
-        "done" => style.green("✓ done"),
-        "declined" => style.red("✗ declined"),
+        "accepted" => style.caution("● accepted"),
+        "done" => style.ok("✓ done"),
+        "declined" => style.failed("✗ declined"),
         other => other.to_owned(),
     }
 }

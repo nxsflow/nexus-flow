@@ -15,7 +15,7 @@ use nexus_flow_seam::{Coordination, DataDirError, Options, SpaceId};
 use serde::Serialize;
 
 use crate::block_on::block_on;
-use crate::cmd::pretty::{fields, space, Paint};
+use crate::cmd::pretty::{fields, space};
 use crate::cmd::repository::Row;
 use crate::error::CliError;
 use crate::output::{Render, Style};
@@ -146,11 +146,11 @@ impl Render for Printed {
         let id = &self.coordination;
         let (first, wrote) = match (self.verb, self.written) {
             (Verb::Create, _) => (
-                style.green(&format!("✓ created the coordination space {id}")),
+                style.ok(&format!("✓ created the coordination space {id}")),
                 true,
             ),
             (Verb::Join, true) => (
-                style.green(&format!("✓ joined the coordination space {id}")),
+                style.ok(&format!("✓ joined the coordination space {id}")),
                 true,
             ),
             (Verb::Join, false) => (
@@ -160,7 +160,7 @@ impl Render for Printed {
                 false,
             ),
             (Verb::Leave, _) => (
-                style.green(&format!("✓ left the coordination space {id}")),
+                style.ok(&format!("✓ left the coordination space {id}")),
                 true,
             ),
         };

@@ -3,7 +3,7 @@
 //! a write as one `✓` line and the member's fields aligned; `pair` its response in full.
 
 use super::{Changed, Printed, Row, Verb};
-use crate::cmd::pretty::{count, fields, short, Paint};
+use crate::cmd::pretty::{count, fields, short};
 use crate::output::Style;
 
 /// `printed` as the pretty format prints it.
@@ -13,7 +13,7 @@ pub fn printed(printed: &Printed, style: &Style) -> String {
         Printed::One(changed) => one(changed, style),
         Printed::Paired { response } => format!(
             "{}\n\n{response}\n\n{}",
-            style.green("✓ paired pm's session into this account"),
+            style.ok("✓ paired pm's session into this account"),
             style.hint(
                 "hand the response to pm, who completes its pairing with",
                 "nxs session complete-pairing <response>"
@@ -131,7 +131,7 @@ fn one(changed: &Changed, style: &Style) -> String {
             shown.push(("account_identity", identity.clone()));
         }
     }
-    format!("{}\n\n{}", style.green(&what), fields(style, &shown))
+    format!("{}\n\n{}", style.ok(&what), fields(style, &shown))
 }
 
 /// A member's kind as a person names it: a sub-agent is a session.
@@ -146,7 +146,7 @@ fn kind(row: &Row) -> &'static str {
 fn ticket(row: &Row, style: &Style) -> Option<String> {
     let reference = row.ticket.as_deref()?;
     Some(match &row.ticket_key {
-        Some(key) => key.clone(),
+        Some(key) => style.ticket(key),
         None => short(style, reference.rsplit('/').next().unwrap_or(reference)),
     })
 }
