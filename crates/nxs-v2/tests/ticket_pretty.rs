@@ -674,5 +674,8 @@ fn with_colour_the_write_line_is_green_the_title_underlined_and_keys_cyan() {
 
     assert!(claimed.starts_with("\x1b[32m✓ Claimed "), "{claimed:?}");
     assert!(shown.contains("\x1b[1;4mColoured\x1b[0m"), "{shown:?}");
-    assert!(listed.contains(&format!("\x1b[36m{key}\x1b[0m")), "{listed:?}");
+    assert!(
+        listed.contains(&format!("\x1b[36m{key}\x1b[0m")),
+        "{listed:?}"
+    );
 }

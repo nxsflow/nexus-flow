@@ -48,7 +48,7 @@ impl Render for Done {
 
     fn pretty(&self, style: &Style) -> String {
         let row = &self.record.row;
-        let key = style.key(&row.key);
+        let key = style.ticket(&row.key);
         match &self.verb {
             Verb::Created { branch } => {
                 let mut about = vec![style.kind(&row.kind)];
@@ -76,7 +76,7 @@ impl Render for Done {
                 let resolution = row.resolution.as_deref().unwrap_or("done");
                 let mut text = format!("Closed {key} as {resolution}");
                 if let Some(by) = &self.record.replaced_by {
-                    text.push_str(&format!(" — replaced by {}", style.key(by)));
+                    text.push_str(&format!(" — replaced by {}", style.ticket(by)));
                 } else if let Some(work) = self.record.work.last() {
                     text.push_str(&format!(" — work: {}", show::link(work)));
                 }
@@ -129,7 +129,10 @@ impl Render for Noted {
     }
 
     fn pretty(&self, style: &Style) -> String {
-        line(style, &format!("Added a note to {}", style.key(&self.key)))
+        line(
+            style,
+            &format!("Added a note to {}", style.ticket(&self.key)),
+        )
     }
 }
 
@@ -138,7 +141,7 @@ pub(in crate::cmd::ticket) fn line(style: &Style, text: &str) -> String {
     format!("{}\n", done(style, text))
 }
 
-/// `text` after a `✓`. Plain until the style has a helper for a green one.
-fn done(_style: &Style, text: &str) -> String {
-    format!("✓ {text}")
+/// `text` after a `✓`, in green.
+fn done(style: &Style, text: &str) -> String {
+    style.ok(&format!("✓ {text}"))
 }

@@ -45,7 +45,7 @@ fn table(rows: &[Row], style: &Style) -> String {
     let mut lines = vec![header.iter().map(|h| style.dim(h)).collect::<Vec<_>>()];
     for row in rows {
         let mut line = vec![
-            style.key(&row.key),
+            style.ticket(&row.key),
             style.kind(&row.kind),
             style.status(shown(row)),
             style.priority(row.priority),

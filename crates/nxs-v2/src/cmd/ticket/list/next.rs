@@ -145,9 +145,9 @@ impl Columns {
             format!("{painted}{}", " ".repeat(width - plain.chars().count()))
         };
         let shown_key = if line.child {
-            format!("  └ {}", style.key(&line.row.key))
+            format!("  └ {}", style.ticket(&line.row.key))
         } else {
-            style.key(&line.row.key)
+            style.ticket(&line.row.key)
         };
         let mut text = [
             GAP.to_owned(),

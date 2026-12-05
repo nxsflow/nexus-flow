@@ -16,7 +16,7 @@ const SHORT: usize = 8;
 /// `record` as `show` prints it in a terminal.
 pub(super) fn screen(record: &Record, style: &Style) -> String {
     let mut text = header(record, style);
-    text.push_str(&title(style, &record.row.title));
+    text.push_str(&style.title(&record.row.title));
     text.push('\n');
     let fields = fields(record, style);
     if !fields.is_empty() {
@@ -53,11 +53,6 @@ pub(super) fn screen(record: &Record, style: &Style) -> String {
         }
     }
     text
-}
-
-/// The title of the page. Bold until the style has a helper for bold and underlined.
-fn title(style: &Style, text: &str) -> String {
-    style.key(text)
 }
 
 /// `<key>  <type> · <priority> · <status> · held by <holder>`, leaving out what is not set.
@@ -134,7 +129,7 @@ fn relations(record: &Record, style: &Style) -> Vec<Vec<String>> {
             rows.push(vec![name, line]);
         }
     };
-    let edge = |e: &EdgeRow| format!("{}  {}", style.key(&e.key), style.status(&e.status));
+    let edge = |e: &EdgeRow| format!("{}  {}", style.ticket(&e.key), style.status(&e.status));
     named("Depends on", record.deps.iter().map(edge).collect());
     named("Dependents", record.dependents.iter().map(edge).collect());
     let keys = |keys: &[String]| -> Vec<String> {
@@ -143,7 +138,7 @@ fn relations(record: &Record, style: &Style) -> Vec<Vec<String>> {
         } else {
             vec![keys
                 .iter()
-                .map(|k| style.key(k))
+                .map(|k| style.ticket(k))
                 .collect::<Vec<_>>()
                 .join(", ")]
         }
@@ -151,7 +146,7 @@ fn relations(record: &Record, style: &Style) -> Vec<Vec<String>> {
     named("Children", keys(&record.children));
     named(
         "Replaced by",
-        record.replaced_by.iter().map(|k| style.key(k)).collect(),
+        record.replaced_by.iter().map(|k| style.ticket(k)).collect(),
     );
     named("Replaces", keys(&record.replaces));
     named("Work", record.work.iter().map(|w| work(w, style)).collect());
