@@ -94,6 +94,33 @@ pub struct Row {
     tag_shared: bool,
     account: String,
     account_identity: Option<String>,
+    /// The key of the member's ticket, such as `NXS-323`, when this repository's space holds it;
+    /// only the pretty view shows it.
+    #[serde(skip)]
+    ticket_key: Option<String>,
+}
+
+/// A member `add`, `remove` or `retag` changed, and which of them changed it.
+#[derive(Debug, Serialize)]
+pub struct Changed {
+    #[serde(flatten)]
+    row: Row,
+    #[serde(skip)]
+    verb: Verb,
+}
+
+/// The verb that changed a member.
+#[derive(Debug, Clone, Copy)]
+enum Verb {
+    Add,
+    Remove,
+    Retag,
+}
+
+impl Verb {
+    fn with(self, row: Row) -> Changed {
+        Changed { row, verb: self }
+    }
 }
 
 /// What `nxs member` prints: one member for `add`, `remove` and `retag`, every member for
@@ -101,7 +128,7 @@ pub struct Row {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Printed {
-    One(Row),
+    One(Changed),
     All(Vec<Row>),
     Paired { response: String },
 }
@@ -115,21 +142,23 @@ pub fn run(
     let engine = crate::run_as::engine(dir, options)?;
     Ok(match command {
         MemberCommand::Add(args) => Printed::One(
-            block_on(engine.member_add(
-                &args.invitation,
-                &args.role,
-                args.ticket.as_deref(),
-                args.tag.as_deref(),
-                args.fingerprint.as_deref(),
-            ))?
-            .into(),
+            Verb::Add.with(
+                block_on(engine.member_add(
+                    &args.invitation,
+                    &args.role,
+                    args.ticket.as_deref(),
+                    args.tag.as_deref(),
+                    args.fingerprint.as_deref(),
+                ))?
+                .into(),
+            ),
         ),
         MemberCommand::Remove(args) => {
-            Printed::One(block_on(engine.member_remove(&args.member))?.into())
+            Printed::One(Verb::Remove.with(block_on(engine.member_remove(&args.member))?.into()))
         }
-        MemberCommand::Retag(args) => {
-            Printed::One(block_on(engine.member_retag(&args.member, &args.tag))?.into())
-        }
+        MemberCommand::Retag(args) => Printed::One(
+            Verb::Retag.with(block_on(engine.member_retag(&args.member, &args.tag))?.into()),
+        ),
         MemberCommand::Pair(args) => Printed::Paired {
             response: block_on(engine.member_pair(&args.request))?,
         },
@@ -154,6 +183,7 @@ impl From<Member> for Row {
             tag_shared: member.tag_shared,
             account: member.account,
             account_identity: member.account_identity,
+            ticket_key: None,
         }
     }
 }
@@ -161,7 +191,7 @@ impl From<Member> for Row {
 impl Render for Printed {
     fn markdown(&self) -> String {
         let rows = match self {
-            Printed::One(row) => std::slice::from_ref(row),
+            Printed::One(changed) => std::slice::from_ref(&changed.row),
             Printed::All(rows) => rows.as_slice(),
             Printed::Paired { response } => {
                 return format!(
@@ -190,3 +220,6 @@ impl Render for Printed {
         text
     }
 }
+
+#[cfg(test)]
+mod tests;
