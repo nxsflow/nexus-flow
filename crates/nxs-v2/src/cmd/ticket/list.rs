@@ -17,7 +17,10 @@ use crate::block_on::block_on;
 use crate::error::CliError;
 use crate::output::{Render, Style};
 
+mod next;
 mod pretty;
+
+pub use next::Next;
 
 /// The arguments of `nxs ticket list`.
 #[derive(Debug, Args)]
@@ -121,6 +124,16 @@ pub fn listed(page: NextPage, limited: bool, paginate: bool) -> Listed {
             restarted: page.restarted,
         }),
     })
+}
+
+impl Listed {
+    /// The tickets, of every ticket or of the page.
+    fn rows(&self) -> &[Row] {
+        match self {
+            Listed::All(rows) => rows,
+            Listed::Page(page) => &page.items,
+        }
+    }
 }
 
 impl Render for Listed {
