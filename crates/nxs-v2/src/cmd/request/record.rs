@@ -241,3 +241,6 @@ impl Render for Listed {
 fn cell(text: &str) -> String {
     text.replace('|', "\\|")
 }
+
+#[cfg(test)]
+mod tests;
