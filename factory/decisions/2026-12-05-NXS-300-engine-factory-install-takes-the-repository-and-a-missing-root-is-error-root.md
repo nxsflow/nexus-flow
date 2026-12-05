@@ -1,0 +1,7 @@
+# 2026-12-05 · NXS-300 · Engine::factory_install takes the repository, and a missing root is Error::Root
+
+- Decided by: coder on NXS-300, building the owner's answer (a) of 2026-12-04
+- Why: the owner made `Engine::factory_install(repository: &Path, update: bool)` an associated function that opens no database, as NXS-232 did for `genesis_create`, so `nxs factory install` needs neither a data directory nor a key store. It finds the root as `RepoRoot::find` does, the nearest folder holding `nexus-flow.toml`, without parsing that file, and runs `nexus_flow_seam::install::factory::install(root, &defaults, update)`, the same file-only install `nxs init` runs as its last step. That install is unchanged: it reads every shipped path and the CODEOWNERS file before it writes anything, a link at a shipped path counts as present, and a file that appears between the read and the write is not overwritten. With no open engine there is no space without a checkout, so `Error::NoCheckout` is gone; a folder with no `nexus-flow.toml` at or above it is the new `Error::Root(RootError)`, printed as `no_workspace`, the kind the command printed for it before. `Error::Install` stays, printed as `io`.
+- Instead of: returning the missing root as `Error::Open(InitError::Root(..))`, which would say a database could not be opened where none is opened.
+- Topics: factory, seam, cli, v2
+- Supersedes: 2026-11-24-NEX-137-nxs-factory-install-runs-through-an-open-engine-on-an-engine-free-install.md
