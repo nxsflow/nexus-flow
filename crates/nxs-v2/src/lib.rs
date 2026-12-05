@@ -19,6 +19,7 @@ mod cmd;
 mod error;
 mod output;
 mod retired;
+mod run_as;
 mod v1_notice;
 
 use error::CliError;

@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use clap::{Args, Subcommand};
-use nexus_flow_seam::{Coordination, DataDirError, Engine, Options, SpaceId};
+use nexus_flow_seam::{Coordination, DataDirError, Options, SpaceId};
 use serde::Serialize;
 
 use crate::block_on::block_on;
@@ -78,7 +78,7 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: SpaceCommand,
 ) -> Result<Printed, CliError> {
-    let mut engine = block_on(Engine::open_with(dir, options()?))?;
+    let mut engine = crate::run_as::engine(dir, options)?;
     let (verb, report) = match command {
         SpaceCommand::Create(args) => (
             Verb::Create,

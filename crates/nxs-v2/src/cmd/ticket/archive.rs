@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{BatchResult, DataDirError, Engine, Options};
+use nexus_flow_seam::{BatchResult, DataDirError, Options};
 use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Serialize, Serializer};
 
@@ -35,7 +35,7 @@ pub fn archive(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: ArchiveArgs,
 ) -> Result<Printed, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let result = block_on(engine.ticket_archive(&args.keys))?;
     Ok(Printed {
         verb: "archived",
@@ -48,7 +48,7 @@ pub fn unarchive(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: ArchiveArgs,
 ) -> Result<Printed, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let result = block_on(engine.ticket_unarchive(&args.keys))?;
     Ok(Printed {
         verb: "unarchived",

@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, NewReference, Options};
+use nexus_flow_seam::{DataDirError, NewReference, Options};
 
 use super::record::Record;
 use crate::block_on::block_on;
@@ -52,6 +52,6 @@ pub fn run(
         label: args.label,
         remove: args.remove,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     Ok(block_on(engine.ticket_ref(&args.key, reference))?.into())
 }

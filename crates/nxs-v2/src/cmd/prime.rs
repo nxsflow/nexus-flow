@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use nexus_flow_seam::{DataDirError, Engine, Options};
+use nexus_flow_seam::{DataDirError, Options};
 use serde::Serialize;
 
 use super::decision::list::index;
@@ -39,7 +39,7 @@ pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
 ) -> Result<Prime, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let rules = block_on(engine.rules_in_force())?;
     Ok(Prime {
         decisions: index(&engine, rules)?,
