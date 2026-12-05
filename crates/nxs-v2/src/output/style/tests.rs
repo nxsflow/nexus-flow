@@ -245,3 +245,9 @@ fn a_title_is_bold_and_underlined() {
     assert_eq!(colour().title("Decisions"), "\x1b[1;4mDecisions\x1b[0m");
     assert_eq!(plain().title("Decisions"), "Decisions");
 }
+
+#[test]
+fn failed_is_red() {
+    assert_eq!(colour().failed("✗ refused"), "\x1b[31m✗ refused\x1b[0m");
+    assert_eq!(plain().failed("✗ refused"), "✗ refused");
+}
