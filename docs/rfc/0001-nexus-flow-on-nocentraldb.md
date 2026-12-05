@@ -305,6 +305,20 @@ What becomes of v1's crates on `v2`:
 
 *Not taken:* embedders reading NoCentralDB directly (every embedder re-implements the derived state, and a model change breaks them), and the CLI as the only interface (a process per call, no types); both were options in NEX-18.
 
+### In `nxs prime`
+
+The frame's usage text, printed first, under the module name `nxs` (RFC 0003, "`nxs prime`"):
+
+```text
+    nxs sync                               # send your writes and fetch the others'; no read touches the network
+    nxs sync --status                      # what is not confirmed yet, and when you last synced
+    nxs prime                              # this text again, after a compaction
+
+`nxs` prints JSON to an agent and Markdown with `--md`; `nxs <command> --help` lists the flags. A command runs as the session `NXS_SESSION` names.
+```
+
+RFC 0003 places it in `nxs prime`'s output; this RFC owns its text, and a change to it is a change to this RFC (decided by the owner on 2026-12-05, NXS-339). The text is a first one, for the owner to change.
+
 ### Public surfaces this RFC brings
 
 GENESIS.md reserves these for the owner:
@@ -312,6 +326,7 @@ GENESIS.md reserves these for the owner:
 - **Commands**, flat rather than nested under one noun such as `nxs space member add`, which is longer to type and to read in a prompt (decided by the owner, NEX-38): `nxs init` (creates the repository space and `nexus-flow.toml`), `nxs device join --request`, `nxs device join --answer <code>`, `nxs device pair <invitation>`, `nxs space join-coordination <space id>`, `nxs session start [--role pm --pairing]`, `nxs session complete-pairing <response>`, `nxs session invitation`, `nxs session end`, `nxs member pair <request>`, `nxs member add <invitation> --role <role> [--ticket <ref>] [--fingerprint <fingerprint>]`, `nxs member remove <member>`, `nxs member list`, `nxs account identity`, `nxs sync [--watch] [--status] [--timeout <seconds>] [--relay <url>]`.
 - **JSON output:** `nxs init` (among its fields, `account_identity`: the identity of the device's account, `null` while the device waits to be paired), `nxs device join --request` (`member_id`, `account_fingerprint`, `account_identity`, `state`, `invitation`), `nxs device pair` (`member_id`, `account_fingerprint`, `account_identity`, `state`, `answer`), `nxs device join --answer` (`member_id`, `account_fingerprint`, `account_identity`, `state`, `invitation`); `account_identity` is `null` while the device waits; `state` is `waiting` or `paired`, and `member_id` is `null` from `nxs device join` until R16 (decided by the owner, NXS-275), `nxs session start` (`session`, `member`, and `invitation` or, with `--pairing`, `pairing_request`), `nxs member pair` (`response`), `nxs session complete-pairing` and `nxs session invitation` (`session`, `member`, `invitation`), `nxs member list` (`member`, `kind`: `device`, `agent` or `subAgent`, `role`, `ticket`, `parent`: the member that signed a sub-agent's certificate, or `null`; until R17 it is `null` on every row, a sub-agent's included, because NoCentralDB 0.1.0-beta.1 does not expose the signer (decided by the owner, NEX-231), `account`: the account fingerprint its chain leads to, `account_identity`: that account's identity on a member of this device's account, and `null` on a member of another account, whose identity NoCentralDB does not tell a member), `nxs account identity` (`account_identity`: the account's identity, 64 lowercase hex digits, which a relay's allowlist admits the account by; with `--md`, the identity alone on one line), `nxs sync --status` (`member`, `relay`, `unconfirmed`, `synced_at`, `refused`: one entry per space the relay refused changes of, `{space, code, changes}`, with the relay's code for the space's first refused change and how many it refused, and empty when it refused nothing; NXS-228). `nxs sync` fails with the error code `refused` when the relay refused changes ("Sync").
 - **Environment variables:** `NXS_SESSION`, `NXS_DATA_DIR`.
+- **`nxs prime`:** the frame's usage text under "In `nxs prime`".
 - **Library seam:** the `Engine` symbols in the table above, and `SpaceId`, `SessionId`, `Member` as the types they take and return.
 - **Stored formats:** `nexus-flow.toml` (`format = 1`), `model/model.ts` and `model/model.lock.json` as nexus-flow's model, the collection-naming rule, the `spaceMember` collection, the author field each module record carries until R6, and the data directory's layout.
 
@@ -393,6 +408,8 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - **`edited` and `conflict` are `null` until NoCentralDB can inspect a space** ("What it does not do"). Decided by the owner on 2026-11-29 (NEX-209). Why: NoCentralDB 0.1 cannot detect field conflicts or edits, and `null` says "not known" where `false` would claim "not edited" about a record that may have been edited. *Not taken:* `false`, which can be wrong; leaving the keys out, which changes the JSON's shape later.
 - **Everything only v1 uses leaves `v2` at the cut-over, except what `nxs migrate` needs** (the crate table under "The library seam"). Decided by the owner on 2026-11-29 (NEX-208). Why: one rule instead of one decision per crate, and `nxs migrate` keeps reading v1 until every repository the owner owns has moved; a later release, which the owner sets, drops it and the crates it needs. *Not taken:* deciding crate by crate, in a ticket each, as each module lands.
 
+- **`nxs prime` prints this module's usage text** ("In `nxs prime`"). Decided by the owner on 2026-12-05 (NXS-339, question 1, answer (a); comment of 2026-12-05 17:49:50 UTC, "Ich stimme den Empfehlungen zu"). Why: a session gets the few commands it needs at its start and after every compaction, from text compiled into the binary as v1's is, and each module's RFC owns its text; RFC 0003 places it. *Not taken:* one line pointing to `nxs guide`; no usage text.
+
 ## History
 
 - 2026-11-15: published as a draft in #142.
@@ -419,3 +436,4 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - 2026-12-05: the owner's answer to NXS-329 (JSON when stdout is not a terminal or with `--json`, Markdown with `--md`, a formatted screen for a person in a terminal) written into the text.
 - 2026-12-05: the text brought in line with v2: `nxs account identity`, `Engine::account_identity` and the `account_identity` field of `nxs init`, `nxs device join`, `nxs device pair` and `nxs member list` ("Creating and finding a space", "Joining a further device", "The library seam", "Public surfaces this RFC brings"; NXS-294, NXS-308), and a relay's refusal in `nxs sync` and `nxs sync --status` ("Sync", "Public surfaces this RFC brings"; NXS-228), in NXS-312.
 - 2026-12-05: the owner's answer to NXS-327 (`nxs init` does not report a relay's refusal; it surfaces at the first `nxs sync` and in `nxs sync --status`) written into the text.
+- 2026-12-05: the owner's answer to NXS-339, question 1 (a usage text per module in `nxs prime`), written into "In `nxs prime`".
