@@ -113,7 +113,10 @@ fn without_a_relay_it_is_an_island_dimmed() {
 fn verbose_shows_the_member_and_the_space_in_full() {
     let screen = status(2, vec![not_a_member(2)]).pretty(&style(false, true));
 
-    assert!(screen.contains(&format!("  member       {MEMBER}\n")), "{screen}");
+    assert!(
+        screen.contains(&format!("  member       {MEMBER}\n")),
+        "{screen}"
+    );
     assert!(
         screen.contains(&format!("  refused  space {SPACE}  2 changes")),
         "{screen}"
