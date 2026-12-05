@@ -15,7 +15,7 @@ use serde::Serialize;
 use super::record::{Full, Gap, Line, List};
 use crate::block_on::block_on;
 use crate::error::CliError;
-use crate::output::Render;
+use crate::output::{Render, Style};
 
 /// The arguments of `nxs decision list`; the filters combine.
 #[derive(Debug, Args)]
@@ -60,6 +60,14 @@ impl<T: Render + Gap + Serialize> Render for Selected<T> {
             (true, false) => "No decisions are recorded.\n".to_owned(),
             (true, true) => "No decision matches the filters.\n".to_owned(),
         }
+    }
+
+    /// The list for a person, or the line Markdown prints when it is empty.
+    fn pretty(&self, style: &Style) -> String {
+        if self.list.decisions.is_empty() {
+            return self.markdown();
+        }
+        self.list.pretty(style)
     }
 }
 

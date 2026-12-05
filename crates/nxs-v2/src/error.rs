@@ -1,7 +1,8 @@
 //! Errors as v1 prints them (RFC 0001, "Reading and writing"; RFC 0002, "JSON"): the error object
 //! `{"error":{"kind":"<code>","msg":"<message>"}}` on stdout with exit code 1, where `kind` is a
 //! stable code an agent matches on and `msg` is for a person. With `--md`, `error: <msg>` goes to
-//! stderr instead, as v1's human output does. The codes are v1's, `no_key_store` (NEX-224) and
+//! stderr instead, as v1's human output does; in the pretty format, three lines go to stderr:
+//! what failed, what to do, and the code (NXS-330). The codes are v1's, `no_key_store` (NEX-224) and
 //! `timeout` (NEX-102) and
 //! `refused` (NXS-228); the member commands use v1's `forbidden` and `not_found` (NEX-99), and
 //! `no_free_tag` from RFC 0002 (NEX-108), and `nxs ticket close` RFC 0002's `close_needs_work` and
@@ -166,6 +167,11 @@ impl CliError {
             Format::Md => Outcome {
                 stdout: Vec::new(),
                 stderr: format!("error: {}\n", self.msg).into_bytes(),
+                code: 1,
+            },
+            Format::Pretty(style) => Outcome {
+                stdout: Vec::new(),
+                stderr: style.error(self.kind.as_str(), &self.msg).into_bytes(),
                 code: 1,
             },
         }

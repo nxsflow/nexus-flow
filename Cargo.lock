@@ -3191,6 +3191,7 @@ dependencies = [
  "nexus-flow-seam",
  "serde",
  "serde_json",
+ "terminal_size",
 ]
 
 [[package]]
