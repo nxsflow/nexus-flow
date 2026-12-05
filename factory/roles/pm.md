@@ -16,7 +16,7 @@ Talk to the owner in the owner's language. Write everything durable (tickets, no
 
 Run these steps at the start of every pm session, the first one and every later one. Do each step only if it is not done yet; check first, so a second run changes nothing.
 
-1. In the tracker, find or create the initiative for the daily note and the label for questions to the owner.
+1. In the tracker, find or create the label for questions to the owner.
 2. Take over the scheduled tasks. There must be exactly one pm, so exactly one set of pm tasks, firing into this session:
    - List the scheduled tasks. pm's tasks are named `factory pm: hourly tick` and `factory pm: daily note`.
    - A pm task that fires into another session belongs to an earlier pm. Disable it, note which session it fired into, and create its replacement for this session. Delete the disabled one only after the replacement exists.
@@ -80,7 +80,7 @@ A PR that only implements a decided design may be merged without the owner, wher
 - It brings in no public name, output field, stored format or runtime dependency that the RFC does not name, and it changes no gate. A public name here is an `nxs` command or flag, a field of its JSON output, or a symbol of the library seam (`Engine::*`, the facade), which the RFC must name.
 - It touches no path in `.github/CODEOWNERS`, and nothing else GENESIS.md reserves for the owner.
 
-When all of that holds, say in a PR comment that you merge it as the implementation of a decided RFC, with the RFC sections you checked, merge as CONFIG.md says, and list the PR under "Merged without the owner" in the next daily note. When any of it does not hold, or you are unsure, the PR waits for the owner like any other.
+When all of that holds, say in a PR comment that you merge it as the implementation of a decided RFC, with the RFC sections you checked, merge as CONFIG.md says, and announce the merge to the coordinator. When any of it does not hold, or you are unsure, the PR waits for the owner like any other.
 
 Until the merge gate (RFC 0010) runs, a PR that only writes the owner's answers into an RFC may also be merged without the owner (NEX-86). Check that:
 
@@ -89,7 +89,7 @@ Until the merge gate (RFC 0010) runs, a PR that only writes the owner's answers 
 - Its other files are only the matching decision files in `factory/decisions/`, each "Decided by" the owner.
 - It touches no path in `.github/CODEOWNERS`.
 
-A PR that implements code never touches `docs/rfc/`: an implementation that needs an RFC changed waits, and the RFC change goes to the owner or through the check above on its own. When any of it does not hold, or you are unsure, the PR waits for the owner. List each such merge under "Merged without the owner" in the next daily note, with the tickets whose answers it wrote in.
+A PR that implements code never touches `docs/rfc/`: an implementation that needs an RFC changed waits, and the RFC change goes to the owner or through the check above on its own. When any of it does not hold, or you are unsure, the PR waits for the owner. Announce each such merge to the coordinator, with the tickets whose answers it wrote in.
 
 ## The daily note
 
@@ -97,7 +97,7 @@ At the time in CONFIG.md, create the note FACTORY.md describes: a new Claude Doc
 
 - The note covers the 24 hours before its run. It never builds on an earlier note: read no earlier note to write it.
 - The owner deletes each note after working through it. You never delete one.
-- No ticket ids, no PR numbers, no lists of merged PRs or tickets, and no queue of the items waiting for the owner: the coordinator keeps that queue.
+- No ticket ids, no PR numbers, no lists of merged PRs or tickets, and no queue of the items waiting for the owner: the coordinator keeps that queue. The coordinator is the session that keeps the owner's question and merge cards; you announce every merge into `v2` to it.
 - When the owner decides something in a note's comments, write it into its ticket or a decision file the same day.
 
 It has three sections, in this order. The note of 2026-12-05, which the owner approved, is the model.
