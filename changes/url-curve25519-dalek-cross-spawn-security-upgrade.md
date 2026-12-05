@@ -1,6 +1,7 @@
 ---
 type: fixed
 security: true
+facade: none
 ---
 [en]
 Security: `nxs` and the server now build against url 2.5.9 and curve25519-dalek 5.1.0, which fix RUSTSEC-2026-0592 (a stack overflow in `Url::origin()` on nested `blob:` URLs) and RUSTSEC-2026-0620 (wrong results from AVX-512 scalar multiplication). The agent sidecar now ships cross-spawn 7.1.2, which fixes GHSA-ghv9-86vm-4v8m (command injection on Windows when spawning batch files). pin-project-lite moves off the yanked 0.2.17 to 0.2.19. Nothing changes in behaviour.
