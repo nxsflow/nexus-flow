@@ -73,6 +73,7 @@ use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError};
 use nexus_flow_store::opened::{self, Opened};
+use nexus_flow_store::repo_root::{RepoRoot, RootError};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
 use nexus_flow_store::session::{self, Ended, PairingStarted, SessionError, Started};
 use nexus_flow_store::space::{DeviceKeys, InitError};
@@ -111,9 +112,8 @@ pub enum Error {
     Open(InitError),
     /// Sync did not finish: no relay is set, the timeout passed, or the relay refused changes.
     Sync(SyncError),
-    /// The engine was opened on a space without a checkout, so it has no `factory/` to install
-    /// into.
-    NoCheckout,
+    /// No `nexus-flow.toml` was found at or above the folder the factory's install was given.
+    Root(RootError),
     /// Installing the factory's defaults could not read or write a file.
     Install(InstallError),
     /// `init` could not create GENESIS: a file or git could not be read, or a file written.
@@ -153,10 +153,7 @@ impl fmt::Display for Error {
             Error::Session(e) => e.fmt(f),
             Error::Open(e) => e.fmt(f),
             Error::Sync(e) => e.fmt(f),
-            Error::NoCheckout => write!(
-                f,
-                "the engine is open on a space without a checkout, so there is no factory/ to install into"
-            ),
+            Error::Root(e) => e.fmt(f),
             Error::Install(e) => e.fmt(f),
             Error::Genesis(e) => e.fmt(f),
             Error::Member(e) => e.fmt(f),
@@ -512,14 +509,15 @@ impl Engine {
         Ok(sync::status(repository, &options.data, options.keys).await?)
     }
 
-    /// Installs the factory's shipped defaults into `factory/` at the checkout's root, and
-    /// reports each shipped file's state and the factory's paths no CODEOWNERS rule covers (RFC
-    /// 0006, "Installing the shipped defaults"). A missing file gets the current default; with
-    /// `update`, an earlier default is replaced by it. Nothing else is written, nothing is
-    /// deleted or committed, and the database is not touched.
-    pub fn factory_install(&self, update: bool) -> Result<Report, Error> {
-        let checkout = self.opened.checkout().ok_or(Error::NoCheckout)?;
-        install(&checkout.path, &Defaults::embedded(), update).map_err(Error::Install)
+    /// Installs the factory's shipped defaults into `factory/` at the root of the repository at
+    /// or above `repository`, and reports each shipped file's state and the factory's paths no
+    /// CODEOWNERS rule covers (RFC 0006, "Installing the shipped defaults"). A missing file gets
+    /// the current default; with `update`, an earlier default is replaced by it. Nothing else is
+    /// written, nothing is deleted or committed. It touches only files: it opens no database, so
+    /// it takes no engine and needs no key store (NXS-300).
+    pub fn factory_install(repository: &Path, update: bool) -> Result<Report, Error> {
+        let root = RepoRoot::find(repository).map_err(Error::Root)?;
+        install(root.path(), &Defaults::embedded(), update).map_err(Error::Install)
     }
 
     /// Writes `factory/GENESIS.md` from the template for the repository at or above
