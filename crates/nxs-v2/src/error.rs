@@ -408,7 +408,10 @@ fn decision_kind(e: &DecisionError) -> Kind {
 
 #[cfg(test)]
 mod tests {
-    use nexus_flow_seam::{DecisionError, Error, MemberError, SpaceKind, WrongSpace};
+    use nexus_flow_seam::{
+        DecisionError, Error, GoalError, MemberError, RequestError, SpaceKind, TicketError,
+        WrongSpace,
+    };
 
     use super::CliError;
 
@@ -446,6 +449,38 @@ mod tests {
         assert_eq!(
             printed(Error::Decision(DecisionError::WrongSpace(e))),
             "validation"
+        );
+    }
+
+    #[test]
+    fn a_wrong_kind_ticket_goal_or_request_write_prints_the_stores_code() {
+        let ticket = WrongSpace {
+            collection: "ticketsTicket".to_owned(),
+            space: Some(SpaceKind::Coordination),
+            belongs_in: vec![SpaceKind::Repository],
+        };
+        let goal = WrongSpace {
+            collection: "goalsGoal".to_owned(),
+            space: Some(SpaceKind::Repository),
+            belongs_in: vec![SpaceKind::Coordination],
+        };
+        let request = WrongSpace {
+            collection: "requestsRequest".to_owned(),
+            space: None,
+            belongs_in: vec![SpaceKind::Coordination],
+        };
+
+        assert_eq!(
+            printed(Error::Ticket(TicketError::WrongSpace(ticket))),
+            "not_a_ticket_space"
+        );
+        assert_eq!(
+            printed(Error::Goal(GoalError::WrongSpace(goal))),
+            "not_a_coordination_space"
+        );
+        assert_eq!(
+            printed(Error::Request(RequestError::WrongSpace(request))),
+            "space_kind_unknown"
         );
     }
 }
