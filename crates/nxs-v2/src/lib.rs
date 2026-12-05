@@ -20,7 +20,10 @@ mod error;
 mod output;
 mod retired;
 mod run_as;
+mod terminal;
 mod v1_notice;
+
+pub use terminal::Terminal;
 
 use error::CliError;
 use output::Format;
@@ -92,10 +95,10 @@ enum Command {
     Genesis(cmd::genesis::GenesisCommand),
 }
 
-/// Runs `nxs` with `args`, the program's name first, in the folder `dir`. `options` gives the
-/// data directory and the device's keys; it is called only by a command that opens the database.
-/// A command that reads stdin, such as `nxs ticket create -`, reads the process's, which is
-/// locked only while it reads, so no other command waits on it.
+/// Runs `nxs` with `args`, the program's name first, in the folder `dir`, with stdout not a
+/// terminal. `options` gives the data directory and the device's keys; it is called only by a
+/// command that opens the database. A command that reads stdin, such as `nxs ticket create -`,
+/// reads the process's, which is locked only while it reads, so no other command waits on it.
 pub fn run<I, T>(
     args: I,
     dir: &Path,
@@ -105,11 +108,40 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    run_with_stdin(args, dir, options, &mut std::io::stdin())
+    run_in(Terminal::NONE, args, dir, options)
+}
+
+/// [`run`], printing to `terminal`.
+pub fn run_in<I, T>(
+    terminal: Terminal,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    run_on(terminal, args, dir, options, &mut std::io::stdin())
 }
 
 /// [`run`], with `stdin` as what a command reads from stdin.
 pub fn run_with_stdin<I, T>(
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    stdin: &mut dyn Read,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    run_on(Terminal::NONE, args, dir, options, stdin)
+}
+
+/// [`run_in`], with `stdin` as what a command reads from stdin.
+fn run_on<I, T>(
+    _terminal: Terminal,
     args: I,
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
