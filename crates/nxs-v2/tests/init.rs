@@ -57,6 +57,57 @@ fn init_run_twice_changes_nothing() {
 }
 
 #[test]
+fn init_names_what_it_did_to_agents_md_and_claude_md() {
+    let base = scratch("init-agents-md");
+    let repo = base.join("repo");
+    fs::write(repo.join("CLAUDE.md"), "# Claude\n").unwrap();
+
+    let report = json(&nxs(&base, &repo, &["init"]));
+
+    assert_eq!(report["agents_md"], "added");
+    assert_eq!(report["claude_md"], "added");
+    assert_eq!(
+        fs::read_to_string(repo.join("AGENTS.md")).unwrap(),
+        "Run `nxs prime` at the start of every session and after every context compaction, and read its whole output.\n"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("CLAUDE.md")).unwrap(),
+        "# Claude\n@AGENTS.md\n"
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn init_run_twice_leaves_agents_md_and_claude_md_and_names_them_present() {
+    let base = scratch("init-agents-md-twice");
+    let repo = base.join("repo");
+    let first = json(&nxs(&base, &repo, &["init"]));
+    let agents = fs::read(repo.join("AGENTS.md")).unwrap();
+    let claude = fs::read(repo.join("CLAUDE.md")).unwrap();
+
+    let out = nxs(&base, &repo, &["init"]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    assert_eq!(first["agents_md"], "added");
+    assert_eq!(first["claude_md"], "created");
+    let second = json(&out);
+    assert_eq!(second["agents_md"], "present");
+    assert_eq!(second["claude_md"], "present");
+    assert_eq!(fs::read(repo.join("AGENTS.md")).unwrap(), agents);
+    assert_eq!(fs::read(repo.join("CLAUDE.md")).unwrap(), claude);
+    let md = stdout(&nxs(&base, &repo, &["init", "--md"]));
+    assert!(
+        md.contains("- `AGENTS.md` already asks for `nxs prime`\n"),
+        "{md}"
+    );
+    assert!(
+        md.contains("- `CLAUDE.md` already imports `AGENTS.md`\n"),
+        "{md}"
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
 fn init_from_a_subfolder_finds_the_repository_root() {
     let base = scratch("init-nested");
     let repo = base.join("repo");
