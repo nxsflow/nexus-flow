@@ -10,7 +10,11 @@ use serde::Serialize;
 
 use crate::output::{Render, Style};
 
+mod done;
 mod show;
+
+pub(super) use done::line;
+pub use done::{Done, Noted, Verb};
 
 /// A ticket as `list` prints it: the first keys of `show`'s record.
 #[derive(Debug, Serialize)]

@@ -46,10 +46,7 @@ impl Render for Next {
         }
         if let Some(first) = tiers.ready.first() {
             text.push('\n');
-            text.push_str(&style.hint(
-                "take one",
-                &format!("nxs ticket claim {}", first.row.key),
-            ));
+            text.push_str(&style.hint("take one", &format!("nxs ticket claim {}", first.row.key)));
         }
         text
     }

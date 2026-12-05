@@ -34,7 +34,11 @@ pub(super) fn screen(record: &Record, style: &Style) -> String {
     ] {
         if !body.trim().is_empty() {
             text.push_str(&format!("\n{heading}\n"));
-            text.push_str(&wrap(body, style.width.saturating_sub(INDENT.len()), INDENT));
+            text.push_str(&wrap(
+                body,
+                style.width.saturating_sub(INDENT.len()),
+                INDENT,
+            ));
         }
     }
     let relations = relations(record, style);
@@ -93,7 +97,9 @@ fn fields(record: &Record, style: &Style) -> String {
         set.push(("Id", Some(row.id.clone())));
         set.push((
             "Holder",
-            row.assignee.as_ref().map(|h| format!("{}:{}", h.kind, h.id)),
+            row.assignee
+                .as_ref()
+                .map(|h| format!("{}:{}", h.kind, h.id)),
         ));
     }
     let set: Vec<(&str, String)> = set
@@ -120,7 +126,11 @@ fn relations(record: &Record, style: &Style) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     let mut named = |name: &str, lines: Vec<String>| {
         for (i, line) in lines.into_iter().enumerate() {
-            let name = if i == 0 { style.dim(name) } else { String::new() };
+            let name = if i == 0 {
+                style.dim(name)
+            } else {
+                String::new()
+            };
             rows.push(vec![name, line]);
         }
     };
@@ -131,7 +141,11 @@ fn relations(record: &Record, style: &Style) -> Vec<Vec<String>> {
         if keys.is_empty() {
             Vec::new()
         } else {
-            vec![keys.iter().map(|k| style.key(k)).collect::<Vec<_>>().join(", ")]
+            vec![keys
+                .iter()
+                .map(|k| style.key(k))
+                .collect::<Vec<_>>()
+                .join(", ")]
         }
     };
     named("Children", keys(&record.children));
@@ -148,10 +162,18 @@ fn relations(record: &Record, style: &Style) -> Vec<Vec<String>> {
     rows
 }
 
-/// A work link in one line: `PR #<n>` for a pull request's URL, the branch, or the artifact's
-/// URL, then its state dimmed.
+/// A work link in one line: what it links, then its state dimmed.
 fn work(w: &WorkRow, style: &Style) -> String {
-    let what = match (w.kind.as_str(), &w.url, &w.branch) {
+    match &w.state {
+        Some(state) => format!("{}  {}", link(w), style.dim(state)),
+        None => link(w),
+    }
+}
+
+/// What a work link links: `PR #<n>` for a pull request's URL, else its kind and its URL or
+/// branch.
+pub(super) fn link(w: &WorkRow) -> String {
+    match (w.kind.as_str(), &w.url, &w.branch) {
         ("pr", Some(url), _) => match url.rsplit_once("/pull/") {
             Some((_, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
                 format!("PR #{n}")
@@ -161,10 +183,6 @@ fn work(w: &WorkRow, style: &Style) -> String {
         (kind, Some(url), _) => format!("{kind} {url}"),
         (kind, None, Some(branch)) => format!("{kind} {branch}"),
         (kind, None, None) => kind.to_owned(),
-    };
-    match &w.state {
-        Some(state) => format!("{what}  {}", style.dim(state)),
-        None => what,
     }
 }
 
@@ -182,7 +200,11 @@ fn timeline(note: &NoteRow, style: &Style) -> String {
     };
     let lead = format!("{INDENT}{when}{INDENT}{who}{INDENT}");
     let hang = " ".repeat(lead.chars().count());
-    let body = wrap(note.body.trim(), style.width.saturating_sub(hang.len()), &hang);
+    let body = wrap(
+        note.body.trim(),
+        style.width.saturating_sub(hang.len()),
+        &hang,
+    );
     format!(
         "{INDENT}{}{INDENT}{who}{INDENT}{}",
         style.dim(&when),

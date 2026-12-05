@@ -52,7 +52,11 @@ fn table(rows: &[Row], style: &Style) -> String {
         ];
         if style.verbose {
             let unset = || style.dim("–");
-            line.push(row.assignee.as_ref().map_or_else(unset, |h| h.name().to_owned()));
+            line.push(
+                row.assignee
+                    .as_ref()
+                    .map_or_else(unset, |h| h.name().to_owned()),
+            );
             line.push(if row.labels.is_empty() {
                 unset()
             } else {
