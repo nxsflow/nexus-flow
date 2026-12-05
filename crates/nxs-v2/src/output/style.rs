@@ -82,3 +82,6 @@ fn failure(msg: &str) -> (&str, Option<String>) {
         None => (msg, None),
     }
 }
+
+#[cfg(test)]
+mod tests;
