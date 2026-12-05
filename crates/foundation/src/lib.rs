@@ -15,6 +15,7 @@ pub mod error;
 pub mod image;
 pub mod manifest;
 pub mod model;
+pub mod moved;
 pub mod reducer;
 pub mod schema;
 pub mod signing;

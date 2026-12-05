@@ -111,6 +111,11 @@ pub struct Store {
     /// with it. Opened beside the db file, so every writer of one workspace signs with one key; an
     /// in-memory store gets one of its own.
     key: ReplicaKey,
+    /// The move this workspace's marker records, when it moved to NoCentralDB (NXS-84): the store
+    /// then holds an in-memory copy of the database, and the file is never written.
+    moved: Option<crate::moved::Moved>,
+    /// Whether [`seal_if_moved`](Store::seal_if_moved) closed the copy to every write.
+    sealed: bool,
 }
 
 impl Store {
@@ -143,13 +148,22 @@ impl Store {
             // an empty log makes the refold it might trigger a no-op.
             migrated_from: 0,
             key,
+            moved: None,
+            sealed: false,
         }
     }
 
     /// File-backed store (opens the same shape across process runs). Fallible: a missing-parent
     /// path, a corrupt file, or a non-sqlite file returns the sqlite error so callers can surface
     /// a handled error instead of panicking.
+    ///
+    /// **A workspace that moved to NoCentralDB is refused** (NXS-84), with the move named: every
+    /// caller of this open may write, and v2 owns the workspace now. A product store, which may
+    /// only read, opens it with [`open_allowing_moved`](Store::open_allowing_moved).
     pub fn open(path: &str, site: i64) -> rusqlite::Result<Store> {
+        if let Some(moved) = moved_marker(path)? {
+            return Err(refused(rusqlite::ffi::SQLITE_ERROR, moved.open_refusal()));
+        }
         let conn = Connection::open(path)?;
         // Wait-on-lock rather than fail instantly with "database is locked" when another opener
         // momentarily holds the WAL writer — e.g. the nexflow.it app, or the MCP server's own
@@ -202,7 +216,108 @@ impl Store {
             emitted_local: false,
             migrated_from,
             key,
+            moved: None,
+            sealed: false,
         })
+    }
+
+    /// [`open`](Store::open), except that a workspace v2's `nxs migrate` moved to NoCentralDB
+    /// opens READ-ONLY instead of being refused (NXS-84, RFC 0008 "The marker"), so its board, its
+    /// memories and its chat threads can still be read with v1.
+    ///
+    /// The database is copied into memory from a connection that cannot write (`query_only`, no
+    /// checkpoint on close), and the copy is opened the ordinary way: the header the move raised is
+    /// set back to the values its marker recorded, and a product's open-time steps (its view DDL, a
+    /// refold of views a sync pull left behind) run on the copy. The file and the directory are
+    /// never written — not even the replica key, which is a throwaway one. The product then calls
+    /// [`seal_if_moved`](Store::seal_if_moved), after which every write is refused, saying why.
+    /// The notice goes to the sink the binary set ([`crate::moved::set_notice_sink`]).
+    pub fn open_allowing_moved(path: &str, site: i64) -> rusqlite::Result<Store> {
+        match moved_marker(path)? {
+            None => Store::open(path, site),
+            Some(moved) => Store::open_moved(path, site, moved),
+        }
+    }
+
+    fn open_moved(path: &str, site: i64, moved: crate::moved::Moved) -> rusqlite::Result<Store> {
+        let mut conn = Connection::open_in_memory()?;
+        {
+            let source = read_only_connection(path)?;
+            rusqlite::backup::Backup::new(&source, &mut conn)?.run_to_completion(
+                std::os::raw::c_int::MAX,
+                WAL_SWITCH_RETRY,
+                None,
+            )?;
+        }
+        conn.execute_batch(RECURSIVE_TRIGGERS)?;
+        if let Some(header) = moved.header {
+            conn.pragma_update(None, "user_version", header.user_version)?;
+            conn.pragma_update(None, "application_id", header.application_id)?;
+        }
+        // The copy holds the header from before the move: one a newer v1 wrote is refused here as
+        // it would have been before the move, with the move named beside it.
+        if let Some(msg) = schema::assess_open(&conn)?.refusal() {
+            return Err(refused(
+                rusqlite::ffi::SQLITE_ERROR,
+                format!("{msg} ({})", moved.notice()),
+            ));
+        }
+        schema::try_apply(&conn)?;
+        let migrated_from = schema::schema_version(&conn)?;
+        schema::migrate(&conn)?;
+        let key = ReplicaKey::generate();
+        crate::trust::seat_replica(&conn, site, key.key_id())?;
+        let clock = high_water_mark(&conn)?;
+        crate::moved::announce(&moved);
+        Ok(Store {
+            conn,
+            site,
+            clock,
+            wall_clock: String::new(),
+            reducers: Vec::new(),
+            views_key: None,
+            write_marker: None,
+            emitted_local: false,
+            migrated_from,
+            key,
+            moved: Some(moved),
+            sealed: false,
+        })
+    }
+
+    /// Close a moved workspace's copy to every write (NXS-84): a product calls this at the end of
+    /// its open, once its own open-time steps have run on the copy. From here on the store's write
+    /// entries refuse with the move named, and any other write through its connection fails as a
+    /// write to a read-only database. A no-op for a workspace that did not move.
+    pub fn seal_if_moved(&mut self) -> rusqlite::Result<()> {
+        if self.moved.is_some() && !self.sealed {
+            self.conn.execute_batch("PRAGMA query_only = ON;")?;
+            self.sealed = true;
+        }
+        Ok(())
+    }
+
+    /// The move this workspace's marker records, when the store opened a workspace that moved to
+    /// NoCentralDB (NXS-84).
+    pub fn moved(&self) -> Option<&crate::moved::Moved> {
+        self.moved.as_ref()
+    }
+
+    /// The refusal of a write to a sealed copy, if this store is one.
+    fn write_refused(&self) -> Option<String> {
+        match (&self.moved, self.sealed) {
+            (Some(moved), true) => Some(moved.write_refusal()),
+            _ => None,
+        }
+    }
+
+    /// Panic for a local write that returned `e`: with the [`WriteRefused`](crate::moved::WriteRefused)
+    /// payload when the workspace moved, so a binary prints the refusal alone; otherwise as before.
+    fn panic_on_write(&self, e: &rusqlite::Error) -> ! {
+        match self.write_refused() {
+            Some(msg) => std::panic::panic_any(crate::moved::WriteRefused(msg)),
+            None => panic!("{}", lock_not_taken(e)),
+        }
     }
 
     /// The schema version this database carried **before** this open migrated it — `0` for a file
@@ -356,7 +471,7 @@ impl Store {
             value,
             author,
         )
-        .unwrap_or_else(|e| panic!("{}", lock_not_taken(&e)))
+        .unwrap_or_else(|e| self.panic_on_write(&e))
     }
 
     /// [`emit`](Self::emit), with the write lock's refusal handed back instead of a panic (nxf
@@ -412,7 +527,7 @@ impl Store {
         author: &str,
     ) -> String {
         self.try_emit_owned(domain, target_kind, prefix, field, op_type, value, author)
-            .unwrap_or_else(|e| panic!("{}", lock_not_taken(&e)))
+            .unwrap_or_else(|e| self.panic_on_write(&e))
     }
 
     /// [`emit_owned`](Self::emit_owned), with the write lock's refusal handed back instead of a
@@ -478,7 +593,7 @@ impl Store {
                 value,
                 author,
             )
-            .unwrap_or_else(|e| panic!("{}", lock_not_taken(&e)));
+            .unwrap_or_else(|e| self.panic_on_write(&e));
         debug_assert!(
             matches!(ingest, Ingest::Deferred),
             "emit_unfolded must build an op no registered reducer folds — this one materialized"
@@ -528,6 +643,12 @@ impl Store {
         //
         // **The one refusal handed back** (nxf 6j6v.3eqa): the lock not taken within the busy
         // timeout. Nothing has been written at this point, so the caller may write again.
+        //
+        // **And a workspace that moved to NoCentralDB** (NXS-84): refused before anything is read,
+        // with the move named.
+        if let Some(msg) = self.write_refused() {
+            return Err(refused(rusqlite::ffi::SQLITE_READONLY, msg));
+        }
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
         self.refresh_clock();
         let op_id = ulid::Ulid::new().to_string();
@@ -1685,6 +1806,49 @@ fn degrade_coordinate_index(conn: &Connection) -> rusqlite::Result<()> {
 /// [`Store::load_image`]), so reading it needs no second bound. It sits HERE, in the one function a
 /// clock is seeded and refreshed from, so the open seed and the per-write refresh cannot drift
 /// apart — and it reads as 0 on every store that has no base.
+/// The marker beside the database at `path`, when the workspace moved to NoCentralDB (NXS-84). A
+/// marker this release cannot read is an error: a workspace that says it moved is never opened as
+/// if it had not.
+fn moved_marker(path: &str) -> rusqlite::Result<Option<crate::moved::Moved>> {
+    let Some(dir) = Path::new(path).parent() else {
+        return Ok(None);
+    };
+    crate::moved::Moved::read(dir).map_err(|msg| refused(rusqlite::ffi::SQLITE_ERROR, msg))
+}
+
+/// A handled SQLite error carrying `msg`, the shape the skew gate's refusal has.
+fn refused(code: std::os::raw::c_int, msg: String) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some(msg))
+}
+
+/// A connection to an existing database file that cannot write it: no CREATE, so a missing file is
+/// an error rather than a new one; and `query_only`. Not `SQLITE_OPEN_READ_ONLY`, which fails on a
+/// WAL file whose `-shm` is gone (the purge's read-only open in `crates/server` does the same).
+///
+/// **A WAL that is there stays as it is**: when the file has one, the connection does not
+/// checkpoint on close, which would move its pages into `db.sqlite`. When it has none, the close
+/// does checkpoint — an empty log, so nothing moves — because that is what removes the `-wal` and
+/// `-shm` files the read itself made, and leaves the directory as it found it.
+fn read_only_connection(path: &str) -> rusqlite::Result<Connection> {
+    use rusqlite::OpenFlags;
+    let had_wal = Path::new(&format!("{path}-wal")).exists();
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.execute_batch("PRAGMA busy_timeout=5000;")?;
+    if had_wal {
+        conn.set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            true,
+        )?;
+    }
+    conn.execute_batch("PRAGMA query_only = ON;")?;
+    Ok(conn)
+}
+
 fn high_water_mark(conn: &Connection) -> rusqlite::Result<i64> {
     conn.query_row(
         "SELECT MAX(

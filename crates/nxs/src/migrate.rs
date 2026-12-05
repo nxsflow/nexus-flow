@@ -60,6 +60,13 @@ pub fn migrate_with(
     ws: &Workspace,
 ) -> Result<MigrateReport> {
     let path = ws.db_path_str()?;
+    // A workspace nexus-flow v2 moved to NoCentralDB (NXS-84) is not raised: v2 owns it now, and the
+    // refusal names the move rather than "upgrade nxs". Before the connection, which could write.
+    if let Some(moved) = nxs_foundation::moved::Moved::read(&ws.dir)
+        .map_err(|msg| NxfError::new(ErrorKind::Conflict, msg))?
+    {
+        return Err(NxfError::new(ErrorKind::Conflict, moved.open_refusal()));
+    }
     let conn = Connection::open(&path).map_err(|e| db_err(&path, e))?;
 
     // Fail-loud BEFORE any write if a newer nxs raised the floor above us (spec §4.3).

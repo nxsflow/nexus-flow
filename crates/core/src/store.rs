@@ -142,8 +142,11 @@ impl Store {
     /// File-backed store. Fallible: a missing-parent path, a corrupt/foreign file, or a workspace
     /// a newer incompatible nxs wrote returns the (handled) sqlite error from the substrate's skew
     /// gate — surfaced before flow touches the file, so a refused open writes nothing.
+    ///
+    /// A workspace that moved to NoCentralDB opens READ-ONLY (NXS-84): see
+    /// [`Substrate::open_allowing_moved`]. Every write to it is refused, saying why.
     pub fn open(path: &str, site: i64) -> rusqlite::Result<Store> {
-        let mut inner = Substrate::open(path, site)?;
+        let mut inner = Substrate::open_allowing_moved(path, site)?;
         let upgraded = schema::try_apply_flow_views(inner.connection())?;
         inner.register_reducer(Box::new(TaskReducer));
         Self::materialize_views(&mut inner, upgraded)?;
@@ -153,6 +156,7 @@ impl Store {
             edge_reads: std::cell::Cell::default(),
         };
         store.migrate_belongs_to_to_parent_edges();
+        store.inner.seal_if_moved()?;
         Ok(store)
     }
 
