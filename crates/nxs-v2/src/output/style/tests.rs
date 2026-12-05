@@ -221,3 +221,27 @@ fn the_style_of_a_terminal_carries_its_colour_width_and_verbose() {
     assert_eq!(style.width, 72);
     assert!(style.verbose);
 }
+
+#[test]
+fn ok_is_green() {
+    assert_eq!(colour().ok("✓ Recorded"), "\x1b[32m✓ Recorded\x1b[0m");
+    assert_eq!(plain().ok("✓ Recorded"), "✓ Recorded");
+}
+
+#[test]
+fn caution_is_yellow() {
+    assert_eq!(colour().caution("! taken"), "\x1b[33m! taken\x1b[0m");
+    assert_eq!(plain().caution("! taken"), "! taken");
+}
+
+#[test]
+fn a_ticket_in_a_list_is_cyan() {
+    assert_eq!(colour().ticket("NXS-330"), "\x1b[36mNXS-330\x1b[0m");
+    assert_eq!(plain().ticket("NXS-330"), "NXS-330");
+}
+
+#[test]
+fn a_title_is_bold_and_underlined() {
+    assert_eq!(colour().title("Decisions"), "\x1b[1;4mDecisions\x1b[0m");
+    assert_eq!(plain().title("Decisions"), "Decisions");
+}
