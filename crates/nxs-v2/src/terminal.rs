@@ -27,15 +27,17 @@ impl Terminal {
     };
 
     /// A terminal when `stdout` is one, `width` columns wide, or [`DEFAULT_WIDTH`] when that is
-    /// not known; `env` reads the process's environment.
+    /// not known; `env` reads the process's environment. Colour is off when `NO_COLOR` is set or
+    /// `TERM` is `dumb`.
     pub fn new(
         stdout: bool,
         width: Option<usize>,
-        _env: impl Fn(&str) -> Option<OsString>,
+        env: impl Fn(&str) -> Option<OsString>,
     ) -> Terminal {
+        let no_color = env("NO_COLOR").is_some() || env("TERM").is_some_and(|t| t == "dumb");
         Terminal {
             stdout,
-            color: stdout,
+            color: stdout && !no_color,
             width: width.unwrap_or(DEFAULT_WIDTH),
         }
     }
