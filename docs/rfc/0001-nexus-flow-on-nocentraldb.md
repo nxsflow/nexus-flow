@@ -231,7 +231,7 @@ Each session on a machine has a database of its own, which syncs like any other 
 - **No read touches the network.** Every read runs against the local database, through an index the model declares (every query in NoCentralDB runs through one). A read that would need data the database does not hold answers from what it holds; it never fetches.
 - **A write commits locally.** It is signed by the member the command runs as and is visible to every later local read at once. Reaching the relay is sync's job, below.
 - **The member a command runs as** is the session's member when `NXS_SESSION` names a running session, otherwise the device's member.
-- **Output stays deterministic.** JSON by default, Markdown with `--md`, with the same ordering and field rules as v1 (the decisions on golden JSON determinism stay in force). The JSON fields of each module are designed in its RFC.
+- **Output stays deterministic.** JSON when stdout is not a terminal (an agent's Bash tool, or a pipe such as `| jq`), and always with `--json`; Markdown with `--md`, in a terminal too; a formatted screen for a person when stdout is a terminal. Only whether stdout is a terminal decides; no environment variable is read. JSON and Markdown keep the same ordering and field rules as v1 (the decisions on golden JSON determinism stay in force). The formatted screen is not a contract: it may change without an RFC, and no agent reads it. The JSON fields of each module are designed in its RFC.
 
 ### Sync
 
@@ -412,3 +412,4 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - 2026-11-30: the NXS-225 codes corrected to the owner's rule: a decision needs a repository space (RFC 0003), so it is refused with `not_a_repository_space`, not `not_a_coordination_space` (NXS-280).
 - 2026-11-30: the owner's answer to NXS-222 (CI builds over a scratch copy of the base lock until NoCentralDB offers a lock-against-lock check) written into the text.
 - 2026-12-01: "Starting pm" says a container never runs `nxs init` or holds device keys, and that `no_key_store` names the steps a cloud session takes instead (NXS-288).
+- 2026-12-05: the owner's answer to NXS-329 (JSON when stdout is not a terminal or with `--json`, Markdown with `--md`, a formatted screen for a person in a terminal) written into the text.

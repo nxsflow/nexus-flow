@@ -6,6 +6,7 @@ use super::keys::KeyError;
 use crate::goals::GoalError;
 use crate::id::SpaceId;
 use crate::members::MemberError;
+use crate::space_kind::WrongSpace;
 use crate::write::WriteError;
 
 /// Why a ticket or a note could not be created or read. A refusal writes nothing.
@@ -104,6 +105,8 @@ pub enum TicketError {
     NotATicketSpace { space: SpaceId },
     /// A key could not be minted or resolved.
     Key(KeyError),
+    /// The store refused the write: the collection does not belong in the space's kind.
+    WrongSpace(WrongSpace),
     /// The store refused the write, or the database failed.
     Database { message: String },
 }
@@ -242,6 +245,7 @@ impl fmt::Display for TicketError {
                 "the space {space} holds no tickets; tickets live in a repository space"
             ),
             TicketError::Key(e) => e.fmt(f),
+            TicketError::WrongSpace(e) => e.fmt(f),
             TicketError::Database { message } => f.write_str(message),
         }
     }
@@ -279,8 +283,11 @@ impl From<MemberError> for TicketError {
 
 impl From<WriteError> for TicketError {
     fn from(e: WriteError) -> Self {
-        TicketError::Database {
-            message: e.to_string(),
+        match e {
+            WriteError::WrongSpace(e) => TicketError::WrongSpace(e),
+            e => TicketError::Database {
+                message: e.to_string(),
+            },
         }
     }
 }
