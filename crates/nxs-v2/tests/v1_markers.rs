@@ -45,7 +45,7 @@ fn init_without_nxs_reports_every_v1_marker_it_found() {
     assert_eq!(report["v1_workspace"], false, "{report}");
     assert_eq!(
         report["v1_markers"],
-        serde_json::json!(["NEXUS_MEMORY.md", ".nxs-personas", "AGENTS.md", "CLAUDE.md"]),
+        serde_json::json!(["NEXUS_MEMORY.md", ".nxs-personas/", "AGENTS.md", "CLAUDE.md"]),
         "{report}"
     );
     fs::remove_dir_all(&base).unwrap();
