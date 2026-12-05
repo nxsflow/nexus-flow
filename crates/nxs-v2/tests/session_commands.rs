@@ -147,19 +147,10 @@ impl Drop for Paired {
     }
 }
 
-/// Runs the device's `nxs <args>`, a sync, which must succeed. A sync that times out with changes
-/// still unconfirmed is run once more, on a new connection: under load the relay at times leaves a
-/// connection's changes unconfirmed until the device reconnects, and then confirms them at once.
-/// That is a fault of sync, not of the commands these tests read with. NXS-317 fixes the fault and
-/// removes this retry.
+/// Runs the device's `nxs <args>`, a sync, which must succeed.
 #[track_caller]
 fn sync(base: &std::path::Path, args: &[&str]) -> Value {
-    let repo = base.join("repo");
-    let mut out = nxs(base, &repo, args);
-    if out.code != 0 && json(&out)["error"]["kind"] == "timeout" {
-        out = nxs(base, &repo, args);
-    }
-    ok(out)
+    ok(nxs(base, &base.join("repo"), args))
 }
 
 #[track_caller]
