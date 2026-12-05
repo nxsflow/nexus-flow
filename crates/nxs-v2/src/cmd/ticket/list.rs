@@ -3,7 +3,8 @@
 //! an array; with it, as an object with the items and the total, and with `--paginate` also the
 //! next page's token and whether the token given restarted, as v1's `list` printed them, in v1's
 //! key order (the owner, NEX-256). The Markdown is a table of the tickets, with the total, the
-//! token and the restart below it when the JSON has them.
+//! token and the restart below it when the JSON has them. In a terminal it prints aligned columns
+//! ([`pretty`]).
 
 use std::path::Path;
 
@@ -14,7 +15,9 @@ use serde::Serialize;
 use super::record::Row;
 use crate::block_on::block_on;
 use crate::error::CliError;
-use crate::output::Render;
+use crate::output::{Render, Style};
+
+mod pretty;
 
 /// The arguments of `nxs ticket list`.
 #[derive(Debug, Args)]
@@ -121,6 +124,11 @@ pub fn listed(page: NextPage, limited: bool, paginate: bool) -> Listed {
 }
 
 impl Render for Listed {
+    /// The tickets in aligned columns, with a footer that counts them by status.
+    fn pretty(&self, style: &Style) -> String {
+        pretty::screen(self, style)
+    }
+
     /// A table of the tickets: key, type, status, priority and title; below it, as a list, the
     /// total, the next page's token and whether the token restarted, those the JSON has.
     fn markdown(&self) -> String {

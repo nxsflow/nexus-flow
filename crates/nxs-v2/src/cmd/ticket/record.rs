@@ -20,10 +20,10 @@ pub struct Row {
     pub(super) status: String,
     resolution: Option<String>,
     pub(super) priority: Option<i64>,
-    assignee: Option<HolderRow>,
-    parent: Option<String>,
-    labels: Vec<String>,
-    due: Option<String>,
+    pub(super) assignee: Option<HolderRow>,
+    pub(super) parent: Option<String>,
+    pub(super) labels: Vec<String>,
+    pub(super) due: Option<String>,
     defer_until: Option<String>,
     created_at: Option<String>,
     updated_at: Option<String>,
@@ -31,8 +31,8 @@ pub struct Row {
     archived_at: Option<String>,
     request: Option<RequestRow>,
     ready: Option<bool>,
-    blocked: Option<bool>,
-    deferred: Option<bool>,
+    pub(super) blocked: Option<bool>,
+    pub(super) deferred: Option<bool>,
     done: Option<bool>,
     on_main: Option<bool>,
     focus: Option<String>,
@@ -63,7 +63,7 @@ pub struct Record {
 }
 
 #[derive(Debug, Serialize)]
-struct HolderRow {
+pub(super) struct HolderRow {
     kind: String,
     id: String,
     role: Option<String>,
@@ -204,6 +204,14 @@ impl ReferenceRow {
             }
         }
         format!("{} {named} ({})", self.kind, about.join(", "))
+    }
+}
+
+impl HolderRow {
+    /// Who holds the ticket, as a person reads it: the holder's role when it has one, else its
+    /// id.
+    pub(super) fn name(&self) -> &str {
+        self.role.as_deref().unwrap_or(&self.id)
     }
 }
 
