@@ -658,3 +658,21 @@ fn the_write_commands_json_stays_as_it_was() {
     assert_eq!(json, nxs(base, &dir, &["ticket", "show", &key]));
     assert_eq!(updated_md, md);
 }
+
+// Colour: the `✓` line in green, the title bold and underlined, keys in lists in cyan.
+
+#[test]
+fn with_colour_the_write_line_is_green_the_title_underlined_and_keys_cyan() {
+    let repo = Repo::new("pretty-colour");
+    let key = repo.create("feature", "Coloured", &[]);
+    let colour = Terminal::new(true, Some(100), |_| None);
+    let (base, dir) = (&repo.base, repo.base.join("repo"));
+
+    let claimed = stdout(&nxs_on(colour, base, &dir, &["ticket", "claim", &key]));
+    let shown = stdout(&nxs_on(colour, base, &dir, &["ticket", "show", &key]));
+    let listed = stdout(&nxs_on(colour, base, &dir, &["ticket", "list"]));
+
+    assert!(claimed.starts_with("\x1b[32m✓ Claimed "), "{claimed:?}");
+    assert!(shown.contains("\x1b[1;4mColoured\x1b[0m"), "{shown:?}");
+    assert!(listed.contains(&format!("\x1b[36m{key}\x1b[0m")), "{listed:?}");
+}
