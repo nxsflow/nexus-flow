@@ -2,7 +2,7 @@
 //! its context is compacted. It has two parts.
 //!
 //! **The role**, through `Engine::session_role`: run as a session, the session's `role`,
-//! `role_file`, `ticket` and `ticket_key` from its signed role record, as keys before `decisions`
+//! `role_file`, `ticket` and `ticket_key` from its role record, as keys before `decisions`
 //! in JSON and under the heading "Role" in Markdown. The record is the only source. A device, a
 //! session without a record and a record without a role get no role block, and the keys are
 //! absent.

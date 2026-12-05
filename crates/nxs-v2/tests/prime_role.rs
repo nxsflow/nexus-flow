@@ -1,5 +1,5 @@
 //! `nxs prime`'s role block (RFC 0003, "`nxs prime`"): run as a session, `nxs prime` prints the
-//! session's `role`, `role_file`, `ticket` and `ticket_key` from its signed role record, as keys
+//! session's `role`, `role_file`, `ticket` and `ticket_key` from its role record, as keys
 //! before `decisions` in JSON, and under "# Role" before "# Decisions in force" in Markdown. The
 //! Markdown's `ticket` line shows the key, or the record's ref when the local copy does not hold
 //! the ticket, and is left out when the record names no ticket. `decisions` is unchanged. Run as
