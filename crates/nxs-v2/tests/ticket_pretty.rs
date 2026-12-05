@@ -211,3 +211,75 @@ fn list_json_and_markdown_stay_as_they_were() {
     assert_eq!(json, nxs(base, &dir, &["ticket", "list"]));
     assert_eq!(md, nxs(base, &dir, &["ticket", "list", "--md"]));
 }
+
+// B2: `next`.
+
+#[test]
+fn next_shows_its_three_tiers_under_headings_with_the_holder_at_the_right_and_a_hint() {
+    let repo = Repo::new("pretty-next");
+    let leaf = repo.create("feature", "Claimed leaf", &["--priority", "P2"]);
+    repo.ok(&["ticket", "claim", &leaf, "--assignee", "account:someone"]);
+    let epic = repo.create("epic", "Started epic", &["--priority", "P3"]);
+    repo.ok(&["ticket", "claim", &epic, "--assignee", "account:someone"]);
+    let child = repo.create("bug", "Its child", &["--parent", &epic]);
+    let open = repo.create("chore", "Open", &["--priority", "P0"]);
+
+    let screen = repo.screen(60, &["ticket", "next"]);
+
+    let child_key = format!("  └ {child}");
+    let k = child_key.chars().count();
+    let room = 60 - (2 + k + 2 + 7 + 2 + 2 + 2) - 2 - "someone".len();
+    let row = |key: &str, kind: &str, pri: &str, title: &str, holder: Option<&str>| {
+        let start = format!("  {}  {}  {}  ", pad(key, k), pad(kind, 7), pad(pri, 2));
+        match holder {
+            Some(holder) => format!("{start}{}  {holder}\n", pad(title, room)),
+            None => format!("{start}{title}\n"),
+        }
+    };
+    let expected = [
+        "In progress — claimed, can close\n".to_owned(),
+        row(&leaf, "feature", "P2", "Claimed leaf", Some("someone")),
+        "\nStarted epics\n".to_owned(),
+        row(&epic, "epic", "P3", "Started epic", Some("someone")),
+        row(&child_key, "bug", "–", "Its child", None),
+        "\nReady\n".to_owned(),
+        row(&open, "chore", "P0", "Open", None),
+        format!("\ntake one: nxs ticket claim {open}\n"),
+    ]
+    .concat();
+    assert_eq!(screen, expected);
+}
+
+#[test]
+fn next_leaves_out_an_empty_tier_and_the_hint_without_a_ready_ticket() {
+    let repo = Repo::new("pretty-next-claimed");
+    let leaf = repo.create("feature", "Claimed leaf", &["--priority", "P2"]);
+    repo.ok(&["ticket", "claim", &leaf, "--assignee", "account:someone"]);
+
+    let screen = repo.screen(60, &["ticket", "next"]);
+
+    assert!(screen.starts_with("In progress — claimed, can close\n"), "{screen}");
+    assert!(!screen.contains("Started epics"), "{screen}");
+    assert!(!screen.contains("Ready"), "{screen}");
+    assert!(!screen.contains("take one"), "{screen}");
+}
+
+#[test]
+fn next_with_nothing_to_take_up_says_so() {
+    let repo = Repo::new("pretty-next-empty");
+
+    assert_eq!(repo.screen(60, &["ticket", "next"]), "nothing to take up\n");
+}
+
+#[test]
+fn next_json_and_markdown_stay_as_they_were() {
+    let repo = Repo::new("pretty-next-formats");
+    repo.create("feature", "One", &[]);
+    let (base, dir) = (&repo.base, repo.base.join("repo"));
+
+    let json = nxs_on(terminal(100), base, &dir, &["ticket", "next", "--json"]);
+    let md = nxs_on(terminal(100), base, &dir, &["ticket", "next", "--md"]);
+
+    assert_eq!(json, nxs(base, &dir, &["ticket", "next"]));
+    assert_eq!(md, nxs(base, &dir, &["ticket", "next", "--md"]));
+}
