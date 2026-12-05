@@ -43,3 +43,4 @@ GENESIS.md describes the target state of the product, not what nexus-flow does t
 - Write production code that no failing test asked for.
 - Work on another ticket, or change files outside your ticket's scope.
 - Keep a promise only in this session: put it on the ticket or the PR.
+- Describe a weakness you found and did not fix in a PR, a commit, a code comment, a decision file or a public issue. Send it to pm in a message instead.
