@@ -18,6 +18,7 @@ const GREEN: &str = "32";
 const YELLOW: &str = "33";
 const MAGENTA: &str = "35";
 const CYAN: &str = "36";
+const BOLD_UNDERLINE: &str = "1;4";
 
 /// The look of the pretty format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +59,33 @@ impl Style {
     /// `text` dimmed: what a person reads second.
     pub fn dim(&self, text: &str) -> String {
         self.paint(DIM, text)
+    }
+
+    /// `text` in green: what went well, such as `✓ Recorded` or "in force".
+    pub fn ok(&self, text: &str) -> String {
+        self.paint(GREEN, text)
+    }
+
+    /// `text` in red: what failed inside a screen, where [`Style::error`]'s three stderr lines
+    /// do not fit.
+    pub fn failed(&self, text: &str) -> String {
+        self.paint(RED, text)
+    }
+
+    /// `text` in yellow: a caution inside a screen, such as a `!` line, where
+    /// [`Style::warning`]'s whole stderr line does not fit.
+    pub fn caution(&self, text: &str) -> String {
+        self.paint(YELLOW, text)
+    }
+
+    /// A ticket's key in a list, in cyan.
+    pub fn ticket(&self, key: &str) -> String {
+        self.paint(CYAN, key)
+    }
+
+    /// A screen's title, bold and underlined.
+    pub fn title(&self, text: &str) -> String {
+        self.paint(BOLD_UNDERLINE, text)
     }
 
     /// A key, such as a ticket's `NXS-330`, in bold.
