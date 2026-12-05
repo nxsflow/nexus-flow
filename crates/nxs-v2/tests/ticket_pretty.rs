@@ -283,3 +283,148 @@ fn next_json_and_markdown_stay_as_they_were() {
     assert_eq!(json, nxs(base, &dir, &["ticket", "next"]));
     assert_eq!(md, nxs(base, &dir, &["ticket", "next", "--md"]));
 }
+
+// B3: `show`.
+
+/// A closed dependency, an epic, and a claimed ticket under it with labels, texts, a note and a
+/// PR: the ticket's key, the dependency's, the epic's, and the note's author, whose account
+/// fingerprint the screen cuts to its first eight characters.
+fn shown_ticket(repo: &Repo) -> (String, String, String, String) {
+    let dep = repo.create("bug", "Retry once after a reset", &["--priority", "P1"]);
+    repo.ok(&[
+        "ticket",
+        "work",
+        &dep,
+        "--pr",
+        "https://github.com/o/r/pull/1",
+        "--state",
+        "merged",
+    ]);
+    repo.ok(&["ticket", "close", &dep, "--reason", "Done"]);
+    let epic = repo.create("epic", "Sync hardening", &[]);
+    let key = repo.create(
+        "bug",
+        "Drain the request body",
+        &[
+            "--priority",
+            "P1",
+            "--parent",
+            &epic,
+            "--label",
+            "sync",
+            "--label",
+            "tests",
+            "--depends-on",
+            &dep,
+            "--design",
+            "Read first.",
+            "--dod",
+            "The gate reads the body.",
+        ],
+    );
+    repo.ok(&["ticket", "claim", &key, "--assignee", "account:coder"]);
+    let note = repo.ok(&["ticket", "note", &key, "Accept the rare error"]);
+    repo.ok(&[
+        "ticket",
+        "work",
+        &key,
+        "--pr",
+        "https://github.com/o/r/pull/355",
+    ]);
+    let author = note["created_by"].as_str().unwrap()[..8].to_owned();
+    (key, dep, epic, author)
+}
+
+#[test]
+fn show_prints_a_header_the_fields_the_texts_the_relations_and_the_notes() {
+    let repo = Repo::new("pretty-show");
+    let (key, dep, epic, author) = shown_ticket(&repo);
+
+    let screen = repo.screen(60, &["ticket", "show", &key]);
+
+    let k = epic.len().max("just now".len());
+    let expected = [
+        format!("{key}  bug · P1 · ● in progress · held by coder\n"),
+        "Drain the request body\n\n".to_owned(),
+        format!(
+            "{}  {}  {}  sync, tests\n",
+            pad("  Parent", 9),
+            pad(&epic, k),
+            pad("Labels", 7)
+        ),
+        format!(
+            "{}  {}  {}  just now\n",
+            pad("  Created", 9),
+            pad("just now", k),
+            pad("Updated", 7)
+        ),
+        "\nDescription\n  Why it exists\n".to_owned(),
+        "\nDesign\n  Read first.\n".to_owned(),
+        "\nDone when\n  The gate reads the body.\n".to_owned(),
+        format!("\nDepends on  {dep}  ✓ done\n"),
+        "Work        PR #355  open\n".to_owned(),
+        format!("\nNotes\n  just now  {author}  Accept the rare error\n"),
+    ]
+    .concat();
+    assert_eq!(screen, expected);
+}
+
+#[test]
+fn show_wraps_a_text_to_the_width_and_indents_it() {
+    let repo = Repo::new("pretty-show-wrap");
+    let text = "The snapshot-bearer gate answers 401 before the body arrives, \
+                so the client sees a reset instead of the refusal";
+    let key = repo.create("bug", "Wrap", &["--design", text]);
+
+    let screen = repo.screen(40, &["ticket", "show", &key]);
+
+    let design: Vec<&str> = screen
+        .lines()
+        .skip_while(|l| *l != "Design")
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
+        .collect();
+    assert!(design.len() > 1, "{screen}");
+    assert!(design.iter().all(|l| l.chars().count() <= 40), "{screen}");
+    let words: Vec<&str> = design.iter().flat_map(|l| l.split_whitespace()).collect();
+    assert_eq!(words.join(" "), text);
+}
+
+#[test]
+fn show_leaves_the_object_id_to_verbose() {
+    let repo = Repo::new("pretty-show-verbose");
+    let created = repo.ok(&[
+        "ticket",
+        "create",
+        "--type",
+        "chore",
+        "--title",
+        "Plain",
+        "--description",
+        "Why",
+    ]);
+    let (key, id) = (
+        created["key"].as_str().unwrap(),
+        created["id"].as_str().unwrap(),
+    );
+
+    let plain = repo.screen(100, &["ticket", "show", key]);
+    let verbose = repo.screen(100, &["-v", "ticket", "show", key]);
+
+    assert!(plain.starts_with(&format!("{key}  chore · ○ open\nPlain\n")), "{plain}");
+    assert!(!plain.contains(id), "{plain}");
+    assert!(verbose.lines().any(|l| l.contains("Id") && l.contains(id)), "{verbose}");
+}
+
+#[test]
+fn show_json_and_markdown_stay_as_they_were() {
+    let repo = Repo::new("pretty-show-formats");
+    let key = repo.create("feature", "One", &[]);
+    let (base, dir) = (&repo.base, repo.base.join("repo"));
+
+    let json = nxs_on(terminal(100), base, &dir, &["ticket", "show", &key, "--json"]);
+    let md = nxs_on(terminal(100), base, &dir, &["ticket", "show", &key, "--md"]);
+
+    assert_eq!(json, nxs(base, &dir, &["ticket", "show", &key]));
+    assert_eq!(md, nxs(base, &dir, &["ticket", "show", &key, "--md"]));
+}
