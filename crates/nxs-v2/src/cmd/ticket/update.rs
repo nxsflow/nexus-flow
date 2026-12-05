@@ -13,7 +13,7 @@ use std::io::Read;
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, Options, TicketUpdate};
+use nexus_flow_seam::{DataDirError, Options, TicketUpdate};
 
 use super::read_stdin;
 use super::record::Record;
@@ -93,7 +93,7 @@ pub fn run(
         add_label: args.add_label,
         remove_label: args.remove_label,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     Ok(block_on(engine.ticket_update(&args.key, update))?.into())
 }
 

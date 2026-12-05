@@ -2,7 +2,8 @@
 //! the seam's `init`, which ends with the factory's install and GENESIS's create (RFC 0006, RFC
 //! 0004), and prints what it did to the space, followed by the two installs' reports as `nxs
 //! factory install` and `nxs genesis create` print them (NEX-243). It names the identity of the
-//! device's account, which a relay's allowlist admits it by (NXS-294).
+//! device's account, which a relay's allowlist admits it by (NXS-294), and the files only v1
+//! writes into the tree, in a checkout of a v1 repository without `.nxs/` (NXS-290).
 
 use std::path::Path;
 
@@ -27,6 +28,9 @@ pub struct Init {
     sync: &'static str,
     /// Whether the root holds a v1 workspace, `.nxs/`, which was left as it was.
     v1_workspace: bool,
+    /// The files only v1 writes into the tree that the root holds, as paths relative to it
+    /// (RFC 0008); empty in a repository that never used v1.
+    v1_markers: Vec<String>,
     /// The identity of the device's account, 64 lowercase hex digits, by which a relay's
     /// allowlist admits it; `null` while the device waits to be paired.
     account_identity: Option<String>,
@@ -65,6 +69,7 @@ impl From<&Report> for Init {
                 SyncMode::Relay => "relay",
             },
             v1_workspace: report.v1_workspace,
+            v1_markers: report.v1_markers.clone(),
             account_identity: report.account_identity.clone(),
             factory: Install::from(&report.factory),
             genesis: Create::from(&report.genesis),
@@ -99,6 +104,12 @@ impl Render for Init {
                 "the v1 data in `.nxs/` was not moved into the space and is left as it was"
                     .to_owned(),
             );
+        } else if !self.v1_markers.is_empty() {
+            let markers: Vec<String> = self.v1_markers.iter().map(|m| format!("`{m}`")).collect();
+            lines.push(format!(
+                "this repository was used with v1 ({}), but its v1 workspace `.nxs/` is not in this checkout; run `nxs migrate` where `.nxs/` is",
+                markers.join(", ")
+            ));
         }
         if self.created {
             lines.push(
