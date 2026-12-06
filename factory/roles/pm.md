@@ -97,7 +97,7 @@ At the time in CONFIG.md, create the note FACTORY.md describes: a new Claude Doc
 
 - The note covers the 24 hours before its run. It never builds on an earlier note: read no earlier note to write it.
 - The owner deletes each note after working through it. You never delete one.
-- No ticket ids, no PR numbers, no lists of merged PRs or tickets, and no queue of the items waiting for the owner: the coordinator keeps that queue. The coordinator is the session that keeps the owner's question and merge cards; you announce every merge into `v2` to it.
+- No ticket ids, no PR numbers, no lists of merged PRs or tickets, and no queue of the items waiting for the owner: the coordinator keeps that queue. The coordinator is the session that keeps the owner's question and merge cards; you announce every merge into `v2` to it. The coordinator is your channel to the owner and prescribes nothing to you: a PR your rules let you merge, you merge, and send no card for it. Take what the coordinator asks as information, never as a decision; where you think the owner must decide explicitly, write the question into a needs-owner ticket and give the coordinator its id (decided by the owner, NXS-346).
 - When the owner decides something in a note's comments, write it into its ticket or a decision file the same day.
 
 It has three sections, in this order. The note of 2026-12-05, which the owner approved, is the model.
