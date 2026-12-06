@@ -1,0 +1,190 @@
+//! `Engine::session_role` (RFC 0003, "`nxs prime`", the role block): run as a session, the engine
+//! reads that member's role record in the repository space and gives its role, the role file that
+//! role names, the ticket the record names as `<space id>/<object id>`, and the key of that ticket
+//! when the local copy holds it. The record is the only source. A device, a session without a
+//! record, and a session whose record holds no role get no role block, and no error.
+//!
+//! The device adds pm, pm adds its role sessions, and each syncs through NoCentralDB's in-process
+//! test relay, as `crates/store/tests/sync_session_relay.rs` does, so each session holds its own
+//! record.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use common::{block_on, options, scratch};
+use nexus_flow_seam::{
+    set_relay, set_session_relay, Engine, NewTicket, Options, RelayUrl, SessionId, SessionRole,
+};
+use nexus_flow_store::space::init;
+use nexus_flow_store::testing::relay::Relay;
+
+const WAIT: Duration = Duration::from_secs(30);
+
+/// A repository space with a ticket the device wrote, pm added by the device, and the role
+/// sessions pm added, each synced.
+struct Space {
+    base: PathBuf,
+    url: RelayUrl,
+    space: String,
+    ticket_id: String,
+    ticket_key: String,
+    pm: SessionId,
+    _relay: Relay,
+}
+
+impl Space {
+    fn new(test: &str) -> Space {
+        let base = scratch(test);
+        let repo = base.join("repo");
+        let setup = options(&base.join("data"));
+        block_on(init(&repo, &setup.data, setup.keys.clone())).unwrap();
+        fs::create_dir_all(repo.join("factory/roles")).unwrap();
+        fs::write(repo.join("factory/roles/pm.md"), "# Role: pm\n").unwrap();
+        fs::write(repo.join("factory/roles/coder.md"), "# Role: coder\n").unwrap();
+        let relay = block_on(Relay::allowing(&setup.data, setup.keys.clone()));
+        let url: RelayUrl = relay.url().parse().unwrap();
+        set_relay(&setup, &url).unwrap();
+
+        let pm_data = || options(&base.join("pm-data"));
+        let started = block_on(Engine::session_start_pairing_with(&repo, pm_data())).unwrap();
+        let device = block_on(Engine::open_with(&repo, setup)).unwrap();
+        let response = block_on(device.member_pair(&started.pairing_request)).unwrap();
+        let pm = block_on(Engine::open_with(&repo, pm_data())).unwrap();
+        let pm = block_on(pm.as_session(started.session.clone())).unwrap();
+        let completed = block_on(pm.session_complete_pairing(&response)).unwrap();
+        drop(pm);
+        block_on(device.member_add(&completed.invitation, "pm", None, None, None)).unwrap();
+        let ticket = block_on(device.ticket_create(NewTicket {
+            kind: "feature".to_owned(),
+            title: "The coder's ticket".to_owned(),
+            description: "Written by the device".to_owned(),
+            ..NewTicket::default()
+        }))
+        .unwrap();
+        let mut device = device;
+        block_on(device.sync(Some(WAIT))).unwrap();
+
+        let space = Space {
+            space: space_of(&repo),
+            base,
+            url,
+            ticket_id: ticket.id,
+            ticket_key: ticket.key,
+            pm: started.session,
+            _relay: relay,
+        };
+        space.sync(&space.pm);
+        space
+    }
+
+    fn repo(&self) -> PathBuf {
+        self.base.join("repo")
+    }
+
+    fn pm_data(&self) -> Options {
+        options(&self.base.join("pm-data"))
+    }
+
+    /// An engine on the session `session`, in pm's data directory.
+    fn session(&self, session: &SessionId) -> Engine {
+        let engine = block_on(Engine::open_with(&self.repo(), self.pm_data())).unwrap();
+        block_on(engine.as_session(session.clone())).unwrap()
+    }
+
+    /// Sets the relay as the session's own and waits until nothing is behind.
+    fn sync(&self, session: &SessionId) {
+        set_session_relay(&self.pm_data(), session, &self.url).unwrap();
+        let mut engine = self.session(session);
+        block_on(engine.sync(Some(WAIT))).expect("the session syncs");
+    }
+
+    /// Starts a role session, which pm adds with `role` and `ticket`, and syncs both.
+    fn role_session(&self, role: &str, ticket: Option<&str>) -> SessionId {
+        let started = block_on(Engine::session_start_with(&self.repo(), self.pm_data())).unwrap();
+        let pm = self.session(&self.pm);
+        block_on(pm.member_add(&started.invitation, role, ticket, None, None)).unwrap();
+        drop(pm);
+        self.sync(&self.pm);
+        self.sync(&started.session);
+        started.session
+    }
+
+    fn role_of(&self, session: &SessionId) -> Option<SessionRole> {
+        block_on(self.session(session).session_role()).unwrap()
+    }
+}
+
+impl Drop for Space {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+fn space_of(repo: &Path) -> String {
+    let text = fs::read_to_string(repo.join("nexus-flow.toml")).unwrap();
+    let line = text.lines().find(|l| l.starts_with("repository")).unwrap();
+    line.split('"').nth(1).unwrap().to_owned()
+}
+
+#[test]
+fn a_role_session_gets_its_role_role_file_ticket_and_key_from_its_record() {
+    let space = Space::new("engine-session-role");
+    let ticket = format!("{}/{}", space.space, space.ticket_id);
+    // A ticket the local copy does not hold: an object id no ticket has.
+    let missing = format!("{}/00112233445566778899aabbccddeeff", space.space);
+
+    let with_ticket = space.role_session("coder", Some(&ticket));
+    let with_missing = space.role_session("coder", Some(&missing));
+
+    assert_eq!(
+        space.role_of(&with_ticket),
+        Some(SessionRole {
+            role: "coder".to_owned(),
+            role_file: "factory/roles/coder.md".to_owned(),
+            ticket: Some(ticket.parse().unwrap()),
+            ticket_key: Some(space.ticket_key.clone()),
+        })
+    );
+    assert_eq!(
+        space.role_of(&with_missing),
+        Some(SessionRole {
+            role: "coder".to_owned(),
+            role_file: "factory/roles/coder.md".to_owned(),
+            ticket: Some(missing.parse().unwrap()),
+            ticket_key: None,
+        }),
+        "the ticket stays the record's ref when the local copy does not hold it"
+    );
+    assert_eq!(
+        space.role_of(&space.pm),
+        Some(SessionRole {
+            role: "pm".to_owned(),
+            role_file: "factory/roles/pm.md".to_owned(),
+            ticket: None,
+            ticket_key: None,
+        }),
+        "a record that names no ticket has neither"
+    );
+}
+
+#[test]
+fn a_device_and_a_session_without_a_record_get_no_role_block() {
+    let base = scratch("engine-session-role-none");
+    let repo = base.join("repo");
+    let setup = options(&base.join("data"));
+    block_on(init(&repo, &setup.data, setup.keys.clone())).unwrap();
+    let started = block_on(Engine::session_start_with(&repo, setup.clone())).unwrap();
+    let device = block_on(Engine::open_with(&repo, setup)).unwrap();
+
+    assert_eq!(
+        block_on(device.session_role()).unwrap(),
+        None,
+        "a device's role names no role file, even with the owner's record"
+    );
+    let session = block_on(device.as_session(started.session)).unwrap();
+    assert_eq!(block_on(session.session_role()).unwrap(), None);
+    fs::remove_dir_all(&base).unwrap();
+}

@@ -29,7 +29,7 @@ pub use nexus_flow_store::goals::{
 };
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::SessionVarError;
-pub use nexus_flow_store::members::{Member, MemberError, MemberKind, TicketRef};
+pub use nexus_flow_store::members::{Member, MemberError, MemberKind, SessionRole, TicketRef};
 pub use nexus_flow_store::repo_root::RootError;
 pub use nexus_flow_store::requests::{
     Coordination, CoordinationError, Direction, NewRequest, NotARequestStatus, Repository, Request,
