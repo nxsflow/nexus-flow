@@ -164,13 +164,15 @@ fn prime_of(file: &str, prime: &Value) -> Result<PrimeBlock, RoleFileError> {
                     ),
                 ))
             }
-            None => return Err(invalid(
-                file,
-                format_args!(
+            None => {
+                return Err(invalid(
+                    file,
+                    format_args!(
                     "prime has a key that is {}, not a name: it takes tickets, limit and topics",
                     kind(key)
                 ),
-            )),
+                ))
+            }
         }
     }
     let tickets = match prime.get("tickets") {
@@ -188,26 +190,29 @@ fn prime_of(file: &str, prime: &Value) -> Result<PrimeBlock, RoleFileError> {
         None => None,
         Some(limit) => Some(limit_of(file, limit)?),
     };
-    let tickets =
-        match (tickets, limit) {
-            (None, None) => None,
-            (Some(Tickets::Own), None) => Some(PrimeTickets::Own),
-            (Some(Tickets::Next), limit) => Some(PrimeTickets::Next {
-                limit: limit.unwrap_or(DEFAULT_LIMIT),
-            }),
-            (Some(Tickets::Own), Some(_)) => return Err(invalid(
+    let tickets = match (tickets, limit) {
+        (None, None) => None,
+        (Some(Tickets::Own), None) => Some(PrimeTickets::Own),
+        (Some(Tickets::Next), limit) => Some(PrimeTickets::Next {
+            limit: limit.unwrap_or(DEFAULT_LIMIT),
+        }),
+        (Some(Tickets::Own), Some(_)) => {
+            return Err(invalid(
                 file,
                 format_args!(
                     "prime.limit is given with tickets: own; it is allowed only with tickets: next"
                 ),
-            )),
-            (None, Some(_)) => return Err(invalid(
+            ))
+        }
+        (None, Some(_)) => {
+            return Err(invalid(
                 file,
                 format_args!(
                     "prime.limit is given without tickets; it is allowed only with tickets: next"
                 ),
-            )),
-        };
+            ))
+        }
+    };
     let topics = match prime.get("topics") {
         None => Vec::new(),
         Some(topics) => topics_of(file, topics)?,

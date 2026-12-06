@@ -7,6 +7,7 @@
 //! member, a session without a record, and a session whose record holds no role (one only
 //! `nxs member retag` wrote) have no role block.
 
+use super::prime_block::{PrimeBlock, RoleFileError};
 use super::record::{self, Record};
 use super::{MemberError, TicketRef};
 use crate::opened::Opened;
@@ -24,6 +25,12 @@ pub struct SessionRole {
     /// The key of that ticket, as `nxs ticket show` prints it, read from the local copy; `None`
     /// when the record names no ticket or the local copy does not hold it.
     pub ticket_key: Option<String>,
+    /// The role file's `prime` block in the working tree; `None` when the file has none, or an
+    /// invalid one.
+    pub prime: Option<PrimeBlock>,
+    /// Why the role file gave no `prime` block: it is missing from the working tree, or its block
+    /// is invalid. `None` otherwise.
+    pub role_file_error: Option<RoleFileError>,
 }
 
 /// The role block of the session `opened` runs as; `None` for the device's member, for a session
@@ -63,6 +70,8 @@ pub async fn session_role(opened: &Opened) -> Result<Option<SessionRole>, Member
         role,
         ticket,
         ticket_key,
+        prime: None,
+        role_file_error: None,
     }))
 }
 
