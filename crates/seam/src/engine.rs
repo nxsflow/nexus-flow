@@ -484,7 +484,9 @@ impl Engine {
     /// role record in the repository space gives it, the role file `factory/roles/<role>.md`, the
     /// ticket the record names and that ticket's key when the local copy holds it. The record is
     /// the only source. `None`, not an error, for the device's member, a session without a record
-    /// and a record without a role. It reads the local copy only.
+    /// and a record without a role. With a role, it reads the role file's `prime` block in the
+    /// working tree: `prime` when it is valid, `role_file_error` when the file is missing or the
+    /// block invalid. It reads the local copy and that one file only.
     pub async fn session_role(&self) -> Result<Option<SessionRole>, Error> {
         Ok(members::session_role(&self.opened).await?)
     }
