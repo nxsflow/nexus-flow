@@ -46,6 +46,7 @@ use crate::write::WriteError;
 mod owner;
 mod pair;
 pub(crate) mod paired;
+pub mod prime_block;
 pub(crate) mod record;
 mod retag;
 mod role_file;
