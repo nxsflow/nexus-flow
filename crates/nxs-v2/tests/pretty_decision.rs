@@ -264,12 +264,16 @@ fn prime_prints_the_decisions_in_force_as_the_index_does() {
     let current = repo.on(plain(100), &["decision", "list", "--current"]);
 
     assert_eq!(prime.code, 0, "{}", stderr(&prime));
-    assert_eq!(stdout(&prime), stdout(&current));
+    let after_usage = stdout(&prime)
+        .split_once("\n\nDecisions in force (1)\n")
+        .map(|(usage, _)| usage.len() + 2)
+        .expect("the decisions after the usage part");
     assert!(
-        stdout(&prime).starts_with("Decisions in force (1)\n"),
+        stdout(&prime).starts_with("Using nxs\n"),
         "{}",
         stdout(&prime)
     );
+    assert_eq!(&stdout(&prime)[after_usage..], stdout(&current));
 }
 
 #[test]
@@ -278,7 +282,11 @@ fn prime_without_a_decision_says_none_is_in_force() {
 
     let out = repo.on(plain(80), &["prime"]);
 
-    assert_eq!(stdout(&out), "Decisions in force (0)\n");
+    assert!(
+        stdout(&out).ends_with("\n\nDecisions in force (0)\n"),
+        "{}",
+        stdout(&out)
+    );
 }
 
 #[test]
