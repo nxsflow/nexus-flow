@@ -1,7 +1,7 @@
 //! `nxs prime` (RFC 0003, "`nxs prime`"): what a session reads before it starts, and again after
 //! its context is compacted. It has three parts, in this order.
 //!
-//! **The usage**, from `usage`: one fixed text per module, compiled into the binary, under the
+//! **The usage**, through `Engine::usage`: one fixed text per module, compiled into the binary, under the
 //! key `usage` in JSON and the heading "Using nxs" in Markdown. It is the same with or without a
 //! role block, and before the first sync.
 //!
@@ -19,7 +19,7 @@
 
 use std::path::Path;
 
-use nexus_flow_seam::{DataDirError, Options, SessionRole};
+use nexus_flow_seam::{DataDirError, Engine, Options, SessionRole};
 use serde::Serialize;
 
 mod usage;
@@ -36,7 +36,7 @@ use crate::output::{Render, Style};
 /// "Decisions in force".
 #[derive(Debug, Serialize)]
 pub struct Prime {
-    usage: &'static [usage::ModuleUsage],
+    usage: Vec<usage::Usage>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     role: Option<Role>,
     #[serde(flatten)]
@@ -101,7 +101,7 @@ impl Render for Prime {
             Some(role) => format!("{}\n", role.markdown()),
             None => String::new(),
         };
-        let usage = usage::markdown(self.usage);
+        let usage = usage::markdown(&self.usage);
         let lines = self.decisions.markdown();
         if lines.is_empty() {
             return format!("{usage}{role}# Decisions in force\n");
@@ -116,7 +116,7 @@ impl Render for Prime {
             Some(role) => format!("{}\n", role.pretty(style)),
             None => String::new(),
         };
-        let usage = usage::pretty(self.usage, style);
+        let usage = usage::pretty(&self.usage, style);
         format!("{usage}{role}{}", self.decisions.pretty(style))
     }
 }
@@ -130,7 +130,7 @@ pub fn run(
     let role = block_on(engine.session_role())?.map(Role::from);
     let rules = block_on(engine.rules_in_force())?;
     Ok(Prime {
-        usage: &usage::USAGE,
+        usage: Engine::usage().iter().map(usage::Usage::from).collect(),
         role,
         decisions: index(&engine, rules)?,
     })
@@ -153,7 +153,7 @@ mod tests {
     /// decisions after the heading "Using nxs"; `tests/prime_usage.rs` holds the texts.
     fn prime(role: Option<Role>) -> Prime {
         Prime {
-            usage: &[],
+            usage: Vec::new(),
             role,
             decisions: List {
                 decisions: Vec::new(),

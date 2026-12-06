@@ -9,6 +9,7 @@ pub mod install;
 pub mod merge_gate;
 mod requests;
 mod tickets;
+mod usage;
 mod wrong_space;
 
 pub use engine::{set_relay, set_relay_from_env, set_session_relay, Engine, Error, Options};
@@ -50,6 +51,7 @@ pub use nexus_flow_store::tickets::{
     NewReference, NewTicket, NewWork, NextPage, Note, Reference, RootOutcome, Ticket, TicketClose,
     TicketError, TicketQuery, TicketRequest, TicketUpdate, WorkLink,
 };
+pub use usage::ModuleUsage;
 pub use wrong_space::coordination_wrong_space;
 
 /// The store's test helpers, for the tests of the crates above the seam: invitations of members
