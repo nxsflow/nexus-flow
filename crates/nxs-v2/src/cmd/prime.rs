@@ -1,5 +1,9 @@
 //! `nxs prime` (RFC 0003, "`nxs prime`"): what a session reads before it starts, and again after
-//! its context is compacted. It has two parts.
+//! its context is compacted. It has three parts, in this order.
+//!
+//! **The usage**, from `usage`: one fixed text per module, compiled into the binary, under the
+//! key `usage` in JSON and the heading "Using nxs" in Markdown. It is the same with or without a
+//! role block, and before the first sync.
 //!
 //! **The role**, through `Engine::session_role`: run as a session, the session's `role`,
 //! `role_file`, `ticket` and `ticket_key` from its role record, as keys before `decisions`
@@ -18,17 +22,21 @@ use std::path::Path;
 use nexus_flow_seam::{DataDirError, Options, SessionRole};
 use serde::Serialize;
 
+mod usage;
+
 use super::decision::list::index;
 use super::decision::record::{Line, List};
 use crate::block_on::block_on;
 use crate::error::CliError;
 use crate::output::{Render, Style};
 
-/// What `nxs prime` prints: `{ "role": …, "role_file": …, "ticket": …, "ticket_key": …,
-/// "decisions": [ … ] }` in JSON, the role keys only with a role block, and in Markdown the role
-/// block under "Role", then the index lines under "Decisions in force".
+/// What `nxs prime` prints: `{ "usage": [ … ], "role": …, "role_file": …, "ticket": …,
+/// "ticket_key": …, "decisions": [ … ] }` in JSON, the role keys only with a role block, and in
+/// Markdown the usage under "Using nxs", the role block under "Role", then the index lines under
+/// "Decisions in force".
 #[derive(Debug, Serialize)]
 pub struct Prime {
+    usage: &'static [usage::ModuleUsage],
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     role: Option<Role>,
     #[serde(flatten)]
@@ -93,25 +101,27 @@ impl Render for Prime {
             Some(role) => format!("{}\n", role.markdown()),
             None => String::new(),
         };
+        let usage = usage::markdown(self.usage);
         let lines = self.decisions.markdown();
         if lines.is_empty() {
-            return format!("{role}# Decisions in force\n");
+            return format!("{usage}{role}# Decisions in force\n");
         }
-        format!("{role}# Decisions in force\n\n{lines}")
+        format!("{usage}{role}# Decisions in force\n\n{lines}")
     }
 
-    /// The role block under "Role", one labelled row per field, then the decisions in force as
-    /// `nxs decision list --current` prints them for a person.
+    /// The usage under "Using nxs", the role block under "Role", one labelled row per field, then
+    /// the decisions in force as `nxs decision list --current` prints them for a person.
     fn pretty(&self, style: &Style) -> String {
         let role = match &self.role {
             Some(role) => format!("{}\n", role.pretty(style)),
             None => String::new(),
         };
-        format!("{role}{}", self.decisions.pretty(style))
+        let usage = usage::pretty(self.usage, style);
+        format!("{usage}{role}{}", self.decisions.pretty(style))
     }
 }
 
-/// Reads the session's role block and the decisions in force from the local copy.
+/// The usage, then the session's role block and the decisions in force from the local copy.
 pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
@@ -120,6 +130,7 @@ pub fn run(
     let role = block_on(engine.session_role())?.map(Role::from);
     let rules = block_on(engine.rules_in_force())?;
     Ok(Prime {
+        usage: &usage::USAGE,
         role,
         decisions: index(&engine, rules)?,
     })
@@ -138,13 +149,23 @@ mod tests {
         }
     }
 
+    /// A prime with no module in its usage part, so the screen shows the role block and the
+    /// decisions after the heading "Using nxs"; `tests/prime_usage.rs` holds the texts.
     fn prime(role: Option<Role>) -> Prime {
         Prime {
+            usage: &[],
             role,
             decisions: List {
                 decisions: Vec::new(),
             },
         }
+    }
+
+    /// The screen after its usage part, which has no module here.
+    fn after_usage(screen: &str) -> &str {
+        screen
+            .strip_prefix("Using nxs\n\n")
+            .unwrap_or_else(|| panic!("the usage part first: {screen}"))
     }
 
     fn coder(ticket: Option<&str>, ticket_key: Option<&str>) -> Role {
@@ -161,7 +182,7 @@ mod tests {
         let screen = prime(Some(coder(Some("5d0e/a03e"), Some("NXS-336")))).pretty(&plain());
 
         assert_eq!(
-            screen,
+            after_usage(&screen),
             "Role\n\
              \x20 role       coder\n\
              \x20 role file  factory/roles/coder.md\n\
@@ -175,6 +196,7 @@ mod tests {
     fn the_screens_ticket_falls_back_to_the_ref_and_is_left_out_without_one() {
         let by_ref = prime(Some(coder(Some("5d0e/a03e"), None))).pretty(&plain());
         let none = prime(Some(coder(None, None))).pretty(&plain());
+        let none = after_usage(&none);
 
         assert!(by_ref.contains("  ticket     5d0e/a03e\n"), "{by_ref}");
         assert!(!none.contains("ticket"), "{none}");
@@ -185,7 +207,9 @@ mod tests {
     }
 
     #[test]
-    fn without_a_role_block_the_screen_is_the_decisions_alone() {
-        assert_eq!(prime(None).pretty(&plain()), "Decisions in force (0)\n");
+    fn without_a_role_block_the_screen_is_the_usage_then_the_decisions() {
+        let screen = prime(None).pretty(&plain());
+
+        assert_eq!(after_usage(&screen), "Decisions in force (0)\n");
     }
 }

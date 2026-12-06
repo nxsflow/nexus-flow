@@ -1,8 +1,8 @@
 //! `nxs prime` (RFC 0003, "`nxs prime`"): its decisions part is the index of the decisions in
 //! force, what `nxs decision list --current` prints, under the key `decisions` in JSON and the
 //! heading "Decisions in force" in Markdown, with ` · not yet on main` where it applies. It reads
-//! the local copy only, and writes no file. The other parts of prime are not designed yet, so it
-//! prints only this one.
+//! the local copy only, and writes no file. The usage part before it is in `prime_usage.rs`, the
+//! role block in `prime_role.rs`.
 
 mod common;
 
@@ -125,9 +125,10 @@ fn prime_in_markdown_prints_the_lines_under_decisions_in_force() {
     let list = repo.nxs(&["--md", "decision", "list", "--current"]);
 
     assert_eq!(prime.code, 0, "{}", stdout(&prime));
-    assert_eq!(
-        stdout(&prime),
-        format!("# Decisions in force\n\n{}", stdout(&list))
+    assert!(
+        stdout(&prime).ends_with(&format!("\n# Decisions in force\n\n{}", stdout(&list))),
+        "the decisions part comes last: {}",
+        stdout(&prime)
     );
     assert!(
         stdout(&prime).contains("A rule whose code is coming · not yet on main · "),
@@ -140,11 +141,11 @@ fn prime_in_markdown_prints_the_lines_under_decisions_in_force() {
 fn prime_without_decisions_prints_an_empty_part() {
     let repo = Repo::new("prime-empty");
 
-    assert_eq!(stdout(&repo.nxs(&["prime"])), "{\"decisions\":[]}\n");
-    assert_eq!(
-        stdout(&repo.nxs(&["--md", "prime"])),
-        "# Decisions in force\n"
-    );
+    let prime = stdout(&repo.nxs(&["prime"]));
+    let md = stdout(&repo.nxs(&["--md", "prime"]));
+
+    assert!(prime.ends_with(",\"decisions\":[]}\n"), "{prime}");
+    assert!(md.ends_with("\n# Decisions in force\n"), "{md}");
 }
 
 #[test]
