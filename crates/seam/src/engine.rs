@@ -472,7 +472,8 @@ impl Engine {
     /// The index lines of the decisions in force, oldest first: what `nxs prime` prints as its
     /// decisions part, the same lines as `nxs decision list --current`. It reads the local copy
     /// only.
-    pub async fn rules_in_force(&self) -> Result<Vec<DecisionIndexLine>, Error> {
+    pub async fn rules_in_force(&self, topics: &[String]) -> Result<Vec<DecisionIndexLine>, Error> {
+        let _ = topics;
         let current = DecisionFilter {
             current: true,
             ..DecisionFilter::default()

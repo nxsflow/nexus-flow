@@ -128,7 +128,7 @@ pub fn run(
 ) -> Result<Prime, CliError> {
     let engine = crate::run_as::engine(dir, options)?;
     let role = block_on(engine.session_role())?.map(Role::from);
-    let rules = block_on(engine.rules_in_force())?;
+    let rules = block_on(engine.rules_in_force(&[]))?;
     Ok(Prime {
         usage: Engine::usage().iter().map(usage::Usage::from).collect(),
         role,
