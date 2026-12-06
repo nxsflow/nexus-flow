@@ -2778,6 +2778,7 @@ dependencies = [
  "futures-core",
  "ncdb-relay-server",
  "nocentraldb",
+ "serde_yaml",
  "toml",
 ]
 

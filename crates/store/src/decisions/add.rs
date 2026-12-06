@@ -251,7 +251,7 @@ fn required(text: &str, field: &'static str) -> Result<String, DecisionError> {
 }
 
 /// A topic: a lowercase letter or digit, then lowercase letters, digits or `-`.
-fn is_topic(text: &str) -> bool {
+pub(crate) fn is_topic(text: &str) -> bool {
     let mut bytes = text.bytes();
     bytes
         .next()
