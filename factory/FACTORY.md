@@ -2,7 +2,7 @@
 
 This file says how work moves from the owner's intent to merged code, with agents doing the work in between. It holds nothing about the product: that is `factory/GENESIS.md`. Every value that differs between repositories (the owner, the tracker, the number of agents, the gate command) lives in `factory/CONFIG.md`.
 
-This factory follows the one nocentraldb/nocentraldb runs on, and this file and `roles/` describe how work moves in this repository today. `factory/GENESIS.md` describes the product's target state, which the work moves towards; where nexus-flow cannot do something yet, CONFIG.md names the tool that stands in for it, such as the tracker. `roles/pm.md` and `roles/coder.md` are the working instructions for the two kinds of agent sessions. Every agent reads all three before it starts; where they disagree, GENESIS.md wins on what to build, CONFIG.md on the values, and this file on the process.
+This factory follows the one nocentraldb/nocentraldb runs on, and this file and `roles/` describe how work moves in this repository today. `factory/GENESIS.md` describes the product's target state, which the work moves towards; where nexus-flow cannot do something yet, CONFIG.md names the tool that stands in for it, such as the tracker. `roles/pm.md` and `roles/coder.md` are the working instructions for the two kinds of agent sessions in this repository; `roles/coordinator.md` describes the owner's assistant, which serves the pms of all factories and decides nothing. Every agent reads all three before it starts; where they disagree, GENESIS.md wins on what to build, CONFIG.md on the values, and this file on the process.
 
 ## The four parts
 
