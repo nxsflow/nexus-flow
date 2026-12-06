@@ -171,6 +171,20 @@ impl Drop for Space {
     }
 }
 
+/// A Markdown prime from its first heading after "Using nxs".
+fn without_usage(md: &str) -> &str {
+    assert!(md.starts_with("# Using nxs\n"), "{md}");
+    let at = md[1..].find("\n# ").expect("a part after the usage") + 2;
+    &md[at..]
+}
+
+/// The usage part of `nxs prime`'s JSON with the brace before it: `{"usage":[…],`.
+fn usage_part(text: &str) -> &str {
+    assert!(text.starts_with("{\"usage\":["), "{text}");
+    let end = text.find("],\"").expect("a key after usage") + 2;
+    &text[..end]
+}
+
 /// The text after `"decisions":` in a line of JSON: what follows the role block's keys.
 fn decisions_part(text: &str) -> &str {
     let at = text.find("\"decisions\":").expect("a decisions key");
@@ -185,13 +199,17 @@ fn a_coder_session_prints_its_role_block_before_the_decisions() {
     let text = space.read(Some(&coder), &["prime"]);
     let md = space.read(Some(&coder), &["prime", "--md"]);
 
+    let device = space.device_prime();
     let expected = format!(
-        "{{\"role\":\"coder\",\"role_file\":\"factory/roles/coder.md\",\"ticket\":\"{}\",\"ticket_key\":\"{}\",",
+        "{}\"role\":\"coder\",\"role_file\":\"factory/roles/coder.md\",\"ticket\":\"{}\",\"ticket_key\":\"{}\",",
+        usage_part(&device),
         space.ticket(),
         space.ticket_key
     );
-    assert!(text.starts_with(&expected), "{text}");
-    let device = space.device_prime();
+    assert!(
+        text.starts_with(&expected),
+        "the usage first, as a device prints it, then the role block: {text}"
+    );
     assert_eq!(
         decisions_part(&text),
         decisions_part(&device),
@@ -206,14 +224,16 @@ fn a_coder_session_prints_its_role_block_before_the_decisions() {
         &space.base.join("repo"),
         &["--md", "prime"],
     ));
-    assert!(
-        device_md.starts_with("# Decisions in force\n"),
-        "{device_md}"
+    let (usage_md, decisions_md) = device_md.split_at(
+        device_md
+            .find("# Decisions in force\n")
+            .expect("a decisions part"),
     );
+    assert!(usage_md.starts_with("# Using nxs\n"), "{device_md}");
     assert_eq!(
         md,
         format!(
-            "# Role\n\n- role: coder\n- role_file: factory/roles/coder.md\n- ticket: {}\n\n{device_md}",
+            "{usage_md}# Role\n\n- role: coder\n- role_file: factory/roles/coder.md\n- ticket: {}\n\n{decisions_md}",
             space.ticket_key
         )
     );
@@ -234,7 +254,7 @@ fn the_ticket_line_falls_back_to_the_ref_and_is_left_out_without_a_ticket() {
     assert_eq!(missing_json["ticket"], missing.as_str());
     assert_eq!(missing_json["ticket_key"], Value::Null);
     assert!(
-        missing_md.starts_with(&format!(
+        without_usage(&missing_md).starts_with(&format!(
             "# Role\n\n- role: coder\n- role_file: factory/roles/coder.md\n- ticket: {missing}\n\n# Decisions in force\n"
         )),
         "{missing_md}"
@@ -252,7 +272,7 @@ fn the_ticket_line_falls_back_to_the_ref_and_is_left_out_without_a_ticket() {
         "present and null: {pm_json}"
     );
     assert!(
-        pm_md.starts_with(
+        without_usage(&pm_md).starts_with(
             "# Role\n\n- role: pm\n- role_file: factory/roles/pm.md\n\n# Decisions in force\n"
         ),
         "{pm_md}"
