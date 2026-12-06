@@ -641,21 +641,24 @@ fn the_write_commands_json_stays_as_it_was() {
     let (base, dir) = (&repo.base, repo.base.join("repo"));
     let key = repo.create("feature", "One", &[]);
 
+    // Each write's output is compared with a `show` taken right after it, before the next write,
+    // so a later write's `updated_at` never falls between the two.
     let json = nxs_on(
         terminal(100),
         base,
         &dir,
         &["ticket", "claim", &key, "--json"],
     );
-    let md = nxs_on(terminal(100), base, &dir, &["ticket", "show", &key, "--md"]);
+    let shown = nxs(base, &dir, &["ticket", "show", &key]);
     let updated_md = nxs_on(
         terminal(100),
         base,
         &dir,
         &["ticket", "update", &key, "--set", "title=One", "--md"],
     );
+    let md = nxs_on(terminal(100), base, &dir, &["ticket", "show", &key, "--md"]);
 
-    assert_eq!(json, nxs(base, &dir, &["ticket", "show", &key]));
+    assert_eq!(json, shown);
     assert_eq!(updated_md, md);
 }
 
