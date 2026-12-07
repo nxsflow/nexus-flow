@@ -276,12 +276,8 @@ mod tests {
             format!("# canon\n{}\n", channels.join("\n")),
         );
         w(
-            "crates/cli/src/selfupdate.rs",
-            format!("const CHANNELS: [&str; {}] = [{quoted}];\n", channels.len()),
-        );
-        w(
-            "crates/cli/src/lib.rs",
-            format!("        #[arg(long, value_parser = [{quoted}])]\n"),
+            "crates/nxs-v2/src/self_update/channel.rs",
+            format!("pub const CHANNELS: [&str; {}] = [{quoted}];\n", channels.len()),
         );
         w("install.sh", format!("#   NXF_CHANNEL  ring ({alt})\n"));
         // The npx shim: only the DEFAULT_CHANNEL (the canonical most-stable, i.e. channels[0]).
@@ -296,11 +292,8 @@ mod tests {
     fn drift_one_consumer(root: &Path, rel: &str) {
         let w = |body: String| std::fs::write(root.join(rel), body).unwrap();
         match rel {
-            "crates/cli/src/selfupdate.rs" => {
-                w("const CHANNELS: [&str; 2] = [\"stable\", \"beta\"];\n".to_string())
-            }
-            "crates/cli/src/lib.rs" => {
-                w("        #[arg(long, value_parser = [\"stable\", \"beta\"])]\n".to_string())
+            "crates/nxs-v2/src/self_update/channel.rs" => {
+                w("pub const CHANNELS: [&str; 2] = [\"stable\", \"beta\"];\n".to_string())
             }
             "install.sh" => w("#   NXF_CHANNEL  ring (stable|beta)\n".to_string()),
             other => panic!("unknown consumer {other}"),
@@ -330,13 +323,9 @@ mod tests {
         }
 
         // Each consumer INDEPENDENTLY: perturb exactly one, leave the rest canonical, and assert
-        // the check fails AND names that specific consumer. This gives install.sh and the
-        // value_parser their own drift coverage instead of riding on selfupdate.rs.
-        for consumer in [
-            "crates/cli/src/selfupdate.rs",
-            "crates/cli/src/lib.rs",
-            "install.sh",
-        ] {
+        // the check fails AND names that specific consumer, so install.sh has drift coverage of
+        // its own instead of riding on the updater's list.
+        for consumer in ["crates/nxs-v2/src/self_update/channel.rs", "install.sh"] {
             let dir = tempfile::tempdir().unwrap();
             write_fixture(dir.path(), &three);
             check(dir.path()).expect("consistent fixture passes before perturbation");
@@ -361,8 +350,8 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             write_fixture(dir.path(), &three);
             std::fs::write(
-                dir.path().join("crates/cli/src/selfupdate.rs"),
-                "const CHANNELS: [&str; 3] = [\"beta\", \"stable\", \"alpha\"];\n",
+                dir.path().join("crates/nxs-v2/src/self_update/channel.rs"),
+                "pub const CHANNELS: [&str; 3] = [\"beta\", \"stable\", \"alpha\"];\n",
             )
             .unwrap();
             assert!(
@@ -377,8 +366,8 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             write_fixture(dir.path(), &three);
             std::fs::write(
-                dir.path().join("crates/cli/src/selfupdate.rs"),
-                "const CHANNELS: [&str; 3] = [\"stable\", \"stable\", \"beta\"];\n",
+                dir.path().join("crates/nxs-v2/src/self_update/channel.rs"),
+                "pub const CHANNELS: [&str; 3] = [\"stable\", \"stable\", \"beta\"];\n",
             )
             .unwrap();
             assert!(
@@ -421,9 +410,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_fixture(dir.path(), &three);
         std::fs::write(
-            dir.path().join("crates/cli/src/selfupdate.rs"),
+            dir.path().join("crates/nxs-v2/src/self_update/channel.rs"),
             "// CHANNELS used to be [\"stable\", \"beta\", \"alpha\"] in the old layout.\n\
-             const CHANNELS: [&str; 2] = [\"stable\", \"beta\"];\n",
+             pub const CHANNELS: [&str; 2] = [\"stable\", \"beta\"];\n",
         )
         .unwrap();
         assert!(
@@ -434,11 +423,16 @@ mod tests {
 
     #[test]
     fn every_consumer_agrees_with_the_canonical_list() {
-        // The live single-source assertion: selfupdate.rs's CHANNELS, the clap --channel
-        // value_parser and install.sh's NXF_CHANNEL doc token all match release/channels. If this
-        // fails, a channel was added/renamed without updating every consumer — exactly what
+        // The live single-source assertion: nxs self-update's CHANNELS and install.sh's NXF_CHANNEL
+        // doc token both match release/channels, and so does neither name an alpha (NXS-355). If
+        // this fails, a channel was added/renamed without updating every consumer — exactly what
         // 85y.27 prevents.
         check(&repo_root()).expect("all consumers agree with release/channels");
+        assert_eq!(
+            load_canonical(&repo_root()).unwrap(),
+            ["stable", "beta"],
+            "the update and install channels are beta and stable, no alpha (NXS-350)"
+        );
     }
 
     #[test]
