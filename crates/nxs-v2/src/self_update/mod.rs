@@ -20,7 +20,7 @@ mod updater;
 pub mod verify;
 mod version;
 
-pub use channel::{Channel, UnknownChannel};
+pub use channel::{Channel, UnknownChannel, CHANNELS};
 pub use config::{config_dir, install_identity, InstallIdentity};
 pub use updater::{base_url, Report, Updater, DEFAULT_BASE_URL};
 pub use verify::{embedded_public_key, verify_artifact};

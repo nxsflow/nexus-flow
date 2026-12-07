@@ -1,17 +1,19 @@
-# Canonical list of the promotion-ring channels, most-stable first, one per line. This file is
-# the SINGLE SOURCE OF TRUTH for the three rings nexus-flow promotes through (nexus-flow-85y.27).
-# The ring was duplicated across crates/cli/src/selfupdate.rs (the `CHANNELS` array), the clap
-# `--channel` value_parser in crates/cli/src/lib.rs and install.sh's `NXF_CHANNEL` doc comment;
-# `cargo xtask channels check` (a CI gate) now asserts every one of those copies agrees with this
-# file, so adding/renaming a ring is a single edit here followed by a failing check that names
-# every consumer still to update. Lines starting with `#` and blank lines are ignored.
+# Canonical list of the update channels, most-stable first, one per line. This file is the SINGLE
+# SOURCE OF TRUTH for the channels a user installs and updates from (nexus-flow-85y.27). They are
+# `stable` and `beta`: an alpha is a GitHub prerelease with the binaries only, on no update channel
+# (decided by the owner, NXS-350), so neither `nxs self-update` nor install.sh offers one (NXS-355).
+# The list is written down twice besides: the `CHANNELS` array in
+# crates/nxs-v2/src/self_update/channel.rs, which `nxs self-update --channel` parses against, and
+# install.sh's `NXF_CHANNEL` doc comment. `cargo xtask channels check` (a CI gate) asserts both
+# agree with this file, so adding or renaming a channel is a single edit here followed by a failing
+# check that names every consumer still to update. Lines starting with `#` and blank lines are
+# ignored.
 #
 # ONE CONSUMER IS OUT OF REACH AND IS NOT CHECKED (nexus-flow-6j6v.sgfr). The updater Lambda's
 # download-path regex `download/(stable|beta|alpha)/…` used to be checked here as
 # `infra/lambda/updater/decide.ts`; that tree moved to nxsflow-landing-page with the delivery
 # migration, and the copy this check kept reading was a leftover nobody deployed. See the same
-# paragraph in `release/platforms` — a renamed or added ring must be carried into the landing
-# repo's updater by hand, and the failure mode is a silent "no update available" on that ring.
+# paragraph in `release/platforms` — a renamed or added channel must be carried into the landing
+# repo's updater by hand, and the failure mode is a silent "no update available" on that channel.
 stable
 beta
-alpha
