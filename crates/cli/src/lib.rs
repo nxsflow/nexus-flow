@@ -666,7 +666,7 @@ where
     if framed {
         println!();
     }
-    match dispatch(&cli) {
+    match nxs_foundation::moved::refused_writes_as_errors(|| dispatch(&cli)) {
         Ok(()) => {
             if framed {
                 println!();

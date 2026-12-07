@@ -2,12 +2,12 @@
 //! creates a ticket, changes it, claims, closes and reopens it, archives and unarchives tickets,
 //! links work to it, refers from it out of its space, adds a note to it, reads one back, lists
 //! them and searches them, the counterparts of `nxs ticket create`, `update`, `claim`, `close`,
-//! `reopen`, `archive`, `unarchive`, `work`, `ref`, `note`, `show`, `branch`, `list`,
+//! `reopen`, `archive`, `unarchive`, `work`, `ref`, `note`, `show`, `branch`, `history`, `list`,
 //! `mentioned-by`, the lanes, `next` among them, and `search`, with the derived state computed
 //! in the store. A note is append-only: the seam has no symbol that changes or deletes one.
 
 use nexus_flow_store::tickets::{
-    self, BatchResult, NewNote, NewReference, NewTicket, NewWork, NextPage, Note, Ticket,
+    self, BatchResult, History, NewNote, NewReference, NewTicket, NewWork, NextPage, Note, Ticket,
     TicketClose, TicketQuery, TicketUpdate,
 };
 
@@ -103,6 +103,15 @@ impl Engine {
     /// of the title of at most 40 characters, with no person in it.
     pub async fn ticket_branch(&self, key: &str) -> Result<String, Error> {
         Ok(tickets::branch(&self.opened, key).await?)
+    }
+
+    /// The history of the ticket of the repository space `key` names, by key or object id, as
+    /// `nxs ticket history` prints it (RFC 0002, "Commands, JSON and the seam"; RFC 0008, "The
+    /// migration records"): a moved ticket's v1 part from its migration records, oldest first,
+    /// with each op's v1 author, time and change; `None` for a ticket made in v2. The changes
+    /// made in v2 wait for R6, which `waits_for` names.
+    pub async fn ticket_history(&self, key: &str) -> Result<History, Error> {
+        Ok(tickets::history(&self.opened, key).await?)
     }
 
     /// The tickets of the repository space that `query` asks for, as `nxs ticket list`, the

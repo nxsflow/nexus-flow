@@ -50,9 +50,9 @@ pub use nexus_flow_store::subscribe::{Change, Origin, Subscription};
 pub use nexus_flow_store::sync::{Behind, SpaceBehind, SpaceRefused, SyncError, SyncStatus};
 pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
 pub use nexus_flow_store::tickets::{
-    ArchiveReason, BatchResult, Derived, Edge, FocusGoal, GoalReference, Holder, NewNote,
+    ArchiveReason, BatchResult, Derived, Edge, FocusGoal, GoalReference, History, Holder, NewNote,
     NewReference, NewTicket, NewWork, NextPage, Note, Reference, RootOutcome, Ticket, TicketClose,
-    TicketError, TicketQuery, TicketRequest, TicketUpdate, WorkLink,
+    TicketError, TicketQuery, TicketRequest, TicketUpdate, V1Change, WorkLink,
 };
 pub use usage::ModuleUsage;
 pub use wrong_space::coordination_wrong_space;

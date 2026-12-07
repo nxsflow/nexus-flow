@@ -57,6 +57,23 @@ platform_case Linux  armv7l  ""
 platform_case FreeBSD x86_64 ""
 platform_case Windows x86_64 ""
 
+# The channels `nxs self-update` knows, and no other (NXS-355, decided in NXS-350): an alpha is a
+# GitHub prerelease with no update channel, so the installer never asks for one.
+channel_case() { # <NXF_CHANNEL value> <expected|"">
+  local got
+  if got="$(channel_for "$1" 2>/dev/null)"; then :; else got=""; fi
+  check "channel_for '$1'" "$got" "$2"
+}
+
+echo "A2. channel_for (beta and stable only)"
+channel_case ""        stable
+channel_case stable    stable
+channel_case beta      beta
+channel_case alpha     ""
+channel_case nightly   ""
+channel_case Beta      ""
+channel_case "beta "   ""
+
 # --- Layer B: pinned install against a local static server ------------------------------------
 echo "B. pinned install (local static server)"
 
@@ -167,6 +184,19 @@ fi
 
 # B2 idempotency: a second run over an existing install succeeds and keeps the nxf persona link.
 if run_install >/dev/null 2>&1 && [ -x "$BIN/nxf" ] && [ -L "$BIN/nxf" ]; then ok "B2 idempotent re-run"; else bad "B2 re-run failed"; fi
+
+# B2b an alpha channel is refused before anything is fetched or written, and the refusal names the
+# two channels there are (NXS-355).
+rm -rf "$BIN"
+if b2b_err="$(run_install NXF_CHANNEL=alpha 2>&1 1>/dev/null)"; then
+  bad "B2b NXF_CHANNEL=alpha should be refused"
+else
+  case "$b2b_err" in
+    *beta*stable*|*stable*beta*) ok "B2b NXF_CHANNEL=alpha is refused, naming beta and stable" ;;
+    *) bad "B2b refusal does not name the channels (got [$b2b_err])" ;;
+  esac
+fi
+refute_file "$BIN/nxs" "B2b nothing installed on a refused channel"
 
 # B3 relay opt-in.
 rm -rf "$BIN"

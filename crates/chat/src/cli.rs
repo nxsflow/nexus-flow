@@ -890,7 +890,7 @@ where
         let _ = MACHINES.set(machines);
     }
     let cli = Cli::parse_from(args);
-    match dispatch(&cli) {
+    match nxs_foundation::moved::refused_writes_as_errors(|| dispatch(&cli)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => ExitCode::from(error::emit(&e, cli.json) as u8),
     }

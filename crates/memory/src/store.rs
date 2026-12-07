@@ -46,11 +46,15 @@ impl MemoryStore {
     /// File-backed store. Fallible: a missing-parent path, a corrupt/foreign file, or a workspace a
     /// newer incompatible nxs wrote returns the (handled) sqlite error from the substrate's skew
     /// gate — surfaced before memory touches the file.
+    ///
+    /// A workspace that moved to NoCentralDB opens READ-ONLY (NXS-84): see
+    /// [`Substrate::open_allowing_moved`]. Every write to it is refused, saying why.
     pub fn open(path: &str, site: i64) -> rusqlite::Result<MemoryStore> {
-        let mut inner = Substrate::open(path, site)?;
+        let mut inner = Substrate::open_allowing_moved(path, site)?;
         schema::try_apply_memory_views(inner.connection())?;
         inner.register_reducer(Box::new(FactReducer));
         Self::materialize_views(&mut inner)?;
+        inner.seal_if_moved()?;
         Ok(MemoryStore { inner })
     }
 
