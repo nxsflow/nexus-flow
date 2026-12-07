@@ -64,7 +64,10 @@ fn a_fix_parses_its_introduced_and_keeps_old_ticket_keys_as_written() {
     assert_eq!(f.kind, Kind::Fix);
     assert_eq!(f.tickets, vec!["NXS-317".to_string(), "NEX-22".to_string()]);
     assert_eq!(f.introduced, Some(Introduced::Cycle));
-    assert_eq!(f.section(Section::Cause), Some("The SDK kept counting confirmed changes."));
+    assert_eq!(
+        f.section(Section::Cause),
+        Some("The SDK kept counting confirmed changes.")
+    );
 }
 
 #[test]
@@ -95,7 +98,10 @@ fn a_fragment_without_frontmatter_is_refused() {
 fn a_missing_or_unknown_type_is_refused() {
     assert!(err("---\ntickets: [NXS-1]\n---\nLine.\n").contains("`type`"));
     let e = err(&FEATURE.replace("type: feature", "type: added"));
-    assert!(e.contains("added") && e.contains("breaking|feature|fix"), "{e}");
+    assert!(
+        e.contains("added") && e.contains("breaking|feature|fix"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -118,7 +124,10 @@ fn introduced_is_required_for_a_fix() {
 
 #[test]
 fn introduced_is_forbidden_for_every_other_type() {
-    let e = err(&FEATURE.replace("tickets: [NXS-357]", "tickets: [NXS-357]\nintroduced: cycle"));
+    let e = err(&FEATURE.replace(
+        "tickets: [NXS-357]",
+        "tickets: [NXS-357]\nintroduced: cycle",
+    ));
     assert!(e.contains("`introduced`") && e.contains("feature"), "{e}");
 }
 
@@ -133,7 +142,14 @@ fn introduced_is_the_cycle_or_a_released_version() {
         Introduced::parse("0.700.0-alpha.3").unwrap(),
         Introduced::Version("0.700.0-alpha.3".into())
     );
-    for bad in ["", "v0.224.0", "0.224", "soon", "0.224.0-", "0.224.0-al pha"] {
+    for bad in [
+        "",
+        "v0.224.0",
+        "0.224",
+        "soon",
+        "0.224.0-",
+        "0.224.0-al pha",
+    ] {
         assert!(Introduced::parse(bad).is_err(), "{bad:?} must be refused");
     }
 }
@@ -174,14 +190,22 @@ fn each_type_needs_its_sections() {
 
 #[test]
 fn the_required_sections_are_named_per_type() {
-    assert_eq!(Kind::Feature.required_sections(), &[Section::Problem, Section::Use]);
+    assert_eq!(
+        Kind::Feature.required_sections(),
+        &[Section::Problem, Section::Use]
+    );
     assert_eq!(
         Kind::Breaking.required_sections(),
         &[Section::Problem, Section::Use, Section::Migration]
     );
     assert_eq!(
         Kind::Fix.required_sections(),
-        &[Section::Symptom, Section::When, Section::Cause, Section::Fix]
+        &[
+            Section::Symptom,
+            Section::When,
+            Section::Cause,
+            Section::Fix
+        ]
     );
     for kind in [Kind::Deprecation, Kind::Security, Kind::Internal] {
         assert!(kind.required_sections().is_empty());
