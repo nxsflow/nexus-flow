@@ -55,6 +55,7 @@
 //! [`set_session_relay`] a running session's, in its folder; [`set_relay_from_env`] sets the relay
 //! of the member a command runs as. A session never syncs through the device's relay (NXS-230).
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 use std::time::Duration;
@@ -470,21 +471,37 @@ impl Engine {
     }
 
     /// The index lines of the decisions in force, oldest first: what `nxs prime` prints as its
-    /// decisions part, the same lines as `nxs decision list --current`. It reads the local copy
-    /// only.
-    pub async fn rules_in_force(&self) -> Result<Vec<DecisionIndexLine>, Error> {
+    /// decisions part, the same lines as `nxs decision list --current`. With `topics`, only those
+    /// with one of them or with the topic `all`, which no role's topics can hide (RFC 0003, "`nxs
+    /// prime`"), in the same order. It reads the local copy only.
+    pub async fn rules_in_force(&self, topics: &[String]) -> Result<Vec<DecisionIndexLine>, Error> {
         let current = DecisionFilter {
             current: true,
             ..DecisionFilter::default()
         };
-        self.decisions(&current).await
+        let mut rules = self.decisions(&current).await?;
+        if topics.is_empty() {
+            return Ok(rules);
+        }
+        let mut chosen = BTreeSet::new();
+        for topic in topics.iter().map(String::as_str).chain(["all"]) {
+            let filter = DecisionFilter {
+                topic: Some(topic.to_owned()),
+                ..current.clone()
+            };
+            chosen.extend(self.decisions(&filter).await?.into_iter().map(|l| l.id));
+        }
+        rules.retain(|line| chosen.contains(&line.id));
+        Ok(rules)
     }
 
     /// The role block of `nxs prime` (RFC 0003, "`nxs prime`"): run as a session, the role its
     /// role record in the repository space gives it, the role file `factory/roles/<role>.md`, the
     /// ticket the record names and that ticket's key when the local copy holds it. The record is
     /// the only source. `None`, not an error, for the device's member, a session without a record
-    /// and a record without a role. It reads the local copy only.
+    /// and a record without a role. With a role, it reads the role file's `prime` block in the
+    /// working tree: `prime` when it is valid, `role_file_error` when the file is missing or the
+    /// block invalid. It reads the local copy and that one file only.
     pub async fn session_role(&self) -> Result<Option<SessionRole>, Error> {
         Ok(members::session_role(&self.opened).await?)
     }

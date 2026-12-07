@@ -3,10 +3,16 @@
 //! role names (RFC 0006, "The factory's files"), the ticket the record names, and that ticket's
 //! key when the local copy holds it.
 //!
-//! The record is the only source: nothing here reads the environment or a file. The device's
-//! member, a session without a record, and a session whose record holds no role (one only
-//! `nxs member retag` wrote) have no role block.
+//! The record is the only source of the role and the ticket: nothing here reads them from the
+//! environment or a file. The device's member, a session without a record, and a session whose
+//! record holds no role (one only `nxs member retag` wrote) have no role block, and read no file.
+//!
+//! With a role block, it reads the role file's `prime` block in the working tree
+//! ([`prime_block`]): a valid block is `prime`, and a missing role file or an invalid block is
+//! `role_file_error`, with no `prime`. An engine opened without a checkout has no working tree
+//! and reads neither.
 
+use super::prime_block::{self, PrimeBlock, RoleFileError};
 use super::record::{self, Record};
 use super::{MemberError, TicketRef};
 use crate::opened::Opened;
@@ -24,6 +30,12 @@ pub struct SessionRole {
     /// The key of that ticket, as `nxs ticket show` prints it, read from the local copy; `None`
     /// when the record names no ticket or the local copy does not hold it.
     pub ticket_key: Option<String>,
+    /// The role file's `prime` block in the working tree; `None` when the file has none, or an
+    /// invalid one.
+    pub prime: Option<PrimeBlock>,
+    /// Why the role file gave no `prime` block: it is missing from the working tree, or its block
+    /// is invalid. `None` otherwise.
+    pub role_file_error: Option<RoleFileError>,
 }
 
 /// The role block of the session `opened` runs as; `None` for the device's member, for a session
@@ -58,11 +70,21 @@ pub async fn session_role(opened: &Opened) -> Result<Option<SessionRole>, Member
         }
         None => None,
     };
+    let role_file = format!("factory/roles/{role}.md");
+    let (prime, role_file_error) = match opened.checkout() {
+        Some(checkout) => match prime_block::read(&checkout.path, &role_file) {
+            Ok(prime) => (prime, None),
+            Err(error) => (None, Some(error)),
+        },
+        None => (None, None),
+    };
     Ok(Some(SessionRole {
-        role_file: format!("factory/roles/{role}.md"),
+        role_file,
         role,
         ticket,
         ticket_key,
+        prime,
+        role_file_error,
     }))
 }
 

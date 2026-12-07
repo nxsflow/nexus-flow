@@ -7,6 +7,7 @@ mod add;
 mod fingerprint;
 mod list;
 mod owner;
+mod prime_block;
 mod remove;
 mod retag;
 mod role_file;

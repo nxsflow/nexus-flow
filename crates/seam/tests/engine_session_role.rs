@@ -4,6 +4,10 @@
 //! when the local copy holds it. The record is the only source. A device, a session without a
 //! record, and a session whose record holds no role get no role block, and no error.
 //!
+//! With a role block, the engine reads the role file's `prime` block in the working tree: a valid
+//! one is `prime`, and an invalid one, or a role file missing from the working tree, is
+//! `role_file_error` with no `prime`.
+//!
 //! The device adds pm, pm adds its role sessions, and each syncs through NoCentralDB's in-process
 //! test relay, as `crates/store/tests/sync_session_relay.rs` does, so each session holds its own
 //! record.
@@ -16,7 +20,8 @@ use std::time::Duration;
 
 use common::{block_on, options, scratch};
 use nexus_flow_seam::{
-    set_relay, set_session_relay, Engine, NewTicket, Options, RelayUrl, SessionId, SessionRole,
+    set_relay, set_session_relay, Engine, NewTicket, Options, PrimeBlock, PrimeTickets, RelayUrl,
+    RoleFileErrorCode, SessionId, SessionRole,
 };
 use nexus_flow_store::space::init;
 use nexus_flow_store::testing::relay::Relay;
@@ -146,6 +151,8 @@ fn a_role_session_gets_its_role_role_file_ticket_and_key_from_its_record() {
             role_file: "factory/roles/coder.md".to_owned(),
             ticket: Some(ticket.parse().unwrap()),
             ticket_key: Some(space.ticket_key.clone()),
+            prime: None,
+            role_file_error: None,
         })
     );
     assert_eq!(
@@ -155,6 +162,8 @@ fn a_role_session_gets_its_role_role_file_ticket_and_key_from_its_record() {
             role_file: "factory/roles/coder.md".to_owned(),
             ticket: Some(missing.parse().unwrap()),
             ticket_key: None,
+            prime: None,
+            role_file_error: None,
         }),
         "the ticket stays the record's ref when the local copy does not hold it"
     );
@@ -165,6 +174,8 @@ fn a_role_session_gets_its_role_role_file_ticket_and_key_from_its_record() {
             role_file: "factory/roles/pm.md".to_owned(),
             ticket: None,
             ticket_key: None,
+            prime: None,
+            role_file_error: None,
         }),
         "a record that names no ticket has neither"
     );
@@ -187,4 +198,53 @@ fn a_device_and_a_session_without_a_record_get_no_role_block() {
     let session = block_on(device.as_session(started.session)).unwrap();
     assert_eq!(block_on(session.session_role()).unwrap(), None);
     fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_role_session_gets_its_role_files_prime_block_or_the_error_reading_it() {
+    let space = Space::new("engine-session-role-prime");
+    let roles = space.repo().join("factory/roles");
+    fs::write(
+        roles.join("pm.md"),
+        "---\nname: pm\nprime:\n  tickets: next\n  limit: 12\n  topics: [review, all]\n---\n\n# Role: pm\n",
+    )
+    .unwrap();
+    fs::write(
+        roles.join("coder.md"),
+        "---\nprime:\n  topic: [review]\n---\n\n# Role: coder\n",
+    )
+    .unwrap();
+    fs::write(roles.join("legal.md"), "# Role: legal\n").unwrap();
+    let coder = space.role_session("coder", None);
+    let legal = space.role_session("legal", None);
+    fs::remove_file(roles.join("legal.md")).unwrap();
+
+    let pm = space.role_of(&space.pm).unwrap();
+    let coder = space.role_of(&coder).unwrap();
+    let legal = space.role_of(&legal).unwrap();
+
+    assert_eq!(
+        pm.prime,
+        Some(PrimeBlock {
+            tickets: Some(PrimeTickets::Next { limit: 12 }),
+            topics: vec!["review".to_owned(), "all".to_owned()],
+        })
+    );
+    assert_eq!(pm.role_file_error, None);
+    assert_eq!(coder.prime, None, "an invalid block is no block");
+    let error = coder.role_file_error.expect("an invalid block is an error");
+    assert_eq!(error.code, RoleFileErrorCode::InvalidPrimeBlock);
+    assert!(
+        error.message.contains("factory/roles/coder.md") && error.message.contains("prime.topic"),
+        "{error:?}"
+    );
+    assert_eq!(legal.prime, None);
+    let error = legal
+        .role_file_error
+        .expect("a missing role file is an error");
+    assert_eq!(error.code, RoleFileErrorCode::RoleFileMissing);
+    assert!(
+        error.message.contains("factory/roles/legal.md"),
+        "{error:?}"
+    );
 }
