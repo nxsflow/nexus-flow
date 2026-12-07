@@ -3,14 +3,14 @@
 //! NEX-180: its tests may link v1's `nxs-foundation`, to check that v1 refuses a moved workspace.
 //! NXS-181: the crate itself links one v1 crate, `nexus-flow-core`, whose reducer the replay folds
 //! the ops with (RFC 0008, "How the ops are replayed"); the reader still reads v1's data by its
-//! format.
+//! format. NXS-183: it links `nexus-memory` too, whose reducer the replay folds the memory ops with.
 
 use std::path::Path;
 
 const RFC: &str = "RFC 0008";
-const WORKSPACE_DEPS: &[&str] = &["nexus-flow-core", "nexus-flow-store"];
-/// The v1 crates the crate itself may link: flow's reducer, for the replay's fold.
-const V1_FOLD: &[&str] = &["nexus-flow-core"];
+const WORKSPACE_DEPS: &[&str] = &["nexus-flow-core", "nexus-memory", "nexus-flow-store"];
+/// The v1 crates the crate itself may link: flow's and memory's reducers, for the replay's fold.
+const V1_FOLD: &[&str] = &["nexus-flow-core", "nexus-memory"];
 /// The workspace crates the tests may link besides [`WORKSPACE_DEPS`]: v1's foundation, whose
 /// `assess_open` is what refuses a moved workspace.
 const WORKSPACE_DEV_DEPS: &[&str] = &["nxs-foundation"];
@@ -127,7 +127,7 @@ fn its_tests_link_only_the_workspace_crates_they_may() {
 }
 
 #[test]
-fn the_crate_links_no_v1_crate_but_flows_reducer() {
+fn the_crate_links_no_v1_crate_but_the_reducers() {
     let v1: Vec<Dep> = dependencies()
         .into_iter()
         .filter(|d| {
@@ -136,6 +136,6 @@ fn the_crate_links_no_v1_crate_but_flows_reducer() {
         .collect();
     assert!(
         v1.is_empty(),
-        "only the tests may link a v1 crate, and the crate v1's reducer: {v1:?}"
+        "only the tests may link a v1 crate, and the crate v1's reducers: {v1:?}"
     );
 }

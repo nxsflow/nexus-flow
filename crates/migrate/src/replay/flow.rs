@@ -15,13 +15,13 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use nexus_flow_core::model::Op;
 use nexus_flow_store::migration::replay::{
-    self, Field, MovedTickets, Outcome, Record, Relation, ReplayError, Replayed, TicketChange,
+    self, Field, MovedTickets, Outcome, Relation, ReplayError, Replayed, TicketChange,
 };
 use nexus_flow_store::opened::Opened;
 
 use super::fold::{Fold, FoldError, ItemState, Value};
+use super::record::record;
 use crate::v1_reader::V1Op;
 
 /// Why an op could not be replayed. Nothing of it is written.
@@ -141,7 +141,7 @@ impl FlowReplay {
             .clone()
             .filter(|i| self.written.contains_key(i) || planned.iter().any(|(p, ..)| p == i));
         let replayed = Replayed {
-            record: self.record(op, position, item.as_deref(), outcome),
+            record: record(&self.run, op, position, item.as_deref(), outcome),
             ticket,
             changes,
         };
@@ -155,27 +155,6 @@ impl FlowReplay {
             self.written.insert(id, state);
         }
         Ok(Some(outcome))
-    }
-
-    fn record(&self, op: &V1Op, position: i64, item: Option<&str>, outcome: Outcome) -> Record {
-        Record {
-            run: self.run.clone(),
-            origin: op.op_id.clone(),
-            position,
-            kind: [&op.domain, &op.target_kind, &op.op_type, &op.field]
-                .map(String::as_str)
-                .join("/"),
-            item: item.unwrap_or(&op.target_id).to_owned(),
-            author: op.author.clone(),
-            wall_clock: op.wall_clock.clone(),
-            lamport: op.lamport,
-            site: op.site,
-            key_id: op.key_id.clone(),
-            sig: op.sig.clone(),
-            provenance: op.provenance.clone(),
-            payload: Some(base64url(&canonical(op))),
-            outcome,
-        }
     }
 }
 
@@ -254,54 +233,4 @@ fn diff(
         change.deleted = Some(after.deleted);
     }
     change
-}
-
-/// The op's canonical bytes, from which its signature can be checked again.
-fn canonical(op: &V1Op) -> Vec<u8> {
-    Op {
-        op_id: op.op_id.clone(),
-        lamport: op.lamport,
-        site: op.site,
-        domain: op.domain.clone(),
-        target_kind: op.target_kind.clone(),
-        target_id: op.target_id.clone(),
-        field: op.field.clone(),
-        op_type: op.op_type.clone(),
-        value: op.value.clone(),
-        author: op.author.clone().unwrap_or_default(),
-        wall_clock: op.wall_clock.clone().unwrap_or_default(),
-        key_id: op.key_id.clone(),
-        sig: op.sig.clone(),
-    }
-    .canonical_bytes()
-}
-
-/// `bytes` in base64url without padding, as v1 writes its signatures.
-fn base64url(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
-        for i in 0..=chunk.len() {
-            out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::base64url;
-
-    #[test]
-    fn base64url_has_no_padding() {
-        assert_eq!(base64url(b""), "");
-        assert_eq!(base64url(b"f"), "Zg");
-        assert_eq!(base64url(b"fo"), "Zm8");
-        assert_eq!(base64url(b"foo"), "Zm9v");
-        assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
-    }
 }

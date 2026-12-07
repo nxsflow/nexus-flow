@@ -2753,6 +2753,7 @@ version = "0.224.0"
 dependencies = [
  "nexus-flow-core",
  "nexus-flow-store",
+ "nexus-memory",
  "nxs-foundation",
  "rusqlite",
  "serde",
@@ -2777,6 +2778,7 @@ dependencies = [
  "futures-core",
  "ncdb-relay-server",
  "nocentraldb",
+ "serde_yaml",
  "toml",
 ]
 
@@ -3190,6 +3192,7 @@ dependencies = [
  "nexus-flow-seam",
  "serde",
  "serde_json",
+ "terminal_size",
 ]
 
 [[package]]

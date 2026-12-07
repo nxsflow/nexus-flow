@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, Options};
+use nexus_flow_seam::{DataDirError, Options};
 
 use super::record::Record;
 use crate::block_on::block_on;
@@ -22,6 +22,6 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: ShowArgs,
 ) -> Result<Record, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     Ok(block_on(engine.ticket(&args.key))?.into())
 }

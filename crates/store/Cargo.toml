@@ -16,15 +16,14 @@ toml.workspace = true
 # The `Stream` trait the SDK's change feed (`Db::changes`) implements but does not re-export, to
 # poll it for `subscribe` (NXS-105), at the version the lockfile already resolves through the SDK.
 futures-core = "0.3"
-# NoCentralDB's in-process test relay, for `testing::relay`, with `test-support` only (NXS-228).
-ncdb-relay-server = { workspace = true, optional = true }
+# The front matter of a role file, the `prime` block `nxs prime` reads (RFC 0003, NXS-344); the
+# version chat, merge-gate and run-engine already resolve.
+serde_yaml = "0.9"
+# NoCentralDB's in-process relay, which the move runs on loopback for each run (RFC 0008, "The
+# run's own relay"; NXS-301), and which `testing::relay` and the store's tests sync through (NXS-228).
+ncdb-relay-server.workspace = true
 
 # The test helpers the crates above the store use for members nexus-flow cannot start yet
 # (`testing`); never enabled in a build that ships. The store's own tests have them without it.
 [features]
-test-support = ["dep:ncdb-relay-server"]
-
-# NoCentralDB's in-process test relay, for the tests that sync one member's write to another
-# (NXS-228). A dev-dependency only: no build that ships links a relay.
-[dev-dependencies]
-ncdb-relay-server.workspace = true
+test-support = []

@@ -28,6 +28,9 @@
 //! [`comment_request`] adds a comment to a request's thread. [`transition_request`] moves a
 //! request to another status by `nxs`'s rule, with an entry of kind `status` in its thread.
 //! Nothing changes or deletes a thread entry.
+//!
+//! **Tickets.** [`link_request`] points a ticket of the repository space at a request, and makes
+//! it serve the request's goal when it serves none; [`unlink_request`] clears it.
 
 use std::fmt;
 
@@ -38,6 +41,7 @@ use crate::write::WriteError;
 
 mod coordination;
 mod error;
+mod link;
 mod name;
 mod read;
 pub(crate) mod repositories;
@@ -48,6 +52,7 @@ mod write;
 
 pub use coordination::{create, join, leave};
 pub use error::RequestError;
+pub use link::{link_request, unlink_request};
 pub use read::{list_requests, show_request};
 pub use repositories::{list, named};
 pub use side::own_repository;

@@ -11,13 +11,14 @@
 use std::path::Path;
 
 use clap::{Args, Subcommand};
-use nexus_flow_seam::{Coordination, DataDirError, Engine, Options, SpaceId};
+use nexus_flow_seam::{Coordination, DataDirError, Options, SpaceId};
 use serde::Serialize;
 
 use crate::block_on::block_on;
+use crate::cmd::pretty::{fields, space};
 use crate::cmd::repository::Row;
 use crate::error::CliError;
-use crate::output::Render;
+use crate::output::{Render, Style};
 
 /// The verbs of `nxs space`.
 #[derive(Debug, Subcommand)]
@@ -78,7 +79,7 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: SpaceCommand,
 ) -> Result<Printed, CliError> {
-    let mut engine = block_on(Engine::open_with(dir, options()?))?;
+    let mut engine = crate::run_as::engine(dir, options)?;
     let (verb, report) = match command {
         SpaceCommand::Create(args) => (
             Verb::Create,
@@ -139,4 +140,62 @@ impl Render for Printed {
         }
         text
     }
+
+    /// One `✓` line naming the space in full, this repository's record, and what to do next.
+    fn pretty(&self, style: &Style) -> String {
+        let id = &self.coordination;
+        let (first, wrote) = match (self.verb, self.written) {
+            (Verb::Create, _) => (
+                style.ok(&format!("✓ created the coordination space {id}")),
+                true,
+            ),
+            (Verb::Join, true) => (
+                style.ok(&format!("✓ joined the coordination space {id}")),
+                true,
+            ),
+            (Verb::Join, false) => (
+                format!(
+                    "○ nexus-flow.toml already names the coordination space {id}; nothing was written"
+                ),
+                false,
+            ),
+            (Verb::Leave, _) => (
+                style.ok(&format!("✓ left the coordination space {id}")),
+                true,
+            ),
+        };
+        let mut text = format!("{first}\n\n");
+        match &self.repository {
+            Some(row) => {
+                let name = if row.left {
+                    format!("{}, left", row.name)
+                } else {
+                    row.name.clone()
+                };
+                text.push_str(&fields(
+                    style,
+                    &[("repository", name), ("space", space(style, &row.space))],
+                ));
+            }
+            None => text.push_str(&format!(
+                "{}\n",
+                style.dim("the space held no record of this repository")
+            )),
+        }
+        if wrote {
+            text.push('\n');
+        }
+        if let Verb::Create = self.verb {
+            text.push_str(
+                &style.warning("this device is the space's only admin: add a second admin device"),
+            );
+        }
+        if wrote {
+            text.push_str(&style.hint("next", "git commit nexus-flow.toml"));
+        }
+        text
+    }
 }
+
+#[cfg(test)]
+mod tests;

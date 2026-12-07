@@ -12,8 +12,9 @@
 //!
 //! **Ending.** [`end`] deletes the session's folder once nothing would be lost with it: no write
 //! of its member that a relay has not confirmed, and no space it still holds, since its leaving
-//! would be such a write. A session's member has no relay setting yet (NEX-230), so a session
-//! that holds a space or wrote is refused, and nothing is deleted; one that holds nothing ends.
+//! would be such a write. `end` neither leaves the spaces nor waits on the session's relay yet
+//! (NXS-310), so a session that holds a space or wrote is refused, and nothing is deleted; one
+//! that holds nothing ends.
 
 use std::collections::hash_map::RandomState;
 use std::fmt;
@@ -59,6 +60,8 @@ pub enum SessionError {
     /// The response is no pairing response, or not one for this session's member; nothing
     /// changed, and the session still waits to be paired.
     Pairing { message: String },
+    /// pm's session still waits to be paired, so it has no certified invitation to print yet.
+    Waiting { session: SessionId },
 }
 
 impl fmt::Display for SessionError {
@@ -82,6 +85,10 @@ impl fmt::Display for SessionError {
             SessionError::Pairing { message } => write!(
                 f,
                 "the pairing was not completed, and the session still waits to be paired: {message}"
+            ),
+            SessionError::Waiting { session } => write!(
+                f,
+                "session {session} still waits to be paired, so it has no invitation yet: run nxs session complete-pairing <response> first"
             ),
         }
     }
@@ -186,6 +193,26 @@ fn draw() -> String {
     format!("{:016x}", hasher.finish())
 }
 
+/// The invitation of the session whose member's database `opened` is, as `start` or
+/// [`complete_pairing`] returned it: it is derived from the member's keys and database, so it can
+/// be given again at any time. A role session's is its sub-agent invitation; pm's carries the
+/// account's certificate once paired, and pm still waiting to be paired has none yet. The
+/// device's member is no session.
+pub async fn invitation(opened: &Opened) -> Result<Started, SessionError> {
+    let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
+    let waiting = SessionFiles::of(opened.data(), &session).is_agent()
+        && opened.db().account().identity().is_none();
+    if waiting {
+        return Err(SessionError::Waiting { session });
+    }
+    let invitation = opened.db().invitation().await.to_string();
+    Ok(Started {
+        session,
+        member: None,
+        invitation,
+    })
+}
+
 /// What `nxs session end` prints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
@@ -204,8 +231,8 @@ pub async fn end(opened: Opened) -> Result<Ended, SessionError> {
 
 /// Closes `opened` and deletes `folder`, which holds its database, unless something would be
 /// lost: a write no relay has confirmed, or a space the member holds, whose leaving would be one.
-/// Either refuses, and nothing is deleted: a session's member has no relay yet to wait for
-/// (NEX-230), which brings the leaving and the wait.
+/// Either refuses, and nothing is deleted: `end` does not leave the spaces or wait on the
+/// session's relay yet, which NXS-310 brings.
 async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
     let unconfirmed = opened.db().sync().current().unconfirmed;
     let spaces = opened.spaces().iter().filter(|(_, s)| s.is_some()).count();

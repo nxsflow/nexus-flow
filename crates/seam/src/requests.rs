@@ -1,13 +1,14 @@
 //! The requests module on the seam (RFC 0009, "Public surfaces this RFC brings"): an open engine
-//! creates, lists, shows, comments on and moves the requests of the coordination space, the
-//! counterparts of `nxs request create`, `list`, `show`, `comment`, and `accept`, `decline`, `done`
-//! and `reopen`. Every call acts for the repository a
+//! creates, lists, shows, comments on and moves the requests of the coordination space, and links
+//! tickets to them, the counterparts of `nxs request create`, `list`, `show`, `comment`, `accept`,
+//! `decline`, `done`, `reopen`, `link` and `unlink`. Every call acts for the repository a
 //! caller passes, as RFC 0009 asks: `nxs` passes the checkout's, which [`Engine::repository`]
 //! gives, and manufakt.io the one the person chooses from [`Engine::repositories`].
 
 use nexus_flow_store::requests::{
     self, NewRequest, Repository, Request, RequestDetail, RequestFilter, RequestTransition,
 };
+use nexus_flow_store::tickets::Ticket;
 
 use crate::engine::{Engine, Error};
 
@@ -89,5 +90,31 @@ impl Engine {
             requests::transition_request(&self.opened, repository, request, transition, text)
                 .await?,
         )
+    }
+
+    /// Links the ticket `ticket` of the repository space to the request `request`, each by key or
+    /// object id, as `repository`, replacing the request it named before, and returns the ticket
+    /// as [`Engine::ticket`] does (RFC 0009, "From a request to tickets"). The ticket's `request`
+    /// tells by its `relation` whether it serves the request or waits for it. When the request
+    /// names a goal and the ticket serves none, the same change makes the ticket serve it.
+    ///
+    /// [`Engine::ticket`]: crate::Engine::ticket
+    pub async fn request_link(
+        &self,
+        repository: &Repository,
+        request: &str,
+        ticket: &str,
+    ) -> Result<Ticket, Error> {
+        Ok(requests::link_request(&self.opened, repository, request, ticket).await?)
+    }
+
+    /// Clears the request of the ticket `ticket`, by key or object id, and returns the ticket as
+    /// [`Engine::ticket`] does. A ticket linked to no request is refused with
+    /// [`RequestError::NotLinked`], writing nothing.
+    ///
+    /// [`Engine::ticket`]: crate::Engine::ticket
+    /// [`RequestError::NotLinked`]: nexus_flow_store::requests::RequestError::NotLinked
+    pub async fn request_unlink(&self, ticket: &str) -> Result<Ticket, Error> {
+        Ok(requests::unlink_request(&self.opened, ticket).await?)
     }
 }

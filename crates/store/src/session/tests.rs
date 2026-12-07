@@ -1,7 +1,6 @@
 //! Ending a session refuses to delete a database whose writes no relay has confirmed. A session's
-//! member holds a space only once sync brings it one, and it has no relay setting to sync with yet
-//! (NXS-230), so the refusal runs here on the device's database, which holds the space `init` wrote, in island
-//! mode: its writes stay unconfirmed.
+//! member holds a space only once sync brings it one, so the refusal runs here on the device's
+//! database, which holds the space `init` wrote, in island mode: its writes stay unconfirmed.
 
 use std::fs;
 use std::future::Future;

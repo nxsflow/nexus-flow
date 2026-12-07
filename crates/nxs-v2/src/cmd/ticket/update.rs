@@ -1,7 +1,7 @@
 //! `nxs ticket update <key>` (RFC 0002, "Commands, JSON and the seam"), through the seam's
 //! `Engine::ticket_update`: `--set <field>=<value>` and the relation flags change the ticket's
 //! fields, edges and labels in one change, and it prints the ticket as `nxs ticket show` prints
-//! it. The checks are the store's, so `--set` refuses a field `nxs` writes itself, such as `key`,
+//! it, in a terminal one line ([`Done`]). The checks are the store's, so `--set` refuses a field `nxs` writes itself, such as `key`,
 //! `createdBy` or `v1Id`, with the same message wherever it comes from.
 //!
 //! A lone `-` reads the fields to set from stdin instead of `--set`, as one JSON object whose
@@ -13,10 +13,10 @@ use std::io::Read;
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, Options, TicketUpdate};
+use nexus_flow_seam::{DataDirError, Options, TicketUpdate};
 
 use super::read_stdin;
-use super::record::Record;
+use super::record::{Done, Verb};
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
 
@@ -63,7 +63,7 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: UpdateArgs,
     stdin: &mut dyn Read,
-) -> Result<Record, CliError> {
+) -> Result<Done, CliError> {
     let set = match args.payload.as_deref() {
         Some("-") if !args.set.is_empty() => {
             return Err(validation(
@@ -93,8 +93,12 @@ pub fn run(
         add_label: args.add_label,
         remove_label: args.remove_label,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
-    Ok(block_on(engine.ticket_update(&args.key, update))?.into())
+    let engine = crate::run_as::engine(dir, options)?;
+    let ticket = block_on(engine.ticket_update(&args.key, update))?;
+    Ok(Done {
+        verb: Verb::Updated,
+        record: ticket.into(),
+    })
 }
 
 /// `field=value`, split at the first `=`.

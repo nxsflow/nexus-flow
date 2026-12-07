@@ -14,6 +14,7 @@ pub mod labels;
 mod read;
 mod types;
 
+pub(crate) use add::is_topic;
 pub use add::{add, with_handle};
 pub use derived::{derived, superseded, Derived};
 pub use error::DecisionError;

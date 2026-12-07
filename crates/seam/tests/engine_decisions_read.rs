@@ -2,7 +2,8 @@
 //! seam"): the counterparts of `nxs decision list`, `list --full` and `show` read the index lines,
 //! the full decisions a filter selects, and one decision by handle or object id; an ambiguous
 //! handle is an error that lists the matches. `Engine::rules_in_force`, what `nxs prime` prints as
-//! its decisions part, is the index of the decisions in force.
+//! its decisions part, is the index of the decisions in force; given topics, only those in force
+//! with one of them or with the topic `all`, in the same order.
 
 mod common;
 
@@ -98,7 +99,7 @@ fn the_rules_in_force_are_the_index_of_the_current_decisions() {
     newer.supersedes = vec![old.handle.clone()];
     let newer = block_on(engine.decision_add(newer)).unwrap();
 
-    let rules = block_on(engine.rules_in_force()).unwrap();
+    let rules = block_on(engine.rules_in_force(&[])).unwrap();
 
     let current = DecisionFilter {
         current: true,
@@ -111,6 +112,58 @@ fn the_rules_in_force_are_the_index_of_the_current_decisions() {
             DecisionIndexLine::from(&kept),
             DecisionIndexLine::from(&newer)
         ]
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
+
+fn with_topics(title: &str, date: &str, topics: &[&str]) -> NewDecision {
+    NewDecision {
+        topics: topics.iter().map(|t| (*t).to_owned()).collect(),
+        ..new(title, date)
+    }
+}
+
+#[test]
+fn the_rules_in_force_of_topics_are_those_with_one_of_them_or_with_all() {
+    let base = scratch("engine-rules-in-force-topics");
+    let setup = options(&base.join("data"));
+    block_on(init(&base.join("repo"), &setup.data, setup.keys.clone())).unwrap();
+    let engine = block_on(Engine::open_with(&base.join("repo"), setup)).unwrap();
+    let add = |d: NewDecision| block_on(engine.decision_add(d)).unwrap();
+    let old = add(with_topics("An old review rule", "2026-11-19", &["review"]));
+    let review = add(with_topics("A review rule", "2026-11-20", &["review"]));
+    let tickets = add(with_topics("A ticket rule", "2026-11-21", &["tickets"]));
+    let everyone = add(with_topics("A rule for everyone", "2026-11-22", &["all"]));
+    let both = add(with_topics(
+        "A rule on two",
+        "2026-11-23",
+        &["rfc", "review"],
+    ));
+    let mut newer = with_topics("The new tickets rule", "2026-11-24", &["tickets"]);
+    newer.supersedes = vec![old.handle.clone()];
+    let newer = add(newer);
+    let topics = |list: &[&str]| -> Vec<String> { list.iter().map(|t| (*t).to_owned()).collect() };
+
+    let of_review = block_on(engine.rules_in_force(&topics(&["review"]))).unwrap();
+    let of_two = block_on(engine.rules_in_force(&topics(&["tickets", "rfc"]))).unwrap();
+    let of_none = block_on(engine.rules_in_force(&topics(&["nothing"]))).unwrap();
+    let every = block_on(engine.rules_in_force(&[])).unwrap();
+
+    let line = DecisionIndexLine::from;
+    assert_eq!(
+        of_review,
+        [line(&review), line(&everyone), line(&both)],
+        "the superseded review rule is not in force"
+    );
+    assert_eq!(
+        of_two,
+        [line(&tickets), line(&everyone), line(&both), line(&newer)]
+    );
+    assert_eq!(of_none, [line(&everyone)], "all is never hidden");
+    assert_eq!(
+        every.len(),
+        5,
+        "no topics, every decision in force: {every:?}"
     );
     fs::remove_dir_all(&base).unwrap();
 }

@@ -1,16 +1,24 @@
-//! Sync (RFC 0001, "Sync"): the device's database syncs while it is open, through the relay its
-//! settings name. The SDK has no one-shot sync call, so [`wait`] waits on an open database until
-//! nothing is behind or unconfirmed, [`sync`] opens one and waits, and [`status`] reads the local
-//! database without the network. Keeping a database open keeps it syncing.
+//! Sync (RFC 0001, "Sync"): a member's database syncs while it is open, through the relay the
+//! member's own settings name: the device's in `device.toml`, a session's in its folder's
+//! `member.toml` (NXS-230). The SDK has no one-shot sync call, so [`wait`] waits on an open
+//! database until nothing is behind or unconfirmed, [`sync`] opens one and waits, and [`status`]
+//! and [`status_as`] read the local database without the network. Keeping a database open keeps
+//! it syncing.
 //!
-//! The SDK reports no time of the last sync, so nxs records it in the device's settings whenever
+//! The SDK reports no time of the last sync, so nxs records it in the member's settings whenever
 //! it finds nothing behind or unconfirmed (NEX-102).
 //!
 //! The wait polls the SDK's reports on the calling thread: the SDK syncs on a thread of its own,
 //! and nxs brings no async runtime.
+//!
+//! A database opened while another handle of the same files syncs, such as the database of a
+//! command that returned while its push was answered, can count changes as unconfirmed that the
+//! relay confirmed, and no sync on that open corrects it (NoCentralDB's NXS-320). Until NXS-320 is
+//! fixed, the wait opens the database again once it is connected with nothing behind and the
+//! same changes unconfirmed for [`STUCK`] (NXS-317).
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -18,18 +26,23 @@ use nocentraldb::Connection;
 
 use crate::data_dir::DataDir;
 use crate::device::{DeviceSettings, RelayUrl, SettingsError};
-use crate::id::SpaceId;
-use crate::member_select::RunAs;
+use crate::id::{SessionId, SpaceId};
+use crate::member_select::{RunAs, SessionFiles};
 use crate::open::{DeviceKeys, InitError, Network};
 use crate::opened::{repository_on, Opened};
 
 /// How often a wait looks at the SDK's reports.
-const POLL: Duration = Duration::from_millis(100);
+pub(crate) const POLL: Duration = Duration::from_millis(100);
+
+/// How long a wait lets a connected database with nothing behind keep the same changes
+/// unconfirmed before it opens the database again: a push the relay answers takes milliseconds.
+/// A stop-gap for NXS-320, removed with its fix.
+const STUCK: Duration = Duration::from_secs(2);
 
 /// What `nxs sync --status` reports (RFC 0001, "Public surfaces this RFC brings").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncStatus {
-    /// The device member's id, as 64 hex digits; `None` while the database holds none of the
+    /// The member's id, as 64 hex digits; `None` while the database holds none of the
     /// repository's spaces.
     pub member: Option<String>,
     /// The relay the database syncs through; `None` in island mode.
@@ -159,10 +172,35 @@ pub fn set_relay(data: &DataDir, relay: &RelayUrl) -> Result<(), SettingsError> 
     settings.write(data)
 }
 
+/// Sets the relay the running session `session`'s member syncs through, in its settings in the
+/// session's folder; the time of its last sync is kept. A session that is not running is refused,
+/// and nothing is written.
+pub fn set_session_relay(
+    data: &DataDir,
+    session: &SessionId,
+    relay: &RelayUrl,
+) -> Result<(), InitError> {
+    let files = SessionFiles::of(data, session);
+    if !files.running() {
+        return Err(InitError::NoSession {
+            session: session.clone(),
+            folder: files.folder,
+        });
+    }
+    let mut settings = DeviceSettings::read_file(&files.settings)?;
+    settings.relay = Some(relay.clone());
+    Ok(settings.write_file(&files.settings)?)
+}
+
 /// The sync state of the device's database for the repository at or above `dir`, from the local
 /// database alone: it is opened off the network.
 pub async fn status(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<SyncStatus, SyncError> {
-    let opened = repository_on(dir, data, RunAs::Device(keys), Network::Offline).await?;
+    status_as(dir, data, RunAs::Device(keys)).await
+}
+
+/// [`status`] of the database of the member `run_as` names: the device's or a running session's.
+pub async fn status_as(dir: &Path, data: &DataDir, run_as: RunAs) -> Result<SyncStatus, SyncError> {
+    let opened = repository_on(dir, data, run_as, Network::Offline).await?;
     report(&opened).await
 }
 
@@ -184,22 +222,27 @@ pub async fn sync(
 /// sync state. With `timeout`, a wait that outlasts it ends in [`SyncError::TimedOut`] with what
 /// is still behind. When the relay refused changes of a space, such as a relay that does not
 /// allow the space's creator, the wait ends in [`SyncError::Refused`] once nothing else is behind,
-/// and no sync is recorded: those changes never leave this device. A database opened without a relay, such as in island mode or as a session's
-/// member, which has no relay setting yet, has nothing to wait for, and it ends in
-/// [`SyncError::NoRelay`].
+/// and no sync is recorded: those changes never leave this device. A database opened without a
+/// relay, in island mode, has nothing to wait for, and it ends in [`SyncError::NoRelay`].
 pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<SyncStatus, SyncError> {
     if opened.relay().is_none() {
         return Err(SyncError::NoRelay);
     }
     let deadline = timeout.map(|t| Instant::now() + t);
+    let mut stuck = Stuck::default();
     loop {
-        match behind(opened).await? {
+        let behind = behind(opened).await?;
+        if stuck.reopen(behind.as_ref()) && opened.reopen().await? {
+            stuck = Stuck::default();
+            continue;
+        }
+        match behind {
             None => {
                 let refused = refused(opened);
                 if !refused.is_empty() {
                     return Err(SyncError::Refused(refused));
                 }
-                record(opened.data())?;
+                record(&settings_file(opened))?;
                 return report(opened).await;
             }
             Some(behind) if deadline.is_some_and(|d| Instant::now() >= d) => {
@@ -210,8 +253,39 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
     }
 }
 
+/// Since when a wait has seen a connected database with nothing behind keep the same number of
+/// changes unconfirmed (NXS-320).
+#[derive(Default)]
+struct Stuck {
+    since: Option<(Instant, u64)>,
+}
+
+impl Stuck {
+    /// Records what the wait sees now; whether the database has been stuck for [`STUCK`], so the
+    /// wait opens it again.
+    fn reopen(&mut self, behind: Option<&Behind>) -> bool {
+        let unconfirmed = match behind {
+            Some(b) if b.connection == "connected" && b.error.is_none() && b.spaces.is_empty() => {
+                b.unconfirmed
+            }
+            _ => 0,
+        };
+        if unconfirmed == 0 {
+            self.since = None;
+            return false;
+        }
+        match self.since {
+            Some((at, count)) if count == unconfirmed => at.elapsed() >= STUCK,
+            _ => {
+                self.since = Some((Instant::now(), unconfirmed));
+                false
+            }
+        }
+    }
+}
+
 /// What is still behind or unconfirmed; `None` when nothing is.
-async fn behind(opened: &mut Opened) -> Result<Option<Behind>, InitError> {
+pub(crate) async fn behind(opened: &mut Opened) -> Result<Option<Behind>, InitError> {
     opened.refresh().await?;
     let sync = opened.db().sync().current();
     let spaces: Vec<SpaceBehind> = opened
@@ -240,13 +314,10 @@ async fn behind(opened: &mut Opened) -> Result<Option<Behind>, InitError> {
     }))
 }
 
-/// The sync state of `opened`, with the device's settings when it is the device's member; a
-/// session's member has no relay or last sync of its own yet.
+/// The sync state of `opened`, with the settings of its member: the device's, or the session's
+/// own, never the device's for a session.
 pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
-    let settings = match opened.session() {
-        None => DeviceSettings::read(opened.data())?,
-        Some(_) => DeviceSettings::default(),
-    };
+    let settings = DeviceSettings::read_file(&settings_file(opened))?;
     Ok(SyncStatus {
         member: member(opened).await?,
         relay: settings.relay,
@@ -275,7 +346,7 @@ fn refused(opened: &Opened) -> Vec<SpaceRefused> {
         .collect()
 }
 
-/// The device member's id, from the first open space the database holds.
+/// The member's id, from the first open space the database holds.
 async fn member(opened: &Opened) -> Result<Option<String>, InitError> {
     for space in opened
         .spaces()
@@ -290,11 +361,19 @@ async fn member(opened: &Opened) -> Result<Option<String>, InitError> {
     Ok(None)
 }
 
-/// Records now as the time of the last sync.
-fn record(data: &DataDir) -> Result<(), SettingsError> {
-    let mut settings = DeviceSettings::read(data)?;
+/// The settings file of the member whose database `opened` is.
+fn settings_file(opened: &Opened) -> PathBuf {
+    match opened.session() {
+        None => opened.data().settings(),
+        Some(session) => SessionFiles::of(opened.data(), session).settings,
+    }
+}
+
+/// Records now as the time of the last sync, in the settings `file`.
+fn record(file: &Path) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read_file(file)?;
     settings.synced_at = Some(now());
-    settings.write(data)
+    settings.write_file(file)
 }
 
 fn now() -> u64 {

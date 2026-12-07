@@ -46,10 +46,12 @@ use crate::write::WriteError;
 mod owner;
 mod pair;
 pub(crate) mod paired;
+pub mod prime_block;
 pub(crate) mod record;
 mod retag;
 mod role_file;
 mod roles;
+mod session_role;
 pub mod tags;
 mod taken;
 
@@ -58,6 +60,7 @@ pub use owner::OWNER;
 pub use pair::pair;
 pub use retag::retag;
 pub use roles::{space_role, SpaceRole};
+pub use session_role::{session_role, SessionRole};
 
 use tags::Tag;
 use taken::Taken;
@@ -415,6 +418,13 @@ pub(crate) async fn spaces_of<'a>(
         admin(space).await?;
     }
     Ok((id, spaces))
+}
+
+/// The identity of the account the opened database belongs to, as a relay's allowlist names it:
+/// 64 lowercase hex digits. `None` for a database that holds no account, such as a device still
+/// waiting to be paired. It needs no space and no sync.
+pub fn account_identity(opened: &Opened) -> Option<String> {
+    opened.db().account().identity()
 }
 
 /// The current members of the repository space, in member-id order, with their records. A

@@ -1,6 +1,7 @@
-//! NXS-160, NXS-161: a role session running any `nxs request` command is refused with `forbidden` (RFC
+//! NXS-160, NXS-161, NXS-162: a role session running any `nxs request` command is refused with `forbidden` (RFC
 //! 0009, "Members and roles"): the request commands run as the session `NXS_SESSION` names, and
-//! a role session is not a member of the coordination space. This file's one test sets the
+//! a role session is not a member of the coordination space. A session's database is found in
+//! the data directory `NXS_DATA_DIR` names, as for `nxs session end`. This file's one test sets the
 //! process's environment, so no other test reads it while it changes.
 
 mod common;
@@ -29,6 +30,7 @@ fn a_role_session_running_any_request_command_is_refused_with_forbidden() {
     let key = json(&made)["key"].as_str().unwrap().to_owned();
     let started = json(&nxs(&base, &repo, &["session", "start"]));
     let session = started["session"].as_str().unwrap().to_owned();
+    std::env::set_var("NXS_DATA_DIR", base.join("data"));
     std::env::set_var("NXS_SESSION", &session);
 
     let runs = [
@@ -52,8 +54,11 @@ fn a_role_session_running_any_request_command_is_refused_with_forbidden() {
             &repo,
             &["request", "reopen", &key, "--reason", "Again"],
         ),
+        nxs(&base, &repo, &["request", "link", &key, "ka.1"]),
+        nxs(&base, &repo, &["request", "unlink", "ka.1"]),
     ];
     std::env::remove_var("NXS_SESSION");
+    std::env::remove_var("NXS_DATA_DIR");
 
     for out in runs {
         assert_eq!(out.code, 1, "{}", stdout(&out));

@@ -5,12 +5,13 @@
 use std::path::Path;
 
 use clap::Subcommand;
-use nexus_flow_seam::{DataDirError, Engine, Options, Repository};
+use nexus_flow_seam::{DataDirError, Options, Repository};
 use serde::Serialize;
 
 use crate::block_on::block_on;
+use crate::cmd::pretty::space;
 use crate::error::CliError;
-use crate::output::Render;
+use crate::output::{Render, Style};
 
 /// The verbs of `nxs repository`.
 #[derive(Debug, Subcommand)]
@@ -49,7 +50,7 @@ pub fn run(
     command: RepositoryCommand,
 ) -> Result<Listed, CliError> {
     let RepositoryCommand::List = command;
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let repositories = block_on(engine.repositories())?;
     Ok(Listed(repositories.into_iter().map(Row::from).collect()))
 }
@@ -65,4 +66,26 @@ impl Render for Listed {
         }
         text
     }
+
+    /// Each repository's name and a short space id, one that left dimmed so.
+    fn pretty(&self, style: &Style) -> String {
+        if self.0.is_empty() {
+            return format!("{}\n", style.dim("no repositories"));
+        }
+        let rows: Vec<Vec<String>> = self
+            .0
+            .iter()
+            .map(|row| {
+                let mut cells = vec![row.name.clone(), space(style, &row.space)];
+                if row.left {
+                    cells.push(style.dim("left"));
+                }
+                cells
+            })
+            .collect();
+        style.table(&rows)
+    }
 }
+
+#[cfg(test)]
+mod tests;

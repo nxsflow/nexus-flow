@@ -48,6 +48,35 @@ impl Git {
         )
     }
 
+    /// Every commit reachable from the base branch, newest first: its full object id, its
+    /// committer date in strict ISO 8601, and its title as git's `%s` writes it.
+    pub(crate) fn commits(&self) -> Option<Vec<(String, String, String)>> {
+        if self.tips.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut args = vec!["log", "-z", "--format=%H %cI %s", "--end-of-options"];
+        args.extend(self.tips.iter().map(String::as_str));
+        let out = self.run(&args)?;
+        let text = String::from_utf8_lossy(&out);
+        Some(
+            text.split('\0')
+                .map(|t| t.trim_start_matches('\n'))
+                .filter_map(|t| {
+                    let (commit, rest) = t.split_once(' ')?;
+                    let (at, title) = rest.split_once(' ').unwrap_or((rest, ""));
+                    Some((commit.to_owned(), at.to_owned(), title.to_owned()))
+                })
+                .collect(),
+        )
+    }
+
+    /// The URL of the remote `name`, as git resolves it; `None` when there is no such remote.
+    pub(crate) fn remote_url(&self, name: &str) -> Option<String> {
+        let out = self.run(&["remote", "get-url", "--end-of-options", name])?;
+        let url = String::from_utf8_lossy(&out).trim().to_owned();
+        (!url.is_empty()).then_some(url)
+    }
+
     /// Whether the commit `rev` names is reachable from the base branch; `false` when the local
     /// git has no such commit.
     pub(crate) fn reaches(&self, rev: &str) -> Option<bool> {

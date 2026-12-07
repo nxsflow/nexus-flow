@@ -14,7 +14,8 @@
 //! The device checks that it is an admin of the repository space before it creates anything, so a
 //! refusal leaves no folder and no member behind; a failure after the folder is created deletes
 //! it again. A member added on the device holds the space only once it has synced it through a
-//! relay, so nothing writes as the migration member yet (NXS-278).
+//! relay, so [`open`] opens its database on the run's own relay (`crate::migration::run`), and the
+//! run writes through it.
 
 use std::fmt;
 use std::fs;
@@ -24,6 +25,7 @@ use std::path::{Path, PathBuf};
 use nocentraldb::{Db, OpenOptions, PairKind};
 
 use crate::data_dir::DataDir;
+use crate::device::RelayUrl;
 use crate::members::{self, MemberError};
 use crate::model;
 use crate::open::InitError;
@@ -120,6 +122,23 @@ pub async fn remove(device: &Opened, member: &MigrationMember) -> Result<(), Mig
         error,
     })?;
     Ok(())
+}
+
+/// The database of `member`, on the spaces and checkout `device` has open, syncing through
+/// `relay`. It holds the repository space once it has synced it.
+pub(crate) async fn open(
+    device: &Opened,
+    member: &MigrationMember,
+    relay: &RelayUrl,
+) -> Result<Opened, MigrationMemberError> {
+    let folder = folder(device.data(), &member.run)?;
+    let options = OpenOptions::new(model::LOCK)
+        .agent()
+        .path(folder.join("db"))
+        .key_file(folder.join("member.keys"))
+        .relay(relay.as_str());
+    let db = Db::open(options).await.map_err(InitError::from)?;
+    Ok(device.beside(db, Some(relay.clone())).await?)
 }
 
 /// The folder of `run`'s migration member in `data`.

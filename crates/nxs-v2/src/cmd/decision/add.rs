@@ -10,9 +10,9 @@
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, NewDecision, Options};
+use nexus_flow_seam::{DataDirError, NewDecision, Options};
 
-use super::record::Full;
+use super::record::{Full, Recorded};
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
 
@@ -65,7 +65,7 @@ pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: AddArgs,
-) -> Result<(Full, Vec<String>), CliError> {
+) -> Result<(Recorded, Vec<String>), CliError> {
     let body = match (args.body, &args.body_file) {
         (Some(body), _) => Some(body),
         (None, Some(path)) => Some(read(&dir.join(path))?),
@@ -84,7 +84,7 @@ pub fn run(
         slug: args.slug,
         body,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let added = block_on(engine.decision_add(decision))?;
     let others: Vec<String> = block_on(engine.decisions_with_handle(&added.handle))?
         .into_iter()
@@ -101,7 +101,7 @@ pub fn run(
             added.id
         )]
     };
-    Ok((added.into(), warnings))
+    Ok((Recorded(Full::from(added)), warnings))
 }
 
 fn read(path: &Path) -> Result<String, CliError> {

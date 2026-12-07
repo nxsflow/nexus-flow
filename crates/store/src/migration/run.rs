@@ -1,0 +1,247 @@
+//! A run of the move, written through its migration member over the run's own relay (RFC 0008,
+//! "The migration member", "The run's own relay"; decided by the owner, NXS-278).
+//!
+//! [`begin`] starts a relay on loopback inside this process, NoCentralDB's in-process relay from
+//! `ncdb-relay-server`, with its store in memory and admitting only the device's account. It opens
+//! the device's database on that relay instead of the one the device's settings name, creates the
+//! run's migration member (`crate::migration::member`), and waits until the device's copy of the
+//! repository space, the member's addition included, is on the relay and the member holds the
+//! space. It then writes the run's `migrationRun` as the member, which [`Run::writer`] is open as:
+//! every change the replay writes through it is signed by the migration member.
+//!
+//! [`Run::end`] waits until the relay has confirmed every change the member wrote and the device
+//! holds the run's records, removes the member, and stops the relay, which keeps nothing. No change
+//! leaves the machine: the device's usual relay is never reached, and the move's changes reach it
+//! when the device next syncs. Nothing records a sync in the device's settings.
+
+use std::fmt;
+use std::io;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ncdb_relay_server::local::{Options, TestRelay};
+
+use crate::data_dir::DataDir;
+use crate::device::RelayUrl;
+use crate::migration::member::{self, MigrationMember, MigrationMemberError};
+use crate::migration::replay::{self, ReplayError, RunStart};
+use crate::open::{open_db, DeviceKeys, InitError};
+use crate::opened::{self, Opened};
+use crate::sync::{self, Behind};
+
+/// How long a run waits for the device and the member to sync through its relay. Both are in this
+/// process, so a run that waits longer is stuck.
+const WAIT: Duration = Duration::from_secs(120);
+
+/// What a run records as it starts (RFC 0008, "The migration run"); the member is the run's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Begin {
+    /// The run's name, the folder of its migration member under `<data dir>/migration/`.
+    pub name: String,
+    /// The v1 workspace's identity: its stream id, else its `replica_uuid`.
+    pub workspace: String,
+    /// The `replica_uuid` and `prefix` of the replica the run reads.
+    pub replica: String,
+    /// RFC 3339.
+    pub started_at: String,
+    /// How many ops the run will replay.
+    pub ops: i64,
+}
+
+/// Why a run could not begin or end.
+#[derive(Debug)]
+pub enum RunError {
+    /// A database could not be opened, or the device belongs to no account.
+    Open(InitError),
+    /// The run's relay could not start.
+    Relay(io::Error),
+    /// The migration member could not be created, opened or removed.
+    Member(MigrationMemberError),
+    /// The run's `migrationRun` could not be written, or its records not read.
+    Replay(ReplayError),
+    /// The device or the member did not sync through the run's relay in time: what was still
+    /// behind, or `None` when the device was not behind but did not hold every record of the run.
+    TimedOut(Option<Behind>),
+}
+
+impl fmt::Display for RunError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RunError::Open(e) => e.fmt(f),
+            RunError::Relay(e) => write!(f, "the run's relay on loopback could not start: {e}"),
+            RunError::Member(e) => e.fmt(f),
+            RunError::Replay(e) => e.fmt(f),
+            RunError::TimedOut(Some(behind)) => {
+                write!(f, "the run's relay on loopback did not sync in time: {behind}")
+            }
+            RunError::TimedOut(None) => f.write_str(
+                "the device did not receive every record of the run from its relay on loopback in time",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RunError {}
+
+impl From<InitError> for RunError {
+    fn from(e: InitError) -> Self {
+        RunError::Open(e)
+    }
+}
+
+impl From<MigrationMemberError> for RunError {
+    fn from(e: MigrationMemberError) -> Self {
+        RunError::Member(e)
+    }
+}
+
+impl From<ReplayError> for RunError {
+    fn from(e: ReplayError) -> Self {
+        RunError::Replay(e)
+    }
+}
+
+/// A run under way: the device and its migration member, both syncing through the run's relay.
+pub struct Run {
+    writer: Opened,
+    device: Opened,
+    member: MigrationMember,
+    run: String,
+    url: RelayUrl,
+    /// Dropped last, once neither database is open on it.
+    relay: TestRelay,
+}
+
+impl Run {
+    /// The migration member's database, open on the repository space: what the replay writes
+    /// through.
+    pub fn writer(&self) -> &Opened {
+        &self.writer
+    }
+
+    /// The run's migration member.
+    pub fn member(&self) -> &MigrationMember {
+        &self.member
+    }
+
+    /// The object id of the run's `migrationRun`, which its records link.
+    pub fn run(&self) -> &str {
+        &self.run
+    }
+
+    /// The URL of the run's relay: `ws://` and a loopback address.
+    pub fn relay(&self) -> &str {
+        self.url.as_str()
+    }
+
+    /// Ends the run: the device syncs the member's changes back, removes the member and deletes
+    /// its folder, and the relay stops.
+    pub async fn end(self) -> Result<(), RunError> {
+        let Run {
+            mut writer,
+            mut device,
+            member,
+            run,
+            url: _,
+            relay,
+        } = self;
+        settle(&mut writer).await?;
+        let written = replay::records(&writer, &run).await?.len();
+        drop(writer);
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let behind = sync::behind(&mut device).await?;
+            let held = replay::records(&device, &run).await?.len();
+            match behind {
+                None if held == written => break,
+                Some(behind) if Instant::now() >= deadline => {
+                    return Err(RunError::TimedOut(Some(behind)))
+                }
+                _ if Instant::now() >= deadline => return Err(RunError::TimedOut(None)),
+                _ => thread::sleep(sync::POLL),
+            }
+        }
+        let removed = member::remove(&device, &member).await;
+        drop(device);
+        drop(relay);
+        Ok(removed?)
+    }
+}
+
+/// Begins the run `begin` names for the repository at or above `dir`, as the device whose
+/// database is in `data`.
+pub async fn begin(
+    dir: &std::path::Path,
+    data: &DataDir,
+    keys: DeviceKeys,
+    begin: Begin,
+) -> Result<Run, RunError> {
+    let identity = {
+        let db = open_db(data, keys.clone(), None).await?;
+        db.account().identity().ok_or_else(|| InitError::Database {
+            message: "the device belongs to no account".to_owned(),
+        })?
+    };
+    let relay =
+        TestRelay::start(Options::new().allow_identity(&identity)).map_err(RunError::Relay)?;
+    let url: RelayUrl = relay
+        .url()
+        .parse()
+        .map_err(|e| RunError::Relay(io::Error::other(e)))?;
+    let mut device = opened::repository_through(dir, data, keys, url.clone()).await?;
+    let member = member::create(&device, &begin.name).await?;
+    match started(&mut device, &member, &url, begin).await {
+        Ok((writer, run)) => Ok(Run {
+            writer,
+            device,
+            member,
+            run,
+            url,
+            relay,
+        }),
+        Err(e) => {
+            let _ = member::remove(&device, &member).await;
+            Err(e)
+        }
+    }
+}
+
+/// Syncs the device's copy of the space to the run's relay, opens the member on it once it holds
+/// the space, and writes the run as the member.
+async fn started(
+    device: &mut Opened,
+    member: &MigrationMember,
+    url: &RelayUrl,
+    begin: Begin,
+) -> Result<(Opened, String), RunError> {
+    settle(device).await?;
+    let mut writer = member::open(device, member, url).await?;
+    settle(&mut writer).await?;
+    let run = replay::start_run(
+        &writer,
+        RunStart {
+            workspace: begin.workspace,
+            replica: begin.replica,
+            member: member.member.clone(),
+            started_at: begin.started_at,
+            ops: begin.ops,
+        },
+    )
+    .await?;
+    Ok((writer, run))
+}
+
+/// Waits until `opened` holds its spaces, has folded what the run's relay holds and the relay has
+/// confirmed its changes.
+async fn settle(opened: &mut Opened) -> Result<(), RunError> {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match sync::behind(opened).await? {
+            None => return Ok(()),
+            Some(behind) if Instant::now() >= deadline => {
+                return Err(RunError::TimedOut(Some(behind)))
+            }
+            Some(_) => thread::sleep(sync::POLL),
+        }
+    }
+}

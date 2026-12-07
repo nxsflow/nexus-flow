@@ -1,0 +1,7 @@
+# 2026-12-04 · NXS-303 · G1 and G2 are reached when v2 ships stable and this factory runs on nexus-flow
+
+- Decided by: Carsten (2026-12-04, answering NXS-303: "Q1 (a). Q2 (a), mit watch-bundestag als Testumgebung – erst ohne Migration später mit. Q3 (b). Q4: no dates.")
+- Why: the owner said when each goal counts as reached. G1 is reached when v2 is merged into `main` and ships as the stable release, every v1 workspace migrates with `nxs migrate`, proven by the golden-workspace tests in CI (NXS-192), and every v1 feature except nxc has a v2 counterpart. G2 is reached when this factory's pm and coders take their tickets, questions and daily note from nexus-flow, and Linear is no longer used for this repository; watch-bundestag is the test environment on the way, first without migration, later with migration. The later items of the 2026-11-15 priorities (what nexflow.it needs to go live and win its first 20 paying users, Kiro CLI support, manufakt.io for remote coding runs) are not goals: the 2026-12-01 goals replace them, and manufakt.io follows on v2. Neither goal has a target date. `factory/GOALS.md` records this.
+- Instead of: for G1, a beta that a real repository uses; for G2, one trial repository (watch-bundestag) running its factory on nexus-flow without Linear; keeping the later November items as goals after G1 and G2.
+- Topics: roadmap, priorities, goals, nocentraldb, factory
+- Supersedes: 2026-11-15-no-ticket-priorities-migrate-to-nocentraldb-then-build-the-new-factory-then-the-rest.md

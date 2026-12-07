@@ -4,6 +4,7 @@ use std::fmt;
 
 use crate::id::SpaceId;
 use crate::members::MemberKind;
+use crate::space_kind::WrongSpace;
 use crate::tickets::keys::KeyError;
 use crate::write::WriteError;
 
@@ -35,6 +36,8 @@ pub enum GoalError {
     NothingToChange,
     /// A key could not be minted, or one names two goals.
     Key(KeyError),
+    /// The store refused the write: the collection does not belong in the space's kind.
+    WrongSpace(WrongSpace),
     /// The store refused the write, or the database failed.
     Database { message: String },
 }
@@ -80,6 +83,7 @@ impl fmt::Display for GoalError {
                 "nothing to change: name a field to set, or a place with --first, --last, --before or --after",
             ),
             GoalError::Key(e) => e.fmt(f),
+            GoalError::WrongSpace(e) => e.fmt(f),
             GoalError::Database { message } => f.write_str(message),
         }
     }
@@ -95,8 +99,11 @@ impl From<KeyError> for GoalError {
 
 impl From<WriteError> for GoalError {
     fn from(e: WriteError) -> Self {
-        GoalError::Database {
-            message: e.to_string(),
+        match e {
+            WriteError::WrongSpace(e) => GoalError::WrongSpace(e),
+            e => GoalError::Database {
+                message: e.to_string(),
+            },
         }
     }
 }

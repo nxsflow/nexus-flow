@@ -1,8 +1,10 @@
-//! Why a request could not be created, read, commented on or moved to another status.
+//! Why a request could not be created, read, commented on, moved to another status or linked to a
+//! ticket.
 
 use std::fmt;
 
 use super::{CoordinationError, RequestStatus, RequestTransition};
+use crate::space_kind::WrongSpace;
 use crate::tickets::keys::KeyError;
 use crate::tickets::TicketError;
 use crate::write::WriteError;
@@ -38,6 +40,12 @@ pub enum RequestError {
     },
     /// A key could not be minted, or one names two objects.
     Key(KeyError),
+    /// The ticket a link or an unlink names could not be read or written.
+    Ticket(TicketError),
+    /// The ticket an unlink names is linked to no request.
+    NotLinked { ticket: String },
+    /// The store refused the write: the collection does not belong in the space's kind.
+    WrongSpace(WrongSpace),
     /// The store refused the write, or the database failed.
     Database { message: String },
 }
@@ -94,6 +102,11 @@ impl fmt::Display for RequestError {
                 }
             ),
             RequestError::Key(e) => e.fmt(f),
+            RequestError::Ticket(e) => e.fmt(f),
+            RequestError::NotLinked { ticket } => {
+                write!(f, "the ticket {ticket} is linked to no request")
+            }
+            RequestError::WrongSpace(e) => e.fmt(f),
             RequestError::Database { message } => f.write_str(message),
         }
     }
@@ -123,8 +136,11 @@ impl From<TicketError> for RequestError {
 
 impl From<WriteError> for RequestError {
     fn from(e: WriteError) -> Self {
-        RequestError::Database {
-            message: e.to_string(),
+        match e {
+            WriteError::WrongSpace(e) => RequestError::WrongSpace(e),
+            e => RequestError::Database {
+                message: e.to_string(),
+            },
         }
     }
 }

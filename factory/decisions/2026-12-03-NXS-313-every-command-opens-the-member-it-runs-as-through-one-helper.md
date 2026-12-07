@@ -1,0 +1,6 @@
+# 2026-12-03 · NXS-313 · Every command opens the member it runs as through one helper, a session from the environment
+
+- Decided by: coder on NXS-313
+- Why: RFC 0001 says the member a command runs as is the session's when `NXS_SESSION` names a running session, and on v2 only `nxs sync` and `nxs session` did so; the rest opened the device, and `nxs request` opened the device first and then switched, so a session's machine with no key store failed with `no_key_store` (finding F9). `nxs-v2` now opens every command's member through `run_as::engine`: with `NXS_SESSION` set it calls `Engine::open`, which opens the session's database in the data directory `NXS_DATA_DIR` names and never touches the device's keys, as NXS-230 does for `nxs sync`; otherwise `Engine::open_with` with the caller's options. Commands a session may not run, such as `nxs member pair` or `nxs device pair`, reach the store as the session and are refused there.
+- Instead of: a seam function that opens the session with the caller's `Options`, which would put a second way to name the session's data directory beside `NXS_DATA_DIR`; or `open_with` followed by `as_session`, which needs the device's keys on the session's machine.
+- Topics: sessions, nxs, cli

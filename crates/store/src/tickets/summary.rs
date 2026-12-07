@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 use nocentraldb::{Object, ObjectId, Value};
 
 use super::keys::{shown, Key, BY_KEY, TICKETS};
+use super::request;
 use super::time;
 use super::work;
 use super::{Derived, Edge, Holder, Ticket, TicketError, WorkLink};
@@ -110,7 +111,7 @@ pub(super) async fn summary(
         updated_at: text("updatedAt")?,
         closed_at: text("closedAt")?,
         archived_at: text("archivedAt")?,
-        request: None,
+        request: request::of(opened, space, object).await?,
         derived: Derived {
             ready: readiness.ready,
             blocked: readiness.blocked,
@@ -209,7 +210,8 @@ pub(super) async fn derive(
         && text(object, "resolution")?.as_deref() == Some("done");
     let (mut work, state_at) = work::links(opened, space, object.id()).await?;
     let key = text(object, "key")?.unwrap_or_default();
-    let on_main = main.ticket(&key, done, &mut work);
+    let v1_id = text(object, "v1Id")?;
+    let on_main = main.ticket(&key, v1_id.as_deref(), done, &mut work);
     Ok((done, on_main, work, state_at))
 }
 
