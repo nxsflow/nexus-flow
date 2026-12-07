@@ -514,6 +514,7 @@ pub fn command() -> clap::Command {
 pub fn run() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
     say_if_the_service_program_is_gone();
+    say_why_a_moved_workspace_is_read_only();
     // **The restart's hook, for the one self-update path this crate does not dispatch** (nxf
     // 6j6v.wxz0): the deprecated `nxf self-update` runs inside `nexus-flow-cli`, which cannot link
     // the chat engine — so it is handed the hook here, before the persona is routed.
@@ -580,6 +581,22 @@ pub fn run() -> ExitCode {
         }),
         _ => route(PERSONA_UMBRELLA, || umbrella_run(args)),
     }
+}
+
+/// A workspace v2's `nxs migrate` moved opens read-only (NXS-84): the store's notice goes to
+/// standard error, never into a `--json` answer. A write the store refused travels as a
+/// [`WriteRefused`](nxs_foundation::moved::WriteRefused) panic where the write path has no error to
+/// hand back, and each persona's CLI turns it into its ordinary error
+/// ([`refused_writes_as_errors`](nxs_foundation::moved::refused_writes_as_errors)), so the hook
+/// prints no panic report for it. Any other panic reports as before.
+fn say_why_a_moved_workspace_is_read_only() {
+    nxs_foundation::moved::set_notice_sink(|notice| eprintln!("note: {notice}"));
+    let bug = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !info.payload().is::<nxs_foundation::moved::WriteRefused>() {
+            bug(info)
+        }
+    }));
 }
 
 /// **A dead service program link is loud on EVERY invocation** (nxf 6j6v.dcpk (c)).
@@ -1322,6 +1339,11 @@ fn doctor_cmd(json: bool, db: Option<&str>) -> Result<()> {
         Incompatible => format!(
             "v{} (INCOMPATIBLE — written by a newer nxs; upgrade nxs (this one speaks v{}))",
             d.schema_version, d.schema_supported
+        ),
+        Moved => format!(
+            "v{} (MOVED — {})",
+            d.schema_version,
+            d.moved.as_deref().unwrap_or_default()
         ),
     };
     println!("nxs workspace at {}", d.workspace);
