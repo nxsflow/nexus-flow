@@ -8,6 +8,7 @@ mod self_update_support;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use nxs_test_support::PinHome;
 use self_update_support::{scratch, sign, spawn, tar_gz, Offer};
 
 /// A copy of the binary under test in `dir/bin/nxs`, so that an update could only ever replace the
@@ -30,8 +31,7 @@ fn self_update(dir: &Path, base: &str, args: &[&str]) -> Output {
         .arg("self-update")
         .args(args)
         .current_dir(dir)
-        .env("HOME", &home)
-        .env_remove("XDG_CONFIG_HOME")
+        .pin_home(&home)
         .env_remove("NXF_CONFIG_DIR")
         .env("NXF_BASE_URL", base);
     // A copy written by one test thread can still be open for writing in a child another thread
