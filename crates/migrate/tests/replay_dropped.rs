@@ -101,3 +101,64 @@ fn the_report_lists_each_ticket_that_held_a_custom_field_with_the_field_and_its_
         expected
     );
 }
+
+#[test]
+fn the_report_lists_each_ticket_that_held_a_list_field_with_the_field_and_its_last_list_value() {
+    let mut v1 = Store::open_in_memory(1);
+    v1.set_wall_clock("2025-02-01T00:00:00Z");
+    v1.create_item("s1.a", "bug", "Crash on start", "ana");
+    v1.create_item("s1.b", "bug", "Slow search", "ana");
+    v1.create_item("s1.c", "bug", "No list field", "ana");
+    v1.add_field_entry("s1.a", "links", "https://example.org/run/7", None, "ana");
+    v1.add_field_entry(
+        "s1.a",
+        "links",
+        "https://example.org/run/9",
+        Some("rerun"),
+        "ben",
+    );
+    v1.add_field_entry("s1.a", "links", "https://example.org/run/8", None, "ana");
+    v1.remove_field_entry("s1.a", "links", "https://example.org/run/8", "ben");
+    v1.set_custom_field_merge(
+        "s1.a",
+        "links",
+        Some("see runs".into()),
+        "ana",
+        MergeStrategy::Lww,
+    );
+    v1.add_field_entry("s1.b", "owners", "ana", None, "ana");
+    v1.clear_field_entries("s1.b", "owners", "ben");
+    v1.add_field_entry("s9.z", "links", "https://example.org/run/1", None, "ana");
+    let ops = v1_ops(v1.export());
+
+    let moved = run("dropped-list-report", &ops);
+
+    let tickets = block_on(replay::moved(&moved.opened, moved.replay.tickets())).unwrap();
+    let key = |id: &str| tickets[id].key.clone();
+    let list = |ticket: String, field: &str, values: &[&str]| DroppedField {
+        ticket,
+        what: "list_field",
+        field: field.to_owned(),
+        value: DroppedValue::List(values.iter().map(|v| (*v).to_owned()).collect()),
+    };
+    let mut expected = vec![
+        DroppedField {
+            ticket: key("s1.a"),
+            what: "custom_field",
+            field: "links".to_owned(),
+            value: DroppedValue::Text("see runs".to_owned()),
+        },
+        list(
+            key("s1.a"),
+            "links",
+            &["https://example.org/run/7", "https://example.org/run/9"],
+        ),
+        list(key("s1.b"), "owners", &[]),
+        list("s9.z".to_owned(), "links", &["https://example.org/run/1"]),
+    ];
+    expected.sort_by(|a, b| (&a.ticket, a.what, &a.field).cmp(&(&b.ticket, b.what, &b.field)));
+    assert_eq!(
+        block_on(moved.replay.dropped(&moved.opened)).unwrap(),
+        expected
+    );
+}

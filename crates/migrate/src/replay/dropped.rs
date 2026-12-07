@@ -36,6 +36,8 @@ pub struct DroppedField {
 pub enum DroppedValue {
     /// A custom field's value, a string; empty when it was cleared.
     Text(String),
+    /// A list field's values, in their order; empty when it was cleared.
+    List(Vec<String>),
 }
 
 /// Whether the move keeps `op`, an op of flow, only in its record.
