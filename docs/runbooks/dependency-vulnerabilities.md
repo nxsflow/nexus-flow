@@ -190,6 +190,13 @@ No fixed version exists, and only NoCentralDB or yrs can drop it. The same pin m
 ed25519-dalek and curve25519-dalek 4.1.3 out of the graph, so the exception for RUSTSEC-2026-0620
 (NEX-264) is gone.
 
+Recorded on 2026-12-07 by NXS-349:
+
+| Advisory | Crate | Kind | Expires | Item |
+|---|---|---|---|---|
+| RUSTSEC-2026-0649 | serde_json 1.0.154 | exposure reading on NXS-349; dropped at the NoCentralDB pin move | 2026-12-21 | NXS-349 |
+| RUSTSEC-2026-0650 | serde_json 1.0.154 | exposure reading on NXS-349; dropped at the NoCentralDB pin move | 2026-12-21 | NXS-349 |
+
 Found on 2026-11-29 by NEX-266, once `unsound = "all"` was restored: RUSTSEC-2026-0486 (unsound,
 rustix 1.1.4's xattr functions, via xattr → tar → nexus-flow-cli). Fixed in the same change by
 moving rustix to 1.1.6; no exception was recorded.
