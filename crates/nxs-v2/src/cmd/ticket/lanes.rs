@@ -9,9 +9,9 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Options, TicketQuery};
+use nexus_flow_seam::{DataDirError, Engine, Options, TicketQuery};
 
-use super::list::{listed, Listed};
+use super::list::{listed, Listed, Next};
 use crate::block_on::block_on;
 use crate::error::CliError;
 
@@ -19,7 +19,7 @@ use crate::error::CliError;
 const RECAP: usize = 10;
 
 /// The arguments of `nxs ticket next`.
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct NextArgs {
     /// The time to read readiness and defer dates at, RFC 3339; now by default.
     #[arg(long)]
@@ -121,22 +121,7 @@ pub fn run(
         )
     };
     let query = match lane {
-        Lane::Next(args) => {
-            let (limited, paginate) = (args.limit.is_some(), args.paginate);
-            let query = TicketQuery {
-                now: args.now,
-                label: args.label,
-                types: args.types,
-                within: args.within,
-                sort: args.sort,
-                limit: args.limit,
-                paginate: args.paginate,
-                token: args.token,
-                ..TicketQuery::default()
-            };
-            let page = block_on(engine.ticket_next(query))?;
-            return Ok(listed(page, limited, paginate));
-        }
+        Lane::Next(args) => return next(&engine, args),
         Lane::Ready(args) => at("ready", args),
         Lane::Blocked(args) => sorted("blocked", args),
         Lane::Deferred(args) => at("deferred", args),
@@ -153,4 +138,31 @@ pub fn run(
     };
     let page = block_on(engine.tickets(query))?;
     Ok(listed(page, false, false))
+}
+
+/// What `nxs ticket next --limit <limit>` prints: `nxs prime`'s tickets part for `tickets: next`.
+pub(crate) fn next_limited(engine: &Engine, limit: usize) -> Result<Next, CliError> {
+    let args = NextArgs {
+        limit: Some(limit),
+        ..NextArgs::default()
+    };
+    next(engine, args).map(Next)
+}
+
+/// `nxs ticket next` with `args`, through `Engine::ticket_next`.
+fn next(engine: &Engine, args: NextArgs) -> Result<Listed, CliError> {
+    let (limited, paginate) = (args.limit.is_some(), args.paginate);
+    let query = TicketQuery {
+        now: args.now,
+        label: args.label,
+        types: args.types,
+        within: args.within,
+        sort: args.sort,
+        limit: args.limit,
+        paginate: args.paginate,
+        token: args.token,
+        ..TicketQuery::default()
+    };
+    let page = block_on(engine.ticket_next(query))?;
+    Ok(listed(page, limited, paginate))
 }

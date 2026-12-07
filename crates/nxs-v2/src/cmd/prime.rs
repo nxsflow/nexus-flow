@@ -1,5 +1,5 @@
 //! `nxs prime` (RFC 0003, "`nxs prime`"): what a session reads before it starts, and again after
-//! its context is compacted. It has three parts, in this order.
+//! its context is compacted. It has four parts, in this order.
 //!
 //! **The usage**, through `Engine::usage`: one fixed text per module, compiled into the binary, under the
 //! key `usage` in JSON and the heading "Using nxs" in Markdown. It is the same with or without a
@@ -10,9 +10,13 @@
 //! in JSON and under the heading "Role" in Markdown. The record is the only source. A device, a
 //! session without a record and a record without a role get no role block, and the keys are
 //! absent. With a role block, the role file's `prime` block in the working tree chooses the
-//! topics of the decisions part; a missing role file or an invalid block adds `role_file_error`
-//! after `ticket_key`, as the Markdown's last "Role" line, and the part holds every decision in
-//! force.
+//! tickets part and the topics of the decisions part; a missing role file or an invalid block
+//! adds `role_file_error` after `ticket_key`, as the Markdown's last "Role" line, and the output
+//! has no tickets part and every decision in force.
+//!
+//! **The tickets** ([`tickets`]), when the block names `tickets`: what `nxs ticket next --limit
+//! <limit>` or `nxs ticket show <ticket_key>` prints, under the key `tickets` in JSON and the
+//! heading "Next tickets" or "Your ticket" in Markdown.
 //!
 //! **The decisions**, through `Engine::rules_in_force`: the lines `nxs decision list --current`
 //! prints, under the key `decisions` in JSON and the heading "Decisions in force" in Markdown.
@@ -37,10 +41,11 @@ use crate::error::CliError;
 use crate::output::{Render, Style};
 
 /// What `nxs prime` prints: `{ "usage": [ … ], "role": …, "role_file": …, "ticket": …,
-/// "ticket_key": …, "role_file_error": …, "decision_topics": [ … ], "decisions": [ … ] }` in
-/// JSON, the role keys only with a role block, `role_file_error` only when the role file gave no
-/// block, `decision_topics` only with a topic filter; in Markdown the usage under "Using nxs", the
-/// role block under "Role", then the index lines under "Decisions in force".
+/// "ticket_key": …, "role_file_error": …, "tickets": …, "decision_topics": [ … ], "decisions":
+/// [ … ] }` in JSON, the role keys only with a role block, `role_file_error` only when the role
+/// file gave no block, `tickets` only when the block names them, `decision_topics` only with a
+/// topic filter; in Markdown the usage under "Using nxs", the role block under "Role", the tickets
+/// under "Next tickets" or "Your ticket", then the index lines under "Decisions in force".
 #[derive(Debug, Serialize)]
 pub struct Prime {
     usage: Vec<usage::Usage>,
@@ -134,8 +139,12 @@ impl Render for Prime {
             Some(role) => format!("{}\n", role.markdown()),
             None => String::new(),
         };
+        let tickets = match &self.tickets {
+            Some(tickets) => format!("{}\n", tickets.markdown()),
+            None => String::new(),
+        };
         let usage = usage::markdown(&self.usage);
-        let mut text = format!("{usage}{role}# Decisions in force\n");
+        let mut text = format!("{usage}{role}{tickets}# Decisions in force\n");
         if let Some(applied) = &self.decision_topics {
             text.push('\n');
             text.push_str(&topics::markdown(applied));
@@ -148,11 +157,16 @@ impl Render for Prime {
         text
     }
 
-    /// The usage under "Using nxs", the role block under "Role", one labelled row per field, then
-    /// the decisions in force as `nxs decision list --current` prints them for a person.
+    /// The usage under "Using nxs", the role block under "Role", one labelled row per field, the
+    /// tickets part under its heading, then the decisions in force as `nxs decision list
+    /// --current` prints them for a person.
     fn pretty(&self, style: &Style) -> String {
         let role = match &self.role {
             Some(role) => format!("{}\n", role.pretty(style)),
+            None => String::new(),
+        };
+        let tickets = match &self.tickets {
+            Some(tickets) => format!("{}\n", tickets.pretty(style)),
             None => String::new(),
         };
         let usage = usage::pretty(&self.usage, style);
@@ -161,12 +175,12 @@ impl Render for Prime {
             let heading = decisions.find('\n').map_or(decisions.len(), |at| at + 1);
             decisions.insert_str(heading, &topics::pretty(applied, style));
         }
-        format!("{usage}{role}{decisions}")
+        format!("{usage}{role}{tickets}{decisions}")
     }
 }
 
-/// The usage, then the session's role block and the decisions in force from the local copy, of
-/// the topics the role file's `prime` block names.
+/// The usage, then the session's role block, the tickets part and the decisions in force from the
+/// local copy, as the role file's `prime` block chooses them.
 pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
@@ -177,11 +191,16 @@ pub fn run(
         .as_ref()
         .and_then(|s| s.prime.as_ref())
         .and_then(|prime| topics::applied(&prime.topics));
+    let tickets = session
+        .as_ref()
+        .and_then(|s| Some((s, s.prime.as_ref()?.tickets?)))
+        .map(|(role, chosen)| tickets::Tickets::read(&engine, chosen, role))
+        .transpose()?;
     let rules = block_on(engine.rules_in_force(decision_topics.as_deref().unwrap_or_default()))?;
     Ok(Prime {
         usage: Engine::usage().iter().map(usage::Usage::from).collect(),
         role: session.as_ref().map(Role::from),
-        tickets: None,
+        tickets,
         decision_topics,
         decisions: index(&engine, rules)?,
     })

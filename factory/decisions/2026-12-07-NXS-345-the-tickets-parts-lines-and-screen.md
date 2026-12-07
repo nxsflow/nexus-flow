@@ -1,0 +1,6 @@
+# 2026-12-07 · NXS-345 · The tickets part's lines when own finds no ticket, and its screen
+
+- Decided by: coder on NXS-345
+- Why: RFC 0003, "`nxs prime`", says that when `tickets: own` finds no ticket the line under "# Your ticket" says why, but not its words, and that the screen shows the same parts in the same order, but not how. The Markdown line is "The role record names no ticket." or "The ticket is not in the local copy yet; `nxs sync` fetches it.", the RFC's two reasons in its own words; the second does not repeat the ref, which the Role block's ticket line already shows. `tickets: own` shows the ticket through `nxs ticket show <ticket_key>`, so a record whose ticket has no key in the local copy is "not in the local copy yet". On the screen the part is the heading "Next tickets" or "Your ticket" on a line of its own, then the `nxs ticket next` or `nxs ticket show` screen as it is, or the line, dimmed and without backticks, as NXS-344 shows the topics line; a blank line separates it from the Role block and the decisions.
+- Instead of: the ref of the missing ticket in the line, which the Role block already prints; a screen of the part's own, which would drift from the ticket commands' screens the RFC says the part reuses
+- Topics: prime, tickets, cli-output

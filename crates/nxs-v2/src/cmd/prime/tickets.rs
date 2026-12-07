@@ -7,10 +7,14 @@
 //! or "# Your ticket", and on the screen under "Next tickets" or "Your ticket"; when `own` finds
 //! no ticket, the line under the heading says why.
 
+use nexus_flow_seam::{Engine, PrimeTickets, SessionRole};
 use serde::Serialize;
 
+use crate::block_on::block_on;
+use crate::cmd::ticket::lanes;
 use crate::cmd::ticket::list::Next;
 use crate::cmd::ticket::record::Record;
+use crate::error::CliError;
 use crate::output::{Render, Style};
 
 /// The tickets part.
@@ -28,7 +32,7 @@ pub enum Tickets {
     Own {
         /// What `nxs ticket show <ticket_key>` prints; `None` when there is no ticket to show.
         ticket: Option<Record>,
-        /// Why there is no ticket to show; not printed in JSON.
+        /// Why there is no ticket to show, read only when `ticket` is `None`; not in JSON.
         #[serde(skip)]
         absent: Absent,
     },
@@ -44,14 +48,80 @@ pub enum Absent {
 }
 
 impl Tickets {
-    /// The part in Markdown, under its H1.
-    pub fn markdown(&self) -> String {
-        String::new()
+    /// The part from the local copy, for the block's `tickets` and the session's role record:
+    /// `next` as `nxs ticket next --limit <limit>` reads it, `own` as `nxs ticket show
+    /// <ticket_key>` does. It does not sync.
+    pub fn read(
+        engine: &Engine,
+        chosen: PrimeTickets,
+        role: &SessionRole,
+    ) -> Result<Tickets, CliError> {
+        Ok(match chosen {
+            PrimeTickets::Next { limit } => Tickets::Next {
+                limit,
+                next: lanes::next_limited(engine, usize::from(limit))?,
+            },
+            PrimeTickets::Own => match (&role.ticket, &role.ticket_key) {
+                (None, _) => Tickets::Own {
+                    ticket: None,
+                    absent: Absent::NotNamed,
+                },
+                (Some(_), None) => Tickets::Own {
+                    ticket: None,
+                    absent: Absent::NotInCopy,
+                },
+                (Some(_), Some(key)) => Tickets::Own {
+                    ticket: Some(block_on(engine.ticket(key))?.into()),
+                    absent: Absent::NotInCopy,
+                },
+            },
+        })
     }
 
-    /// The part for a person, under its heading.
-    pub fn pretty(&self, _style: &Style) -> String {
-        String::new()
+    /// The part in Markdown: "# Next tickets" over what `nxs ticket next --md` prints, or
+    /// "# Your ticket" over what `nxs ticket show --md` prints, or the line that says why there
+    /// is none.
+    pub fn markdown(&self) -> String {
+        match self {
+            Tickets::Next { next, .. } => format!("# Next tickets\n\n{}", next.markdown()),
+            Tickets::Own {
+                ticket: Some(ticket),
+                ..
+            } => format!("# Your ticket\n\n{}", ticket.markdown()),
+            Tickets::Own {
+                ticket: None,
+                absent,
+            } => format!("# Your ticket\n\n{}\n", absent.line("`nxs sync`")),
+        }
+    }
+
+    /// The part for a person: "Next tickets" over the `nxs ticket next` screen, or "Your
+    /// ticket" over the `nxs ticket show` screen, or the line that says why there is none,
+    /// dimmed and without the Markdown's backticks.
+    pub fn pretty(&self, style: &Style) -> String {
+        match self {
+            Tickets::Next { next, .. } => format!("Next tickets\n{}", next.pretty(style)),
+            Tickets::Own {
+                ticket: Some(ticket),
+                ..
+            } => format!("Your ticket\n{}", ticket.pretty(style)),
+            Tickets::Own {
+                ticket: None,
+                absent,
+            } => format!("Your ticket\n{}\n", style.dim(&absent.line("nxs sync"))),
+        }
+    }
+}
+
+impl Absent {
+    /// The line that says why, with `sync` naming the command that fetches the ticket.
+    fn line(self, sync: &str) -> String {
+        match self {
+            Absent::NotNamed => "The role record names no ticket.".to_owned(),
+            Absent::NotInCopy => {
+                format!("The ticket is not in the local copy yet; {sync} fetches it.")
+            }
+        }
     }
 }
 
