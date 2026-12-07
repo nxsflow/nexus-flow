@@ -39,7 +39,7 @@ const BY_TICKET: &str = "byTicket";
 const GOALS: &str = "goalsGoal";
 
 /// The kind of a reference to a goal the ticket serves.
-const SERVES: &str = "serves";
+pub(super) const SERVES: &str = "serves";
 
 /// The kinds of reference whose target is a goal.
 const GOAL_KINDS: [&str; 2] = [SERVES, "proposed"];
@@ -343,7 +343,7 @@ async fn labelled(opened: &Opened, target: Target) -> Result<Option<String>, Tic
 }
 
 /// The references of the ticket `id` of the kind `kind`, deleted ones left out.
-async fn stored(
+pub(super) async fn stored(
     opened: &Opened,
     space: &SpaceId,
     id: ObjectId,

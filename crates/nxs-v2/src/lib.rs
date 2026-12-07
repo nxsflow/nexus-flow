@@ -3,9 +3,11 @@
 //! prints and its exit code, so that a test runs `nxs` in its own process with the options it
 //! names. `main.rs` calls it with the environment's options.
 //!
-//! Output is JSON by default and Markdown with `--md` (`output`); an error is v1's error object
-//! (`error`). A command that succeeds with a warning, such as `nxs decision add` writing a handle
-//! taken already, prints `warning: <text>` on stderr, in both formats.
+//! Output is JSON when stdout is not a terminal or with `--json`, Markdown with `--md`, and the
+//! pretty format for a person when stdout is a terminal (`output`, NXS-330); an error is v1's
+//! error object, or its pretty layout on stderr (`error`). A command that succeeds with a
+//! warning, such as `nxs decision add` writing a handle taken already, prints it on stderr:
+//! `warning: <text>`, or a yellow `! <text>` in the pretty format.
 
 use std::ffi::OsString;
 use std::io::Read;
@@ -19,7 +21,12 @@ mod cmd;
 mod error;
 mod output;
 mod retired;
+mod run_as;
+mod terminal;
 mod v1_notice;
+
+pub use output::Style;
+pub use terminal::Terminal;
 
 use error::CliError;
 use output::Format;
@@ -35,15 +42,24 @@ pub struct Outcome {
 #[derive(Parser)]
 #[command(name = "nxs", version, about = "nexus-flow v2")]
 struct Cli {
-    /// Print Markdown for a person instead of JSON.
-    #[arg(long, global = true)]
+    /// Print Markdown, in a terminal too.
+    #[arg(long, global = true, conflicts_with = "json")]
     md: bool,
+    /// Print JSON, in a terminal too.
+    #[arg(long, global = true)]
+    json: bool,
+    /// Show the fields the terminal view hides: object ids, account fields, file lists.
+    #[arg(short, long, global = true)]
+    verbose: bool,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print this device's account identity; with --md alone, for a relay's allowlist.
+    #[command(subcommand)]
+    Account(cmd::account::AccountCommand),
     /// Write a decision with its topics, tickets and the decisions it supersedes.
     #[command(subcommand)]
     Decision(cmd::decision::DecisionCommand),
@@ -88,10 +104,10 @@ enum Command {
     Genesis(cmd::genesis::GenesisCommand),
 }
 
-/// Runs `nxs` with `args`, the program's name first, in the folder `dir`. `options` gives the
-/// data directory and the device's keys; it is called only by a command that opens the database.
-/// A command that reads stdin, such as `nxs ticket create -`, reads the process's, which is
-/// locked only while it reads, so no other command waits on it.
+/// Runs `nxs` with `args`, the program's name first, in the folder `dir`, with stdout not a
+/// terminal. `options` gives the data directory and the device's keys; it is called only by a
+/// command that opens the database. A command that reads stdin, such as `nxs ticket create -`,
+/// reads the process's, which is locked only while it reads, so no other command waits on it.
 pub fn run<I, T>(
     args: I,
     dir: &Path,
@@ -101,7 +117,21 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    run_with_stdin(args, dir, options, &mut std::io::stdin())
+    run_in(Terminal::NONE, args, dir, options)
+}
+
+/// [`run`], printing to `terminal`.
+pub fn run_in<I, T>(
+    terminal: Terminal,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    run_on(terminal, args, dir, options, &mut std::io::stdin())
 }
 
 /// [`run`], with `stdin` as what a command reads from stdin.
@@ -115,15 +145,30 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
+    run_on(Terminal::NONE, args, dir, options, stdin)
+}
+
+/// [`run_in`], with `stdin` as what a command reads from stdin.
+fn run_on<I, T>(
+    terminal: Terminal,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    stdin: &mut dyn Read,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
     if let Some(e) = args.first().and_then(|argv0| retired::check(argv0)) {
-        return e.outcome(md_requested(&args));
+        return e.outcome(requested(&args, terminal));
     }
     let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
-        Err(e) => return parse_error(e, &args),
+        Err(e) => return parse_error(e, &args, terminal),
     };
-    let format = if cli.md { Format::Md } else { Format::Json };
+    let format = choose(cli.md, cli.json, cli.verbose, terminal);
     let mut outcome = dispatch(cli.command, dir, options, format, stdin);
     if let Some(notice) = v1_notice::check(dir) {
         outcome.stderr.extend_from_slice(notice.as_bytes());
@@ -147,6 +192,9 @@ fn dispatch(
         }
         Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
         Command::Init => return cmd::init::run(dir, options, format),
+        Command::Account(command) => {
+            cmd::account::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
         Command::Member(command) => {
             cmd::member::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
@@ -161,7 +209,7 @@ fn dispatch(
         Command::MergeGate(args) => cmd::merge_gate::run(dir, args, format),
         Command::Genesis(command) => return cmd::genesis::run(dir, command, format),
         Command::Factory(command) => {
-            cmd::factory::run(dir, options, command).map(|r| (format.render(&r), 0))
+            cmd::factory::run(dir, command).map(|r| (format.render(&r), 0))
         }
         Command::Repository(command) => {
             cmd::repository::run(dir, options, command).map(|r| (format.render(&r), 0))
@@ -182,7 +230,7 @@ fn dispatch(
 
 /// Help and the version are printed as clap writes them; any other parse error is a usage
 /// error, printed as every other error is.
-fn parse_error(e: clap::Error, args: &[OsString]) -> Outcome {
+fn parse_error(e: clap::Error, args: &[OsString], terminal: Terminal) -> Outcome {
     use clap::error::ErrorKind;
     if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
         return Outcome {
@@ -191,15 +239,29 @@ fn parse_error(e: clap::Error, args: &[OsString]) -> Outcome {
             code: 0,
         };
     }
-    CliError::usage(&e).outcome(md_requested(args))
+    CliError::usage(&e).outcome(requested(args, terminal))
 }
 
-/// The format of an error printed before the command line is parsed: Markdown when any argument
-/// is `--md`, JSON otherwise.
-fn md_requested(args: &[OsString]) -> Format {
-    if args.iter().skip(1).any(|a| a == "--md") {
+/// The format `nxs` prints in: Markdown with `--md`, JSON with `--json`, and otherwise the pretty
+/// format when stdout is a terminal and JSON when it is not. Nothing else decides.
+fn choose(md: bool, json: bool, verbose: bool, terminal: Terminal) -> Format {
+    if md {
         Format::Md
-    } else {
+    } else if json || !terminal.stdout {
         Format::Json
+    } else {
+        Format::Pretty(Style::new(terminal, verbose))
     }
+}
+
+/// The format of an error printed before the command line is parsed, chosen as [`choose`] does
+/// from the arguments as they are written.
+fn requested(args: &[OsString], terminal: Terminal) -> Format {
+    let given = |flags: &[&str]| args.iter().skip(1).any(|a| flags.iter().any(|f| a == f));
+    choose(
+        given(&["--md"]),
+        given(&["--json"]),
+        given(&["-v", "--verbose"]),
+        terminal,
+    )
 }

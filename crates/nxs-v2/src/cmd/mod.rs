@@ -1,5 +1,6 @@
 //! One module per command.
 
+pub mod account;
 pub mod decision;
 pub mod device;
 pub mod factory;
@@ -9,6 +10,7 @@ pub mod init;
 pub mod member;
 pub mod merge_gate;
 pub mod merge_gate_decide;
+pub mod pretty;
 pub mod prime;
 pub mod repository;
 pub mod request;

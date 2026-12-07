@@ -1,0 +1,6 @@
+# 2026-12-03 · NXS-295 · A restarted park takes the park branch of its run that a killed checkout left at HEAD
+
+- Decided by: coder on NXS-295
+- Why: a restarted host ends the git child its predecessor left running. Ended inside `checkout -q -b nxs/park/run-<run>/<instant>`, after the ref was written and before HEAD moved, the child leaves a branch of this run at HEAD with HEAD beside it. The park then made a second branch, which is the "two park branches" red of the withdraw crash sweep on the hosted macOS runner. Before it makes a fresh park branch, the park (`GitTree::save_work`, and `ScriptedTree`'s park with it) now asks `for-each-ref --points-at HEAD refs/heads/nxs/park/run-<run>/` and checks out the first branch it lists. A branch of this run that points at HEAD holds nothing HEAD lacks, so taking it loses nothing, and the park outcome stays `Committed` on a branch this run names.
+- Instead of: deleting the left branch and making a fresh one, which costs a ref deletion that a second crash can interrupt too; or making `checkout -b` atomic, which git does not offer; or changing only the scripted tree, which would hide the same gap in the real tree.
+- Topics: run-host, git, crash-recovery

@@ -9,15 +9,17 @@ A goal changes only when the owner sets, changes or drops it. Each change gets a
 - **Goal:** nexus-flow moves fully to NoCentralDB and gives up no v1 feature except nxc.
 - **Set:** 2026-12-01
 - **Decision:** [2026-12-01 · NXS-302 · The goals are a full move to NoCentralDB and agents that coordinate through nexus-flow](decisions/2026-12-01-NXS-302-the-goals-are-a-full-move-to-nocentraldb-and-agents-that-coordinate-through-nexus-flow.md)
-- **Reached when:** open, see NXS-303.
+- **Reached when:** v2 is merged into `main` and ships as the stable release; every v1 workspace migrates with `nxs migrate`, proven by the golden-workspace tests in CI (NXS-192); and every v1 feature except nxc has a v2 counterpart. Decided in [2026-12-04 · NXS-303 · G1 and G2 are reached when v2 ships stable and this factory runs on nexus-flow](decisions/2026-12-04-NXS-303-g1-and-g2-are-reached-when-v2-ships-stable-and-this-factory-runs-on-nexus-flow.md).
+- **Target date:** no date.
 
 ## G2 · Agents coordinate their work through nexus-flow
 
 - **Goal:** agents (Claude Code in the cloud) coordinate their work through nexus-flow, so the factory can move off Linear and onto nexus-flow.
 - **Set:** 2026-12-01
 - **Decision:** [2026-12-01 · NXS-302 · The goals are a full move to NoCentralDB and agents that coordinate through nexus-flow](decisions/2026-12-01-NXS-302-the-goals-are-a-full-move-to-nocentraldb-and-agents-that-coordinate-through-nexus-flow.md)
-- **Reached when:** open, see NXS-303.
+- **Reached when:** this factory's pm and coders take their tickets, questions and daily note from nexus-flow, and Linear is no longer used for this repository. watch-bundestag is the test environment on the way: first without migration, later with migration. Decided in [2026-12-04 · NXS-303 · G1 and G2 are reached when v2 ships stable and this factory runs on nexus-flow](decisions/2026-12-04-NXS-303-g1-and-g2-are-reached-when-v2-ships-stable-and-this-factory-runs-on-nexus-flow.md).
+- **Target date:** no date.
 
-## Not yet decided
+## Not goals
 
-Whether the later items of the owner's priorities of 2026-11-15 still stand as goals is open, see NXS-303. Those items are what nexflow.it needs to go live and win its first 20 paying users, Kiro CLI support, and manufakt.io for remote coding runs ([2026-11-15 · Priorities: migrate to NoCentralDB, then build the new factory, then the rest](decisions/2026-11-15-no-ticket-priorities-migrate-to-nocentraldb-then-build-the-new-factory-then-the-rest.md)).
+The later items of the owner's priorities of 2026-11-15 are not goals: what nexflow.it needs to go live and win its first 20 paying users, Kiro CLI support, and manufakt.io for remote coding runs. The goals of 2026-12-01 replace them, and manufakt.io follows on v2 ([2026-12-04 · NXS-303 · G1 and G2 are reached when v2 ships stable and this factory runs on nexus-flow](decisions/2026-12-04-NXS-303-g1-and-g2-are-reached-when-v2-ships-stable-and-this-factory-runs-on-nexus-flow.md)).

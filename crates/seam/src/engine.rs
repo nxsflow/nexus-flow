@@ -34,7 +34,8 @@
 //! pm's session for pairing, [`Engine::member_pair`] pairs it into the device's account, and
 //! [`Engine::session_complete_pairing`] completes the pairing as pm (RFC 0001, "Starting pm"), the
 //! counterparts of `nxs session start --role pm --pairing`, `nxs member pair` and `nxs session
-//! complete-pairing`.
+//! complete-pairing`. [`Engine::session_invitation`] gives the session's invitation again, the
+//! counterpart of `nxs session invitation`.
 //!
 //! An open engine adds, changes and edits the goals of the coordination space (RFC 0005):
 //! [`Engine::goal_add`], [`Engine::goal_status`] and [`Engine::goal_edit`], the counterparts of
@@ -54,6 +55,7 @@
 //! [`set_session_relay`] a running session's, in its folder; [`set_relay_from_env`] sets the relay
 //! of the member a command runs as. A session never syncs through the device's relay (NXS-230).
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 use std::time::Duration;
@@ -71,8 +73,9 @@ use nexus_flow_store::device_join::DeviceJoinError;
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
-use nexus_flow_store::members::{self, Member, MemberError};
+use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
 use nexus_flow_store::opened::{self, Opened};
+use nexus_flow_store::repo_root::{RepoRoot, RootError};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
 use nexus_flow_store::session::{self, Ended, PairingStarted, SessionError, Started};
 use nexus_flow_store::space::{DeviceKeys, InitError};
@@ -111,10 +114,10 @@ pub enum Error {
     Open(InitError),
     /// Sync did not finish: no relay is set, the timeout passed, or the relay refused changes.
     Sync(SyncError),
-    /// The engine was opened on a space without a checkout, so it has no `factory/` to install
-    /// into.
-    NoCheckout,
-    /// Installing the factory's defaults could not read or write a file.
+    /// No `nexus-flow.toml` was found at or above the folder the factory's install was given.
+    Root(RootError),
+    /// Installing the factory's defaults, or writing `AGENTS.md` or `CLAUDE.md`, could not read
+    /// or write a file.
     Install(InstallError),
     /// `init` could not create GENESIS: a file or git could not be read, or a file written.
     Genesis(genesis::GenesisError),
@@ -136,8 +139,9 @@ pub enum Error {
     /// A session could not be ended: the engine is the device's, or its member's writes would be
     /// lost.
     SessionEnd(SessionError),
-    /// pm's pairing could not be completed: the engine is the device's, the session is not
-    /// waiting to be paired, or the response is not this member's.
+    /// pm's pairing could not be completed, or a session's invitation not given: the engine is
+    /// the device's, the session is not waiting to be paired or still waits, or the response is
+    /// not this member's.
     Pairing(SessionError),
     /// A device could not join an account, or not be paired.
     DeviceJoin(DeviceJoinError),
@@ -153,10 +157,7 @@ impl fmt::Display for Error {
             Error::Session(e) => e.fmt(f),
             Error::Open(e) => e.fmt(f),
             Error::Sync(e) => e.fmt(f),
-            Error::NoCheckout => write!(
-                f,
-                "the engine is open on a space without a checkout, so there is no factory/ to install into"
-            ),
+            Error::Root(e) => e.fmt(f),
             Error::Install(e) => e.fmt(f),
             Error::Genesis(e) => e.fmt(f),
             Error::Member(e) => e.fmt(f),
@@ -395,6 +396,14 @@ impl Engine {
         Ok(members::pair(&self.opened, request).await?)
     }
 
+    /// The identity of the account this engine's member belongs to, as a relay's allowlist names
+    /// it: 64 lowercase hex digits, the `account_identity` [`Engine::members`] names on this
+    /// account's rows. `None` for a member that holds no account. It reads no space and needs no
+    /// sync, so a device paired a moment ago already has it (NXS-308).
+    pub fn account_identity(&self) -> Option<String> {
+        members::account_identity(&self.opened)
+    }
+
     /// The current members of the repository space, in member-id order, with their role records.
     pub async fn members(&self) -> Result<Vec<Member>, Error> {
         Ok(members::list(&self.opened).await?)
@@ -462,14 +471,39 @@ impl Engine {
     }
 
     /// The index lines of the decisions in force, oldest first: what `nxs prime` prints as its
-    /// decisions part, the same lines as `nxs decision list --current`. It reads the local copy
-    /// only.
-    pub async fn rules_in_force(&self) -> Result<Vec<DecisionIndexLine>, Error> {
+    /// decisions part, the same lines as `nxs decision list --current`. With `topics`, only those
+    /// with one of them or with the topic `all`, which no role's topics can hide (RFC 0003, "`nxs
+    /// prime`"), in the same order. It reads the local copy only.
+    pub async fn rules_in_force(&self, topics: &[String]) -> Result<Vec<DecisionIndexLine>, Error> {
         let current = DecisionFilter {
             current: true,
             ..DecisionFilter::default()
         };
-        self.decisions(&current).await
+        let mut rules = self.decisions(&current).await?;
+        if topics.is_empty() {
+            return Ok(rules);
+        }
+        let mut chosen = BTreeSet::new();
+        for topic in topics.iter().map(String::as_str).chain(["all"]) {
+            let filter = DecisionFilter {
+                topic: Some(topic.to_owned()),
+                ..current.clone()
+            };
+            chosen.extend(self.decisions(&filter).await?.into_iter().map(|l| l.id));
+        }
+        rules.retain(|line| chosen.contains(&line.id));
+        Ok(rules)
+    }
+
+    /// The role block of `nxs prime` (RFC 0003, "`nxs prime`"): run as a session, the role its
+    /// role record in the repository space gives it, the role file `factory/roles/<role>.md`, the
+    /// ticket the record names and that ticket's key when the local copy holds it. The record is
+    /// the only source. `None`, not an error, for the device's member, a session without a record
+    /// and a record without a role. With a role, it reads the role file's `prime` block in the
+    /// working tree: `prime` when it is valid, `role_file_error` when the file is missing or the
+    /// block invalid. It reads the local copy and that one file only.
+    pub async fn session_role(&self) -> Result<Option<SessionRole>, Error> {
+        Ok(members::session_role(&self.opened).await?)
     }
 
     /// One decision by handle or object id, in full: `nxs decision show`. A handle that names
@@ -512,14 +546,15 @@ impl Engine {
         Ok(sync::status(repository, &options.data, options.keys).await?)
     }
 
-    /// Installs the factory's shipped defaults into `factory/` at the checkout's root, and
-    /// reports each shipped file's state and the factory's paths no CODEOWNERS rule covers (RFC
-    /// 0006, "Installing the shipped defaults"). A missing file gets the current default; with
-    /// `update`, an earlier default is replaced by it. Nothing else is written, nothing is
-    /// deleted or committed, and the database is not touched.
-    pub fn factory_install(&self, update: bool) -> Result<Report, Error> {
-        let checkout = self.opened.checkout().ok_or(Error::NoCheckout)?;
-        install(&checkout.path, &Defaults::embedded(), update).map_err(Error::Install)
+    /// Installs the factory's shipped defaults into `factory/` at the root of the repository at
+    /// or above `repository`, and reports each shipped file's state and the factory's paths no
+    /// CODEOWNERS rule covers (RFC 0006, "Installing the shipped defaults"). A missing file gets
+    /// the current default; with `update`, an earlier default is replaced by it. Nothing else is
+    /// written, nothing is deleted or committed. It touches only files: it opens no database, so
+    /// it takes no engine and needs no key store (NXS-300).
+    pub fn factory_install(repository: &Path, update: bool) -> Result<Report, Error> {
+        let root = RepoRoot::find(repository).map_err(Error::Root)?;
+        install(root.path(), &Defaults::embedded(), update).map_err(Error::Install)
     }
 
     /// Writes `factory/GENESIS.md` from the template for the repository at or above
@@ -572,6 +607,20 @@ impl Engine {
     /// that is not this member's changes nothing, and the session still waits to be paired.
     pub async fn session_complete_pairing(&self, response: &str) -> Result<Started, Error> {
         session::complete_pairing(&self.opened, response)
+            .await
+            .map_err(|e| match e {
+                SessionError::Open(e) => Error::Open(e),
+                e => Error::Pairing(e),
+            })
+    }
+
+    /// The invitation of the session this engine runs as, as [`Engine::session_start`] or
+    /// [`Engine::session_complete_pairing`] returned it, for a session whose output was lost
+    /// (RFC 0001, "Starting pm", "Starting a role session"). It holds nothing secret. pm still
+    /// waiting to be paired has no invitation yet, and is refused with [`SessionError::Waiting`];
+    /// an engine on the device's member is no session.
+    pub async fn session_invitation(&self) -> Result<Started, Error> {
+        session::invitation(&self.opened)
             .await
             .map_err(|e| match e {
                 SessionError::Open(e) => Error::Open(e),

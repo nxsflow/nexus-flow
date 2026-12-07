@@ -203,6 +203,20 @@ When a goal is added, a model proposes which tickets serve it, and the owner con
 
 Proposals live in the repository space, not the coordination space, because the ticket is there. pm writes them where it may write, and the owner's devices, members of every space, confirm them where the ticket is. GENESIS.md also asks for proposals that move a ticket from one goal to another. Such a proposal is a `proposed` reference to the new goal next to the `serves` reference to the old one. The commands, the model's prompt and how the owner confirms are designed with the flow.
 
+### In `nxs prime`
+
+The goals module's usage text, under the module name `goals` (RFC 0003, "`nxs prime`"):
+
+```text
+    nxs goal list                          # the goals in focus in the owner's order, then the proposed and later ones
+    nxs goal show <goal>                   # one goal, with the tickets that serve it
+    nxs ticket ref <key> --serves <goal>   # this ticket serves that goal
+
+A goal an agent adds is proposed; only a person puts a goal in focus or changes the order.
+```
+
+RFC 0003 places it in `nxs prime`'s output; this RFC owns its text, and a change to it is a change to this RFC (decided by the owner on 2026-12-05, NXS-339). The text is a first one, for the owner to change.
+
 ### Public surfaces this RFC brings
 
 GENESIS.md reserves these for the owner. The command names are `nxs goal add|list|show|edit|status` (decided by the owner, NEX-64).
@@ -229,6 +243,7 @@ GENESIS.md reserves these for the owner. The command names are `nxs goal add|lis
   - A ticket's JSON (RFC 0002) gains `focus` (`direct`, `inherited`, `none` or `null`) and `focus_goal`. `focus_goal` is the goal it ranks by, with `id`, `key`, `title` and `position`, or `null`.
   - Each entry of a ticket's `references` whose target is a goal gains two keys. `goal_status` is the goal's status, or `null` for a reader who cannot resolve it. `current` says whether its space is the coordination space `nexus-flow.toml` names. Its `kind` may be `proposed`.
   - The errors `no_coordination_space`, `goal_not_found`, `goal_change_needs_a_person` and `goal_already_served`, and RFC 0002's `ambiguous_key` for a goal key that names two goals.
+- **`nxs prime`:** the goals module's usage text under "In `nxs prime`".
 - **Library seam:** `Engine::goal_add`, `Engine::goals`, `Engine::goal`, `Engine::goal_edit` and `Engine::goal_status`, with the types `Goal`, `GoalStatus`, `GoalPlace` and `Focus`. RFC 0002's ticket reads on the seam take the same `focus` and `goal` filters and return `focus` and `focus_goal`. Each `nxs goal` verb has its counterpart here (the decision on CLI and library parity stays in force).
 - **Stored formats:**
   - The collection `goalsGoal`: its fields, its status values, the rank format and the indexes `byStatus` and `byKey`.
@@ -299,6 +314,8 @@ None. The owner answered them on 2026-11-20 (NEX-58 to NEX-64), and the answers 
 - **`nxs goal add` prints the goal as `nxs goal show` does** ("Public surfaces this RFC brings"). Decided by the owner on 2026-11-29 (NEX-274). Why: a writing command prints what its `show` prints, as `ticket create` does, so an agent reads one shape. *Not taken:* the goal as one row of `nxs goal list`.
 - **An agent may not set `proposed` on a goal in focus** ("Status"). Decided by the owner on 2026-11-30 (NXS-146). Why: a goal in focus that becomes `proposed` leaves the order, and the order is the owner's lever, so the change counts as a move and `nxs` refuses it with `goal_change_needs_a_person`. *Not taken:* letting an agent set `proposed` on any goal, which takes a goal out of focus and changes what every agent of the group takes on next.
 
+- **`nxs prime` prints this module's usage text** ("In `nxs prime`"). Decided by the owner on 2026-12-05 (NXS-339, question 1, answer (a); comment of 2026-12-05 17:49:50 UTC, "Ich stimme den Empfehlungen zu"). Why: a session gets the few commands it needs at its start and after every compaction, from text compiled into the binary as v1's is, and each module's RFC owns its text; RFC 0003 places it. *Not taken:* one line pointing to `nxs guide`; no usage text.
+
 ## History
 
 - 2026-11-17: published as a draft in #161.
@@ -306,3 +323,4 @@ None. The owner answered them on 2026-11-20 (NEX-58 to NEX-64), and the answers 
 - 2026-11-20: what a role session sees of goals corrected to RFC 0009's final design (see "Decisions"), in #173 (NEX-83).
 - 2026-11-29: the owner's answer to NEX-274 (`goal add` prints `show`'s record) written into the text.
 - 2026-11-30: the owner's answer to NXS-146 (an agent may not set `proposed` on a goal in focus) written into the text, in #293.
+- 2026-12-05: the owner's answer to NXS-339, question 1 (a usage text per module in `nxs prime`), written into "In `nxs prime`", in #373.

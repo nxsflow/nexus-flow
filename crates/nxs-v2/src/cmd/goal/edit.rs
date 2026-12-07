@@ -9,10 +9,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, GoalEdit, GoalPlace, Options};
+use nexus_flow_seam::{DataDirError, GoalEdit, GoalPlace, Options};
 
 use super::add::{read_file, read_stdin};
-use super::record::Record;
+use super::record::{Record, Verb};
 use crate::block_on::block_on;
 use crate::error::CliError;
 
@@ -78,7 +78,7 @@ pub fn run(
         owner: args.owner,
         place,
     };
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     let goal = block_on(engine.goal_edit(&args.goal, edit))?;
-    Ok(goal.into())
+    Ok(Record::from(goal).by(Verb::Edit))
 }

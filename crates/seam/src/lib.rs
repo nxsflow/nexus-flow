@@ -9,6 +9,8 @@ pub mod install;
 pub mod merge_gate;
 mod requests;
 mod tickets;
+mod usage;
+mod wrong_space;
 
 pub use engine::{set_relay, set_relay_from_env, set_session_relay, Engine, Error, Options};
 pub use init::{init, init_with, Init};
@@ -28,7 +30,10 @@ pub use nexus_flow_store::goals::{
 };
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::SessionVarError;
-pub use nexus_flow_store::members::{Member, MemberError, MemberKind, TicketRef};
+pub use nexus_flow_store::members::prime_block::{
+    PrimeBlock, PrimeTickets, RoleFileError, RoleFileErrorCode,
+};
+pub use nexus_flow_store::members::{Member, MemberError, MemberKind, SessionRole, TicketRef};
 pub use nexus_flow_store::repo_root::RootError;
 pub use nexus_flow_store::requests::{
     Coordination, CoordinationError, Direction, NewRequest, NotARequestStatus, Repository, Request,
@@ -40,6 +45,7 @@ pub use nexus_flow_store::session::{
     Started as SessionStarted,
 };
 pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};
+pub use nexus_flow_store::space_kind::{SpaceKind, WrongSpace};
 pub use nexus_flow_store::subscribe::{Change, Origin, Subscription};
 pub use nexus_flow_store::sync::{Behind, SpaceBehind, SpaceRefused, SyncError, SyncStatus};
 pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
@@ -48,6 +54,8 @@ pub use nexus_flow_store::tickets::{
     NewReference, NewTicket, NewWork, NextPage, Note, Reference, RootOutcome, Ticket, TicketClose,
     TicketError, TicketQuery, TicketRequest, TicketUpdate, WorkLink,
 };
+pub use usage::ModuleUsage;
+pub use wrong_space::coordination_wrong_space;
 
 /// The store's test helpers, for the tests of the crates above the seam: invitations of members
 /// nexus-flow cannot start yet.

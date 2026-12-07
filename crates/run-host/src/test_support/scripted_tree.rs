@@ -277,9 +277,28 @@ fn park(run: &RunId, dir: &Path, base: &Base, cx: &mut TreeCx<'_>) -> Result<Par
     let branch = if on_branch && current != base.branch {
         current
     } else {
-        let branch = format!("nxs/park/run-{run}/{}", ulid::Ulid::new());
-        git(cx, dir, "branch", &["checkout", "-q", "-b", &branch])?;
-        branch
+        // A branch a killed `checkout -q -b` of this run left at HEAD is taken, as `GitTree` does (NXS-295).
+        let pattern = format!("refs/heads/nxs/park/run-{run}/");
+        let left = git(
+            cx,
+            dir,
+            "left",
+            &[
+                "for-each-ref",
+                "--points-at",
+                "HEAD",
+                "--format=%(refname:short)",
+                &pattern,
+            ],
+        )?;
+        if let Some(branch) = left.lines().next() {
+            git(cx, dir, "branch", &["checkout", "-q", branch, "--"])?;
+            branch.to_owned()
+        } else {
+            let branch = format!("nxs/park/run-{run}/{}", ulid::Ulid::new());
+            git(cx, dir, "branch", &["checkout", "-q", "-b", &branch])?;
+            branch
+        }
     };
     let fresh = branch.starts_with("nxs/park/");
     if dirty {

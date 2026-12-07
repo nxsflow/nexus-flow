@@ -22,6 +22,7 @@ mod notes;
 mod pages;
 mod rank;
 mod refs;
+pub(crate) mod request;
 pub(crate) mod requested;
 mod search;
 mod show;
@@ -41,7 +42,7 @@ pub use notes::note;
 pub use refs::reference;
 pub use search::search;
 pub(crate) use show::on_main;
-pub use show::show;
+pub use show::{key_of, show};
 pub use types::{
     Derived, Edge, FocusGoal, GoalReference, Holder, NewNote, NewReference, NewTicket, NewWork,
     NextPage, Note, Reference, Ticket, TicketClose, TicketQuery, TicketRequest, TicketUpdate,

@@ -1,7 +1,8 @@
-//! `nxs session start [--role pm --pairing]`, `nxs session complete-pairing <response>` and `nxs
-//! session end` (RFC 0001, "Starting pm", "Starting a role session", "Ending a session's member",
-//! "Public surfaces this RFC brings"), through the seam's `Engine::session_start`,
-//! `session_start_pairing`, `session_complete_pairing` and `session_end`.
+//! `nxs session start [--role pm --pairing]`, `nxs session complete-pairing <response>`, `nxs
+//! session invitation` and `nxs session end` (RFC 0001, "Starting pm", "Starting a role session",
+//! "Ending a session's member", "Public surfaces this RFC brings"), through the seam's
+//! `Engine::session_start`, `session_start_pairing`, `session_complete_pairing`,
+//! `session_invitation` and `session_end`.
 //!
 //! `start` prints `session`, `member` and `invitation`: the session's id, which `NXS_SESSION`
 //! names to run as it, its member's id, `null` until NoCentralDB can say it before pm adds the
@@ -17,6 +18,11 @@
 //! invitation now carries the account's certificate, and the device adds pm with `nxs member add
 //! <invitation> --role pm`. A wrong response fails, and pm stays unpaired.
 //!
+//! `invitation` prints the invitation of the session `NXS_SESSION` names again, in the shape
+//! `start` and `complete-pairing` print it, so a lost output costs no new pairing: the invitation
+//! is derived from the session's own keys and database. pm still waiting to be paired has no
+//! invitation yet, and is refused with `conflict` and told to run `complete-pairing` first.
+//!
 //! `end` ends the session `NXS_SESSION` names and prints `session`. It runs as that session, so
 //! it opens the session's database from the environment, as `Engine::open` does, and never the
 //! device's: a session's machine need not have one. Without `NXS_SESSION` it refuses, as
@@ -31,8 +37,9 @@ use nexus_flow_seam::{
 use serde::Serialize;
 
 use crate::block_on::block_on;
+use crate::cmd::pretty::{fields, short};
 use crate::error::{CliError, Kind};
-use crate::output::Render;
+use crate::output::{Render, Style};
 
 /// The variable that names the session `nxs session end` ends.
 const NXS_SESSION: &str = "NXS_SESSION";
@@ -55,6 +62,9 @@ pub enum SessionCommand {
         /// The response `nxs member pair` printed (`ncdb-pair-…`).
         response: String,
     },
+    /// Print the invitation of the session NXS_SESSION names again, as start or
+    /// complete-pairing printed it.
+    Invitation,
     /// End the session NXS_SESSION names, and delete its database and keys.
     End,
 }
@@ -68,6 +78,8 @@ pub enum Printed {
         session: String,
         member: Option<String>,
         invitation: String,
+        #[serde(skip)]
+        verb: Verb,
     },
     /// The pm session `start --role pm --pairing` started.
     PairingStarted {
@@ -77,6 +89,34 @@ pub enum Printed {
     },
     /// The session `end` ended.
     Ended { session: String },
+}
+
+/// The verb that printed a session's invitation.
+#[derive(Debug, Clone, Copy)]
+pub enum Verb {
+    Start,
+    CompletePairing,
+    Invitation,
+}
+
+impl Printed {
+    /// The session's invitation, as `verb` printed it.
+    fn by(self, by: Verb) -> Self {
+        match self {
+            Printed::Started {
+                session,
+                member,
+                invitation,
+                ..
+            } => Printed::Started {
+                session,
+                member,
+                invitation,
+                verb: by,
+            },
+            other => other,
+        }
+    }
 }
 
 /// Runs `nxs session` in `dir`.
@@ -110,7 +150,14 @@ pub fn run(
         SessionCommand::CompletePairing { response } => {
             require_session("complete-pairing completes the pairing of")?;
             let engine = block_on(Engine::open(dir))?;
-            Ok(block_on(engine.session_complete_pairing(&response))?.into())
+            let paired: Printed = block_on(engine.session_complete_pairing(&response))?.into();
+            Ok(paired.by(Verb::CompletePairing))
+        }
+        SessionCommand::Invitation => {
+            require_session("invitation prints the invitation of")?;
+            let engine = block_on(Engine::open(dir))?;
+            let printed: Printed = block_on(engine.session_invitation())?.into();
+            Ok(printed.by(Verb::Invitation))
         }
         SessionCommand::End => {
             require_session("end ends")?;
@@ -126,6 +173,7 @@ impl From<SessionStarted> for Printed {
             session: started.session.to_string(),
             member: started.member,
             invitation: started.invitation,
+            verb: Verb::Start,
         }
     }
 }
@@ -170,6 +218,7 @@ impl Render for Printed {
                 session,
                 member,
                 invitation,
+                ..
             } => {
                 let member = match member {
                     Some(member) => format!("member `{member}`"),
@@ -191,4 +240,72 @@ impl Render for Printed {
             }
         }
     }
+
+    /// A `✓` line with the session's id in full, the invitation or request whole on a line of
+    /// its own, and what to do with it.
+    fn pretty(&self, style: &Style) -> String {
+        match self {
+            Printed::Started {
+                session,
+                member,
+                invitation,
+                verb,
+            } => {
+                let first = match verb {
+                    Verb::Start => style.ok(&format!("✓ started session {session}")),
+                    Verb::CompletePairing => style.ok(&format!("✓ paired session {session}")),
+                    Verb::Invitation => format!("session {session}"),
+                };
+                let member = match member {
+                    Some(member) => short(style, member),
+                    None => style.dim("known once pm has added it"),
+                };
+                let hand = match verb {
+                    Verb::CompletePairing => style.hint(
+                        "hand the invitation to the developer, who adds pm with",
+                        "nxs member add <invitation> --role pm",
+                    ),
+                    Verb::Start | Verb::Invitation => style.hint(
+                        "hand the invitation to pm, who adds it with",
+                        "nxs member add <invitation> --role <role>",
+                    ),
+                };
+                format!(
+                    "{first}\n\n{}\n{invitation}\n\n{hand}{}",
+                    fields(style, &[("member", member)]),
+                    style.hint(
+                        "run nxs as this session with",
+                        &format!("NXS_SESSION={session}")
+                    )
+                )
+            }
+            Printed::PairingStarted {
+                session,
+                pairing_request,
+                ..
+            } => format!(
+                "{}\n\n{pairing_request}\n\n{}{}",
+                style.ok(&format!(
+                    "✓ started pm's session {session}, open for pairing"
+                )),
+                style.hint(
+                    "hand the pairing request to the developer, who answers it on a device with",
+                    "nxs member pair <request>"
+                ),
+                style.hint(
+                    "then run",
+                    &format!("NXS_SESSION={session} nxs session complete-pairing <response>")
+                )
+            ),
+            Printed::Ended { session } => format!(
+                "{}\n",
+                style.ok(&format!(
+                    "✓ ended session {session}: its database and keys are deleted"
+                ))
+            ),
+        }
+    }
 }
+
+#[cfg(test)]
+mod tests;
