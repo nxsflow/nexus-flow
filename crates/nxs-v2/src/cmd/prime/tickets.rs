@@ -31,7 +31,7 @@ pub enum Tickets {
     /// `tickets: own`.
     Own {
         /// What `nxs ticket show <ticket_key>` prints; `None` when there is no ticket to show.
-        ticket: Option<Record>,
+        ticket: Option<Box<Record>>,
         /// Why there is no ticket to show, read only when `ticket` is `None`; not in JSON.
         #[serde(skip)]
         absent: Absent,
@@ -71,7 +71,7 @@ impl Tickets {
                     absent: Absent::NotInCopy,
                 },
                 (Some(_), Some(key)) => Tickets::Own {
-                    ticket: Some(block_on(engine.ticket(key))?.into()),
+                    ticket: Some(Box::new(block_on(engine.ticket(key))?.into())),
                     absent: Absent::NotInCopy,
                 },
             },
