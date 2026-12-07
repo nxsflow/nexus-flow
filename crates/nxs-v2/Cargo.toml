@@ -33,6 +33,3 @@ nexus-flow-seam = { path = "../seam", features = ["test-support"] }
 # Full minisign (keygen and sign), for the tests only: they sign a release with a key made for the
 # test, so the verifier is exercised end to end without the production key.
 minisign = "0.7"
-# `PinHome`, the one place a test pins `$HOME` together with the variables that out-vote it, as the
-# source gate in crates/test-support requires of every suite (the self-update CLI tests).
-nxs-test-support = { path = "../test-support" }

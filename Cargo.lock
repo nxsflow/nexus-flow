@@ -3193,7 +3193,6 @@ dependencies = [
  "minisign",
  "minisign-verify",
  "nexus-flow-seam",
- "nxs-test-support",
  "serde",
  "serde_json",
  "sha2 0.10.9",

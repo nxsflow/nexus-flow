@@ -1,14 +1,14 @@
 //! `nxs self-update [--channel beta|stable] [--check] [--json]` through the binary (NXS-355). Each
-//! test runs a copy of `nxs` from a folder of its own, with `$HOME` pinned to a scratch folder and
-//! the updater on loopback (`NXF_BASE_URL`), so no test reaches the network, the home of whoever
-//! runs it, or the binary under test.
+//! test runs a copy of `nxs` from a folder of its own, with the install's config folder in a
+//! scratch folder (`NXF_CONFIG_DIR`, the seam v1's tests use; it wins over `$HOME`, whose
+//! resolution `self_update_channel.rs` covers) and the updater on loopback (`NXF_BASE_URL`), so no
+//! test reaches the network, the home of whoever runs it, or the binary under test.
 
 mod self_update_support;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use nxs_test_support::PinHome;
 use self_update_support::{scratch, sign, spawn, tar_gz, Offer};
 
 /// A copy of the binary under test in `dir/bin/nxs`, so that an update could only ever replace the
@@ -21,18 +21,15 @@ fn installed_copy(dir: &Path) -> PathBuf {
     copy
 }
 
-/// Runs `nxs self-update <args>` from the copy in `dir`, with `$HOME` at `dir/home` and the
-/// updater at `base`.
+/// Runs `nxs self-update <args>` from the copy in `dir`, with the config folder at `dir/config`
+/// and the updater at `base`.
 fn self_update(dir: &Path, base: &str, args: &[&str]) -> Output {
-    let home = dir.join("home");
-    std::fs::create_dir_all(&home).unwrap();
     let mut command = Command::new(dir.join("bin").join("nxs"));
     command
         .arg("self-update")
         .args(args)
         .current_dir(dir)
-        .pin_home(&home)
-        .env_remove("NXF_CONFIG_DIR")
+        .env("NXF_CONFIG_DIR", dir.join("config"))
         .env("NXF_BASE_URL", base);
     // A copy written by one test thread can still be open for writing in a child another thread
     // forked meanwhile, and Linux then refuses to execute it ("text file busy") until that child
@@ -59,7 +56,7 @@ fn json(out: &Output) -> serde_json::Value {
 }
 
 fn stored(dir: &Path) -> Option<String> {
-    std::fs::read_to_string(dir.join("home/.config/nxf/config.toml")).ok()
+    std::fs::read_to_string(dir.join("config/config.toml")).ok()
 }
 
 #[test]
@@ -77,7 +74,7 @@ fn a_check_on_a_fresh_install_reports_the_stable_channel() {
 }
 
 #[test]
-fn the_chosen_channel_is_stored_under_home_and_reused() {
+fn the_chosen_channel_is_stored_in_the_config_folder_and_reused() {
     let dir = scratch("cli-stored");
     installed_copy(&dir);
     let server = spawn(Offer::Nothing);
@@ -89,7 +86,7 @@ fn the_chosen_channel_is_stored_under_home_and_reused() {
     );
     assert!(first.status.success(), "{first:?}");
     assert_eq!(json(&first)["channel"], "beta");
-    let config = stored(&dir).expect("the channel is stored in ~/.config/nxf/config.toml");
+    let config = stored(&dir).expect("the channel is stored in the config folder's config.toml");
     assert!(config.contains("channel = \"beta\""), "{config}");
 
     let again = self_update(&dir, &server.base, &["--check", "--json"]);
