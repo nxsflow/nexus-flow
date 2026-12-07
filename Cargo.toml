@@ -13,7 +13,7 @@ exclude = ["examples/tauri-board/src-tauri"]
 # (clap). The release tag `v<version>` is the truth and CI enforces tag == version
 # fail-closed. See docs/specs/release-management.md §4.1.
 [workspace.package]
-version = "0.224.0"
+version = "0.225.0"
 
 # NoCentralDB's Rust SDK (RFC 0001, "The dependency on NoCentralDB"; the owner's answer in
 # NEX-211): from crates.io at one exact version. The pin moves deliberately, one pull request per
