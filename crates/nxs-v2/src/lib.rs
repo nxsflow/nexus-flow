@@ -22,6 +22,7 @@ mod error;
 mod output;
 mod retired;
 mod run_as;
+pub mod self_update;
 mod terminal;
 mod v1_notice;
 
@@ -102,6 +103,8 @@ enum Command {
     /// Write the repository's GENESIS from the template, only where none exists.
     #[command(subcommand)]
     Genesis(cmd::genesis::GenesisCommand),
+    /// Update nxs to the newest verified release on its channel, beta or stable, or check for one.
+    SelfUpdate(cmd::self_update::SelfUpdateArgs),
 }
 
 /// Runs `nxs` with `args`, the program's name first, in the folder `dir`, with stdout not a
@@ -208,6 +211,7 @@ fn dispatch(
         Command::Prime => cmd::prime::run(dir, options).map(|r| (format.render(&r), 0)),
         Command::MergeGate(args) => cmd::merge_gate::run(dir, args, format),
         Command::Genesis(command) => return cmd::genesis::run(dir, command, format),
+        Command::SelfUpdate(args) => cmd::self_update::run(args).map(|r| (format.render(&r), 0)),
         Command::Factory(command) => {
             cmd::factory::run(dir, command).map(|r| (format.render(&r), 0))
         }

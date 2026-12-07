@@ -71,7 +71,11 @@ fn the_chosen_channel_is_stored_under_home_and_reused() {
     installed_copy(&dir);
     let server = spawn(Offer::Nothing);
 
-    let first = self_update(&dir, &server.base, &["--channel", "beta", "--check", "--json"]);
+    let first = self_update(
+        &dir,
+        &server.base,
+        &["--channel", "beta", "--check", "--json"],
+    );
     assert!(first.status.success(), "{first:?}");
     assert_eq!(json(&first)["channel"], "beta");
     let config = stored(&dir).expect("the channel is stored in ~/.config/nxf/config.toml");
@@ -137,7 +141,11 @@ fn an_update_without_an_embedded_key_is_refused_and_the_binary_stays() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let v = json(&out);
     assert_eq!(v["error"]["kind"], "verification", "{v}");
-    assert_eq!(std::fs::read(&copy).unwrap(), before, "the binary is untouched");
+    assert_eq!(
+        std::fs::read(&copy).unwrap(),
+        before,
+        "the binary is untouched"
+    );
     assert!(
         server.requests().iter().all(|r| r.starts_with("/updater")),
         "nothing was downloaded: {:?}",

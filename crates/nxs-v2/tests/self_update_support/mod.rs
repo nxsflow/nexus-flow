@@ -94,7 +94,12 @@ fn answer(offer: &Offer, origin: &str, path: &str) -> (&'static str, Vec<u8>) {
             p,
         ) if p.starts_with("/updater") => (
             "200 OK",
-            body(version, &format!("{origin}/download/nxs.tar.gz"), sha256, signature),
+            body(
+                version,
+                &format!("{origin}/download/nxs.tar.gz"),
+                sha256,
+                signature,
+            ),
         ),
         (Offer::Release { tarball, .. }, "/download/nxs.tar.gz") => ("200 OK", tarball.clone()),
         (Offer::Elsewhere { version }, p) if p.starts_with("/updater") => (
@@ -175,7 +180,8 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// A fresh folder for one test.
 pub fn scratch(test: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("nxs-v2-self-update-{test}-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("nxs-v2-self-update-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir.canonicalize().unwrap()

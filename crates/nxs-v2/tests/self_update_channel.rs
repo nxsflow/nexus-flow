@@ -43,11 +43,17 @@ fn a_chosen_channel_is_stored_and_reused_by_the_next_run() {
 
     let again = install_identity(&dir, None).unwrap();
     assert_eq!(again.channel, Channel::Beta, "the stored channel is reused");
-    assert_eq!(again.machine_id, first.machine_id, "the machine id is minted once");
+    assert_eq!(
+        again.machine_id, first.machine_id,
+        "the machine id is minted once"
+    );
 
     let back = install_identity(&dir, Some(Channel::Stable)).unwrap();
     assert_eq!(back.channel, Channel::Stable);
-    assert_eq!(install_identity(&dir, None).unwrap().channel, Channel::Stable);
+    assert_eq!(
+        install_identity(&dir, None).unwrap().channel,
+        Channel::Stable
+    );
 }
 
 #[test]
@@ -74,7 +80,10 @@ fn a_stored_beta_from_v1_carries_over() {
     .unwrap();
     assert_eq!(install_identity(&dir, None).unwrap().channel, Channel::Beta);
     let kept = std::fs::read_to_string(dir.join("config.toml")).unwrap();
-    assert!(kept.contains("migration_hint_shown"), "v1's other keys stay: {kept}");
+    assert!(
+        kept.contains("migration_hint_shown"),
+        "v1's other keys stay: {kept}"
+    );
 }
 
 #[test]

@@ -72,7 +72,10 @@ fn a_wrong_digest_is_refused() {
         Some(&signed.public_key),
     )
     .unwrap_err();
-    assert!(matches!(refused, UpdateError::Sha256Mismatch { .. }), "{refused:?}");
+    assert!(
+        matches!(refused, UpdateError::Sha256Mismatch { .. }),
+        "{refused:?}"
+    );
 }
 
 #[test]
@@ -138,7 +141,11 @@ fn without_a_public_key_the_update_is_refused_before_any_download() {
 
     let refused = client.run(None, false).unwrap_err();
     assert!(matches!(refused, UpdateError::NoKey), "{refused:?}");
-    assert_eq!(installed(&dir), INSTALLED, "the installed binary is untouched");
+    assert_eq!(
+        installed(&dir),
+        INSTALLED,
+        "the installed binary is untouched"
+    );
     assert!(
         server.requests().iter().all(|r| r.starts_with("/updater")),
         "nothing was downloaded: {:?}",
@@ -172,7 +179,10 @@ fn a_wrong_digest_from_the_updater_leaves_the_binary_untouched() {
     let client = updater(&server.base, &dir, Some(signed.public_key));
 
     let refused = client.run(None, false).unwrap_err();
-    assert!(matches!(refused, UpdateError::Sha256Mismatch { .. }), "{refused:?}");
+    assert!(
+        matches!(refused, UpdateError::Sha256Mismatch { .. }),
+        "{refused:?}"
+    );
     assert_eq!(installed(&dir), INSTALLED);
 }
 
@@ -185,7 +195,10 @@ fn a_download_from_another_origin_is_refused() {
     let client = updater(&server.base, &dir, Some(sign(Vec::new()).public_key));
 
     let refused = client.run(None, false).unwrap_err();
-    assert!(matches!(refused, UpdateError::UntrustedOrigin { .. }), "{refused:?}");
+    assert!(
+        matches!(refused, UpdateError::UntrustedOrigin { .. }),
+        "{refused:?}"
+    );
     assert_eq!(installed(&dir), INSTALLED);
 }
 
@@ -263,7 +276,10 @@ fn an_older_or_equal_release_is_never_installed() {
         let server = spawn(offer(version, &signed));
         let client = updater(&server.base, &dir, Some(signed.public_key.clone()));
         let report = client.run(Some(Channel::Beta), false).unwrap();
-        assert!(matches!(report, Report::UpToDate { .. }), "{version}: {report:?}");
+        assert!(
+            matches!(report, Report::UpToDate { .. }),
+            "{version}: {report:?}"
+        );
     }
     assert_eq!(installed(&dir), INSTALLED);
 }
