@@ -10,6 +10,7 @@ mod decisions;
 mod deps;
 mod docs;
 mod facade;
+mod fragments;
 mod layering;
 mod macos_tests;
 mod platforms;
