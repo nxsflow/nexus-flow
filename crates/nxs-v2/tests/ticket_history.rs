@@ -60,7 +60,7 @@ fn change(
         "author": author,
         "wall_clock": format!("2025-03-0{}T05:06:07Z", position + 1),
         "lamport": position + 1,
-        "site": 1,
+        "site": "1",
         "outcome": outcome,
     })
 }
