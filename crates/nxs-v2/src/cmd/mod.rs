@@ -14,6 +14,7 @@ pub mod pretty;
 pub mod prime;
 pub mod repository;
 pub mod request;
+pub mod self_update;
 pub mod session;
 pub mod space;
 pub mod sync;

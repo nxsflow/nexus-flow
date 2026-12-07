@@ -97,6 +97,9 @@ pub enum Kind {
     /// `nxs`'s rule has no row for the request's status and the transition, or the row is the
     /// other side's; the message names both (RFC 0009).
     RequestTransitionNotAllowed,
+    /// `nxs self-update` refused a release it could not trust: no public key in the binary, a
+    /// digest or signature that does not match, or a download from another origin (v1's code).
+    Verification,
 }
 
 impl Kind {
@@ -129,6 +132,7 @@ impl Kind {
             Kind::GoalChangeNeedsAPerson => "goal_change_needs_a_person",
             Kind::CloseNeedsReplacement => "close_needs_replacement",
             Kind::RequestTransitionNotAllowed => "request_transition_not_allowed",
+            Kind::Verification => "verification",
         }
     }
 }
