@@ -1,0 +1,70 @@
+name: changes
+
+# The `changes` check (NXS-357), which replaces changelog-check. It only calls `cargo xtask changes
+# check`; what it judges lives in xtask/src/changes.rs: the schema of every fragment under changes/
+# (xtask/src/fragments.rs), a NEW fragment on every PR that touches a path outside the allowlist
+# (docs, factory, tests, CI and the repository's tooling and prose), the explicit `facade:` verdict
+# when the PR touches a consumed library surface, and the `skip-changes` label that waives the new
+# fragment (never the schema). The labels reach xtask from the event payload through env; the
+# labeled/unlabeled triggers make a label toggle re-evaluate the check.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Read is all the job needs: it checks out, fetches the base branch and runs `cargo xtask`. The
+# labels come from the event payload, not from an API call.
+permissions:
+  contents: read
+
+# One run per ref: a second push supersedes the first. A `labeled` run for a label this workflow
+# ignores does no work (the merge train, NXS-318), so it gets a group of its own and cannot cancel
+# the PR's running check.
+concurrency:
+  group: >-
+    changes-${{ github.ref }}${{ contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+    && github.event.label.name != 'ci' && github.event.label.name != 'skip-changes'
+    && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    # The merge train (NXS-318; the reasoning is at `on:` in ci.yml): on a pull request this runs only
+    # with the label `ci`, or for a PR that is not a draft and is outside any stack or the top of
+    # one. Skipped, it reports as passing, which is why a middle PR of a stack is never merged alone.
+    if: >-
+      github.event_name != 'pull_request'
+      || ((!contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+      || github.event.label.name == 'ci' || github.event.label.name == 'skip-changes')
+      && (contains(github.event.pull_request.labels.*.name, 'ci')
+      || (!github.event.pull_request.draft
+      && (!github.event.pull_request.stack
+      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Full history so the three-dot diff against the base branch has a merge base.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@v2
+
+      # Base-ref and label data flow through env, never interpolated into shell.
+      - name: Fetch base branch
+        env:
+          # A stack top judges the whole stack, against the branch the stack targets.
+          BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
+        run: git fetch --no-tags origin "$BASE_REF"
+
+      - name: Fragments follow the schema, and a product change adds one
+        env:
+          BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: cargo xtask changes check "origin/$BASE_REF" --labels "$LABELS"
+
+      # Every entry's stored `notes` in release-notes.json must still render from its own `items`.
+      # It checks the committed feed, not the PR's fragments, so no label opts out of it.
+      - name: Feed notes still render from their items
+        run: cargo xtask changelog rerender --check

@@ -43,9 +43,12 @@ enum Command {
     /// Version source-of-truth tooling (workspace version + Cargo.lock).
     #[command(subcommand)]
     Version(VersionCmd),
-    /// Changelog fragments + release-notes.json feed.
+    /// The release-notes.json feed.
     #[command(subcommand)]
     Changelog(ChangelogCmd),
+    /// Change fragments under `changes/`: their schema and the `changes` PR check (NXS-357).
+    #[command(subcommand)]
+    Changes(ChangesCmd),
     /// Shipped-platform tooling (single source of truth for the 4 platform keys).
     #[command(subcommand)]
     Platforms(PlatformsCmd),
@@ -250,13 +253,22 @@ enum VersionCmd {
 }
 
 #[derive(Subcommand, Debug)]
-enum ChangelogCmd {
-    /// PR gate: require a well-formed `changes/*.md` fragment (EN+DE) vs `base`, unless every
-    /// path the PR touches is one that never ships.
+enum ChangesCmd {
+    /// PR gate: every fragment follows the schema, and a PR that touches what ships adds a new
+    /// fragment unless it carries the `skip-changes` label.
     Check {
-        /// Base ref to diff against (e.g. `origin/main`).
+        /// Base ref to diff against (e.g. `origin/v2`).
         base: String,
+        /// The PR's labels, comma-separated.
+        #[arg(long, default_value = "")]
+        labels: String,
     },
+    /// Check every fragment in `changes/` against the schema.
+    Validate,
+}
+
+#[derive(Subcommand, Debug)]
+enum ChangelogCmd {
     /// Render the notes for a version from the feed (inherits from the more-stable ring).
     Show {
         version: String,
@@ -330,6 +342,20 @@ fn main() -> Result<()> {
             println!("version check ok");
         }
         Command::Changelog(cmd) => run_changelog(&root, cmd)?,
+        Command::Changes(ChangesCmd::Check { base, labels }) => {
+            let labels: Vec<String> = labels
+                .split(',')
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect();
+            changes::check(&root, &base, &labels)?;
+            println!("changes check ok");
+        }
+        Command::Changes(ChangesCmd::Validate) => {
+            let n = changes::validate(&root)?;
+            println!("changes: {n} fragment(s) follow the schema");
+        }
         Command::Platforms(PlatformsCmd::Check) => {
             platforms::check(&root)?;
             println!("platforms check ok");
@@ -432,10 +458,6 @@ fn main() -> Result<()> {
 fn run_changelog(root: &std::path::Path, cmd: ChangelogCmd) -> Result<()> {
     use changelog::{Channel, Lang};
     match cmd {
-        ChangelogCmd::Check { base } => {
-            changelog::check(root, &base)?;
-            println!("changelog check ok");
-        }
         ChangelogCmd::Show {
             version,
             channel,
