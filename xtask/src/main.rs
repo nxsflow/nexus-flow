@@ -4,6 +4,7 @@
 
 mod cache;
 mod changelog;
+mod changes;
 mod channels;
 mod commit_roles;
 mod decisions;
