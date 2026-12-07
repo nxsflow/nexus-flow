@@ -80,7 +80,8 @@ impl Opened {
     }
 
     /// Every space of this app's model that the database holds a copy of, open or not, in id
-    /// order.
+    /// order. A space still being joined is left out: the SDK lists it before it can name its
+    /// model, and it cannot be opened yet.
     pub(crate) async fn copies(&self) -> Result<Vec<(SpaceId, Space)>, nocentraldb::Error> {
         let mut ids: Vec<SpaceId> = self
             .db()
@@ -88,7 +89,7 @@ impl Opened {
             .list()
             .await?
             .into_iter()
-            .filter(|info| info.model == SpaceModel::Ours)
+            .filter(|info| info.model == Some(SpaceModel::Ours))
             .map(|info| SpaceId(info.id))
             .collect();
         ids.sort_by_key(|id| id.to_string());
