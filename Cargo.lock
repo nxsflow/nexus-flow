@@ -3189,10 +3189,18 @@ name = "nxs-v2"
 version = "0.224.0"
 dependencies = [
  "clap",
+ "flate2",
+ "minisign",
+ "minisign-verify",
  "nexus-flow-seam",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tar",
  "terminal_size",
+ "toml",
+ "ulid",
+ "ureq",
 ]
 
 [[package]]

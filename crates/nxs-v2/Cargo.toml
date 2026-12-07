@@ -15,7 +15,21 @@ serde_json.workspace = true
 # The terminal's width, which the pretty format cuts titles to (NXS-330); the version nxs-ui already
 # resolves, so the lockfile gains only this edge.
 terminal_size = "0.3"
+# `nxs self-update` (NXS-355), carried from v1's cli crate at the versions it already resolves, so the
+# lockfile gains no package: ureq asks `/updater` and downloads the release over rustls, flate2 and
+# tar unpack it without a C dependency, sha2 and minisign-verify are its two fail-closed gates, toml
+# holds the chosen channel, and ulid mints the install's machine id.
+ureq = "2"
+flate2 = "1"
+tar = "0.4"
+sha2 = "0.10"
+minisign-verify = "0.2"
+toml.workspace = true
+ulid = "1"
 
 # The seam's test helpers make the invitations of members nexus-flow cannot start yet.
 [dev-dependencies]
 nexus-flow-seam = { path = "../seam", features = ["test-support"] }
+# Full minisign (keygen and sign), for the tests only: they sign a release with a key made for the
+# test, so the verifier is exercised end to end without the production key.
+minisign = "0.7"
