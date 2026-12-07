@@ -44,6 +44,9 @@ ignore = [
     # unmaintained, not a vulnerability, no fixed version: reaches nxs-v2 only through nocentraldb,
     # whose CRDT dependency yrs 0.28 uses it. Dropping it is a request to NoCentralDB (NXS-293).
     { id = "RUSTSEC-2026-0215", reason = "expires 2027-02-28: smallstr 0.3.1 is unmaintained; no exploitable defect reported; reaches nxs-v2 only via nocentraldb (ncdb-core → yrs 0.28.2), dropped when NoCentralDB's graph no longer carries it (NXS-293)" },
+    # serde_json =1.0.154 is pinned by every published ncdb-core; no upgrade possible here (NXS-349).
+    { id = "RUSTSEC-2026-0649", reason = "expires 2026-12-21: exposure reading on NXS-349; dropped at the NoCentralDB pin move" },
+    { id = "RUSTSEC-2026-0650", reason = "expires 2026-12-21: exposure reading on NXS-349; dropped at the NoCentralDB pin move" },
 ]
 
 [licenses]
