@@ -27,8 +27,15 @@ pub struct DroppedField {
     /// What was dropped: `custom_field`.
     pub what: &'static str,
     pub field: String,
-    /// Its last value in v1's views; empty when it was cleared.
-    pub value: String,
+    /// Its last value in v1's views.
+    pub value: DroppedValue,
+}
+
+/// The last value of a dropped field, as the report gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DroppedValue {
+    /// A custom field's value, a string; empty when it was cleared.
+    Text(String),
 }
 
 /// Whether the move keeps `op`, an op of flow, only in its record.
@@ -77,7 +84,7 @@ impl CustomFields {
                     ticket: name(item),
                     what: "custom_field",
                     field: field.clone(),
-                    value: values.get(field).cloned().unwrap_or_default(),
+                    value: DroppedValue::Text(values.get(field).cloned().unwrap_or_default()),
                 }
             })
             .collect();

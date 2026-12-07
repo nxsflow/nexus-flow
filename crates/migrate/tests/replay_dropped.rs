@@ -7,7 +7,7 @@ mod replay_run;
 
 use nexus_flow_core::model::{LinkRelation, LinkWeight, MergeStrategy};
 use nexus_flow_core::store::Store;
-use nexus_flow_migrate::replay::dropped::DroppedField;
+use nexus_flow_migrate::replay::dropped::{DroppedField, DroppedValue};
 use nexus_flow_store::migration::replay::{self, Outcome};
 use replay_run::{base64url, block_on, holds, run, v1_ops};
 
@@ -87,7 +87,7 @@ fn the_report_lists_each_ticket_that_held_a_custom_field_with_the_field_and_its_
         ticket,
         what: "custom_field",
         field: field.to_owned(),
-        value: value.to_owned(),
+        value: DroppedValue::Text(value.to_owned()),
     };
     let mut expected = vec![
         field(key("s1.a"), "area", "loader"),
