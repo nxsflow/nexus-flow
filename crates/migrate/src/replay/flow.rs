@@ -22,7 +22,7 @@ use nexus_flow_store::migration::replay::{
 };
 use nexus_flow_store::opened::Opened;
 
-use super::dropped::{self, CustomFields, DroppedField};
+use super::dropped::{self, DroppedField, Fields};
 use super::fold::{Fold, FoldError, ItemState, Value};
 use super::notes::Notes;
 use super::record::record;
@@ -69,7 +69,7 @@ pub struct FlowReplay {
     /// The items whose ticket lacks a link to an item that has no ticket yet.
     waiting: BTreeSet<String>,
     notes: Notes,
-    custom_fields: CustomFields,
+    fields: Fields,
     tickets: MovedTickets,
 }
 
@@ -83,7 +83,7 @@ impl FlowReplay {
             written: HashMap::new(),
             waiting: BTreeSet::new(),
             notes: Notes::new(ops),
-            custom_fields: CustomFields::default(),
+            fields: Fields::default(),
             tickets: MovedTickets::default(),
         }
     }
@@ -184,15 +184,15 @@ impl FlowReplay {
         Ok(outcome)
     }
 
-    /// The run report's `dropped` entries: every ticket that held a custom field, with the field
-    /// and its last value, by ticket and then field.
+    /// The run report's `dropped` entries: every ticket that held a custom field or a list field,
+    /// with the field and its last value, by ticket, then `what`, then field.
     pub async fn dropped(&self, opened: &Opened) -> Result<Vec<DroppedField>, FlowError> {
         let keys = replay::moved(opened, &self.tickets).await?;
         let name = |item: &str| {
             keys.get(item)
                 .map_or_else(|| item.to_owned(), |t| t.key.clone())
         };
-        Ok(self.custom_fields.report(&self.fold, name))
+        Ok(self.fields.report(&self.fold, name))
     }
 
     /// Keeps an op the model has no field for only in its record.
@@ -203,7 +203,7 @@ impl FlowReplay {
         position: i64,
     ) -> Result<Outcome, FlowError> {
         self.fold.step(op)?;
-        self.custom_fields.add(op);
+        self.fields.add(op);
         let item = dropped::item(op);
         let ticket = item.clone().filter(|i| self.written.contains_key(i));
         let replayed = Replayed {

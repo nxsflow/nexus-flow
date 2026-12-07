@@ -127,6 +127,17 @@ impl Fold {
         self.store.custom_fields_of(id).unwrap_or_default()
     }
 
+    /// The list fields v1's views hold for the item `id`, by field, each with its entries' values
+    /// in v1's order; a cleared list field is not among them.
+    pub fn list_fields(&self, id: &str) -> BTreeMap<String, Vec<String>> {
+        self.store
+            .field_entries_of(id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(field, entries)| (field, entries.into_iter().map(|e| e.value).collect()))
+            .collect()
+    }
+
     fn item(&self, row: ItemRow) -> ItemState {
         let mut fields = BTreeMap::new();
         let texts = [

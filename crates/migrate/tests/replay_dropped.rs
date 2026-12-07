@@ -1,7 +1,7 @@
 //! NXS-182: what the model has no field for, the move keeps only in the op's migration record,
 //! with the outcome `dropped`: custom fields and list fields, chunks and thread links. The report
-//! lists every ticket that held a custom field, with the field and its last value (RFC 0008,
-//! "Workspaces the move refuses", "What the move reports").
+//! lists every ticket that held a custom field or a list field, with the field and its last value
+//! (RFC 0008, "Workspaces the move refuses", "What the move reports"; NXS-319).
 
 mod replay_run;
 
