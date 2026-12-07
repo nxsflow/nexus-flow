@@ -74,6 +74,11 @@ pub fn validate(root: &Path) -> Result<usize> {
     Ok(paths.len())
 }
 
+/// What `version set` checks before it bumps anything.
+pub fn before_version_set(_root: &Path, _next_version: &str) -> Result<()> {
+    bail!("not yet")
+}
+
 /// Read and parse one fragment; the error names its repo-relative path.
 pub fn read_fragment(root: &Path, path: &Path) -> Result<Fragment> {
     let rel = path

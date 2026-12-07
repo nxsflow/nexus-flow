@@ -526,3 +526,52 @@ fn no_consumed_surface_asks_for_no_verdict() {
     ]);
     run(dir.path()).unwrap();
 }
+
+// ---- `version set`: what it checks before it bumps ----
+
+fn workspace(version: &str, fragments: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_at(
+        root,
+        "Cargo.toml",
+        &format!("[workspace]\nmembers = []\n\n[workspace.package]\nversion = \"{version}\"\n"),
+    );
+    for (name, body) in fragments {
+        write_at(root, &format!("changes/{name}"), body);
+    }
+    dir
+}
+
+#[test]
+fn a_release_refuses_a_malformed_fragment() {
+    let dir = workspace(
+        "0.7.1",
+        &[("bad.md", "---\ntype: added\n---\n[en]\nx\n[de]\ny\n")],
+    );
+    let e = format!("{:#}", before_version_set(dir.path(), "0.8.0").unwrap_err());
+    assert!(e.contains("changes/bad.md"), "{e}");
+}
+
+#[test]
+fn a_patch_bump_refuses_a_facade_break() {
+    let dir = workspace("0.7.1", &[("f.md", &with_facade("breaking"))]);
+    let e = before_version_set(dir.path(), "0.7.2")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("facade: breaking") && e.contains("changes/f.md"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_minor_bump_takes_a_facade_break_and_a_patch_bump_takes_the_rest() {
+    let dir = workspace("0.7.1", &[("f.md", &with_facade("breaking"))]);
+    before_version_set(dir.path(), "0.8.0").unwrap();
+    let dir = workspace(
+        "0.7.1",
+        &[("f.md", &with_facade("changed")), ("g.md", FEATURE)],
+    );
+    before_version_set(dir.path(), "0.7.2").unwrap();
+}
