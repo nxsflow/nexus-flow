@@ -6,7 +6,7 @@
 //! ---
 //! type: fix                    # breaking | feature | fix | deprecation | security | internal
 //! tickets: [NXS-317]           # required, at least one
-//! introduced: cycle            # fix only, and required there: `cycle` or a released version
+//! introduced: cycle            # fix only, and required there: `cycle` or the newest release with the bug
 //! facade: none                 # optional; required when the PR touches a consumed surface
 //! ---
 //! One summary: what changed, for the reader of the release notes.
@@ -116,8 +116,8 @@ impl Section {
     }
 }
 
-/// When the bug a `fix` removes first reached a reader: in the current cycle (never released),
-/// or in a released version.
+/// Whether a release carried the bug a `fix` removes: `cycle` when none did, or the newest
+/// released version that shipped it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Introduced {
     Cycle,

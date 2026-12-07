@@ -52,9 +52,10 @@ The frontmatter:
 - **`tickets`** (required): the tickets the change belongs to, as a list with at least one entry,
   such as `[NXS-357]` or `[NXS-357, NXS-359]`. Older fragments name `NEX-<n>` tickets or nxf ids;
   they keep them as written.
-- **`introduced`** (required for a `fix`, forbidden for every other type): when the bug first
-  reached a user. `cycle` when it was introduced in the current cycle and no release carried it, or
-  the released version that first shipped it, such as `0.224.0`.
+- **`introduced`** (required for a `fix`, forbidden for every other type): whether a release
+  carried the bug. `cycle` when no release carried it (it came and went in the current cycle), or
+  the newest released version that shipped it, such as `0.224.0`. The release notes need exactly
+  that: a fix is news to a reader of the previous release only if that release had the bug.
 - **`facade`** (see below): `none`, `changed` or `breaking`.
 
 No other key is accepted.
