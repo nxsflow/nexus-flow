@@ -1,7 +1,11 @@
 ---
-type: added
+type: feature
+tickets: [NXS-340]
 ---
-[en]
-Run as a session (`NXS_SESSION`), v2's `nxs prime` prints who the session is before the decisions in force, read only from the session's role record: `role`, `role_file` (`factory/roles/<role>.md`), `ticket` (the record's ticket reference, or `null`) and `ticket_key` (that ticket's key from the local copy, or `null`), as keys before `decisions` in JSON, under "# Role" in Markdown, and first on the screen. The Markdown and the screen show the ticket's key, or its reference when the local copy does not hold it, and no ticket line when the record names none. A device, or a session without a role record, prints the decisions as before, and `decisions` is unchanged. The library gains `Engine::session_role`.
-[de]
-Als Sitzung ausgeführt (`NXS_SESSION`), schreibt `nxs prime` in v2 vor den geltenden Entscheidungen, wer die Sitzung ist, und liest das nur aus dem signierten Rollen-Datensatz der Sitzung: `role`, `role_file` (`factory/roles/<role>.md`), `ticket` (die Ticket-Referenz des Datensatzes oder `null`) und `ticket_key` (der Schlüssel dieses Tickets aus der lokalen Kopie oder `null`), in JSON als Schlüssel vor `decisions`, in Markdown unter „# Role“ und auf dem Bildschirm zuerst. Markdown und Bildschirm zeigen den Schlüssel des Tickets oder seine Referenz, wenn die lokale Kopie es nicht hält, und keine Ticket-Zeile, wenn der Datensatz keines nennt. Ein Gerät oder eine Sitzung ohne Rollen-Datensatz schreibt die Entscheidungen wie bisher, und `decisions` bleibt unverändert. Die Bibliothek erhält `Engine::session_role`.
+Run as a session (`NXS_SESSION`), v2's `nxs prime` prints who the session is before the decisions in force.
+
+## Problem
+`nxs prime` did not tell a session its role or its ticket.
+
+## Use
+`nxs prime` reads the role block only from the session's role record: `role`, `role_file` (`factory/roles/<role>.md`), `ticket` (the record's ticket reference, or `null`) and `ticket_key` (that ticket's key from the local copy, or `null`). They come as keys before `decisions` in JSON, under "# Role" in Markdown, and first on the screen. The Markdown and the screen show the ticket's key, or its reference when the local copy does not hold it, and no ticket line when the record names none. A device, or a session without a role record, prints the decisions as before, and `decisions` is unchanged. The library gains `Engine::session_role`.
