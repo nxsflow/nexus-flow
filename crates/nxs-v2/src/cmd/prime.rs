@@ -26,6 +26,7 @@ use std::path::Path;
 use nexus_flow_seam::{DataDirError, Engine, Options, SessionRole};
 use serde::Serialize;
 
+mod tickets;
 mod topics;
 mod usage;
 
@@ -45,6 +46,9 @@ pub struct Prime {
     usage: Vec<usage::Usage>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     role: Option<Role>,
+    /// The tickets part the role file's `prime` block chooses; absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tickets: Option<tickets::Tickets>,
     /// The topics the decisions part applied, sorted, unique, then `all`.
     #[serde(skip_serializing_if = "Option::is_none")]
     decision_topics: Option<Vec<String>>,
@@ -177,6 +181,7 @@ pub fn run(
     Ok(Prime {
         usage: Engine::usage().iter().map(usage::Usage::from).collect(),
         role: session.as_ref().map(Role::from),
+        tickets: None,
         decision_topics,
         decisions: index(&engine, rules)?,
     })
@@ -201,6 +206,7 @@ mod tests {
         Prime {
             usage: Vec::new(),
             role,
+            tickets: None,
             decision_topics: None,
             decisions: List {
                 decisions: Vec::new(),
@@ -287,6 +293,28 @@ mod tests {
                  Only the topics review and all; nxs decision list --current prints every decision in force.\n"
             ),
             "{screen}"
+        );
+    }
+
+    #[test]
+    fn the_screen_shows_the_tickets_part_between_the_role_block_and_the_decisions() {
+        let mut primed = prime(Some(coder(None, None)));
+        primed.tickets = Some(tickets::Tickets::Own {
+            ticket: None,
+            absent: tickets::Absent::NotNamed,
+        });
+        let screen = primed.pretty(&plain());
+
+        assert_eq!(
+            after_usage(&screen),
+            "Role\n\
+             \x20 role       coder\n\
+             \x20 role file  factory/roles/coder.md\n\
+             \n\
+             Your ticket\n\
+             The role record names no ticket.\n\
+             \n\
+             Decisions in force (0)\n"
         );
     }
 
