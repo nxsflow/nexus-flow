@@ -10,14 +10,14 @@
 //! | `migration` | writer | not a member |
 //! | a role session (`coder`, `legal`, …) | writer | not a member |
 //!
-//! A developer's device the owner makes an admin is raised afterwards; `nxs member add` adds no
-//! one to an ad-hoc space, where pm adds its sessions with NoCentralDB alone (RFC 0009, "Members
-//! and roles").
+//! A developer's device the owner makes an admin is raised afterwards. No member gets a role in an
+//! ad-hoc space from this table: `nxs member add` creates a role session's ad-hoc space and adds
+//! the session there as a reader itself (`super::ad_hoc`; RFC 0001, "Roles in a space"; NXS-342).
 
 use crate::space_kind::SpaceKind;
 
-/// A member's role in one space (NoCentralDB RFC 0008, "Roles and rights"). nexus-flow adds no
-/// readers.
+/// A member's role in one space nexus-flow's configuration names (NoCentralDB RFC 0008, "Roles
+/// and rights"). Only a role session's ad-hoc space has a reader (`super::ad_hoc`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpaceRole {
     /// Writes content.

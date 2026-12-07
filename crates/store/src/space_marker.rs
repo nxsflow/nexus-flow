@@ -12,7 +12,7 @@
 
 use std::fmt;
 
-use nocentraldb::{Db, Space, Value};
+use nocentraldb::{AdHoc, Db, Space, Value};
 
 use crate::id::SpaceId;
 use crate::opened::Opened;
@@ -39,20 +39,45 @@ pub(crate) enum Marked {
 /// marker.
 pub(crate) async fn create(db: &Db, kind: SpaceKind) -> Result<Space, nocentraldb::Error> {
     let space = db.spaces().create().await?;
+    mark(&space, kind).await?;
+    Ok(space)
+}
+
+/// Creates an ad-hoc space in `db` (`createAdHoc`; NoCentralDB RFC 0009, "Sub-agents and ad-hoc
+/// spaces"), with nothing copied into it, whose member becomes its admin, and writes its marker:
+/// the space pm gives a role session (RFC 0001, "Roles in a space").
+pub(crate) async fn create_ad_hoc(db: &Db) -> Result<Space, nocentraldb::Error> {
+    let created = db.spaces().create_ad_hoc(AdHoc::default()).await?;
+    mark(&created.space, SpaceKind::AdHoc).await?;
+    Ok(created.space)
+}
+
+/// Writes the marker naming `kind` into the space just created.
+async fn mark(space: &Space, kind: SpaceKind) -> Result<(), nocentraldb::Error> {
     space
         .write(|tx| {
             tx.create(COLLECTION, [("kind", Value::from(kind.name()))])
                 .map(drop)
         })
         .await?;
-    Ok(space)
+    Ok(())
 }
 
-/// What the markers of the open space `space` say of its kind; [`Marked::None`] when the
-/// database holds none of the space.
-pub(crate) async fn read(opened: &Opened, space: &SpaceId) -> Result<Marked, nocentraldb::Error> {
+/// What the markers of the held space `space` say of its kind, whether or not it is open.
+pub(crate) async fn read_held(
+    opened: &Opened,
+    space: &Space,
+) -> Result<Marked, nocentraldb::Error> {
+    let markers = opened
+        .find_in(space, COLLECTION, BY_KIND, Vec::new())
+        .await?;
+    marked(&markers)
+}
+
+/// What `markers` say of a space's kind.
+fn marked(markers: &[nocentraldb::Object]) -> Result<Marked, nocentraldb::Error> {
     let mut marked = Marked::None;
-    for marker in opened.find(space, COLLECTION, BY_KIND, Vec::new()).await? {
+    for marker in markers {
         let kind = marker
             .get::<&str>("kind")?
             .and_then(|text| SpaceKind::ALL.into_iter().find(|&kind| kind.name() == text));
@@ -63,6 +88,12 @@ pub(crate) async fn read(opened: &Opened, space: &SpaceId) -> Result<Marked, noc
         };
     }
     Ok(marked)
+}
+
+/// What the markers of the open space `space` say of its kind; [`Marked::None`] when the
+/// database holds none of the space.
+pub(crate) async fn read(opened: &Opened, space: &SpaceId) -> Result<Marked, nocentraldb::Error> {
+    marked(&opened.find(space, COLLECTION, BY_KIND, Vec::new()).await?)
 }
 
 /// Whether a write of `collection` may go through the store's write path: every collection but

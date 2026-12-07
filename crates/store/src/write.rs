@@ -10,13 +10,13 @@
 
 use std::fmt;
 
-use nocentraldb::{ObjectId, Transaction, Value, Written};
+use nocentraldb::{ObjectId, Space, Transaction, Value, Written};
 
 use crate::id::SpaceId;
 use crate::migration::{self, MoveOnly};
 use crate::opened::Opened;
 use crate::space_kind::{self, SpaceKind, WrongSpace};
-use crate::space_marker::{self, MarkerWrite};
+use crate::space_marker::{self, Marked, MarkerWrite};
 use crate::write_once::{self, Change, WriteOnce};
 
 /// Why a write was refused or failed. A refusal writes nothing of the change.
@@ -184,21 +184,52 @@ impl Opened {
         let Some(target) = held else {
             return Err(WriteError::NotHeld(*space));
         };
-        let kind = self.kind(space);
-        let mut refused = None;
-        let written = target
-            .write(|tx| {
-                let outcome = record(&mut Write { tx, kind, by_move });
-                outcome.map_err(|e| {
-                    refused = Some(e);
-                    abort(tx)
-                })
+        write_to(target, self.kind(space), by_move, record).await
+    }
+
+    /// [`Opened::write`] into a space the database holds that is not one of the open spaces,
+    /// such as a role session's ad-hoc space (RFC 0001, "Roles in a space"), with every check
+    /// of an open space's write. Its kind is the one its marker names; a space without one takes
+    /// no write.
+    pub(crate) async fn write_held<F>(
+        &self,
+        space: &Space,
+        record: F,
+    ) -> Result<Written, WriteError>
+    where
+        F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
+    {
+        let kind = match space_marker::read_held(self, space).await? {
+            Marked::Kind(kind) => Some(kind),
+            Marked::None | Marked::Conflict => None,
+        };
+        write_to(space, kind, false, record).await
+    }
+}
+
+/// Writes what `record` records into `target`, a space of kind `kind`, as one change.
+async fn write_to<F>(
+    target: &Space,
+    kind: Option<SpaceKind>,
+    by_move: bool,
+    record: F,
+) -> Result<Written, WriteError>
+where
+    F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
+{
+    let mut refused = None;
+    let written = target
+        .write(|tx| {
+            let outcome = record(&mut Write { tx, kind, by_move });
+            outcome.map_err(|e| {
+                refused = Some(e);
+                abort(tx)
             })
-            .await;
-        match (refused, written) {
-            (Some(e), _) => Err(e),
-            (None, written) => Ok(written?),
-        }
+        })
+        .await;
+    match (refused, written) {
+        (Some(e), _) => Err(e),
+        (None, written) => Ok(written?),
     }
 }
 
