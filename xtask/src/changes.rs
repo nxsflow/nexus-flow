@@ -74,9 +74,39 @@ pub fn validate(root: &Path) -> Result<usize> {
     Ok(paths.len())
 }
 
-/// What `version set` checks before it bumps anything.
-pub fn before_version_set(_root: &Path, _next_version: &str) -> Result<()> {
-    bail!("not yet")
+/// What `version set` checks before it bumps anything: every fragment follows the schema, and a
+/// PATCH bump carries no `facade: breaking` fragment — a facade break ships only in a minor (the
+/// break axis, spec §4.3/§4.4), the fragment-side mirror of the cargo-semver-checks gate.
+pub fn before_version_set(root: &Path, next_version: &str) -> Result<()> {
+    validate(root)?;
+    let prev_version = crate::version::workspace_version(root)?;
+    if !is_patch_bump(&prev_version, next_version)? {
+        return Ok(());
+    }
+    for path in fragment_paths(root)? {
+        if read_fragment(root, &path)?.facade == Some(fragments::Facade::Breaking) {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            bail!(
+                "patch bump {prev_version} → {next_version} but {rel} says `facade: breaking` — \
+                 a facade break ships only in a minor; bump the minor, or say `facade: changed` \
+                 if the change is backward-compatible"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn is_patch_bump(prev: &str, next: &str) -> Result<bool> {
+    use crate::version::semver_components;
+    let (pmaj, pmin, ppatch) = semver_components(prev)
+        .with_context(|| format!("previous version {prev:?} is not plain SemVer"))?;
+    let (nmaj, nmin, npatch) = semver_components(next)
+        .with_context(|| format!("next version {next:?} is not plain SemVer"))?;
+    Ok(nmaj == pmaj && nmin == pmin && npatch > ppatch)
 }
 
 /// Read and parse one fragment; the error names its repo-relative path.

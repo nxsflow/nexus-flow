@@ -1,7 +1,11 @@
-//! Changelog engine: PR fragments (`changes/<slug>.md`, EN+DE) folded into a single-source
-//! `release-notes.json` feed that drives release bodies, self-update notes and the website
-//! changelog. Semantics, fragment format and feed shape are ported from the reference
-//! project (`scripts/changelog.mjs`, `changes/README.md`). Spec §4.2.
+//! Changelog engine: the single-source `release-notes.json` feed that drives release bodies,
+//! self-update notes and the website changelog. Spec §4.2.
+//!
+//! Since NXS-357 the PR fragments under `changes/*.md` are English only and belong to
+//! [`crate::changes`] and [`crate::fragments`]; `version set` no longer folds them into this
+//! feed. What stays here is the feed (show, aggregate, promote, rerender, the migration guide)
+//! and the curated stable rollups under `changes/stable/<version>/`, which keep the bilingual
+//! format described below.
 //!
 //! Fragment format:
 //! ```text
@@ -741,82 +745,6 @@ pub fn promote(root: &Path, version: &str) -> Result<()> {
     save_feed(root, &feed)
 }
 
-/// Parse every `changes/*.md` fragment (loud on the first malformed one) without touching
-/// anything. Lets `version set` reject a bad fragment *before* it rewrites the manifests, so
-/// a failed run can never leave a half-applied bump.
-pub fn validate_fragments(root: &Path) -> Result<()> {
-    read_fragments(root).map(|_| ())
-}
-
-/// True iff a bump from `prev` to `next` is a real MAJOR bump that must carry a migration
-/// note: `next.major >= 1` AND `next.major > prev.major`. A bump that stays in 0.x (or a
-/// minor/patch bump within the same major) imposes no requirement — 0.x may break freely and
-/// a same-major release is non-breaking by SemVer contract.
-pub fn requires_migration_note(prev: &str, next: &str) -> Result<bool> {
-    let (prev_major, _, _) = semver_components(prev)
-        .with_context(|| format!("previous version {prev:?} is not plain SemVer"))?;
-    let (next_major, _, _) = semver_components(next)
-        .with_context(|| format!("next version {next:?} is not plain SemVer"))?;
-    Ok(next_major >= 1 && next_major > prev_major)
-}
-
-/// Fail-closed MAJOR-bump gate. On a real major bump (see [`requires_migration_note`]) at
-/// least one `changes/*.md` fragment being consumed must carry a `migration:` section; if none
-/// does, fail loudly BEFORE any manifest is mutated. Inactive in 0.x. Reads the current
-/// workspace version from the root `Cargo.toml` via [`crate::version::workspace_version`].
-pub fn enforce_major_bump_migration(root: &Path, next_version: &str) -> Result<()> {
-    let prev_version = crate::version::workspace_version(root)?;
-    if !requires_migration_note(&prev_version, next_version)? {
-        return Ok(());
-    }
-    let frags = read_fragments(root)?;
-    let has_migration = frags.iter().any(|(_, item)| item.migration.is_some());
-    if !has_migration {
-        bail!(
-            "major bump {prev_version} → {next_version} requires at least one migration note, \
-             but none of the changes/*.md fragments carry a `[migration.en]`/`[migration.de]` \
-             section — add one describing what upgrades automatically vs manually (spec §4.2)"
-        );
-    }
-    Ok(())
-}
-
-/// Fail-closed facade-axis gate (nexus-flow-aye.15), the changelog-side mirror of the
-/// `cargo-semver-checks` gate (nexus-flow-aye.14): on a PATCH bump (`x.Y.z → x.Y.z+1`) no
-/// `changes/*.md` fragment may be marked `facade: breaking` — a facade break may ship only in a
-/// minor (the break axis, spec §4.3/§4.4). Inactive on a minor/major bump (breaks allowed there)
-/// and when there is no patch-forward bump. Checked before any manifest mutation. Reads the
-/// current workspace version via [`crate::version::workspace_version`].
-pub fn enforce_facade_breaking_axis(root: &Path, next_version: &str) -> Result<()> {
-    let prev_version = crate::version::workspace_version(root)?;
-    if !is_patch_bump(&prev_version, next_version)? {
-        return Ok(());
-    }
-    let frags = read_fragments(root)?;
-    let offender = frags
-        .iter()
-        .find(|(_, item)| item.facade == Some(FacadeImpact::Breaking));
-    if let Some((path, _)) = offender {
-        bail!(
-            "patch bump {prev_version} → {next_version} but {} is marked `facade: breaking` — a \
-             facade break may ship only in a MINOR (the break axis, spec §4.3/§4.4); bump the \
-             minor instead, or downgrade the fragment to `facade: changed`",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-/// True iff `next` is a patch-forward bump of `prev`: same major and minor, `next.patch >
-/// prev.patch`. A minor/major bump (or no forward patch) is not a patch bump.
-fn is_patch_bump(prev: &str, next: &str) -> Result<bool> {
-    let (pmaj, pmin, ppatch) = semver_components(prev)
-        .with_context(|| format!("previous version {prev:?} is not plain SemVer"))?;
-    let (nmaj, nmin, npatch) = semver_components(next)
-        .with_context(|| format!("next version {next:?} is not plain SemVer"))?;
-    Ok(nmaj == pmaj && nmin == pmin && npatch > ppatch)
-}
-
 /// `changes/*.md` parsed into `(path, item)` pairs (sorted, empty if the dir is absent).
 ///
 /// `facade: none` is dropped here — this is the ONE place a fragment becomes a feed item, so the
@@ -883,79 +811,6 @@ fn curated_stable_items(root: &Path, version: &str) -> Result<Vec<Item>> {
     Ok(out)
 }
 
-fn read_fragments(root: &Path) -> Result<Vec<(PathBuf, Item)>> {
-    let mut out = Vec::new();
-    for path in fragment_paths(root)? {
-        let text =
-            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-        let frag = parse_fragment(&text)
-            .with_context(|| format!("malformed fragment {}", path.display()))?;
-        out.push((
-            path,
-            Item {
-                change_type: frag.change_type,
-                en: frag.en,
-                de: frag.de,
-                migration: frag.migration,
-                facade: frag.facade.filter(|f| *f != FacadeImpact::Unaffected),
-                security: frag.security,
-                unreleased: frag.unreleased,
-            },
-        ));
-    }
-    Ok(out)
-}
-
-/// Consume every `changes/*.md` fragment into a beta feed entry for `version` (deleting the
-/// fragments). ALWAYS writes the entry: with no fragments it upserts an empty `items: []` beta
-/// entry (tnce), so "every released version is in the feed" holds by construction and
-/// [`promote`]/[`assert_beta_entry`] can never fail on a missing entry. Shared with `version set`.
-pub fn consume(root: &Path, version: &str, date: &str) -> Result<()> {
-    parse_plain_semver(version)?;
-    let frags = read_fragments(root)?;
-    // NB: no early return when `frags` is empty (tnce). A release with no fragments — a re-ship, a
-    // pure infra/CI patch — must STILL get a beta feed entry (an empty `items: []` one), so that
-    // `changelog promote` always finds it and can never fail late in promote.yml (the half-promoted
-    // state). "Every released version is in the feed" is the invariant, established here at
-    // `version set` time (before any GitHub release flip). With no fragments the merge below keeps
-    // any existing entry's items and simply upserts the version marker.
-    let new_items: Vec<Item> = frags.iter().map(|(_, item)| item.clone()).collect();
-
-    let mut feed = load_feed(root)?;
-    // Merge (don't replace) into any existing same-version beta entry: start from its already-
-    // folded items and append only newly-read items not already present. This makes `consume`
-    // idempotent — a re-run reading a leftover fragment whose item is already folded neither
-    // duplicates it (dedup) nor drops the items whose fragments were deleted last run (the
-    // double-fold / data-loss bug, 85y.24). `promote`'s replace-on-recompute stays correct.
-    //
-    // Dedup is by VALUE equality of (type, en, de): two byte-identical fragments collapse to one
-    // entry. That is the intended trade-off — identical changelog lines are redundant, and the
-    // win (idempotent re-fold of a leftover fragment) outweighs the vanishingly rare case of two
-    // deliberately-identical fragments. An EDITED fragment (same type, changed text) is a NEW
-    // value, so both the old and the edited line surface in beta until the next `consume` for a
-    // fresh version or `promote` recomputes the aggregate — the loss-averse direction by design.
-    let mut merged = feed
-        .channels
-        .beta
-        .iter()
-        .find(|e| e.version == version)
-        .map(|e| e.items.clone())
-        .unwrap_or_default();
-    for item in new_items {
-        if !merged.contains(&item) {
-            merged.push(item);
-        }
-    }
-
-    upsert(&mut feed.channels.beta, build_entry(version, date, merged));
-    save_feed(root, &feed)?;
-    // Only delete once the feed is durably written.
-    for (path, _) in &frags {
-        fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
-    }
-    Ok(())
-}
-
 /// tnce (fail-fast guard): assert the beta ring carries an entry for `version`. `promote.yml` runs
 /// this as its FIRST real step — before the aggregate/promote step and before any AWS copy or feed
 /// commit — so if the invariant `consume` upholds ("every released version is in the feed") is ever
@@ -1001,33 +856,6 @@ fn aggregate_items(
         .collect())
 }
 
-/// Sorted `changes/*.md` fragment paths (empty if the directory is absent). `README.md` documents
-/// the fragment format and is NOT a fragment — it is excluded so the scan never tries to parse it.
-fn fragment_paths(root: &Path) -> Result<Vec<PathBuf>> {
-    let dir = root.join("changes");
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
-        .with_context(|| format!("reading {}", dir.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("md"))
-        .filter(|p| p.file_name().and_then(|n| n.to_str()) != Some("README.md"))
-        .collect();
-    paths.sort();
-    Ok(paths)
-}
-
-/// Today's date as `YYYY-MM-DD` (UTC). Overridable via `$XTASK_DATE` for reproducible runs.
-pub fn today() -> String {
-    if let Ok(d) = std::env::var("XTASK_DATE") {
-        if !d.is_empty() {
-            return d;
-        }
-    }
-    system_today()
-}
-
 /// Today's date as `YYYY-MM-DD` (UTC) from the system clock, with NO override. For a gate whose
 /// verdict depends on the date — `deps exceptions` refuses an expired exception — an environment
 /// variable that moves the date would be a switch that silences the gate (6j6v.2dn0).
@@ -1068,6 +896,29 @@ mod tests {
             serde_json::to_string_pretty(feed).unwrap(),
         )
         .unwrap();
+    }
+
+    /// The feed item an old bilingual fragment stands for.
+    fn item_of(fragment: &str) -> Item {
+        let f = parse_fragment(fragment).unwrap();
+        Item {
+            change_type: f.change_type,
+            en: f.en,
+            de: f.de,
+            migration: f.migration,
+            facade: f.facade,
+            security: f.security,
+            unreleased: f.unreleased,
+        }
+    }
+
+    /// A feed whose beta ring holds one entry for `version` with `items`.
+    fn seed_beta(root: &Path, version: &str, items: Vec<Item>) {
+        let mut feed = Feed::default();
+        feed.channels
+            .beta
+            .push(build_entry(version, "2026-06-10", items));
+        write_feed(root, &feed);
     }
 
     fn entry(version: &str, date: &str, ct: ChangeType, en: &str, de: &str) -> Entry {
@@ -1343,14 +1194,12 @@ mod tests {
     fn rerender_check_spots_notes_that_no_longer_match_their_items() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        fs::create_dir_all(root.join("changes")).unwrap();
-        fs::write(root.join("changes/a.md"), GOOD).unwrap();
-        consume(root, "0.1.0", "2026-06-10").unwrap();
+        seed_beta(root, "0.1.0", vec![item_of(GOOD)]);
 
-        // A consumed feed is consistent by construction.
+        // A feed built by `build_entry` is consistent by construction.
         assert!(
             rerender(root, true).unwrap().is_empty(),
-            "freshly consumed feed is consistent"
+            "a freshly built feed is consistent"
         );
 
         // Correct the item's prose the way a read-through would, leaving `notes` behind.
@@ -1402,181 +1251,6 @@ mod tests {
         assert!(!render_notes(&items, Lang::De).contains("Facade"));
     }
 
-    // ---- consume ----
-
-    #[test]
-    fn consume_folds_fragments_and_deletes_them() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("a.md"), GOOD).unwrap();
-        fs::write(
-            changes.join("b.md"),
-            "---\ntype: fixed\n---\n[en]\nFixed it.\n[de]\nBehoben.\n",
-        )
-        .unwrap();
-
-        consume(root, "0.2.0", "2026-06-10").unwrap();
-
-        let feed = load_feed(root).unwrap();
-        assert_eq!(feed.channels.beta.len(), 1);
-        let e = &feed.channels.beta[0];
-        assert_eq!(e.version, "0.2.0");
-        assert_eq!(e.date, "2026-06-10");
-        assert_eq!(e.items.len(), 2);
-        assert!(e.notes.en.contains("### Added"));
-        assert!(e.notes.de.contains("### Behoben"));
-        // Fragments consumed (deleted).
-        assert!(!changes.join("a.md").exists());
-        assert!(!changes.join("b.md").exists());
-    }
-
-    #[test]
-    fn consume_merges_into_existing_same_version_entry_no_data_loss() {
-        // Regression for the double-fold / data-loss bug (85y.24): a second consume of the
-        // same version must accumulate items, never replace (and so drop) the already-folded
-        // ones from a prior run whose fragments were deleted.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("a.md"), GOOD).unwrap();
-        fs::write(
-            changes.join("b.md"),
-            "---\ntype: fixed\n---\n[en]\nFixed it.\n[de]\nBehoben.\n",
-        )
-        .unwrap();
-
-        consume(root, "0.2.0", "2026-06-10").unwrap();
-        let feed = load_feed(root).unwrap();
-        assert_eq!(feed.channels.beta.len(), 1);
-        assert_eq!(feed.channels.beta[0].items.len(), 2);
-
-        // A genuinely new same-version fragment after the first run's fragments are gone.
-        fs::write(
-            changes.join("c.md"),
-            "---\ntype: changed\n---\n[en]\nChanged it.\n[de]\nGeändert.\n",
-        )
-        .unwrap();
-        consume(root, "0.2.0", "2026-06-10").unwrap();
-
-        let feed = load_feed(root).unwrap();
-        // Exactly one 0.2.0 beta entry, and the prior two items are NOT lost.
-        assert_eq!(feed.channels.beta.len(), 1);
-        let e = &feed.channels.beta[0];
-        assert_eq!(e.version, "0.2.0");
-        assert_eq!(e.items.len(), 3);
-    }
-
-    #[test]
-    fn consume_is_idempotent_against_leftover_fragment() {
-        // A fragment whose delete failed last run (or a re-run for the same version) must not
-        // duplicate its already-folded item.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("a.md"), GOOD).unwrap();
-
-        consume(root, "0.2.0", "2026-06-10").unwrap();
-        let feed = load_feed(root).unwrap();
-        assert_eq!(feed.channels.beta.len(), 1);
-        assert_eq!(feed.channels.beta[0].items.len(), 1);
-        assert!(!changes.join("a.md").exists());
-
-        // Identical fragment reappears (simulating a failed delete) and is consumed again.
-        fs::write(changes.join("a.md"), GOOD).unwrap();
-        consume(root, "0.2.0", "2026-06-10").unwrap();
-
-        let feed = load_feed(root).unwrap();
-        assert_eq!(feed.channels.beta.len(), 1);
-        // Deduped: still exactly one item, not two.
-        assert_eq!(feed.channels.beta[0].items.len(), 1);
-    }
-
-    #[test]
-    fn consume_then_promote_then_consume_keeps_both_rings_intact() {
-        // Locks the consume→promote→consume interaction: a re-consume of an already-promoted
-        // version must MERGE into beta (no loss) and must NOT disturb the promoted stable entry.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("a.md"), GOOD).unwrap(); // added
-        fs::write(
-            changes.join("b.md"),
-            "---\ntype: fixed\n---\n[en]\nFixed it.\n[de]\nBehoben.\n",
-        )
-        .unwrap();
-
-        consume(root, "0.2.0", "2026-06-10").unwrap();
-        promote(root, "0.2.0").unwrap();
-
-        // Stable now carries the promoted aggregate (2 items); beta still has its 2.
-        let feed = load_feed(root).unwrap();
-        assert_eq!(feed.channels.stable.len(), 1);
-        assert_eq!(feed.channels.stable[0].version, "0.2.0");
-        assert_eq!(feed.channels.stable[0].items.len(), 2);
-
-        // A late same-version fragment arrives and is consumed again.
-        fs::write(
-            changes.join("c.md"),
-            "---\ntype: changed\n---\n[en]\nChanged it.\n[de]\nGeändert.\n",
-        )
-        .unwrap();
-        consume(root, "0.2.0", "2026-06-10").unwrap();
-
-        let feed = load_feed(root).unwrap();
-        // Beta merged the new item (3, no loss); stable is untouched by consume (still 2).
-        assert_eq!(feed.channels.beta.len(), 1);
-        assert_eq!(feed.channels.beta[0].items.len(), 3);
-        assert_eq!(feed.channels.stable.len(), 1);
-        assert_eq!(feed.channels.stable[0].items.len(), 2);
-    }
-
-    #[test]
-    fn consume_rejects_malformed_fragment_without_writing() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("bad.md"), "no frontmatter here").unwrap();
-
-        assert!(consume(root, "0.2.0", "2026-06-10").is_err());
-        assert!(!root.join("release-notes.json").exists());
-        assert!(
-            changes.join("bad.md").exists(),
-            "fragment left intact on error"
-        );
-    }
-
-    #[test]
-    fn consume_writes_an_empty_beta_entry_when_no_fragments() {
-        // tnce: a release with no `changes/*.md` fragments (a re-ship, a pure infra/CI patch) must
-        // STILL get a beta feed entry — an empty `items: []` one — so `changelog promote` always
-        // finds it and can never fail late in promote.yml (the half-promoted-state bug). "Every
-        // released version is in the feed" becomes an invariant established at `version set` time,
-        // BEFORE any GitHub release flip.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        consume(root, "0.2.0", "2026-06-10").unwrap();
-        let feed = load_feed(root).unwrap();
-        let entry = feed
-            .channels
-            .beta
-            .iter()
-            .find(|e| e.version == "0.2.0")
-            .expect("a beta entry exists for the released version even with no fragments");
-        assert!(entry.items.is_empty(), "no fragments → empty items");
-        assert_eq!(entry.date, "2026-06-10");
-        // Empty items render to empty notes — no dangling headings.
-        assert_eq!(entry.notes.en, "");
-        assert_eq!(entry.notes.de, "");
-        // The promote-side guard now finds the entry the empty consume wrote — no late failure.
-        assert_beta_entry(root, "0.2.0").expect("guard passes: the empty entry exists");
-    }
-
     #[test]
     fn assert_beta_entry_fails_closed_when_the_version_has_no_feed_entry() {
         // tnce fail-fast guard: promote.yml runs this before any GitHub/AWS/feed mutation. A missing
@@ -1584,7 +1258,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         // A feed exists, but only for a DIFFERENT version — the released one is absent.
-        consume(root, "0.1.0", "2026-06-01").unwrap();
+        seed_beta(root, "0.1.0", Vec::new());
         let err = assert_beta_entry(root, "0.2.0").unwrap_err().to_string();
         assert!(
             err.contains("no beta feed entry for 0.2.0"),
@@ -1602,7 +1276,7 @@ mod tests {
         // stranded promote.yml half-way. This exercises the promote SEAM, not just consume's write.
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        consume(root, "0.2.0", "2026-06-10").unwrap(); // no fragments -> empty beta entry
+        seed_beta(root, "0.2.0", Vec::new()); // an empty beta entry
         promote(root, "0.2.0")
             .expect("promote lifts the zero-item entry into stable, no late failure");
         let feed = load_feed(root).unwrap();
@@ -1615,149 +1289,6 @@ mod tests {
         assert!(
             st.items.is_empty(),
             "a zero-item beta promotes to a zero-item stable aggregate"
-        );
-    }
-
-    #[test]
-    fn consume_retains_migration_note_and_round_trips() {
-        // A folded fragment's migration note must survive into the feed and round-trip through
-        // serialize/deserialize (load_feed).
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("m.md"), GOOD_MIG).unwrap();
-
-        consume(root, "0.2.0", "2026-06-10").unwrap();
-
-        let feed = load_feed(root).unwrap();
-        let item = &feed.channels.beta[0].items[0];
-        let mig = item.migration.as_ref().expect("migration retained in feed");
-        assert_eq!(mig.en, "Auto: schema migrates. Manual: re-auth.");
-        assert_eq!(mig.de, "Automatik: Schema migriert. Manuell: neu anmelden.");
-
-        // The serialized JSON carries the migration object (not skipped when Some).
-        let json = fs::read_to_string(root.join("release-notes.json")).unwrap();
-        assert!(json.contains("\"migration\""));
-        assert!(json.contains("schema migrates"));
-    }
-
-    #[test]
-    fn consume_retains_facade_and_security_and_round_trips() {
-        // A facade-flagged, security fragment must fold into the feed carrying both fields, and
-        // round-trip through serialize/deserialize (load_feed).
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(
-            changes.join("f.md"),
-            "---\ntype: changed\nfacade: breaking\nsecurity: true\n---\n[en]\nx\n[de]\ny\n",
-        )
-        .unwrap();
-
-        consume(root, "0.8.0", "2026-06-10").unwrap();
-
-        let feed = load_feed(root).unwrap();
-        let item = &feed.channels.beta[0].items[0];
-        assert_eq!(item.facade, Some(FacadeImpact::Breaking));
-        assert!(item.security);
-
-        // Serialized JSON carries both flags (machine-readable signal for the consumer).
-        let json = fs::read_to_string(root.join("release-notes.json")).unwrap();
-        assert!(json.contains("\"facade\": \"breaking\""), "got: {json}");
-        assert!(json.contains("\"security\": true"), "got: {json}");
-        // And the dedicated rendered section is present in the stored notes.
-        assert!(feed.channels.beta[0]
-            .notes
-            .en
-            .contains("### Facade Contract"));
-    }
-
-    #[test]
-    fn consume_drops_facade_none_so_the_feed_contract_stays_two_valued() {
-        // `facade: none` is an assertion about the PR ("checked, no impact"), not a property of
-        // the release (6j6v.gmjd). A consumer parses the feed's `facade` field as
-        // `changed|breaking`; widening it to a third value would be the very kind of unannounced
-        // contract change this ticket exists to stop. So the value must survive the PR gate and
-        // die at the fold — including in the rendered notes, where `- none · …` would be noise.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(
-            changes.join("f.md"),
-            "---\ntype: changed\nfacade: none\n---\n[en]\nx\n[de]\ny\n",
-        )
-        .unwrap();
-
-        consume(root, "0.8.0", "2026-06-10").unwrap();
-
-        let feed = load_feed(root).unwrap();
-        assert_eq!(feed.channels.beta[0].items[0].facade, None);
-        let json = fs::read_to_string(root.join("release-notes.json")).unwrap();
-        assert!(!json.contains("facade"), "got: {json}");
-        assert!(!feed.channels.beta[0]
-            .notes
-            .en
-            .contains("### Facade Contract"));
-    }
-
-    #[test]
-    fn consume_carries_unreleased_from_fragment_into_beta_and_stable_drops_it() {
-        // decision 8a2c, the AUTHORING path (the retro path is asserted separately, further down):
-        // a fragment flagged `unreleased: true` folds into the beta entry like any other — the ring
-        // is the append-only truth — and is exactly the item the stable rollup leaves out. Both
-        // halves are asserted here because "beta keeps it, stable drops it" is one claim; testing
-        // only the second half would also pass on a build that never wrote the item at all.
-        //
-        // MUTATION-CHECKED, recorded rather than claimed — one perturbation per change site of
-        // 8a2c, each seen red here and reverted: removing the `"unreleased"` frontmatter arm from
-        // `parse_fragment`, replacing `unreleased: frag.unreleased` with `false` in
-        // `read_fragments`, and dropping `.filter(|i| !i.unreleased)` from `aggregate_items` each
-        // fail THIS test; dropping `skip_serializing_if` from `Item::unreleased` fails the
-        // byte-identity test below. No site is covered only on paper.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(
-            changes.join("a-real-change.md"),
-            "---\ntype: added\n---\n[en]\nreal\n[de]\nrichtig\n",
-        )
-        .unwrap();
-        fs::write(
-            changes.join("b-beta-only-fix.md"),
-            "---\ntype: fixed\nunreleased: true\n---\n[en]\nbeta-only churn\n[de]\nnur beta\n",
-        )
-        .unwrap();
-
-        consume(root, "0.2.0", "2026-02-01").unwrap();
-
-        // Beta ring, read back through the feed (so the flag is proven to survive serialization).
-        let feed = load_feed(root).unwrap();
-        let beta = &feed.channels.beta[0];
-        assert_eq!(beta.items.len(), 2, "the beta entry keeps both items");
-        let flagged = beta
-            .items
-            .iter()
-            .find(|i| i.en == "beta-only churn")
-            .expect("the flagged item is in the beta entry");
-        assert!(
-            flagged.unreleased,
-            "the fragment flag reached the feed item"
-        );
-        assert!(
-            beta.notes.en.contains("beta-only churn"),
-            "beta notes still render it: {}",
-            beta.notes.en
-        );
-
-        // Stable rollup: the flagged item is gone, the real one stays.
-        let out = aggregate(root, "0.1.0", "0.2.0", Lang::En).unwrap();
-        assert_eq!(
-            out, "### Added\n- real",
-            "the `unreleased` fragment is omitted from the stable aggregate"
         );
     }
 
@@ -1868,170 +1399,6 @@ mod tests {
         assert!(!json.contains("migration"), "got: {json}");
     }
 
-    // ---- requires_migration_note (predicate truth table) ----
-
-    #[test]
-    fn requires_migration_note_truth_table() {
-        // 0.x bumps never require a note (0.x may break freely).
-        assert!(!requires_migration_note("0.1.0", "0.2.0").unwrap());
-        assert!(!requires_migration_note("0.1.0", "0.1.1").unwrap());
-        assert!(!requires_migration_note("0.9.9", "0.10.0").unwrap());
-        // Reaching 1.0.0 from 0.x IS a real major bump (major increased to ≥1).
-        assert!(requires_migration_note("0.9.0", "1.0.0").unwrap());
-        // Same-major ≥1 bumps (minor/patch) do not require a note.
-        assert!(!requires_migration_note("1.2.0", "1.3.0").unwrap());
-        assert!(!requires_migration_note("1.2.0", "1.2.1").unwrap());
-        // A real major bump within ≥1 requires a note.
-        assert!(requires_migration_note("1.5.0", "2.0.0").unwrap());
-        assert!(requires_migration_note("1.0.0", "3.0.0").unwrap());
-        // A major DECREASE is not a major bump (predicate requires next.major > prev.major).
-        assert!(!requires_migration_note("2.0.0", "1.0.0").unwrap());
-        assert!(!requires_migration_note("2.3.1", "1.0.0").unwrap());
-        // Non-plain-SemVer is a loud error, not a silent false.
-        assert!(requires_migration_note("0.1", "1.0.0").is_err());
-        assert!(requires_migration_note("0.1.0", "v1.0.0").is_err());
-    }
-
-    // ---- enforce_major_bump_migration (the gate) ----
-
-    /// Minimal workspace with a `[workspace.package] version`, so `workspace_version` reads it.
-    fn scaffold_workspace(root: &Path, version: &str) {
-        fs::write(
-            root.join("Cargo.toml"),
-            format!("[workspace]\nmembers = []\n\n[workspace.package]\nversion = \"{version}\"\n"),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn gate_passes_for_minor_bump_without_note() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        scaffold_workspace(root, "0.1.0");
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        // No migration note, but 0.1.0 → 0.2.0 imposes no requirement (0.x may break freely).
-        fs::write(changes.join("a.md"), GOOD).unwrap();
-        enforce_major_bump_migration(root, "0.2.0").unwrap();
-    }
-
-    #[test]
-    fn gate_passes_reaching_1_0_0_with_note() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        scaffold_workspace(root, "0.9.0");
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("m.md"), GOOD_MIG).unwrap();
-        enforce_major_bump_migration(root, "1.0.0").unwrap();
-    }
-
-    #[test]
-    fn gate_fails_reaching_1_0_0_without_note() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        scaffold_workspace(root, "0.9.0");
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("a.md"), GOOD).unwrap(); // no migration
-        let err = enforce_major_bump_migration(root, "1.0.0")
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("migration note"), "got: {err}");
-    }
-
-    #[test]
-    fn gate_fails_major_bump_within_stable_without_note() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        scaffold_workspace(root, "1.5.0");
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("a.md"), GOOD).unwrap();
-        assert!(enforce_major_bump_migration(root, "2.0.0").is_err());
-    }
-
-    #[test]
-    fn gate_passes_major_bump_within_stable_with_note() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        scaffold_workspace(root, "1.5.0");
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("a.md"), GOOD).unwrap(); // no migration
-        fs::write(changes.join("m.md"), GOOD_MIG).unwrap(); // one WITH migration → passes
-        enforce_major_bump_migration(root, "2.0.0").unwrap();
-    }
-
-    // ---- enforce_facade_breaking_axis (the facade-side gate, nexus-flow-aye.15) ----
-
-    const FACADE_BREAKING: &str = "---\ntype: changed\nfacade: breaking\n---\n[en]\nx\n[de]\ny\n";
-
-    #[test]
-    fn facade_axis_gate_fails_patch_bump_with_breaking() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        scaffold_workspace(root, "0.7.1");
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("f.md"), FACADE_BREAKING).unwrap();
-        let err = enforce_facade_breaking_axis(root, "0.7.2")
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("facade"), "got: {err}");
-    }
-
-    #[test]
-    fn facade_axis_gate_passes_patch_bump_with_changed() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        scaffold_workspace(root, "0.7.1");
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(
-            changes.join("f.md"),
-            "---\ntype: changed\nfacade: changed\n---\n[en]\nx\n[de]\ny\n",
-        )
-        .unwrap();
-        enforce_facade_breaking_axis(root, "0.7.2").unwrap();
-    }
-
-    #[test]
-    fn facade_axis_gate_passes_minor_bump_with_breaking() {
-        // A minor IS the break axis (§4.3) — a facade break is allowed there.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        scaffold_workspace(root, "0.7.1");
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(changes.join("f.md"), FACADE_BREAKING).unwrap();
-        enforce_facade_breaking_axis(root, "0.8.0").unwrap();
-    }
-
-    #[test]
-    fn facade_axis_gate_passes_patch_bump_security_only() {
-        // A security patch (no facade break) is exactly the patch-lane use case — must pass.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        scaffold_workspace(root, "0.7.1");
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(
-            changes.join("f.md"),
-            "---\ntype: fixed\nsecurity: true\n---\n[en]\nx\n[de]\ny\n",
-        )
-        .unwrap();
-        enforce_facade_breaking_axis(root, "0.7.2").unwrap();
-    }
-
-    #[test]
-    fn facade_axis_gate_passes_patch_bump_without_fragments() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        scaffold_workspace(root, "0.7.1");
-        enforce_facade_breaking_axis(root, "0.7.2").unwrap();
-    }
-
     // ---- migration-guide aggregation ----
 
     /// Build an entry whose single item carries a migration note.
@@ -2111,44 +1478,6 @@ mod tests {
     }
 
     #[test]
-    fn validate_fragments_accepts_good_and_rejects_malformed() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        // No fragments yet → vacuously valid (a no-op release is allowed).
-        validate_fragments(root).unwrap();
-
-        fs::write(changes.join("good.md"), GOOD).unwrap();
-        validate_fragments(root).unwrap();
-
-        fs::write(changes.join("bad.md"), "no frontmatter").unwrap();
-        assert!(validate_fragments(root).is_err());
-    }
-
-    #[test]
-    fn fragment_scan_ignores_readme() {
-        // changes/README.md documents the format; it is not a fragment and must never be parsed
-        // (it has no frontmatter) or folded into the feed.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(
-            changes.join("README.md"),
-            "# Changelog fragments\n\nDocs, not a fragment.\n",
-        )
-        .unwrap();
-        fs::write(changes.join("good.md"), GOOD).unwrap();
-
-        // The README is skipped, so validation passes and only the real fragment is scanned.
-        validate_fragments(root).unwrap();
-        let paths = fragment_paths(root).unwrap();
-        assert_eq!(paths.len(), 1);
-        assert!(paths[0].ends_with("good.md"));
-    }
-
-    #[test]
     fn load_feed_rejects_non_plain_semver_entry() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -2169,14 +1498,9 @@ mod tests {
     /// A workspace whose beta ring carries one 0.2.0 entry with a MECHANICAL item — the union a
     /// curated rollup has to replace. Built through `consume`, so the fixture is the real path.
     fn seed_feed_with_beta(root: &Path) {
-        let changes = root.join("changes");
-        fs::create_dir_all(&changes).unwrap();
-        fs::write(
-            changes.join("a.md"),
-            "---\ntype: added\n---\n[en]\nA mechanical line.\n[de]\nEine mechanische Zeile.\n",
-        )
-        .unwrap();
-        consume(root, "0.2.0", "2026-06-10").unwrap();
+        let mechanical =
+            "---\ntype: added\n---\n[en]\nA mechanical line.\n[de]\nEine mechanische Zeile.\n";
+        seed_beta(root, "0.2.0", vec![item_of(mechanical)]);
     }
 
     /// Write a curated rollup item for `version` into `changes/stable/<version>/`.
@@ -2256,7 +1580,7 @@ mod tests {
         write_curated(root, "0.2.0", "01-one", CURATED);
 
         assert!(
-            read_fragments(root).unwrap().is_empty(),
+            crate::changes::fragment_paths(root).unwrap().is_empty(),
             "the fragment scan must not see it"
         );
     }
@@ -2571,12 +1895,4 @@ mod tests {
     }
 
     // ---- today / env override ----
-
-    #[test]
-    fn today_honors_env_override() {
-        // Safety: single-threaded within this test; we set then read immediately.
-        std::env::set_var("XTASK_DATE", "2030-12-31");
-        assert_eq!(today(), "2030-12-31");
-        std::env::remove_var("XTASK_DATE");
-    }
 }

@@ -240,8 +240,8 @@ enum FacadeCmd {
 
 #[derive(Subcommand, Debug)]
 enum VersionCmd {
-    /// Bump the workspace version + Cargo.lock atomically (rejects non-plain-SemVer), then
-    /// fold any `changes/*.md` fragments into the beta ring of the feed.
+    /// Bump the workspace version + Cargo.lock atomically (rejects non-plain-SemVer), after
+    /// checking the `changes/*.md` fragments; it no longer folds them into the feed.
     Set { version: String },
     /// Verify version files agree; in CI tag mode enforce `tag == v<version>`.
     Check {
@@ -312,21 +312,12 @@ fn main() -> Result<()> {
     let root = workspace_root();
     match cli.command {
         Command::Version(VersionCmd::Set { version }) => {
-            // Validate fragments BEFORE mutating any manifest, so a malformed fragment can't
-            // leave the version half-bumped on disk. `set` then bumps, and `consume` folds the
-            // (now known-good) fragments into the feed — bump and notes move together. §4.2.
-            changelog::validate_fragments(&root)?;
-            // Fail-closed MAJOR-bump gate (≥1.0.0 only, inactive in 0.x): a real major bump
-            // must carry at least one migration note. Checked before mutation so a missing
-            // note can never leave the version half-bumped. §4.2.
-            changelog::enforce_major_bump_migration(&root, &version)?;
-            // Fail-closed facade-axis gate (nexus-flow-aye.15): a PATCH bump may not carry a
-            // `facade: breaking` fragment — a facade break belongs on the minor (break) axis
-            // (§4.3/§4.4). The changelog-side mirror of the cargo-semver-checks gate (aye.14),
-            // checked before mutation. §4.2.
-            changelog::enforce_facade_breaking_axis(&root, &version)?;
+            // Check the fragments BEFORE mutating any manifest, so a malformed fragment or a
+            // facade break on a patch bump can't leave the version half-bumped on disk. The
+            // fragments stay in changes/: the release notes are drafted from them (NXS-359), and
+            // nothing folds them into release-notes.json any more (NXS-357).
+            changes::before_version_set(&root, &version)?;
             version::set(&root, &version)?;
-            changelog::consume(&root, &version, &changelog::today())?;
             // A version bump changes the version stamp embedded in docs/generated (commands.json
             // + the man-pages), so regenerate the reference in the same step. Otherwise the
             // committed docs would be stale and the `docs check` drift gate would fail RED on the
