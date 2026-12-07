@@ -190,17 +190,12 @@ No fixed version exists, and only NoCentralDB or yrs can drop it. The same pin m
 ed25519-dalek and curve25519-dalek 4.1.3 out of the graph, so the exception for RUSTSEC-2026-0620
 (NEX-264) is gone.
 
-Recorded on 2026-12-07 by NXS-349, when RUSTSEC-2026-0649 turned `dependency-audit` red:
+Recorded on 2026-12-07 by NXS-349:
 
 | Advisory | Crate | Kind | Expires | Item |
 |---|---|---|---|---|
-| RUSTSEC-2026-0649 | serde_json 1.0.154, pinned exactly by nocentraldb (ncdb-core) (all artifacts) | vulnerability, treated as high | 2026-12-21 | NXS-349 |
-
-The fix is serde_json 1.0.157, but every published ncdb-core requires `serde_json = "=1.0.154"`,
-so no upgrade is possible until NoCentralDB relaxes that pin. The advisory carries no CVSS; it is
-treated as high, so the expiry is the 14-day response time. We are not exposed: no code in the
-locked graph outside a test deserializes a `RawValue`, and axum 0.7.9 (in `nxf-relay`), the only
-crate that turns on serde_json's `raw_value` feature, uses it only in its own tests.
+| RUSTSEC-2026-0649 | serde_json 1.0.154 | exposure reading on NXS-349; dropped at the NoCentralDB pin move | 2026-12-21 | NXS-349 |
+| RUSTSEC-2026-0650 | serde_json 1.0.154 | exposure reading on NXS-349; dropped at the NoCentralDB pin move | 2026-12-21 | NXS-349 |
 
 Found on 2026-11-29 by NEX-266, once `unsound = "all"` was restored: RUSTSEC-2026-0486 (unsound,
 rustix 1.1.4's xattr functions, via xattr → tar → nexus-flow-cli). Fixed in the same change by
