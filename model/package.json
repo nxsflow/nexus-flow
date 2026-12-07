@@ -4,6 +4,6 @@
   "description": "nexus-flow's NoCentralDB model: `ncdb model build` reads model.ts with this SDK and writes model.lock.json",
   "type": "module",
   "dependencies": {
-    "@nocentraldb/sdk": "0.2.0-beta.2"
+    "@nocentraldb/sdk": "0.4.0-beta.2"
   }
 }

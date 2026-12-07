@@ -77,6 +77,7 @@ fn created(run: &str, position: i64, v1_id: &str) -> Replayed {
             ],
             ..TicketChange::new(v1_id, "ana", AT)
         }],
+        notes: Vec::new(),
     }
 }
 

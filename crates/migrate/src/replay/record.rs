@@ -1,6 +1,7 @@
 //! An op's migration record (RFC 0008, "The migration records"), as every replay writes it: the
 //! op's v1 coordinates, its signature envelope and its canonical bytes, from which its signature
-//! can be checked again.
+//! can be checked again. A withheld op's record keeps no canonical bytes, which would hold the
+//! text it withholds (RFC 0008, "Redacted notes").
 
 use nexus_flow_core::model::Op;
 use nexus_flow_store::migration::replay::{Outcome, Record};
@@ -31,7 +32,7 @@ pub(crate) fn record(
         key_id: op.key_id.clone(),
         sig: op.sig.clone(),
         provenance: op.provenance.clone(),
-        payload: Some(base64url(&v1_op(op).canonical_bytes())),
+        payload: (outcome != Outcome::Withheld).then(|| base64url(&v1_op(op).canonical_bytes())),
         outcome,
     }
 }

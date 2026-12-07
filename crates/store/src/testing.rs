@@ -378,16 +378,19 @@ pub async fn moved_ticket(repo: &Path, data: &DataDir, keys: DeviceKeys) -> Stri
             record: record("op-a", 0, "ab.1", "task/item/create/", "ana"),
             ticket: Some("ab.1".to_owned()),
             changes: vec![create("ab.1", "ana", "2025-03-01T05:06:07Z")],
+            notes: Vec::new(),
         },
         Replayed {
             record: record("op-b", 1, "ab.2", "task/item/create/", "ana"),
             ticket: Some("ab.2".to_owned()),
             changes: vec![create("ab.2", "ana", "2025-03-02T05:06:07Z")],
+            notes: Vec::new(),
         },
         Replayed {
             record: record("op-c", 2, "ab.1", "task/item/set/title", "ben"),
             ticket: Some("ab.1".to_owned()),
             changes: vec![retitle],
+            notes: Vec::new(),
         },
         Replayed {
             record: Record {
@@ -396,6 +399,7 @@ pub async fn moved_ticket(repo: &Path, data: &DataDir, keys: DeviceKeys) -> Stri
             },
             ticket: Some("ab.1".to_owned()),
             changes: Vec::new(),
+            notes: Vec::new(),
         },
     ];
     let mut moved = MovedTickets::default();

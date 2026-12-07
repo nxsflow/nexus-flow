@@ -60,6 +60,7 @@ fn created(record: Record, v1_id: &str) -> Replayed {
         record,
         ticket: Some(v1_id.to_owned()),
         changes: vec![change],
+        notes: Vec::new(),
     }
 }
 
@@ -73,6 +74,7 @@ fn retitled(record: Record, v1_id: &str) -> Replayed {
         record,
         ticket: Some(v1_id.to_owned()),
         changes: vec![change],
+        notes: Vec::new(),
     }
 }
 
@@ -109,6 +111,7 @@ fn a_moved_tickets_history_lists_every_op_record_in_v1_order() {
             },
             ticket: Some("ab.1".to_owned()),
             changes: Vec::new(),
+            notes: Vec::new(),
         },
     ];
     let records: Vec<Record> = ops.iter().map(|op| op.record.clone()).collect();
