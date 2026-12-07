@@ -25,16 +25,27 @@ fn installed_copy(dir: &Path) -> PathBuf {
 fn self_update(dir: &Path, base: &str, args: &[&str]) -> Output {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    Command::new(dir.join("bin").join("nxs"))
+    let mut command = Command::new(dir.join("bin").join("nxs"));
+    command
         .arg("self-update")
         .args(args)
         .current_dir(dir)
         .env("HOME", &home)
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("NXF_CONFIG_DIR")
-        .env("NXF_BASE_URL", base)
-        .output()
-        .unwrap()
+        .env("NXF_BASE_URL", base);
+    // A copy written by one test thread can still be open for writing in a child another thread
+    // forked meanwhile, and Linux then refuses to execute it ("text file busy") until that child
+    // has exec'd: wait for it.
+    for _ in 0..100 {
+        match command.output() {
+            Err(e) if e.raw_os_error() == Some(26) => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            result => return result.unwrap(),
+        }
+    }
+    panic!("{} stayed busy", dir.join("bin/nxs").display())
 }
 
 fn json(out: &Output) -> serde_json::Value {
