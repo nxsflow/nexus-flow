@@ -150,6 +150,7 @@ impl MemoryReplay {
             record: record(&self.run, op, position, None, outcome),
             ticket: None,
             changes: Vec::new(),
+            notes: Vec::new(),
         };
         replay::write(opened, &mut self.none, replayed).await?;
         if !self.keys.iter().any(|k| k == key) {

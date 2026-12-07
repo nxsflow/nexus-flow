@@ -62,6 +62,7 @@ fn moved(opened: &Opened) -> MovedTickets {
         record,
         ticket: Some("ab.moved".to_owned()),
         changes: vec![change],
+        notes: Vec::new(),
     };
     block_on(replay::write(opened, &mut tickets, replayed)).unwrap();
     tickets

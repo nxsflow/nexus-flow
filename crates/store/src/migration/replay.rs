@@ -9,6 +9,8 @@
 //! - A later change sets and unsets the fields, links and labels the op changed, with `updatedAt`
 //!   and `updatedBy` from the op; a deletion or restore comes after them, so a deleted ticket
 //!   keeps its fields.
+//! - A note is a `ticketsNote` of its item's ticket, with its op's author and time; a redacted
+//!   note is created deleted, with an empty body ([`notes`]).
 //! - An op with no effect writes its record alone.
 //!
 //! Tickets are named by their v1 id. The run keeps the tickets it wrote in [`MovedTickets`],
@@ -25,6 +27,10 @@ use crate::id::SpaceId;
 use crate::opened::Opened;
 use crate::tickets::keys::{self, KeyError, TICKETS};
 use crate::write::{Write, WriteError};
+
+mod notes;
+
+pub use notes::{moved_notes, MovedNote, NoteChange};
 
 /// The collection of a run.
 const RUNS: &str = "migrationRun";
@@ -201,6 +207,8 @@ pub struct Replayed {
     pub ticket: Option<String>,
     /// The tickets it changed; at most one is created.
     pub changes: Vec<TicketChange>,
+    /// The notes it adds, after the tickets' changes.
+    pub notes: Vec<NoteChange>,
 }
 
 /// Why a replayed op could not be written. Nothing of it is written.
@@ -254,10 +262,11 @@ impl From<nocentraldb::Error> for ReplayError {
     }
 }
 
-/// The tickets a run has written, by v1 id.
+/// The tickets a run has written, by v1 id, and the notes, by v1 note id.
 #[derive(Debug, Default)]
 pub struct MovedTickets {
     pub(super) ids: HashMap<String, ObjectId>,
+    notes: HashMap<String, ObjectId>,
 }
 
 impl MovedTickets {
@@ -316,6 +325,7 @@ pub async fn write(
         .changes
         .iter()
         .flat_map(|c| c.named().chain((!c.create).then_some(c.v1_id.as_str())))
+        .chain(replayed.notes.iter().map(|n| n.v1_id.as_str()))
         .chain(replayed.ticket.as_deref());
     for v1_id in named {
         if created.as_deref() == Some(v1_id) || tickets.contains_key(v1_id) {
@@ -332,6 +342,7 @@ pub async fn write(
             })?;
         tickets.insert(v1_id.to_owned(), id);
     }
+    let mut notes = Vec::with_capacity(replayed.notes.len());
     let run: ObjectId = replayed
         .record
         .run
@@ -348,12 +359,16 @@ pub async fn write(
             for change in replayed.changes.iter().filter(|c| !c.create) {
                 update(w, change, &tickets)?;
             }
+            for note in &replayed.notes {
+                notes.push((note.note.clone(), notes::create(w, note, &tickets)?));
+            }
             let ticket = replayed.ticket.as_ref().map(|v1_id| tickets[v1_id]);
             record(w, &replayed.record, run, ticket)?;
             Ok(())
         })
         .await?;
     moved.ids.extend(tickets);
+    moved.notes.extend(notes);
     Ok(())
 }
 

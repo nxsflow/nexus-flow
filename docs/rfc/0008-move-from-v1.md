@@ -367,6 +367,7 @@ A `.nxs` line in `.gitignore` does not count.
 - `parked_work`: every row of v1's `parked_work` with no `resumed_at`, with its branch and commit (RFC 0006).
 - `second_working_copy`: `<repository root>-v2/`, when it exists and is not clean (RFC 0006).
 - `other_replicas`: the other sites in the log (see "Several devices").
+- `dropped`: every ticket that held a custom field, with `what` `custom_field` and its last value as a string, or a list field, with `what` `list_field` and its last list value as an array of strings; each empty when it was cleared (see "Workspaces the move refuses").
 - `forgotten_memory`: every memory forgotten at the time of the move, which becomes no decision, with its key, last introduction and body, and when it was forgotten (see "Memories").
 - `v1_workspace_elsewhere`: every v1 workspace in `~/.nexusflow/workspaces.toml` and the default MCP workspace that has not moved, so a team finds the workspaces it has not run the move for.
 - `v1_binary`: every `nxf`, `nxm`, `nxc` or v1 `nxs` on `PATH`, with its version, and `v1_service`: whether v1's sync service still has the workspace registered (see "The installed base").

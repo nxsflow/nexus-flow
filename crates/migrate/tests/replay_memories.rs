@@ -109,7 +109,7 @@ fn run(test: &str, flow: Option<&Store>, memory: &MemoryStore) -> Run {
         },
     ))
     .unwrap();
-    let mut tickets = FlowReplay::new(&run);
+    let mut tickets = FlowReplay::new(&run, &flow_ops);
     let mut memories = MemoryReplay::new(&run);
     let mut position = 0;
     for op in &flow_ops {

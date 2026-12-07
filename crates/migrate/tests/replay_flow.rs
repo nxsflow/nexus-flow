@@ -194,7 +194,7 @@ fn start(opened: &Opened, ops: usize) -> String {
 /// Replays `ops` into the repository of `opened`, and returns the replay and each op's outcome.
 fn replay_all(opened: &Opened, ops: &[V1Op]) -> (FlowReplay, Vec<Option<Outcome>>) {
     let run = start(opened, ops.len());
-    let mut replay = FlowReplay::new(&run);
+    let mut replay = FlowReplay::new(&run, ops);
     let outcomes = ops
         .iter()
         .enumerate()
