@@ -1,10 +1,11 @@
 //! `nxs ticket history <key>` (RFC 0002, "Commands, JSON and the seam"; RFC 0008, "The migration
 //! records"), through the seam's `Engine::ticket_history`. JSON prints a record, `{key, id,
-//! v1_id, v1, waits_for}`: `v1` lists a moved ticket's v1 ops oldest first, each `{position,
+//! v1_id, v1, waits_for}`. `v1` lists a moved ticket's v1 ops oldest first, each `{position,
 //! origin, kind, author, wall_clock, lamport, site, outcome}` as its migration record holds it,
-//! and is `null` for a ticket made in v2, which has no v1 part; `waits_for` names what the changes
-//! made in v2 wait for, R6. `--md` prints a title line, a line per v1 op with its time, author and
-//! change, and a line on the wait.
+//! and is `null` for a ticket made in v2, which has no v1 part. `site` is a string, since v1's
+//! site is a 19-digit number that a JavaScript reader cannot hold exactly (decided by the owner,
+//! NXS-304). `waits_for` names what the changes made in v2 wait for, R6. `--md` prints a title
+//! line, a line per v1 op with its time, author and change, and a line on the wait.
 
 use std::path::Path;
 
@@ -42,7 +43,8 @@ struct ChangeRow {
     author: Option<String>,
     wall_clock: Option<String>,
     lamport: i64,
-    site: i64,
+    /// v1's site, as a string: it is wider than a JavaScript number holds exactly.
+    site: String,
     outcome: String,
 }
 
@@ -55,7 +57,7 @@ impl From<V1Change> for ChangeRow {
             author: c.author,
             wall_clock: c.wall_clock,
             lamport: c.lamport,
-            site: c.site,
+            site: c.site.to_string(),
             outcome: c.outcome,
         }
     }
