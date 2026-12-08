@@ -9,6 +9,7 @@ mod fixture;
 mod moved_repo;
 mod replay_run;
 
+use moved_repo::{git, insert, log, Repo};
 use nexus_flow_core::model::Op as CoreOp;
 use nexus_flow_core::store::Store;
 use nexus_flow_migrate::catch_up::KIND_LATE_CONFLICT;
@@ -16,7 +17,6 @@ use nexus_flow_migrate::marker;
 use nexus_flow_migrate::run::{Mismatch, State};
 use nexus_flow_store::migration::replay::{self, Field, Outcome};
 use nexus_flow_store::tickets::{self, TicketUpdate};
-use moved_repo::{git, insert, log, Repo};
 use replay_run::block_on;
 
 /// The ops a second replica, site 3, writes after it has seen `seen`, in its own order.
@@ -30,7 +30,11 @@ fn late(seen: &[CoreOp], write: impl FnOnce(&mut Store)) -> Vec<CoreOp> {
     store.apply(&flow);
     store.set_wall_clock("2025-03-01T00:00:00Z");
     write(&mut store);
-    store.export().into_iter().filter(|op| op.site == 3).collect()
+    store
+        .export()
+        .into_iter()
+        .filter(|op| op.site == 3)
+        .collect()
 }
 
 /// The ticket key of the v1 item `item` the run `run` wrote.
@@ -71,7 +75,10 @@ fn late_ops_land_and_a_field_changed_in_v2_keeps_v2s_value_and_reports_both() {
 
     let caught = repo.migrate().unwrap();
     assert_eq!(caught.state, State::CaughtUp);
-    assert_eq!(caught.run, first.run, "the catch-up extends the space's run");
+    assert_eq!(
+        caught.run, first.run,
+        "the catch-up extends the space's run"
+    );
     assert_eq!(
         caught.late_conflicts,
         vec![Mismatch {
@@ -102,7 +109,9 @@ fn late_ops_land_and_a_field_changed_in_v2_keeps_v2s_value_and_reports_both() {
         Field::Text("Late item".to_owned())
     );
     let notes = block_on(replay::notes_by_ticket(&device, &resumed.tickets)).unwrap();
-    assert!(notes["6j6v.aaaa"].iter().any(|n| n.body == "Also on macOS."));
+    assert!(notes["6j6v.aaaa"]
+        .iter()
+        .any(|n| n.body == "Also on macOS."));
 
     let records = block_on(replay::records(&device, &first.run)).unwrap();
     let outcome = |op: &CoreOp| {
@@ -114,8 +123,15 @@ fn late_ops_land_and_a_field_changed_in_v2_keeps_v2s_value_and_reports_both() {
     };
     assert_eq!(outcome(&late_ops[0]), Outcome::LateConflict);
     for op in &late_ops[1..] {
-        assert_eq!(outcome(op), Outcome::Applied, "{}", op.op_id);
+        assert_ne!(outcome(op), Outcome::LateConflict, "{}", op.op_id);
     }
+    // The priority, the new item's first op and the note each land; the new item's later ops
+    // find its state already written by its first.
+    let first_of = |target: &str| late_ops.iter().find(|op| op.target_id == target).unwrap();
+    assert_eq!(outcome(&late_ops[1]), Outcome::Applied);
+    assert_eq!(outcome(first_of("k2p9.cccc")), Outcome::Applied);
+    let note = late_ops.iter().find(|op| op.op_type == "note_add").unwrap();
+    assert_eq!(outcome(note), Outcome::Applied);
     let positions: Vec<i64> = records.iter().map(|r| r.position).collect();
     let mut unique = positions.clone();
     unique.dedup();
@@ -169,7 +185,12 @@ fn a_late_redaction_withholds_the_note_that_moved_with_its_text() {
     let shown = block_on(replay::note_ids(&device, &resumed.tickets, "6j6v.aaaa")).unwrap();
     let mut moved_note = None;
     for id in shown {
-        if block_on(replay::note_by_id(&device, &id)).unwrap().unwrap().body == TEXT {
+        if block_on(replay::note_by_id(&device, &id))
+            .unwrap()
+            .unwrap()
+            .body
+            == TEXT
+        {
             moved_note = Some(id);
         }
     }
@@ -191,7 +212,11 @@ fn a_late_redaction_withholds_the_note_that_moved_with_its_text() {
     assert_eq!(withheld.body, "", "its body is empty");
     let records = block_on(replay::records(&device, &first.run)).unwrap();
     let of = |origin: &str| records.iter().find(|r| r.origin == origin).unwrap();
-    assert_eq!(of(&note).outcome, Outcome::Withheld, "its record is withheld");
+    assert_eq!(
+        of(&note).outcome,
+        Outcome::Withheld,
+        "its record is withheld"
+    );
     assert_eq!(of(&note).payload, None);
     assert_eq!(of(&late_ops[0].op_id).outcome, Outcome::Withheld);
 

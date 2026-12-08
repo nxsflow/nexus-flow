@@ -281,7 +281,7 @@ async fn write(
 }
 
 /// `state` with only the links to items `has` names, and whether any link was left out.
-fn restrict(state: &ItemState, has: impl Fn(&str) -> bool) -> (ItemState, bool) {
+pub(crate) fn restrict(state: &ItemState, has: impl Fn(&str) -> bool) -> (ItemState, bool) {
     let mut out = state.clone();
     let mut partial = false;
     for set in [
@@ -302,7 +302,7 @@ fn restrict(state: &ItemState, has: impl Fn(&str) -> bool) -> (ItemState, bool) 
     (out, partial)
 }
 
-fn field(value: &Value) -> Field {
+pub(crate) fn field(value: &Value) -> Field {
     match value {
         Value::Text(text) => Field::Text(text.clone()),
         Value::Int(n) => Field::Int(*n),
@@ -310,7 +310,7 @@ fn field(value: &Value) -> Field {
 }
 
 /// The change from `before` to `after` of the ticket of `item`.
-fn diff(
+pub(crate) fn diff(
     item: &str,
     before: &ItemState,
     after: &ItemState,

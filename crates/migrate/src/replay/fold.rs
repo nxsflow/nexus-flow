@@ -195,7 +195,7 @@ fn priority(value: &str) -> Option<i64> {
 }
 
 /// The item an op may change, by v1 id.
-fn touched(op: &V1Op) -> Option<String> {
+pub(crate) fn touched(op: &V1Op) -> Option<String> {
     if op.domain != FLOW {
         return None;
     }

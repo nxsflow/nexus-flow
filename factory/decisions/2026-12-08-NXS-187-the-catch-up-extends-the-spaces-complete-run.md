@@ -1,0 +1,6 @@
+# 2026-12-08 · NXS-187 · The catch-up extends the space's complete run, field by field
+
+- Decided by: coder on NXS-187
+- Why: RFC 0008's "Several devices" leaves open which run a catch-up's records join and how a late op's change is told from a conflict. The catch-up adds a migration member to the space's complete run, as a run carried on does (it discards the run's last member and takes its tag), writes each late op's change and record into that run with positions after its last record, and leaves the run `complete`; a catch-up that stops is carried on by the next run, which finds the ops still without a record. The second device's marker names that run. It folds the replica's recorded ops alone and all its ops in v1's order; each field, parent, link, label or deletion that differs is written by the last late op that changed it, only where the space still holds the base fold's value, else that op's record is `lateConflict` and the run returns a `{kind: "late_conflict", item, field, v1, v2}` mismatch with the v1 item id, the late value and the space's. A late memory op is kept in its record only, `dropped`.
+- Instead of: a new `migrationRun` per catch-up, which an undo of the space's run would not reach; or comparing a late op's raw effect, which disagrees with v1's fold where v1 had concurrency.
+- Topics: migration

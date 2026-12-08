@@ -1,0 +1,388 @@
+//! The catch-up of late ops (RFC 0008, "Several devices"): a replica whose workspace a complete
+//! run moved, from another device, holds ops the space has no record of, ops that device wrote and
+//! never pushed, or that reached it after the first device read its log. [`catch_up`] writes them
+//! into the space's run, one change per late op with its record, in v1's order, as a migration
+//! member of the run's own.
+//!
+//! The fold decides, as in the replay: the catch-up folds the replica's ops with records alone
+//! (the base, what the move wrote), and all of its ops, late ones included (the full fold), in
+//! v1's order. What differs between the two, a field, the parent, a link, a label or the
+//! deletion of an item, is written by the last late op that changed it in the full fold, and only
+//! when the space still holds the value the move wrote. Where v2 has changed it since, v2's value
+//! stays, the op's record is `lateConflict`, and the catch-up reports both values as a
+//! [`Mismatch`] of kind [`KIND_LATE_CONFLICT`]. An item that only late ops hold gets its ticket in
+//! the change of its first late op, with its state in the full fold.
+//!
+//! A late note is written as the replay writes one. A late redaction of a note that moved with its
+//! text withholds that note: the change empties its body, deletes it, and withholds its
+//! `note_add`'s record. A late memory op, or an op the model has no field for, is kept in its
+//! record alone, `dropped`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use nexus_flow_store::migration::replay::{
+    self, Field, MovedTicket, NoteChange, Outcome, Replayed, TicketChange,
+};
+use nexus_flow_store::opened::Opened;
+
+use crate::replay::dropped;
+use crate::replay::flow::{self, FlowError};
+use crate::replay::fold::{self, Fold, ItemState, Value};
+use crate::replay::notes::{self, Notes};
+use crate::replay::record::record;
+use crate::v1_reader::V1Op;
+use crate::verify::Mismatch;
+
+/// The kind of a late conflict, as RFC 0008's report names it.
+pub const KIND_LATE_CONFLICT: &str = "late_conflict";
+
+/// One thing about an item that an op can change.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Aspect {
+    /// A scalar field, by its v2 name.
+    Field(String),
+    Parent,
+    /// A link of a relation field, by its v2 name, to an item.
+    Link(&'static str, String),
+    Label(String),
+    Deleted,
+}
+
+impl Aspect {
+    /// The field a conflict about it names.
+    fn field(&self) -> &str {
+        match self {
+            Aspect::Field(name) => name,
+            Aspect::Parent => "parent",
+            Aspect::Link(relation, _) => relation,
+            Aspect::Label(_) => "labels",
+            Aspect::Deleted => "deleted",
+        }
+    }
+}
+
+/// What an item holds, aspect by aspect; an aspect it does not hold is absent.
+type Aspects = BTreeMap<Aspect, String>;
+
+const DEPENDS_ON: &str = "dependsOn";
+const CONTRIBUTES_TO: &str = "contributesTo";
+const MENTIONS: &str = "mentions";
+
+fn text(value: &Value) -> String {
+    match value {
+        Value::Text(text) => text.clone(),
+        Value::Int(n) => n.to_string(),
+    }
+}
+
+fn links<'a>(
+    out: &mut Aspects,
+    relations: [(&'static str, &'a std::collections::BTreeSet<String>); 3],
+) {
+    for (relation, set) in relations {
+        for id in set {
+            out.insert(Aspect::Link(relation, id.clone()), id.clone());
+        }
+    }
+}
+
+/// The aspects of an item's state in a fold.
+fn of_state(state: Option<&ItemState>) -> Aspects {
+    let mut out = Aspects::new();
+    let Some(state) = state else {
+        return out;
+    };
+    for (name, value) in &state.fields {
+        out.insert(Aspect::Field((*name).to_owned()), text(value));
+    }
+    if let Some(parent) = &state.parent {
+        out.insert(Aspect::Parent, parent.clone());
+    }
+    links(
+        &mut out,
+        [
+            (DEPENDS_ON, &state.depends_on),
+            (CONTRIBUTES_TO, &state.contributes_to),
+            (MENTIONS, &state.mentions),
+        ],
+    );
+    for label in &state.labels {
+        out.insert(Aspect::Label(label.clone()), label.clone());
+    }
+    if state.deleted {
+        out.insert(Aspect::Deleted, true.to_string());
+    }
+    out
+}
+
+/// The aspects of a ticket as the space holds it.
+fn of_ticket(ticket: &MovedTicket) -> Aspects {
+    let mut out = Aspects::new();
+    for (name, value) in &ticket.fields {
+        let value = match value {
+            Field::Text(text) => text.clone(),
+            Field::Int(n) => n.to_string(),
+        };
+        out.insert(Aspect::Field(name.clone()), value);
+    }
+    if let Some(parent) = &ticket.parent {
+        out.insert(Aspect::Parent, parent.clone());
+    }
+    links(
+        &mut out,
+        [
+            (DEPENDS_ON, &ticket.depends_on),
+            (CONTRIBUTES_TO, &ticket.contributes_to),
+            (MENTIONS, &ticket.mentions),
+        ],
+    );
+    for label in &ticket.labels {
+        out.insert(Aspect::Label(label.clone()), label.clone());
+    }
+    if ticket.deleted {
+        out.insert(Aspect::Deleted, true.to_string());
+    }
+    out
+}
+
+/// The aspects that differ between `a` and `b`.
+fn differing(a: &Aspects, b: &Aspects) -> Vec<Aspect> {
+    let mut out: Vec<Aspect> = a
+        .keys()
+        .chain(b.keys())
+        .filter(|k| a.get(*k) != b.get(*k))
+        .cloned()
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Catches up the late ops of `ops` (the replica's flow and memory ops, in v1's order), those
+/// whose op id `late` names, into the run `run`, writing through `writer`. Returns the late
+/// conflicts, ordered by item and field.
+pub async fn catch_up(
+    writer: &Opened,
+    run: &str,
+    ops: &[V1Op],
+    late: &[String],
+) -> Result<Vec<Mismatch>, FlowError> {
+    let late: HashSet<&str> = late.iter().map(String::as_str).collect();
+    let is_late = |op: &V1Op| late.contains(op.op_id.as_str());
+    let mut base = Fold::new();
+    let mut full = Fold::new();
+    // The late op, by index into `ops`, that last changed each aspect of each item.
+    let mut owner: HashMap<(String, Aspect), usize> = HashMap::new();
+    for (i, op) in ops.iter().enumerate() {
+        if !is_late(op) {
+            base.step(op)?;
+            full.step(op)?;
+            continue;
+        }
+        let item = fold::touched(op);
+        let before = item.as_deref().map(|id| of_state(full.state(id).as_ref()));
+        full.step(op)?;
+        if let (Some(item), Some(before)) = (item, before) {
+            let after = of_state(full.state(&item).as_ref());
+            for aspect in differing(&before, &after) {
+                owner.insert((item.clone(), aspect), i);
+            }
+        }
+    }
+
+    let mut moved = replay::resume(writer, run).await?.tickets;
+    let space = replay::moved(writer, &moved).await?;
+    let mut position = replay::records(writer, run)
+        .await?
+        .iter()
+        .map(|r| r.position + 1)
+        .max()
+        .unwrap_or_default();
+    let mut notes = Notes::new(ops);
+    let mut conflicts = Vec::new();
+    for (i, op) in ops.iter().enumerate() {
+        if !is_late(op) {
+            if op.domain == "task" && op.target_kind == "note" {
+                notes.replay(op, |_| true);
+            }
+            continue;
+        }
+        let author = op.author.as_deref().unwrap_or_default();
+        let at = op.wall_clock.as_deref().unwrap_or_default();
+        let mut withhold = Vec::new();
+        let replayed = match (op.domain.as_str(), op.target_kind.as_str()) {
+            ("task", "item" | "edge" | "label") => {
+                let item = fold::touched(op);
+                let mut changes = Vec::new();
+                let mut outcome = Outcome::NoEffect;
+                let mut note_changes = Vec::new();
+                if let Some(item) = &item {
+                    let has = |id: &str| id == item || moved.contains(id);
+                    let state = full.state(item);
+                    if !moved.contains(item) {
+                        if let Some(state) = state {
+                            let (writable, _) = flow::restrict(&state, has);
+                            let empty = ItemState::default();
+                            changes.push(flow::diff(item, &empty, &writable, true, author, at));
+                            note_changes = notes.waiting_for(item);
+                            outcome = Outcome::Applied;
+                        }
+                    } else if let Some(ticket) = space.get(item) {
+                        let was = of_state(base.state(item).as_ref());
+                        let is = of_state(state.as_ref());
+                        let holds = of_ticket(ticket);
+                        let mut change = TicketChange::new(item, author, at);
+                        let mut changed = false;
+                        for aspect in differing(&was, &is) {
+                            if owner.get(&(item.clone(), aspect.clone())) != Some(&i) {
+                                continue;
+                            }
+                            if holds.get(&aspect) != was.get(&aspect) {
+                                conflicts.push(Mismatch::new(
+                                    KIND_LATE_CONFLICT,
+                                    item,
+                                    aspect.field(),
+                                    is.get(&aspect).cloned(),
+                                    holds.get(&aspect).cloned(),
+                                ));
+                                outcome = Outcome::LateConflict;
+                                continue;
+                            }
+                            changed |= apply(
+                                &mut change,
+                                &aspect,
+                                state.as_ref(),
+                                base.state(item).as_ref(),
+                                &has,
+                            );
+                        }
+                        if changed {
+                            changes.push(change);
+                            if outcome != Outcome::LateConflict {
+                                outcome = Outcome::Applied;
+                            }
+                        }
+                    }
+                }
+                let ticket = item.clone().filter(|i| {
+                    moved.contains(i) || changes.iter().any(|c| c.create && &c.v1_id == i)
+                });
+                Replayed {
+                    record: record(run, op, position, item.as_deref(), outcome),
+                    ticket,
+                    changes,
+                    notes: note_changes,
+                }
+            }
+            ("task", "note") => {
+                let note = notes.replay(op, |item| moved.contains(item));
+                if notes::is_redaction(op) {
+                    withhold = moved_with_text(ops, &op.target_id, &is_late);
+                }
+                let ticket = note.item.clone().filter(|i| moved.contains(i));
+                Replayed {
+                    record: record(run, op, position, note.item.as_deref(), note.outcome),
+                    ticket,
+                    changes: Vec::new(),
+                    notes: note.notes,
+                }
+            }
+            _ => {
+                let item = dropped::is_dropped(op).then(|| dropped::item(op)).flatten();
+                let ticket = item.clone().filter(|i| moved.contains(i));
+                Replayed {
+                    record: record(run, op, position, item.as_deref(), Outcome::Dropped),
+                    ticket,
+                    changes: Vec::new(),
+                    notes: Vec::new(),
+                }
+            }
+        };
+        replay::write_withholding(writer, &mut moved, replayed, &withhold).await?;
+        position += 1;
+    }
+    conflicts.sort();
+    Ok(conflicts)
+}
+
+/// Adds `aspect`, as `full` holds it, to `change`; `base` is what the move wrote. Returns whether
+/// it did: a link to an item without a ticket stays out, as in the replay.
+fn apply(
+    change: &mut TicketChange,
+    aspect: &Aspect,
+    full: Option<&ItemState>,
+    base: Option<&ItemState>,
+    has: &impl Fn(&str) -> bool,
+) -> bool {
+    let empty = ItemState::default();
+    let full = full.unwrap_or(&empty);
+    let base = base.unwrap_or(&empty);
+    match aspect {
+        Aspect::Field(name) => {
+            let key = full
+                .fields
+                .keys()
+                .chain(base.fields.keys())
+                .find(|k| **k == name.as_str());
+            let Some(key) = key else {
+                return false;
+            };
+            match full.fields.get(key) {
+                Some(value) => change.set.push((key, flow::field(value))),
+                None => change.unset.push(key),
+            }
+        }
+        Aspect::Parent => {
+            if full.parent.as_deref().is_some_and(|p| !has(p)) {
+                return false;
+            }
+            change.parent = Some(full.parent.clone());
+        }
+        Aspect::Link(relation, id) => {
+            if !has(id) {
+                return false;
+            }
+            let set = match *relation {
+                DEPENDS_ON => &full.depends_on,
+                CONTRIBUTES_TO => &full.contributes_to,
+                _ => &full.mentions,
+            };
+            let relation = match *relation {
+                DEPENDS_ON => replay::Relation::DependsOn,
+                CONTRIBUTES_TO => replay::Relation::ContributesTo,
+                _ => replay::Relation::Mentions,
+            };
+            if set.contains(id) {
+                change.links_added.push((relation, id.clone()));
+            } else {
+                change.links_removed.push((relation, id.clone()));
+            }
+        }
+        Aspect::Label(label) => {
+            if full.labels.contains(label) {
+                change.labels_added.push(label.clone());
+            } else {
+                change.labels_removed.push(label.clone());
+            }
+        }
+        Aspect::Deleted => change.deleted = Some(full.deleted),
+    }
+    true
+}
+
+/// The note `note` as it moved with its text, when its `note_add` is among `ops` and has a
+/// record: what a late redaction of it withholds.
+fn moved_with_text(ops: &[V1Op], note: &str, is_late: &impl Fn(&V1Op) -> bool) -> Vec<NoteChange> {
+    ops.iter()
+        .filter(|op| op.op_id == note && op.op_type == "note_add" && !is_late(op))
+        .map(|op| NoteChange {
+            body: Some(op.value.clone().unwrap_or_default()),
+            ..NoteChange::new(
+                &op.op_id,
+                &op.target_id,
+                op.author.as_deref().unwrap_or_default(),
+                op.wall_clock.as_deref().unwrap_or_default(),
+            )
+        })
+        .collect()
+}

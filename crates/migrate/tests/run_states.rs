@@ -11,13 +11,11 @@ mod replay_run;
 
 use std::collections::BTreeMap;
 
-use moved_repo::{insert, log, Repo, WORKSPACE};
-use nexus_flow_core::store::Store;
+use moved_repo::{log, Repo, WORKSPACE};
 use nexus_flow_migrate::marker;
 use nexus_flow_migrate::run::{self, MigrateError, Mismatch, Started, State};
 use nexus_flow_migrate::verify::{FIELD_TITLE, KIND_TICKET};
 use nexus_flow_store::decisions::{self, DecisionFilter};
-use nexus_flow_store::members;
 use nexus_flow_store::migration::replay::{self, MovedTicket, StoredRecord};
 use nexus_flow_store::opened::Opened;
 use nexus_flow_store::tickets::{self, TicketUpdate};
