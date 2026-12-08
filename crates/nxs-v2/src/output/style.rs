@@ -9,6 +9,8 @@ use crate::Terminal;
 mod text;
 mod time;
 
+pub use time::Zone;
+
 /// The ANSI codes the pretty format uses.
 const RESET: &str = "0";
 const BOLD: &str = "1";

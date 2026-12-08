@@ -1,6 +1,7 @@
 //! The helpers the command modules build their pretty screens from (NXS-330).
 
 use super::Style;
+use super::Zone;
 use crate::output::Format;
 use crate::Terminal;
 
@@ -155,6 +156,32 @@ fn a_time_is_told_relative_to_now_and_as_its_date_from_a_week_on() {
         "a time to come is its date"
     );
     assert_eq!(s.ago("soon"), "soon", "what is no time stays as it is");
+}
+
+#[test]
+fn a_time_is_told_in_a_zone_to_the_minute() {
+    let s = plain();
+    let east = Zone::Fixed(3600);
+    assert_eq!(s.local_in("2026-12-05T05:06:59Z", east), "2026-12-05 06:06");
+    assert_eq!(
+        s.local_in("2026-12-07T14:15:16.487329121Z", east),
+        "2026-12-07 15:15",
+        "a fraction of a second is dropped"
+    );
+    assert_eq!(s.local_in("2026-12-05T23:30:00Z", east), "2026-12-06 00:30");
+    assert_eq!(
+        s.local_in("2026-12-05T13:00:00+02:00", east),
+        "2026-12-05 12:00"
+    );
+    assert_eq!(
+        s.local_in("2026-12-05T02:00:00Z", Zone::Fixed(-5 * 3600)),
+        "2026-12-04 21:00"
+    );
+    assert_eq!(
+        s.local_in("soon", east),
+        "soon",
+        "what is no time stays as it is"
+    );
 }
 
 /// `seconds` after the epoch as an RFC 3339 instant in UTC, for the times above.

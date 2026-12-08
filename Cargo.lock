@@ -3232,6 +3232,7 @@ dependencies = [
 name = "nxs-v2"
 version = "0.225.0"
 dependencies = [
+ "chrono",
  "clap",
  "flate2",
  "minisign",
