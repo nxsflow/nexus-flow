@@ -1,12 +1,13 @@
 //! The requests module on the seam (RFC 0009, "Public surfaces this RFC brings"): an open engine
 //! creates, lists, shows, comments on and moves the requests of the coordination space, and links
 //! tickets to them, the counterparts of `nxs request create`, `list`, `show`, `comment`, `accept`,
-//! `decline`, `done`, `reopen`, `link` and `unlink`. Every call acts for the repository a
+//! `decline`, `done`, `reopen`, `link`, `unlink` and `watch`. Every call acts for the repository a
 //! caller passes, as RFC 0009 asks: `nxs` passes the checkout's, which [`Engine::repository`]
 //! gives, and manufakt.io the one the person chooses from [`Engine::repositories`].
 
 use nexus_flow_store::requests::{
     self, NewRequest, Repository, Request, RequestDetail, RequestFilter, RequestTransition,
+    RequestWatch,
 };
 use nexus_flow_store::tickets::Ticket;
 
@@ -116,5 +117,18 @@ impl Engine {
     /// [`RequestError::NotLinked`]: nexus_flow_store::requests::RequestError::NotLinked
     pub async fn request_unlink(&self, ticket: &str) -> Result<Ticket, Error> {
         Ok(requests::unlink_request(&self.opened, ticket).await?)
+    }
+
+    /// Watches the requests of `repository` (RFC 0009, "Learning of a request"): a stream of the
+    /// events `nxs request watch` prints. It starts with one [`RequestChange::Snapshot`] event per
+    /// request of the repository that is `open` or `accepted`, then gives one event per change to
+    /// a request or thread entry of the repository, or to the request a ticket of it names, as the
+    /// change reaches the local database: written through this engine (origin local), or brought
+    /// by sync (origin remote). The engine keeps syncing while it is open, so the watch learns of
+    /// a remote change without asking the network.
+    ///
+    /// [`RequestChange::Snapshot`]: nexus_flow_store::requests::RequestChange::Snapshot
+    pub async fn request_watch(&self, repository: &Repository) -> Result<RequestWatch<'_>, Error> {
+        Ok(requests::watch_requests(&self.opened, repository).await?)
     }
 }
