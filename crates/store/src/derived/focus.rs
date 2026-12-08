@@ -11,30 +11,13 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 
+pub(crate) use crate::tickets::Focus;
+
 /// What a ticket's focus is derived from: its epic, and the dependencies that are not resolved
 /// for certain.
 pub(crate) struct Links<T> {
     pub parent: Option<T>,
     pub unresolved: Vec<T>,
-}
-
-/// A ticket's focus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Focus {
-    Direct,
-    Inherited,
-    None,
-}
-
-impl Focus {
-    /// The focus as a ticket's JSON prints it.
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Focus::Direct => "direct",
-            Focus::Inherited => "inherited",
-            Focus::None => "none",
-        }
-    }
 }
 
 /// The focus of each ticket of `tickets`, and for one in focus the index of its goal in

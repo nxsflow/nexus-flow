@@ -10,7 +10,7 @@ use nocentraldb::{Object, ObjectId, Reference as Target, Value};
 
 use super::refs::{REFERENCES, SERVES};
 use super::summary::{derive, links, text};
-use super::{FocusGoal, TicketError};
+use super::{Focus, FocusGoal, TicketError};
 use crate::derived::focus::{self, Links};
 use crate::derived::on_main::Main;
 use crate::derived::readiness;
@@ -22,7 +22,7 @@ use crate::opened::Opened;
 const BY_TARGET: &str = "byTarget";
 
 /// A ticket's focus, as its JSON prints it, and the goal in focus it ranks by.
-pub(super) type TicketFocus = (String, Option<FocusGoal>);
+pub(super) type TicketFocus = (Focus, Option<FocusGoal>);
 
 /// The focus of each of `tickets`, every stored ticket of the open space `space` that is not
 /// deleted, by object id; `None` for a reader that holds no copy of the coordination space.
@@ -72,7 +72,7 @@ pub(super) async fn read(
                         position: at as i64 + 1,
                     }
                 });
-                (id, (focus.as_str().to_owned(), goal))
+                (id, (focus, goal))
             })
             .collect(),
     ))

@@ -16,7 +16,7 @@ use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::opened::Opened;
 use nexus_flow_store::requests;
 use nexus_flow_store::tickets::{
-    self, FocusGoal, NewReference, NewTicket, Ticket, TicketError, TicketQuery,
+    self, Focus, FocusGoal, NewReference, NewTicket, Ticket, TicketError, TicketQuery,
 };
 use nocentraldb::{ObjectId, Reference as Target, Value};
 
@@ -122,7 +122,7 @@ fn focus_goal(goal: &Goal, position: i64) -> Option<FocusGoal> {
 }
 
 fn focus(ticket: &Ticket) -> Option<&str> {
-    ticket.derived.focus.as_deref()
+    ticket.derived.focus.map(Focus::as_str)
 }
 
 #[test]

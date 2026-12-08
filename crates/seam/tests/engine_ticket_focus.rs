@@ -99,7 +99,7 @@ fn the_ticket_reads_take_the_focus_and_goal_filters_and_return_focus_and_focus_g
     let shown = block_on(engine.ticket(&dependency.key)).unwrap();
 
     assert_eq!(focused, [dependency.key.clone(), lead.key.clone()]);
-    assert_eq!(served, [lead.key.clone()]);
+    assert_eq!(served, std::slice::from_ref(&lead.key));
     assert_eq!(shown.derived.focus, Some(Focus::Inherited));
     assert_eq!(shown.derived.focus_goal.map(|g| g.position), Some(1));
     let lead = block_on(engine.ticket(&lead.key)).unwrap();

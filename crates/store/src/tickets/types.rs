@@ -185,12 +185,34 @@ pub struct Derived {
     pub deferred: Option<bool>,
     pub done: Option<bool>,
     pub on_main: Option<bool>,
-    /// `direct`, `inherited` or `none` (RFC 0005, "Ranking"); `None` for a reader without a copy
-    /// of the coordination space.
-    pub focus: Option<String>,
+    /// Its focus (RFC 0005, "Ranking"); `None` for a reader without a copy of the coordination
+    /// space.
+    pub focus: Option<Focus>,
     /// The goal in focus it ranks by: the first in the order among those it serves or inherits.
     pub focus_goal: Option<FocusGoal>,
     pub flags: Vec<String>,
+}
+
+/// Whether a ticket serves a goal in focus (RFC 0005, "Ranking").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Focus {
+    /// It serves a goal in focus.
+    Direct,
+    /// Its epic is in focus, or it is an unresolved dependency of a ticket in focus.
+    Inherited,
+    /// Neither.
+    None,
+}
+
+impl Focus {
+    /// The focus as a ticket's JSON prints it: `direct`, `inherited` or `none`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Focus::Direct => "direct",
+            Focus::Inherited => "inherited",
+            Focus::None => "none",
+        }
+    }
 }
 
 /// The goal in focus a ticket ranks by (RFC 0005, "Ranking").
