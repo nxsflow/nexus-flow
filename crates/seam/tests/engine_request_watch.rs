@@ -294,7 +294,7 @@ fn local_changes_give_opened_status_comment_and_link_events_with_origin_local() 
         request: shown.request,
         entry: None,
     };
-    assert_eq!(after_link, [link.clone()]);
+    assert_eq!(after_link, std::slice::from_ref(&link));
     assert_eq!(after_unlink, [link]);
     assert_eq!(after_unrelated, []);
 }
