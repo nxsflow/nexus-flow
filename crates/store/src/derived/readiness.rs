@@ -1,5 +1,6 @@
 //! `ready(now)`, `blocked` and `deferred(now)` (RFC 0002, "Derived state"), from what the walk
-//! over `dependsOn` found. Each is `None`, not known, when it turns on a dependency whose
+//! over `dependsOn` found and whether the request the ticket waits for blocks it (RFC 0009, "A
+//! request blocks the tickets that wait for it"). Each is `None`, not known, when it turns on a dependency whose
 //! resolution is not known: a done one, for a caller without a checkout. The values combine as
 //! three-valued logic, so a ticket that some dependency blocks for certain is blocked, whatever
 //! the others are.
@@ -14,6 +15,8 @@ pub(crate) struct Facts<'a> {
     pub cycle: bool,
     /// Whether each dependency the local copy holds is resolved.
     pub deps: &'a [Option<bool>],
+    /// The request it names blocks it ([`super::request_block`]).
+    pub request: bool,
     /// `deferUntil` is set and after now.
     pub later: bool,
 }
@@ -29,7 +32,7 @@ pub(crate) struct Readiness {
 impl Readiness {
     pub(crate) fn of(facts: &Facts) -> Readiness {
         let active = Some(facts.open && !facts.archived);
-        let mut unresolved = Some(facts.cycle);
+        let mut unresolved = Some(facts.cycle || facts.request);
         for resolved in facts.deps {
             unresolved = or(unresolved, not(*resolved));
         }
@@ -88,6 +91,7 @@ mod tests {
             archived: false,
             cycle,
             deps,
+            request: false,
             later,
         });
         (r.ready, r.blocked, r.deferred)
@@ -106,6 +110,19 @@ mod tests {
             "a cycle blocks for certain"
         );
         assert_eq!(of(&[T, T], false, false), (T, F, F));
+    }
+
+    #[test]
+    fn a_blocking_request_blocks_for_certain() {
+        let r = Readiness::of(&Facts {
+            open: true,
+            archived: false,
+            cycle: false,
+            deps: &[None],
+            request: true,
+            later: false,
+        });
+        assert_eq!((r.ready, r.blocked, r.deferred), (F, T, F));
     }
 
     #[test]
