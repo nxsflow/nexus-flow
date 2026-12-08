@@ -265,6 +265,14 @@ fn the_period_is_a_day_before_now_by_default_and_the_day_counted_in_the_zone() {
         "--date",
         "2026-12-07",
     ]);
+    let berlin = repo.ok(&[
+        "status",
+        "draft",
+        "--now",
+        "2026-12-07T23:30:00Z",
+        "--time-zone",
+        "Europe/Berlin",
+    ]);
     let engine = repo.draft(DraftOptions {
         now: Some("2026-12-08T06:00:00Z".to_owned()),
         time_zone: Some("Etc/UTC".to_owned()),
@@ -276,6 +284,11 @@ fn the_period_is_a_day_before_now_by_default_and_the_day_counted_in_the_zone() {
     assert_eq!(printed["date"], "2026-12-08");
     assert_eq!(printed["time_zone"], "Etc/UTC");
     assert_eq!(dated["date"], "2026-12-07");
+    assert_eq!(
+        berlin["date"], "2026-12-08",
+        "23:30 UTC is past midnight in Berlin"
+    );
+    assert_eq!(berlin["time_zone"], "Europe/Berlin");
     assert_eq!(engine.since, "2026-12-07T06:00:00Z");
     assert_eq!(engine.date, "2026-12-08");
 }

@@ -172,6 +172,14 @@ mod tests {
             "2026-12-07"
         );
         assert_eq!(
+            day_in("2026-12-07T23:30:00Z", "Europe/Berlin").unwrap(),
+            "2026-12-08"
+        );
+        assert_eq!(
+            day_in("2026-12-08T04:30:00Z", "America/Los_Angeles").unwrap(),
+            "2026-12-07"
+        );
+        assert_eq!(
             day_in("2026-12-07T23:30:00Z", "Mars/Olympus"),
             Err(StatusError::UnknownTimeZone {
                 zone: "Mars/Olympus".to_owned()
