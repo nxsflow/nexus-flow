@@ -30,9 +30,11 @@ use crate::write::{Write, WriteError};
 
 mod notes;
 mod resume;
+mod runs;
 
 pub use notes::{moved_notes, MovedNote, NoteChange};
 pub use resume::{notes_by_ticket, resume, Resumed, ShownNote};
+pub use runs::{end_run, runs, StoredRun};
 
 /// The collection of a run.
 pub(super) const RUNS: &str = "migrationRun";
