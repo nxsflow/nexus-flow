@@ -50,7 +50,7 @@ on:
   #
   # `ready_for_review` starts the gate when pm marks a PR ready; `labeled` does work only for the
   # labels `ci` and `macos` (every other label is skipped, in its own concurrency group, so adding
-  # `skip-changelog` never cancels a running gate). The same condition guards the other
+  # `skip-changes` never cancels a running gate). The same condition guards the other
   # `pull_request` workflows that cost more than a minute; change one, change them all.
   #
   # The expression appears in this file in: `concurrency`, the `if:` of `lint`,
@@ -311,7 +311,7 @@ jobs:
       # A step whose `if:` already waits on an earlier guarded step (`Tests (release)`, the purge
       # seam) needs no guard of its own: that step was skipped, so its outcome is not success.
       # The cheap checks are not touched: `lint` (with `cargo xtask decisions --check`, which reads
-      # factory/decisions/), `changelog-check` (which reads changes/) and `dependency-audit`.
+      # factory/decisions/), `changes` (which reads changes/) and `dependency-audit`.
       - name: Docs-only change?
         id: scope
         shell: bash

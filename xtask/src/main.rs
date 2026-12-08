@@ -4,12 +4,14 @@
 
 mod cache;
 mod changelog;
+mod changes;
 mod channels;
 mod commit_roles;
 mod decisions;
 mod deps;
 mod docs;
 mod facade;
+mod fragments;
 mod layering;
 mod macos_tests;
 mod platforms;
@@ -41,9 +43,12 @@ enum Command {
     /// Version source-of-truth tooling (workspace version + Cargo.lock).
     #[command(subcommand)]
     Version(VersionCmd),
-    /// Changelog fragments + release-notes.json feed.
+    /// The release-notes.json feed.
     #[command(subcommand)]
     Changelog(ChangelogCmd),
+    /// Change fragments under `changes/`: their schema and the `changes` PR check (NXS-357).
+    #[command(subcommand)]
+    Changes(ChangesCmd),
     /// Shipped-platform tooling (single source of truth for the 4 platform keys).
     #[command(subcommand)]
     Platforms(PlatformsCmd),
@@ -235,8 +240,8 @@ enum FacadeCmd {
 
 #[derive(Subcommand, Debug)]
 enum VersionCmd {
-    /// Bump the workspace version + Cargo.lock atomically (rejects non-plain-SemVer), then
-    /// fold any `changes/*.md` fragments into the beta ring of the feed.
+    /// Bump the workspace version + Cargo.lock atomically (rejects non-plain-SemVer), after
+    /// checking the `changes/*.md` fragments; it no longer folds them into the feed.
     Set { version: String },
     /// Verify version files agree; in CI tag mode enforce `tag == v<version>`.
     Check {
@@ -248,13 +253,22 @@ enum VersionCmd {
 }
 
 #[derive(Subcommand, Debug)]
-enum ChangelogCmd {
-    /// PR gate: require a well-formed `changes/*.md` fragment (EN+DE) vs `base`, unless every
-    /// path the PR touches is one that never ships.
+enum ChangesCmd {
+    /// PR gate: every fragment follows the schema, and a PR that touches what ships adds a new
+    /// fragment unless it carries the `skip-changes` label.
     Check {
-        /// Base ref to diff against (e.g. `origin/main`).
+        /// Base ref to diff against (e.g. `origin/v2`).
         base: String,
+        /// The PR's labels, comma-separated.
+        #[arg(long, default_value = "")]
+        labels: String,
     },
+    /// Check every fragment in `changes/` against the schema.
+    Validate,
+}
+
+#[derive(Subcommand, Debug)]
+enum ChangelogCmd {
     /// Render the notes for a version from the feed (inherits from the more-stable ring).
     Show {
         version: String,
@@ -298,21 +312,12 @@ fn main() -> Result<()> {
     let root = workspace_root();
     match cli.command {
         Command::Version(VersionCmd::Set { version }) => {
-            // Validate fragments BEFORE mutating any manifest, so a malformed fragment can't
-            // leave the version half-bumped on disk. `set` then bumps, and `consume` folds the
-            // (now known-good) fragments into the feed — bump and notes move together. §4.2.
-            changelog::validate_fragments(&root)?;
-            // Fail-closed MAJOR-bump gate (≥1.0.0 only, inactive in 0.x): a real major bump
-            // must carry at least one migration note. Checked before mutation so a missing
-            // note can never leave the version half-bumped. §4.2.
-            changelog::enforce_major_bump_migration(&root, &version)?;
-            // Fail-closed facade-axis gate (nexus-flow-aye.15): a PATCH bump may not carry a
-            // `facade: breaking` fragment — a facade break belongs on the minor (break) axis
-            // (§4.3/§4.4). The changelog-side mirror of the cargo-semver-checks gate (aye.14),
-            // checked before mutation. §4.2.
-            changelog::enforce_facade_breaking_axis(&root, &version)?;
+            // Check the fragments BEFORE mutating any manifest, so a malformed fragment or a
+            // facade break on a patch bump can't leave the version half-bumped on disk. The
+            // fragments stay in changes/: the release notes are drafted from them (NXS-359), and
+            // nothing folds them into release-notes.json any more (NXS-357).
+            changes::before_version_set(&root, &version)?;
             version::set(&root, &version)?;
-            changelog::consume(&root, &version, &changelog::today())?;
             // A version bump changes the version stamp embedded in docs/generated (commands.json
             // + the man-pages), so regenerate the reference in the same step. Otherwise the
             // committed docs would be stale and the `docs check` drift gate would fail RED on the
@@ -328,6 +333,20 @@ fn main() -> Result<()> {
             println!("version check ok");
         }
         Command::Changelog(cmd) => run_changelog(&root, cmd)?,
+        Command::Changes(ChangesCmd::Check { base, labels }) => {
+            let labels: Vec<String> = labels
+                .split(',')
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect();
+            changes::check(&root, &base, &labels)?;
+            println!("changes check ok");
+        }
+        Command::Changes(ChangesCmd::Validate) => {
+            let n = changes::validate(&root)?;
+            println!("changes: {n} fragment(s) follow the schema");
+        }
         Command::Platforms(PlatformsCmd::Check) => {
             platforms::check(&root)?;
             println!("platforms check ok");
@@ -430,10 +449,6 @@ fn main() -> Result<()> {
 fn run_changelog(root: &std::path::Path, cmd: ChangelogCmd) -> Result<()> {
     use changelog::{Channel, Lang};
     match cmd {
-        ChangelogCmd::Check { base } => {
-            changelog::check(root, &base)?;
-            println!("changelog check ok");
-        }
         ChangelogCmd::Show {
             version,
             channel,
