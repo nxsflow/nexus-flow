@@ -15,7 +15,7 @@
 # lists the evidence): no `include_str!`/`include_bytes!`/`include_dir!`, no build script, no test,
 # no golden harness and no xtask check run by a heavy job reads them. Two cheap checks DO read two
 # of them, and both keep running on a docs-only change: `lint`'s `cargo xtask decisions --check`
-# (factory/decisions/) and `changelog-check` (changes/). `docs/generated/` is NOT here: quality-
+# (factory/decisions/) and `changes` (changes/). `docs/generated/` is NOT here: quality-
 # gates checks it against the clap tree. When in doubt a path stays out — a wrong "yes" is a gate
 # that silently did not run, a wrong "no" only costs runner minutes.
 #
