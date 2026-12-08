@@ -21,6 +21,7 @@ mod runners;
 mod sdk_boundary;
 #[cfg(test)]
 mod sdk_pin;
+mod set_version;
 mod truth;
 mod version;
 
