@@ -27,7 +27,7 @@ fn ending_a_session_deletes_its_database_and_key_file() {
     ))
     .unwrap();
 
-    let ended = block_on(session::end(opened)).unwrap();
+    let ended = block_on(session::end(opened, None)).unwrap();
 
     assert_eq!(ended.session, started.session);
     let files = SessionFiles::of(&data, &started.session);
@@ -51,7 +51,7 @@ fn the_devices_member_is_not_a_session_to_end() {
     block_on(init(&base.join("repo"), &data, keys(&data))).unwrap();
     let opened = block_on(opened::repository(&base.join("repo"), &data, keys(&data))).unwrap();
 
-    let ended = block_on(session::end(opened));
+    let ended = block_on(session::end(opened, None));
 
     assert!(matches!(ended, Err(SessionError::NotASession)), "{ended:?}");
     assert!(data.device().exists());

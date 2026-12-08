@@ -1,0 +1,6 @@
+# 2026-12-08 · NXS-310 · session end waits for its member's changes only, and leaves the spaces it is a member of
+
+- Decided by: coder on NXS-310
+- Why: `end` leaves every space of nexus-flow's model whose copy the session's database holds and where its member is still a current member. That covers the open spaces and the spaces beside them, such as its ad-hoc space (NXS-342). A space it left earlier is skipped, so an `end` run again after a timeout carries on where it stopped. The wait that follows ends once the relay has confirmed every change of the member. It does not wait for the spaces to catch up, because a member that has left them is served nothing more. It reopens a stuck database as `nxs sync` does (NXS-317). It is done once nothing is unconfirmed, without a connection, since nothing is left to send. The last-admin check runs over the same spaces before any leave, so a refused `end` writes nothing. A session without a relay setting is refused while it is a member of any of these spaces or has unconfirmed changes.
+- Instead of: reusing `nxs sync`'s wait, which also waits for every space to catch up, which a member that left may never see; or counting only the spaces `nexus-flow.toml` names, which would delete a session that is still a reader of its ad-hoc space.
+- Topics: sessions, sync, store

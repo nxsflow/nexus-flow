@@ -26,9 +26,12 @@
 //! `end` ends the session `NXS_SESSION` names and prints `session`. It runs as that session, so
 //! it opens the session's database from the environment, as `Engine::open` does, and never the
 //! device's: a session's machine need not have one. Without `NXS_SESSION` it refuses, as
-//! `complete-pairing` does.
+//! `complete-pairing` does. A session with a relay of its own leaves its spaces and waits until
+//! the relay confirmed its writes, bounded by `--timeout <seconds>`; a wait that times out is
+//! refused with `conflict`, and the database and keys are kept (NXS-310).
 
 use std::path::Path;
+use std::time::Duration;
 
 use clap::Subcommand;
 use nexus_flow_seam::{
@@ -65,8 +68,13 @@ pub enum SessionCommand {
     /// Print the invitation of the session NXS_SESSION names again, as start or
     /// complete-pairing printed it.
     Invitation,
-    /// End the session NXS_SESSION names, and delete its database and keys.
-    End,
+    /// End the session NXS_SESSION names: leave its spaces, wait until its relay confirmed its
+    /// writes, and delete its database and keys.
+    End {
+        /// How long to wait for the relay, in seconds; without it, the wait has no bound.
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
 }
 
 /// What `nxs session` prints.
@@ -159,10 +167,11 @@ pub fn run(
             let printed: Printed = block_on(engine.session_invitation())?.into();
             Ok(printed.by(Verb::Invitation))
         }
-        SessionCommand::End => {
+        SessionCommand::End { timeout } => {
             require_session("end ends")?;
             let engine = block_on(Engine::open(dir))?;
-            Ok(block_on(engine.session_end())?.into())
+            let timeout = timeout.map(Duration::from_secs);
+            Ok(block_on(engine.session_end(timeout))?.into())
         }
     }
 }

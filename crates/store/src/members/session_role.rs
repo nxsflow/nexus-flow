@@ -1,5 +1,6 @@
 //! The role block of `nxs prime` (RFC 0003, "`nxs prime`"): run as a session, the role its own
-//! role record in the repository space gives it (RFC 0001, "The role record"), the role file that
+//! role record in its ad-hoc space gives it (RFC 0001, "The role record"; NXS-342), never the
+//! copy in the repository space, the role file that
 //! role names (RFC 0006, "The factory's files"), the ticket the record names, and that ticket's
 //! key when the local copy holds it.
 //!
@@ -12,8 +13,9 @@
 //! `role_file_error`, with no `prime`. An engine opened without a checkout has no working tree
 //! and reads neither.
 
+use super::ad_hoc;
 use super::prime_block::{self, PrimeBlock, RoleFileError};
-use super::record::{self, Record};
+use super::record::Record;
 use super::{MemberError, TicketRef};
 use crate::opened::Opened;
 use crate::tickets;
@@ -39,24 +41,12 @@ pub struct SessionRole {
 }
 
 /// The role block of the session `opened` runs as; `None` for the device's member, for a session
-/// the repository space has no record of, and for a record without a role.
+/// with no record in an ad-hoc space where it is a reader, and for a record without a role.
 pub async fn session_role(opened: &Opened) -> Result<Option<SessionRole>, MemberError> {
     if opened.session().is_none() {
         return Ok(None);
     }
-    let Some((_, Some(space))) = opened.spaces().first() else {
-        return Ok(None);
-    };
-    let me = space
-        .members()
-        .list()
-        .await?
-        .into_iter()
-        .find(|m| m.is_self);
-    let Some(me) = me else {
-        return Ok(None);
-    };
-    let record = record::read(opened.db(), space, me.id).await?;
+    let record = ad_hoc::own_record(opened).await?;
     let Some((role, ticket)) = role_of(record) else {
         return Ok(None);
     };

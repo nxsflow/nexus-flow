@@ -46,7 +46,7 @@ The members and their roles are RFC 0001's, unchanged: the owner's devices are a
 
 A role session must still see when its ticket waits for a request, since that block crosses spaces (see "A request blocks the tickets that wait for it"). It sees the request through NoCentralDB's ad-hoc spaces (decided by the owner, NEX-82; NoCentralDB RFC 0003, "Sub-agents get an ad-hoc space"; RFC 0009, "Sub-agents and ad-hoc spaces"), which let a parent agent give its own sub-agent the objects a task needs without being an admin of the space they come from:
 
-1. When pm starts a role session on a ticket that waits for a request, or links a ticket of a running session to one, it creates an ad-hoc space for the session (`createAdHoc`), with a copy of each request the session's tickets wait for, and adds the session there as its sub-agent. Any member may create an ad-hoc space, a writer included, and its creator is its admin; pm signs the session's sub-agent certificate, and the session is a writer there, as NoCentralDB makes every sub-agent in an ad-hoc space (NoCentralDB RFC 0008, "Agents hold roles like every member" and "The member certificate"). `nxs` refuses every request command from a role session, so it only reads. The copies are new objects; which request each came from is kept on pm's side only (NoCentralDB RFC 0006, the `ad_hoc_copies` table; RFC 0009, `sourceOf` and `copyOf`).
+1. Every role session has an ad-hoc space of its own, which pm creates when it adds the session (`createAdHoc`) and where it adds the session as a reader (RFC 0001, "Starting a role session"; decided by the owner, NXS-339, NXS-342). When pm starts a role session on a ticket that waits for a request, or links a ticket of a running session to one, it writes a copy of each request the session's tickets wait for into that space. Any member may create an ad-hoc space, a writer included, and its creator is its admin; pm signs the session's sub-agent certificate and gives it the reader role there (NoCentralDB RFC 0008, "Agents hold roles like every member" and "The member certificate"), and `nxs` refuses every request command from a role session as well. The copies are new objects; which request each came from is kept on pm's side only (NoCentralDB RFC 0006, the `ad_hoc_copies` table; RFC 0009, `sourceOf` and `copyOf`).
 2. pm sets each copy's `source` to a reference to the request it copies (see "The request"). The session already holds that reference on its ticket, so it learns nothing new, and `nxs` finds the copy of the request a ticket waits for by it.
 3. pm keeps the copies current: when a copied request changes status, pm's watch sees it and pm writes the new status into the copy. A session that suspects its copy is stale, for example a ticket that stays blocked after the request should be done, asks pm, who refreshes it; the session never reads the request itself.
 4. When pm archives the session, it removes the session from the ad-hoc space with the rest of the session's member (RFC 0001, "Ending a session's member").
@@ -320,8 +320,13 @@ Nothing to migrate. v1 has no requests and no coordination space: its board hold
 
 None. The owner answered them on 2026-11-20 (NEX-45 to NEX-50, NEX-82), and the answers are written into the text above.
 
+## Decisions
+
+- **Every role session has its ad-hoc space, as a reader** ("Members and roles"). Decided by the owner on 2026-12-05 (NXS-339, question 7; NXS-342), with RFC 0001. The space no longer waits for the first request a session's tickets wait for, and the session is a reader there, which NoCentralDB's `members.add` allows, since it takes the role for every member it adds. Why: the space also holds the session's role record (RFC 0001, "The role record"). *Not taken:* a space only once a ticket waits for a request; the session as a writer there.
+
 ## History
 
 - 2026-11-17: published as a draft in #158.
 - 2026-11-20: decided by the owner (NEX-45 to NEX-50, NEX-82), in #158.
 - 2026-11-30: the owner's answer to NXS-225 (`spaceMember` in an ad-hoc space) written into the text.
+- 2026-12-07: the owner's answer to NXS-339, question 7 (every role session has its ad-hoc space, as a reader; NXS-342), written into "Members and roles".

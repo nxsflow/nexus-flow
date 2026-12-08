@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nocentraldb::Connection;
+use nocentraldb::{Connection, SpaceModel};
 
 use crate::data_dir::DataDir;
 use crate::device::{DeviceSettings, RelayUrl, SettingsError};
@@ -253,6 +253,42 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
     }
 }
 
+/// Waits until the relay has confirmed every change of `opened`'s member, whatever its spaces
+/// are behind: what `nxs session end` waits for before it deletes the database (RFC 0001,
+/// "Ending a session's member"). With `timeout`, a wait that outlasts it ends in
+/// [`SyncError::TimedOut`] with what is still unconfirmed. A database opened without a relay ends
+/// in [`SyncError::NoRelay`].
+pub(crate) async fn confirm(
+    opened: &mut Opened,
+    timeout: Option<Duration>,
+) -> Result<(), SyncError> {
+    if opened.relay().is_none() {
+        return Err(SyncError::NoRelay);
+    }
+    let deadline = timeout.map(|t| Instant::now() + t);
+    let mut stuck = Stuck::default();
+    loop {
+        let sync = opened.db().sync().current();
+        if sync.unconfirmed == 0 {
+            return Ok(());
+        }
+        let behind = Behind {
+            connection: connection(sync.connection),
+            error: sync.error,
+            unconfirmed: sync.unconfirmed,
+            spaces: Vec::new(),
+        };
+        if stuck.reopen(Some(&behind)) && opened.reopen().await? {
+            stuck = Stuck::default();
+            continue;
+        }
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Err(SyncError::TimedOut(behind));
+        }
+        thread::sleep(POLL);
+    }
+}
+
 /// Since when a wait has seen a connected database with nothing behind keep the same number of
 /// changes unconfirmed (NXS-320).
 #[derive(Default)]
@@ -288,7 +324,7 @@ impl Stuck {
 pub(crate) async fn behind(opened: &mut Opened) -> Result<Option<Behind>, InitError> {
     opened.refresh().await?;
     let sync = opened.db().sync().current();
-    let spaces: Vec<SpaceBehind> = opened
+    let mut spaces: Vec<SpaceBehind> = opened
         .spaces()
         .iter()
         .map(|(id, space)| {
@@ -302,6 +338,9 @@ pub(crate) async fn behind(opened: &mut Opened) -> Result<Option<Behind>, InitEr
         })
         .filter(|s| !s.held || !s.initial_sync_complete || s.behind > 0)
         .collect();
+    if opened.session().is_some() {
+        spaces.extend(beside(opened).await?);
+    }
     let connected = sync.connection == Connection::Connected;
     if connected && sync.unconfirmed == 0 && spaces.is_empty() {
         return Ok(None);
@@ -312,6 +351,37 @@ pub(crate) async fn behind(opened: &mut Opened) -> Result<Option<Behind>, InitEr
         unconfirmed: sync.unconfirmed,
         spaces,
     }))
+}
+
+/// The spaces of a session's database beside the open ones that are still behind: those it is
+/// joining, and those it holds whose first sync is not complete or that are behind. They are the
+/// spaces pm added the session to beside the repository space, its ad-hoc space (RFC 0001, "Roles
+/// in a space"), which `nexus-flow.toml` does not name, so a session's sync also brings its role
+/// record.
+async fn beside(opened: &Opened) -> Result<Vec<SpaceBehind>, InitError> {
+    let mut behind = Vec::new();
+    for info in opened.db().spaces().list().await? {
+        let id = SpaceId(info.id);
+        if opened.held(&id).is_some() || info.model == Some(SpaceModel::Another) {
+            continue;
+        }
+        let status = match info.joining {
+            true => None,
+            false => opened.copy(&id).await?.map(|s| s.status().current()),
+        };
+        let held = status.is_some();
+        let initial_sync_complete = status.as_ref().is_some_and(|s| s.initial_sync_complete);
+        let space_behind = status.map_or(0, |s| s.behind);
+        if !held || !initial_sync_complete || space_behind > 0 {
+            behind.push(SpaceBehind {
+                space: id,
+                held,
+                initial_sync_complete,
+                behind: space_behind,
+            });
+        }
+    }
+    Ok(behind)
 }
 
 /// The sync state of `opened`, with the settings of its member: the device's, or the session's

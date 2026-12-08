@@ -4,12 +4,14 @@
 //! first; `done` and `on_main` of each dependency are derived on read (RFC 0002, "Derived
 //! state"), and so are `dependents` and `mentioned_by`, by one walk over the space's tickets.
 //! References out of the space are read with the state each has for the reader
-//! ([`refs`](super::refs)). `focus` and the other reverse edges read `None` or empty until the
-//! tickets that compute and write them land.
+//! ([`refs`](super::refs)), and `focus` from the walk over every ticket of the space
+//! ([`focus`](super::focus)). The other reverse edges read empty until the tickets that write
+//! them land.
 
 use nocentraldb::{Object, ObjectId, Value};
 
 use super::create::repository;
+use super::focus;
 use super::keys::{self, TICKETS};
 use super::notes;
 use super::refs;
@@ -55,8 +57,24 @@ pub(super) async fn read(
     let main = Main::of(opened);
     let members = members::list(opened).await?;
     let Summary {
-        ticket, deps, work, ..
+        mut ticket,
+        deps,
+        work,
+        ..
     } = summary(opened, space, &object, &main, &members, time::now_seconds()).await?;
+    let every: Vec<Object> = opened
+        .find(space, TICKETS, BY_UPDATED_AT, Vec::new())
+        .await?
+        .into_iter()
+        .filter(|t| !t.deleted())
+        .collect();
+    let held: Vec<&Object> = every.iter().collect();
+    if let Some(mut focuses) = focus::read(opened, space, &held, &main).await? {
+        if let Some((focus, goal)) = focuses.remove(&id) {
+            ticket.derived.focus = Some(focus);
+            ticket.derived.focus_goal = goal;
+        }
+    }
     let (dependents, mentioned_by) = reverse(opened, space, id, &main).await?;
     let mut children = Vec::new();
     for child in opened

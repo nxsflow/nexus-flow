@@ -134,6 +134,21 @@ impl MemoryReplay {
         op: &V1Op,
         position: i64,
     ) -> Result<Option<Outcome>, MemoryError> {
+        self.step(Some(opened), op, position).await
+    }
+
+    /// Folds `op`, an op the stopped run this one carries on already wrote, without writing it
+    /// (RFC 0008, "A second run, and a run that stopped").
+    pub async fn rebuild(&mut self, op: &V1Op, position: i64) -> Result<(), MemoryError> {
+        self.step(None, op, position).await.map(|_| ())
+    }
+
+    async fn step(
+        &mut self,
+        opened: Option<&Opened>,
+        op: &V1Op,
+        position: i64,
+    ) -> Result<Option<Outcome>, MemoryError> {
         if op.domain != DOMAIN_FACT {
             return Ok(None);
         }
@@ -152,7 +167,9 @@ impl MemoryReplay {
             changes: Vec::new(),
             notes: Vec::new(),
         };
-        replay::write(opened, &mut self.none, replayed).await?;
+        if let Some(opened) = opened {
+            replay::write(opened, &mut self.none, replayed).await?;
+        }
         if !self.keys.iter().any(|k| k == key) {
             self.keys.push(key.to_owned());
         }
@@ -168,7 +185,8 @@ impl MemoryReplay {
     }
 
     /// Writes each memory that is not forgotten as one decision, oldest first, its references
-    /// resolved against `tickets`, the tickets the run wrote.
+    /// resolved against `tickets`, the tickets the run wrote. A decision the space already holds,
+    /// written before the run stopped, is not written again.
     pub async fn finish(
         &self,
         opened: &Opened,
@@ -190,10 +208,25 @@ impl MemoryReplay {
                 }
                 continue;
             }
-            memories::write(opened, tickets, &decision(&row)).await?;
+            let decision = decision(&row);
+            if !memories::written(opened, &decision).await? {
+                memories::write(opened, tickets, &decision).await?;
+            }
             moved.decisions.push(key.clone());
         }
         Ok(moved)
+    }
+
+    /// The decision of every memory the replay folded, oldest first, with whether it is forgotten,
+    /// in which case no decision is written for it: what verifying looks for in the space.
+    pub fn decisions(&self) -> Vec<(String, MemoryDecision, bool)> {
+        self.keys
+            .iter()
+            .filter_map(|key| {
+                let row = self.row(key)?;
+                Some((key.clone(), decision(&row), !row.active))
+            })
+            .collect()
     }
 
     /// What v1's view holds for the memory `key`, forgotten or not.

@@ -8,6 +8,7 @@ mod init;
 pub mod install;
 pub mod merge_gate;
 mod requests;
+mod status;
 mod tickets;
 mod usage;
 mod wrong_space;
@@ -37,8 +38,8 @@ pub use nexus_flow_store::members::{Member, MemberError, MemberKind, SessionRole
 pub use nexus_flow_store::repo_root::RootError;
 pub use nexus_flow_store::requests::{
     Coordination, CoordinationError, Direction, NewRequest, NotARequestStatus, Repository, Request,
-    RequestDetail, RequestError, RequestFilter, RequestGoal, RequestStatus, RequestTicket,
-    RequestTransition, ThreadEntry,
+    RequestChange, RequestDetail, RequestError, RequestEvent, RequestFilter, RequestGoal,
+    RequestStatus, RequestTicket, RequestTransition, RequestWatch, ThreadEntry,
 };
 pub use nexus_flow_store::session::{
     Ended as SessionEnded, PairingStarted as SessionPairingStarted, SessionError,
@@ -46,13 +47,19 @@ pub use nexus_flow_store::session::{
 };
 pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};
 pub use nexus_flow_store::space_kind::{SpaceKind, WrongSpace};
+pub use nexus_flow_store::status::draft::{DraftGoal, DraftOptions, StatusDraft, Template};
+pub use nexus_flow_store::status::health::{Counts, Health, HealthBasis, Verdict};
+pub use nexus_flow_store::status::lines::{
+    DecisionTarget, ItemKind, ItemTarget, StatusItem, TicketTarget,
+};
+pub use nexus_flow_store::status::StatusError;
 pub use nexus_flow_store::subscribe::{Change, Origin, Subscription};
 pub use nexus_flow_store::sync::{Behind, SpaceBehind, SpaceRefused, SyncError, SyncStatus};
 pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
 pub use nexus_flow_store::tickets::{
-    ArchiveReason, BatchResult, Derived, Edge, FocusGoal, GoalReference, History, Holder, NewNote,
-    NewReference, NewTicket, NewWork, NextPage, Note, Reference, RootOutcome, Ticket, TicketClose,
-    TicketError, TicketQuery, TicketRequest, TicketUpdate, V1Change, WorkLink,
+    ArchiveReason, BatchResult, Derived, Edge, Focus, FocusGoal, GoalReference, History, Holder,
+    NewNote, NewReference, NewTicket, NewWork, NextPage, Note, Reference, RootOutcome, Ticket,
+    TicketClose, TicketError, TicketQuery, TicketRequest, TicketUpdate, V1Change, WorkLink,
 };
 pub use usage::ModuleUsage;
 pub use wrong_space::coordination_wrong_space;

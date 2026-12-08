@@ -12,8 +12,12 @@
 //! this member is an admin of each of those spaces, that each is held, that the new member is in
 //! none of them, and that the tag can be given, so a refusal changes nothing.
 //!
+//! A member whose role names a role file, a role session, also gets an ad-hoc space of its own
+//! in the same command ([`ad_hoc`]): this member creates it, is its admin, adds the session there
+//! as a reader and writes the same record there (RFC 0001, "Roles in a space"; NXS-342).
+//!
 //! **Removing.** `remove` removes a member from every open space it is a member of, after the same
-//! checks. Its record stays: who wrote what stays readable after its member is gone (RFC 0001,
+//! checks, and from every ad-hoc space this member gave it. Its record stays: who wrote what stays readable after its member is gone (RFC 0001,
 //! "Who decided").
 //!
 //! **Pairing.** `pair` answers an agent's pairing request with this device's account, so pm
@@ -43,6 +47,7 @@ use crate::opened::Opened;
 use crate::space_kind::WrongSpace;
 use crate::write::WriteError;
 
+pub(crate) mod ad_hoc;
 mod owner;
 mod pair;
 pub(crate) mod paired;
@@ -363,7 +368,19 @@ pub async fn add(
         record::write(opened, id, space, member, role, ticket.as_ref(), Some(&tag)).await?;
         added = Some((member, tag));
     }
-    let (member, _) = added.expect("the repository space is always a target");
+    let (member, tag) = added.expect("the repository space is always a target");
+    if !role_file::is_frame_role(role) {
+        ad_hoc::create(
+            opened,
+            &parsed,
+            confirmed,
+            member,
+            role,
+            ticket.as_ref(),
+            &tag,
+        )
+        .await?;
+    }
     let (_, repository, _) = &targets[0];
     listed(opened.db(), repository, member).await
 }
@@ -390,7 +407,21 @@ pub async fn remove(opened: &Opened, member: &str) -> Result<Member, MemberError
     for (_, space) in &spaces {
         space.members().remove(id).await?;
     }
+    ad_hoc::remove(opened, id).await?;
     Ok(removed)
+}
+
+/// The tag the `spaceMember` record of `member` carries in the repository space, removed members
+/// included, whose records stay.
+pub(crate) async fn tag_of(opened: &Opened, member: &str) -> Result<Option<String>, MemberError> {
+    let Some((_, Some(space))) = opened.spaces().first() else {
+        return Ok(None);
+    };
+    Ok(record::tags(opened.db(), space)
+        .await?
+        .into_iter()
+        .find(|(id, _)| id == member)
+        .and_then(|(_, tag)| tag.map(|t| t.to_string())))
 }
 
 /// The member id `member` and the open spaces it is a current member of, at least one, after

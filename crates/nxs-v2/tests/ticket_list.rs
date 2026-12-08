@@ -1,5 +1,6 @@
 //! `nxs ticket list` (RFC 0002, "Commands, JSON and the seam"): every flag of the RFC's `list`
-//! but `--focus` and `--goal` becomes a field of `Engine::tickets`' `TicketQuery`, and the command
+//! becomes a field of `Engine::tickets`' `TicketQuery` (`--focus` and `--goal` in
+//! `ticket_list_focus.rs`), and the command
 //! prints what the engine returns. A ticket prints with the keys of a ticket in `list`, the first
 //! ones of `show`'s record. Without `--limit` the answer is an array; with it, an object with the
 //! items and the total, and with `--paginate` also the next page's token and whether a token
@@ -100,7 +101,7 @@ fn row(t: &Ticket) -> Value {
         "deferred": t.derived.deferred,
         "done": t.derived.done,
         "on_main": t.derived.on_main,
-        "focus": t.derived.focus,
+        "focus": t.derived.focus.map(|f| f.as_str()),
         "focus_goal": null,
         "flags": t.derived.flags,
     })

@@ -5,4 +5,11 @@
 /// once, in the same change as the note.
 pub const WRITE_ONCE: &[&str] = &["statusNote", "statusItem", "statusGoal"];
 
+pub mod draft;
+mod error;
+pub mod health;
+pub mod lines;
+pub mod period;
 pub mod secrets;
+
+pub use error::StatusError;

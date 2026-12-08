@@ -52,7 +52,7 @@ fn an_ended_session_no_longer_runs() {
     let engine = block_on(Engine::open_with(&base.join("repo"), setup)).unwrap();
     let session = block_on(engine.as_session(started.session.clone())).unwrap();
 
-    let ended = block_on(session.session_end()).unwrap();
+    let ended = block_on(session.session_end(None)).unwrap();
 
     assert_eq!(ended.session, started.session);
     let device = block_on(Engine::open_with(
@@ -72,7 +72,7 @@ fn the_device_engine_is_no_session_to_end() {
     block_on(init(&base.join("repo"), &setup.data, setup.keys.clone())).unwrap();
     let engine = block_on(Engine::open_with(&base.join("repo"), setup)).unwrap();
 
-    let err = block_on(engine.session_end()).unwrap_err();
+    let err = block_on(engine.session_end(None)).unwrap_err();
 
     assert!(
         matches!(err, Error::SessionEnd(SessionError::NotASession)),

@@ -8,9 +8,14 @@
 //! error object, or its pretty layout on stderr (`error`). A command that succeeds with a
 //! warning, such as `nxs decision add` writing a handle taken already, prints it on stderr:
 //! `warning: <text>`, or a yellow `! <text>` in the pretty format.
+//!
+//! A command that runs until it is stopped, such as `nxs request watch`, writes its lines as they
+//! come to the writer [`run_to`] takes; `main.rs` passes the process's stdout. [`run`] and its
+//! siblings collect those lines into the outcome's stdout, ahead of what the command prints at
+//! its end.
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use clap::{Parser, Subcommand};
@@ -97,6 +102,9 @@ enum Command {
     /// Add a goal to the coordination space, change its status, or edit it.
     #[command(subcommand)]
     Goal(cmd::goal::GoalCommand),
+    /// Gather the facts of the repository's status note from the local copy.
+    #[command(subcommand)]
+    Status(cmd::status::StatusCommand),
     /// Create a ticket, change one, link work to one, add a note to one, or show one.
     #[command(subcommand)]
     Ticket(cmd::ticket::TicketCommand),
@@ -134,7 +142,23 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    run_on(terminal, args, dir, options, &mut std::io::stdin())
+    collected(|out| run_on(terminal, args, dir, options, &mut std::io::stdin(), out))
+}
+
+/// [`run_in`], writing the lines of a command that runs until it is stopped to `out` as they
+/// come, instead of into the outcome.
+pub fn run_to<I, T>(
+    terminal: Terminal,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    out: &mut dyn Write,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    run_on(terminal, args, dir, options, &mut std::io::stdin(), out)
 }
 
 /// [`run`], with `stdin` as what a command reads from stdin.
@@ -148,16 +172,27 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    run_on(Terminal::NONE, args, dir, options, stdin)
+    collected(|out| run_on(Terminal::NONE, args, dir, options, stdin, out))
 }
 
-/// [`run_in`], with `stdin` as what a command reads from stdin.
+/// Runs `run` with a writer for the lines of a command that runs until it is stopped, and puts
+/// those lines ahead of the outcome's stdout.
+fn collected(run: impl FnOnce(&mut dyn Write) -> Outcome) -> Outcome {
+    let mut lines = Vec::new();
+    let mut outcome = run(&mut lines);
+    lines.append(&mut outcome.stdout);
+    outcome.stdout = lines;
+    outcome
+}
+
+/// [`run_to`], with `stdin` as what a command reads from stdin.
 fn run_on<I, T>(
     terminal: Terminal,
     args: I,
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     stdin: &mut dyn Read,
+    out: &mut dyn Write,
 ) -> Outcome
 where
     I: IntoIterator<Item = T>,
@@ -172,7 +207,7 @@ where
         Err(e) => return parse_error(e, &args, terminal),
     };
     let format = choose(cli.md, cli.json, cli.verbose, terminal);
-    let mut outcome = dispatch(cli.command, dir, options, format, stdin);
+    let mut outcome = dispatch(cli.command, dir, options, format, stdin, out);
     if let Some(notice) = v1_notice::check(dir) {
         outcome.stderr.extend_from_slice(notice.as_bytes());
     }
@@ -186,14 +221,16 @@ fn dispatch(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     format: Format,
     stdin: &mut dyn Read,
+    out: &mut dyn Write,
 ) -> Outcome {
     let result = match command {
         Command::Ticket(command) => return cmd::ticket::run(dir, options, command, format, stdin),
         Command::Goal(command) => return cmd::goal::run(dir, options, command, format, stdin),
         Command::Request(command) => {
-            return cmd::request::run(dir, options, command, format, stdin)
+            return cmd::request::run(dir, options, command, format, stdin, out)
         }
         Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
+        Command::Status(command) => return cmd::status::run(dir, options, command, format),
         Command::Init => return cmd::init::run(dir, options, format),
         Command::Account(command) => {
             cmd::account::run(dir, options, command).map(|r| (format.render(&r), 0))
