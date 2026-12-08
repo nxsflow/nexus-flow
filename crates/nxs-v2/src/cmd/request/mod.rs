@@ -7,13 +7,14 @@
 //! `unlink` prints the request as `show` does, and `list` the requests as rows ([`record`]). No verb
 //! edits or deletes a thread entry. `link` and `unlink` set and clear a ticket's request through
 //! `Engine::request_link` and `Engine::request_unlink`, and print the ticket as `nxs ticket show`
-//! does ([`link`]).
+//! does ([`link`]). `watch` writes the repository's open and accepted requests, then one line
+//! per change as it comes, through `Engine::request_watch` ([`watch`]).
 //!
 //! The request commands run as the member a command runs as (RFC 0001, "Reading and writing"):
 //! the session `NXS_SESSION` names when it is set, otherwise the device. A role session is
 //! refused every one of them with `forbidden` (RFC 0009, "Members and roles").
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use clap::Subcommand;
@@ -28,6 +29,7 @@ mod basic;
 mod link;
 mod record;
 mod status;
+mod watch;
 
 /// The verbs of `nxs request`.
 #[derive(Debug, Subcommand)]
@@ -54,15 +56,20 @@ pub enum RequestCommand {
     Link(link::LinkArgs),
     /// Clear the request a ticket of this repository is linked to.
     Unlink(link::UnlinkArgs),
+    /// Print the repository's open and accepted requests, then one JSON line per change to its
+    /// requests, their threads and the requests its tickets link, as the change arrives.
+    Watch(watch::WatchArgs),
 }
 
-/// Runs `nxs request <verb>` in `dir`, with `stdin` for a body read from it.
+/// Runs `nxs request <verb>` in `dir`, with `stdin` for a body read from it, and `out` for the
+/// lines `watch` writes as they come.
 pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: RequestCommand,
     format: Format,
     stdin: &mut dyn Read,
+    out: &mut dyn Write,
 ) -> Outcome {
     let printed = match command {
         RequestCommand::Create(args) => {
@@ -87,6 +94,9 @@ pub fn run(
             .map(|r| format.render(&r)),
         RequestCommand::Link(args) => link::link(dir, options, args).map(|r| format.render(&r)),
         RequestCommand::Unlink(args) => link::unlink(dir, options, args).map(|r| format.render(&r)),
+        RequestCommand::Watch(args) => {
+            watch::watch(dir, options, args, out).map(|()| String::new())
+        }
     };
     match printed {
         Ok(stdout) => Outcome {

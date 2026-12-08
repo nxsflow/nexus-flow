@@ -108,7 +108,7 @@ fn record(t: &Ticket) -> Value {
         "deferred": t.derived.deferred,
         "done": t.derived.done,
         "on_main": t.derived.on_main,
-        "focus": t.derived.focus,
+        "focus": t.derived.focus.map(|f| f.as_str()),
         "focus_goal": null,
         "flags": t.derived.flags,
         "description": t.description,

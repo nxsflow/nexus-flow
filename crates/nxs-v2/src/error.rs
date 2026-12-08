@@ -226,6 +226,11 @@ fn session_kind(e: &SessionError) -> Kind {
         SessionError::NotASession => Kind::Validation,
         // The session's database holds what would be lost with it: refused, as an overwrite is.
         SessionError::Unconfirmed { .. } => Kind::Conflict,
+        // The relay did not confirm the session's writes in time, so the database is kept: the
+        // same refusal once the wait timed out (decision 2026-11-29-NEX-100, NXS-310).
+        SessionError::NotConfirmed { .. } => Kind::Conflict,
+        // The last admin of a space may not leave it: the space's state refuses it.
+        SessionError::LastAdmin { .. } => Kind::Conflict,
         // A role session, or a pm paired already: the session's state refuses it.
         SessionError::NotWaiting { .. } => Kind::Conflict,
         // pm still waits to be paired: the session's state refuses it, as the reverse does.

@@ -253,6 +253,42 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
     }
 }
 
+/// Waits until the relay has confirmed every change of `opened`'s member, whatever its spaces
+/// are behind: what `nxs session end` waits for before it deletes the database (RFC 0001,
+/// "Ending a session's member"). With `timeout`, a wait that outlasts it ends in
+/// [`SyncError::TimedOut`] with what is still unconfirmed. A database opened without a relay ends
+/// in [`SyncError::NoRelay`].
+pub(crate) async fn confirm(
+    opened: &mut Opened,
+    timeout: Option<Duration>,
+) -> Result<(), SyncError> {
+    if opened.relay().is_none() {
+        return Err(SyncError::NoRelay);
+    }
+    let deadline = timeout.map(|t| Instant::now() + t);
+    let mut stuck = Stuck::default();
+    loop {
+        let sync = opened.db().sync().current();
+        if sync.unconfirmed == 0 {
+            return Ok(());
+        }
+        let behind = Behind {
+            connection: connection(sync.connection),
+            error: sync.error,
+            unconfirmed: sync.unconfirmed,
+            spaces: Vec::new(),
+        };
+        if stuck.reopen(Some(&behind)) && opened.reopen().await? {
+            stuck = Stuck::default();
+            continue;
+        }
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Err(SyncError::TimedOut(behind));
+        }
+        thread::sleep(POLL);
+    }
+}
+
 /// Since when a wait has seen a connected database with nothing behind keep the same number of
 /// changes unconfirmed (NXS-320).
 #[derive(Default)]

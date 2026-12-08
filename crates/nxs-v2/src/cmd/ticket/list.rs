@@ -1,5 +1,6 @@
-//! `nxs ticket list` (RFC 0002, "Commands, JSON and the seam"): the tickets `Engine::tickets`
-//! returns for the query the flags give, each as a [`Row`]. Without `--limit` it prints them as
+//! `nxs ticket list` (RFC 0002, "Commands, JSON and the seam"; RFC 0005, "Ranking", for
+//! `--focus` and `--goal`): the tickets `Engine::tickets` returns for the query the flags give,
+//! each as a [`Row`]. Without `--limit` it prints them as
 //! an array; with it, as an object with the items and the total, and with `--paginate` also the
 //! next page's token and whether the token given restarted, as v1's `list` printed them, in v1's
 //! key order (the owner, NEX-256). The Markdown is a table of the tickets, with the total, the
@@ -45,6 +46,13 @@ pub struct ListArgs {
     /// (status open, as v1's --status open).
     #[arg(long)]
     owner: bool,
+    /// Only the tickets in a goal's focus, directly or through an epic or a dependency, in the
+    /// order of their goals.
+    #[arg(long)]
+    focus: bool,
+    /// Only the tickets that serve this goal, by key or object id.
+    #[arg(long, value_name = "goal")]
+    goal: Option<String>,
     /// id (key order, the default) or rank (the order of next).
     #[arg(long)]
     sort: Option<String>,
@@ -100,6 +108,8 @@ pub fn run(
         label: args.label,
         assignee: args.assignee,
         owner: args.owner,
+        focus: args.focus,
+        goal: args.goal,
         sort: args.sort,
         limit: args.limit,
         paginate: args.paginate,

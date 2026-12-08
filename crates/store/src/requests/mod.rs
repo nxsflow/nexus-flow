@@ -29,6 +29,10 @@
 //! request to another status by `nxs`'s rule, with an entry of kind `status` in its thread.
 //! Nothing changes or deletes a thread entry.
 //!
+//! **Watching.** [`watch_requests`] gives the repository's `open` and `accepted` requests, then
+//! one event per change to a request or thread entry of the repository, or to the request a
+//! ticket of it names, as the changes reach the local database.
+//!
 //! **Tickets.** [`link_request`] points a ticket of the repository space at a request, and makes
 //! it serve the request's goal when it serves none; [`unlink_request`] clears it.
 
@@ -48,6 +52,7 @@ pub(crate) mod repositories;
 mod side;
 mod status;
 mod types;
+mod watch;
 mod write;
 
 pub use coordination::{create, join, leave};
@@ -61,6 +66,7 @@ pub use types::{
     Direction, NewRequest, NotARequestStatus, Request, RequestDetail, RequestFilter, RequestGoal,
     RequestStatus, RequestTicket, ThreadEntry,
 };
+pub use watch::{watch_requests, RequestChange, RequestEvent, RequestWatch};
 pub use write::{comment_request, create_request};
 
 /// A repository of the group, as its record holds it (RFC 0009, "Repositories in the space").

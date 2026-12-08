@@ -10,11 +10,13 @@
 //! it, so `member` is `None` until it can: a temporary stop-gap until RFC 0001's R16 (decided by
 //! the owner, NEX-259), which NEX-262 removes.
 //!
-//! **Ending.** [`end`] deletes the session's folder once nothing would be lost with it: no write
-//! of its member that a relay has not confirmed, and no space it still holds, since its leaving
-//! would be such a write. `end` neither leaves the spaces nor waits on the session's relay yet
-//! (NXS-310), so a session that holds a space or wrote is refused, and nothing is deleted; one
-//! that holds nothing ends.
+//! **Ending.** [`end`] deletes the session's folder once nothing would be lost with it. A session
+//! with a relay setting of its own (`member.toml`, NXS-230) first leaves every space its member
+//! holds, the ad-hoc space pm gave it included, and waits on that relay until every write, its
+//! leaving included, is confirmed; a wait that times out refuses and keeps the folder, and a
+//! later `end` carries on. A member that is the last admin of a space it holds leaves none of
+//! them and is refused. A session without a relay setting has nothing to send its writes
+//! through, so it is refused while it has unconfirmed writes or holds a space (NXS-310).
 
 use std::collections::hash_map::RandomState;
 use std::fmt;
@@ -22,17 +24,18 @@ use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use nocentraldb::{Db, OpenOptions};
+use nocentraldb::{Db, OpenOptions, Role, Space};
 
 use crate::data_dir::DataDir;
-use crate::id::SessionId;
+use crate::id::{SessionId, SpaceId};
 use crate::member_select::SessionFiles;
 use crate::model;
 use crate::open::InitError;
 use crate::opened::Opened;
 use crate::repo_root::RepoRoot;
+use crate::sync::{self, SyncError};
 
 /// What `nxs session start` prints (RFC 0001, "Public surfaces this RFC brings").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +58,16 @@ pub enum SessionError {
     /// Deleting the database would lose writes: `unconfirmed` changes no relay has confirmed,
     /// or the removal of the member from the `spaces` spaces it holds, and no relay takes them.
     Unconfirmed { unconfirmed: u64, spaces: usize },
+    /// The session's relay did not confirm its writes before the timeout: `unconfirmed` changes,
+    /// its leaving included, over a relay connection that is `connection`. Its database and keys
+    /// are kept.
+    NotConfirmed {
+        unconfirmed: u64,
+        connection: &'static str,
+    },
+    /// The session's member is the last admin of these spaces it holds, so it may not leave
+    /// them; it left none.
+    LastAdmin { spaces: Vec<SpaceId> },
     /// The session is not waiting to be paired: it is a role session, or pm is paired already.
     NotWaiting { session: SessionId },
     /// The response is no pairing response, or not one for this session's member; nothing
@@ -78,6 +91,23 @@ impl fmt::Display for SessionError {
                 f,
                 "the session's database was not deleted: {unconfirmed} unconfirmed, and still a member of {spaces} space(s), with no relay to send its writes and its removal through"
             ),
+            SessionError::NotConfirmed {
+                unconfirmed,
+                connection,
+            } => write!(
+                f,
+                "the session's database and keys are kept: its relay did not confirm {unconfirmed} unconfirmed change(s) before the timeout, and the relay connection is {connection}; run nxs session end again once the relay is reachable"
+            ),
+            SessionError::LastAdmin { spaces } => {
+                f.write_str("the session's member left no space and its database and keys are kept: it is the last admin of ")?;
+                for (i, space) in spaces.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "space {space}")?;
+                }
+                f.write_str(", and a space keeps an admin")
+            }
             SessionError::NotWaiting { session } => write!(
                 f,
                 "session {session} is not waiting to be paired: only a session nxs session start --role pm --pairing started is, until its pairing completes"
@@ -221,21 +251,82 @@ pub struct Ended {
 }
 
 /// Ends the session whose member's database `opened` is, and deletes its folder: its database
-/// and key file. The device's member is no session to end.
-pub async fn end(opened: Opened) -> Result<Ended, SessionError> {
+/// and key file. A session with a relay setting of its own first leaves every space its member
+/// holds, and waits on that relay until its writes, its leaving included, are confirmed, for at
+/// most `timeout`; a wait that times out refuses, and the folder is kept. A session without one
+/// ends only while nothing would be lost. The device's member is no session to end.
+pub async fn end(mut opened: Opened, timeout: Option<Duration>) -> Result<Ended, SessionError> {
     let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
     let files = SessionFiles::of(opened.data(), &session);
+    if opened.relay().is_some() {
+        leave(&opened).await?;
+        sync::confirm(&mut opened, timeout)
+            .await
+            .map_err(|e| match e {
+                SyncError::TimedOut(behind) => SessionError::NotConfirmed {
+                    unconfirmed: behind.unconfirmed,
+                    connection: behind.connection,
+                },
+                SyncError::Open(e) => SessionError::Open(e),
+                e => unreachable!("a wait for confirmation ends in no {e:?}"),
+            })?;
+    }
     finish(opened, &files.folder).await?;
     Ok(Ended { session })
 }
 
+/// Leaves every space the member of `opened` holds. A member that is the last admin of one of
+/// them may not leave it, so it is refused before it leaves any, and nothing is written.
+async fn leave(opened: &Opened) -> Result<(), SessionError> {
+    let held = held(opened).await?;
+    let last: Vec<SpaceId> = held.iter().filter(|h| h.last_admin).map(|h| h.id).collect();
+    if !last.is_empty() {
+        return Err(SessionError::LastAdmin { spaces: last });
+    }
+    for h in held {
+        h.space.leave().await.map_err(InitError::from)?;
+    }
+    Ok(())
+}
+
+/// A space the member is a current member of.
+struct Held {
+    id: SpaceId,
+    space: Space,
+    /// Whether the member is its only admin.
+    last_admin: bool,
+}
+
+/// The spaces of nexus-flow's model the database holds a copy of and its member is still a
+/// member of: the open ones and those beside them, such as the session's ad-hoc space. A space
+/// it left is no longer one.
+async fn held(opened: &Opened) -> Result<Vec<Held>, SessionError> {
+    let mut held = Vec::new();
+    for (id, space) in opened.copies().await.map_err(InitError::from)? {
+        let members = space.members().list().await.map_err(InitError::from)?;
+        let Some(me) = members.iter().find(|m| m.is_self) else {
+            continue;
+        };
+        let admins = members
+            .iter()
+            .filter(|m| m.role == Some(Role::Admin))
+            .count();
+        let last_admin = me.role == Some(Role::Admin) && admins == 1;
+        held.push(Held {
+            id,
+            space,
+            last_admin,
+        });
+    }
+    Ok(held)
+}
+
 /// Closes `opened` and deletes `folder`, which holds its database, unless something would be
 /// lost: a write no relay has confirmed, or a space the member holds, whose leaving would be one.
-/// Either refuses, and nothing is deleted: `end` does not leave the spaces or wait on the
-/// session's relay yet, which NXS-310 brings.
+/// Either refuses, and nothing is deleted.
 async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
     let unconfirmed = opened.db().sync().current().unconfirmed;
-    let spaces = opened.spaces().iter().filter(|(_, s)| s.is_some()).count();
+    let spaces = held(&opened).await?.len();
     if unconfirmed > 0 || spaces > 0 {
         return Err(SessionError::Unconfirmed {
             unconfirmed,
@@ -256,3 +347,6 @@ pub use pairing::{complete_pairing, start_pairing, PairingStarted};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod relay_tests;

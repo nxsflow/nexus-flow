@@ -16,6 +16,7 @@ use crate::derived::cycle;
 use crate::derived::flags::{self, Flags};
 use crate::derived::on_main::Main;
 use crate::derived::readiness::{self, Facts, Readiness};
+use crate::derived::request_block;
 use crate::id::SpaceId;
 use crate::members::{Member, OWNER};
 use crate::opened::Opened;
@@ -81,11 +82,16 @@ pub(super) async fn summary(
     let key = shown_key(opened, space, object).await?;
     let (done, on_main, work, state_at) = derive(opened, space, object, main).await?;
     let cycle = cycle::in_cycle(opened, space, object).await?;
+    let request = request::of(opened, space, object).await?;
+    let waits = request
+        .as_ref()
+        .is_some_and(|r| request_block::blocks(r.relation.as_deref(), r.status.as_deref()));
     let mut facts = Facts {
         open: status.as_deref() == Some("open"),
         archived: text(object, "archivedAt")?.is_some(),
         cycle,
         deps: &resolved,
+        request: waits,
         later: text(object, "deferUntil")?
             .and_then(|until| time::seconds(&until))
             .is_some_and(|until| until > now),
@@ -111,7 +117,7 @@ pub(super) async fn summary(
         updated_at: text("updatedAt")?,
         closed_at: text("closedAt")?,
         archived_at: text("archivedAt")?,
-        request: request::of(opened, space, object).await?,
+        request,
         derived: Derived {
             ready: readiness.ready,
             blocked: readiness.blocked,
@@ -127,6 +133,7 @@ pub(super) async fn summary(
                     &work,
                     &state_at,
                 ),
+                waits_for_request: waits,
             }
             .list(),
             ..Derived::default()

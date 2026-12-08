@@ -13,6 +13,7 @@ pub mod check;
 mod create;
 mod error;
 mod fields;
+mod focus;
 mod history;
 pub mod keys;
 mod lanes;
@@ -46,9 +47,9 @@ pub use search::search;
 pub(crate) use show::on_main;
 pub use show::{key_of, show};
 pub use types::{
-    Derived, Edge, FocusGoal, GoalReference, Holder, NewNote, NewReference, NewTicket, NewWork,
-    NextPage, Note, Reference, Ticket, TicketClose, TicketQuery, TicketRequest, TicketUpdate,
-    WorkLink,
+    Derived, Edge, Focus, FocusGoal, GoalReference, Holder, NewNote, NewReference, NewTicket,
+    NewWork, NextPage, Note, Reference, Ticket, TicketClose, TicketQuery, TicketRequest,
+    TicketUpdate, WorkLink,
 };
 pub use update::update;
 pub use work::work;
