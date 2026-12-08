@@ -10,12 +10,17 @@ use super::MemberError;
 /// The roles of the frame itself, which name no role file.
 const FRAME_ROLES: [&str; 4] = ["owner", "developer", "app", "migration"];
 
+/// Whether `role` is a role of the frame itself, which names no role file.
+pub(super) fn is_frame_role(role: &str) -> bool {
+    FRAME_ROLES.contains(&role)
+}
+
 /// The role file of `role` in the working tree at `root`: `None` for a role of the frame, even
 /// when a file of its name exists, and refused when a session's role is no role name or has none.
 /// Without a working tree (`root` is `None`), a session's role is refused: there is no file to
 /// find.
 pub(super) fn role_file(root: Option<&Path>, role: &str) -> Result<Option<PathBuf>, MemberError> {
-    if FRAME_ROLES.contains(&role) {
+    if is_frame_role(role) {
         return Ok(None);
     }
     if !is_role_name(role) {

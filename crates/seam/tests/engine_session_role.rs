@@ -8,6 +8,11 @@
 //! one is `prime`, and an invalid one, or a role file missing from the working tree, is
 //! `role_file_error` with no `prime`.
 //!
+//! The record is the one in the session's ad-hoc space (RFC 0001, "Roles in a space"; NXS-342):
+//! `Engine::member_add` creates that space, adds the session there as a reader and writes the
+//! record there as well, and the role block reads it from there only. `Engine::member_remove`
+//! removes the session from it too.
+//!
 //! The device adds pm, pm adds its role sessions, and each syncs through NoCentralDB's in-process
 //! test relay, as `crates/store/tests/sync_session_relay.rs` does, so each session holds its own
 //! record.
@@ -24,6 +29,7 @@ use nexus_flow_seam::{
     RoleFileErrorCode, SessionId, SessionRole,
 };
 use nexus_flow_store::space::init;
+use nexus_flow_store::testing::ad_hoc::{ad_hoc_spaces, write_own_role, AdHocSpace};
 use nexus_flow_store::testing::relay::Relay;
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -108,13 +114,23 @@ impl Space {
 
     /// Starts a role session, which pm adds with `role` and `ticket`, and syncs both.
     fn role_session(&self, role: &str, ticket: Option<&str>) -> SessionId {
+        self.role_member(role, ticket).0
+    }
+
+    /// [`Space::role_session`], with the session's member id.
+    fn role_member(&self, role: &str, ticket: Option<&str>) -> (SessionId, String) {
         let started = block_on(Engine::session_start_with(&self.repo(), self.pm_data())).unwrap();
         let pm = self.session(&self.pm);
-        block_on(pm.member_add(&started.invitation, role, ticket, None, None)).unwrap();
+        let added = block_on(pm.member_add(&started.invitation, role, ticket, None, None)).unwrap();
         drop(pm);
         self.sync(&self.pm);
         self.sync(&started.session);
-        started.session
+        (started.session, added.member)
+    }
+
+    /// The ad-hoc spaces the database of `session` holds.
+    fn ad_hoc(&self, session: &SessionId) -> Vec<AdHocSpace> {
+        block_on(ad_hoc_spaces(&self.pm_data().data, session))
     }
 
     fn role_of(&self, session: &SessionId) -> Option<SessionRole> {
@@ -246,5 +262,94 @@ fn a_role_session_gets_its_role_files_prime_block_or_the_error_reading_it() {
     assert!(
         error.message.contains("factory/roles/legal.md"),
         "{error:?}"
+    );
+}
+
+#[test]
+fn a_started_session_has_exactly_one_ad_hoc_space_where_it_is_a_reader() {
+    let space = Space::new("engine-session-ad-hoc");
+    let (coder, member) = space.role_member("coder", None);
+
+    let held = space.ad_hoc(&coder);
+
+    assert_eq!(held.len(), 1, "exactly one ad-hoc space: {held:?}");
+    assert_eq!(held[0].role.as_deref(), Some("reader"), "{held:?}");
+    let pm_view: Vec<AdHocSpace> = space
+        .ad_hoc(&space.pm)
+        .into_iter()
+        .filter(|s| s.space == held[0].space)
+        .collect();
+    assert_eq!(
+        pm_view.first().and_then(|s| s.role.as_deref()),
+        Some("admin"),
+        "pm created it and is its admin: {pm_view:?}"
+    );
+    assert!(
+        pm_view[0].members.contains(&(member, "reader".to_owned())),
+        "{pm_view:?}"
+    );
+}
+
+#[test]
+fn the_role_block_comes_from_the_ad_hoc_space_never_the_repository_space() {
+    let space = Space::new("engine-session-ad-hoc-source");
+    let ticket = format!("{}/{}", space.space, space.ticket_id);
+    let coder = space.role_session("coder", Some(&ticket));
+    let repository = space.space.parse().unwrap();
+
+    block_on(write_own_role(
+        &space.pm_data().data,
+        &coder,
+        repository,
+        "pm",
+    ))
+    .expect("a writer of the repository space rewrites its own record there");
+
+    let role = space.role_of(&coder).expect("a role block");
+    assert_eq!(
+        role.role, "coder",
+        "the record in the ad-hoc space: {role:?}"
+    );
+    assert_eq!(role.ticket, Some(ticket.parse().unwrap()));
+    assert_eq!(role.ticket_key, Some(space.ticket_key.clone()));
+}
+
+#[test]
+fn a_write_by_the_session_into_its_ad_hoc_space_is_refused() {
+    let space = Space::new("engine-session-ad-hoc-write");
+    let coder = space.role_session("coder", None);
+    let held = space.ad_hoc(&coder);
+    assert_eq!(held.len(), 1, "{held:?}");
+
+    let refused = block_on(write_own_role(
+        &space.pm_data().data,
+        &coder,
+        held[0].space,
+        "pm",
+    ))
+    .expect_err("a reader writes nothing");
+
+    assert!(refused.starts_with("NotAllowed"), "{refused}");
+    assert_eq!(space.role_of(&coder).unwrap().role, "coder");
+}
+
+#[test]
+fn member_remove_removes_the_session_from_its_ad_hoc_space_too() {
+    let space = Space::new("engine-session-ad-hoc-remove");
+    let (coder, member) = space.role_member("coder", None);
+    let ad_hoc = space.ad_hoc(&coder)[0].space;
+
+    let pm = space.session(&space.pm);
+    block_on(pm.member_remove(&member)).unwrap();
+    drop(pm);
+
+    let pm_view = space
+        .ad_hoc(&space.pm)
+        .into_iter()
+        .find(|s| s.space == ad_hoc)
+        .expect("pm still holds the space");
+    assert!(
+        pm_view.members.iter().all(|(m, _)| *m != member),
+        "{pm_view:?}"
     );
 }

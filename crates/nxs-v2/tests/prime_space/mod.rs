@@ -103,6 +103,11 @@ impl Space {
     /// Starts a session, which pm adds with `role` and `ticket`, and syncs both; returns the
     /// session.
     pub fn role_session(&self, role: &str, ticket: Option<&str>) -> String {
+        self.role_member(role, ticket).0
+    }
+
+    /// [`Space::role_session`], with the session's member id as `nxs member add` printed it.
+    pub fn role_member(&self, role: &str, ticket: Option<&str>) -> (String, String) {
         let started = self.ok(None, &["session", "start"]);
         let session = started["session"].as_str().unwrap().to_owned();
         let invitation = started["invitation"].as_str().unwrap();
@@ -110,13 +115,19 @@ impl Space {
         if let Some(ticket) = ticket {
             add.extend(["--ticket", ticket]);
         }
-        self.ok(Some(&self.pm), &add);
+        let added = self.ok(Some(&self.pm), &add);
         self.ok(Some(&self.pm), &["sync", "--timeout", "30"]);
         self.ok(
             Some(&session),
             &["sync", "--relay", &self.url, "--timeout", "30"],
         );
-        session
+        let member = added["member"].as_str().unwrap().to_owned();
+        (session, member)
+    }
+
+    /// The data directory the sessions' databases live in.
+    pub fn pm_data(&self) -> nexus_flow_seam::DataDir {
+        options(&self.base.join("pm-data")).data
     }
 
     /// The ticket's ref, `<space id>/<object id>`.

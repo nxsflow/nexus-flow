@@ -355,7 +355,10 @@ impl Engine {
     /// Adds the member of `invitation` with the role `role`, the ticket `ticket` it was started
     /// on, written `<space id>/<object id>`, and the ticket tag `tag`, or a free one when it is
     /// `None`: to the repository space, and to the coordination space unless it is a role session
-    /// or the migration member, each with its `spaceMember` record. Returns it as
+    /// or the migration member, each with its `spaceMember` record. A role that names a role
+    /// file, a role session's, also gets an ad-hoc space of its own in the same call: this member
+    /// creates it, is its admin, adds the session there as a reader and writes the same record
+    /// there (RFC 0001, "Roles in a space"; NXS-342). Returns it as
     /// [`Engine::members`] lists it. A role other than the frame's own (`owner`, `developer`,
     /// `app`, `migration`) must name a file `factory/roles/<role>.md` in the checkout (RFC 0006,
     /// "The factory's files"), so an engine without a checkout adds only those. Only an admin of
@@ -374,8 +377,8 @@ impl Engine {
         Ok(members::add(&self.opened, invitation, role, ticket, tag, fingerprint).await?)
     }
 
-    /// Removes the member `member`, by its id, from every open space it is a member of, and
-    /// returns it as it was listed. Its role record stays. Only an admin removes.
+    /// Removes the member `member`, by its id, from every open space it is a member of and from
+    /// every ad-hoc space this member gave it, and returns it as it was listed. Its role record stays. Only an admin removes.
     pub async fn member_remove(&self, member: &str) -> Result<Member, Error> {
         Ok(members::remove(&self.opened, member).await?)
     }
@@ -496,10 +499,11 @@ impl Engine {
     }
 
     /// The role block of `nxs prime` (RFC 0003, "`nxs prime`"): run as a session, the role its
-    /// role record in the repository space gives it, the role file `factory/roles/<role>.md`, the
+    /// role record in its ad-hoc space gives it, where it is a reader, never the copy in the
+    /// repository space (NXS-342), the role file `factory/roles/<role>.md`, the
     /// ticket the record names and that ticket's key when the local copy holds it. The record is
-    /// the only source. `None`, not an error, for the device's member, a session without a record
-    /// and a record without a role. With a role, it reads the role file's `prime` block in the
+    /// the only source. `None`, not an error, for the device's member, a session without such a
+    /// record and a record without a role. With a role, it reads the role file's `prime` block in the
     /// working tree: `prime` when it is valid, `role_file_error` when the file is missing or the
     /// block invalid. It reads the local copy and that one file only.
     pub async fn session_role(&self) -> Result<Option<SessionRole>, Error> {

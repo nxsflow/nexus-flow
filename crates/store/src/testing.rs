@@ -18,6 +18,7 @@ use crate::id::SpaceId;
 use crate::model;
 use crate::open::{open_db, DeviceKeys};
 
+pub mod ad_hoc;
 #[cfg(feature = "test-support")]
 pub mod relay;
 

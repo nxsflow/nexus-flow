@@ -14,6 +14,7 @@ use super::tags::Tag;
 use super::{MemberError, TicketRef};
 use crate::id::SpaceId;
 use crate::opened::Opened;
+use crate::write::Write;
 
 /// The collection of the role records.
 pub(crate) const COLLECTION: &str = "spaceMember";
@@ -100,6 +101,32 @@ pub(crate) async fn write(
     ticket: Option<&TicketRef>,
     tag: Option<&Tag>,
 ) -> Result<(), MemberError> {
+    write_to(opened, Some(id), space, member, role, ticket, tag).await
+}
+
+/// [`write`] into the held space `space`, which is not one of the open spaces: a role session's
+/// ad-hoc space (RFC 0001, "Roles in a space"), through [`Opened::write_held`].
+pub(crate) async fn write_held(
+    opened: &Opened,
+    space: &Space,
+    member: MemberId,
+    role: &str,
+    ticket: Option<&TicketRef>,
+    tag: Option<&Tag>,
+) -> Result<(), MemberError> {
+    write_to(opened, None, space, member, role, ticket, tag).await
+}
+
+/// [`write`] into the open space `id`, or with `None` into the held space `space`.
+async fn write_to(
+    opened: &Opened,
+    id: Option<&SpaceId>,
+    space: &Space,
+    member: MemberId,
+    role: &str,
+    ticket: Option<&TicketRef>,
+    tag: Option<&Tag>,
+) -> Result<(), MemberError> {
     let ticket = match ticket {
         Some(t) => Value::from(Reference::new(t.space.0, t.object)),
         None => Value::clear(),
@@ -114,16 +141,18 @@ pub(crate) async fn write(
         ("tag", tag),
     ];
     let existing = find(opened.db(), space, member).await?.map(|o| o.id());
-    opened
-        .write(id, |w| match existing {
-            Some(object) => w.update(COLLECTION, object, values),
-            None => {
-                let member = Value::from(member.to_string());
-                let values = std::iter::once(("member", member)).chain(values);
-                w.create(COLLECTION, values).map(|_| ())
-            }
-        })
-        .await?;
+    let record = |w: &mut Write<'_, '_>| match existing {
+        Some(object) => w.update(COLLECTION, object, values),
+        None => {
+            let member = Value::from(member.to_string());
+            let values = std::iter::once(("member", member)).chain(values);
+            w.create(COLLECTION, values).map(|_| ())
+        }
+    };
+    match id {
+        Some(id) => opened.write(id, record).await?,
+        None => opened.write_held(space, record).await?,
+    };
     Ok(())
 }
 
