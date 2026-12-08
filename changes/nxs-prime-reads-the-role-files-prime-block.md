@@ -1,7 +1,11 @@
 ---
-type: added
+type: feature
+tickets: [NXS-344]
 ---
-[en]
-v2's `nxs prime` now reads the `prime` block in the front matter of the session's role file (`factory/roles/<role>.md` in the working tree). When the block names `topics`, the decisions part holds only the decisions in force with one of those topics, plus every decision with the topic `all`; JSON adds `decision_topics` (the topics sorted, without repeats, then `all`) before `decisions`, and Markdown and the screen say which topics were applied under "Decisions in force". A role file that is missing, or a block that is invalid, no longer changes what is printed: `nxs prime` prints every decision in force, adds `role_file_error` (`role_file_missing` or `invalid_prime_block`, with a message naming the file and the key) to the role block, and exits 0. `tickets` and `limit` are checked but print no tickets part yet. A device, or a session without a role, reads no role file.
-[de]
-`nxs prime` in v2 liest jetzt den `prime`-Block im Front Matter der Rollendatei der Sitzung (`factory/roles/<rolle>.md` im Arbeitsverzeichnis). Nennt der Block `topics`, enthält der Entscheidungsteil nur die geltenden Entscheidungen mit einem dieser Themen sowie jede Entscheidung mit dem Thema `all`; JSON erhält `decision_topics` (die Themen sortiert, ohne Wiederholungen, dann `all`) vor `decisions`, und Markdown und der Bildschirm nennen unter „Decisions in force“ die angewandten Themen. Fehlt die Rollendatei oder ist der Block ungültig, ändert das die Ausgabe nicht mehr: `nxs prime` gibt alle geltenden Entscheidungen aus, ergänzt den Rollenblock um `role_file_error` (`role_file_missing` oder `invalid_prime_block`, mit einer Meldung, die Datei und Schlüssel nennt) und endet mit 0. `tickets` und `limit` werden geprüft, geben aber noch keinen Ticketteil aus. Ein Gerät oder eine Sitzung ohne Rolle liest keine Rollendatei.
+v2's `nxs prime` now reads the `prime` block in the front matter of the session's role file and prints only the decisions in force for the topics it names.
+
+## Problem
+`nxs prime` printed every decision in force to every session, whatever its role.
+
+## Use
+`nxs prime` reads the `prime` block in the front matter of the session's role file (`factory/roles/<role>.md` in the working tree). When the block names `topics`, the decisions part holds only the decisions in force with one of those topics, plus every decision with the topic `all`; JSON adds `decision_topics` (the topics sorted, without repeats, then `all`) before `decisions`, and Markdown and the screen say which topics were applied under "Decisions in force". A role file that is missing, or a block that is invalid, does not change what is printed: `nxs prime` prints every decision in force, adds `role_file_error` (`role_file_missing` or `invalid_prime_block`, with a message naming the file and the key) to the role block, and exits 0. `tickets` and `limit` are checked but print no tickets part yet. A device, or a session without a role, reads no role file.
