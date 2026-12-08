@@ -206,7 +206,7 @@ pub struct Migration {
 /// What [`Migration::start`] found.
 pub enum Started {
     /// A run to write, new or carried on.
-    Moving(Migration),
+    Moving(Box<Migration>),
     /// Nothing to write.
     Done(Migrated),
 }
@@ -286,14 +286,14 @@ impl Migration {
                 });
             }
         };
-        Ok(Started::Moving(Migration {
+        Ok(Started::Moving(Box::new(Migration {
             run,
             ops,
             flow: next.flow,
             memories: next.memories,
             next: next.next,
             phase: Phase::Ops,
-        }))
+        })))
     }
 
     /// The run's object id.
