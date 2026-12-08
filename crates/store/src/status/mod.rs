@@ -5,6 +5,7 @@
 /// once, in the same change as the note.
 pub const WRITE_ONCE: &[&str] = &["statusNote", "statusItem", "statusGoal"];
 
+mod check;
 pub mod draft;
 mod error;
 pub mod health;
