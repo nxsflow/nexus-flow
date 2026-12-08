@@ -1,7 +1,11 @@
 ---
-type: added
+type: feature
+tickets: [NXS-161]
 ---
-[en]
+`nxs request accept`, `decline`, `done` and `reopen` move a request through its statuses.
+
+## Problem
+A request could be created, listed and commented on, but not moved through its statuses.
+
+## Use
 `nxs request accept <request>` and `nxs request done <request>`, each with an optional `--comment`, and `nxs request decline <request> --reason <text>`, move a request addressed to the repository; `nxs request reopen <request> --reason <text>` reopens a declined or done request the repository asked. Each follows RFC 0009's table: accept takes an open request, decline an open or accepted one, done an accepted one, and reopen a declined or done one. Any other move, or one the other side takes, fails with `request_transition_not_allowed`, naming the request's status and the move; a decline or a reopen without a reason fails with `validation`. Each move writes an entry of kind `status` into the request's thread and prints the request as `nxs request show` does. A role session is refused with `forbidden`. The library seam has `Engine::request_transition`.
-[de]
-`nxs request accept <Anfrage>` und `nxs request done <Anfrage>`, jeweils mit optionalem `--comment`, und `nxs request decline <Anfrage> --reason <Text>` bewegen eine Anfrage an das Repository; `nxs request reopen <Anfrage> --reason <Text>` öffnet eine abgelehnte oder erledigte Anfrage des Repositorys wieder. Jeder Befehl folgt der Tabelle aus RFC 0009: accept nimmt eine offene Anfrage, decline eine offene oder angenommene, done eine angenommene und reopen eine abgelehnte oder erledigte. Jeder andere Wechsel, oder einer, den die andere Seite macht, scheitert mit `request_transition_not_allowed` und nennt den Status der Anfrage und den Wechsel; decline oder reopen ohne Grund scheitert mit `validation`. Jeder Wechsel schreibt einen Eintrag der Art `status` in den Verlauf der Anfrage und gibt die Anfrage aus wie `nxs request show`. Eine Rollen-Session wird mit `forbidden` abgewiesen. Die Bibliotheksschnittstelle hat `Engine::request_transition`.

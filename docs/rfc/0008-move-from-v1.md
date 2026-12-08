@@ -75,7 +75,7 @@ v1 keeps a workspace in `.nxs/` at the root of a repository (`crates/foundation/
 | `~/.nexusflow/workspaces.toml` | The v1 service's registry of workspaces | Read, to list the v1 workspaces of the machine (see "What the move reports"). Ends with the service. |
 | `~/.nexusflow/config.toml`, `machine.toml`, `sync-daemon.*`, `orders/`, `logs/`, `bin/`, the launchd agent | The v1 sync service | End with v1's sync (NEX-17). The move does not stop or uninstall the service; see "The installed base". |
 | The default MCP workspace under the platform data directory (`com.nxsflow.nxs/.nxs/`) | A full v1 workspace that belongs to no repository | Moved like any other, into a repository the team names (see "Workspaces outside a repository") |
-| `~/.config/nxf/config.toml`, `~/.cache/nxf/update-check.toml` | v1's self-update channel and hint cache | End with v1's binaries |
+| `~/.config/nxf/config.toml`, `~/.cache/nxf/update-check.toml` | v1's self-update channel and hint cache | Stay: v2's `nxs self-update` reads and writes the channel in the same file, so a user on beta stays on beta after the move and nothing is migrated (decided by the owner, NXS-364) |
 | The relay's stores (`stream_ops`, the prefix registry and machine presence, in SQLite, Postgres or DynamoDB) | A copy of each stream's op log, on the relay operator's machine | Not read and not changed. Every op the relay holds is in some replica, and each replica runs the move (see "Several devices"). Whoever runs the relay decides when to delete its data. |
 
 Nothing else in v1 persists data (`crates/` read on 2026-11-20). The goals, status notes and coordination spaces of v2 are new and have nothing in v1 to move.
@@ -167,7 +167,7 @@ Indexes, each with `scope: "space"`: `byOrigin` (**`origin`**), which finds an o
 
 **History is readable at once.** `nxs ticket history <key>` (RFC 0002) waits for R6 to read who signed each change. For the part of a ticket's history that comes from v1 it does not need to: it reads the ticket's migration records through `byTicket`, oldest first, with each op's v1 author, time and what it changed, and then the v2 changes once R6 lands. This adds a reader to RFC 0002's `history`, not a new command.
 
-**The records are write-once.** Like decisions, they are the record of what happened (RFC 0003, "Append-only"): the storage crate refuses every write to an existing `migrationRecord` object, and the collection declares R12 once NoCentralDB offers it, as the decision collections do. A `migrationRun` is not write-once: its `state`, `last`, `endedAt` and `report` change as the run goes on, and only `nxs migrate` writes them.
+**The records are write-once.** Like decisions, they are the record of what happened (RFC 0003, "Append-only"): the storage crate refuses every write to an existing `migrationRecord` object but one, and the collection declares R12 once NoCentralDB offers it, as the decision collections do. The one write is the withholding of a record by a late redaction (see "Redacted notes"): only the move's migration member makes it, it sets the record's `outcome` from `applied` to `withheld` and clears its `payload`, and it changes no other field (decided by the owner, NXS-377). A `migrationRun` is not write-once: its `state`, `last`, `endedAt` and `report` change as the run goes on, and only `nxs migrate` writes them.
 
 **Who created a moved ticket.** Once R6 lands, RFC 0002 flags a ticket whose `createdBy` differs from the signer of its create (`creator_mismatch`). A moved ticket's create is signed by a migration member and its `createdBy` names a v1 author, so the flag is not raised when `createdBy` starts with `v1:` and the signer's `spaceMember` record has the role `migration`.
 
@@ -267,6 +267,10 @@ The folder stays in git, untouched. From the move on, the factory records decisi
 ### Redacted notes
 
 v1's only way to take text back is to redact a note. A redacted note's body is not written into the space: the note is created deleted, with an empty body, and its migration records keep the op's metadata and signature but no `payload` (`outcome` `withheld`). The v1 data on disk stays the only copy of the text, so nothing is lost, and a text someone took back, perhaps because it held personal data (GENESIS.md, "What it must never do"), is not copied into every member's log, where NoCentralDB could not erase it (RFC 0003, "Personal data and erasure"; R13). A deleted item is different: deleting was not a redaction in v1, so its fields move and the ticket is deleted after them.
+
+**A late redaction.** A redaction can reach the space as a late op (see "Several devices"), after its note moved with its text. The catch-up's change of the redaction then empties the note's body and deletes it, and withholds the record of the note's `note_add`: its `outcome` becomes `withheld` and its `payload` is cleared, so the text is readable in no record of the space. This is the one write the store accepts to an existing record (see "The migration records"; decided by the owner, NXS-377).
+
+*Not taken:* keeping the records strictly append-only with a new record that marks the earlier one withheld, which leaves the text readable in the earlier record's `payload`; and deleting the earlier record and writing a withheld one in its place, which leaves a gap in the audit and is a write to the record too.
 
 ### Several devices
 
@@ -371,7 +375,7 @@ A `.nxs` line in `.gitignore` does not count.
 - `forgotten_memory`: every memory forgotten at the time of the move, which becomes no decision, with its key, last introduction and body, and when it was forgotten (see "Memories").
 - `v1_workspace_elsewhere`: every v1 workspace in `~/.nexusflow/workspaces.toml` and the default MCP workspace that has not moved, so a team finds the workspaces it has not run the move for.
 - `v1_binary`: every `nxf`, `nxm`, `nxc` or v1 `nxs` on `PATH`, with its version, and `v1_service`: whether v1's sync service still has the workspace registered (see "The installed base").
-- `mismatches`: what verifying found, empty unless `state` is a refusal with `verification_failed`.
+- `mismatches`: what verifying found, empty unless `state` is a refusal with `verification_failed`. Each is `{kind, item, field, v1, v2}`: `kind` is `ticket`, `note`, `memory`, `decision_file`, `closed` or `record`; `item` is the v1 id, the memory key, the path or the op id; `v1` and `v2` are the two values, or `null` where one side has none. The run keeps them in its `report`, so a later run refuses with them.
 
 Every array is present, empty when there is nothing to say, and ordered by `kind`, then by the report's own keys, bytewise. The codes of the errors are those above: `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed`, `v1_unreadable` and `verification_failed`.
 
@@ -450,6 +454,7 @@ This RFC is the migration. Each module RFC's "Migration" section gives the mappi
 ## Open questions
 
 None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers are written into the text above: how a done v1 item is found and is on main under "How the ops are replayed", how v1 binaries refuse to write under "The marker", forgotten memories under "Memories", and other plugins under "Workspaces the move refuses".
+- **v2 keeps the update channel where v1 keeps it** ("What v1 leaves on disk"). Decided by the owner on 2026-12-08 (NXS-364, question 1 (a)). Why: `nxs self-update` carries over from v1 (NXS-350), so a user's channel survives the move with no step in `nxs migrate`. *Not taken:* a new place under v2's own config, which `nxs migrate` would have to carry the channel to.
 
 ## History
 
@@ -458,3 +463,6 @@ None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers 
 - 2026-11-30: the owner's answer to NXS-220 (the code `v1_unreadable` for a workspace that exists but cannot be read) written into the text.
 - 2026-11-30: the owner's answer to NXS-278 (the run syncs the migration member through a relay of its own on loopback) written into the text.
 - 2026-12-04: the owner's answer to NXS-290 (the markers of a repository used with v1 whose `.nxs/` is absent, and `v1_markers` in the report of `nxs init`) written into the text.
+- 2026-12-08: the shape of a mismatch (`{kind, item, field, v1, v2}`) written into the report (NXS-186).
+- 2026-12-08: the owner's answer to NXS-364, question 1 (the update channel stays in `~/.config/nxf/config.toml`) written into the table of what v1 leaves on disk.
+- 2026-12-08: the owner's answer to NXS-377 (a late redaction withholds the record of its note, the one write the store accepts to an existing migration record) written into the text.

@@ -1,93 +1,118 @@
-# Changelog fragments (`changes/`)
+# Writing a change fragment (`changes/`)
 
-Every PR with **user impact** adds one fragment here. `cargo xtask version set <v>` folds the
-fragments into `release-notes.json` (the single-source feed that drives the GitHub release body,
-`self-update` notes, and the website changelog) and deletes them. Spec
-`docs/specs/release-management.md` §4.2.
+Every PR that changes what a user gets adds one **new** fragment here: `changes/<slug>.md`, in
+English. The release notes are drafted from the fragments, so a fragment is written for the person
+who reads them: what changed, why it matters to them, and what they do with it.
 
-A PR with **no** user impact needs no fragment when every path it touches is one whose change is no
-change to what a user gets — specs and runbooks under `docs/`, CI workflows, tests, `xtask/`, the
-repository's own prose (`README.md`, `AGENTS.md`, …). The `changelog-check` gate recognises that by
-itself, so a contribution from a fork goes green without anyone's help. The list is
-`NO_PRODUCT_IMPACT` in `xtask/src/changelog.rs`, each entry with its reason, and it is an
-allowlist: the guide pages under `crates/*/docs/`, the diagrams in `docs/architecture/`, every
-workflow that can publish, the files that define this gate, and everything else that reaches a user
-still need a fragment. For a change outside that list that genuinely has no user impact, a
-maintainer applies the `skip-changelog` label. Otherwise the gate is fail-closed: no fragment and
-no label ⇒ red, and the error names the paths that ship.
+## When a PR needs one
 
-## Format
+The `changes` check runs on every PR (`.github/workflows/changes.yml`, which only calls `cargo
+xtask changes check`). It fails when the PR touches a product path and adds no new fragment.
+Editing an existing fragment does not count as a new one.
 
-One file per PR: `changes/<slug>.md`.
+No fragment is needed when every path the PR touches is on the allowlist: docs, the factory
+(`factory/`), tests, CI, the repository's tooling (`xtask/`) and its own prose (`README.md`,
+`AGENTS.md`, …). The list is `NO_PRODUCT_IMPACT` in `xtask/src/changes.rs`, each entry with its
+reason. It is an allowlist: the guide pages under `crates/*/docs/`, the diagrams in
+`docs/architecture/`, every workflow that can publish, the files that define this check, and
+everything else that reaches a user still need a fragment.
 
-```markdown
----
-type: added            # added | changed | fixed | removed   (required)
----
-[en]
-English, user-facing. One or more lines.
-[de]
-Deutsch, nutzerseitig. Eine oder mehrere Zeilen.
-```
+For a change outside the allowlist that has no product impact, a maintainer applies the
+`skip-changes` label. The label waives the new fragment; it never waives the schema: every
+fragment under `changes/` must parse on every PR.
 
-- **`type`** (required): `added` | `changed` | `fixed` | `removed`. Renders under the headings
-  Added/Changed/Fixed/Removed (EN) · Neu/Geändert/Behoben/Entfernt (DE).
-- **`[en]` and `[de]`** (both required, non-empty): the user-facing text. A missing or empty
-  language section is rejected loudly (TB-12 — the feed and the landing page are bilingual).
-
-Validate locally before pushing:
+Check locally before you push (the check reads commits, so commit the fragment first):
 
 ```bash
-cargo xtask changelog check origin/main
+git fetch origin v2
+cargo xtask changes check origin/v2
+cargo xtask changes validate          # only the schema of every fragment
 ```
 
-## Optional: a curated stable rollup (`changes/stable/<version>/`)
-
-The stable ring is the **net difference between two stable states**, and `cargo xtask changelog
-aggregate` builds it by unioning every beta fragment in the window. That is the right answer while
-stable follows beta closely. It is the wrong answer when stable has fallen far behind: promoting
-0.35.0 → 0.63.0 unioned 74 fragments from 33 versions into 201 KiB of beta-voice prose — a
-changelog nobody reads and a `self-update` payload nobody wants.
-
-So a version MAY carry a **curated rollup**: one directory, `changes/stable/<version>/`, holding
-ordinary fragments (same frontmatter, same `[en]`/`[de]`, same optional `facade:`/`migration`).
-When it exists, those fragments ARE the stable entry's items — `aggregate` renders them and
-`promote` writes them, so the manifest and the website say the same thing.
-
-- **Write it for someone upgrading, not for someone following.** Condense every beta refinement of
-  one feature into one line, in the voice of the release, and leave the per-version detail on the
-  releases page where it already lives.
-- **It is items, not rendered copy.** That is deliberate: `notes` stays derived from `items`, so
-  `cargo xtask changelog rerender --check` keeps holding that derivation and a re-promote
-  reproduces the same result — unlike hand-editing `notes.{en,de}`, which
-  `docs/specs/release-management.md` §5.2 warns against for exactly that reason.
-- **It is read non-recursively-safe.** `changes/*.md` is the pending-fragment scan and never
-  descends, so a rollup can never be mistaken for a fragment or consumed by `version set`.
-- **Absent is the normal case.** A one- or two-version stable jump needs no curation.
-
-Flagging intra-window churn `unreleased: true` (above) stays the first tool — prefer it where an
-item genuinely never mattered to a stable user. Curation is for what DID matter and simply needs
-saying once instead of eleven times.
-
-## Optional: migration note (major bumps)
-
-A fragment MAY carry a migration note describing what happens **automatically vs manually** on
-upgrade. Both languages are required if either is present:
+## The format
 
 ```markdown
-[migration.en]
-What's automatic / what's manual, EN.
-[migration.de]
-Automatik / Handarbeit, DE.
+---
+type: feature
+tickets: [NXS-357]
+---
+Fragments are written in English, with the sections their type requires.
+
+## Problem
+What a user could not do, or what went wrong for them, before this change.
+
+## Use
+How they use it now: the command, the flag, the file, with an example.
 ```
 
-On a real major bump (new major ≥ 1, increased vs the current version) at least one fragment in
-the release window must carry a migration note; in 0.x none is required.
+The frontmatter:
 
-## The facade verdict (`facade:`) — required when you touch a consumed surface
+- **`type`** (required): one of `breaking`, `feature`, `fix`, `deprecation`, `security`,
+  `internal`.
+- **`tickets`** (required): the tickets the change belongs to, as a list with at least one entry,
+  such as `[NXS-357]` or `[NXS-357, NXS-359]`. Older fragments name `NEX-<n>` tickets or nxf ids;
+  they keep them as written.
+- **`introduced`** (required for a `fix`, forbidden for every other type): whether a release
+  carried the bug. `cycle` when no release carried it (it came and went in the current cycle), or
+  the newest released version that shipped it, such as `0.224.0`. The release notes need exactly
+  that: a fix is news to a reader of the previous release only if that release had the bug.
+- **`facade`** (see below): `none`, `changed` or `breaking`.
 
-Three crates are **consumed library surfaces**: an embedding consumer (manufakt, app-foundations)
-pins them by git tag in lockstep and compiles against their `pub` API (spec §4.3/§4.4).
+No other key is accepted.
+
+The body starts with the **summary**: the text before the first section, one or two sentences on
+what changed. Then come the sections the type requires, as `## <Section>` headings, each with text.
+A type has exactly its required sections; any other heading is refused.
+
+| `type` | When | Sections |
+| --- | --- | --- |
+| `feature` | Something new a user can do, or an existing thing that does more. | `## Problem`, `## Use` |
+| `breaking` | A change after which something a user did before stops working, or works differently. | `## Problem`, `## Use`, `## Migration` |
+| `fix` | A bug is gone. | `## Symptom`, `## When`, `## Cause`, `## Fix` |
+| `deprecation` | Something still works but will go; say what replaces it. | summary only |
+| `security` | A security fix or upgrade, such as a dependency with an advisory. | summary only |
+| `internal` | A change a user does not see but the PR needs a fragment for. | summary only |
+
+What goes into the sections:
+
+- **Problem**: what was missing or hard before, from the user's side.
+- **Use**: how to use the change now. Name the commands, flags and files.
+- **Migration**: what a user has to do on upgrade, and what happens by itself.
+- **Symptom**: what the user saw: the error, the wrong output, the hang.
+- **When**: the conditions under which it happened.
+- **Cause**: why it happened, in a sentence or two.
+- **Fix**: what the product does now.
+
+A fix example:
+
+```markdown
+---
+type: fix
+tickets: [NXS-317]
+introduced: cycle
+---
+`nxs sync` no longer times out with changes counted as unconfirmed that the relay has already
+confirmed.
+
+## Symptom
+`nxs sync` timed out and reported changes as unconfirmed.
+
+## When
+Another command still had the same database open, and its push was answered while `nxs sync`
+opened it.
+
+## Cause
+The database kept counting the changes the other connection had already confirmed.
+
+## Fix
+`nxs sync` opens the database again once it has stayed connected with nothing behind and the same
+changes unconfirmed for two seconds, and then finishes.
+```
+
+## The facade verdict (`facade:`)
+
+Three crates are consumed library surfaces: an embedding consumer pins them by git tag and compiles
+against their `pub` API.
 
 | Surface | Directory |
 | --- | --- |
@@ -95,86 +120,15 @@ pins them by git tag in lockstep and compiles against their `pub` API (spec §4.
 | `nexus-chat` | `crates/chat/` |
 | `nexus-memory` | `crates/memory/` |
 
-Plus one **contract-critical crate** outside them: `crates/foundation/` — the substrate all three
-run on. Its `validate_author`/`is_attributable` is what every public write entry point of all three
-delegates to, its store carries the append-time attributability assert, and its error kinds are the
-ones those entry points return.
+Plus one contract-critical crate: `crates/foundation/`, the substrate all three run on.
 
-**If your PR's diff touches any of those, every fragment your PR adds or modifies must carry an
-explicit `facade:` value.** That includes **deleting** a file from one of those trees, or moving one
-out of it — removing public API is a contract change like any other. `changelog-check` is
-fail-closed on it:
+**When your PR touches any of those, every fragment it adds or modifies must carry `facade:`.**
+That includes deleting a file there, or moving one out. The `changes` check is fail-closed on it.
 
-```markdown
----
-type: changed
-facade: none           # none | changed | breaking   (required when a consumed surface is touched)
-security: true         # optional; marks a security fix
----
-```
+- **`facade: none`**: checked; the consumed contract does not move.
+- **`facade: changed`**: the API moved and stayed backward-compatible.
+- **`facade: breaking`**: a backward-incompatible change, including a behavioural one: an input
+  that was accepted and now errors is a break even though every signature is the same.
 
-- **`facade: none`** — checked; the consumed contract does not move. A verdict, not a shrug.
-- **`facade: changed`** — the API moved but stayed backward-compatible.
-- **`facade: breaking`** — a backward-incompatible change, **including a behavioural one**: an
-  input that used to be accepted and now errors is a break even though every signature is
-  identical. By the §4.3 contract this may ship **only in a minor** (the break axis) — `cargo
-  xtask version set` fail-closes a **patch** bump carrying one, the changelog-side mirror of the
-  `cargo-semver-checks` gate. So `facade: breaking` appears, by construction, only in a minor.
-- **`security: true`** — surfaced in the feed (and the Facade Contract section when combined with
-  a facade flag) so security patches can be prioritized and fast-tracked on the patch lane
-  (§4.4/§4.5).
-
-### Why the verdict is mandatory there
-
-`cargo-semver-checks` diffs the API *shape*, so it cannot see that `create(…, "")` went from `Ok`
-to `Err`. The axis gate only fires on a fragment that *carries* `facade: breaking`. An **omitted**
-marker was therefore indistinguishable from "checked, no impact" — and twice on 2026-08-09 (PRs
-#311 and #314) a behavioural break at 26 public write entry points passed both gates green and was
-caught only by hand. The rule cannot detect a break; it makes sure someone is asked.
-
-`facade: none` is an assertion about the **PR**, not about the release: it satisfies the gate and
-is then dropped at fold time, so the feed's `facade` field keeps carrying only `changed` /
-`breaking` for consumers that parse it. `facade`/`security` are omitted from the feed JSON when
-unset — existing `release-notes.json` entries are unaffected.
-
-A PR with **no** user impact still opts out with `skip-changelog`, which bypasses this rule too —
-deliberately: applying a label is a human act on the record, not a silent omission.
-
-## Optional: beta-only churn flag (`unreleased`)
-
-Stable release notes are the **net diff between two stable states**, not a union of every beta
-fragment. When a change only ever mattered inside the beta ring — it fixes or reverts something that
-was itself introduced **and** resolved between two stable promotes, so a stable user never saw it —
-flag it so the stable rollup leaves it out while the beta ring keeps the full, append-only truth:
-
-```markdown
----
-type: fixed
-unreleased: true       # optional, orthogonal to type/facade/security; default off
----
-```
-
-- **`unreleased: true`** — omit this item from the stable aggregate (`cargo xtask changelog
-  aggregate`); it still appears in the beta ring. Typical case: a fix for a regression that only
-  existed in beta, or the follow-up fix of an introduce-then-fix pair inside one stable window
-  (flag the `fixed`, keep the final `added`).
-- The promoter may also set the flag **retroactively** on a beta item in `release-notes.json` when
-  intra-window churn only becomes apparent at promote time — a reproducible signal, unlike a
-  hand-edit of the rendered notes (which a re-promote would overwrite).
-- Optional, default off, omitted from the feed JSON when unset — existing entries are unaffected.
-
-## Example
-
-```markdown
----
-type: changed
-facade: changed
-security: true
----
-[en]
-Hardened workspace-path resolution in the embedding handle against a traversal edge case. The
-public API is unchanged in shape; callers need no changes.
-[de]
-Die Workspace-Pfadauflösung im Embedding-Handle gegen einen Traversal-Sonderfall gehärtet. Die
-öffentliche API bleibt in der Form unverändert; Aufrufer müssen nichts anpassen.
-```
+`cargo-semver-checks` sees the API's shape, not its behaviour, so this verdict is the only place a
+behavioural break is stated. The `skip-changes` label waives it along with the new fragment.

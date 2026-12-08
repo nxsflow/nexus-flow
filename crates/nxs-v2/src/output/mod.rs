@@ -8,7 +8,7 @@ use serde::Serialize;
 
 mod style;
 
-pub use style::Style;
+pub use style::{Style, Zone};
 
 /// How a command's result is printed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
