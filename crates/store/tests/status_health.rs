@@ -83,18 +83,54 @@ fn counts(
 fn every_verdict_branch() {
     // (what the row shows, open, in_progress, ready, done_in_period, overdue, flagged, waiting, verdict)
     let table: &[(&str, Counts, Verdict)] = &[
-        ("no work at all", counts(0, 0, 0, 0, 0, 0, 0), Verdict::NoWork),
-        ("open work, none moving", counts(2, 0, 0, 0, 0, 0, 0), Verdict::OffTrack),
-        ("open work, none moving, also overdue", counts(2, 0, 0, 0, 1, 0, 0), Verdict::OffTrack),
+        (
+            "no work at all",
+            counts(0, 0, 0, 0, 0, 0, 0),
+            Verdict::NoWork,
+        ),
+        (
+            "open work, none moving",
+            counts(2, 0, 0, 0, 0, 0, 0),
+            Verdict::OffTrack,
+        ),
+        (
+            "open work, none moving, also overdue",
+            counts(2, 0, 0, 0, 1, 0, 0),
+            Verdict::OffTrack,
+        ),
         ("overdue", counts(2, 1, 0, 0, 1, 0, 0), Verdict::AtRisk),
         ("flagged", counts(2, 1, 0, 0, 0, 1, 0), Verdict::AtRisk),
-        ("waiting for the owner", counts(2, 1, 0, 0, 0, 0, 1), Verdict::AtRisk),
-        ("ready work lying idle", counts(2, 0, 1, 0, 0, 0, 0), Verdict::AtRisk),
+        (
+            "waiting for the owner",
+            counts(2, 1, 0, 0, 0, 0, 1),
+            Verdict::AtRisk,
+        ),
+        (
+            "ready work lying idle",
+            counts(2, 0, 1, 0, 0, 0, 0),
+            Verdict::AtRisk,
+        ),
         ("in progress", counts(2, 1, 0, 0, 0, 0, 0), Verdict::OnTrack),
-        ("ready while in progress", counts(2, 1, 1, 0, 0, 0, 0), Verdict::OnTrack),
-        ("ready and done in the period", counts(2, 0, 1, 1, 0, 0, 0), Verdict::OnTrack),
-        ("open work and done in the period", counts(1, 0, 0, 1, 0, 0, 0), Verdict::OnTrack),
-        ("only done in the period", counts(0, 0, 0, 3, 0, 0, 0), Verdict::OnTrack),
+        (
+            "ready while in progress",
+            counts(2, 1, 1, 0, 0, 0, 0),
+            Verdict::OnTrack,
+        ),
+        (
+            "ready and done in the period",
+            counts(2, 0, 1, 1, 0, 0, 0),
+            Verdict::OnTrack,
+        ),
+        (
+            "open work and done in the period",
+            counts(1, 0, 0, 1, 0, 0, 0),
+            Verdict::OnTrack,
+        ),
+        (
+            "only done in the period",
+            counts(0, 0, 0, 3, 0, 0, 0),
+            Verdict::OnTrack,
+        ),
     ];
     for (row, counts, verdict) in table {
         assert_eq!(counts.verdict(), *verdict, "{row}");
@@ -103,7 +139,12 @@ fn every_verdict_branch() {
 
 #[test]
 fn verdicts_and_healths_print_as_the_rfc_names_them() {
-    let verdicts = [Verdict::OnTrack, Verdict::AtRisk, Verdict::OffTrack, Verdict::NoWork];
+    let verdicts = [
+        Verdict::OnTrack,
+        Verdict::AtRisk,
+        Verdict::OffTrack,
+        Verdict::NoWork,
+    ];
     let names: Vec<_> = verdicts.iter().map(|v| v.as_str()).collect();
     assert_eq!(names, ["on_track", "at_risk", "off_track", "no_work"]);
     let healths = [Health::OnTrack, Health::AtRisk, Health::OffTrack];
@@ -115,7 +156,14 @@ fn verdicts_and_healths_print_as_the_rfc_names_them() {
         HealthBasis::NoWorkForGoals,
     ];
     let names: Vec<_> = bases.iter().map(|b| b.as_str()).collect();
-    assert_eq!(names, ["no_coordination_space", "no_goal_in_focus", "no_work_for_goals"]);
+    assert_eq!(
+        names,
+        [
+            "no_coordination_space",
+            "no_goal_in_focus",
+            "no_work_for_goals"
+        ]
+    );
 }
 
 #[test]
@@ -124,20 +172,32 @@ fn the_counts_of_a_goal() {
         open("g"),
         in_progress("g"),
         ready("g"),
-        HealthTicket { blocked: true, ..open("g") },
+        HealthTicket {
+            blocked: true,
+            ..open("g")
+        },
         HealthTicket {
             due: Some("2026-12-08T04:59:59Z".to_owned()),
             ..open("g")
         },
         // Due at `until` is not before it.
-        HealthTicket { due: Some(UNTIL.to_owned()), ..open("g") },
+        HealthTicket {
+            due: Some(UNTIL.to_owned()),
+            ..open("g")
+        },
         HealthTicket {
             flags: vec!["holder_gone".to_owned()],
             ..in_progress("g")
         },
         // A flag the rule does not name does not count.
-        HealthTicket { flags: vec!["other".to_owned()], ..open("g") },
-        HealthTicket { waits_for_owner: true, ..open("g") },
+        HealthTicket {
+            flags: vec!["other".to_owned()],
+            ..open("g")
+        },
+        HealthTicket {
+            waits_for_owner: true,
+            ..open("g")
+        },
         closed("g", "done", SINCE),
         closed("g", "done", UNTIL),
         // Closed before the period, after it, or not as done.
@@ -152,9 +212,15 @@ fn the_counts_of_a_goal() {
             ..closed("g", "done", "2026-12-01T00:00:00Z")
         },
         // Archived, or ranking by another goal or by none.
-        HealthTicket { archived: true, ..in_progress("g") },
+        HealthTicket {
+            archived: true,
+            ..in_progress("g")
+        },
         in_progress("other"),
-        HealthTicket { focus_goal: None, ..in_progress("g") },
+        HealthTicket {
+            focus_goal: None,
+            ..in_progress("g")
+        },
     ];
     let note = health(Some(&goals(&["g"])), &tickets, &period());
     assert_eq!(note.goals.len(), 1);
@@ -210,7 +276,11 @@ fn goal_two_off_track_makes_the_note_off_track() {
     let verdicts: Vec<_> = note.goals.iter().map(|g| (g.position, g.verdict)).collect();
     assert_eq!(
         verdicts,
-        [(1, Verdict::OnTrack), (2, Verdict::OffTrack), (3, Verdict::OnTrack)]
+        [
+            (1, Verdict::OnTrack),
+            (2, Verdict::OffTrack),
+            (3, Verdict::OnTrack)
+        ]
     );
 }
 
