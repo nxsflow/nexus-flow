@@ -224,11 +224,24 @@ fn a_mismatch_sets_verification_failed_and_lists_the_v1_and_the_space_value() {
     assert_eq!(refused.code(), Some("verification_failed"));
     assert_eq!(stored_state(&repo.device(), &run), "verificationFailed");
 
+    // The space changes back since: a second run still refuses with the mismatches the run
+    // stored, not with what the space holds now.
+    let device = repo.device();
+    block_on(tickets::update(
+        &device,
+        &key,
+        TicketUpdate {
+            set: vec![("title".to_owned(), "Dark mode".to_owned())],
+            ..TicketUpdate::default()
+        },
+    ))
+    .unwrap();
+    drop(device);
     match repo.migrate().unwrap_err() {
         MigrateError::VerificationFailed { mismatches, .. } => {
             assert_eq!(
                 mismatches, expected,
-                "a second run refuses with the mismatches"
+                "a second run refuses with the mismatches the run stored"
             )
         }
         other => panic!("refused with {other}"),
