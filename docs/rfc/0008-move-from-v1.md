@@ -371,7 +371,7 @@ A `.nxs` line in `.gitignore` does not count.
 - `forgotten_memory`: every memory forgotten at the time of the move, which becomes no decision, with its key, last introduction and body, and when it was forgotten (see "Memories").
 - `v1_workspace_elsewhere`: every v1 workspace in `~/.nexusflow/workspaces.toml` and the default MCP workspace that has not moved, so a team finds the workspaces it has not run the move for.
 - `v1_binary`: every `nxf`, `nxm`, `nxc` or v1 `nxs` on `PATH`, with its version, and `v1_service`: whether v1's sync service still has the workspace registered (see "The installed base").
-- `mismatches`: what verifying found, empty unless `state` is a refusal with `verification_failed`.
+- `mismatches`: what verifying found, empty unless `state` is a refusal with `verification_failed`. Each is `{kind, item, field, v1, v2}`: `kind` is `ticket`, `note`, `memory`, `decision_file`, `closed` or `record`; `item` is the v1 id, the memory key, the path or the op id; `v1` and `v2` are the two values, or `null` where one side has none. The run keeps them in its `report`, so a later run refuses with them.
 
 Every array is present, empty when there is nothing to say, and ordered by `kind`, then by the report's own keys, bytewise. The codes of the errors are those above: `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed`, `v1_unreadable` and `verification_failed`.
 
@@ -458,3 +458,4 @@ None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers 
 - 2026-11-30: the owner's answer to NXS-220 (the code `v1_unreadable` for a workspace that exists but cannot be read) written into the text.
 - 2026-11-30: the owner's answer to NXS-278 (the run syncs the migration member through a relay of its own on loopback) written into the text.
 - 2026-12-04: the owner's answer to NXS-290 (the markers of a repository used with v1 whose `.nxs/` is absent, and `v1_markers` in the report of `nxs init`) written into the text.
+- 2026-12-08: the shape of a mismatch (`{kind, item, field, v1, v2}`) written into the report (NXS-186).
