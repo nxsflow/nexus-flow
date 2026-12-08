@@ -356,8 +356,10 @@ fn the_health_is_computed_from_the_goals_in_focus_or_says_why_there_is_none() {
 #[test]
 fn the_template_is_named_with_whether_it_exists() {
     let repo = Repo::new("status-draft-template");
-    let missing = repo.ok(&WHOLE);
+    // `nxs init` installs the shipped template; without it, the draft says it is missing.
     let path = repo.base.join("repo/factory/status-note.md");
+    let _ = fs::remove_file(&path);
+    let missing = repo.ok(&WHOLE);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, "# The note\n").unwrap();
 

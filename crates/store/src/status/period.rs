@@ -3,7 +3,17 @@
 //! hours before `until`; `date` is the option given, or else the day `until` falls on in the
 //! note's time zone.
 
+use std::collections::BTreeSet;
+
 use super::StatusError;
+use crate::decisions::date::civil;
+use crate::tickets::time::{at, seconds};
+
+/// The zones the day can be counted in.
+const ZONES: [&str; 2] = ["UTC", "Etc/UTC"];
+
+/// A day, in seconds.
+const DAY: i64 = 86_400;
 
 /// A note of the repository space as the period reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,8 +29,12 @@ pub struct NoteUntil {
 /// The `until` of the newest note among `notes` that no note corrects: the latest `until`, as
 /// text, since `nxs` writes them in UTC; `None` when there is none.
 pub fn newest_until(notes: &[NoteUntil]) -> Option<String> {
-    let _ = notes;
-    todo!()
+    let corrected: BTreeSet<&str> = notes.iter().filter_map(|n| n.corrects.as_deref()).collect();
+    notes
+        .iter()
+        .filter(|n| !corrected.contains(n.id.as_str()))
+        .map(|n| n.until.clone())
+        .max()
 }
 
 /// The period `since` to `until`, both RFC 3339 in UTC to the second: `until` is `now`; `since`
@@ -31,20 +45,61 @@ pub fn period(
     newest: Option<&str>,
     now: &str,
 ) -> Result<(String, String), StatusError> {
-    let _ = (since, newest, now);
-    todo!()
+    let time = |field: &'static str, text: &str| {
+        seconds(text).ok_or_else(|| StatusError::NotATime {
+            field,
+            text: text.to_owned(),
+        })
+    };
+    let until = time("now", now)?;
+    let since = match (since, newest.and_then(seconds)) {
+        (Some(since), _) => time("since", since)?,
+        (None, Some(newest)) => newest,
+        (None, None) => until - DAY,
+    };
+    if since >= until {
+        return Err(StatusError::SinceNotBeforeUntil {
+            since: at(since),
+            until: at(until),
+        });
+    }
+    Ok((at(since), at(until)))
 }
 
 /// The machine's local IANA zone: `TZ`, else the zone `/etc/localtime` links to, else `UTC`.
 pub fn local_zone() -> String {
-    todo!()
+    if let Some(zone) = std::env::var("TZ")
+        .ok()
+        .map(|tz| tz.trim_start_matches(':').to_owned())
+        .filter(|tz| !tz.is_empty())
+    {
+        return zone;
+    }
+    std::fs::read_link("/etc/localtime")
+        .ok()
+        .and_then(|target| {
+            let target = target.to_string_lossy().into_owned();
+            target
+                .split_once("zoneinfo/")
+                .map(|(_, zone)| zone.to_owned())
+        })
+        .unwrap_or_else(|| "UTC".to_owned())
 }
 
 /// The day `until`, RFC 3339 in UTC, falls on in the IANA zone `zone`, `YYYY-MM-DD`; an unknown
 /// zone is refused.
 pub fn day_in(until: &str, zone: &str) -> Result<String, StatusError> {
-    let _ = (until, zone);
-    todo!()
+    if !ZONES.contains(&zone) {
+        return Err(StatusError::UnknownTimeZone {
+            zone: zone.to_owned(),
+        });
+    }
+    let seconds = seconds(until).ok_or_else(|| StatusError::NotATime {
+        field: "until",
+        text: until.to_owned(),
+    })?;
+    let (year, month, day) = civil(seconds.div_euclid(DAY));
+    Ok(format!("{year:04}-{month:02}-{day:02}"))
 }
 
 #[cfg(test)]

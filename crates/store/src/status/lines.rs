@@ -89,6 +89,81 @@ pub fn gather(
     queue: &[Ticket],
     span: &Period,
 ) -> Vec<StatusItem> {
-    let _ = (tickets, decided, queue, span);
-    todo!()
+    let within = |time: &Option<String>| {
+        time.as_deref()
+            .is_some_and(|t| t > span.since.as_str() && t <= span.until.as_str())
+    };
+    let mut closed: Vec<&Ticket> = tickets
+        .iter()
+        .filter(|t| t.status == "closed" && within(&t.closed_at))
+        .collect();
+    closed.sort_by(|a, b| a.closed_at.cmp(&b.closed_at));
+    let mut changed: Vec<&Ticket> = tickets
+        .iter()
+        .filter(|t| t.status != "closed" && within(&t.updated_at))
+        .collect();
+    changed.sort_by(|a, b| a.updated_at.cmp(&b.updated_at));
+    let blocked = tickets.iter().filter(|t| {
+        t.derived
+            .flags
+            .iter()
+            .any(|f| BLOCKING.contains(&f.as_str()))
+    });
+    let mut items = Vec::new();
+    push(
+        &mut items,
+        ItemKind::Changed,
+        closed.into_iter().chain(changed),
+        None,
+    );
+    push(&mut items, ItemKind::Waits, queue.iter(), Some(true));
+    for (decision, position) in decided.iter().zip(1..) {
+        items.push(StatusItem {
+            kind: ItemKind::Decided,
+            position,
+            text: cut(&decision.title),
+            target: Some(ItemTarget::Decision(DecisionTarget {
+                id: decision.id.clone(),
+                label: decision.handle.clone(),
+                in_force: decision.in_force,
+            })),
+            open: None,
+        });
+    }
+    push(&mut items, ItemKind::Blocked, blocked, None);
+    items
+}
+
+/// Adds a line of `kind` for each of `tickets`, in their order, to `items`.
+fn push<'a>(
+    items: &mut Vec<StatusItem>,
+    kind: ItemKind,
+    tickets: impl Iterator<Item = &'a Ticket>,
+    open: Option<bool>,
+) {
+    for (ticket, position) in tickets.zip(1..) {
+        items.push(StatusItem {
+            kind,
+            position,
+            text: cut(&ticket.title),
+            target: Some(ItemTarget::Ticket(TicketTarget {
+                id: ticket.id.clone(),
+                label: ticket.key.clone(),
+                status: ticket.status.clone(),
+                done: ticket.derived.done,
+                on_main: ticket.derived.on_main,
+            })),
+            open,
+        });
+    }
+}
+
+/// `text` on one line, cut to [`TEXT_LIMIT`] characters.
+fn cut(text: &str) -> String {
+    text.lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(TEXT_LIMIT)
+        .collect()
 }
