@@ -59,6 +59,11 @@ pub(crate) fn seconds(text: &str) -> Option<i64> {
     Some(days * 86_400 + clock - offset)
 }
 
+/// The instant `seconds` after the epoch, RFC 3339 in UTC to the second.
+pub(crate) fn at(seconds: i64) -> String {
+    instant(u64::try_from(seconds).unwrap_or(0), None)
+}
+
 /// `HH:MM` as seconds.
 fn offset_of(hm: &str) -> Option<i64> {
     Some(hm.get(0..2)?.parse::<i64>().ok()? * 3600 + hm.get(3..5)?.parse::<i64>().ok()? * 60)

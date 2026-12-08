@@ -8,6 +8,7 @@ mod init;
 pub mod install;
 pub mod merge_gate;
 mod requests;
+mod status;
 mod tickets;
 mod usage;
 mod wrong_space;
@@ -46,6 +47,12 @@ pub use nexus_flow_store::session::{
 };
 pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};
 pub use nexus_flow_store::space_kind::{SpaceKind, WrongSpace};
+pub use nexus_flow_store::status::draft::{DraftGoal, DraftOptions, StatusDraft, Template};
+pub use nexus_flow_store::status::health::{Counts, Health, HealthBasis, Verdict};
+pub use nexus_flow_store::status::lines::{
+    DecisionTarget, ItemKind, ItemTarget, StatusItem, TicketTarget,
+};
+pub use nexus_flow_store::status::StatusError;
 pub use nexus_flow_store::subscribe::{Change, Origin, Subscription};
 pub use nexus_flow_store::sync::{Behind, SpaceBehind, SpaceRefused, SyncError, SyncStatus};
 pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};

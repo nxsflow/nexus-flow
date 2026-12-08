@@ -37,6 +37,7 @@ mod work;
 pub use archive::{archive, unarchive, ArchiveReason, BatchResult, RootOutcome};
 pub use branch::branch;
 pub use create::create;
+pub(crate) use create::repository as repository_space;
 pub use error::TicketError;
 pub use history::{history, History, V1Change, WAITS_FOR};
 pub use lifecycle::{claim, close, reopen};

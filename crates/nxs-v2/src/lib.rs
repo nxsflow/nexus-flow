@@ -102,6 +102,9 @@ enum Command {
     /// Add a goal to the coordination space, change its status, or edit it.
     #[command(subcommand)]
     Goal(cmd::goal::GoalCommand),
+    /// Gather the facts of the repository's status note from the local copy.
+    #[command(subcommand)]
+    Status(cmd::status::StatusCommand),
     /// Create a ticket, change one, link work to one, add a note to one, or show one.
     #[command(subcommand)]
     Ticket(cmd::ticket::TicketCommand),
@@ -227,6 +230,7 @@ fn dispatch(
             return cmd::request::run(dir, options, command, format, stdin, out)
         }
         Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
+        Command::Status(command) => return cmd::status::run(dir, options, command, format),
         Command::Init => return cmd::init::run(dir, options, format),
         Command::Account(command) => {
             cmd::account::run(dir, options, command).map(|r| (format.render(&r), 0))

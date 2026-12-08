@@ -117,7 +117,7 @@ async fn parent(
 }
 
 /// The repository space: the first open space, which must be held.
-pub(super) fn repository(opened: &Opened) -> Result<(SpaceId, &Space), TicketError> {
+pub(crate) fn repository(opened: &Opened) -> Result<(SpaceId, &Space), TicketError> {
     match opened.spaces().first() {
         Some((id, Some(space))) => Ok((*id, space)),
         Some((id, None)) => Err(TicketError::NotHeld { space: *id }),
