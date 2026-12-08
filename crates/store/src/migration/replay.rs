@@ -29,8 +29,10 @@ use crate::tickets::keys::{self, KeyError, TICKETS};
 use crate::write::{Write, WriteError};
 
 mod notes;
+mod resume;
 
 pub use notes::{moved_notes, MovedNote, NoteChange};
+pub use resume::{notes_by_ticket, resume, Resumed, ShownNote};
 
 /// The collection of a run.
 const RUNS: &str = "migrationRun";

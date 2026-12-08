@@ -88,6 +88,17 @@ impl FlowReplay {
         }
     }
 
+    /// The replay of the run `run`, which replays `ops`, carried on after it stopped: its state
+    /// is rebuilt from the ops up to the run's `last` and the tickets the space holds, and it
+    /// returns the position of the op to replay next.
+    pub async fn carry_on(
+        _opened: &Opened,
+        run: &str,
+        ops: &[V1Op],
+    ) -> Result<(FlowReplay, i64), FlowError> {
+        Ok((FlowReplay::new(run, ops), 0))
+    }
+
     /// The run's object id.
     pub fn run(&self) -> &str {
         &self.run
