@@ -29,17 +29,21 @@ use crate::tickets::keys::{self, KeyError, TICKETS};
 use crate::write::{Write, WriteError};
 
 mod notes;
+mod resume;
+mod runs;
 
 pub use notes::{moved_notes, MovedNote, NoteChange};
+pub use resume::{notes_by_ticket, resume, Resumed, ShownNote};
+pub use runs::{end_run, runs, set_member, set_state, StoredRun};
 
 /// The collection of a run.
-const RUNS: &str = "migrationRun";
+pub(super) const RUNS: &str = "migrationRun";
 /// The collection of the records.
-const RECORDS: &str = "migrationRecord";
+pub(super) const RECORDS: &str = "migrationRecord";
 /// The collection of the notes.
-const NOTES: &str = "ticketsNote";
+pub(super) const NOTES: &str = "ticketsNote";
 /// The records by run, in position order.
-const BY_RUN: &str = "byRun";
+pub(super) const BY_RUN: &str = "byRun";
 /// The tickets by v1 id.
 const BY_V1_ID: &str = "byV1Id";
 /// The prefix that tells a v1 author from a member id (RFC 0002, "Who created a ticket").
@@ -304,7 +308,8 @@ pub async fn start_run(opened: &Opened, start: RunStart) -> Result<String, Repla
     Ok(run.expect("the run is created in the change").to_string())
 }
 
-/// Writes `replayed` into the repository space of `opened` as one change of the move.
+/// Writes `replayed` into the repository space of `opened` as one change of the move, which also
+/// sets the run's `last` to the op's position, so a run that stops carries on from the op after it.
 pub async fn write(
     opened: &Opened,
     moved: &mut MovedTickets,
@@ -364,6 +369,7 @@ pub async fn write(
             }
             let ticket = replayed.ticket.as_ref().map(|v1_id| tickets[v1_id]);
             record(w, &replayed.record, run, ticket)?;
+            w.update(RUNS, run, [("last", Value::from(replayed.record.position))])?;
             Ok(())
         })
         .await?;
@@ -470,6 +476,11 @@ pub struct StoredRecord {
     pub kind: String,
     pub item: String,
     pub outcome: Outcome,
+    pub provenance: Option<String>,
+    pub key_id: Option<String>,
+    pub sig: Option<String>,
+    /// The op's canonical bytes, base64url; unset for a withheld op and a file.
+    pub payload: Option<String>,
 }
 
 /// The records of the run `run`, in position order.
@@ -486,15 +497,27 @@ pub async fn records(opened: &Opened, run: &str) -> Result<Vec<StoredRecord>, Re
         let text = |name| -> Result<String, nocentraldb::Error> {
             Ok(object.get::<&str>(name)?.unwrap_or_default().to_owned())
         };
+        let optional = |name| -> Result<Option<String>, nocentraldb::Error> {
+            Ok(object.get::<&str>(name)?.map(str::to_owned))
+        };
         records.push(StoredRecord {
             origin: text("origin")?,
             position: object.get::<i64>("position")?.unwrap_or_default(),
             kind: text("kind")?,
             item: text("item")?,
             outcome: Outcome::parse(&text("outcome")?).unwrap_or(Outcome::Applied),
+            provenance: optional("provenance")?,
+            key_id: optional("keyId")?,
+            sig: optional("sig")?,
+            payload: optional("payload")?,
         });
     }
     Ok(records)
+}
+
+/// The id of the repository space the move writes into, as the marker names it.
+pub fn space_id(opened: &Opened) -> Result<String, ReplayError> {
+    repository(opened).map(|id| id.to_string())
 }
 
 /// The repository space: the first open space, which must be held.

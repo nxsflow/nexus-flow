@@ -72,7 +72,10 @@ impl V1Workspace {
         }
         let stream_id = files::stream_id(dir)?;
         let conn = db::open(&db_path)?;
-        let schema = db::schema(&conn)?;
+        let schema = match db::schema(&conn)? {
+            marker::RAISED => marked_schema(dir).unwrap_or(marker::RAISED),
+            schema => schema,
+        };
         if schema < SCHEMA {
             return Err(Error::Refused(Refusal::V1FormatOld { schema }));
         }
@@ -121,7 +124,8 @@ impl V1Workspace {
         self.stream_id.as_deref()
     }
 
-    /// The database's schema version, its `PRAGMA user_version`.
+    /// The database's schema version, its `PRAGMA user_version`; for a workspace the move marked,
+    /// the version its marker recorded before the header was raised.
     pub fn schema(&self) -> i64 {
         self.schema
     }
@@ -150,4 +154,14 @@ impl V1Workspace {
         self.unchanged = db::Unchanged::take(&self.dir.join(db::FILE))?;
         Ok(marker)
     }
+}
+
+/// The schema the marker in `dir` recorded, when the workspace carries one: a workspace the move
+/// marked is read again by a second run, which carries on or finds the run complete (RFC 0008, "A
+/// second run, and a run that stopped").
+fn marked_schema(dir: &Path) -> Option<i64> {
+    marker::read(dir)
+        .ok()
+        .flatten()
+        .map(|m| m.header.user_version)
 }

@@ -56,6 +56,12 @@ mod watch;
 mod write;
 
 pub use coordination::{create, join, leave};
+
+/// The repository's short name the git remote `origin` of the checkout at `root` gives (RFC 0009,
+/// "Repositories in the space"); `None` without such a remote.
+pub(crate) fn origin_name(root: &std::path::Path) -> Option<String> {
+    name::from_origin(root).ok()
+}
 pub use error::RequestError;
 pub use link::{link_request, unlink_request};
 pub use read::{list_requests, show_request};

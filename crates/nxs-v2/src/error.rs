@@ -27,7 +27,7 @@ use nexus_flow_seam::merge_gate::GitError;
 use nexus_flow_seam::{
     ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError, Error, GoalError,
     InitError, JoinError, KeyError, MemberError, Problem, RequestError, RootError, SessionError,
-    SyncError, TicketError, WrongSpace,
+    StatusError, SyncError, TicketError, WrongSpace,
 };
 
 use crate::output::Format;
@@ -212,11 +212,27 @@ impl From<Error> for CliError {
             Error::Ticket(ticket) => ticket_kind(ticket),
             Error::Goal(goal) => goal_kind(goal),
             Error::Request(request) => request_kind(request),
+            Error::Status(status) => status_kind(status),
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
         };
         CliError { kind, msg }
+    }
+}
+
+/// A draft's options that are not a time, a date or a known zone are `validation`, as a ticket's
+/// are; a read that failed is what the module it read gives.
+fn status_kind(e: &StatusError) -> Kind {
+    match e {
+        StatusError::NotATime { .. }
+        | StatusError::NotADate { .. }
+        | StatusError::UnknownTimeZone { .. }
+        | StatusError::SinceNotBeforeUntil { .. } => Kind::Validation,
+        StatusError::Ticket(ticket) => ticket_kind(ticket),
+        StatusError::Decision(decision) => decision_kind(decision),
+        StatusError::Goal(goal) => goal_kind(goal),
+        StatusError::Database { .. } => Kind::Io,
     }
 }
 

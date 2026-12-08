@@ -17,5 +17,6 @@ pub mod request;
 pub mod self_update;
 pub mod session;
 pub mod space;
+pub mod status;
 pub mod sync;
 pub mod ticket;

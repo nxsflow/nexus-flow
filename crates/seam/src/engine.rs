@@ -79,6 +79,7 @@ use nexus_flow_store::repo_root::{RepoRoot, RootError};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
 use nexus_flow_store::session::{self, Ended, PairingStarted, SessionError, Started};
 use nexus_flow_store::space::{DeviceKeys, InitError};
+use nexus_flow_store::status::StatusError;
 use nexus_flow_store::subscribe::{self, Subscription};
 use nexus_flow_store::sync::{self, SyncError, SyncStatus};
 use nexus_flow_store::tickets::TicketError;
@@ -136,6 +137,8 @@ pub enum Error {
     Goal(GoalError),
     /// A request was refused, could not be written, or is not in the local copy.
     Request(RequestError),
+    /// A status draft was refused, or could not be read.
+    Status(StatusError),
     /// A session could not be ended: the engine is the device's, or its member's writes would be
     /// lost.
     SessionEnd(SessionError),
@@ -167,6 +170,7 @@ impl fmt::Display for Error {
             Error::Ticket(e) => e.fmt(f),
             Error::Goal(e) => e.fmt(f),
             Error::Request(e) => e.fmt(f),
+            Error::Status(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
@@ -260,6 +264,12 @@ impl From<GoalError> for Error {
 impl From<RequestError> for Error {
     fn from(e: RequestError) -> Self {
         Error::Request(e)
+    }
+}
+
+impl From<StatusError> for Error {
+    fn from(e: StatusError) -> Self {
+        Error::Status(e)
     }
 }
 
