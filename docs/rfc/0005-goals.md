@@ -215,7 +215,7 @@ The goals module's usage text, under the module name `goals` (RFC 0003, "`nxs pr
 A goal an agent adds is proposed; only a person puts a goal in focus or changes the order.
 ```
 
-RFC 0003 places it in `nxs prime`'s output; this RFC owns its text, and a change to it is a change to this RFC (decided by the owner on 2026-12-05, NXS-339). The text is a first one, for the owner to change.
+Besides the usage text, a role whose `prime` block asks for it reads the goals in focus in `nxs prime`, in the owner's order, and `factory/GOALS.md` until this module is built (RFC 0003, "`nxs prime`"; decided by the owner, NXS-348). RFC 0003 places it in `nxs prime`'s output; this RFC owns its text, and a change to it is a change to this RFC (decided by the owner on 2026-12-05, NXS-339). The text is a first one, for the owner to change.
 
 ### Public surfaces this RFC brings
 
@@ -325,3 +325,4 @@ None. The owner answered them on 2026-11-20 (NEX-58 to NEX-64), and the answers 
 - 2026-11-30: the owner's answer to NXS-146 (an agent may not set `proposed` on a goal in focus) written into the text, in #293.
 - 2026-12-05: the owner's answer to NXS-339, question 1 (a usage text per module in `nxs prime`), written into "In `nxs prime`", in #373.
 - 2026-12-08: the details of `--focus`, `--goal` and `focus: null` written into "Ranking" (NXS-148).
+- 2026-12-08: the goals in focus in `nxs prime`, as the role file chooses (NXS-348), noted in "In `nxs prime`".
