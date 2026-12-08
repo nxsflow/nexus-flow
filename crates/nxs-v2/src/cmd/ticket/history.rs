@@ -114,3 +114,6 @@ pub fn run(
     let engine = block_on(Engine::open_with(dir, options()?))?;
     Ok(block_on(engine.ticket_history(&args.key))?.into())
 }
+
+#[cfg(test)]
+mod tests;
