@@ -198,9 +198,11 @@ fn the_counts_of_a_goal() {
             waits_for_owner: true,
             ..open("g")
         },
-        closed("g", "done", SINCE),
+        closed("g", "done", "2026-12-07T12:00:00Z"),
         closed("g", "done", UNTIL),
-        // Closed before the period, after it, or not as done.
+        // Closed at `since`, which the note before counted, before the period, after it, or not
+        // as done.
+        closed("g", "done", SINCE),
         closed("g", "done", "2026-12-07T04:59:59Z"),
         closed("g", "done", "2026-12-08T05:00:01Z"),
         closed("g", "canceled", "2026-12-07T12:00:00Z"),
@@ -296,4 +298,22 @@ fn the_worst_verdict_among_the_goals_that_count() {
     assert_eq!(note.goals[0].verdict, Verdict::NoWork);
     assert_eq!(note.computed, Some(Health::OnTrack));
     assert_eq!(note.basis, None);
+}
+
+/// The done in a period of `closed_at`, for one goal.
+fn done_in_period(closed_at: &str) -> u32 {
+    let tickets = [closed("g", "done", closed_at)];
+    health(Some(&goals(&["g"])), &tickets, &period()).goals[0]
+        .counts
+        .done_in_period
+}
+
+#[test]
+fn a_close_at_exactly_since_is_the_note_befores() {
+    assert_eq!(done_in_period(SINCE), 0);
+}
+
+#[test]
+fn a_close_at_exactly_until_is_this_notes() {
+    assert_eq!(done_in_period(UNTIL), 1);
 }
