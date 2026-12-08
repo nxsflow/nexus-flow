@@ -13,6 +13,8 @@ pub(crate) struct Flags {
     pub holder_gone: bool,
     /// A PR linked to it was closed without merge after its last close.
     pub pr_closed_unmerged: bool,
+    /// The request it waits for blocks it (RFC 0009).
+    pub waits_for_request: bool,
 }
 
 impl Flags {
@@ -22,6 +24,7 @@ impl Flags {
             (self.cycle, "cycle"),
             (self.holder_gone, "holder_gone"),
             (self.pr_closed_unmerged, "pr_closed_unmerged"),
+            (self.waits_for_request, "waits_for_request"),
         ]
         .into_iter()
         .filter(|(set, _)| *set)
