@@ -229,6 +229,7 @@ One decision in full, as `nxs decision show` and `nxs decision list --full` prin
 }
 ```
 
+- `subjects` lists every subject the decision has, not only those `tickets` names: first the ones `tickets` names, in its order, then the rest by label. A moved v1 memory has `tickets` "no ticket" and its references as subjects (RFC 0008), and `show` lists them as `--ticket` finds them (decided by the owner, NXS-306).
 - `subjects[].kind` is `ticket`, `goal` or `request`; `space` is `null` for a subject in the decision's own space and the other space's id otherwise; `object` is `null` for a subject known only by its label; `status` is `ok`, `notAccessible` or `missing`, as NoCentralDB reads it, or `null` with no `object`.
 - `supersedes` and `superseded_by` list `{ "id", "handle" }`, in date order.
 - `conflicts` appears only on an edited decision: per field, the values in conflict with the read value.
@@ -479,6 +480,7 @@ None. The owner answered the first questions on 2026-11-20 (NEX-51 to NEX-53), a
 - **`Engine::session_role` returns the role block** ("The library seam"). Decided by the owner on 2026-12-05 (NXS-339, follow-up question 6, answer (a); comment of 2026-12-05 20:27:37 UTC, agreeing to the recommendations except for question 2). Why: an app needs the role block `nxs prime` shows, and the seam named no symbol for it. *Not taken:* one `Engine::prime()` that returns every part, which can follow if apps want it.
 - **`nxs prime` reads a session's role from its ad-hoc space** ("`nxs prime`"). Decided by the owner on 2026-12-05 (NXS-339, question 7, comment of 2026-12-05 22:37 UTC; NXS-342), with RFC 0001's ad-hoc space for every role session. Why: the role block comes from a space only pm writes, where the session is a reader. *Not taken:* the record in the repository space.
 - **`nxs prime` prints GENESIS.md and the goals in focus, as the role file's `prime` block chooses** ("`nxs prime`"). Decided by the owner on 2026-12-08 (NXS-348, questions 1 (c) and 2: "Q1 (c). Q2 soll auch durch die Rolle bestimmt werden und im Übergang die GOALS.md selbst"). Why: pm decides better with the genesis and the focus in front of it after every compaction, while a coder needs less of it; the role file already chooses the other parts. Until the goals module exists, the goals come from `factory/GOALS.md` itself. *Not taken:* GENESIS.md always in full, which costs every coder session the whole file; a pointer only, which pm would have to follow after every compaction; the goals only once the goals module exists.
+- **`nxs decision show` lists every subject a decision has** ("Reading decisions"). Decided by the owner on 2026-12-08 (NXS-306, option (a)). Why: a moved memory has `tickets` "no ticket" and subjects from its references, so a `show` that lists only the subjects `tickets` names would show none while `--ticket` finds the decision. *Not taken:* copying the references into `tickets`, which departs from this RFC's mapping of a memory; leaving `show` and `--ticket` to disagree.
 
 ## History
 
@@ -493,3 +495,4 @@ None. The owner answered the first questions on 2026-11-20 (NEX-51 to NEX-53), a
 - 2026-12-07: the owner's answer to NXS-339, question 7 (`nxs prime` reads the role from the session's ad-hoc space; NXS-342), written into "`nxs prime`".
 - 2026-12-07: "`nxs prime`" names the device as the writer of pm's own role record (NXS-342).
 - 2026-12-08: the owner's answer to NXS-348 (the genesis and goals parts of `nxs prime`, chosen by the role file) written into "`nxs prime`".
+- 2026-12-08: the owner's answer to NXS-306 (`show` lists every subject) written into "Reading decisions".

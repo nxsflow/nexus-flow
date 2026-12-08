@@ -13,7 +13,7 @@ The values of this repository's factory: how work moves here today. `factory/GEN
 | Ticket id in commits and PR titles | `NXS-<number>` |
 | Daily note format                  | A new Claude Docs doc each day, in German, titled `nexus-flow · Tagesnotiz · <YYYY-MM-DD>` (NXS-334) |
 | Label for questions to the owner   | `needs-owner` |
-| Coding agents in parallel          | 4 |
+| Coding agents in parallel          | 2, to keep within the weekly usage limit (owner, 2026-12-08) |
 | A lane is free again               | when pm has reviewed the PR and hands it to the owner; a PR that waits only for the owner holds no lane |
 | Expedite lanes                     | 1 |
 | Base branch                        | `v2`. Every ticket branch starts from `v2`, and every PR targets it. `main` keeps shipping v1 and takes no factory PR. |
