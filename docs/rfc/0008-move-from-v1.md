@@ -75,7 +75,7 @@ v1 keeps a workspace in `.nxs/` at the root of a repository (`crates/foundation/
 | `~/.nexusflow/workspaces.toml` | The v1 service's registry of workspaces | Read, to list the v1 workspaces of the machine (see "What the move reports"). Ends with the service. |
 | `~/.nexusflow/config.toml`, `machine.toml`, `sync-daemon.*`, `orders/`, `logs/`, `bin/`, the launchd agent | The v1 sync service | End with v1's sync (NEX-17). The move does not stop or uninstall the service; see "The installed base". |
 | The default MCP workspace under the platform data directory (`com.nxsflow.nxs/.nxs/`) | A full v1 workspace that belongs to no repository | Moved like any other, into a repository the team names (see "Workspaces outside a repository") |
-| `~/.config/nxf/config.toml`, `~/.cache/nxf/update-check.toml` | v1's self-update channel and hint cache | End with v1's binaries |
+| `~/.config/nxf/config.toml`, `~/.cache/nxf/update-check.toml` | v1's self-update channel and hint cache | Stay: v2's `nxs self-update` reads and writes the channel in the same file, so a user on beta stays on beta after the move and nothing is migrated (decided by the owner, NXS-364) |
 | The relay's stores (`stream_ops`, the prefix registry and machine presence, in SQLite, Postgres or DynamoDB) | A copy of each stream's op log, on the relay operator's machine | Not read and not changed. Every op the relay holds is in some replica, and each replica runs the move (see "Several devices"). Whoever runs the relay decides when to delete its data. |
 
 Nothing else in v1 persists data (`crates/` read on 2026-11-20). The goals, status notes and coordination spaces of v2 are new and have nothing in v1 to move.
@@ -450,6 +450,7 @@ This RFC is the migration. Each module RFC's "Migration" section gives the mappi
 ## Open questions
 
 None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers are written into the text above: how a done v1 item is found and is on main under "How the ops are replayed", how v1 binaries refuse to write under "The marker", forgotten memories under "Memories", and other plugins under "Workspaces the move refuses".
+- **v2 keeps the update channel where v1 keeps it** ("What v1 leaves on disk"). Decided by the owner on 2026-12-08 (NXS-364, question 1 (a)). Why: `nxs self-update` carries over from v1 (NXS-350), so a user's channel survives the move with no step in `nxs migrate`. *Not taken:* a new place under v2's own config, which `nxs migrate` would have to carry the channel to.
 
 ## History
 
@@ -459,3 +460,4 @@ None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers 
 - 2026-11-30: the owner's answer to NXS-278 (the run syncs the migration member through a relay of its own on loopback) written into the text.
 - 2026-12-04: the owner's answer to NXS-290 (the markers of a repository used with v1 whose `.nxs/` is absent, and `v1_markers` in the report of `nxs init`) written into the text.
 - 2026-12-08: the shape of a mismatch (`{kind, item, field, v1, v2}`) written into the report (NXS-186).
+- 2026-12-08: the owner's answer to NXS-364, question 1 (the update channel stays in `~/.config/nxf/config.toml`) written into the table of what v1 leaves on disk.
