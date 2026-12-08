@@ -14,12 +14,15 @@ mod facade;
 mod fragments;
 mod layering;
 mod macos_tests;
+mod next_version;
 mod platforms;
+mod release_version;
 mod rfc_index;
 mod runners;
 mod sdk_boundary;
 #[cfg(test)]
 mod sdk_pin;
+mod set_version;
 mod truth;
 mod version;
 
@@ -43,6 +46,31 @@ enum Command {
     /// Version source-of-truth tooling (workspace version + Cargo.lock).
     #[command(subcommand)]
     Version(VersionCmd),
+    /// Write a full version (`X.Y.Z`, `X.Y.Z-alpha.N`, `X.Y.Z-beta.N`) into the build checkout:
+    /// `[workspace.package]` and the workspace members in `Cargo.lock`, without cargo or the
+    /// network. CI runs it with the version from the tag; nothing it writes is committed.
+    SetVersion {
+        version: String,
+        /// Leave `Cargo.lock` as it is.
+        #[arg(long)]
+        no_lock: bool,
+    },
+    /// Print the next alpha (or beta) tag of a commit, from its fragments, its workspace version,
+    /// the last release in the release index, and the tags; or `skip: <reason>`.
+    NextVersion {
+        /// The next beta instead of the next alpha.
+        #[arg(long)]
+        beta: bool,
+        /// Print the whole answer as JSON.
+        #[arg(long)]
+        json: bool,
+        /// The commit to compute for; every file is read as it stands there.
+        #[arg(long, default_value = "HEAD")]
+        head: String,
+        /// The release index, as it stands at the head.
+        #[arg(long, default_value = "release-notes/index.json")]
+        index: String,
+    },
     /// The release-notes.json feed.
     #[command(subcommand)]
     Changelog(ChangelogCmd),
@@ -332,6 +360,30 @@ fn main() -> Result<()> {
             version::check(&root, &version::CheckOpts { tag })?;
             println!("version check ok");
         }
+        Command::SetVersion { version, no_lock } => {
+            set_version::set(&root, &version, !no_lock)?;
+            println!("version set to {version}");
+        }
+        Command::NextVersion {
+            beta,
+            json,
+            head,
+            index,
+        } => {
+            let stage = if beta {
+                next_version::Stage::Beta
+            } else {
+                next_version::Stage::Alpha
+            };
+            let answer = next_version::compute(&root, &next_version::Opts { stage, head, index })?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else if let Some(tag) = &answer.tag {
+                println!("{tag}");
+            } else {
+                println!("skip: {}", answer.reason.as_deref().unwrap_or_default());
+            }
+        }
         Command::Changelog(cmd) => run_changelog(&root, cmd)?,
         Command::Changes(ChangesCmd::Check { base, labels }) => {
             let labels: Vec<String> = labels
@@ -547,6 +599,61 @@ mod tests {
         std::env::remove_var("GITHUB_REF_TYPE");
         std::env::remove_var("GITHUB_REF_NAME");
         assert_eq!(env_release_tag(), None);
+    }
+
+    /// The release workflow (NXS-358) calls `cargo xtask set-version <v>` in its build checkout
+    /// and `cargo xtask next-version --json` for the alpha (NXS-356).
+    #[test]
+    fn set_version_and_next_version_take_their_arguments() {
+        let cli =
+            Cli::try_parse_from(["xtask", "set-version", "0.700.0-alpha.1", "--no-lock"]).unwrap();
+        match cli.command {
+            Command::SetVersion { version, no_lock } => {
+                assert_eq!((version.as_str(), no_lock), ("0.700.0-alpha.1", true));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from(["xtask", "next-version"]).unwrap();
+        match cli.command {
+            Command::NextVersion {
+                beta,
+                json,
+                head,
+                index,
+            } => {
+                assert!(!beta && !json);
+                assert_eq!(
+                    (head.as_str(), index.as_str()),
+                    ("HEAD", "release-notes/index.json")
+                );
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "xtask",
+            "next-version",
+            "--beta",
+            "--json",
+            "--head",
+            "abc",
+            "--index",
+            "i.json",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::NextVersion {
+                beta,
+                json,
+                head,
+                index,
+            } => {
+                assert!(beta && json);
+                assert_eq!((head.as_str(), index.as_str()), ("abc", "i.json"));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
     }
 
     /// `commit-roles.yml` calls `cargo xtask commit-roles <base> --head <sha> --exclude <ref>`
