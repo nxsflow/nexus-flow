@@ -9,9 +9,9 @@ mod fixture;
 mod moved_repo;
 mod replay_run;
 
-use moved_repo::{log, Repo, WORKSPACE};
+use moved_repo::{insert, log, Repo, WORKSPACE};
 use nexus_flow_core::store::Store;
-use nexus_flow_migrate::marker::{self, Header};
+use nexus_flow_migrate::marker;
 use nexus_flow_migrate::undo::{self, UndoError};
 use nexus_flow_store::decisions::{self, DecisionFilter};
 use nexus_flow_store::migration::replay::{
@@ -19,6 +19,7 @@ use nexus_flow_store::migration::replay::{
 };
 use nexus_flow_store::opened::Opened;
 use nexus_flow_store::tickets::{self, NewNote, TicketUpdate};
+use nxs_foundation::schema::assess_open;
 use replay_run::block_on;
 
 /// Who decides the undo, as the caller names them.
@@ -55,23 +56,47 @@ fn live_notes(device: &Opened, run: &str) -> usize {
 
 #[test]
 fn after_undo_a_v1_build_opens_and_writes_the_workspace() {
-    let repo = Repo::new("undo-v1", &log());
+    // A workspace v1 itself created, so that v1 can open it again: the fixture's database and
+    // signing key are written by hand, and v1 refuses both.
+    let repo = Repo::new("undo-v1", &[]);
+    for file in ["db.sqlite", "db.sqlite-wal", "db.sqlite-shm", "signing.key"] {
+        let _ = std::fs::remove_file(repo.v1.nxs().join(file));
+    }
+    let db = repo.v1.db();
+    let db = db.to_str().unwrap();
+    drop(Store::open(db, 1).expect("v1 creates the workspace"));
+    // v1 keeps one op per lamport and site; the log's memory ops share the flow ops' site.
+    let flow: Vec<_> = log().into_iter().filter(|op| op.domain == "task").collect();
+    insert(&repo.v1, &flow);
+    let header = || {
+        let conn = rusqlite::Connection::open(db).unwrap();
+        let pragma =
+            |name: &str| -> i64 { conn.pragma_query_value(None, name, |r| r.get(0)).unwrap() };
+        (pragma("user_version"), pragma("application_id"))
+    };
+    let before = header();
     let moved = repo.migrate().unwrap();
+    let refusal = || {
+        let conn = rusqlite::Connection::open(db).unwrap();
+        assess_open(&conn).unwrap().refusal()
+    };
+    assert!(
+        refusal().is_some(),
+        "every v1 binary refuses the moved workspace"
+    );
     let undone = block_on(undo::undo(&repo.input(), DECIDED_BY)).unwrap();
     assert_eq!(undone.run, moved.run);
     assert_eq!(
-        undone.header,
-        Header {
-            user_version: 9,
-            application_id: 4
-        }
+        (undone.header.user_version, undone.header.application_id),
+        before
     );
+    assert_eq!(header(), before, "the header is v1's again");
+    assert_eq!(refusal(), None);
     assert_eq!(marker::read(&repo.v1.nxs()).unwrap(), None);
-    let db = repo.v1.db();
-    let mut v1 = Store::open(db.to_str().unwrap(), 1).expect("v1 opens the workspace again");
+    let mut v1 = Store::open(db, 1).expect("v1 opens the workspace again");
     v1.create_item("6j6v.cccc", "bug", "Written by v1 after the undo", "ana");
     drop(v1);
-    let v1 = Store::open(db.to_str().unwrap(), 1).unwrap();
+    let v1 = Store::open(db, 1).unwrap();
     assert!(v1.get_item("6j6v.cccc").unwrap().is_some());
 }
 
@@ -88,11 +113,18 @@ fn undo_sets_the_run_undone_deletes_its_tickets_and_notes_and_keeps_the_records(
     assert_eq!(state_of(&device, &moved.run), "undone");
     let tickets = tickets_of(&device, &moved.run);
     assert_eq!(tickets.len(), 2);
-    assert!(tickets.iter().all(|(_, _, deleted)| *deleted), "{tickets:?}");
+    assert!(
+        tickets.iter().all(|(_, _, deleted)| *deleted),
+        "{tickets:?}"
+    );
     let mut keys: Vec<String> = tickets.into_iter().map(|(_, key, _)| key).collect();
     keys.sort();
     assert_eq!(undone.deleted, keys);
-    assert_eq!(live_notes(&device, &moved.run), 0, "the notes go with their tickets");
+    assert_eq!(
+        live_notes(&device, &moved.run),
+        0,
+        "the notes go with their tickets"
+    );
     assert_eq!(
         block_on(replay::records(&device, &moved.run)).unwrap(),
         records,
