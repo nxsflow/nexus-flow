@@ -88,15 +88,23 @@ impl FlowReplay {
         }
     }
 
-    /// The replay of the run `run`, which replays `ops`, carried on after it stopped: its state
-    /// is rebuilt from the ops up to the run's `last` and the tickets the space holds, and it
-    /// returns the position of the op to replay next.
+    /// The replay of the run `run`, which replays `ops`, carried on after it stopped (RFC 0008,
+    /// "A second run, and a run that stopped"): its state is rebuilt from the ops up to the run's
+    /// `last` and the tickets the space holds, writing nothing, so the next op's difference is the
+    /// same as in a run that never stopped. Returns it with the position of the op to replay next.
     pub async fn carry_on(
-        _opened: &Opened,
+        opened: &Opened,
         run: &str,
         ops: &[V1Op],
     ) -> Result<(FlowReplay, i64), FlowError> {
-        Ok((FlowReplay::new(run, ops), 0))
+        let resumed = replay::resume(opened, run).await?;
+        let mut flow = FlowReplay::new(run, ops);
+        flow.tickets = resumed.tickets;
+        let next = resumed.last.map_or(0, |last| last + 1);
+        for (position, op) in ops.iter().enumerate().take(next as usize) {
+            flow.step(None, op, position as i64).await?;
+        }
+        Ok((flow, next))
     }
 
     /// The run's object id.
@@ -118,6 +126,17 @@ impl FlowReplay {
         op: &V1Op,
         position: i64,
     ) -> Result<Option<Outcome>, FlowError> {
+        self.step(Some(opened), op, position).await
+    }
+
+    /// Folds `op` and, with `opened`, writes its change; without, it only takes the state the
+    /// change leaves, as a run carried on rebuilds what the stopped one wrote.
+    async fn step(
+        &mut self,
+        opened: Option<&Opened>,
+        op: &V1Op,
+        position: i64,
+    ) -> Result<Option<Outcome>, FlowError> {
         if op.domain != "task" {
             return Ok(None);
         }
@@ -132,7 +151,7 @@ impl FlowReplay {
     /// Replays an op on an item, an edge or a label.
     async fn item(
         &mut self,
-        opened: &Opened,
+        opened: Option<&Opened>,
         op: &V1Op,
         position: i64,
     ) -> Result<Outcome, FlowError> {
@@ -183,7 +202,7 @@ impl FlowReplay {
             changes,
             notes,
         };
-        replay::write(opened, &mut self.tickets, replayed).await?;
+        write(opened, &mut self.tickets, replayed).await?;
         for (id, state, partial) in planned {
             if partial {
                 self.waiting.insert(id.clone());
@@ -209,7 +228,7 @@ impl FlowReplay {
     /// Keeps an op the model has no field for only in its record.
     async fn drop(
         &mut self,
-        opened: &Opened,
+        opened: Option<&Opened>,
         op: &V1Op,
         position: i64,
     ) -> Result<Outcome, FlowError> {
@@ -223,14 +242,14 @@ impl FlowReplay {
             changes: Vec::new(),
             notes: Vec::new(),
         };
-        replay::write(opened, &mut self.tickets, replayed).await?;
+        write(opened, &mut self.tickets, replayed).await?;
         Ok(Outcome::Dropped)
     }
 
     /// Replays an op on a note.
     async fn note(
         &mut self,
-        opened: &Opened,
+        opened: Option<&Opened>,
         op: &V1Op,
         position: i64,
     ) -> Result<Outcome, FlowError> {
@@ -244,8 +263,20 @@ impl FlowReplay {
             changes: Vec::new(),
             notes: note.notes,
         };
-        replay::write(opened, &mut self.tickets, replayed).await?;
+        write(opened, &mut self.tickets, replayed).await?;
         Ok(note.outcome)
+    }
+}
+
+/// Writes `replayed` when `opened` is given.
+async fn write(
+    opened: Option<&Opened>,
+    tickets: &mut MovedTickets,
+    replayed: Replayed,
+) -> Result<(), ReplayError> {
+    match opened {
+        Some(opened) => replay::write(opened, tickets, replayed).await,
+        None => Ok(()),
     }
 }
 

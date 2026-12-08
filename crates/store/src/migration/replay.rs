@@ -35,13 +35,13 @@ pub use notes::{moved_notes, MovedNote, NoteChange};
 pub use resume::{notes_by_ticket, resume, Resumed, ShownNote};
 
 /// The collection of a run.
-const RUNS: &str = "migrationRun";
+pub(super) const RUNS: &str = "migrationRun";
 /// The collection of the records.
-const RECORDS: &str = "migrationRecord";
+pub(super) const RECORDS: &str = "migrationRecord";
 /// The collection of the notes.
-const NOTES: &str = "ticketsNote";
+pub(super) const NOTES: &str = "ticketsNote";
 /// The records by run, in position order.
-const BY_RUN: &str = "byRun";
+pub(super) const BY_RUN: &str = "byRun";
 /// The tickets by v1 id.
 const BY_V1_ID: &str = "byV1Id";
 /// The prefix that tells a v1 author from a member id (RFC 0002, "Who created a ticket").
@@ -306,7 +306,8 @@ pub async fn start_run(opened: &Opened, start: RunStart) -> Result<String, Repla
     Ok(run.expect("the run is created in the change").to_string())
 }
 
-/// Writes `replayed` into the repository space of `opened` as one change of the move.
+/// Writes `replayed` into the repository space of `opened` as one change of the move, which also
+/// sets the run's `last` to the op's position, so a run that stops carries on from the op after it.
 pub async fn write(
     opened: &Opened,
     moved: &mut MovedTickets,
@@ -366,6 +367,7 @@ pub async fn write(
             }
             let ticket = replayed.ticket.as_ref().map(|v1_id| tickets[v1_id]);
             record(w, &replayed.record, run, ticket)?;
+            w.update(RUNS, run, [("last", Value::from(replayed.record.position))])?;
             Ok(())
         })
         .await?;
