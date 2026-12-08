@@ -209,7 +209,7 @@ fn a_mismatch_sets_verification_failed_and_lists_the_v1_and_the_space_value() {
         item: "6j6v.bbbb".to_owned(),
         field: FIELD_TITLE.to_owned(),
         v1: Some("Dark mode".to_owned()),
-        space: Some("Changed in v2".to_owned()),
+        v2: Some("Changed in v2".to_owned()),
     }];
     match &refused {
         MigrateError::VerificationFailed {

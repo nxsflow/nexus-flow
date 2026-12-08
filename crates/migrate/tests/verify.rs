@@ -56,14 +56,14 @@ fn a_note_and_a_record_that_differ_from_v1s_log_are_mismatches() {
         item: note.clone(),
         field: "body".to_owned(),
         v1: Some("Seen on Windows.".to_owned()),
-        space: None,
+        v2: None,
     };
     let shown = Mismatch {
         kind: KIND_NOTE.to_owned(),
         item: "6j6v.aaaa".to_owned(),
         field: "body".to_owned(),
         v1: None,
-        space: Some("Seen on Linux.".to_owned()),
+        v2: Some("Seen on Linux.".to_owned()),
     };
     assert!(found.contains(&expected_note), "{found:#?}");
     assert!(found.contains(&shown), "{found:#?}");
@@ -114,7 +114,7 @@ fn a_second_record_of_an_op_and_a_signature_that_fails_are_mismatches() {
         item: first.op_id.clone(),
         field: "records".to_owned(),
         v1: Some("1".to_owned()),
-        space: Some("2".to_owned()),
+        v2: Some("2".to_owned()),
     };
     assert!(found.contains(&count), "{found:#?}");
     assert!(has(&found, KIND_RECORD, &first.op_id, "sig"), "{found:#?}");

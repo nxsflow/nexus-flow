@@ -49,14 +49,15 @@ pub const FIELD_TITLE: &str = "title";
 
 /// One difference between v1 and the space: about which `kind` of object, the `item` it is (a v1
 /// item id, a v1 note id, a memory key, a file's path or an op id), which `field`, and the value
-/// each side holds, `None` where a side holds none.
+/// v1 holds and the value the space holds (`v2`, as RFC 0008's `late_conflict` names it), `None`
+/// where a side holds none.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Mismatch {
     pub kind: String,
     pub item: String,
     pub field: String,
     pub v1: Option<String>,
-    pub space: Option<String>,
+    pub v2: Option<String>,
 }
 
 impl Mismatch {
@@ -65,14 +66,14 @@ impl Mismatch {
         item: &str,
         field: &str,
         v1: Option<String>,
-        space: Option<String>,
+        v2: Option<String>,
     ) -> Mismatch {
         Mismatch {
             kind: kind.to_owned(),
             item: item.to_owned(),
             field: field.to_owned(),
             v1,
-            space,
+            v2,
         }
     }
 }
@@ -176,8 +177,8 @@ pub fn report(mismatches: &[Mismatch]) -> String {
         string(&mut out, &m.field);
         out.push_str(",\"v1\":");
         optional(&mut out, m.v1.as_deref());
-        out.push_str(",\"space\":");
-        optional(&mut out, m.space.as_deref());
+        out.push_str(",\"v2\":");
+        optional(&mut out, m.v2.as_deref());
         out.push('}');
     }
     out.push_str("]}");
@@ -217,7 +218,7 @@ mod tests {
         let m = Mismatch::new("ticket", "6j6v.a", "title", Some("A \"b\"\n".into()), None);
         assert_eq!(
             report(&[m]),
-            r#"{"mismatches":[{"kind":"ticket","item":"6j6v.a","field":"title","v1":"A \"b\"\n","space":null}]}"#
+            r#"{"mismatches":[{"kind":"ticket","item":"6j6v.a","field":"title","v1":"A \"b\"\n","v2":null}]}"#
         );
         assert_eq!(report(&[]), r#"{"mismatches":[]}"#);
     }
