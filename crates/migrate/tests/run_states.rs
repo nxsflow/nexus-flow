@@ -17,6 +17,7 @@ use nexus_flow_migrate::marker;
 use nexus_flow_migrate::run::{self, MigrateError, Mismatch, Started, State};
 use nexus_flow_migrate::verify::{FIELD_TITLE, KIND_TICKET};
 use nexus_flow_store::decisions::{self, DecisionFilter};
+use nexus_flow_store::members;
 use nexus_flow_store::migration::replay::{self, MovedTicket, StoredRecord};
 use nexus_flow_store::opened::Opened;
 use nexus_flow_store::tickets::{self, TicketUpdate};
@@ -275,6 +276,13 @@ fn a_complete_run_with_ops_the_space_has_no_record_of_hands_them_to_the_catch_up
     late.create_item("k2p9.cccc", "chore", "Late item", "cy");
     let late_ops = late.export();
     insert(&repo.v1, &late_ops);
+    // A replica without a marker: the refusal writes none.
+    marker::undo(&repo.v1.nxs()).unwrap();
+    let on_disk = repo.v1.snapshot();
+    let device = repo.device();
+    let members = block_on(members::list(&device)).unwrap();
+    let records = block_on(replay::records(&device, &first.run)).unwrap();
+    drop(device);
     match repo.migrate().unwrap_err() {
         MigrateError::CatchUp { run, ops } => {
             assert_eq!(run, first.run);
@@ -288,4 +296,28 @@ fn a_complete_run_with_ops_the_space_has_no_record_of_hands_them_to_the_catch_up
         }
         other => panic!("refused with {other}"),
     }
+    assert_eq!(
+        repo.v1.snapshot(),
+        on_disk,
+        "no marker, no byte of v1 changes"
+    );
+    let device = repo.device();
+    assert_eq!(
+        block_on(members::list(&device)).unwrap(),
+        members,
+        "no member"
+    );
+    assert_eq!(
+        block_on(replay::records(&device, &first.run)).unwrap(),
+        records
+    );
+    assert_eq!(block_on(replay::runs(&device, WORKSPACE)).unwrap().len(), 1);
+    assert!(
+        !repo.data.root().join("migration").exists()
+            || std::fs::read_dir(repo.data.root().join("migration"))
+                .unwrap()
+                .next()
+                .is_none(),
+        "no migration member's folder"
+    );
 }

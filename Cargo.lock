@@ -2757,6 +2757,7 @@ dependencies = [
  "nxs-foundation",
  "rusqlite",
  "serde",
+ "serde_json",
  "toml",
 ]
 

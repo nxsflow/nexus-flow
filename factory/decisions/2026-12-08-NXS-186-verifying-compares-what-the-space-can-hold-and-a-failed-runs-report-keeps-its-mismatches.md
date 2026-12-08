@@ -1,0 +1,6 @@
+# 2026-12-08 · NXS-186 · Verifying compares what the space can hold, and a failed run's report keeps its mismatches
+
+- Decided by: coder on NXS-186
+- Why: RFC 0008's "Verifying" leaves the details of each check to the engine. A ticket's links are compared only to items v1 holds, the ones that have tickets. A note is compared by body, `createdAt` and `createdBy` on its ticket, leaving out the ticket's first note, the one the move adds with the v1 id. A redacted note is checked by not showing, since an index finds no deleted note, and its record by its `withheld` outcome. A record's payload must be the op's canonical bytes, and its signature must check against the payload where the op is `own` or `verified` and has a signature. Each mismatch is `{kind, item, field, v1, v2}` (pm's call, matching `late_conflict`), ordered by kind, item and field. The run stores them in `migrationRun.report` as `{"mismatches":[…]}`, written with serde_json, and a second run that finds the run `verificationFailed` refuses with the mismatches read back from it, as RFC 0008 asks.
+- Instead of: comparing links to items that have no ticket, which the space can never hold; or verifying a failed run again on a second run, which lists something else once the space has changed.
+- Topics: migration

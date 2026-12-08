@@ -22,6 +22,8 @@ mod tickets;
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use nexus_flow_store::migration::closed as stored_closed;
 use nexus_flow_store::migration::replay::{self, ReplayError};
 use nexus_flow_store::opened::Opened;
@@ -51,7 +53,7 @@ pub const FIELD_TITLE: &str = "title";
 /// item id, a v1 note id, a memory key, a file's path or an op id), which `field`, and the value
 /// v1 holds and the value the space holds (`v2`, as RFC 0008's `late_conflict` names it), `None`
 /// where a side holds none.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Mismatch {
     pub kind: String,
     pub item: String,
@@ -161,65 +163,45 @@ pub async fn verify(
     Ok(found)
 }
 
-/// The run's report as JSON, as `migrationRun.report` holds it: its mismatches, each with its
-/// fields in the order of [`Mismatch`].
+/// The run's report, as `migrationRun.report` holds it as JSON: its mismatches.
+#[derive(Debug, Serialize, Deserialize)]
+struct Report {
+    mismatches: Vec<Mismatch>,
+}
+
+/// The run's report as JSON: its mismatches, each with its fields in the order of [`Mismatch`]
+/// and `null` for a value a side does not hold.
 pub fn report(mismatches: &[Mismatch]) -> String {
-    let mut out = String::from("{\"mismatches\":[");
-    for (i, m) in mismatches.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str("{\"kind\":");
-        string(&mut out, &m.kind);
-        out.push_str(",\"item\":");
-        string(&mut out, &m.item);
-        out.push_str(",\"field\":");
-        string(&mut out, &m.field);
-        out.push_str(",\"v1\":");
-        optional(&mut out, m.v1.as_deref());
-        out.push_str(",\"v2\":");
-        optional(&mut out, m.v2.as_deref());
-        out.push('}');
-    }
-    out.push_str("]}");
-    out
+    serde_json::to_string(&Report {
+        mismatches: mismatches.to_vec(),
+    })
+    .expect("a report of strings serializes")
 }
 
-fn optional(out: &mut String, value: Option<&str>) {
-    match value {
-        Some(text) => string(out, text),
-        None => out.push_str("null"),
-    }
-}
-
-/// `text` as a JSON string.
-fn string(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+/// The mismatches a run's stored report lists; `None` when `report` is not one.
+pub fn stored_mismatches(report: &str) -> Option<Vec<Mismatch>> {
+    serde_json::from_str::<Report>(report)
+        .ok()
+        .map(|r| r.mismatches)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{report, Mismatch};
+    use super::{report, stored_mismatches, Mismatch};
 
     #[test]
-    fn the_report_is_json_with_each_mismatch_and_null_for_a_missing_value() {
+    fn the_report_is_json_with_each_mismatch_and_reads_back() {
         let m = Mismatch::new("ticket", "6j6v.a", "title", Some("A \"b\"\n".into()), None);
         assert_eq!(
             report(&[m]),
             r#"{"mismatches":[{"kind":"ticket","item":"6j6v.a","field":"title","v1":"A \"b\"\n","v2":null}]}"#
         );
         assert_eq!(report(&[]), r#"{"mismatches":[]}"#);
+        let m = Mismatch::new("note", "op", "body", None, Some("x".into()));
+        assert_eq!(
+            stored_mismatches(&report(std::slice::from_ref(&m))),
+            Some(vec![m])
+        );
+        assert_eq!(stored_mismatches("not json"), None);
     }
 }

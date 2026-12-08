@@ -106,7 +106,8 @@ pub enum MigrateError {
         mismatches: Vec<Mismatch>,
     },
     /// The run is complete, and the replica holds ops without a record, which the catch-up moves
-    /// (RFC 0008, "Several devices").
+    /// (RFC 0008, "Several devices"). Not yet: until the catch-up exists, the run refuses them and
+    /// writes nothing. It has no public code.
     CatchUp {
         run: String,
         ops: Vec<String>,
@@ -277,9 +278,11 @@ impl Migration {
                 })
             }
             Plan::Failed(failed) => {
-                let device =
-                    opened::repository(&input.repo, &input.data, input.keys.clone()).await?;
-                let mismatches = verify::verify(&device, &failed.id, &ops).await?;
+                let mismatches = failed
+                    .report
+                    .as_deref()
+                    .and_then(verify::stored_mismatches)
+                    .unwrap_or_default();
                 return Err(MigrateError::VerificationFailed {
                     run: failed.id,
                     mismatches,
