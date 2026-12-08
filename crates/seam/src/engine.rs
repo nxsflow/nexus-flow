@@ -633,11 +633,14 @@ impl Engine {
     }
 
     /// Ends the session this engine runs as, and deletes its database and key file (RFC 0001,
-    /// "Ending a session's member"). While its member has writes no relay has confirmed, or still
-    /// holds a space, it refuses and deletes nothing. An engine on the device's member is no
-    /// session to end.
-    pub async fn session_end(self) -> Result<Ended, Error> {
-        Ok(session::end(self.opened).await?)
+    /// "Ending a session's member"). With a relay setting of its own, its member leaves every
+    /// space it holds, and the engine waits on that relay until its writes are confirmed, bounded
+    /// by `timeout`; a wait that times out refuses and keeps the database and keys. Without one,
+    /// a member that has unconfirmed writes or holds a space is refused, and nothing is deleted.
+    /// The last admin of a space it holds leaves nothing and is refused. An engine on the
+    /// device's member is no session to end.
+    pub async fn session_end(self, timeout: Option<Duration>) -> Result<Ended, Error> {
+        Ok(session::end(self.opened, timeout).await?)
     }
 
     fn new(opened: Opened, options: Options) -> Self {

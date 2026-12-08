@@ -162,7 +162,7 @@ pub fn run(
         SessionCommand::End => {
             require_session("end ends")?;
             let engine = block_on(Engine::open(dir))?;
-            Ok(block_on(engine.session_end())?.into())
+            Ok(block_on(engine.session_end(None))?.into())
         }
     }
 }
