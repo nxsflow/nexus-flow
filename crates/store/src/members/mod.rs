@@ -47,7 +47,7 @@ use crate::opened::Opened;
 use crate::space_kind::WrongSpace;
 use crate::write::WriteError;
 
-mod ad_hoc;
+pub(crate) mod ad_hoc;
 mod owner;
 mod pair;
 pub(crate) mod paired;
