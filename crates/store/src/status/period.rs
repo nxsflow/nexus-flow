@@ -6,11 +6,7 @@
 use std::collections::BTreeSet;
 
 use super::StatusError;
-use crate::decisions::date::civil;
 use crate::tickets::time::{at, seconds};
-
-/// The zones the day can be counted in.
-const ZONES: [&str; 2] = ["UTC", "Etc/UTC"];
 
 /// A day, in seconds.
 const DAY: i64 = 86_400;
@@ -86,20 +82,29 @@ pub fn local_zone() -> String {
         .unwrap_or_else(|| "UTC".to_owned())
 }
 
-/// The day `until`, RFC 3339 in UTC, falls on in the IANA zone `zone`, `YYYY-MM-DD`; an unknown
+/// The day `until`, RFC 3339 in UTC, falls on in the IANA zone `zone`, by the bundled tzdb, `YYYY-MM-DD`; an unknown
 /// zone is refused.
 pub fn day_in(until: &str, zone: &str) -> Result<String, StatusError> {
-    if !ZONES.contains(&zone) {
-        return Err(StatusError::UnknownTimeZone {
-            zone: zone.to_owned(),
-        });
-    }
+    let zone = time_zone(zone)?;
     let seconds = seconds(until).ok_or_else(|| StatusError::NotATime {
         field: "until",
         text: until.to_owned(),
     })?;
-    let (year, month, day) = civil(seconds.div_euclid(DAY));
-    Ok(format!("{year:04}-{month:02}-{day:02}"))
+    let instant = jiff::Timestamp::from_second(seconds).map_err(|_| StatusError::NotATime {
+        field: "until",
+        text: until.to_owned(),
+    })?;
+    Ok(zone.to_datetime(instant).date().to_string())
+}
+
+/// The IANA zone `name`, from the tzdb bundled into the binary, so the same name gives the same
+/// zone on every machine; an unknown zone is refused.
+pub fn time_zone(name: &str) -> Result<jiff::tz::TimeZone, StatusError> {
+    jiff::tz::db()
+        .get(name)
+        .map_err(|_| StatusError::UnknownTimeZone {
+            zone: name.to_owned(),
+        })
 }
 
 #[cfg(test)]
