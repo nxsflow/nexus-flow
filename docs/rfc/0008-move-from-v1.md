@@ -167,7 +167,7 @@ Indexes, each with `scope: "space"`: `byOrigin` (**`origin`**), which finds an o
 
 **History is readable at once.** `nxs ticket history <key>` (RFC 0002) waits for R6 to read who signed each change. For the part of a ticket's history that comes from v1 it does not need to: it reads the ticket's migration records through `byTicket`, oldest first, with each op's v1 author, time and what it changed, and then the v2 changes once R6 lands. This adds a reader to RFC 0002's `history`, not a new command.
 
-**The records are write-once.** Like decisions, they are the record of what happened (RFC 0003, "Append-only"): the storage crate refuses every write to an existing `migrationRecord` object, and the collection declares R12 once NoCentralDB offers it, as the decision collections do. A `migrationRun` is not write-once: its `state`, `last`, `endedAt` and `report` change as the run goes on, and only `nxs migrate` writes them.
+**The records are write-once.** Like decisions, they are the record of what happened (RFC 0003, "Append-only"): the storage crate refuses every write to an existing `migrationRecord` object but one, and the collection declares R12 once NoCentralDB offers it, as the decision collections do. The one write is the withholding of a record by a late redaction (see "Redacted notes"): only the move's migration member makes it, it sets the record's `outcome` from `applied` to `withheld` and clears its `payload`, and it changes no other field (decided by the owner, NXS-377). A `migrationRun` is not write-once: its `state`, `last`, `endedAt` and `report` change as the run goes on, and only `nxs migrate` writes them.
 
 **Who created a moved ticket.** Once R6 lands, RFC 0002 flags a ticket whose `createdBy` differs from the signer of its create (`creator_mismatch`). A moved ticket's create is signed by a migration member and its `createdBy` names a v1 author, so the flag is not raised when `createdBy` starts with `v1:` and the signer's `spaceMember` record has the role `migration`.
 
@@ -267,6 +267,10 @@ The folder stays in git, untouched. From the move on, the factory records decisi
 ### Redacted notes
 
 v1's only way to take text back is to redact a note. A redacted note's body is not written into the space: the note is created deleted, with an empty body, and its migration records keep the op's metadata and signature but no `payload` (`outcome` `withheld`). The v1 data on disk stays the only copy of the text, so nothing is lost, and a text someone took back, perhaps because it held personal data (GENESIS.md, "What it must never do"), is not copied into every member's log, where NoCentralDB could not erase it (RFC 0003, "Personal data and erasure"; R13). A deleted item is different: deleting was not a redaction in v1, so its fields move and the ticket is deleted after them.
+
+**A late redaction.** A redaction can reach the space as a late op (see "Several devices"), after its note moved with its text. The catch-up's change of the redaction then empties the note's body and deletes it, and withholds the record of the note's `note_add`: its `outcome` becomes `withheld` and its `payload` is cleared, so the text is readable in no record of the space. This is the one write the store accepts to an existing record (see "The migration records"; decided by the owner, NXS-377).
+
+*Not taken:* keeping the records strictly append-only with a new record that marks the earlier one withheld, which leaves the text readable in the earlier record's `payload`; and deleting the earlier record and writing a withheld one in its place, which leaves a gap in the audit and is a write to the record too.
 
 ### Several devices
 
@@ -458,3 +462,4 @@ None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers 
 - 2026-11-30: the owner's answer to NXS-220 (the code `v1_unreadable` for a workspace that exists but cannot be read) written into the text.
 - 2026-11-30: the owner's answer to NXS-278 (the run syncs the migration member through a relay of its own on loopback) written into the text.
 - 2026-12-04: the owner's answer to NXS-290 (the markers of a repository used with v1 whose `.nxs/` is absent, and `v1_markers` in the report of `nxs init`) written into the text.
+- 2026-12-08: the owner's answer to NXS-377 (a late redaction withholds the record of its note, the one write the store accepts to an existing migration record) written into the text.
