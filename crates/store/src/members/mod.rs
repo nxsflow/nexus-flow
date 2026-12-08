@@ -411,6 +411,19 @@ pub async fn remove(opened: &Opened, member: &str) -> Result<Member, MemberError
     Ok(removed)
 }
 
+/// The tag the `spaceMember` record of `member` carries in the repository space, removed members
+/// included, whose records stay.
+pub(crate) async fn tag_of(opened: &Opened, member: &str) -> Result<Option<String>, MemberError> {
+    let Some((_, Some(space))) = opened.spaces().first() else {
+        return Ok(None);
+    };
+    Ok(record::tags(opened.db(), space)
+        .await?
+        .into_iter()
+        .find(|(id, _)| id == member)
+        .and_then(|(_, tag)| tag.map(|t| t.to_string())))
+}
+
 /// The member id `member` and the open spaces it is a current member of, at least one, after
 /// checking that this member is an admin of each.
 pub(crate) async fn spaces_of<'a>(

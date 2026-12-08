@@ -34,7 +34,7 @@ mod runs;
 
 pub use notes::{moved_notes, MovedNote, NoteChange};
 pub use resume::{notes_by_ticket, resume, Resumed, ShownNote};
-pub use runs::{end_run, runs, StoredRun};
+pub use runs::{end_run, runs, set_member, set_state, StoredRun};
 
 /// The collection of a run.
 pub(super) const RUNS: &str = "migrationRun";
@@ -476,6 +476,11 @@ pub struct StoredRecord {
     pub kind: String,
     pub item: String,
     pub outcome: Outcome,
+    pub provenance: Option<String>,
+    pub key_id: Option<String>,
+    pub sig: Option<String>,
+    /// The op's canonical bytes, base64url; unset for a withheld op and a file.
+    pub payload: Option<String>,
 }
 
 /// The records of the run `run`, in position order.
@@ -492,15 +497,27 @@ pub async fn records(opened: &Opened, run: &str) -> Result<Vec<StoredRecord>, Re
         let text = |name| -> Result<String, nocentraldb::Error> {
             Ok(object.get::<&str>(name)?.unwrap_or_default().to_owned())
         };
+        let optional = |name| -> Result<Option<String>, nocentraldb::Error> {
+            Ok(object.get::<&str>(name)?.map(str::to_owned))
+        };
         records.push(StoredRecord {
             origin: text("origin")?,
             position: object.get::<i64>("position")?.unwrap_or_default(),
             kind: text("kind")?,
             item: text("item")?,
             outcome: Outcome::parse(&text("outcome")?).unwrap_or(Outcome::Applied),
+            provenance: optional("provenance")?,
+            key_id: optional("keyId")?,
+            sig: optional("sig")?,
+            payload: optional("payload")?,
         });
     }
     Ok(records)
+}
+
+/// The id of the repository space the move writes into, as the marker names it.
+pub fn space_id(opened: &Opened) -> Result<String, ReplayError> {
+    repository(opened).map(|id| id.to_string())
 }
 
 /// The repository space: the first open space, which must be held.

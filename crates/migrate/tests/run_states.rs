@@ -174,10 +174,12 @@ fn space(device: &Opened, run: &str) -> Space {
         .unwrap()
         .into_iter()
         .map(|(item, notes)| {
-            let notes = notes
+            let mut notes: Vec<_> = notes
                 .into_iter()
                 .map(|n| (n.body, n.created_at, n.created_by))
                 .collect();
+            // Notes of the same time come in the order of their object ids, which differ.
+            notes.sort();
             (item, notes)
         })
         .collect();
@@ -242,7 +244,8 @@ fn a_second_run_after_a_complete_one_is_already_complete_and_writes_nothing() {
 fn a_complete_run_writes_the_marker_where_the_replica_has_none() {
     let repo = Repo::new("remark", &log());
     let first = repo.migrate().unwrap();
-    std::fs::remove_file(repo.v1.nxs().join(marker::FILE)).unwrap();
+    // A replica with no marker: its header is v1's, as on a second clone.
+    marker::undo(&repo.v1.nxs()).unwrap();
     let second = repo.migrate().unwrap();
     assert_eq!(second.state, State::AlreadyComplete);
     assert_eq!(

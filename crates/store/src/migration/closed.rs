@@ -21,6 +21,8 @@ use crate::tickets::keys::TICKETS;
 
 /// The work links.
 const WORK: &str = "ticketsWork";
+/// A ticket's work links.
+const BY_TICKET: &str = "byTicket";
 
 /// A commit reachable from the base branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +103,49 @@ pub async fn unresolved(opened: &Opened, moved: &MovedTickets) -> Result<Vec<Str
     }
     ids.sort();
     Ok(ids)
+}
+
+/// A moved ticket's resolution as the space holds it: what verifying compares with the rule.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeldResolution {
+    pub resolution: Option<String>,
+    /// The commits of its work links, in bytewise order.
+    pub commits: Vec<String>,
+}
+
+/// The resolution and work links of every ticket of `moved`, by v1 id, deleted tickets left out.
+pub async fn resolutions(
+    opened: &Opened,
+    moved: &MovedTickets,
+) -> Result<std::collections::BTreeMap<String, HeldResolution>, ReplayError> {
+    let (space, _) = repository(opened)?;
+    let mut held = std::collections::BTreeMap::new();
+    for (v1_id, id) in &moved.ids {
+        let Some(object) = opened.get(&space, TICKETS, *id).await? else {
+            continue;
+        };
+        if object.deleted() {
+            continue;
+        }
+        let mut commits = Vec::new();
+        for link in opened
+            .find(&space, WORK, BY_TICKET, vec![Value::from(*id)])
+            .await?
+        {
+            if let Some(commit) = link.get::<&str>("commit")? {
+                commits.push(commit.to_owned());
+            }
+        }
+        commits.sort();
+        held.insert(
+            v1_id.clone(),
+            HeldResolution {
+                resolution: object.get::<&str>("resolution")?.map(str::to_owned),
+                commits,
+            },
+        );
+    }
+    Ok(held)
 }
 
 /// Writes `resolution` to the ticket of the v1 item `v1_id`, which the run wrote, as one change

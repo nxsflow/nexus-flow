@@ -21,9 +21,8 @@ nexus-flow-core = { path = "../core" }
 nexus-memory = { path = "../memory" }
 # The store, which alone writes into NoCentralDB: the replay writes each op through its move write path.
 nexus-flow-store = { path = "../store" }
-
-# v1's foundation, for the tests only: they check that v1's own `assess_open` refuses a workspace the
-# move has marked (NEX-180). The crate itself reads v1's data by its format and links no v1 crate,
-# which `tests/skeleton.rs` checks.
-[dev-dependencies]
+# v1's foundation, whose `signing::verify` checks a migration record's payload against the op's
+# signature when the run is verified (RFC 0008, "Verifying"; NXS-186). The tests use its
+# `assess_open` too, to check that v1 refuses a workspace the move has marked (NEX-180). The crate
+# still reads v1's data by its format, which `tests/skeleton.rs` checks.
 nxs-foundation = { path = "../foundation" }

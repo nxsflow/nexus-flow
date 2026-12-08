@@ -4,18 +4,25 @@
 //! NXS-181: the crate itself links one v1 crate, `nexus-flow-core`, whose reducer the replay folds
 //! the ops with (RFC 0008, "How the ops are replayed"); the reader still reads v1's data by its
 //! format. NXS-183: it links `nexus-memory` too, whose reducer the replay folds the memory ops with.
+//! NXS-186: it links `nxs-foundation`, whose `signing::verify` checks the records' signatures when
+//! a run is verified.
 
 use std::path::Path;
 
 const RFC: &str = "RFC 0008";
-const WORKSPACE_DEPS: &[&str] = &["nexus-flow-core", "nexus-memory", "nexus-flow-store"];
-/// The v1 crates the crate itself may link: flow's and memory's reducers, for the replay's fold.
-const V1_FOLD: &[&str] = &["nexus-flow-core", "nexus-memory"];
-/// The workspace crates the tests may link besides [`WORKSPACE_DEPS`]: v1's foundation, whose
-/// `assess_open` is what refuses a moved workspace.
-const WORKSPACE_DEV_DEPS: &[&str] = &["nxs-foundation"];
+const WORKSPACE_DEPS: &[&str] = &[
+    "nexus-flow-core",
+    "nexus-memory",
+    "nexus-flow-store",
+    "nxs-foundation",
+];
+/// The v1 crates the crate itself may link: flow's and memory's reducers, for the replay's fold,
+/// and v1's foundation, for its signature check.
+const V1_FOLD: &[&str] = &["nexus-flow-core", "nexus-memory", "nxs-foundation"];
+/// The workspace crates the tests may link besides [`WORKSPACE_DEPS`]: none.
+const WORKSPACE_DEV_DEPS: &[&str] = &[];
 /// v1's crates on the base branch. The move reads v1's data by its format, never through them, and
-/// folds it with [`V1_FOLD`] alone.
+/// folds and checks it with [`V1_FOLD`] alone.
 const V1_CRATES: &[&str] = &[
     "nexus-chat",
     "nexus-flow-cli",
@@ -127,7 +134,7 @@ fn its_tests_link_only_the_workspace_crates_they_may() {
 }
 
 #[test]
-fn the_crate_links_no_v1_crate_but_the_reducers() {
+fn the_crate_links_no_v1_crate_but_the_reducers_and_the_foundation() {
     let v1: Vec<Dep> = dependencies()
         .into_iter()
         .filter(|d| {
@@ -136,6 +143,6 @@ fn the_crate_links_no_v1_crate_but_the_reducers() {
         .collect();
     assert!(
         v1.is_empty(),
-        "only the tests may link a v1 crate, and the crate v1's reducers: {v1:?}"
+        "the crate links only v1's reducers and foundation: {v1:?}"
     );
 }

@@ -154,10 +154,12 @@ fn space(opened: &Opened, run: &str) -> Space {
         .unwrap()
         .into_iter()
         .map(|(item, notes)| {
-            let notes = notes
+            let mut notes: Vec<_> = notes
                 .into_iter()
                 .map(|n| (n.body, n.created_at, n.created_by))
                 .collect();
+            // Notes of the same time come in the order of their object ids, which differ.
+            notes.sort();
             (item, notes)
         })
         .collect();
