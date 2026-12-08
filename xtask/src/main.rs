@@ -15,6 +15,7 @@ mod fragments;
 mod layering;
 mod macos_tests;
 mod platforms;
+mod release_version;
 mod rfc_index;
 mod runners;
 mod sdk_boundary;
