@@ -115,7 +115,7 @@ fn focus_and_goal_are_fields_of_the_query_and_list_prints_each_ticket_with_its_g
             ..TicketQuery::default()
         })
     );
-    assert_eq!(keys(&served), [for_second.clone()]);
+    assert_eq!(keys(&served), std::slice::from_ref(&for_second));
     assert_eq!(
         keys(&served),
         repo.keys(TicketQuery {
