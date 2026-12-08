@@ -246,7 +246,7 @@ GENESIS.md reserves these for the owner:
   - A repository, in `nxs repository list` and wherever a request names one: `name`, `space`, `left`.
   - A request, in `nxs request list` and as the head of `nxs request show`: `id`, `key`, `title`, `from`, `to` (each a repository), `direction` (`incoming`, `outgoing` or `other`), `status`, `conflict`, `goal` (`id`, `title` and `in_focus`, or `null`), `opened_by`, `opened_at`, `status_at`, `comments` (the number of thread entries of kind `comment`).
   - `nxs request show` adds `body`; `thread`, each entry with `id`, `kind`, `status` (or `null`), `body`, `author`, `at`; and `tickets`, the repository's own tickets whose `request` names it, each with `id`, `title`, `relation` (`serves` or `waits`), and the "done" and "on main" states as RFC 0002 names them.
-  - `nxs request watch`, one object per line: `change` (`snapshot`, `opened`, `status`, `comment` or `link`), `origin` (`local` or `remote`), `request` as in `nxs request list`, and `entry`, the thread entry the change wrote, or `null`.
+  - `nxs request watch`, one object per line: `change` (`snapshot`, `opened`, `status`, `comment` or `link`), `origin` (`local` or `remote`), `request` as in `nxs request list`, and `entry`, the thread entry the change wrote, or `null`. A `snapshot` line has `origin: "local"`, since it comes from the member's own database. An unlink is `change: "link"` too, with the request the ticket left and `entry: null`. The lines are JSON with `--md` and in a terminal as well.
   - A ticket's JSON (RFC 0002) gains `request`: `id`, `key`, `relation`, and `status`, the request's status, or `null` for a reader who cannot resolve the reference; and the flag `waits_for_request` among its `flags` while the request blocks it.
   - The error `request_transition_not_allowed`, with the request's `status` and the transition asked for; and `repository_name_ambiguous`, with the matching repositories.
 - **Library seam:** `Engine::coordination_create`, `Engine::coordination_join`, `Engine::coordination_leave`, `Engine::repositories`, `Engine::request_create`, `Engine::requests`, `Engine::request`, `Engine::request_transition`, `Engine::request_comment`, `Engine::request_link`, `Engine::request_unlink`, `Engine::request_watch` (a stream of the same events `nxs request watch` prints), with the types `Repository`, `Request`, `RequestStatus`, `RequestTransition`, `ThreadEntry` and `RequestEvent`. Every call that acts for a side takes the repository it acts for; `nxs` passes the one `nexus-flow.toml` names, and manufakt.io the one the person chooses. Each `nxs request` verb has its counterpart here (the decision on CLI and library parity stays in force).
@@ -322,6 +322,8 @@ None. The owner answered them on 2026-11-20 (NEX-45 to NEX-50, NEX-82), and the 
 
 ## Decisions
 
+- **The shape of a `nxs request watch` line at the edges** ("Public surfaces this RFC brings"). Decided by pm on 2026-12-08 (NXS-164). A `snapshot` line is `origin: "local"`; an unlink is `change: "link"` with `entry: null`; the lines stay JSON in every output mode. Why: adapters read one format, and the RFC already lists `link` as the only link change. *Not taken:* `origin: null` for a snapshot; a separate `unlink` change; text lines under `--md`.
+
 - **Every role session has its ad-hoc space, as a reader** ("Members and roles"). Decided by the owner on 2026-12-05 (NXS-339, question 7; NXS-342), with RFC 0001. The space no longer waits for the first request a session's tickets wait for, and the session is a reader there, which NoCentralDB's `members.add` allows, since it takes the role for every member it adds. Why: the space also holds the session's role record (RFC 0001, "The role record"). *Not taken:* a space only once a ticket waits for a request; the session as a writer there.
 
 ## History
@@ -330,3 +332,4 @@ None. The owner answered them on 2026-11-20 (NEX-45 to NEX-50, NEX-82), and the 
 - 2026-11-20: decided by the owner (NEX-45 to NEX-50, NEX-82), in #158.
 - 2026-11-30: the owner's answer to NXS-225 (`spaceMember` in an ad-hoc space) written into the text.
 - 2026-12-07: the owner's answer to NXS-339, question 7 (every role session has its ad-hoc space, as a reader; NXS-342), written into "Members and roles".
+- 2026-12-08: the edges of the `nxs request watch` line (snapshot origin, unlink, JSON in every mode) written into "Public surfaces this RFC brings" (NXS-164).
