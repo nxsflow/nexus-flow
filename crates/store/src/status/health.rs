@@ -110,14 +110,15 @@ impl Counts {
     }
 }
 
-/// Whether `ticket` was closed as `done` from `period.since` up to `period.until`.
+/// Whether `ticket` was closed as `done` after `period.since` and up to `period.until`: a close at
+/// `since` belongs to the note before, whose `until` it is.
 fn done_in(ticket: &HealthTicket, period: &Period) -> bool {
     ticket.status == "closed"
         && ticket.resolution.as_deref() == Some("done")
         && ticket
             .closed_at
             .as_deref()
-            .is_some_and(|at| period.since.as_str() <= at && at <= period.until.as_str())
+            .is_some_and(|at| period.since.as_str() < at && at <= period.until.as_str())
 }
 
 /// A goal's verdict.
