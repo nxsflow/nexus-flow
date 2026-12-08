@@ -1,8 +1,8 @@
 //! The helpers the command modules build their pretty screens from (NXS-330).
 
 use super::Style;
-use crate::output::Format;
 use super::Zone;
+use crate::output::Format;
 use crate::Terminal;
 
 /// 2026-12-05T12:00:00Z.

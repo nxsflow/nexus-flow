@@ -5,7 +5,8 @@
 //! and is `null` for a ticket made in v2, which has no v1 part. `site` is a string, since v1's
 //! site is a 19-digit number that a JavaScript reader cannot hold exactly (decided by the owner,
 //! NXS-304). `waits_for` names what the changes made in v2 wait for, R6. `--md` prints a title
-//! line, a line per v1 op with its time, author and change, and a line on the wait.
+//! line, a line per v1 op with its time, author and change, and a line on the wait. In a terminal
+//! it prints a screen of its own (`screen`, NXS-367).
 
 use std::path::Path;
 
@@ -15,7 +16,9 @@ use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::error::CliError;
-use crate::output::Render;
+use crate::output::{Render, Style, Zone};
+
+mod screen;
 
 /// The arguments of `nxs ticket history`.
 #[derive(Debug, Args)]
@@ -35,7 +38,7 @@ pub struct HistoryRecord {
 }
 
 /// One v1 op of a moved ticket's history.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 struct ChangeRow {
     position: i64,
     origin: String,
@@ -103,6 +106,10 @@ impl Render for HistoryRecord {
             self.waits_for
         ));
         md
+    }
+
+    fn pretty(&self, style: &Style) -> String {
+        screen::screen(self, style, Zone::Local)
     }
 }
 

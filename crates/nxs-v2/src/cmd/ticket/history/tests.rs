@@ -138,8 +138,18 @@ fn an_op_the_move_did_not_apply_says_what_the_move_did() {
     let at = "2025-03-01T05:06:07Z";
     let changes = vec![
         applied("task/item/create/", "ana", at),
-        op("task/item/set/title", "ben", "2025-03-02T05:06:07Z", "noEffect"),
-        op("task/item/set/title", "ben", "2025-03-03T05:06:07Z", "withheld"),
+        op(
+            "task/item/set/title",
+            "ben",
+            "2025-03-02T05:06:07Z",
+            "noEffect",
+        ),
+        op(
+            "task/item/set/title",
+            "ben",
+            "2025-03-03T05:06:07Z",
+            "withheld",
+        ),
         op(
             "task/item/set/title",
             "ben",
@@ -197,10 +207,7 @@ fn each_v1_change_has_a_human_name() {
     ];
     let first = applied("task/item/create/", "ana", "2025-03-01T05:06:07Z");
     for (kind, name) in names {
-        let changes = vec![
-            first.clone(),
-            applied(kind, "ana", "2025-03-02T05:06:07Z"),
-        ];
+        let changes = vec![first.clone(), applied(kind, "ana", "2025-03-02T05:06:07Z")];
 
         let text = screen(&moved(changes), &plain(80), EAST);
 
@@ -265,12 +272,10 @@ fn in_colour_the_key_is_bold_and_the_time_and_the_rest_dim() {
 
     assert_eq!(
         screen(&moved(changes), &style, EAST),
-        format!(
-            "\x1b[1me5.2\x1b[0m  \x1b[2mmoved from v1 as p4zy.zafb\x1b[0m\n\
-             \n  \
-             \x1b[2m2025-03-01 06:06\x1b[0m  ana  created\n\
-             \n\x1b[2mThe changes made in v2 wait for R6 (who signed a change).\x1b[0m\n"
-        )
+        "\x1b[1me5.2\x1b[0m  \x1b[2mmoved from v1 as p4zy.zafb\x1b[0m\n\
+         \n  \
+         \x1b[2m2025-03-01 06:06\x1b[0m  ana  created\n\
+         \n\x1b[2mThe changes made in v2 wait for R6 (who signed a change).\x1b[0m\n"
     );
 }
 
@@ -287,8 +292,5 @@ fn a_change_name_is_cut_to_the_width() {
 
     let text = screen(&moved(changes), &plain(30), EAST);
 
-    assert!(
-        text.contains("  2025-03-02 06:06  ana  clos…\n"),
-        "{text}"
-    );
+    assert!(text.contains("  2025-03-02 06:06  ana  clos…\n"), "{text}");
 }
