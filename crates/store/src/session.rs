@@ -22,12 +22,12 @@ use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nocentraldb::{Db, OpenOptions};
 
 use crate::data_dir::DataDir;
-use crate::id::SessionId;
+use crate::id::{SessionId, SpaceId};
 use crate::member_select::SessionFiles;
 use crate::model;
 use crate::open::InitError;
@@ -55,6 +55,16 @@ pub enum SessionError {
     /// Deleting the database would lose writes: `unconfirmed` changes no relay has confirmed,
     /// or the removal of the member from the `spaces` spaces it holds, and no relay takes them.
     Unconfirmed { unconfirmed: u64, spaces: usize },
+    /// The session's relay did not confirm its writes before the timeout: `unconfirmed` changes,
+    /// its leaving included, over a relay connection that is `connection`. Its database and keys
+    /// are kept.
+    NotConfirmed {
+        unconfirmed: u64,
+        connection: &'static str,
+    },
+    /// The session's member is the last admin of these spaces it holds, so it may not leave
+    /// them; it left none.
+    LastAdmin { spaces: Vec<SpaceId> },
     /// The session is not waiting to be paired: it is a role session, or pm is paired already.
     NotWaiting { session: SessionId },
     /// The response is no pairing response, or not one for this session's member; nothing
@@ -78,6 +88,7 @@ impl fmt::Display for SessionError {
                 f,
                 "the session's database was not deleted: {unconfirmed} unconfirmed, and still a member of {spaces} space(s), with no relay to send its writes and its removal through"
             ),
+            SessionError::NotConfirmed { .. } | SessionError::LastAdmin { .. } => todo!(),
             SessionError::NotWaiting { session } => write!(
                 f,
                 "session {session} is not waiting to be paired: only a session nxs session start --role pm --pairing started is, until its pairing completes"
@@ -222,7 +233,8 @@ pub struct Ended {
 
 /// Ends the session whose member's database `opened` is, and deletes its folder: its database
 /// and key file. The device's member is no session to end.
-pub async fn end(opened: Opened) -> Result<Ended, SessionError> {
+pub async fn end(opened: Opened, timeout: Option<Duration>) -> Result<Ended, SessionError> {
+    let _ = timeout;
     let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
     let files = SessionFiles::of(opened.data(), &session);
     finish(opened, &files.folder).await?;
@@ -256,3 +268,6 @@ pub use pairing::{complete_pairing, start_pairing, PairingStarted};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod relay_tests;

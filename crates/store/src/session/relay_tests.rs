@@ -1,0 +1,231 @@
+//! Ending a session that has a relay (RFC 0001, "Ending a session's member"; NXS-310): `end`
+//! leaves every space its member holds, the ad-hoc space pm gave it included, waits on the
+//! session's relay until its writes are confirmed, and only then deletes the database and keys.
+//! A wait that times out keeps them, and a member that is the last admin of a space it holds
+//! leaves nothing.
+//!
+//! The device adds pm, pm adds a role session, which gives it an ad-hoc space (NXS-342), and
+//! every member syncs through NoCentralDB's in-process test relay.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ncdb_relay_server::local::{Options, TestRelay};
+use nocentraldb::{Db, OpenOptions};
+
+use super::tests::{block_on, scratch};
+use super::{end, start, start_pairing, SessionError};
+use crate::data_dir::{DataDir, Platform};
+use crate::device::RelayUrl;
+use crate::id::SessionId;
+use crate::member_select::{RunAs, SessionFiles};
+use crate::members::{self, ad_hoc};
+use crate::model;
+use crate::opened::{self, Opened};
+use crate::session::complete_pairing;
+use crate::space::{init, DeviceKeys};
+use crate::sync;
+
+const WAIT: Duration = Duration::from_secs(30);
+
+/// A device, pm and a role session pm added, each synced through `relay`.
+struct Factory {
+    base: PathBuf,
+    repo: PathBuf,
+    device: DataDir,
+    agents: DataDir,
+    relay: Option<TestRelay>,
+    url: RelayUrl,
+    pm: SessionId,
+    coder: SessionId,
+}
+
+impl Factory {
+    fn new(test: &str) -> Factory {
+        let base = scratch(test);
+        let repo = base.join("repo");
+        let device = data(&base.join("data"));
+        let agents = data(&base.join("pm-data"));
+        block_on(init(&repo, &device, keys(&device))).unwrap();
+        fs::create_dir_all(repo.join("factory/roles")).unwrap();
+        fs::write(repo.join("factory/roles/pm.md"), "# Role: pm\n").unwrap();
+        fs::write(repo.join("factory/roles/coder.md"), "# Role: coder\n").unwrap();
+        let options = OpenOptions::new(model::LOCK)
+            .path(device.device())
+            .key_file(device.root().join("device.keys"));
+        let identity = block_on(Db::open(options))
+            .unwrap()
+            .account()
+            .identity()
+            .unwrap();
+        let relay = TestRelay::start(Options::new().allow_identity(&identity)).unwrap();
+        let url: RelayUrl = relay.url().parse().unwrap();
+        sync::set_relay(&device, &url).unwrap();
+
+        let pm = block_on(start_pairing(&repo, &agents)).unwrap();
+        let opened = block_on(opened::repository(&repo, &device, keys(&device))).unwrap();
+        let response = block_on(members::pair(&opened, &pm.pairing_request)).unwrap();
+        let pm_opened = as_session(&repo, &agents, &pm.session);
+        let paired = block_on(complete_pairing(&pm_opened, &response)).unwrap();
+        drop(pm_opened);
+        block_on(members::add(&opened, &paired.invitation, "pm", None, None, None)).unwrap();
+        drop(opened);
+        block_on(sync::sync(&repo, &device, keys(&device), Some(WAIT))).unwrap();
+
+        sync_session(&repo, &agents, &pm.session, &url);
+        let coder = block_on(start(&repo, &agents)).unwrap();
+        let pm_opened = as_session(&repo, &agents, &pm.session);
+        block_on(members::add(
+            &pm_opened,
+            &coder.invitation,
+            "coder",
+            None,
+            None,
+            None,
+        ))
+        .unwrap();
+        drop(pm_opened);
+        sync_session(&repo, &agents, &pm.session, &url);
+        sync_session(&repo, &agents, &coder.session, &url);
+
+        Factory {
+            base,
+            repo,
+            device,
+            agents,
+            relay: Some(relay),
+            url,
+            pm: pm.session,
+            coder: coder.session,
+        }
+    }
+
+    fn session(&self, session: &SessionId) -> Opened {
+        as_session(&self.repo, &self.agents, session)
+    }
+
+    /// The session's member id, from its own database.
+    fn member(&self, session: &SessionId) -> String {
+        let run_as = RunAs::Session(session.clone());
+        block_on(sync::status_as(&self.repo, &self.agents, run_as))
+            .unwrap()
+            .member
+            .expect("the session holds the repository space")
+    }
+}
+
+impl Drop for Factory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+fn data(path: &Path) -> DataDir {
+    let path = path.to_path_buf();
+    DataDir::resolve(Platform::Linux, move |name| {
+        (name == "NXS_DATA_DIR").then(|| path.clone().into_os_string())
+    })
+    .unwrap()
+}
+
+fn keys(data: &DataDir) -> DeviceKeys {
+    DeviceKeys::File(data.root().join("device.keys"))
+}
+
+fn as_session(repo: &Path, data: &DataDir, session: &SessionId) -> Opened {
+    block_on(opened::repository_as(
+        repo,
+        data,
+        RunAs::Session(session.clone()),
+    ))
+    .unwrap()
+}
+
+fn sync_session(repo: &Path, data: &DataDir, session: &SessionId, relay: &RelayUrl) {
+    sync::set_session_relay(data, session, relay).unwrap();
+    let mut opened = as_session(repo, data, session);
+    block_on(sync::wait(&mut opened, Some(WAIT))).expect("the session syncs through its relay");
+}
+
+/// The member ids of every ad-hoc space `opened` holds.
+fn ad_hoc_members(opened: &Opened) -> Vec<String> {
+    let mut ids = Vec::new();
+    for space in block_on(ad_hoc::held(opened)).unwrap() {
+        for member in block_on(space.members().list()).unwrap() {
+            ids.push(member.id.to_string());
+        }
+    }
+    ids
+}
+
+#[test]
+fn a_session_leaves_every_space_it_holds_and_ends_once_its_relay_confirmed() {
+    let f = Factory::new("session-end-leaves");
+    let coder = f.member(&f.coder);
+    let pm = f.session(&f.pm);
+    assert!(ad_hoc_members(&pm).contains(&coder), "pm gave no ad-hoc space");
+    drop(pm);
+
+    let ended = block_on(end(f.session(&f.coder), Some(WAIT))).unwrap();
+
+    assert_eq!(ended.session, f.coder);
+    let files = SessionFiles::of(&f.agents, &f.coder);
+    assert!(!files.folder.exists(), "the database and keys were kept");
+    block_on(sync::sync(&f.repo, &f.device, keys(&f.device), Some(WAIT))).unwrap();
+    let device = block_on(opened::repository(&f.repo, &f.device, keys(&f.device))).unwrap();
+    let listed = block_on(members::list(&device)).unwrap();
+    assert!(
+        listed.iter().all(|m| m.member != coder),
+        "the session is still a member of the repository space: {listed:?}"
+    );
+    sync_session(&f.repo, &f.agents, &f.pm, &f.url);
+    let pm = f.session(&f.pm);
+    assert!(
+        !ad_hoc_members(&pm).contains(&coder),
+        "the session is still a member of its ad-hoc space"
+    );
+}
+
+#[test]
+fn a_wait_that_times_out_refuses_and_keeps_the_database_and_keys() {
+    let mut f = Factory::new("session-end-timeout");
+    drop(f.relay.take());
+
+    let refused = block_on(end(f.session(&f.coder), Some(Duration::from_secs(1))));
+
+    let Err(SessionError::NotConfirmed { unconfirmed, .. }) = &refused else {
+        panic!("not refused: {refused:?}");
+    };
+    assert!(*unconfirmed > 0, "the leaving wrote nothing");
+    let message = refused.unwrap_err().to_string();
+    assert!(message.contains("unconfirmed"), "{message}");
+    assert!(message.contains("kept"), "{message}");
+    let files = SessionFiles::of(&f.agents, &f.coder);
+    assert!(files.database.exists(), "the database was deleted");
+    assert!(files.keys.exists(), "the keys were deleted");
+}
+
+#[test]
+fn the_last_admin_of_a_space_it_holds_leaves_nothing_and_is_refused() {
+    let f = Factory::new("session-end-last-admin");
+
+    let refused = block_on(end(f.session(&f.pm), Some(WAIT)));
+
+    let Err(SessionError::LastAdmin { spaces }) = &refused else {
+        panic!("not refused: {refused:?}");
+    };
+    let spaces = spaces.clone();
+    assert_eq!(spaces.len(), 1, "{spaces:?}");
+    let message = refused.unwrap_err().to_string();
+    assert!(message.contains("last admin"), "{message}");
+    assert!(message.contains(&spaces[0].to_string()), "{message}");
+    let status = block_on(sync::status_as(
+        &f.repo,
+        &f.agents,
+        RunAs::Session(f.pm.clone()),
+    ))
+    .unwrap();
+    assert_eq!(status.unconfirmed, 0, "pm wrote its leaving");
+    assert!(SessionFiles::of(&f.agents, &f.pm).folder.exists());
+}
