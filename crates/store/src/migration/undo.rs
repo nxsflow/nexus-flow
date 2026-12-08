@@ -5,10 +5,12 @@
 //! a ticket only a late op wrote is found too. Each comes with the members other than the move
 //! that changed it: a `updatedBy` or `createdBy`, on the ticket or on one of its notes, work links
 //! or references, that is neither a v1 author (`v1:`) nor a member whose role record says
-//! `migration`. [`delete_ticket`] deletes a ticket with its notes, work links and references as
-//! one change. [`run`] reads a run by its object id, as the marker names it. [`members_of`] names the migration members of a run: its member, and every
-//! migration member whose role record carries the same tag, as a run carried on gives its new
-//! member the tag of the one that stopped. The records are not touched: they are write-once.
+//! `migration`. The writer fields stand in until NoCentralDB says who signed a change (R6).
+//! [`delete_ticket`] deletes a ticket with its notes, work links and references as one change.
+//! [`run`] reads a run by its object id, as the marker names it. [`members_of`] names the
+//! migration members of a run: its member, and every migration member whose role record carries
+//! the same tag, as a run carried on gives its new member the tag of the one that stopped. The
+//! records are not touched: they are write-once.
 
 use std::collections::BTreeSet;
 
