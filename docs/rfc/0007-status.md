@@ -186,7 +186,7 @@ Every note carries a health: `on_track`, `at_risk` or `off_track`. The owner ask
 | `in_progress` | are `in_progress` |
 | `ready` | are ready (RFC 0002) |
 | `blocked` | are blocked (RFC 0002) |
-| `done_in_period` | were closed as `done` with `closedAt` from `since` up to `until` |
+| `done_in_period` | were closed as `done` with `closedAt` after `since` and no later than `until`, so a close at the boundary of two notes counts in the earlier one only |
 | `overdue` | are `open` or `in_progress` with a `due` before `until` |
 | `flagged` | are `open` or `in_progress` and carry a flag (`cycle`, `holder_gone`, `pr_closed_unmerged`) |
 | `waiting_for_owner` | are `open` or `in_progress` and wait for the owner, as above |
@@ -409,3 +409,4 @@ None. The owner answered them on 2026-11-20 (NEX-65 to NEX-69), and the answers 
 - 2026-11-17: published as a draft in #162.
 - 2026-11-20: decided by the owner (NEX-65 to NEX-69), in #162.
 - 2026-11-20: the readers of a line about a request or a goal corrected to RFC 0009's final design (see "Decisions"), in #173 (NEX-83).
+- 2026-12-08: `done_in_period` counts a close after `since` and no later than `until`, so two notes never count the same close (NXS-152).
