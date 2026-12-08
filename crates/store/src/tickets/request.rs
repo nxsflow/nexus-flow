@@ -5,8 +5,10 @@
 //! **Reading.** The reference resolves against every copy the database holds. A reader that
 //! holds the request reads its key and status, and the relation: `serves` when the request's
 //! `to` record names the ticket's own space, `waits` otherwise. A reader that does not hold it,
-//! such as a role session, which is not a member of the coordination space, reads only the
-//! request's id, with `null` key, relation and status: the ticket stores nothing else of it.
+//! such as a role session, which is not a member of the coordination space, reads the request
+//! from a copy of it in an ad-hoc space it holds, the copy whose `source` names the request; with
+//! no copy, it reads only the request's id, with `null` key, relation and status: the ticket
+//! stores nothing else of it.
 //!
 //! **Writing.** [`set`] writes the reference, with `updatedAt` and `updatedBy`, and, when a goal
 //! is given and the ticket serves no goal, a `serves` reference to it, in one change of the
@@ -22,11 +24,14 @@ use super::summary::text;
 use super::time;
 use super::{Ticket, TicketError, TicketRequest};
 use crate::coordination_keys::REQUESTS;
+use crate::derived::request_block;
 use crate::id::SpaceId;
 use crate::opened::Opened;
 use crate::requests::repositories::COLLECTION as REPOSITORIES;
 
-/// The request the stored ticket `object` of the space `space` names, as its JSON shows it.
+/// The request the stored ticket `object` of the space `space` names, as its JSON shows it: read
+/// from the request when the database holds it, and otherwise from a copy of it in an ad-hoc
+/// space the database holds.
 pub(super) async fn of(
     opened: &Opened,
     space: &SpaceId,
@@ -41,20 +46,25 @@ pub(super) async fn of(
         relation: None,
         status: None,
     };
-    let Some(copy) = opened.copy(&SpaceId(target.space)).await? else {
-        return Ok(Some(named));
+    let held = match opened.copy(&SpaceId(target.space)).await? {
+        Some(copy) => copy
+            .get(REQUESTS, target.id)
+            .await?
+            .filter(|r| !r.deleted())
+            .map(|request| (copy, request)),
+        None => None,
     };
-    let Some(request) = copy
-        .get(REQUESTS, target.id)
-        .await?
-        .filter(|r| !r.deleted())
-    else {
+    let found = match held {
+        Some(found) => Some(found),
+        None => request_block::copy(opened, target).await?,
+    };
+    let Some((holder, request)) = found else {
         return Ok(Some(named));
     };
     named.key = text(&request, "key")?;
     named.status = text(&request, "status")?;
     if let Some(to) = request.get::<ObjectId>("to")? {
-        if let Some(record) = copy.get(REPOSITORIES, to).await? {
+        if let Some(record) = holder.get(REPOSITORIES, to).await? {
             let serves = text(&record, "space")?.as_deref() == Some(space.to_string().as_str());
             named.relation = Some(if serves { "serves" } else { "waits" }.to_owned());
         }
