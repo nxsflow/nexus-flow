@@ -2,7 +2,8 @@
 
 use super::Style;
 use crate::output::Format;
-use crate::{Terminal, Zone};
+use super::Zone;
+use crate::Terminal;
 
 /// 2026-12-05T12:00:00Z.
 const NOW: i64 = 1_796_472_000;
@@ -14,7 +15,6 @@ fn colour() -> Style {
         width: 40,
         verbose: false,
         now: NOW,
-        zone: Zone::Fixed(0),
     }
 }
 
@@ -159,25 +159,29 @@ fn a_time_is_told_relative_to_now_and_as_its_date_from_a_week_on() {
 }
 
 #[test]
-fn a_time_is_told_in_the_terminals_zone_to_the_minute() {
-    let s = Style {
-        zone: Zone::Fixed(3600),
-        ..plain()
-    };
-    assert_eq!(s.local("2026-12-05T05:06:59Z"), "2026-12-05 06:06");
+fn a_time_is_told_in_a_zone_to_the_minute() {
+    let s = plain();
+    let east = Zone::Fixed(3600);
+    assert_eq!(s.local_in("2026-12-05T05:06:59Z", east), "2026-12-05 06:06");
     assert_eq!(
-        s.local("2026-12-07T14:15:16.487329121Z"),
+        s.local_in("2026-12-07T14:15:16.487329121Z", east),
         "2026-12-07 15:15",
         "a fraction of a second is dropped"
     );
-    assert_eq!(s.local("2026-12-05T23:30:00Z"), "2026-12-06 00:30");
-    assert_eq!(s.local("2026-12-05T13:00:00+02:00"), "2026-12-05 12:00");
-    let west = Style {
-        zone: Zone::Fixed(-5 * 3600),
-        ..plain()
-    };
-    assert_eq!(west.local("2026-12-05T02:00:00Z"), "2026-12-04 21:00");
-    assert_eq!(s.local("soon"), "soon", "what is no time stays as it is");
+    assert_eq!(s.local_in("2026-12-05T23:30:00Z", east), "2026-12-06 00:30");
+    assert_eq!(
+        s.local_in("2026-12-05T13:00:00+02:00", east),
+        "2026-12-05 12:00"
+    );
+    assert_eq!(
+        s.local_in("2026-12-05T02:00:00Z", Zone::Fixed(-5 * 3600)),
+        "2026-12-04 21:00"
+    );
+    assert_eq!(
+        s.local_in("soon", east),
+        "soon",
+        "what is no time stays as it is"
+    );
 }
 
 /// `seconds` after the epoch as an RFC 3339 instant in UTC, for the times above.
@@ -236,7 +240,6 @@ fn the_style_of_a_terminal_carries_its_colour_width_and_verbose() {
         stdout: true,
         color: false,
         width: 72,
-        zone: Zone::Fixed(3600),
     };
 
     let style = Style::new(terminal, true);
@@ -244,7 +247,6 @@ fn the_style_of_a_terminal_carries_its_colour_width_and_verbose() {
     assert!(!style.color);
     assert_eq!(style.width, 72);
     assert!(style.verbose);
-    assert_eq!(style.zone, Zone::Fixed(3600));
 }
 
 #[test]
