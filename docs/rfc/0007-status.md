@@ -133,13 +133,13 @@ The lines of the note are not part of the body. The Markdown of a note is its he
 
 pm writes a note in two steps: `nxs status draft` gathers the facts, pm writes the note from them by the template, and `nxs status write` stores it.
 
-**`nxs status draft [--since <time>] [--date <YYYY-MM-DD>] [--time-zone <zone>]`** reads the local copy only and prints a draft: the note's JSON (see "Reading notes") without its ids, with `headline` and `body` empty, `health` and `health_computed` set to the health the rule computes and `goals` to what it computed it from (see "Health"), and `items` filled with what can be gathered without judgement. Its period:
+**`nxs status draft [--since <time>] [--date <YYYY-MM-DD>] [--time-zone <zone>] [--now <time>]`** reads the local copy only and prints a draft: the note's JSON (see "Reading notes") without its ids, with `headline` and `body` empty, `health` and `health_computed` set to the health the rule computes and `goals` to what it computed it from (see "Health"), and `items` filled with what can be gathered without judgement. Its period:
 
-- `until` is now, in UTC.
+- `until` is now, in UTC, or `--now` (`DraftOptions.now` on the seam), which makes a draft reproducible, as `nxs ticket next --now` does (NXS-154).
 - `since` is `--since`, or else the `until` of the newest note in the repository space that no note corrects, or else 24 hours before `until`.
-- `time_zone` is `--time-zone`, or else the machine's local zone (`TZ`, else the system's); `date` is `--date`, or else the day `until` falls on in that zone.
+- `time_zone` is `--time-zone`, or else the machine's local zone (`TZ`, else the system's); `date` is `--date`, or else the day `until` falls on in that zone. `nxs` reads zones from the time-zone database built into its binary, so the same input gives the same date on every machine (NXS-154).
 
-Its lines, each with its kind and target, in the order of each read:
+Its lines, each with its kind and target, in the order of each read. A line's `text` is its target's title, cut to 200 characters, which pm rewrites. Closed tickets come by `closedAt`, then the others by `updatedAt`. A decision counts when its `date` falls from the day `since` falls on to the day `until` falls on, both in the note's zone, since a decision records a day and no time, so one decided on the boundary day can appear in two notes. A `waits` line from the owner's queue reads `open: true`; `repository` is `null` in a checkout with no `origin` remote (NXS-154):
 
 | Kind | Gathered from | Read through |
 | --- | --- | --- |
@@ -163,7 +163,7 @@ Its lines, each with its kind and target, in the order of each read:
 - `health` that differs from the health the rule computes at write time comes with a `health_why` of one line of at most 200 characters (`health_override_needs_reason`); `health` left `null` takes the computed one (see "Health").
 - The space is a repository space; the storage crate refuses a note in a coordination space (`not_a_repository_space`).
 
-`repository`, `author`, `health_computed` and `goals` are written by `nxs` and cannot be given: `nxs status write` computes the health again on its own copy, for the note's `since` and `until`, so what is stored is what the rule saw when the note was written, not what the draft saw earlier. `nxs status write` prints the note as `nxs status show` does.
+`repository`, `author`, `health_computed` and `goals` are written by `nxs` and cannot be given: given in the input, they are ignored rather than refused, so a draft can be written back as printed, and so is a line's `position`, which is its order within its kind in `items` (NXS-155). `nxs status write` computes the health again on its own copy, for the note's `since` and `until`, so what is stored is what the rule saw when the note was written, not what the draft saw earlier. `nxs status write` prints the note as `nxs status show` does; `Engine::status_write` returns it with `same_day`, whether the copy already held a note of that day (NXS-155). A `corrects` that names no note fails with `not_found`, and another broken field rule with `validation`.
 
 Two notes for the same day can exist: NoCentralDB cannot keep a value unique across members that write offline, and object ids are drawn at random (NoCentralDB RFC 0004, "Two creates of one object id"). `nxs status write` warns when the local copy already holds a note of that day that no note corrects, and writes it all the same; readers show both (see "Reading notes").
 
@@ -186,7 +186,7 @@ Every note carries a health: `on_track`, `at_risk` or `off_track`. The owner ask
 | `in_progress` | are `in_progress` |
 | `ready` | are ready (RFC 0002) |
 | `blocked` | are blocked (RFC 0002) |
-| `done_in_period` | were closed as `done` with `closedAt` from `since` up to `until` |
+| `done_in_period` | were closed as `done` with `closedAt` after `since` and no later than `until`, so a close at the boundary of two notes counts in the earlier one only |
 | `overdue` | are `open` or `in_progress` with a `due` before `until` |
 | `flagged` | are `open` or `in_progress` and carry a flag (`cycle`, `holder_gone`, `pr_closed_unmerged`) |
 | `waiting_for_owner` | are `open` or `in_progress` and wait for the owner, as above |
@@ -409,3 +409,5 @@ None. The owner answered them on 2026-11-20 (NEX-65 to NEX-69), and the answers 
 - 2026-11-17: published as a draft in #162.
 - 2026-11-20: decided by the owner (NEX-65 to NEX-69), in #162.
 - 2026-11-20: the readers of a line about a request or a goal corrected to RFC 0009's final design (see "Decisions"), in #173 (NEX-83).
+- 2026-12-08: `done_in_period` counts a close after `since` and no later than `until`, so two notes never count the same close (NXS-152).
+- 2026-12-08: the details NXS-154 and NXS-155 settled (`--now`, the zone database, a line's text and order, decisions by day, ignored input keys, `same_day`) written into "Writing a note".

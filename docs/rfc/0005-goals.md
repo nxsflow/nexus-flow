@@ -187,7 +187,7 @@ Work in progress stays first, so an agent finishes what it holds. Among the new 
 
 When a goal enters or leaves focus, or moves in the order, only the goal changes. The order of every repository's tickets follows on the next read.
 
-**`nxs ticket list --focus`** lists only the tickets whose `focus` is `direct` or `inherited`, in the order of their goals. **`--goal <goal>`** lists only the tickets with a `serves` reference to that goal. Both read through `byTarget` as above.
+**`nxs ticket list --focus`** lists only the tickets whose `focus` is `direct` or `inherited`, in the order of their goals. **`--goal <goal>`** lists only the tickets with a `serves` reference to that goal. Both read through `byTarget` as above. `--focus` keeps the order of `--sort` within a goal and sorts by the goal's position, a stable sort; under `--sort rank` the status stays the first key. `--goal` counts only current direct `serves` references, whatever the goal's or the ticket's status, and leaves inherited tickets out. Both refuse with `no_coordination_space` when `nexus-flow.toml` names no coordination space, and when the reader holds no copy of it. A JSON record keeps `focus` and `focus_goal` as `null` for such a reader; only the ranking leaves the focus key out. A repository whose `nexus-flow.toml` names no coordination space reads `focus: null` too.
 
 **Readiness does not change.** A goal is not a dependency. Whether a ticket is ready is computed as RFC 0002 computes it, and focus only orders the ready tickets.
 
@@ -215,7 +215,7 @@ The goals module's usage text, under the module name `goals` (RFC 0003, "`nxs pr
 A goal an agent adds is proposed; only a person puts a goal in focus or changes the order.
 ```
 
-RFC 0003 places it in `nxs prime`'s output; this RFC owns its text, and a change to it is a change to this RFC (decided by the owner on 2026-12-05, NXS-339). The text is a first one, for the owner to change.
+Besides the usage text, a role whose `prime` block asks for it reads the goals in focus in `nxs prime`, in the owner's order, and `factory/GOALS.md` until this module is built (RFC 0003, "`nxs prime`"; decided by the owner, NXS-348). RFC 0003 places it in `nxs prime`'s output; this RFC owns its text, and a change to it is a change to this RFC (decided by the owner on 2026-12-05, NXS-339). The text is a first one, for the owner to change.
 
 ### Public surfaces this RFC brings
 
@@ -324,3 +324,5 @@ None. The owner answered them on 2026-11-20 (NEX-58 to NEX-64), and the answers 
 - 2026-11-29: the owner's answer to NEX-274 (`goal add` prints `show`'s record) written into the text.
 - 2026-11-30: the owner's answer to NXS-146 (an agent may not set `proposed` on a goal in focus) written into the text, in #293.
 - 2026-12-05: the owner's answer to NXS-339, question 1 (a usage text per module in `nxs prime`), written into "In `nxs prime`", in #373.
+- 2026-12-08: the details of `--focus`, `--goal` and `focus: null` written into "Ranking" (NXS-148).
+- 2026-12-08: the goals in focus in `nxs prime`, as the role file chooses (NXS-348), noted in "In `nxs prime`".
