@@ -1,17 +1,17 @@
 //! `nxs ticket history <key>` (RFC 0002, "Commands, JSON and the seam"; RFC 0008, "The migration
-//! records"), through the seam's `Engine::ticket_history`. JSON prints a record, `{key, id,
-//! v1_id, v1, waits_for}`. `v1` lists a moved ticket's v1 ops oldest first, each `{position,
-//! origin, kind, author, wall_clock, lamport, site, outcome}` as its migration record holds it,
-//! and is `null` for a ticket made in v2, which has no v1 part. `site` is a string, since v1's
-//! site is a 19-digit number that a JavaScript reader cannot hold exactly (decided by the owner,
-//! NXS-304). `waits_for` names what the changes made in v2 wait for, R6. `--md` prints a title
-//! line, a line per v1 op with its time, author and change, and a line on the wait. In a terminal
-//! it prints a screen of its own (`screen`, NXS-367).
+//! records"), through the seam's `Engine::ticket_history`, as the member it runs as (NXS-370).
+//! JSON prints a record, `{key, id, v1_id, v1, waits_for}`. `v1` lists a moved ticket's v1 ops
+//! oldest first, each `{position, origin, kind, author, wall_clock, lamport, site, outcome}` as
+//! its migration record holds it, and is `null` for a ticket made in v2, which has no v1 part.
+//! `site` is a string, since v1's site is a 19-digit number that a JavaScript reader cannot hold
+//! exactly (decided by the owner, NXS-304). `waits_for` names what the changes made in v2 wait
+//! for, R6. `--md` prints a title line, a line per v1 op with its time, author and change, and a
+//! line on the wait. In a terminal it prints a screen of its own (`screen`, NXS-367).
 
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_seam::{DataDirError, Engine, History, Options, V1Change};
+use nexus_flow_seam::{DataDirError, History, Options, V1Change};
 use serde::Serialize;
 
 use crate::block_on::block_on;
@@ -118,7 +118,7 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: HistoryArgs,
 ) -> Result<HistoryRecord, CliError> {
-    let engine = block_on(Engine::open_with(dir, options()?))?;
+    let engine = crate::run_as::engine(dir, options)?;
     Ok(block_on(engine.ticket_history(&args.key))?.into())
 }
 
