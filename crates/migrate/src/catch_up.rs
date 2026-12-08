@@ -18,7 +18,7 @@
 //! `note_add`'s record. A late memory op, or an op the model has no field for, is kept in its
 //! record alone, `dropped`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use nexus_flow_store::migration::replay::{
     self, Field, MovedTicket, NoteChange, Outcome, Replayed, TicketChange,
@@ -75,10 +75,7 @@ fn text(value: &Value) -> String {
     }
 }
 
-fn links<'a>(
-    out: &mut Aspects,
-    relations: [(&'static str, &'a std::collections::BTreeSet<String>); 3],
-) {
+fn links(out: &mut Aspects, relations: [(&'static str, &BTreeSet<String>); 3]) {
     for (relation, set) in relations {
         for id in set {
             out.insert(Aspect::Link(relation, id.clone()), id.clone());
