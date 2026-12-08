@@ -1,19 +1,6 @@
-# An unknown relation reads as blocked, and pm copies every request a session's tickets name
+# 2026-12-08 · NXS-314 · An unknown relation reads as blocked and pm copies every named request
 
-- Date: 2026-12-08
-- Ticket: NXS-314
-- Decided by: the owner (option A, "Ich stimme der Empfehlung zu")
-
-## Decision
-
-A ticket stores only its request's id. Whether the ticket waits for the request or serves it depends on the request's `to`. A reader who can resolve neither the request nor a copy of it:
-
-- reads `key`, `relation` and `status` as `null`;
-- reads the ticket as blocked, even where the ticket serves the request.
-
-pm copies into a role session's ad-hoc space every request that the session's tickets name, whether a ticket waits for it or serves it. A role session therefore sees its own serving ticket as serving (NXS-165).
-
-## Not taken
-
-- B: store `relation` and `key` on the ticket when linking. These values go stale when the request's `to` is edited.
-- C: count an unknown relation as serving. A waiting ticket would then read as ready, which breaks "errs on the side of waiting".
+- Decided by: Carsten (option A)
+- Why: a ticket stores only its request's id, and whether it waits or serves depends on the request's `to`. A reader that resolves neither the request nor a copy reads `key`, `relation` and `status` as `null` and the ticket as blocked, which keeps "errs on the side of waiting"; pm copies every request a session's tickets name into its ad-hoc space, so a role session sees its own serving ticket as serving (NXS-165). Written into RFC 0009 and RFC 0002.
+- Instead of: storing `relation` and `key` on the ticket when linking, which go stale when the request's `to` is edited; counting an unknown relation as serving, which shows a waiting ticket as ready.
+- Topics: requests, readiness, ad-hoc-spaces

@@ -1,16 +1,6 @@
-# `nxs member remove` deletes the ad-hoc space it empties
+# 2026-12-08 · NXS-372 · Member remove deletes the ad-hoc space it empties
 
-- Date: 2026-12-08
-- Ticket: NXS-372
-- Decided by: the owner (option A)
-
-## Decision
-
-`nxs member remove` deletes a role session's ad-hoc space when the removed session was the only member of that space besides its admin. The request copies in the space go with it; the repository space still holds the originals.
-
-After pm has removed its sessions, it is no longer the last admin of any ad-hoc space, so `nxs session end` ends it cleanly. The `conflict` refusal of NXS-310 stays in place as a guard.
-
-## Not taken
-
-- B: `session end` deletes the ad-hoc spaces whose last admin it is. Ending a session would then delete things, and a role session that is still running would lose its role record.
-- C: before pm's session ends, the admin role passes to the device that added the session. That device then has to take part in the session's end, and the spaces stay behind with nobody to clean them up.
+- Decided by: Carsten (option A)
+- Why: `nxs member remove` deletes a role session's ad-hoc space when the removed session was its only member besides the admin; the request copies go with it, and the repository space keeps the originals. pm then holds no ad-hoc space whose last admin it is, so `nxs session end` (NXS-310) ends it cleanly; that refusal stays as a guard. Written into RFC 0001. Built by NXS-374.
+- Instead of: `session end` deleting the ad-hoc spaces it is the last admin of, which makes ending a session delete things and cuts a running role session off from its role record; handing the admin role to the device that added the session, which needs that device at the end and leaves spaces nobody cleans up.
+- Topics: sessions, members, ad-hoc-spaces
