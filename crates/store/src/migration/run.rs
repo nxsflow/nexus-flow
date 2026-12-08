@@ -304,3 +304,6 @@ async fn settle(opened: &mut Opened) -> Result<(), RunError> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
