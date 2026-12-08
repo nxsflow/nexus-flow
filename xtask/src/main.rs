@@ -552,6 +552,61 @@ mod tests {
         assert_eq!(env_release_tag(), None);
     }
 
+    /// The release workflow (NXS-358) calls `cargo xtask set-version <v>` in its build checkout
+    /// and `cargo xtask next-version --json` for the alpha (NXS-356).
+    #[test]
+    fn set_version_and_next_version_take_their_arguments() {
+        let cli =
+            Cli::try_parse_from(["xtask", "set-version", "0.700.0-alpha.1", "--no-lock"]).unwrap();
+        match cli.command {
+            Command::SetVersion { version, no_lock } => {
+                assert_eq!((version.as_str(), no_lock), ("0.700.0-alpha.1", true));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from(["xtask", "next-version"]).unwrap();
+        match cli.command {
+            Command::NextVersion {
+                beta,
+                json,
+                head,
+                index,
+            } => {
+                assert!(!beta && !json);
+                assert_eq!(
+                    (head.as_str(), index.as_str()),
+                    ("HEAD", "release-notes/index.json")
+                );
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "xtask",
+            "next-version",
+            "--beta",
+            "--json",
+            "--head",
+            "abc",
+            "--index",
+            "i.json",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::NextVersion {
+                beta,
+                json,
+                head,
+                index,
+            } => {
+                assert!(beta && json);
+                assert_eq!((head.as_str(), index.as_str()), ("abc", "i.json"));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
     /// `commit-roles.yml` calls `cargo xtask commit-roles <base> --head <sha> --exclude <ref>`
     /// (NEX-37).
     #[test]
