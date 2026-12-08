@@ -272,7 +272,7 @@ impl From<&Ticket> for Row {
             deferred: d.deferred,
             done: d.done,
             on_main: d.on_main,
-            focus: d.focus.clone(),
+            focus: d.focus.map(|f| f.as_str().to_owned()),
             focus_goal: d.focus_goal.clone().map(|g| FocusGoalRow {
                 id: g.id,
                 key: g.key,
