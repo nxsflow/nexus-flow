@@ -233,7 +233,7 @@ fn a_second_note_of_a_day_is_written_with_the_first_named() {
 
     let second = repo.write(note("Second")).unwrap();
 
-    assert_eq!(second.same_day, [first.id.clone()]);
+    assert_eq!(second.same_day, std::slice::from_ref(&first.id));
     assert_ne!(second.note.id, first.id);
 }
 
@@ -262,10 +262,13 @@ fn a_correction_names_a_note_of_the_same_date() {
     assert_eq!(corrects.headline, "First");
 }
 
+/// A change to a valid note.
+type Change = fn(&mut NewStatusNote);
+
 #[test]
 fn a_note_that_breaks_a_rule_of_its_fields_is_refused() {
     let repo = Repo::new("status-write-fields");
-    let cases: Vec<(fn(&mut NewStatusNote), &str)> = vec![
+    let cases: Vec<(Change, &str)> = vec![
         (|n| n.headline = String::new(), "empty"),
         (|n| n.headline = "a\nb".to_owned(), "not_one_line"),
         (|n| n.headline = "x".repeat(201), "too_long"),

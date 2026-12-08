@@ -100,6 +100,14 @@ pub enum Kind {
     /// `nxs self-update` refused a release it could not trust: no public key in the binary, a
     /// digest or signature that does not match, or a download from another origin (v1's code).
     Verification,
+    /// A text of a status note holds a secret by a known pattern; the message names the field
+    /// and the pattern, never the match (RFC 0007).
+    SecretInNote,
+    /// Only a member with the role `pm`, `owner` or `developer` writes a status note (RFC 0007,
+    /// NEX-68).
+    StatusWriterNotAllowed,
+    /// A note's health differs from the computed one, and no `health_why` says why (RFC 0007).
+    HealthOverrideNeedsReason,
 }
 
 impl Kind {
@@ -133,6 +141,9 @@ impl Kind {
             Kind::CloseNeedsReplacement => "close_needs_replacement",
             Kind::RequestTransitionNotAllowed => "request_transition_not_allowed",
             Kind::Verification => "verification",
+            Kind::SecretInNote => "secret_in_note",
+            Kind::StatusWriterNotAllowed => "status_writer_not_allowed",
+            Kind::HealthOverrideNeedsReason => "health_override_needs_reason",
         }
     }
 }
@@ -221,14 +232,28 @@ impl From<Error> for CliError {
     }
 }
 
-/// A draft's options that are not a time, a date or a known zone are `validation`, as a ticket's
-/// are; a read that failed is what the module it read gives.
+/// A draft's options or a note's fields that break a rule are `validation`, as a ticket's are;
+/// the refusals RFC 0007 names are their own kinds, a write into a coordination space is
+/// `not_a_repository_space`, a `corrects` that names no note is `not_found`, and a read that
+/// failed is what the module it read gives.
 fn status_kind(e: &StatusError) -> Kind {
     match e {
         StatusError::NotATime { .. }
         | StatusError::NotADate { .. }
         | StatusError::UnknownTimeZone { .. }
-        | StatusError::SinceNotBeforeUntil { .. } => Kind::Validation,
+        | StatusError::SinceNotBeforeUntil { .. }
+        | StatusError::Empty { .. }
+        | StatusError::NotOneLine { .. }
+        | StatusError::TooLong { .. }
+        | StatusError::UnknownTarget { .. }
+        | StatusError::NotAnHttpsUrl { .. }
+        | StatusError::CorrectsOtherDate { .. } => Kind::Validation,
+        StatusError::SecretInNote(_) => Kind::SecretInNote,
+        StatusError::WriterNotAllowed { .. } => Kind::StatusWriterNotAllowed,
+        StatusError::OverrideNeedsReason { .. } => Kind::HealthOverrideNeedsReason,
+        StatusError::UnknownNote { .. } => Kind::NotFound,
+        StatusError::WrongSpace(e) => wrong_space_kind(e),
+        StatusError::Write(_) => Kind::Io,
         StatusError::Ticket(ticket) => ticket_kind(ticket),
         StatusError::Decision(decision) => decision_kind(decision),
         StatusError::Goal(goal) => goal_kind(goal),

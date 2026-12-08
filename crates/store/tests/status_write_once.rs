@@ -41,7 +41,12 @@ fn a_written_note_and_its_lines_take_no_further_write() {
         }],
         ..NewStatusNote::default()
     };
-    let note: ObjectId = block_on(write(&opened, new)).unwrap().note.id.parse().unwrap();
+    let note: ObjectId = block_on(write(&opened, new))
+        .unwrap()
+        .note
+        .id
+        .parse()
+        .unwrap();
 
     let rewrite = block_on(opened.write(&space, |w| {
         w.update("statusNote", note, [("headline", Value::from("Rewritten"))])
@@ -54,7 +59,9 @@ fn a_written_note_and_its_lines_take_no_further_write() {
         };
         assert_eq!(err.collection, "statusNote");
     }
-    let stored = block_on(opened.get(&space, "statusNote", note)).unwrap().unwrap();
+    let stored = block_on(opened.get(&space, "statusNote", note))
+        .unwrap()
+        .unwrap();
     assert_eq!(stored.get::<&str>("headline").unwrap(), Some("As reported"));
     fs::remove_dir_all(&base).unwrap();
 }
