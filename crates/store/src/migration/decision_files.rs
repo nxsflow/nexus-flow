@@ -122,6 +122,21 @@ pub async fn has_record(opened: &Opened, path: &str) -> Result<bool, ReplayError
     Ok(!found.is_empty())
 }
 
+/// Whether the space holds a decision with the handle `handle` and the title `title`: the one a
+/// decision file was moved as (RFC 0008, "Verifying").
+pub async fn holds(opened: &Opened, handle: &str, title: &str) -> Result<bool, ReplayError> {
+    let space = repository(opened)?;
+    let found = opened
+        .find(&space, DECISION, BY_HANDLE, vec![Value::from(handle)])
+        .await?;
+    for object in found {
+        if object.get::<&str>("title")? == Some(title) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Writes `decision` into the repository space of `opened` as one change of the move, with the
 /// file's migration record at `position` of the run `run`; returns the decision's object id.
 pub async fn write(

@@ -20,6 +20,8 @@ use crate::tickets::keys::TICKETS;
 use crate::write::WriteError;
 
 const DECISION: &str = "decisionsDecision";
+/// The decisions by handle.
+const BY_HANDLE: &str = "byHandle";
 const TOPIC: &str = "decisionsTopic";
 const SUBJECT: &str = "decisionsSubject";
 /// A title's longest length, in characters (RFC 0003, "Writing a decision").
@@ -168,6 +170,28 @@ pub async fn write(
     Ok(written
         .expect("the decision is created in the change")
         .to_string())
+}
+
+/// Whether the space already holds `decision`: a decision with its handle, title and body. A memory's
+/// decision has no migration record, so a run carried on asks this before it writes one.
+pub async fn written(opened: &Opened, decision: &MemoryDecision) -> Result<bool, ReplayError> {
+    let space = repository(opened)?;
+    let found = opened
+        .find(
+            &space,
+            DECISION,
+            BY_HANDLE,
+            vec![Value::from(decision.handle.as_str())],
+        )
+        .await?;
+    for object in found {
+        if object.get::<&str>("title")? == Some(decision.title.as_str())
+            && object.get::<&str>("body")? == Some(decision.body.as_str())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Refuses a decision RFC 0003 would not take: a title that is not one line of at most 200

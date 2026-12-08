@@ -87,6 +87,16 @@ impl From<nocentraldb::Error> for MigrationMemberError {
 /// Creates the migration member of `run` on the device `device` runs as, pairs it into the
 /// device's account and adds it to the repository space with role `migration` and a free tag.
 pub async fn create(device: &Opened, run: &str) -> Result<MigrationMember, MigrationMemberError> {
+    create_tagged(device, run, None).await
+}
+
+/// [`create`], with the tag `tag` when one is given: a run carried on takes the tag of the member
+/// that wrote before it stopped, so its keys continue that member's numbering.
+pub async fn create_tagged(
+    device: &Opened,
+    run: &str,
+    tag: Option<&str>,
+) -> Result<MigrationMember, MigrationMemberError> {
     let space = match device.spaces().first() {
         Some((_, Some(space))) => space,
         Some((id, None)) => return Err(MemberError::NotHeld { space: *id }.into()),
@@ -100,7 +110,7 @@ pub async fn create(device: &Opened, run: &str) -> Result<MigrationMember, Migra
     members::admin(space).await?;
     let folder = folder(device.data(), run)?;
     claim(&folder)?;
-    match pair_and_add(device, &folder).await {
+    match pair_and_add(device, &folder, tag).await {
         Ok((member, tag)) => Ok(MigrationMember {
             run: run.to_owned(),
             member,
@@ -122,6 +132,46 @@ pub async fn remove(device: &Opened, member: &MigrationMember) -> Result<(), Mig
         error,
     })?;
     Ok(())
+}
+
+/// Discards the migration member `member` of a run that stopped: the device removes it from the
+/// repository space if it is still a member, and deletes its folder, with the changes it wrote that
+/// never reached the device, which no run then reads or syncs. Returns its tag, which is free
+/// again. A folder whose database another process holds open is left alone.
+pub async fn discard(
+    device: &Opened,
+    member: &str,
+) -> Result<Option<String>, MigrationMemberError> {
+    let listed = members::list(device).await?;
+    let tag = members::tag_of(device, member).await?;
+    if listed.iter().any(|m| m.member == member) {
+        members::remove(device, member).await?;
+    }
+    let root = device.data().root().join("migration");
+    let Ok(entries) = fs::read_dir(&root) else {
+        return Ok(tag);
+    };
+    for entry in entries.flatten() {
+        let folder = entry.path();
+        if folder.is_dir() && member_of(&folder).await.as_deref() == Some(member) {
+            fs::remove_dir_all(&folder).map_err(|error| InitError::DataDir {
+                path: folder.clone(),
+                error,
+            })?;
+        }
+    }
+    Ok(tag)
+}
+
+/// The member id of the migration member whose folder is `folder`, read from its database
+/// without a relay; `None` when it cannot be opened, such as while another process holds it.
+async fn member_of(folder: &Path) -> Option<String> {
+    let options = OpenOptions::new(model::LOCK)
+        .agent()
+        .path(folder.join("db"))
+        .key_file(folder.join("member.keys"));
+    let db = Db::open(options).await.ok()?;
+    Some(db.member().to_string())
 }
 
 /// The database of `member`, on the spaces and checkout `device` has open, syncing through
@@ -166,6 +216,7 @@ fn claim(folder: &Path) -> Result<(), InitError> {
 async fn pair_and_add(
     device: &Opened,
     folder: &Path,
+    tag: Option<&str>,
 ) -> Result<(String, String), MigrationMemberError> {
     let options = OpenOptions::new(model::LOCK)
         .pairing()
@@ -181,7 +232,7 @@ async fn pair_and_add(
     db.account().complete_pairing(&paired.answer).await?;
     let invitation = db.invitation().await.to_string();
     drop(db);
-    let added = members::add(device, &invitation, ROLE, None, None, None).await?;
+    let added = members::add(device, &invitation, ROLE, None, tag, None).await?;
     let tag = added.tag.ok_or_else(|| MemberError::Database {
         message: "the migration member was added without a tag".to_owned(),
     })?;
