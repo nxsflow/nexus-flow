@@ -12,7 +12,14 @@ fn main() {
     let env = |name: &str| std::env::var_os(name);
     let measured = terminal_size::terminal_size().map(|(w, _)| usize::from(w.0));
     let terminal = Terminal::new(stdout, Terminal::width(env, measured), env);
-    let outcome = nxs_v2::run_in(terminal, std::env::args_os(), &dir, Options::from_env);
+    let mut lines = std::io::stdout();
+    let outcome = nxs_v2::run_to(
+        terminal,
+        std::env::args_os(),
+        &dir,
+        Options::from_env,
+        &mut lines,
+    );
     let _ = std::io::stdout().write_all(&outcome.stdout);
     let _ = std::io::stderr().write_all(&outcome.stderr);
     std::process::exit(outcome.code);

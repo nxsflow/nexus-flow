@@ -143,7 +143,7 @@ pub(super) async fn detail(
 }
 
 /// The request `object` as the repository `own` sees it.
-async fn request_of(
+pub(super) async fn request_of(
     opened: &Opened,
     group: &Group<'_>,
     own: &Repository,
@@ -207,17 +207,22 @@ async fn thread(
         .await?;
     let mut entries = Vec::new();
     for object in objects.iter().filter(|o| !o.deleted()) {
-        entries.push(ThreadEntry {
-            id: object.id().to_string(),
-            kind: text(object, "kind")?.unwrap_or_default(),
-            status: text(object, "status")?.and_then(|s| s.parse().ok()),
-            body: text(object, "body")?.unwrap_or_default(),
-            author: text(object, "author")?.unwrap_or_default(),
-            at: text(object, "at")?.unwrap_or_default(),
-        });
+        entries.push(entry_of(object)?);
     }
     entries.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
     Ok(entries)
+}
+
+/// The thread entry `object`.
+pub(super) fn entry_of(object: &Object) -> Result<ThreadEntry, RequestError> {
+    Ok(ThreadEntry {
+        id: object.id().to_string(),
+        kind: text(object, "kind")?.unwrap_or_default(),
+        status: text(object, "status")?.and_then(|s| s.parse().ok()),
+        body: text(object, "body")?.unwrap_or_default(),
+        author: text(object, "author")?.unwrap_or_default(),
+        at: text(object, "at")?.unwrap_or_default(),
+    })
 }
 
 /// The tickets of the held repository space whose `request` names the request `id`; `None`
