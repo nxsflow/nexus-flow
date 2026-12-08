@@ -15,6 +15,10 @@ serde_json.workspace = true
 # The terminal's width, which the pretty format cuts titles to (NXS-330); the version nxs-ui already
 # resolves, so the lockfile gains only this edge.
 terminal_size = "0.3"
+# Local time for the pretty format's history screen (NXS-367): chrono's `Local` reads `TZ` and the
+# system zone. The version and the `clock` feature are those Cargo.lock already resolves, so the
+# lockfile gains only this edge.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # `nxs self-update` (NXS-355), carried from v1's cli crate at the versions it already resolves, so the
 # lockfile gains no package: ureq asks `/updater` and downloads the release over rustls, flate2 and
 # tar unpack it without a C dependency, sha2 and minisign-verify are its two fail-closed gates, toml
