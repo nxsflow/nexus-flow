@@ -9,7 +9,9 @@ pub mod draft;
 mod error;
 pub mod health;
 pub mod lines;
+pub mod note;
 pub mod period;
 pub mod secrets;
+pub mod write;
 
 pub use error::StatusError;
