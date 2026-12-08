@@ -279,11 +279,7 @@ pub async fn end(mut opened: Opened, timeout: Option<Duration>) -> Result<Ended,
 /// them may not leave it, so it is refused before it leaves any, and nothing is written.
 async fn leave(opened: &Opened) -> Result<(), SessionError> {
     let held = held(opened).await?;
-    let last: Vec<SpaceId> = held
-        .iter()
-        .filter(|h| h.last_admin)
-        .map(|h| h.id)
-        .collect();
+    let last: Vec<SpaceId> = held.iter().filter(|h| h.last_admin).map(|h| h.id).collect();
     if !last.is_empty() {
         return Err(SessionError::LastAdmin { spaces: last });
     }

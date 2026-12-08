@@ -39,7 +39,11 @@ fn paired_pm(base: &Path, repo: &Path, relay: &Relay) -> (String, String) {
     fs::create_dir_all(repo.join("factory/roles")).unwrap();
     fs::write(repo.join("factory/roles/pm.md"), "# Role: pm\n").unwrap();
     let url = relay.url();
-    ok(nxs(base, repo, &["sync", "--relay", &url, "--timeout", "30"]));
+    ok(nxs(
+        base,
+        repo,
+        &["sync", "--relay", &url, "--timeout", "30"],
+    ));
     let data = base.join("pm-data");
     let argv = ["nxs", "session", "start", "--role", "pm", "--pairing"];
     let started = ok(nxs_v2::run(argv, repo, || Ok(options(&data))));
@@ -56,7 +60,11 @@ fn paired_pm(base: &Path, repo: &Path, relay: &Relay) -> (String, String) {
         &["session", "complete-pairing", &response],
     ));
     let invitation = completed["invitation"].as_str().unwrap();
-    ok(nxs(base, repo, &["member", "add", invitation, "--role", "pm"]));
+    ok(nxs(
+        base,
+        repo,
+        &["member", "add", invitation, "--role", "pm"],
+    ));
     ok(nxs(base, repo, &["sync", "--timeout", "30"]));
     let synced = ok(as_session(
         base,
@@ -88,10 +96,7 @@ fn session_end_whose_wait_times_out_refuses_and_keeps_the_database_and_keys() {
     assert_eq!(refused.code, 1, "{}", stdout(&refused));
     let error = &json(&refused)["error"];
     assert_eq!(error["kind"], "conflict", "{error}");
-    assert!(
-        error["msg"].as_str().unwrap().contains("kept"),
-        "{error}"
-    );
+    assert!(error["msg"].as_str().unwrap().contains("kept"), "{error}");
     let folder = base.join("pm-data/sessions").join(&session);
     assert!(folder.join("db").exists(), "the database was deleted");
     assert!(folder.join("member.keys").exists(), "the keys were deleted");

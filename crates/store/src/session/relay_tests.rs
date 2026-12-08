@@ -69,7 +69,15 @@ impl Factory {
         let pm_opened = as_session(&repo, &agents, &pm.session);
         let paired = block_on(complete_pairing(&pm_opened, &response)).unwrap();
         drop(pm_opened);
-        block_on(members::add(&opened, &paired.invitation, "pm", None, None, None)).unwrap();
+        block_on(members::add(
+            &opened,
+            &paired.invitation,
+            "pm",
+            None,
+            None,
+            None,
+        ))
+        .unwrap();
         drop(opened);
         block_on(sync::sync(&repo, &device, keys(&device), Some(WAIT))).unwrap();
 
@@ -164,7 +172,10 @@ fn a_session_leaves_every_space_it_holds_and_ends_once_its_relay_confirmed() {
     let f = Factory::new("session-end-leaves");
     let coder = f.member(&f.coder);
     let pm = f.session(&f.pm);
-    assert!(ad_hoc_members(&pm).contains(&coder), "pm gave no ad-hoc space");
+    assert!(
+        ad_hoc_members(&pm).contains(&coder),
+        "pm gave no ad-hoc space"
+    );
     drop(pm);
 
     let ended = block_on(end(f.session(&f.coder), Some(WAIT))).unwrap();

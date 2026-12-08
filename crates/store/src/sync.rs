@@ -258,7 +258,10 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
 /// "Ending a session's member"). With `timeout`, a wait that outlasts it ends in
 /// [`SyncError::TimedOut`] with what is still unconfirmed. A database opened without a relay ends
 /// in [`SyncError::NoRelay`].
-pub(crate) async fn confirm(opened: &mut Opened, timeout: Option<Duration>) -> Result<(), SyncError> {
+pub(crate) async fn confirm(
+    opened: &mut Opened,
+    timeout: Option<Duration>,
+) -> Result<(), SyncError> {
     if opened.relay().is_none() {
         return Err(SyncError::NoRelay);
     }
