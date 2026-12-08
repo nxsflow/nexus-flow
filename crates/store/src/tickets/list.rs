@@ -6,6 +6,9 @@
 //! tiers are computed over the whole lane before the filters narrow it, so a filter removes
 //! tickets and never re-ranks the rest, as in v1. `next` alone leaves out the children of a
 //! blocked epic, as v1's rule 07a does (the owner, NEX-258); the epic itself is in `blocked`.
+//! Each ticket carries its `focus` and `focus_goal` ([`focus`]); `focus` keeps the tickets in
+//! focus, in the order of their goals, and `goal` the tickets that serve one goal, read through
+//! `byTarget` (RFC 0005, "Ranking").
 //!
 //! The tickets are read through `byUpdatedAt`, which fixes nothing and so holds every ticket of
 //! the space, and the lanes are taken in memory: `byStatus`, `byType` and `byClosedAt` select the
@@ -19,6 +22,7 @@ use nocentraldb::{Object, ObjectId};
 
 use super::check::TYPES;
 use super::create::{me, repository};
+use super::focus;
 use super::keys::{self, TICKETS};
 use super::lanes::{self, Lane, Row};
 use super::pages::{self, Cut};
@@ -27,6 +31,7 @@ use super::summary::{links, strings, summary, text};
 use super::time;
 use super::{NextPage, Ticket, TicketError, TicketQuery};
 use crate::derived::on_main::Main;
+use crate::goals::refs as goals;
 use crate::members::{self, OWNER};
 use crate::opened::Opened;
 
@@ -69,20 +74,40 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         .filter(|m| m.role.as_deref() == Some(OWNER))
         .map(|m| format!("account:{}", m.account))
         .collect();
-    let mut all = Vec::new();
-    for object in opened
+    let objects: Vec<Object> = opened
         .find(&space, TICKETS, BY_UPDATED_AT, Vec::new())
         .await?
-    {
-        if object.deleted() {
-            continue;
+        .into_iter()
+        .filter(|object| !object.deleted())
+        .collect();
+    let every: Vec<&Object> = objects.iter().collect();
+    let mut focuses = focus::read(opened, &space, &every, &main).await?;
+    if query.focus && focuses.is_none() {
+        goals::held(opened)?;
+    }
+    let serving = match &query.goal {
+        Some(text) => {
+            let goal = goals::named(opened, text).await?;
+            Some(focus::serves(opened, &space, goal).await?)
         }
+        None => None,
+    };
+    let mut all = Vec::new();
+    for object in &objects {
         let cites = match mentioning {
-            Some(cited) => links(&object, "mentions")?.contains(&cited),
+            Some(cited) => links(object, "mentions")?.contains(&cited),
             None => true,
         };
-        let passes = cites && passes(&object, &query, within, &owners)?;
-        let read = summary(opened, &space, &object, &main, &members, now).await?;
+        let mut read = summary(opened, &space, object, &main, &members, now).await?;
+        if let Some((focus, goal)) = focuses.as_mut().and_then(|f| f.remove(&object.id())) {
+            read.ticket.derived.focus = Some(focus);
+            read.ticket.derived.focus_goal = goal;
+        }
+        let in_focus = !query.focus || read.ticket.derived.focus_goal.is_some();
+        let serves = serving
+            .as_ref()
+            .is_none_or(|tickets| tickets.contains(&object.id()));
+        let passes = cites && in_focus && serves && passes(object, &query, within, &owners)?;
         let row = Row {
             ticket: read.ticket,
             actionable: read.actionable,
@@ -129,13 +154,16 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         items
     };
     items.retain(|t| listed.contains(t.id.as_str()));
+    if query.focus {
+        items.sort_by_key(|t| t.derived.focus_goal.as_ref().map(|g| g.position));
+    }
     let cache = match me(held).await {
         Ok(me) => opened.data().derived(&me.to_string()).ok(),
         Err(_) => None,
     }
     .map(|dir| dir.join("pages"));
     let fingerprint = format!(
-        "list lane={:?} status={:?} types={:?} in={:?} mentioning={:?} label={:?} assignee={:?} owner={} sort={sort:?} since={:?}",
+        "list lane={:?} status={:?} types={:?} in={:?} mentioning={:?} label={:?} assignee={:?} owner={} focus={} goal={:?} sort={sort:?} since={:?}",
         query.lane,
         query.status,
         query.types,
@@ -144,6 +172,8 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         query.label,
         query.assignee,
         query.owner,
+        query.focus,
+        query.goal,
         query.since,
     );
     let cut = Cut {

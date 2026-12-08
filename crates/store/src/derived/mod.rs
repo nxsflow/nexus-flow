@@ -2,11 +2,12 @@
 //! "Derived state"): RFC 0001's stop-gap until NoCentralDB computes reach (R7, NEX-41). "On main"
 //! ([`on_main`]) is read from the checkout's local git, through the titles of the base branch's
 //! commits ([`titles`]); `ready`, `blocked` and `deferred` ([`readiness`]) from whether each
-//! dependency is resolved and whether the ticket is in a dependency cycle ([`cycle`]); and the
-//! ticket's [`flags`].
+//! dependency is resolved and whether the ticket is in a dependency cycle ([`cycle`]); the
+//! ticket's [`flags`]; and its [`focus`], from the walk over epics and dependencies.
 
 pub(crate) mod cycle;
 pub(crate) mod flags;
+pub(crate) mod focus;
 pub(crate) mod on_main;
 pub(crate) mod readiness;
 pub(crate) mod search;

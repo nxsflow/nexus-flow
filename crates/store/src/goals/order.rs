@@ -25,6 +25,7 @@ pub(super) const BY_STATUS: &str = "byStatus";
 pub(super) struct InFocus {
     pub(super) id: ObjectId,
     pub(super) key: String,
+    pub(super) title: String,
     pub(super) rank: Option<String>,
 }
 
@@ -71,6 +72,7 @@ fn in_focus_of(object: &Object) -> Result<InFocus, GoalError> {
     Ok(InFocus {
         id: object.id(),
         key: object.get::<&str>("key")?.unwrap_or_default().to_owned(),
+        title: object.get::<&str>("title")?.unwrap_or_default().to_owned(),
         rank: object.get::<&str>("rank")?.map(str::to_owned),
     })
 }

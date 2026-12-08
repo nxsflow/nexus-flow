@@ -189,7 +189,7 @@ fn a_ticket_ranks_by_the_first_goal_in_the_order_among_those_it_serves_or_inheri
     assert_eq!(shelved.derived.focus_goal, None);
     assert_eq!(
         keys(&next),
-        of(&[both, &epic, child, &urgent, shelved]),
+        of(&[both, child, &epic, &urgent, shelved]),
         "goal 1's work, then goal 2's, then the rest, each by priority"
     );
 }

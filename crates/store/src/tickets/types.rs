@@ -97,9 +97,8 @@ pub struct NewReference {
 
 /// A ticket as `nxs ticket show` prints it (RFC 0002, "Commands, JSON and the seam"). Of the
 /// derived state, `ready`, `blocked`, `deferred`, `done`, `on_main` and the flags are computed on
-/// read, and so are `dependents` and each reference's state; `focus` is `None` until its
-/// computation lands, and the other reverse edges are empty until later tickets write and read
-/// them.
+/// read, and so are `focus`, `dependents` and each reference's state; the other reverse edges are
+/// empty until later tickets write and read them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     /// The object id, 32 lowercase hex digits.
@@ -186,8 +185,10 @@ pub struct Derived {
     pub deferred: Option<bool>,
     pub done: Option<bool>,
     pub on_main: Option<bool>,
-    /// `direct`, `inherited` or `none`.
+    /// `direct`, `inherited` or `none` (RFC 0005, "Ranking"); `None` for a reader without a copy
+    /// of the coordination space.
     pub focus: Option<String>,
+    /// The goal in focus it ranks by: the first in the order among those it serves or inherits.
     pub focus_goal: Option<FocusGoal>,
     pub flags: Vec<String>,
 }
@@ -292,6 +293,12 @@ pub struct TicketQuery {
     pub mentioning: Option<String>,
     /// Only the tickets this identity holds, as the ticket stores it, such as `member:<id>`.
     pub assignee: Option<String>,
+    /// Only the tickets whose `focus` is `direct` or `inherited`, in the order of their goals
+    /// (RFC 0005, "Ranking"); refused for a reader without a copy of the coordination space.
+    pub focus: bool,
+    /// Only the tickets with a `serves` reference to this goal, by key or object id in the
+    /// coordination space.
+    pub goal: Option<String>,
     /// Only the owner's queue: the questions whose status is `open`, and the tickets whose status
     /// is `open` and that the owner's account holds (RFC 0002, "Questions to the owner"; `open` as
     /// v1's status filter reads it, the owner, NEX-256).

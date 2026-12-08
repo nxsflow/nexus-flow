@@ -13,6 +13,7 @@ pub mod check;
 mod create;
 mod error;
 mod fields;
+mod focus;
 mod history;
 pub mod keys;
 mod lanes;
