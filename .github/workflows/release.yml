@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "push" ]; then
-            # Tag ref `v<version>` ⇒ prod. version-check.yml separately enforces tag == version.
+            # Tag ref `v<version>` ⇒ prod. pr-checks.yml separately enforces tag == version.
             version="${REF_NAME#v}"; target_env="prod"; is_prod="true"
           else
             version="$INPUT_VERSION"

@@ -25,6 +25,9 @@ name: install-sh-ci
 # And `.github/scripts/docs-only.sh` (NEX-36), which decides whether a CI job may skip its builds and
 # tests: a wrong "yes" is a gate that silently did not run, so it gets the same treatment.
 #
+# And `.github/scripts/proven-tree.sh` (NXS-410), which decides whether a push run of ci.yml may
+# skip every job because a green, full pull_request run already tested its tree: the same stakes.
+#
 # And `.github/scripts/model-lock.sh` (NEX-91), CI's model lock step, for shellcheck only: its
 # harness needs the real `ncdb` and Node 24, so ci.yml's lint job runs it after installing both.
 on:
@@ -41,6 +44,8 @@ on:
       - ".github/workflows/isolated-test.yml"
       - "tests/docs-only.test.sh"
       - ".github/scripts/docs-only.sh"
+      - "tests/proven-tree.test.sh"
+      - ".github/scripts/proven-tree.sh"
       - "tests/model-lock.test.sh"
       - ".github/scripts/model-lock.sh"
       - ".github/workflows/ci.yml"
@@ -57,6 +62,8 @@ on:
       - ".github/workflows/isolated-test.yml"
       - "tests/docs-only.test.sh"
       - ".github/scripts/docs-only.sh"
+      - "tests/proven-tree.test.sh"
+      - ".github/scripts/proven-tree.sh"
       - "tests/model-lock.test.sh"
       - ".github/scripts/model-lock.sh"
       - ".github/workflows/ci.yml"
@@ -93,6 +100,7 @@ jobs:
           shellcheck .github/scripts/require-green-ci.sh tests/require-green-ci.test.sh
           shellcheck .github/scripts/isolated-test.sh tests/isolated-test.test.sh
           shellcheck .github/scripts/docs-only.sh tests/docs-only.test.sh
+          shellcheck .github/scripts/proven-tree.sh tests/proven-tree.test.sh
           shellcheck .github/scripts/model-lock.sh tests/model-lock.test.sh
 
       # The embedded minisign pubkey IS the authenticity anchor — a typo or a missed rotation
@@ -130,3 +138,7 @@ jobs:
       # The docs-only rule (NEX-36), against a bare repository on disk. Seconds, no network.
       - name: Test the docs-only rule (hermetic harness)
         run: tests/docs-only.test.sh
+
+      # The proof that a push's tree was already tested (NXS-410), against a stubbed `gh`.
+      - name: Test the proven-tree rule (hermetic harness)
+        run: tests/proven-tree.test.sh
