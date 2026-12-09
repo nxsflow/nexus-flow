@@ -136,6 +136,10 @@ fn set_of(items: impl IntoIterator<Item = String>) -> BTreeSet<String> {
 
 /// Run the full single-source check against the repo at `root`. Returns an error naming the
 /// first consumer that disagrees with `release/platforms`.
+/// The workflows that build the shipped archives: the release workflow and the alpha workflow
+/// (NXS-358). Each carries a build matrix and a `for p in …` platform loop.
+const WORKFLOWS: [&str; 1] = [".github/workflows/release.yml"];
+
 pub fn check(root: &Path) -> Result<()> {
     let canon = load_canonical(root)?;
 
@@ -246,10 +250,15 @@ mod tests {
             .iter()
             .map(|k| format!("          - target: t\n            platform: {k}\n"))
             .collect();
-        w(
+        for workflow in [
             ".github/workflows/release.yml",
-            format!("jobs:\n    strategy:\n      matrix:\n        include:\n{matrix}      steps:\n        - run: |\n            for p in {arr}; do echo $p; done\n"),
-        );
+            ".github/workflows/alpha.yml",
+        ] {
+            w(
+                workflow,
+                format!("jobs:\n    strategy:\n      matrix:\n        include:\n{matrix}      steps:\n        - run: |\n            for p in {arr}; do echo $p; done\n"),
+            );
+        }
         // Componentwise consumers map every os/arch token the keys decompose into.
         let oses: BTreeSet<_> = keys.iter().map(|k| split_os_arch(k).unwrap().0).collect();
         let arches: BTreeSet<_> = keys.iter().map(|k| split_os_arch(k).unwrap().1).collect();
@@ -293,6 +302,32 @@ mod tests {
             check(dir.path()).is_err(),
             "a platform present only in release/platforms must fail the check"
         );
+    }
+
+    /// The alpha workflow (NXS-358) builds the same four archives as the release workflow, so a
+    /// drift in its matrix or its platform loop fails the check too, naming it.
+    #[test]
+    fn drift_in_the_alpha_workflow_is_caught() {
+        let dir = tempfile::tempdir().unwrap();
+        let four = [
+            "darwin-aarch64",
+            "darwin-x86_64",
+            "linux-x86_64",
+            "linux-aarch64",
+        ];
+        write_fixture(dir.path(), &four);
+        let alpha = dir.path().join(".github/workflows/alpha.yml");
+
+        let body = std::fs::read_to_string(&alpha).unwrap();
+        let three = body.replace("            platform: linux-aarch64\n", "");
+        std::fs::write(&alpha, three).unwrap();
+        let err = format!("{:#}", check(dir.path()).unwrap_err());
+        assert!(err.contains("alpha.yml"), "{err}");
+
+        let loop_drift = body.replace("for p in darwin-aarch64 ", "for p in ");
+        std::fs::write(&alpha, loop_drift).unwrap();
+        let err = format!("{:#}", check(dir.path()).unwrap_err());
+        assert!(err.contains("alpha.yml"), "{err}");
     }
 
     #[test]
