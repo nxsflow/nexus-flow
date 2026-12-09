@@ -78,8 +78,12 @@ fn row(change: &ChangeRow, name: &str, style: &Style, zone: Zone) -> Vec<String>
 /// creation, which folds several ops, and for an op that wrote none or an empty one.
 fn value(change: &ChangeRow, name: &str) -> Option<String> {
     let value = match change.value.as_ref().filter(|_| name != "created")? {
-        ValueRow::Text(text) => text,
-        ValueRow::Entry { value, .. } => value,
+        ValueRow::Text(text) => text.clone(),
+        ValueRow::Entry { value, label: None } => value.clone(),
+        ValueRow::Entry {
+            value,
+            label: Some(label),
+        } => format!("{value} ({label})"),
     };
     let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
     (!value.is_empty()).then_some(value)

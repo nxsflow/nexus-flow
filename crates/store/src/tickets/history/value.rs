@@ -3,13 +3,13 @@
 //! are the tag, then each field of the op length-prefixed (8 bytes, big-endian), with a presence
 //! byte before `value`. They are decoded here, in the store, so no v1 crate is needed to read them.
 //!
-//! The value is given as v1's `--json` gives the field it wrote (RFC 0002, "Commands, JSON and the
+//! The value is given as v1's `--json` gave the field it wrote (RFC 0002, "Commands, JSON and the
 //! seam"; NXS-366): v1 kept every item field, note and single custom field as text and gave it as
-//! a string, and gave a list field's entry as `{value, label}`. An op that writes no value has none: a removal, whose bytes hold only the tags it
-//! observed, an add of a link, label or thread link, which v1 writes without a value, and an op
-//! that cleared a field. An entry added to a list field gives the entry with its label, and a
-//! supersede of chunks gives the new chunk. Bytes that cannot be decoded give no value either, so
-//! one such record never fails the history it is part of.
+//! a string, and gave a list field's entry as `{value, label}`. An op that writes no value has
+//! none: a removal, whose bytes hold only the tags it observed, an add of a link, label or thread
+//! link, which v1 writes without a value, and an op that cleared a field. A supersede of chunks
+//! gives the new chunk. Bytes that cannot be decoded give no value either, so one such record
+//! never fails the history it is part of.
 
 use super::V1Value;
 

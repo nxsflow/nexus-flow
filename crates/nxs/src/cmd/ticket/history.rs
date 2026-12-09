@@ -5,9 +5,11 @@
 //! its migration record holds it, and is `null` for a ticket made in v2, which has no v1 part.
 //! `site` is a string, since v1's site is a 19-digit number that a JavaScript reader cannot hold
 //! exactly (decided by the owner, NXS-304). `waits_for` names what the changes made in v2 wait
-//! for, R6. Each op carries `value`, the value it wrote as v1's `--json` gives the field, or
-//! `null` when it wrote none (NXS-366). `--md` prints a title line, a line per v1 op with its time,
-//! author and change, the change followed by its value as JSON, and a line on the wait. In a terminal it prints a screen of its own (`screen`, NXS-367).
+//! for, R6. Each op carries `value`, the value it wrote as v1's `--json` gave the field (a
+//! string, or a list entry as `{label, value}`), or `null` when it wrote none (NXS-366). `--md`
+//! prints a title line, a line per v1 op with its time, author, op and field (`set title`) and the
+//! value as JSON, and a line on the wait. In a terminal it prints a screen of its own (`screen`,
+//! NXS-367).
 
 use std::path::Path;
 
@@ -120,7 +122,7 @@ impl Render for HistoryRecord {
                         "- {} {}: {}{value} ({})\n",
                         c.wall_clock.as_deref().unwrap_or("-"),
                         c.author.as_deref().unwrap_or("-"),
-                        c.kind,
+                        md_change(&c.kind),
                         c.outcome
                     ));
                 }
@@ -139,6 +141,23 @@ impl Render for HistoryRecord {
 
     fn pretty(&self, style: &Style) -> String {
         screen::screen(self, style, Zone::Local)
+    }
+}
+
+/// The op and field of the v1 op `kind` as `--md` names them: `set title` for
+/// `task/item/set/title`, the field qualified by its target when that is not the ticket item
+/// (`set note.deleted`), the op alone when there is no field (`create`); a kind of another shape as
+/// it is.
+fn md_change(kind: &str) -> String {
+    let parts: Vec<&str> = kind.split('/').collect();
+    let [_, target, op, field] = parts[..] else {
+        return kind.to_owned();
+    };
+    match (target, field) {
+        ("item", "") => op.to_owned(),
+        ("item", field) => format!("{op} {field}"),
+        (target, "") => format!("{op} {target}"),
+        (target, field) => format!("{op} {target}.{field}"),
     }
 }
 
