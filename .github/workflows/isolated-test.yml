@@ -66,27 +66,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
 
-      # As `quality-gates` builds it: the bundle is compiled into `nxs` and required there, and a
-      # test that drives the shipped binary needs that binary current in the same profile.
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-      - name: Sidecar bundle
-        working-directory: agent-sidecar
-        run: |
-          npm ci
-          npm run build
-          echo "NXF_EMBED_SIDECAR=require" >> "$GITHUB_ENV"
-      - name: Build the shipped nxs binary
-        env:
-          PROFILE_INPUT: ${{ inputs.profile }}
-        run: |
-          if [ "$PROFILE_INPUT" = release ]; then
-            cargo build -p nxs --release
-          else
-            cargo build -p nxs
-          fi
-
       - name: Repeat the test
         env:
           ISOLATED_PACKAGE: ${{ inputs.package }}

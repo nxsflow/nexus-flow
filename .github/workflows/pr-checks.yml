@@ -19,12 +19,13 @@ name: pr-checks
 #     through env; the labeled/unlabeled triggers make a label toggle re-evaluate the check. And
 #     every entry's stored `notes` in release-notes.json must still render from its own `items`.
 #   - facade-semver (spec §4.3/§4.4, nexus-flow-aye.14): diff the public Rust API of the CONSUMED
-#     LIBRARY SURFACES (`facade::CONSUMED_SURFACES`: nexus-flow-facade, nexus-chat, nexus-memory,
-#     pinned by git tag by app-foundations and manufakt-io) against the baseline release tag, and
-#     fail on a PATCH bump that breaks it. On an ordinary PR the workspace version equals the last
-#     tag (axis "none") and it only reports; it fails closed on the version-bump PR and on the `v*`
-#     tag, where the bump axis is known. It also runs on a push to `main` or a maintenance line: the
-#     contract holds PER LINE (select_baseline picks the highest tag ≤ the line version).
+#     LIBRARY SURFACE (`facade::CONSUMED_SURFACES`: v2's seam `nexus-flow-facade`, NXS-194) against
+#     the baseline release tag, and fail on a PATCH bump that breaks it. The baseline is the last
+#     plain release of the seam's own line, from 0.700.0 up (`facade::line_baseline`); until the
+#     line's first release there is none and the check skips. On an ordinary PR the workspace
+#     version equals the last tag (axis "none") and it only reports; it fails closed on the
+#     version-bump PR and on the `v*` tag, where the bump axis is known. It also runs on a push to
+#     `main` or a maintenance line: the contract holds PER LINE.
 #   - version check, on a `v*` tag only: the tag equals `v<workspace version>`, and every crate that
 #     inherits the workspace version has it in Cargo.lock. `release.yml` builds betas and stables
 #     from such a tag with the version Cargo.toml carries, so this still guards what a release from
