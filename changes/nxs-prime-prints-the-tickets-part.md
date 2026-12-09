@@ -1,7 +1,11 @@
 ---
-type: added
+type: feature
+tickets: [NXS-345]
 ---
-[en]
-v2's `nxs prime` now prints the tickets part the role file's `prime` block chooses, between the role block and the decisions. `tickets: next` prints what `nxs ticket next --limit <limit>` prints, with the block's `limit` or 7, as `tickets: {kind: "next", limit, next}` in JSON and under "Next tickets" in Markdown and on the screen. `tickets: own` prints what `nxs ticket show <ticket_key>` prints for the session's ticket, as `tickets: {kind: "own", ticket}` and under "Your ticket". When the role record names no ticket, or the ticket is not in the local copy yet, `ticket` is `null` and a line under the heading says which; `nxs prime` does not sync to fetch it.
-[de]
-`nxs prime` in v2 gibt jetzt den Ticketteil aus, den der `prime`-Block der Rollendatei wählt, zwischen dem Rollenblock und den Entscheidungen. `tickets: next` gibt aus, was `nxs ticket next --limit <limit>` ausgibt, mit dem `limit` des Blocks oder 7, als `tickets: {kind: "next", limit, next}` in JSON und unter „Next tickets“ in Markdown und auf dem Bildschirm. `tickets: own` gibt aus, was `nxs ticket show <ticket_key>` für das Ticket der Sitzung ausgibt, als `tickets: {kind: "own", ticket}` und unter „Your ticket“. Nennt der Rollendatensatz kein Ticket oder ist das Ticket noch nicht in der lokalen Kopie, ist `ticket` `null`, und eine Zeile unter der Überschrift sagt, welcher Fall vorliegt; `nxs prime` synchronisiert dafür nicht.
+v2's `nxs prime` now prints the tickets part the role file's `prime` block chooses, between the role block and the decisions.
+
+## Problem
+`nxs prime` printed no tickets part: a session had to run `nxs ticket next` or `nxs ticket show` itself to see its work.
+
+## Use
+`tickets: next` prints what `nxs ticket next --limit <limit>` prints, with the block's `limit` or 7, as `tickets: {kind: "next", limit, next}` in JSON and under "Next tickets" in Markdown and on the screen. `tickets: own` prints what `nxs ticket show <ticket_key>` prints for the session's ticket, as `tickets: {kind: "own", ticket}` and under "Your ticket". When the role record names no ticket, or the ticket is not in the local copy yet, `ticket` is `null` and a line under the heading says which; `nxs prime` does not sync to fetch it.

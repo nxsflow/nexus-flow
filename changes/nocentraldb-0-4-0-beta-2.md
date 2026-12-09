@@ -1,7 +1,5 @@
 ---
-type: changed
+type: security
+tickets: [NXS-363]
 ---
-[en]
-nexus-flow now builds on NoCentralDB 0.4.0-beta.2, up from 0.2.0-beta.2, and with it on serde_json 1.0.157.
-[de]
-nexus-flow baut jetzt auf NoCentralDB 0.4.0-beta.2 auf, statt auf 0.2.0-beta.2, und damit auf serde_json 1.0.157.
+Updates NoCentralDB to 0.4.0-beta.2 and serde_json to 1.0.157, versions without the two recorded advisories, RUSTSEC-2026-0649 and RUSTSEC-2026-0650.

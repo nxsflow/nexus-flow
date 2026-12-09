@@ -1,7 +1,8 @@
 //! Every command runs as the session `NXS_SESSION` names (RFC 0001, "Reading and writing": the
 //! member a command runs as; NXS-313, finding F9): on a session's machine with no key store, such
-//! as a cloud container, a paired pm session reads the space with `nxs member`, `nxs ticket`,
-//! `nxs decision`, `nxs prime` and `nxs request`, and never sees the `no_key_store` refusal.
+//! as a cloud container, a paired pm session reads the space with `nxs member`, `nxs ticket`
+//! (`nxs ticket history` too, NXS-370), `nxs decision`, `nxs prime` and `nxs request`, and never
+//! sees the `no_key_store` refusal.
 //!
 //! The session's commands run the `nxs-v2` binary in a process of its own, with `NXS_SESSION`
 //! and `NXS_DATA_DIR` set and D-Bus pointed at nothing, so the Secret Service is unreachable, as
@@ -183,6 +184,22 @@ fn nxs_ticket_list_runs_as_the_session_without_a_key_store() {
 
     assert!(json.contains("For pm"), "{json}");
     assert!(md.contains("For pm"), "{md}");
+}
+
+#[test]
+fn nxs_ticket_history_runs_as_the_session_without_a_key_store() {
+    let paired = Paired::new("session-cmd-history");
+    let list = paired.ok(&["ticket", "list"]);
+    let key = list[0]["key"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a ticket: {list}"));
+
+    let history = paired.ok(&["ticket", "history", key]);
+    let md = paired.read(&["ticket", "history", key, "--md"]);
+
+    assert_eq!(history["key"], key, "{history}");
+    assert_eq!(history["waits_for"], "R6", "{history}");
+    assert!(md.starts_with(&format!("# {key} history\n")), "{md}");
 }
 
 #[test]

@@ -1,7 +1,11 @@
 ---
-type: added
+type: feature
+tickets: [NXS-160]
 ---
-[en]
+`nxs request create`, `list`, `show` and `comment` let a repository ask another repository of the group for work and follow the request.
+
+## Problem
+A repository had no way in `nxs` to ask another repository of the group for work.
+
+## Use
 `nxs request create --to <repository name> --title <text>` asks another repository of the group for work, with `--body` or `--body-file` and `--goal`; the request gets a key such as `cb.3` and is `open`. `nxs request list` lists the repository's requests, incoming and outgoing, that are open or accepted: those that serve a goal in focus first, then oldest first; `--incoming`, `--outgoing`, `--status` and `--all` narrow or widen it. `nxs request show <request>` shows a request with its thread and the repository's own tickets for it, and `nxs request comment <request> --body <text>` adds to its thread. A request to a repository that left the group fails with `conflict`, and a role session is refused every request command with `forbidden`. Each command has its counterpart on the library seam.
-[de]
-`nxs request create --to <Repository-Name> --title <Text>` bittet ein anderes Repository der Gruppe um Arbeit, mit `--body` oder `--body-file` und `--goal`; die Anfrage erhält einen Schlüssel wie `cb.3` und ist `open`. `nxs request list` listet die offenen oder angenommenen Anfragen des Repositorys, eingehende und ausgehende: zuerst die, die einem Ziel im Fokus dienen, dann die ältesten zuerst; `--incoming`, `--outgoing`, `--status` und `--all` engen die Liste ein oder erweitern sie. `nxs request show <Anfrage>` zeigt eine Anfrage mit ihrem Verlauf und den eigenen Tickets des Repositorys dafür, und `nxs request comment <Anfrage> --body <Text>` ergänzt ihren Verlauf. Eine Anfrage an ein Repository, das die Gruppe verlassen hat, scheitert mit `conflict`, und eine Rollen-Session wird bei jedem Anfrage-Befehl mit `forbidden` abgewiesen. Jeder Befehl hat sein Gegenstück an der Bibliotheksschnittstelle.

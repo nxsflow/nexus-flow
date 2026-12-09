@@ -2,16 +2,36 @@
 //! records"), through `Engine::ticket_history`: a moved ticket's v1 part is every op record of
 //! the ticket, oldest first, with its v1 author, time and change; a ticket made in v2 says that
 //! its history waits for R6, with `v1` `null` rather than an empty list. `--md` says the same in
-//! lines.
+//! lines. In a terminal (NXS-367), a line per change with its local time to the minute, its author
+//! and a human name for the change.
 
 mod common;
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 
-use common::{block_on, json, nxs, options, scratch, stdout};
+use chrono::{DateTime, Local};
+use common::{block_on, json, nxs, nxs_on, options, scratch, stderr, stdout};
 use nexus_flow_seam::testing::moved_ticket;
+use nxs_v2::Terminal;
 use serde_json::json;
+
+/// A terminal 80 columns wide, with colour off.
+fn terminal() -> Terminal {
+    Terminal::new(true, Some(80), |name| {
+        (name == "NO_COLOR").then(|| OsString::from("1"))
+    })
+}
+
+/// The instant `at` in this machine's local zone, to the minute, as the screen tells it.
+fn local(at: &str) -> String {
+    DateTime::parse_from_rfc3339(at)
+        .expect("an RFC 3339 instant")
+        .with_timezone(&Local)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
+}
 
 struct Repo {
     base: PathBuf,
@@ -27,6 +47,13 @@ impl Repo {
 
     fn nxs(&self, args: &[&str]) -> nxs_v2::Outcome {
         nxs(&self.base, &self.base.join("repo"), args)
+    }
+
+    /// `nxs <args>` in [`terminal`], which must succeed: its stdout.
+    fn screen(&self, args: &[&str]) -> String {
+        let out = nxs_on(terminal(), &self.base, &self.base.join("repo"), args);
+        assert_eq!(out.code, 0, "{args:?}: {}", stderr(&out));
+        stdout(&out)
     }
 
     /// Moves the v1 item `ab.1` in, as a run of the move writes it, and returns its key.
@@ -150,6 +177,68 @@ fn history_md_lists_each_v1_op_with_its_author_and_time() {
              The changes made in v2 wait for R6 (who signed a change).\n"
         )
     );
+}
+
+#[test]
+fn history_in_a_terminal_names_each_change_with_its_local_time_and_author() {
+    let repo = Repo::new("ticket-history-screen");
+    let key = repo.moved();
+
+    let screen = repo.screen(&["ticket", "history", &key]);
+
+    assert_eq!(
+        screen,
+        format!(
+            "{key}  moved from v1 as ab.1\n\
+             \n  \
+             {}  ana  created\n  \
+             {}  ben  title changed\n  \
+             {}  ben  title changed (no effect)\n\
+             \nThe changes made in v2 wait for R6 (who signed a change).\n",
+            local("2025-03-01T05:06:07Z"),
+            local("2025-03-03T05:06:07Z"),
+            local("2025-03-04T05:06:07Z"),
+        )
+    );
+}
+
+#[test]
+fn history_in_a_terminal_of_a_ticket_made_in_v2_says_it_waits_for_r6() {
+    let repo = Repo::new("ticket-history-screen-v2");
+    let created = repo.nxs(&[
+        "ticket",
+        "create",
+        "--type",
+        "chore",
+        "--title",
+        "Made in v2",
+        "--description",
+        "Why it exists",
+    ]);
+    let key = json(&created)["key"].as_str().unwrap().to_owned();
+
+    let screen = repo.screen(&["ticket", "history", &key]);
+
+    assert_eq!(
+        screen,
+        format!(
+            "{key}  made in v2\n\
+             \nThe changes made in v2 wait for R6 (who signed a change).\n"
+        )
+    );
+}
+
+#[test]
+fn history_in_a_terminal_keeps_md_and_json_as_they_are() {
+    let repo = Repo::new("ticket-history-screen-flags");
+    let key = repo.moved();
+
+    let md = repo.screen(&["ticket", "history", &key, "--md"]);
+    let piped = repo.nxs(&["ticket", "history", &key, "--md"]);
+    let json_ = repo.screen(&["ticket", "history", &key, "--json"]);
+
+    assert_eq!(md, stdout(&piped));
+    assert_eq!(json_, stdout(&repo.nxs(&["ticket", "history", &key])));
 }
 
 #[test]

@@ -2683,7 +2683,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-chat"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -2715,7 +2715,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-cli"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "assert_cmd",
  "axum",
@@ -2753,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-core"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "automerge",
  "nxs-foundation",
@@ -2764,7 +2764,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-facade"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "inventory",
  "nexus-flow-core",
@@ -2780,7 +2780,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-merge-gate"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "boon",
  "pulldown-cmark",
@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-migrate"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "nexus-flow-core",
  "nexus-flow-store",
@@ -2799,12 +2799,13 @@ dependencies = [
  "nxs-foundation",
  "rusqlite",
  "serde",
+ "serde_json",
  "toml",
 ]
 
 [[package]]
 name = "nexus-flow-seam"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "nexus-flow-merge-gate",
  "nexus-flow-store",
@@ -2815,7 +2816,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-store"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "futures-core",
  "jiff",
@@ -2827,7 +2828,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-memory"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -2853,7 +2854,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-run-contracts"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2864,7 +2865,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-run-engine"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "nexus-run-contracts",
  "serde",
@@ -2874,7 +2875,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-run-host"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "nexus-run-contracts",
  "nexus-run-engine",
@@ -2890,7 +2891,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-run-session-claude"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "libc",
  "nexus-run-contracts",
@@ -2901,7 +2902,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-run-store-sqlite"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "nexus-run-contracts",
  "rusqlite",
@@ -3040,7 +3041,7 @@ dependencies = [
 
 [[package]]
 name = "nxs"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "assert_cmd",
  "axum",
@@ -3081,7 +3082,7 @@ dependencies = [
 
 [[package]]
 name = "nxs-fold-ddb"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "aws-config",
  "aws-sdk-dynamodb",
@@ -3107,7 +3108,7 @@ dependencies = [
 
 [[package]]
 name = "nxs-foundation"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -3122,7 +3123,7 @@ dependencies = [
 
 [[package]]
 name = "nxs-guide"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "include_dir",
  "nxs-foundation",
@@ -3131,7 +3132,7 @@ dependencies = [
 
 [[package]]
 name = "nxs-init"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "inventory",
  "nxs-foundation",
@@ -3144,7 +3145,7 @@ dependencies = [
 
 [[package]]
 name = "nxs-server"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "assert_cmd",
  "aws-config",
@@ -3174,7 +3175,7 @@ dependencies = [
 
 [[package]]
 name = "nxs-service"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "directories",
  "libc",
@@ -3189,7 +3190,7 @@ dependencies = [
 
 [[package]]
 name = "nxs-sync"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "base64",
  "flate2",
@@ -3206,7 +3207,7 @@ dependencies = [
 
 [[package]]
 name = "nxs-test-support"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -3217,7 +3218,7 @@ dependencies = [
 
 [[package]]
 name = "nxs-ui"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "anstream",
  "anstyle",
@@ -3229,8 +3230,9 @@ dependencies = [
 
 [[package]]
 name = "nxs-v2"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
+ "chrono",
  "clap",
  "flate2",
  "minisign",
@@ -3419,7 +3421,7 @@ checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 
 [[package]]
 name = "plugin-probe"
-version = "0.225.0"
+version = "0.700.0"
 dependencies = [
  "inventory",
  "nexus-flow-cli",

@@ -3,8 +3,9 @@
 //! collection ("only `nxs migrate` writes them"), through its own write path,
 //! [`Opened::write_as_move`](crate::opened::Opened::write_as_move); every other write that names
 //! one is refused ([`MOVE_ONLY`]). A record is the record of what happened, so the store's
-//! write-once guard (`crate::write_once`) refuses every change to an existing one, the move's
-//! included ([`WRITE_ONCE`]). A run is not write-once: its `state`, `last`, `endedAt` and
+//! write-once guard (`crate::write_once`) refuses every change to an existing one ([`WRITE_ONCE`]),
+//! save one the move alone makes: a redaction that arrives late withholds the record of its note
+//! (`crate::write::Write::withhold_record`). A run is not write-once: its `state`, `last`, `endedAt` and
 //! `report` change as it goes on.
 
 use std::fmt;
@@ -12,8 +13,12 @@ use std::fmt;
 /// The collections only the move writes.
 pub const MOVE_ONLY: &[&str] = &["migrationRun", "migrationRecord"];
 
-/// The move's write-once collections: its records.
-pub const WRITE_ONCE: &[&str] = &["migrationRecord"];
+/// The collection of the records.
+pub const RECORDS: &str = "migrationRecord";
+
+/// The move's write-once collections: its records. A late redaction withholds a record, the one
+/// change the move may make to one (`crate::write::Write::withhold_record`).
+pub const WRITE_ONCE: &[&str] = &[RECORDS];
 
 /// Why a write was refused: its collection is written only by the move.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,3 +56,4 @@ pub mod member;
 pub mod memories;
 pub mod replay;
 pub mod run;
+pub mod undo;

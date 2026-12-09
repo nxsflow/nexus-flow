@@ -47,12 +47,12 @@ pub enum DroppedValue {
 }
 
 /// Whether the move keeps `op`, an op of flow, only in its record.
-pub(super) fn is_dropped(op: &V1Op) -> bool {
+pub(crate) fn is_dropped(op: &V1Op) -> bool {
     matches!(op.target_kind.as_str(), "field" | "chunk" | "thread_link")
 }
 
 /// The v1 item a dropped op is about.
-pub(super) fn item(op: &V1Op) -> Option<String> {
+pub(crate) fn item(op: &V1Op) -> Option<String> {
     let item = match op.target_kind.as_str() {
         "thread_link" => op.target_id.split(SEP).nth(1)?,
         _ => op.target_id.as_str(),

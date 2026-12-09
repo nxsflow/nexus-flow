@@ -4,20 +4,25 @@
 
 mod cache;
 mod changelog;
+mod changes;
 mod channels;
 mod commit_roles;
 mod decisions;
 mod deps;
 mod docs;
 mod facade;
+mod fragments;
 mod layering;
 mod macos_tests;
+mod next_version;
 mod platforms;
+mod release_version;
 mod rfc_index;
 mod runners;
 mod sdk_boundary;
 #[cfg(test)]
 mod sdk_pin;
+mod set_version;
 mod truth;
 mod version;
 
@@ -41,9 +46,37 @@ enum Command {
     /// Version source-of-truth tooling (workspace version + Cargo.lock).
     #[command(subcommand)]
     Version(VersionCmd),
-    /// Changelog fragments + release-notes.json feed.
+    /// Write a full version (`X.Y.Z`, `X.Y.Z-alpha.N`, `X.Y.Z-beta.N`) into the build checkout:
+    /// `[workspace.package]` and the workspace members in `Cargo.lock`, without cargo or the
+    /// network. CI runs it with the version from the tag; nothing it writes is committed.
+    SetVersion {
+        version: String,
+        /// Leave `Cargo.lock` as it is.
+        #[arg(long)]
+        no_lock: bool,
+    },
+    /// Print the next alpha (or beta) tag of a commit, from its fragments, its workspace version,
+    /// the last release in the release index, and the tags; or `skip: <reason>`.
+    NextVersion {
+        /// The next beta instead of the next alpha.
+        #[arg(long)]
+        beta: bool,
+        /// Print the whole answer as JSON.
+        #[arg(long)]
+        json: bool,
+        /// The commit to compute for; every file is read as it stands there.
+        #[arg(long, default_value = "HEAD")]
+        head: String,
+        /// The release index, as it stands at the head.
+        #[arg(long, default_value = "release-notes/index.json")]
+        index: String,
+    },
+    /// The release-notes.json feed.
     #[command(subcommand)]
     Changelog(ChangelogCmd),
+    /// Change fragments under `changes/`: their schema and the `changes` PR check (NXS-357).
+    #[command(subcommand)]
+    Changes(ChangesCmd),
     /// Shipped-platform tooling (single source of truth for the 4 platform keys).
     #[command(subcommand)]
     Platforms(PlatformsCmd),
@@ -235,8 +268,8 @@ enum FacadeCmd {
 
 #[derive(Subcommand, Debug)]
 enum VersionCmd {
-    /// Bump the workspace version + Cargo.lock atomically (rejects non-plain-SemVer), then
-    /// fold any `changes/*.md` fragments into the beta ring of the feed.
+    /// Bump the workspace version + Cargo.lock atomically (rejects non-plain-SemVer), after
+    /// checking the `changes/*.md` fragments; it no longer folds them into the feed.
     Set { version: String },
     /// Verify version files agree; in CI tag mode enforce `tag == v<version>`.
     Check {
@@ -248,13 +281,22 @@ enum VersionCmd {
 }
 
 #[derive(Subcommand, Debug)]
-enum ChangelogCmd {
-    /// PR gate: require a well-formed `changes/*.md` fragment (EN+DE) vs `base`, unless every
-    /// path the PR touches is one that never ships.
+enum ChangesCmd {
+    /// PR gate: every fragment follows the schema, and a PR that touches what ships adds a new
+    /// fragment unless it carries the `skip-changes` label.
     Check {
-        /// Base ref to diff against (e.g. `origin/main`).
+        /// Base ref to diff against (e.g. `origin/v2`).
         base: String,
+        /// The PR's labels, comma-separated.
+        #[arg(long, default_value = "")]
+        labels: String,
     },
+    /// Check every fragment in `changes/` against the schema.
+    Validate,
+}
+
+#[derive(Subcommand, Debug)]
+enum ChangelogCmd {
     /// Render the notes for a version from the feed (inherits from the more-stable ring).
     Show {
         version: String,
@@ -298,21 +340,12 @@ fn main() -> Result<()> {
     let root = workspace_root();
     match cli.command {
         Command::Version(VersionCmd::Set { version }) => {
-            // Validate fragments BEFORE mutating any manifest, so a malformed fragment can't
-            // leave the version half-bumped on disk. `set` then bumps, and `consume` folds the
-            // (now known-good) fragments into the feed — bump and notes move together. §4.2.
-            changelog::validate_fragments(&root)?;
-            // Fail-closed MAJOR-bump gate (≥1.0.0 only, inactive in 0.x): a real major bump
-            // must carry at least one migration note. Checked before mutation so a missing
-            // note can never leave the version half-bumped. §4.2.
-            changelog::enforce_major_bump_migration(&root, &version)?;
-            // Fail-closed facade-axis gate (nexus-flow-aye.15): a PATCH bump may not carry a
-            // `facade: breaking` fragment — a facade break belongs on the minor (break) axis
-            // (§4.3/§4.4). The changelog-side mirror of the cargo-semver-checks gate (aye.14),
-            // checked before mutation. §4.2.
-            changelog::enforce_facade_breaking_axis(&root, &version)?;
+            // Check the fragments BEFORE mutating any manifest, so a malformed fragment or a
+            // facade break on a patch bump can't leave the version half-bumped on disk. The
+            // fragments stay in changes/: the release notes are drafted from them (NXS-359), and
+            // nothing folds them into release-notes.json any more (NXS-357).
+            changes::before_version_set(&root, &version)?;
             version::set(&root, &version)?;
-            changelog::consume(&root, &version, &changelog::today())?;
             // A version bump changes the version stamp embedded in docs/generated (commands.json
             // + the man-pages), so regenerate the reference in the same step. Otherwise the
             // committed docs would be stale and the `docs check` drift gate would fail RED on the
@@ -327,7 +360,45 @@ fn main() -> Result<()> {
             version::check(&root, &version::CheckOpts { tag })?;
             println!("version check ok");
         }
+        Command::SetVersion { version, no_lock } => {
+            set_version::set(&root, &version, !no_lock)?;
+            println!("version set to {version}");
+        }
+        Command::NextVersion {
+            beta,
+            json,
+            head,
+            index,
+        } => {
+            let stage = if beta {
+                next_version::Stage::Beta
+            } else {
+                next_version::Stage::Alpha
+            };
+            let answer = next_version::compute(&root, &next_version::Opts { stage, head, index })?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else if let Some(tag) = &answer.tag {
+                println!("{tag}");
+            } else {
+                println!("skip: {}", answer.reason.as_deref().unwrap_or_default());
+            }
+        }
         Command::Changelog(cmd) => run_changelog(&root, cmd)?,
+        Command::Changes(ChangesCmd::Check { base, labels }) => {
+            let labels: Vec<String> = labels
+                .split(',')
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect();
+            changes::check(&root, &base, &labels)?;
+            println!("changes check ok");
+        }
+        Command::Changes(ChangesCmd::Validate) => {
+            let n = changes::validate(&root)?;
+            println!("changes: {n} fragment(s) follow the schema");
+        }
         Command::Platforms(PlatformsCmd::Check) => {
             platforms::check(&root)?;
             println!("platforms check ok");
@@ -430,10 +501,6 @@ fn main() -> Result<()> {
 fn run_changelog(root: &std::path::Path, cmd: ChangelogCmd) -> Result<()> {
     use changelog::{Channel, Lang};
     match cmd {
-        ChangelogCmd::Check { base } => {
-            changelog::check(root, &base)?;
-            println!("changelog check ok");
-        }
         ChangelogCmd::Show {
             version,
             channel,
@@ -532,6 +599,61 @@ mod tests {
         std::env::remove_var("GITHUB_REF_TYPE");
         std::env::remove_var("GITHUB_REF_NAME");
         assert_eq!(env_release_tag(), None);
+    }
+
+    /// The release workflow (NXS-358) calls `cargo xtask set-version <v>` in its build checkout
+    /// and `cargo xtask next-version --json` for the alpha (NXS-356).
+    #[test]
+    fn set_version_and_next_version_take_their_arguments() {
+        let cli =
+            Cli::try_parse_from(["xtask", "set-version", "0.700.0-alpha.1", "--no-lock"]).unwrap();
+        match cli.command {
+            Command::SetVersion { version, no_lock } => {
+                assert_eq!((version.as_str(), no_lock), ("0.700.0-alpha.1", true));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from(["xtask", "next-version"]).unwrap();
+        match cli.command {
+            Command::NextVersion {
+                beta,
+                json,
+                head,
+                index,
+            } => {
+                assert!(!beta && !json);
+                assert_eq!(
+                    (head.as_str(), index.as_str()),
+                    ("HEAD", "release-notes/index.json")
+                );
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "xtask",
+            "next-version",
+            "--beta",
+            "--json",
+            "--head",
+            "abc",
+            "--index",
+            "i.json",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::NextVersion {
+                beta,
+                json,
+                head,
+                index,
+            } => {
+                assert!(beta && json);
+                assert_eq!((head.as_str(), index.as_str()), ("abc", "i.json"));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
     }
 
     /// `commit-roles.yml` calls `cargo xtask commit-roles <base> --head <sha> --exclude <ref>`

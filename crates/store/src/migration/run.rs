@@ -15,7 +15,11 @@
 //! when the device next syncs. Nothing records a sync in the device's settings.
 
 use std::fmt;
+use std::future::Future;
 use std::io;
+use std::ops::{Deref, DerefMut};
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -103,8 +107,8 @@ impl From<ReplayError> for RunError {
 
 /// A run under way: the device and its migration member, both syncing through the run's relay.
 pub struct Run {
-    writer: Opened,
-    device: Opened,
+    writer: Syncing,
+    device: Syncing,
     member: MigrationMember,
     run: String,
     url: RelayUrl,
@@ -176,6 +180,54 @@ pub async fn begin(
     keys: DeviceKeys,
     begin: Begin,
 ) -> Result<Run, RunError> {
+    let (relay, url, device) = through_relay(dir, data, keys).await?;
+    let member = member::create(&device, &begin.name).await?;
+    let start = RunStart {
+        workspace: begin.workspace,
+        replica: begin.replica,
+        member: member.member.clone(),
+        started_at: begin.started_at,
+        ops: begin.ops,
+    };
+    started(relay, url, device, member, Started::New(start)).await
+}
+
+/// What a run carried on after it stopped records (RFC 0008, "A second run, and a run that
+/// stopped").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CarryOn {
+    /// The name of the new migration member's folder under `<data dir>/migration/`.
+    pub name: String,
+    /// The object id of the run's `migrationRun`.
+    pub run: String,
+    /// The migration member the run wrote through before it stopped.
+    pub stopped: String,
+}
+
+/// Carries on the run `carry` names, which stopped, for the repository at or above `dir`, as the
+/// device whose database is in `data`. The migration member of the stopped run went with its
+/// process: the device discards it, with the changes it wrote that never reached the device, and
+/// adds a new one with its tag, so the keys the run mints continue its numbering. The run then
+/// names the new member.
+pub async fn carry_on(
+    dir: &std::path::Path,
+    data: &DataDir,
+    keys: DeviceKeys,
+    carry: CarryOn,
+) -> Result<Run, RunError> {
+    let (relay, url, device) = through_relay(dir, data, keys).await?;
+    let tag = member::discard(&device, &carry.stopped).await?;
+    let member = member::create_tagged(&device, &carry.name, tag.as_deref()).await?;
+    started(relay, url, device, member, Started::Carried(carry.run)).await
+}
+
+/// A run's relay on loopback, admitting only the device's account, and the device's database
+/// open on it.
+async fn through_relay(
+    dir: &std::path::Path,
+    data: &DataDir,
+    keys: DeviceKeys,
+) -> Result<(TestRelay, RelayUrl, Opened), RunError> {
     let identity = {
         let db = open_db(data, keys.clone(), None).await?;
         db.account().identity().ok_or_else(|| InitError::Database {
@@ -188,12 +240,29 @@ pub async fn begin(
         .url()
         .parse()
         .map_err(|e| RunError::Relay(io::Error::other(e)))?;
-    let mut device = opened::repository_through(dir, data, keys, url.clone()).await?;
-    let member = member::create(&device, &begin.name).await?;
-    match started(&mut device, &member, &url, begin).await {
+    let device = opened::repository_through(dir, data, keys, url.clone()).await?;
+    Ok((relay, url, device))
+}
+
+/// Whether the run is new, or one carried on, by its object id.
+enum Started {
+    New(RunStart),
+    Carried(String),
+}
+
+/// Syncs the device's copy of the space to the run's relay, opens the member on it once it holds
+/// the space, and writes the run, or its new member, as the member. A failure removes the member.
+async fn started(
+    relay: TestRelay,
+    url: RelayUrl,
+    mut device: Opened,
+    member: MigrationMember,
+    run: Started,
+) -> Result<Run, RunError> {
+    match writer(&mut device, &member, &url, run).await {
         Ok((writer, run)) => Ok(Run {
-            writer,
-            device,
+            writer: Syncing(writer),
+            device: Syncing(device),
             member,
             run,
             url,
@@ -206,28 +275,22 @@ pub async fn begin(
     }
 }
 
-/// Syncs the device's copy of the space to the run's relay, opens the member on it once it holds
-/// the space, and writes the run as the member.
-async fn started(
+async fn writer(
     device: &mut Opened,
     member: &MigrationMember,
     url: &RelayUrl,
-    begin: Begin,
+    run: Started,
 ) -> Result<(Opened, String), RunError> {
     settle(device).await?;
     let mut writer = member::open(device, member, url).await?;
     settle(&mut writer).await?;
-    let run = replay::start_run(
-        &writer,
-        RunStart {
-            workspace: begin.workspace,
-            replica: begin.replica,
-            member: member.member.clone(),
-            started_at: begin.started_at,
-            ops: begin.ops,
-        },
-    )
-    .await?;
+    let run = match run {
+        Started::New(start) => replay::start_run(&writer, start).await?,
+        Started::Carried(run) => {
+            replay::set_member(&writer, &run, &member.member).await?;
+            run
+        }
+    };
     Ok((writer, run))
 }
 
@@ -245,3 +308,44 @@ async fn settle(opened: &mut Opened) -> Result<(), RunError> {
         }
     }
 }
+
+/// A database of a run, which pauses its sync when it is dropped.
+///
+/// Stop-gap until NoCentralDB closes a database before `drop` returns (NXS-390, NOC-889). The
+/// SDK's sync thread holds the database for a moment after the last handle is dropped, and may
+/// still write what the run's relay sent it. The device's database is opened again in this
+/// process right after a run, and a write there that meets such a late write fails with "database
+/// is locked". A paused database records nothing more (`SyncReport::pause`), so the drop leaves no
+/// write behind. Remove it with NXS-390.
+struct Syncing(Opened);
+
+impl Deref for Syncing {
+    type Target = Opened;
+
+    fn deref(&self) -> &Opened {
+        &self.0
+    }
+}
+
+impl DerefMut for Syncing {
+    fn deref_mut(&mut self) -> &mut Opened {
+        &mut self.0
+    }
+}
+
+impl Drop for Syncing {
+    fn drop(&mut self) {
+        pause(&self.0);
+    }
+}
+
+/// Pauses `opened`'s sync: from its return on, the SDK records nothing more that a relay sends.
+/// The pause takes the database's lock and awaits nothing else, so it is done in one poll.
+fn pause(opened: &Opened) {
+    let sync = opened.db().sync();
+    let paused = pin!(sync.pause()).poll(&mut Context::from_waker(Waker::noop()));
+    debug_assert!(matches!(paused, Poll::Ready(())), "a pause awaits nothing");
+}
+
+#[cfg(test)]
+mod tests;

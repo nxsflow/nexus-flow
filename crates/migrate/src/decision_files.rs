@@ -160,6 +160,38 @@ pub async fn move_files(
     Ok(moved)
 }
 
+/// A decision file of the base branch, as verifying expects to find it moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedFile {
+    pub path: String,
+    pub handle: String,
+    pub title: String,
+}
+
+/// Every decision file of the base branch that RFC 0003 takes, by path (RFC 0008, "Verifying").
+pub async fn expected(opened: &Opened) -> Result<Vec<ExpectedFile>, DecisionFilesError> {
+    let checkout = opened.checkout().ok_or(DecisionFilesError::NoGit)?;
+    let Some(commit) =
+        git::base_commit(&checkout.path, &checkout.base).map_err(|()| DecisionFilesError::NoGit)?
+    else {
+        return Ok(Vec::new());
+    };
+    let files =
+        git::files(&checkout.path, &commit, FOLDER).map_err(|()| DecisionFilesError::NoGit)?;
+    let mut expected = Vec::new();
+    for file in files {
+        if let Ok(read) = parse::parse(&file.text) {
+            expected.push(ExpectedFile {
+                path: format!("{FOLDER}/{}", file.name),
+                handle: handle(&file.name).to_owned(),
+                title: read.title,
+            });
+        }
+    }
+    expected.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(expected)
+}
+
 /// The handle of the file `name`: its name without `.md`.
 fn handle(name: &str) -> &str {
     name.strip_suffix(".md").unwrap_or(name)

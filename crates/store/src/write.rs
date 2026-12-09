@@ -134,6 +134,29 @@ impl Write<'_, '_> {
         Ok(self.tx.restore(collection, id)?)
     }
 
+    /// Records that the existing migration record `id` is withheld: its `outcome` becomes
+    /// `withheld` and its `payload`, the op's canonical bytes, is cleared. It is the one change a
+    /// record takes after its create, and only the move makes it: a redaction that reaches the
+    /// space as a late op withholds the text its note's record still holds (RFC 0008, "Several
+    /// devices", "Redacted notes"; NXS-187).
+    pub fn withhold_record(&mut self, id: ObjectId) -> Result<(), WriteError> {
+        self.check(migration::RECORDS)?;
+        if !self.by_move {
+            return Err(WriteError::WriteOnce(write_once::WriteOnce {
+                collection: migration::RECORDS.to_owned(),
+                change: Change::Set,
+            }));
+        }
+        Ok(self.tx.update(
+            migration::RECORDS,
+            id,
+            [
+                ("outcome", Value::from("withheld")),
+                ("payload", Value::clear()),
+            ],
+        )?)
+    }
+
     fn check(&self, collection: &str) -> Result<(), WriteError> {
         space_kind::check(collection, self.kind)?;
         space_marker::check(collection)?;

@@ -1,5 +1,8 @@
 //! Relative time (NXS-330): "just now", "12 min ago", "2 h ago", "yesterday", "3 days ago", and
-//! from a week on the date. A time is an RFC 3339 date or instant, as the records hold it.
+//! from a week on the date; and local time to the minute (NXS-367), "2026-12-07 15:15". A time is
+//! an RFC 3339 date or instant, as the records hold it.
+
+use chrono::{DateTime, FixedOffset, Local};
 
 use super::Style;
 
@@ -23,6 +26,39 @@ impl Style {
             e if e < DAY => format!("{} h ago", e / HOUR),
             e if e < 2 * DAY => "yesterday".to_owned(),
             e => format!("{} days ago", e / DAY),
+        }
+    }
+}
+
+/// The zone a screen tells a time in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zone {
+    /// The system's local zone, as chrono reads it: `TZ` when set, else the system's zone.
+    Local,
+    /// A fixed offset in seconds east of UTC, so a test names the zone.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Fixed(i32),
+}
+
+impl Style {
+    /// The instant `at` in the local zone, to the minute: `2026-12-07 15:15`. What is no RFC
+    /// 3339 instant is returned as it is.
+    pub fn local(&self, at: &str) -> String {
+        self.local_in(at, Zone::Local)
+    }
+
+    /// [`Style::local`] in `zone`.
+    pub fn local_in(&self, at: &str, zone: Zone) -> String {
+        const MINUTE: &str = "%Y-%m-%d %H:%M";
+        let Ok(instant) = DateTime::parse_from_rfc3339(at) else {
+            return at.to_owned();
+        };
+        match zone {
+            Zone::Local => instant.with_timezone(&Local).format(MINUTE).to_string(),
+            Zone::Fixed(east) => match FixedOffset::east_opt(east) {
+                Some(zone) => instant.with_timezone(&zone).format(MINUTE).to_string(),
+                None => at.to_owned(),
+            },
         }
     }
 }
