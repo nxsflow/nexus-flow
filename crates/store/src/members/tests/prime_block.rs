@@ -6,7 +6,7 @@
 use std::fs;
 
 use crate::members::prime_block::{
-    parse, read, PrimeBlock, PrimeTickets, RoleFileError, RoleFileErrorCode,
+    parse, read, PrimeBlock, PrimeMode, PrimeTickets, RoleFileError, RoleFileErrorCode,
 };
 
 const FILE: &str = "factory/roles/coder.md";
@@ -225,4 +225,49 @@ fn a_block_with_crlf_line_endings_is_read() {
             topics: Vec::new(),
         })
     );
+}
+
+#[test]
+fn genesis_and_goals_take_full_pointer_or_none() {
+    assert_eq!(
+        ok(&block("prime:\n  genesis: full\n  goals: pointer\n  tickets: next\n")),
+        Some(PrimeBlock {
+            tickets: Some(PrimeTickets::Next { limit: 7 }),
+            topics: Vec::new(),
+            genesis: Some(PrimeMode::Full),
+            goals: Some(PrimeMode::Pointer),
+        })
+    );
+    assert_eq!(
+        ok(&block("prime:\n  genesis: pointer\n  goals: full\n")),
+        Some(PrimeBlock {
+            genesis: Some(PrimeMode::Pointer),
+            goals: Some(PrimeMode::Full),
+            ..PrimeBlock::default()
+        })
+    );
+    assert_eq!(
+        ok(&block("prime:\n  genesis: none\n  goals: none\n")),
+        Some(PrimeBlock::default()),
+        "none prints no part, as no key does"
+    );
+}
+
+#[test]
+fn genesis_or_goals_other_than_full_pointer_or_none_is_invalid() {
+    for key in ["genesis", "goals"] {
+        for value in ["all", "Full", "true", "7", "[full]", ""] {
+            let error = invalid(&format!("prime:\n  {key}: {value}\n"));
+            assert!(
+                error.message.contains(&format!("prime.{key}")),
+                "{key}: {value}: {error:?}"
+            );
+            assert!(
+                error.message.contains("full, pointer or none"),
+                "says what it takes: {key}: {value}: {error:?}"
+            );
+        }
+    }
+    let error = invalid("prime:\n  genesis: full\n  goals: everything\n  tickets: own\n");
+    assert!(error.message.contains("prime.goals"), "{error:?}");
 }
