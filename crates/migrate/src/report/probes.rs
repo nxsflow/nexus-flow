@@ -55,7 +55,11 @@ impl Surroundings {
     /// The surroundings of this process: its home, its platform's data directory, its `PATH`
     /// and its binary.
     pub fn from_env() -> Surroundings {
-        let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let var = |name: &str| {
+            std::env::var_os(name)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
         let home = if cfg!(windows) {
             var("USERPROFILE")
         } else {

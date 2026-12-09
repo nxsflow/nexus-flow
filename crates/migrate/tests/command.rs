@@ -84,10 +84,7 @@ fn migrate_reports_the_complete_run_with_its_counts() {
     assert_eq!(c.ops, log().len() as i64);
     assert_eq!(c.applied + c.no_effect + c.dropped + c.withheld, c.ops);
     assert!(c.applied > 0);
-    assert_eq!(
-        (c.late, c.late_conflicts, c.chat_ops_skipped),
-        (0, 0, 0)
-    );
+    assert_eq!((c.late, c.late_conflicts, c.chat_ops_skipped), (0, 0, 0));
     assert_eq!(
         (c.tickets, c.notes, c.memories, c.decision_files),
         (2, 1, 2, 1)
@@ -131,12 +128,17 @@ fn check_writes_nothing_and_counts_what_the_move_would_do() {
     assert_eq!(files(&repo.v1.nxs()), nxs_before, ".nxs/ is unchanged");
     let data_after: Vec<PathBuf> = files(repo.data.root()).into_iter().map(|f| f.0).collect();
     assert_eq!(data_after, data_before, "the data directory gains no file");
-    assert!(block_on(replay::runs(&device, WORKSPACE)).unwrap().is_empty());
+    assert!(block_on(replay::runs(&device, WORKSPACE))
+        .unwrap()
+        .is_empty());
     drop(device);
     assert_eq!(checked.state, ReportState::Checked);
     assert_eq!((checked.run.as_deref(), checked.verified), (None, false));
     let moved = migrate(&command).unwrap();
-    assert_eq!(checked.counts, moved.counts, "check counts what the move does");
+    assert_eq!(
+        checked.counts, moved.counts,
+        "check counts what the move does"
+    );
     assert_eq!(checked.reports, moved.reports);
 }
 
@@ -265,7 +267,8 @@ fn a_workspace_that_cannot_be_read_is_refused_with_v1_unreadable() {
 #[test]
 fn a_refused_workspace_has_the_readers_code_in_check_too() {
     let repo = Repo::new("cmd-plugin", &[]);
-    repo.v1.write("config.toml", "[flow]\nplugin = \"personal-todo\"\n");
+    repo.v1
+        .write("config.toml", "[flow]\nplugin = \"personal-todo\"\n");
 
     let checked = check(&repo, &command(&repo)).unwrap_err();
 

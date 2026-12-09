@@ -15,7 +15,7 @@
 //! them carries on too. [`Migration::finish`] verifies the run ([`crate::verify`]) and ends it
 //! `complete`, or `verificationFailed` with its mismatches in the run's report.
 
-mod plan;
+pub(crate) mod plan;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -27,17 +27,22 @@ use nexus_flow_store::opened;
 use nexus_flow_store::space::{DeviceKeys, InitError};
 use nexus_flow_store::tickets::time;
 
+use nexus_flow_store::members::MemberError;
+use nexus_flow_store::migration::member::MigrationMemberError;
+
 use crate::catch_up;
 use crate::closed_items::{self, ClosedError};
 use crate::decision_files::{self, DecisionFilesError};
 use crate::marker::{self, Mark};
+use crate::pending;
 use crate::replay::flow::{FlowError, FlowReplay};
 use crate::replay::memories::{MemoryError, MemoryReplay};
+use crate::report::{build, Report};
 use crate::v1_reader::{self, V1Op, V1Workspace};
 use crate::verify::{self, VerifyError};
 
 pub use crate::verify::Mismatch;
-use plan::Plan;
+pub(crate) use plan::Plan;
 
 /// v1's flow domain.
 const FLOW: &str = "task";
@@ -83,6 +88,9 @@ pub struct Migrated {
     /// The late ops the catch-up kept in their records only, because v2 had changed what they
     /// change since the move, each with the late op's value as `v1` and the space's as `v2`.
     pub late_conflicts: Vec<Mismatch>,
+    /// What the run reports of its own: the dropped fields, the forgotten memories, the
+    /// unresolved `Supersedes:` names and the late conflicts (RFC 0008, "What the move reports").
+    pub reports: Vec<Report>,
 }
 
 /// Why a run did not end complete.
@@ -120,10 +128,17 @@ impl MigrateError {
     /// The refusal's code, for a refusal RFC 0008 names.
     pub fn code(&self) -> Option<&'static str> {
         match self {
-            MigrateError::Reader(e) => e.refusal().map(v1_reader::Refusal::code),
+            MigrateError::Reader(e) => Some(e.code()),
             MigrateError::Marker(e) => e.refusal().map(v1_reader::Refusal::code),
+            MigrateError::Run(RunError::Member(MigrationMemberError::Member(
+                MemberError::NotAdmin { .. },
+            ))) => Some("not_admin"),
             MigrateError::Flow(FlowError::Fold(_)) => Some("v1_fold_failed"),
             MigrateError::VerificationFailed { .. } => Some("verification_failed"),
+            MigrateError::OtherReplica { .. } => pending::RUN_ELSEWHERE,
+            MigrateError::DecisionFiles(DecisionFilesError::Invalid { .. }) => {
+                pending::DECISION_FILE_INVALID
+            }
             _ => None,
         }
     }
@@ -199,6 +214,8 @@ pub struct Migration {
     memories: MemoryReplay,
     next: usize,
     phase: Phase,
+    /// What the steps after the ops report: the forgotten memories and unresolved names.
+    reports: Vec<Report>,
 }
 
 /// What [`Migration::start`] found.
@@ -267,6 +284,7 @@ impl Migration {
                     run: complete.id,
                     mismatches: Vec::new(),
                     late_conflicts: Vec::new(),
+                    reports: Vec::new(),
                 }));
             }
             Plan::CatchUp(complete, late) => {
@@ -280,12 +298,15 @@ impl Migration {
                     .await?;
                 let late_conflicts =
                     catch_up::catch_up(run.writer(), run.run(), &ops, &late).await?;
+                let reports =
+                    build::late_conflicts(run.writer(), run.run(), &late_conflicts).await?;
                 run.end().await?;
                 return Ok(Started::Done(Migrated {
                     state: State::CaughtUp,
                     run: complete.id,
                     mismatches: Vec::new(),
                     late_conflicts,
+                    reports,
                 }));
             }
             Plan::Failed(failed) => {
@@ -307,6 +328,7 @@ impl Migration {
             memories: next.memories,
             next: next.next,
             phase: Phase::Ops,
+            reports: Vec::new(),
         })))
     }
 
@@ -332,7 +354,9 @@ impl Migration {
                 self.next += 1;
             }
             Phase::Memories => {
-                self.memories.finish(writer, self.flow.tickets()).await?;
+                let moved = self.memories.finish(writer, self.flow.tickets()).await?;
+                self.reports
+                    .extend(moved.forgotten.into_iter().map(build::forgotten));
                 self.phase = Phase::DecisionFiles;
             }
             Phase::DecisionFiles => {
@@ -342,7 +366,10 @@ impl Migration {
                     .iter()
                     .filter(|r| r.position >= from)
                     .count() as i64;
-                decision_files::move_files(writer, self.run.run(), from + written).await?;
+                let moved =
+                    decision_files::move_files(writer, self.run.run(), from + written).await?;
+                self.reports
+                    .extend(moved.unresolved.into_iter().map(build::unresolved));
                 self.phase = Phase::Closed;
             }
             Phase::Closed => {
@@ -365,6 +392,14 @@ impl Migration {
         let run = self.run.run().to_owned();
         let writer = self.run.writer();
         let mismatches = verify::verify(writer, &run, &self.ops).await?;
+        let mut reports = std::mem::take(&mut self.reports);
+        reports.extend(
+            self.flow
+                .dropped(writer)
+                .await?
+                .into_iter()
+                .map(build::dropped),
+        );
         let state = if mismatches.is_empty() {
             "complete"
         } else {
@@ -379,6 +414,7 @@ impl Migration {
                 run,
                 mismatches,
                 late_conflicts: Vec::new(),
+                reports,
             })
         } else {
             Err(MigrateError::VerificationFailed { run, mismatches })
@@ -412,14 +448,14 @@ pub async fn migrate(input: &Input) -> Result<Migrated, MigrateError> {
 }
 
 /// The v1 workspace's identity: its stream id when it is bound to one, else its `replica_uuid`.
-fn identity(workspace: &V1Workspace) -> String {
+pub(crate) fn identity(workspace: &V1Workspace) -> String {
     workspace
         .stream_id()
         .map_or_else(|| workspace.replica().replica_uuid.clone(), str::to_owned)
 }
 
 /// The `replica_uuid` and `prefix` of the replica the run reads.
-fn replica(workspace: &V1Workspace) -> String {
+pub(crate) fn replica(workspace: &V1Workspace) -> String {
     let replica = workspace.replica();
     format!("{} {}", replica.replica_uuid, replica.prefix)
 }

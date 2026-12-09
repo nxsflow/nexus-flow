@@ -2,9 +2,7 @@
 //! RFC's order, every array present, and `reports` ordered by `kind`, then by the report's own
 //! keys, bytewise.
 
-use nexus_flow_migrate::report::{
-    Counts, MigrationReport, Report, ReportState, WorkspaceInfo,
-};
+use nexus_flow_migrate::report::{Counts, MigrationReport, Report, ReportState, WorkspaceInfo};
 use serde_json::{json, Value};
 
 fn workspace() -> WorkspaceInfo {
@@ -182,11 +180,23 @@ fn every_state_prints_its_rfc_name() {
         ReportState::Undone,
     ]
     .into_iter()
-    .map(|state| serde_json::to_value(state).unwrap().as_str().unwrap().to_owned())
+    .map(|state| {
+        serde_json::to_value(state)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    })
     .collect();
 
     assert_eq!(
         names,
-        ["complete", "already_complete", "caught_up", "checked", "undone"]
+        [
+            "complete",
+            "already_complete",
+            "caught_up",
+            "checked",
+            "undone"
+        ]
     );
 }

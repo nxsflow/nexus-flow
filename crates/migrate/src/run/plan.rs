@@ -22,7 +22,7 @@ use crate::v1_reader::V1Op;
 
 /// What a run does.
 #[derive(Debug)]
-pub(super) enum Plan {
+pub(crate) enum Plan {
     Start,
     CarryOn(StoredRun),
     AlreadyComplete(StoredRun),
@@ -32,7 +32,7 @@ pub(super) enum Plan {
 }
 
 /// The plan for the replica `replica`, whose ops are `ops`, by the workspace's runs `runs`.
-pub(super) async fn plan(
+pub(crate) async fn plan(
     device: &Opened,
     runs: &[StoredRun],
     replica: &str,

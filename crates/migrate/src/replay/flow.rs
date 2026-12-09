@@ -129,6 +129,17 @@ impl FlowReplay {
         self.step(Some(opened), op, position).await
     }
 
+    /// Folds `op`, the op at `position` in v1's order, and returns what the move would do with
+    /// it, writing nothing (`nxs migrate --check`).
+    pub async fn fold(&mut self, op: &V1Op, position: i64) -> Result<Option<Outcome>, FlowError> {
+        self.step(None, op, position).await
+    }
+
+    /// How many items have a ticket in what the replay wrote, or would write.
+    pub fn ticket_count(&self) -> usize {
+        self.written.len()
+    }
+
     /// Folds `op` and, with `opened`, writes its change; without, it only takes the state the
     /// change leaves, as a run carried on rebuilds what the stopped one wrote.
     async fn step(
