@@ -204,7 +204,8 @@ fn check_fails_when_a_heading_number_differs_from_the_file_name() {
     assert!(err.contains("0012-a.md"), "{err}");
 }
 
-/// CI runs the check in `lint` on every event: it can only fail on a mistake in the RFC files.
+/// CI runs the check in `lint` on every event: it can only fail on a mistake in the RFC files. The
+/// one exception is a push whose tree a green, full pull_request run already checked (NXS-410).
 #[test]
 fn ci_runs_the_check_in_lint_on_every_event() {
     let ci = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/ci.yml");
@@ -215,5 +216,9 @@ fn ci_runs_the_check_in_lint_on_every_event() {
         .iter()
         .find(|s| s["run"].as_str() == Some("cargo xtask rfc-index --check"))
         .expect("lint runs cargo xtask rfc-index --check");
-    assert!(step.get("if").is_none(), "the check runs unconditionally");
+    assert_eq!(
+        step["if"].as_str(),
+        Some("steps.proof.outputs.proven != 'true'"),
+        "the check runs on every event but a proven push"
+    );
 }

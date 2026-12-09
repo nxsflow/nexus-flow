@@ -44,7 +44,7 @@ jobs:
       id-token: write # OIDC: assume nxs-prod-release (copy + manifest write)
     env:
       # Tag/release data flows ONLY through env, never `${{ }}`-interpolated into a shell
-      # (security hygiene, spec §2). version-check.yml enforces tag == v<workspace-version>.
+      # (security hygiene, spec §2). pr-checks.yml enforces tag == v<workspace-version>.
       TAG: ${{ github.event.release.tag_name }}
     steps:
       # Fail closed until the account split lands (nexus-flow-85y.23).

@@ -38,8 +38,8 @@ on:
   #   - the PR is not a draft and is the top of its stack (`stack.position == stack.size`; the
   #     `stack` object is null outside a stack, and only the top holds every change of the stack).
   #
-  # The decision is the `lint` job's `if:`, which every long job `needs`, and the same `if:` on
-  # the three jobs that do not need `lint`. It is a job-level `if:`, never a `paths:` filter, so a
+  # The decision is the `lint` job's `if:`, which every job but the self-hosted `platform-gates-macos`
+  # (never on a pull request) `needs`. It is a job-level `if:`, never a `paths:` filter, so a
   # required check always reports (a skipped job counts as passing) instead of hanging at
   # "pending". That is also the risk the train carries: a middle PR's checks are green because they
   # were skipped, so a middle PR is never merged on its own, only through the top.
@@ -53,8 +53,8 @@ on:
   # `skip-changes` never cancels a running gate). The same condition guards the other
   # `pull_request` workflows that cost more than a minute; change one, change them all.
   #
-  # The expression appears in this file in: `concurrency`, the `if:` of `lint`,
-  # `platform-gates-windows`, `relay-install-dynamodb` and `dependency-audit`, and `lint`'s `full`.
+  # The expression appears in this file in: `concurrency`, the `if:` of `lint`, `lint`'s `full`, and
+  # the `if:` of the step that records the tree a full run tests.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   # Dispatching this workflow on a branch is a debug run by default (6j6v.ee3e): the jobs a draft's
@@ -133,14 +133,21 @@ jobs:
   # Kept OUT of it on purpose: the per-platform clippy passes (`platform-gates-*`, each a short job
   # on its own runner) and the drift gates and lean builds in `quality-gates`, which still run there
   # ahead of the tests — moving them would add a second cold compile here for no earlier verdict.
+  # Every job but the self-hosted `platform-gates-macos` needs it all the same, for its outputs.
   #
   # It is also where the run decides whether it does work at all on a `pull_request` (its `if:`, the
   # merge train of NXS-318, see `on:`), and whether it is a FULL gate (output `full`): every push
   # (to `main`, `v2` or a `release/<major>.<minor>` line), a dispatch on `main` or such a line, a
   # dispatch with `-f full=true`, and a `pull_request` run for a PR that is not a draft and is
   # outside any stack or the top of one. Every release-profile step and the hosted macOS lane run
-  # only then; a draft's `ci` run and a default branch dispatch are debug-only. The same condition is spelled once more in `run-name` above
-  # (cosmetic: the release gate reads the `Tests (release)` step's conclusion, not the title).
+  # only then; a draft's `ci` run and a default branch dispatch are debug-only. The same condition
+  # is spelled once more in `run-name` above (cosmetic: the release gate reads the `Tests
+  # (release)` step's conclusion, not the title).
+  #
+  # And it decides two things for the jobs that need it (NXS-410): `proven`, a push whose tree a
+  # green, full pull_request run already tested, which skips every one of them; and `docs_only`, a
+  # change the docs-only rule (NEX-36) covers, which skips the long jobs at job level. Both steps
+  # say why in a notice and the job summary.
   # "Maintenance line" is spelled `release/` but not `release/v` here and in `concurrency`, which
   # is wider than the `push:` filter's `release/[0-9]+.[0-9]+` (expressions have no regex); a
   # dispatch on some other `release/x` ref is treated as a maintenance line — full, never
@@ -156,7 +163,14 @@ jobs:
       || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The proof (NXS-410) lists artifacts and runs, and asks which pull request a commit belongs to.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+      docs_only: ${{ steps.scope.outputs.docs_only }}
       full: >-
         ${{ github.event_name == 'push'
         || (github.event_name == 'workflow_dispatch'
@@ -167,24 +181,94 @@ jobs:
         || github.event.pull_request.stack.position == github.event.pull_request.stack.size)) }}
     steps:
       - uses: actions/checkout@v5
+
+      # ---- A PUSH ON A PROVEN TREE DOES NO WORK (NXS-410) ---------------------------------------
+      #
+      # A merge into `v2` or `main` usually lands a tree the merged pull request's last CI run
+      # already tested: that run checked out the merge ref, and the squash commit of an up-to-date PR
+      # has the same tree. The full gate on the push re-answered that question, the hosted macOS
+      # lane included, for a quarter of the repository's CI minutes (NXS-409). So a push asks first:
+      # `proven-tree.sh decide` looks for the record a green, full pull_request run of this file left
+      # for this tree (the step below writes it), and checks the run through the API. Its header
+      # says what counts; anything else, every API failure included, is `proven=false` and the push
+      # runs in full. On `proven=true` every later step of this job and every job that needs it is
+      # skipped, and the notice and the job summary say which run proved the tree.
+      # `platform-gates-macos` alone still runs: the org's own Mac bills no minutes, and its clippy
+      # is the only lint of the macOS code (it never runs on a pull request).
+      #
+      # `require-green-ci.sh` and `alpha.yml` read the push run's conclusion: a proven push run is
+      # green, and counts, because the run that proved it was the full gate on the same tree.
+      - name: Tree already proven?
+        id: proof
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/proven-tree.sh decide
+
+      # The record a later push run looks for: a full pull_request run (not a draft, outside a stack
+      # or its top, the `full` output's condition) names an artifact after the tree it checked out,
+      # the merge commit's. A run that goes red later leaves its record behind; the proof reads the
+      # run's conclusion and steps, never the artifact.
+      - name: Record the tree this run tests
+        id: tested_tree
+        if: >-
+          steps.proof.outputs.proven != 'true'
+          && github.event_name == 'pull_request' && !github.event.pull_request.draft
+          && (!github.event.pull_request.stack
+          || github.event.pull_request.stack.position == github.event.pull_request.stack.size)
+        run: |
+          name="$(bash .github/scripts/proven-tree.sh artifact-name)"
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree.txt"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        if: >-
+          steps.proof.outputs.proven != 'true'
+          && github.event_name == 'pull_request' && !github.event.pull_request.draft
+          && (!github.event.pull_request.stack
+          || github.event.pull_request.stack.position == github.event.pull_request.stack.size)
+        with:
+          name: ${{ steps.tested_tree.outputs.name }}
+          path: ${{ runner.temp }}/tested-tree.txt
+          # Longer than a PR waits for the owner; an expired record only means a full push run.
+          retention-days: 30
+
+      # Docs-only? (NEX-36, NXS-410) Decided once here for the long jobs, which skip at job level on
+      # `docs_only=true`: postgres-parity, postgres-tls, dynamodb-local, relay-install-dynamodb, the
+      # hosted macOS lane and the Windows platform gate. A skipped job starts no runner; this step's
+      # notice and job summary name them and say why, which a skipped check alone would not.
+      # `quality-gates` keeps its own step, so the required check says by name what it skipped.
+      - name: Docs-only change?
+        id: scope
+        if: steps.proof.outputs.proven != 'true'
+        shell: bash
+        env:
+          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
+          NXF_PUSH_BEFORE: ${{ github.event.before }}
+        run: bash .github/scripts/docs-only.sh decide "the jobs postgres-parity, postgres-tls, dynamodb-local, relay-install-dynamodb, macOS tests (hosted) and Platform gates (windows-latest), skipped at job level"
+
       - uses: dtolnay/rust-toolchain@1.99.1
+        if: steps.proof.outputs.proven != 'true'
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: steps.proof.outputs.proven != 'true'
 
       - name: Format
+        if: steps.proof.outputs.proven != 'true'
         run: cargo fmt --all --check
 
       # The nxc rebuild's layering gate (6j6v.k8cw): which crates may import which, the external
       # dependencies, the size budget, no inline tests, the engine's purity. A metadata and source
       # lint, so it needs no engine build, and every later ticket of the rebuild is gated by it.
       - name: Layering gate
+        if: steps.proof.outputs.proven != 'true'
         run: cargo xtask layering check
 
       # The SDK boundary (NEX-89, RFC 0001 "The dependency on NoCentralDB"): only nexus-flow-store
       # depends on NoCentralDB's SDK, in any dependency kind, so an API change at a pin move touches
       # one crate. A metadata lint, so it needs no build.
       - name: SDK boundary
+        if: steps.proof.outputs.proven != 'true'
         run: cargo xtask sdk-boundary check
 
       # ---- THE MODEL LOCK (NEX-91, RFC 0001 "The model": "Building it", "The model only grows") ----
@@ -209,30 +293,30 @@ jobs:
       # Only where model/ exists: `main` and its maintenance lines have none, and run none of this.
       - name: Model lock - the pin
         id: ncdb
-        if: hashFiles('model/model.lock.json') != ''
+        if: steps.proof.outputs.proven != 'true' && hashFiles('model/model.lock.json') != ''
         run: |
           version="$(bash .github/scripts/model-lock.sh pin)" || { echo "$version"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v5
-        if: steps.ncdb.outputs.version != ''
+        if: steps.proof.outputs.proven != 'true' && steps.ncdb.outputs.version != ''
         with:
           node-version: "24"
       - uses: actions/cache@v4
-        if: steps.ncdb.outputs.version != ''
+        if: steps.proof.outputs.proven != 'true' && steps.ncdb.outputs.version != ''
         with:
           path: ~/.ncdb
           key: ncdb-${{ runner.os }}-${{ steps.ncdb.outputs.version }}
       - name: Model lock - ncdb at the pin
-        if: steps.ncdb.outputs.version != ''
+        if: steps.proof.outputs.proven != 'true' && steps.ncdb.outputs.version != ''
         run: |
           bash .github/scripts/model-lock.sh install "$HOME/.ncdb"
           echo "$HOME/.ncdb/bin" >> "$GITHUB_PATH"
       - name: Model lock - the SDK
-        if: steps.ncdb.outputs.version != ''
+        if: steps.proof.outputs.proven != 'true' && steps.ncdb.outputs.version != ''
         working-directory: model
         run: npm ci --ignore-scripts
       - name: Model lock - rebuilt, and the model only grows
-        if: steps.ncdb.outputs.version != ''
+        if: steps.proof.outputs.proven != 'true' && steps.ncdb.outputs.version != ''
         env:
           BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
           BEFORE: ${{ github.event.before }}
@@ -251,35 +335,40 @@ jobs:
           fi
           bash .github/scripts/model-lock.sh check "$base"
       - name: Model lock - the harness
-        if: steps.ncdb.outputs.version != ''
+        if: steps.proof.outputs.proven != 'true' && steps.ncdb.outputs.version != ''
         run: tests/model-lock.test.sh
 
       # The software factory's decision log (factory/FACTORY.md): every file in factory/decisions/
       # has the name pattern, a heading that agrees with it, the four required fields, lowercase
       # topics, and a `Supersedes:` that names a file that exists. Reads text only.
       - name: Decision log check
+        if: steps.proof.outputs.proven != 'true'
         run: cargo xtask decisions --check
 
       # The RFCs in docs/rfc/ (NEX-85): no two files share a number, and each file's heading carries
       # its file's number and it has a `Status:` line, so `cargo xtask rfc-index` can print the
       # index. No table is stored, so this fails only on a mistake in the RFC files. Reads text only.
       - name: RFC check
+        if: steps.proof.outputs.proven != 'true'
         run: cargo xtask rfc-index --check
 
       # `decide` over the scripted cases in two separate processes, under a different clock and
       # environment (6j6v.zjyv §11). It says so and passes until nexus-run-engine exists, and requires
       # the test from then on.
       - name: Engine determinism
+        if: steps.proof.outputs.proven != 'true'
         run: bash .github/scripts/run-engine-determinism.sh
 
       # Without the sidecar bundle on purpose: `crates/chat/build.rs` embeds `None` when it is
       # absent and `NXF_EMBED_SIDECAR` is unset, and clippy lints the same code either way. The
       # bundle is built, required and run in `quality-gates`, where the binaries are tested.
       - name: Clippy (warnings are errors)
+        if: steps.proof.outputs.proven != 'true'
         run: cargo clippy --all-targets -- -D warnings
 
   quality-gates:
     needs: lint
+    if: needs.lint.outputs.proven != 'true'
     runs-on: ubuntu-latest
     # About twice a normal run (45-80 min over the last 30 green runs on main). Without it a hang
     # costs GitHub's 6-hour default: on 2026-10-25 three hung lease tests held this job for ~2h
@@ -295,13 +384,15 @@ jobs:
       # these jobs build or test reads those files. `.github/scripts/docs-only.sh` decides, from the
       # diff and the event, whether the change is docs-only; its header holds the allowlist, the
       # events that may take the path, and why each path is on it. `tests/docs-only.test.sh` tests it
-      # (run by `install-sh-ci.yml`). The rule lives in that one script, and every heavy job in this
-      # file and in `facade-semver.yml` calls it as its first step after the checkout.
+      # (run by `install-sh-ci.yml`). The rule lives in that one script. This job, the self-hosted
+      # `platform-gates-macos` and `pr-checks.yml`'s facade step call it after the checkout; `lint`
+      # calls it once for the other long jobs, which skip at job level on its verdict (NXS-410), so a
+      # docs-only change starts no runner for them, and `lint`'s notice names them.
       #
-      # On a docs-only change every later step is skipped by `steps.scope.outputs.docs_only`, and
-      # the job ends GREEN UNDER ITS OWN NAME with a `::notice::` and a job-summary line saying what
-      # it did not run and why. NOT a job-level `if:`: GitHub reports a skipped required check as
-      # green with no reason attached, a silent pass nobody can tell from a real one.
+      # Here every later step is skipped by `steps.scope.outputs.docs_only`, and the job ends GREEN
+      # UNDER ITS OWN NAME with a `::notice::` and a job-summary line saying what it did not run and
+      # why. NOT a job-level `if:` for this one: it is the main required check, and GitHub reports a
+      # skipped check as green with no reason attached; the one runner minute buys the reason.
       #
       # The verdict is a STEP OUTPUT on purpose, not a variable in `$GITHUB_ENV`: a step output is
       # written by this step alone, while a build script compiled later in the job could append to
@@ -311,7 +402,8 @@ jobs:
       # A step whose `if:` already waits on an earlier guarded step (`Tests (release)`, the purge
       # seam) needs no guard of its own: that step was skipped, so its outcome is not success.
       # The cheap checks are not touched: `lint` (with `cargo xtask decisions --check`, which reads
-      # factory/decisions/), `changes` (which reads changes/) and `dependency-audit`.
+      # factory/decisions/), `pr-checks` (whose `changes` check reads changes/) and
+      # `dependency-audit`.
       - name: Docs-only change?
         id: scope
         shell: bash
@@ -584,16 +676,17 @@ jobs:
       # STAGGERED, NOT DROPPED (6j6v.6e0e). This one step is the most expensive thing in CI — a
       # second full optimizing compile of the workspace, measured at 288–393s, ~54% of the machine
       # time of an entire run (release steps across all three jobs: 427s of 793s, mean of 6 PR runs).
-      # It runs on every `push` to `main`, `v2` and every `release/<major>.<minor>` line, on the
-      # merge gate of a pull request (a non-draft PR outside a stack or at the top of one, NXS-318),
-      # and on demand via a FULL `workflow_dispatch` (`-f full=true`, 6j6v.ee3e) — but not on a
-      # draft's `ci` run and not on a default branch dispatch. The `lint` job's `full` output
+      # It runs on every push to a `release/<major>.<minor>` line, on every push to `main` and `v2`
+      # that is not proven (NXS-410), on the merge gate of a pull request (a non-draft PR outside a
+      # stack or at the top of one, NXS-318), and on demand via a FULL `workflow_dispatch` (`-f
+      # full=true`, 6j6v.ee3e) — but not on a draft's `ci` run and not on a default branch dispatch. The `lint` job's `full` output
       # carries that decision to every release-profile step in this file.
       #
       # Coverage of anything that SHIPS is unchanged: a release is cut by tagging a commit on `main`
-      # (or on a maintenance line), and every push to both branch classes runs this step. There is
-      # no path from a PR to a published artifact that skips it — the skipped run is the one on a
-      # tree whose release profile is re-checked minutes later, before it can go anywhere.
+      # (or on a maintenance line), and every push to both branch classes runs this step, or is
+      # proven (NXS-410) only by a pull_request run whose own `Tests (release)` passed on the same
+      # tree. There is no path from a PR to a published artifact that skips it — the skipped run is
+      # the one on a tree whose release profile is checked again before it can go anywhere.
       - name: Tests (release)
         if: ${{ !cancelled() && needs.lint.outputs.full == 'true' && (steps.tests_debug.outcome == 'success' || steps.tests_debug.outcome == 'failure') }}
         run: cargo test --all --release --no-fail-fast
@@ -623,34 +716,16 @@ jobs:
   # `matrix` context, so the split is what lets each say its own rule plainly.
   platform-gates-windows:
     name: Platform gates (windows-latest)
-    if: >-
-      github.event_name != 'pull_request'
-      || ((github.event.action != 'labeled'
-      || github.event.label.name == 'ci' || github.event.label.name == 'macos')
-      && (contains(github.event.pull_request.labels.*.name, 'ci')
-      || (!github.event.pull_request.draft
-      && (!github.event.pull_request.stack
-      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
+    needs: lint
+    if: needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      # Docs-only? (NEX-36) The rule, and why every later step carries this step's verdict instead
-      # of the job carrying an `if:`, is at the same step in `quality-gates`.
-      - name: Docs-only change?
-        id: scope
-        shell: bash
-        env:
-          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
-          NXF_PUSH_BEFORE: ${{ github.event.before }}
-        run: bash .github/scripts/docs-only.sh decide "clippy on nxs, nxs-service and nexus-run-host for Windows"
-
       - uses: dtolnay/rust-toolchain@1.99.1
-        if: steps.scope.outputs.docs_only != 'true'
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-        if: steps.scope.outputs.docs_only != 'true'
 
       # Scope is the library and binary, not `--all-targets`: Windows is not a unix, and several
       # `#[cfg(test)]` modules in this package use `std::os::unix` directly — while the
@@ -665,7 +740,6 @@ jobs:
       # start; nothing else compiles that half until `nxs` depends on the host (6j6v.b7ck), and after
       # that this names it so a later change of `nxs`'s dependencies cannot drop it unseen.
       - name: Clippy (nxs, warnings are errors)
-        if: steps.scope.outputs.docs_only != 'true'
         run: cargo clippy -p nxs -p nxs-service -p nexus-run-host -- -D warnings
 
   # The macOS half runs on the ORG'S OWN Mac (6j6v.31rs, owner directive: "auf GitHub sollte niemals
@@ -792,7 +866,9 @@ jobs:
   # expensive thing in the file by an order of magnitude. What makes that safe is the merge train
   # (NXS-318, see `on:`): a pull request's full run happens once, when pm marks the PR outside a
   # stack or the top of a stack ready, so this lane runs once per TRAIN instead of once per PUSH,
-  # and still ahead of the merge.
+  # and still ahead of the merge. The push run after the merge skips it when that run proved the
+  # pushed tree (NXS-410): the lane runs once per change, and again on a push only when the merge
+  # landed a tree no green, full pull_request run tested. A docs-only change skips it at job level.
   #
   # When 6j6v.zc9q flips the repository to public, hosted runners are free for public repositories
   # (`macos-latest` included), and a `paths:` filter may become worth its complexity for the wall
@@ -823,8 +899,8 @@ jobs:
   # `main` touched the paths a filter would have keyed on, so it would skip about two thirds of the
   # push half — worth revisiting when `pull_request` is added with 6j6v.zc9q, not before.
   #
-  # The docs-only rule (NEX-36, at `quality-gates`) is not such a filter, though it skips this lane
-  # too. A `paths:` filter names the paths that MATTER, and must be kept complete as the code grows,
+  # The docs-only rule (NEX-36, at `quality-gates`; `lint` decides it for this lane) is not such a
+  # filter, though it skips this lane too. A `paths:` filter names the paths that MATTER, and must be kept complete as the code grows,
   # or it fails open. The docs-only rule names the few paths proven NOT to matter (RFCs, research,
   # factory and change fragments), and any other path in the diff means the full run; a path added
   # anywhere else in the repository can only make it run more, never less.
@@ -832,35 +908,23 @@ jobs:
     name: macOS tests (hosted)
     needs: lint
     if: >-
-      needs.lint.outputs.full == 'true'
-      || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos'))
+      needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
+      && (needs.lint.outputs.full == 'true'
+      || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos')))
     runs-on: macos-latest
     # Generous next to the 30 of the jobs above, because this one COMPILES the workspace rather
     # than linting one package, and a cold cache on a 3-core hosted Mac is the worst case it has.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      # Docs-only? (NEX-36) The rule, and why every later step carries this step's verdict instead
-      # of the job carrying an `if:`, is at the same step in `quality-gates`.
-      - name: Docs-only change?
-        id: scope
-        shell: bash
-        env:
-          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
-          NXF_PUSH_BEFORE: ${{ github.event.before }}
-        run: bash .github/scripts/docs-only.sh decide "the macOS test lane"
-
       - uses: dtolnay/rust-toolchain@1.99.1
-        if: steps.scope.outputs.docs_only != 'true'
       - uses: Swatinem/rust-cache@v2
-        if: steps.scope.outputs.docs_only != 'true'
 
       # `nxf`/`nxm`/`nxc` are argv[0] symlinks to the single `nxs` binary, and `nxs` is its own
       # package that DEPENDS on the persona crates rather than the other way round — so the black
       # box tests below resolve `target/debug/nxs` and the freshness gate (0yyw) refuses a stale
       # one. Building it first is what the postgres job does for the same reason.
       - name: Build the shipped nxs/nxf binaries the suites drive
-        if: steps.scope.outputs.docs_only != 'true'
         run: cargo build -p nxs
 
       # `--no-fail-fast`, for the same reason the verb-seam gate gives: this lane runs once per
@@ -868,7 +932,6 @@ jobs:
       # failing binary's verdict from THAT log, not the first one and a second 10x run to find the
       # rest.
       - name: Tests (debug, macOS)
-        if: steps.scope.outputs.docs_only != 'true'
         run: cargo test --no-fail-fast -p nxs -p nexus-chat -p nxs-service -p nexus-run-host -p nexus-run-session-claude
 
   # The durable Postgres backend (spec §5/§10) is verified by differential parity against
@@ -877,6 +940,7 @@ jobs:
   # the `postgres` feature compiles the backend + the parity suite in.
   postgres-parity:
     needs: lint
+    if: needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     # About twice the slowest of the last 30 green runs (3-11 min); see `quality-gates`.
     timeout-minutes: 25
@@ -898,25 +962,12 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/nxf_test
     steps:
       - uses: actions/checkout@v5
-      # Docs-only? (NEX-36) The rule, and why every later step carries this step's verdict instead
-      # of the job carrying an `if:`, is at the same step in `quality-gates`.
-      - name: Docs-only change?
-        id: scope
-        shell: bash
-        env:
-          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
-          NXF_PUSH_BEFORE: ${{ github.event.before }}
-        run: bash .github/scripts/docs-only.sh decide "clippy and the Postgres parity tests"
-
       - uses: dtolnay/rust-toolchain@1.99.1
-        if: steps.scope.outputs.docs_only != 'true'
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-        if: steps.scope.outputs.docs_only != 'true'
 
       - name: Clippy (postgres backend, warnings are errors)
-        if: steps.scope.outputs.docs_only != 'true'
         run: cargo clippy -p nxs-server --all-targets --features postgres -- -D warnings
 
       # The E2E proof (6j6v.6hbd) that runs inside this job: `tests/relay_e2e.rs` drives the
@@ -932,12 +983,10 @@ jobs:
       # On `main` the `managed-postgres` job runs the very same test against a real Supabase
       # project; `v2` has no such job (NEX-39, at the place the job stood below).
       - name: Build the shipped nxs/nxf binaries the relay E2E drives
-        if: steps.scope.outputs.docs_only != 'true'
         run: cargo build -p nxs
 
       # `--no-fail-fast` and the steps after a red: see `Tests (debug)` in `quality-gates`.
       - name: Postgres parity tests (debug)
-        if: steps.scope.outputs.docs_only != 'true'
         id: tests_debug
         run: cargo test -p nxs-server --features postgres --no-fail-fast
 
@@ -969,29 +1018,17 @@ jobs:
   # becomes testable precisely because the CA is private.
   postgres-tls:
     needs: lint
+    if: needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     # Normally under 2 min; the margin is for a cold cache's compile, not for the tests. See
     # `quality-gates`.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      # Docs-only? (NEX-36) The rule, and why every later step carries this step's verdict instead
-      # of the job carrying an `if:`, is at the same step in `quality-gates`.
-      - name: Docs-only change?
-        id: scope
-        shell: bash
-        env:
-          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
-          NXF_PUSH_BEFORE: ${{ github.event.before }}
-        run: bash .github/scripts/docs-only.sh decide "the Postgres TLS suites"
-
       - uses: dtolnay/rust-toolchain@1.99.1
-        if: steps.scope.outputs.docs_only != 'true'
       - uses: Swatinem/rust-cache@v2
-        if: steps.scope.outputs.docs_only != 'true'
 
       - name: Mint a throwaway CA and a server certificate for localhost
-        if: steps.scope.outputs.docs_only != 'true'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/pgtls"
@@ -1009,7 +1046,6 @@ jobs:
           sudo chmod 600 server.key
 
       - name: Start Postgres with TLS enabled
-        if: steps.scope.outputs.docs_only != 'true'
         run: |
           set -euo pipefail
           docker run -d --name pgtls \
@@ -1029,7 +1065,6 @@ jobs:
       # Two invocations, because the trust anchor is process-global env (see the suite's header).
       # `--no-fail-fast` and the steps after a red: see `Tests (debug)` in `quality-gates`.
       - name: TLS handshake succeeds and the session is really encrypted
-        if: steps.scope.outputs.docs_only != 'true'
         id: tls_handshake
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/nxf_test?sslmode=require
@@ -1080,6 +1115,7 @@ jobs:
   # way it already does for the postgres job above.
   dynamodb-local:
     needs: lint
+    if: needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     # About twice a normal run (28-62 min over the last 30 green runs); see `quality-gates`.
     timeout-minutes: 120
@@ -1109,41 +1145,26 @@ jobs:
       AWS_REGION: us-east-1
     steps:
       - uses: actions/checkout@v5
-      # Docs-only? (NEX-36) The rule, and why every later step carries this step's verdict instead
-      # of the job carrying an `if:`, is at the same step in `quality-gates`.
-      - name: Docs-only change?
-        id: scope
-        shell: bash
-        env:
-          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
-          NXF_PUSH_BEFORE: ${{ github.event.before }}
-        run: bash .github/scripts/docs-only.sh decide "clippy and the DynamoDB Local tests"
-
       - uses: dtolnay/rust-toolchain@1.99.1
-        if: steps.scope.outputs.docs_only != 'true'
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-        if: steps.scope.outputs.docs_only != 'true'
 
       # The server fold (6j6v.k7w7) is the second DynamoDB adapter: `nxs-fold-ddb --features
       # dynamodb`. Its rules run on every `cargo test` against the in-memory table; only the SDK
       # adapter needs this job — the same items as in memory, the same lanes, and a recorder that
       # proves no request is a Scan.
       - name: Clippy (dynamodb backend, warnings are errors)
-        if: steps.scope.outputs.docs_only != 'true'
         run: cargo clippy -p nxs-server -p nxs-fold-ddb --all-targets --features nxs-server/dynamodb,nxs-fold-ddb/dynamodb -- -D warnings
 
       # The purge acceptance (6j6v.f6yb, `tests/purge_acceptance.rs`) writes its target stream
       # through two real workspaces, so the shipped `nxs`/`nxf` must exist and be current (the
       # freshness gate in nxs-test-support refuses a stale one).
       - name: Build the shipped nxs/nxf binaries the purge acceptance drives
-        if: steps.scope.outputs.docs_only != 'true'
         run: cargo build -p nxs
 
       # `--no-fail-fast` and the steps after a red: see `Tests (debug)` in `quality-gates`.
       - name: DynamoDB Local tests (debug)
-        if: steps.scope.outputs.docs_only != 'true'
         id: tests_debug
         run: cargo test -p nxs-server -p nxs-fold-ddb --features nxs-server/dynamodb,nxs-fold-ddb/dynamodb --no-fail-fast
 
@@ -1176,38 +1197,18 @@ jobs:
   # carry no `dynamodb`. That broke 0.217.0 through 0.220.0 unnoticed; this runs the consumer's
   # command on the tree. ubuntu-latest has the C toolchain and `cmake` aws-lc-sys needs.
   relay-install-dynamodb:
-    if: >-
-      github.event_name != 'pull_request'
-      || ((github.event.action != 'labeled'
-      || github.event.label.name == 'ci' || github.event.label.name == 'macos')
-      && (contains(github.event.pull_request.labels.*.name, 'ci')
-      || (!github.event.pull_request.draft
-      && (!github.event.pull_request.stack
-      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
+    needs: lint
+    if: needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     # A cold release build of the relay with the AWS SDK is ~10 min; three times that is a hang.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      # Docs-only? (NEX-36) The rule, and why every later step carries this step's verdict instead
-      # of the job carrying an `if:`, is at the same step in `quality-gates`.
-      - name: Docs-only change?
-        id: scope
-        shell: bash
-        env:
-          NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
-          NXF_PUSH_BEFORE: ${{ github.event.before }}
-        run: bash .github/scripts/docs-only.sh decide "cargo install of nxf-relay with the dynamodb feature"
-
       - uses: dtolnay/rust-toolchain@1.99.1
-        if: steps.scope.outputs.docs_only != 'true'
       - uses: Swatinem/rust-cache@v2
-        if: steps.scope.outputs.docs_only != 'true'
       - name: cargo install nxf-relay --features dynamodb, as a consumer does
-        if: steps.scope.outputs.docs_only != 'true'
         run: cargo install --locked --path crates/server --features dynamodb --bin nxf-relay --root "$RUNNER_TEMP/relay"
       - name: The installed relay runs
-        if: steps.scope.outputs.docs_only != 'true'
         run: |
           out=$("$RUNNER_TEMP/relay/bin/nxf-relay" --help 2>&1 || true)
           echo "$out"
@@ -1220,14 +1221,8 @@ jobs:
   # it is a second workflow and not one this job calls.
   # Process: docs/runbooks/dependency-vulnerabilities.md.
   dependency-audit:
-    if: >-
-      github.event_name != 'pull_request'
-      || ((github.event.action != 'labeled'
-      || github.event.label.name == 'ci' || github.event.label.name == 'macos')
-      && (contains(github.event.pull_request.labels.*.name, 'ci')
-      || (!github.event.pull_request.draft
-      && (!github.event.pull_request.stack
-      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
+    needs: lint
+    if: needs.lint.outputs.proven != 'true'
     runs-on: ubuntu-latest
     # Normally about a minute; the margin covers a cold cargo-deny install. See `quality-gates`.
     timeout-minutes: 15

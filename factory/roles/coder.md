@@ -32,6 +32,7 @@ GENESIS.md describes the target state of the product, not what nexus-flow does t
 ## Until the PR is merged
 
 - Fix failing CI and answer review comments from pm or anyone else, then tell pm the new head commit.
+- Once your PR is ready for review, push to it only to answer a review finding or a red check: every push to a ready PR runs the full gate again, the hosted macOS lane included (NXS-410). Anything else you would still change goes to pm as a comment.
 - When pm asks you to stack your PR, set its base to the PR below it (or keep `v2` at the bottom), merge `v2` into the bottom PR once if pm asks for it, and never force-push. When your PR fails in the train, pm hands it back to you: fix it on the same branch, and report the new head.
 - When the work needs something GENESIS.md reserves for the owner, or the ticket is unclear, stop and ask pm. Do not guess and do not ask the owner directly.
 - Record decisions a reviewer could question in the decision log, in your PR: one new file each in `factory/decisions/`, in the format `factory/DECISIONS.md` gives.

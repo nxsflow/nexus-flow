@@ -28,8 +28,8 @@ name: alpha
 #
 # `workflow_run` fires only from the workflow file on the default branch, so this workflow does
 # nothing until v2 is on `main` (NXS-362). The tag it creates is made with GITHUB_TOKEN, which
-# starts no other workflow: release.yml and version-check.yml, which take `v*` tags, never see an
-# alpha tag.
+# starts no other workflow: release.yml and pr-checks.yml, which take `v*` tags, never see an alpha
+# tag.
 #
 # Every job runs on a GitHub-hosted runner, the two darwin legs included: this workflow hangs off
 # CI, which a pull request starts, so `cargo xtask runners check` counts it as reachable from one

@@ -257,7 +257,7 @@ fn what_ships_needs_a_fragment() {
         ".github/scripts/publish-release.sh",
         ".github/scripts/require-green-ci.sh",
         // The gate's own definition: moving the boundary takes a fragment or the label.
-        ".github/workflows/changes.yml",
+        ".github/workflows/pr-checks.yml",
         "xtask/src/changes.rs",
         "xtask/src/fragments.rs",
         "xtask/src/facade.rs",
@@ -360,23 +360,23 @@ fn can_publish_reads_the_scopes_that_reach_outside_the_run() {
 #[test]
 fn the_workflow_names_the_label_of_this_module_and_no_other() {
     let wf = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/changes.yml"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/pr-checks.yml"),
     )
     .unwrap();
     assert!(
         wf.contains(&format!("'{SKIP_LABEL}'")),
-        "changes.yml must name {SKIP_LABEL}"
+        "pr-checks.yml must name {SKIP_LABEL}"
     );
     assert!(
         !wf.contains("skip-changelog"),
-        "changes.yml still names skip-changelog"
+        "pr-checks.yml still names skip-changelog"
     );
     assert!(wf.contains("cargo xtask changes check"), "{wf}");
     let old =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/changelog-check.yml");
     assert!(
         !old.exists(),
-        "changelog-check.yml is replaced by changes.yml"
+        "changelog-check.yml is replaced by the changes check in pr-checks.yml"
     );
 }
 

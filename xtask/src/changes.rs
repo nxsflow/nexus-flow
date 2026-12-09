@@ -1,7 +1,7 @@
 //! The `changes` check (NXS-357): a PR that changes what a user gets adds a new fragment under
 //! `changes/`, and every fragment there passes the schema in [`crate::fragments`]. It replaces
 //! `changelog check`. The allowlist of paths that need no fragment and the label that waives one
-//! live here and nowhere else; `.github/workflows/changes.yml` only calls `cargo xtask changes
+//! live here and nowhere else; `.github/workflows/pr-checks.yml` only calls `cargo xtask changes
 //! check` (a test holds the workflow to [`SKIP_LABEL`]).
 
 use std::fs;
@@ -234,7 +234,7 @@ const SHIPS_THOUGH_BELOW_AN_EXEMPT_DIR: &[&str] = &[
     ".github/workflows/publish-content.yml",
     // The gate's own definition. Moving the boundary is a decision about what counts as product
     // impact, so it takes a fragment or the label, not a silent green.
-    ".github/workflows/changes.yml",
+    ".github/workflows/pr-checks.yml",
     "xtask/src/changes.rs",
     "xtask/src/fragments.rs",
     "xtask/src/facade.rs",
