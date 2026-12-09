@@ -49,10 +49,12 @@ function fixtureRoot(blocks) {
       block.summaries[name] ??= { en: `${block.id} ${name}, in one line`, de: `${block.id} ${name}, in einer Zeile` };
     }
     for (const locale of ["en", "de"]) {
-      const dir = path.join(root, ...block.dir, locale);
-      fs.mkdirSync(dir, { recursive: true });
-      for (const [topic, body] of Object.entries(block.files ?? {})) {
-        fs.writeFileSync(path.join(dir, `${topic}.md`), `# ${topic} (${locale})\n\n${body}\n`);
+      if (block.dir) {
+        const dir = path.join(root, ...block.dir, locale);
+        fs.mkdirSync(dir, { recursive: true });
+        for (const [topic, body] of Object.entries(block.files ?? {})) {
+          fs.writeFileSync(path.join(dir, `${topic}.md`), `# ${topic} (${locale})\n\n${body}\n`);
+        }
       }
       if (!block.documentFiles) continue;
       const webDir = path.join(root, ...DOCS_BLOCKS_DIR, block.id, locale);
@@ -792,14 +794,11 @@ test("every real DOCS_ASSETS entry resolves to a file that exists", () => {
  *  Parsed rather than YAML-loaded on purpose: `content/` carries no yaml dependency, and the
  *  shape being read is a flat list of quoted globs directly under `paths:`. If that ever stops
  *  being true this throws on an empty list rather than passing vacuously. */
-function publishTriggerPaths() {
-  const yml = fs.readFileSync(
-    path.join(repoRoot, ".github", "workflows", "publish-content.yml"),
-    "utf8",
-  );
+function publishTriggerPaths(workflow = "publish-content.yml") {
+  const yml = fs.readFileSync(path.join(repoRoot, ".github", "workflows", workflow), "utf8");
   const lines = yml.split("\n");
   const start = lines.findIndex((l) => /^\s{4}paths:\s*$/.test(l));
-  assert.ok(start !== -1, "publish-content.yml has no `paths:` block under its push trigger");
+  assert.ok(start !== -1, `${workflow} has no \`paths:\` block under its push trigger`);
   const patterns = [];
   for (const line of lines.slice(start + 1)) {
     const entry = line.match(/^\s+- "(.+)"\s*$/);
@@ -851,5 +850,54 @@ test("publish trigger covers every published source", () => {
       covers(file),
       `publish-content.yml does not trigger on ${file} — a re-export would publish nothing`,
     );
+  }
+});
+
+test("the published docs are the nxs placeholder alone until v2's guides are written (NXS-412)", () => {
+  // v2 removed the crates whose guide trees fed flow, chat, the umbrella and develop (NXS-194), and
+  // it retires `nxm` with them, so nothing v2 ships has a guide yet. Until NXS-414 writes v2's
+  // guides, the feed carries the one page the landing cannot do without: `nxs-getting-started`,
+  // the docs start page (6j6v.wvca), as a web document saying the docs are coming.
+  const { manifest } = buildDocs({ repoRoot });
+  assert.deepEqual(manifest.groups.map((g) => g.id), ["nxs"]);
+  assert.deepEqual(
+    manifest.nav.map((n) => `${n.slug}:${n.source}`),
+    ["nxs-getting-started:web"],
+  );
+  // No block reads a guide tree that is not in the repository.
+  for (const block of BUILDING_BLOCKS) {
+    if (!block.dir) continue;
+    assert.ok(
+      fs.existsSync(path.join(repoRoot, ...block.dir)),
+      `${block.id} reads ${block.dir.join("/")}, which is not in the repo`,
+    );
+  }
+});
+
+test("a block with no guide tree publishes its web documents alone (NXS-412)", () => {
+  const blocks = [
+    {
+      id: "nxs",
+      title: { en: "nxs", de: "nxs" },
+      order: [],
+      documents: ["getting-started"],
+      documentFiles: { "getting-started": "coming soon" },
+    },
+  ];
+  const { manifest, files } = buildDocs({ repoRoot: fixtureRoot(blocks), blocks });
+  assert.deepEqual(manifest.nav.map((n) => n.slug), ["nxs-getting-started"]);
+  assert.equal(files.find((f) => f.path === "docs/en/nxs-getting-started.md").markdown, "coming soon\n");
+});
+
+test("neither content workflow triggers on a path the repository no longer has (NXS-412)", () => {
+  // A trigger on a removed tree is dead weight that reads as if the tree still published.
+  for (const workflow of ["publish-content.yml", "content-ci.yml"]) {
+    for (const pattern of publishTriggerPaths(workflow)) {
+      const target = pattern.endsWith("/**") ? pattern.slice(0, -3) : pattern;
+      assert.ok(
+        fs.existsSync(path.join(repoRoot, target)),
+        `${workflow} triggers on ${pattern}, which is not in the repo`,
+      );
+    }
   }
 });
