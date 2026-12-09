@@ -113,6 +113,24 @@ mod tests {
         format!("{sha}{FIELD}{authored}{FIELD}{subject}{FIELD}{roles}{RECORD}")
     }
 
+    /// A record whose second field is `%P`, the parents, as the log format now asks for.
+    fn record_with_parents(sha: &str, parents: &str, subject: &str, roles: &str) -> String {
+        format!("{sha}{FIELD}{parents}{FIELD}1000{FIELD}{subject}{FIELD}{roles}{RECORD}")
+    }
+
+    /// git 2.56.1 on the runner listed a merge commit despite `--no-merges` (run 48433389766), so
+    /// a commit with more than one parent is skipped here as well.
+    #[test]
+    fn a_merge_commit_without_a_role_trailer_is_skipped_even_when_git_lists_it() {
+        let log = record_with_parents("4ee331a", "786f0a5 405d2b4", "Merge origin/v2", "")
+            + "\n"
+            + &record_with_parents("def5678", "786f0a5", "NEX-37: forgot the trailer", "");
+        assert_eq!(
+            missing_role(&log, None),
+            vec!["def5678 NEX-37: forgot the trailer"]
+        );
+    }
+
     #[test]
     fn a_commit_with_a_role_trailer_passes() {
         let log = record("abc1234", "NEX-37: check roles", "coder on NEX-37");
