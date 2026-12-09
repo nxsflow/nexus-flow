@@ -112,16 +112,14 @@ changes unconfirmed for two seconds, and then finishes.
 
 ## The facade verdict (`facade:`)
 
-Three crates are consumed library surfaces: an embedding consumer pins them by git tag and compiles
-against their `pub` API.
+One crate is a consumed library surface: an embedding consumer pins it by git tag and compiles
+against its `pub` API (`CONSUMED_SURFACES` in `xtask/src/facade.rs`).
 
 | Surface | Directory |
 | --- | --- |
 | `nexus-flow-facade` | `crates/facade/` |
-| `nexus-chat` | `crates/chat/` |
-| `nexus-memory` | `crates/memory/` |
 
-Plus one contract-critical crate: `crates/foundation/`, the substrate all three run on.
+Plus one contract-critical crate: `crates/foundation/`, v1's substrate, which the move reads v1 with.
 
 **When your PR touches any of those, every fragment it adds or modifies must carry `facade:`.**
 That includes deleting a file there, or moving one out. The `changes` check is fail-closed on it.
