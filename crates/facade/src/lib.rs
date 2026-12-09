@@ -94,5 +94,5 @@ pub use nexus_flow_store::testing;
 pub mod migrate_testing {
     pub use crate::migrate::testing::set_surroundings;
     pub use nexus_flow_migrate::report::probes::Surroundings;
-    pub use nexus_flow_migrate::testing::{log, v1_workspace};
+    pub use nexus_flow_migrate::testing::{late_redaction, log, v1_workspace};
 }

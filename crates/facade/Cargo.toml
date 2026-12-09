@@ -32,3 +32,5 @@ test-support = ["nexus-flow-store/test-support", "nexus-flow-migrate/test-suppor
 nexus-flow-store = { path = "../store", features = ["test-support"] }
 # The seam's migrate tests write a v1 workspace with the migrate crate's test helpers.
 nexus-flow-migrate = { path = "../migrate", features = ["test-support"] }
+# The seam's migrate tests read a report's entries as JSON prints them.
+serde_json.workspace = true
