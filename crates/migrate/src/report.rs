@@ -103,7 +103,8 @@ pub enum Report {
     },
     V1Binary {
         path: String,
-        version: String,
+        /// What its `--version` printed; `None` when it failed or did not answer in time.
+        version: Option<String>,
     },
     V1Service {
         registered: bool,

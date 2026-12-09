@@ -246,7 +246,45 @@ fn v1_binaries_are_every_nxf_nxm_nxc_and_nxs_on_path_but_the_running_one() {
         binaries,
         [Report::V1Binary {
             path: nxf.display().to_string(),
-            version: "1.4.0".to_owned()
+            version: Some("1.4.0".to_owned())
         }]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_v1_binary_that_hangs_or_floods_is_reported_without_a_version_within_its_timeout() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::v1();
+    let (around, base) = around(&f);
+    let bin = base.join("bin");
+    let script = |name: &str, body: &str| {
+        let path = bin.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let hangs = script("nxm", "sleep 30");
+    let floods = script("nxc", "yes nxc");
+    let fails = script("nxf", "exit 3");
+    let started = std::time::Instant::now();
+
+    let mut binaries = of(&reports(&f, &around), "v1_binary");
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "each binary is stopped after its timeout: {:?}",
+        started.elapsed()
+    );
+    binaries.sort_by_key(|r| serde_json::to_string(r).unwrap());
+    let mut expected: Vec<Report> = [floods, fails, hangs]
+        .into_iter()
+        .map(|path| Report::V1Binary {
+            path: path.display().to_string(),
+            version: None,
+        })
+        .collect();
+    expected.sort_by_key(|r| serde_json::to_string(r).unwrap());
+    assert_eq!(binaries, expected);
 }

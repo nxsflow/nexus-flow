@@ -227,7 +227,7 @@ fn binaries(around: &Surroundings) -> Vec<Report> {
 }
 
 /// The version `file --version` prints, its first line's last word; empty when it prints none.
-fn version(file: &Path) -> String {
+fn version(file: &Path) -> Option<String> {
     Command::new(file)
         .arg("--version")
         .stdin(Stdio::null())
@@ -241,7 +241,6 @@ fn version(file: &Path) -> String {
                 .and_then(|line| line.split_whitespace().last())
                 .map(str::to_owned)
         })
-        .unwrap_or_default()
 }
 
 /// `path` with every link followed, or as given when it does not exist.

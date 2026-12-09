@@ -91,7 +91,7 @@ fn every_kind_prints_its_rfc_fields() {
         },
         Report::V1Binary {
             path: "/usr/local/bin/nxf".to_owned(),
-            version: "1.4.0".to_owned(),
+            version: Some("1.4.0".to_owned()),
         },
         Report::V1Service { registered: true },
     ];
@@ -119,7 +119,7 @@ fn every_kind_prints_its_rfc_fields() {
 fn reports_of_one_kind_are_ordered_by_their_own_keys_bytewise() {
     let binary = |path: &str, version: &str| Report::V1Binary {
         path: path.to_owned(),
-        version: version.to_owned(),
+        version: Some(version.to_owned()),
     };
     let reports = vec![
         binary("/usr/bin/nxm", "1.0.0"),
