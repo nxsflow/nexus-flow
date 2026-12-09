@@ -56,7 +56,11 @@ fn sign_out_revokes_the_refresh_token_removes_it_and_keeps_the_account() {
 
     assert_eq!(out.code, 0, "{} {}", stdout(&out), stderr(&out));
     let printed = json(&out);
-    assert_eq!(printed, serde_json::json!({"stage": "staging"}), "{printed}");
+    assert_eq!(
+        printed,
+        serde_json::json!({"stage": "staging"}),
+        "{printed}"
+    );
     assert_eq!(fake.state.lock().unwrap().revoked, vec![refresh]);
     assert_eq!(host.refresh_token_of("staging"), None);
     let settings = device_toml(&base);

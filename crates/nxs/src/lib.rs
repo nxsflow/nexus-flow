@@ -118,6 +118,8 @@ enum Command {
     Genesis(cmd::genesis::GenesisCommand),
     /// Sign this device in to manufakt.io through the system browser, for its relay.
     SignIn(cmd::sign_in::SignInArgs),
+    /// Sign this device out of manufakt.io; its account and database stay as they are.
+    SignOut,
     /// Update nxs to the newest verified release on its channel, beta or stable, or check for one.
     SelfUpdate(cmd::self_update::SelfUpdateArgs),
 }
@@ -305,6 +307,7 @@ fn dispatch(
         Command::SignIn(args) => {
             cmd::sign_in::run(dir, host, options, args).map(|r| (format.render(&r), 0))
         }
+        Command::SignOut => cmd::sign_out::run(dir, host, options).map(|r| (format.render(&r), 0)),
         Command::Prime => cmd::prime::run(dir, options).map(|r| (format.render(&r), 0)),
         Command::MergeGate(args) => cmd::merge_gate::run(dir, args, format),
         Command::Genesis(command) => return cmd::genesis::run(dir, command, format),
