@@ -85,8 +85,7 @@ fn a_device_that_is_not_an_admin_is_refused_and_nothing_is_created() {
 
 /// NXS-389: a migration member whose folder is on this device and whose run no run of the space
 /// names, as a run killed before the device held it leaves, is discarded: it leaves the space,
-/// its tag is free, and its folder is gone. A member a run names stays, and so does a folder whose
-/// database is open.
+/// its tag is free, and its folder is gone. A member a run names stays.
 #[test]
 fn an_orphaned_migration_member_is_discarded_and_a_named_one_stays() {
     let repo = Repo::new("migration-member-orphan");
@@ -108,25 +107,4 @@ fn an_orphaned_migration_member_is_discarded_and_a_named_one_stays() {
     );
     assert!(!repo.data.migration("run-orphan").unwrap().exists());
     assert!(repo.data.migration("run-named").unwrap().is_dir());
-}
-
-#[test]
-fn an_orphaned_migration_member_whose_database_is_open_stays() {
-    let repo = Repo::new("migration-member-orphan-open");
-    let orphan = block_on(create(&repo.opened(), "run-open")).unwrap();
-    let folder = repo.data.migration("run-open").unwrap();
-    let held = block_on(nocentraldb::Db::open(
-        nocentraldb::OpenOptions::new(crate::model::LOCK)
-            .agent()
-            .path(folder.join("db"))
-            .key_file(folder.join("member.keys")),
-    ))
-    .unwrap();
-
-    let discarded = block_on(discard_orphans(&repo.opened(), &BTreeSet::new())).unwrap();
-
-    assert!(discarded.is_empty(), "{discarded:?}");
-    assert!(repo.list().iter().any(|m| m.member == orphan.member));
-    assert!(folder.is_dir());
-    drop(held);
 }

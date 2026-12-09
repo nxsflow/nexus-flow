@@ -164,13 +164,36 @@ pub async fn discard(
 }
 
 /// Discards every migration member whose folder is under this device's `<data dir>/migration/`
-/// and whose id is not in `named`, the members the runs of the space name. Returns their ids.
+/// and whose id is not in `named`, the members the runs of the space name (NXS-389): a run killed
+/// before the device held it leaves such a member in the space, a writer holding its tag. Returns
+/// their ids, in folder order. A folder whose database cannot be opened is left alone. Called only
+/// under the move's lock (`crate::migration::lock`), where no other run of this device is between
+/// creating its member and holding its run.
 pub async fn discard_orphans(
     device: &Opened,
     named: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<String>, MigrationMemberError> {
-    let _ = (device, named);
-    Ok(Vec::new())
+    let root = device.data().root().join("migration");
+    let Ok(entries) = fs::read_dir(&root) else {
+        return Ok(Vec::new());
+    };
+    let mut folders: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    folders.sort();
+    let mut discarded = Vec::new();
+    for folder in folders {
+        let Some(member) = member_of(&folder).await else {
+            continue;
+        };
+        if !named.contains(&member) {
+            discard(device, &member).await?;
+            discarded.push(member);
+        }
+    }
+    Ok(discarded)
 }
 
 /// The member id of the migration member whose folder is `folder`, read from its database
