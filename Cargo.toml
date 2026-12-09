@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/foundation", "crates/core", "crates/memory", "crates/chat", "crates/nxs-init", "crates/nxs-ui", "crates/guide", "crates/sync", "crates/service", "crates/server", "crates/fold-ddb", "crates/test-support", "crates/run-contracts", "crates/run-engine", "crates/run-store-sqlite", "crates/run-session-claude", "crates/run-host", "crates/store", "crates/facade", "crates/nxs", "crates/merge-gate", "crates/migrate", "xtask"]
+members = ["crates/foundation", "crates/core", "crates/memory", "crates/nxs-init", "crates/nxs-ui", "crates/guide", "crates/sync", "crates/service", "crates/server", "crates/test-support", "crates/run-contracts", "crates/run-engine", "crates/run-store-sqlite", "crates/run-session-claude", "crates/run-host", "crates/store", "crates/facade", "crates/nxs", "crates/merge-gate", "crates/migrate", "xtask"]
 # The Tauri example links the engine as a real embedding host. It is kept OUT of the workspace so
 # `cargo test`/CI never build Tauri + WebKit; it builds standalone from its own dir. Being out of
 # the workspace is also how it silently rotted for seven weeks (a facade signature moved under

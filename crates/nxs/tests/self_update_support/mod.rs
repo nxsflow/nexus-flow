@@ -180,8 +180,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// A fresh folder for one test.
 pub fn scratch(test: &str) -> std::path::PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("nxs-self-update-{test}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nxs-self-update-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir.canonicalize().unwrap()

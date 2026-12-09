@@ -587,8 +587,11 @@ mod tests {
     #[test]
     fn the_line_has_no_baseline_until_its_first_release() {
         // v1's releases are another crate under the same name, and an alpha is no release.
-        let got = line_baseline(&tags(&["v0.224.0", "v0.225.0", "v0.700.0-alpha.3"]), "0.700.0")
-            .unwrap();
+        let got = line_baseline(
+            &tags(&["v0.224.0", "v0.225.0", "v0.700.0-alpha.3"]),
+            "0.700.0",
+        )
+        .unwrap();
         assert_eq!(got, None);
     }
 

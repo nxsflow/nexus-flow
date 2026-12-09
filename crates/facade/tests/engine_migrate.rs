@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::{block_on, options, scratch};
-use nexus_flow_migrate::testing::v1_workspace;
 use nexus_flow_facade::{Engine, MigrateOptions, MigrationReportState, Options};
+use nexus_flow_migrate::testing::v1_workspace;
 use nexus_flow_store::space::init;
 
 fn git(dir: &Path, args: &[&str]) {

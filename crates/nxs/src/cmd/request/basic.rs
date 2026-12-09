@@ -8,7 +8,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use nexus_flow_facade::{DataDirError, Direction, NewRequest, Options, RequestFilter, RequestStatus};
+use nexus_flow_facade::{
+    DataDirError, Direction, NewRequest, Options, RequestFilter, RequestStatus,
+};
 
 use super::open;
 use super::record::{Listed, Shown};

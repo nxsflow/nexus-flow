@@ -35,10 +35,9 @@ postgres = [
 # `tokio/time` is required, not incidental: the registry's bounded retry after a
 # TransactionConflict sleeps between attempts (see store_ddb::claim_with_retry). (`sha2`, which
 # derives an op's claim key, is in every build since 6j6v.f6yb; see below.)
-# Never name a dev-dependency here (`nxs-fold-ddb/dynamodb` did, 6j6v.907m): `cargo install` drops
-# the dev-dependencies, so a consumer's `cargo install nxs-server --features dynamodb` failed with
-# "does not have a dependency named". The DynamoDB suite turns fold-ddb's feature on itself, as the
-# `dynamodb-local` CI job does: `--features nxs-server/dynamodb,nxs-fold-ddb/dynamodb`.
+# Never name a dev-dependency here (6j6v.907m): `cargo install` drops the dev-dependencies, so a
+# consumer's `cargo install nxs-server --features dynamodb` would fail with "does not have a
+# dependency named".
 dynamodb = ["dep:aws-sdk-dynamodb", "dep:aws-config", "tokio/time"]
 # Test seams on the production types (`DynamoDbOpStore::with_before_write`, 6j6v.r3jf). Off in every
 # shipped build: only this package's own dev-dependency on itself (below) turns it on, so the
@@ -109,21 +108,9 @@ ureq = { version = "2", features = ["json"] }
 # the presence body-limit test. The same tower 0.5 axum already links; no new crate.
 tower = { version = "0.5", features = ["util"] }
 tempfile = "3"
-# The E2E proof (6j6v.6hbd) drives the SHIPPED `nxf`/`nxs` binary as a subprocess, and
-# `nxs-test-support::cargo_bin` is this repo's gated way to resolve one: it refuses to hand back a
-# command that would run a STALE `nxs` (the 0yyw trap — `cargo test -p nxs-server` never rebuilds
-# it, so a test could otherwise assert against an arbitrarily old binary and pass).
-nxs-test-support = { path = "../test-support" }
 # Resolve `nxf-relay` — THIS package's own bin target, so `cargo test -p nxs-server --features
 # postgres` builds it with the same features as the test and it can never be stale or SQLite-only.
-# (`nxf`/`nxs` go through the gated `nxs-test-support::cargo_bin` instead; they belong to another
-# package, which is exactly the case that needs the freshness gate.)
 assert_cmd = "2"
 # This package itself, with its test seams on (see the `test-seams` feature). A dev-dependency, so
 # the feature is unified into the library only when tests are built.
 nxs-server = { path = ".", features = ["test-seams"] }
-# The purge's identity gate must refuse the board-fold table named as the registry (6j6v.f6yb DoD),
-# so the DynamoDB suite creates that table exactly as `nxs_fold_ddb::ddb::create_table` does. That
-# function needs fold-ddb's own `dynamodb` feature, which the suite's command line names (see the
-# `dynamodb` feature above for why this package's feature must not).
-nxs-fold-ddb = { path = "../fold-ddb" }

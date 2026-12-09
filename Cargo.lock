@@ -2576,38 +2576,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nexus-chat"
-version = "0.700.0"
-dependencies = [
- "assert_cmd",
- "clap",
- "include_dir",
- "inventory",
- "libc",
- "nexus-flow-core",
- "nexus-memory",
- "nexus-run-contracts",
- "nexus-run-host",
- "nxs-foundation",
- "nxs-guide",
- "nxs-init",
- "nxs-service",
- "nxs-sync",
- "nxs-test-support",
- "nxs-ui",
- "rusqlite",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "tempfile",
- "time",
- "toml",
- "trycmd",
- "ulid",
-]
-
-[[package]]
 name = "nexus-flow-core"
 version = "0.700.0"
 dependencies = [
@@ -2896,32 +2864,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nxs-fold-ddb"
-version = "0.700.0"
-dependencies = [
- "aws-config",
- "aws-sdk-dynamodb",
- "base64",
- "futures-util",
- "hmac 0.12.1",
- "inventory",
- "nexus-chat",
- "nexus-flow-core",
- "nexus-flow-facade",
- "nexus-memory",
- "nxs-fold-ddb",
- "nxs-foundation",
- "nxs-server",
- "nxs-sync",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "toml",
-]
-
-[[package]]
 name = "nxs-foundation"
 version = "0.700.0"
 dependencies = [
@@ -2968,10 +2910,8 @@ dependencies = [
  "axum",
  "base64",
  "hmac 0.12.1",
- "nxs-fold-ddb",
  "nxs-server",
  "nxs-sync",
- "nxs-test-support",
  "postgres",
  "r2d2",
  "r2d2_postgres",
@@ -3024,11 +2964,9 @@ dependencies = [
 name = "nxs-test-support"
 version = "0.700.0"
 dependencies = [
- "assert_cmd",
  "clap",
  "syn 2.0.117",
  "tempfile",
- "toml",
 ]
 
 [[package]]
