@@ -261,7 +261,9 @@ done
 # ---- usage -----------------------------------------------------------------------------------------
 
 set +e
-OUT="$(cd "$REPO" && GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/v2 GITHUB_SHA="$SHA" \
+# `env -u`: on a CI runner GITHUB_OUTPUT is set, and this case is about its absence.
+OUT="$(cd "$REPO" && env -u GITHUB_OUTPUT PATH="$WORK/bin:$PATH" FX="$WORK/fx" \
+  GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/v2 GITHUB_SHA="$SHA" \
   GITHUB_REPOSITORY=o/r bash "$SCRIPT" decide 2>&1)"
 RC=$?
 set -e
