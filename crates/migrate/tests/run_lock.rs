@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use moved_repo::{log, Repo};
+use moved_repo::{log, Repo, WORKSPACE};
 use nexus_flow_migrate::run::{self, Started, State};
 use nexus_flow_store::members;
 use nexus_flow_store::migration::{lock, member};
@@ -23,7 +23,7 @@ const HELD: Duration = Duration::from_millis(800);
 #[test]
 fn a_member_of_a_run_killed_before_the_device_held_it_is_discarded_by_the_next_run() {
     let repo = Repo::new("lock-orphan", &log());
-    let orphan = block_on(member::create(&repo.device(), "run-killed")).unwrap();
+    let orphan = block_on(member::create(&repo.device(), "run-killed", WORKSPACE)).unwrap();
 
     let moved = repo.migrate().unwrap();
 

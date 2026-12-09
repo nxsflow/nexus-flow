@@ -181,7 +181,7 @@ pub async fn begin(
     begin: Begin,
 ) -> Result<Run, RunError> {
     let (relay, url, device) = through_relay(dir, data, keys).await?;
-    let member = member::create(&device, &begin.name).await?;
+    let member = member::create(&device, &begin.name, &begin.workspace).await?;
     let start = RunStart {
         workspace: begin.workspace,
         replica: begin.replica,
@@ -202,6 +202,8 @@ pub struct CarryOn {
     pub run: String,
     /// The migration member the run wrote through before it stopped.
     pub stopped: String,
+    /// The v1 workspace's identity, as the run records it, which the new member's folder names.
+    pub workspace: String,
 }
 
 /// Carries on the run `carry` names, which stopped, for the repository at or above `dir`, as the
@@ -217,7 +219,8 @@ pub async fn carry_on(
 ) -> Result<Run, RunError> {
     let (relay, url, device) = through_relay(dir, data, keys).await?;
     let tag = member::discard(&device, &carry.stopped).await?;
-    let member = member::create_tagged(&device, &carry.name, tag.as_deref()).await?;
+    let member =
+        member::create_tagged(&device, &carry.name, &carry.workspace, tag.as_deref()).await?;
     started(relay, url, device, member, Started::Carried(carry.run)).await
 }
 

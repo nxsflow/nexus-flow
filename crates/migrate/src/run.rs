@@ -253,6 +253,7 @@ impl Migration {
                     name,
                     run: stopped.id.clone(),
                     stopped: stopped.member.clone(),
+                    workspace: id.clone(),
                 };
                 let run = store_run::carry_on(&input.repo, &input.data, input.keys.clone(), carry)
                     .await?;
@@ -279,6 +280,7 @@ impl Migration {
                     name,
                     run: complete.id.clone(),
                     stopped: complete.member.clone(),
+                    workspace: id.clone(),
                 };
                 let run = store_run::carry_on(&input.repo, &input.data, input.keys.clone(), carry)
                     .await?;

@@ -130,6 +130,7 @@ fn a_run_carried_on_returns_only_once_the_device_holds_its_new_member() {
             name: "run-2".to_owned(),
             run: id.clone(),
             stopped,
+            workspace: WORKSPACE.to_owned(),
         },
     ))
     .unwrap();

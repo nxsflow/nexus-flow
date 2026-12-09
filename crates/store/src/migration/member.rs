@@ -86,8 +86,12 @@ impl From<nocentraldb::Error> for MigrationMemberError {
 
 /// Creates the migration member of `run` on the device `device` runs as, pairs it into the
 /// device's account and adds it to the repository space with role `migration` and a free tag.
-pub async fn create(device: &Opened, run: &str) -> Result<MigrationMember, MigrationMemberError> {
-    create_tagged(device, run, None).await
+pub async fn create(
+    device: &Opened,
+    run: &str,
+    workspace: &str,
+) -> Result<MigrationMember, MigrationMemberError> {
+    create_tagged(device, run, workspace, None).await
 }
 
 /// [`create`], with the tag `tag` when one is given: a run carried on takes the tag of the member
@@ -95,8 +99,10 @@ pub async fn create(device: &Opened, run: &str) -> Result<MigrationMember, Migra
 pub async fn create_tagged(
     device: &Opened,
     run: &str,
+    workspace: &str,
     tag: Option<&str>,
 ) -> Result<MigrationMember, MigrationMemberError> {
+    let _ = workspace;
     let space = match device.spaces().first() {
         Some((_, Some(space))) => space,
         Some((id, None)) => return Err(MemberError::NotHeld { space: *id }.into()),
@@ -171,8 +177,10 @@ pub async fn discard(
 /// creating its member and holding its run.
 pub async fn discard_orphans(
     device: &Opened,
+    workspace: &str,
     named: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<String>, MigrationMemberError> {
+    let _ = workspace;
     let root = device.data().root().join("migration");
     let Ok(entries) = fs::read_dir(&root) else {
         return Ok(Vec::new());
