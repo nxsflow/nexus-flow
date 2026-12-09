@@ -27,12 +27,17 @@ const RECORD: char = '\u{1e}';
 
 /// The commits in `log` (the output of `git log` with [`LOG_FORMAT`]) that carry no `Role:`
 /// trailer with a value, as `<short sha> <subject>`, in the order git listed them. A commit
-/// authored before `landed` (Unix seconds), the moment the rule landed, is left out.
+/// authored before `landed` (Unix seconds), the moment the rule landed, is left out, and so is a
+/// merge commit (more than one parent), even when `git log --no-merges` listed it.
 pub fn missing_role(log: &str, landed: Option<i64>) -> Vec<String> {
     log.split(RECORD)
         .filter_map(|record| {
-            let mut fields = record.trim_start_matches('\n').splitn(4, FIELD);
+            let mut fields = record.trim_start_matches('\n').splitn(5, FIELD);
             let sha = fields.next().filter(|sha| !sha.is_empty())?;
+            let parents = fields.next().unwrap_or_default();
+            if parents.split_whitespace().count() > 1 {
+                return None;
+            }
             let authored = fields.next().and_then(|time| time.parse::<i64>().ok());
             if let (Some(authored), Some(landed)) = (authored, landed) {
                 if authored < landed {
@@ -47,9 +52,10 @@ pub fn missing_role(log: &str, landed: Option<i64>) -> Vec<String> {
         .collect()
 }
 
-/// The `git log` format [`missing_role`] reads: sha, author time (Unix seconds), subject, and
-/// the values of the `Role` trailers, one per line.
-pub const LOG_FORMAT: &str = "%h%x1f%at%x1f%s%x1f%(trailers:key=Role,valueonly,separator=%x0a)%x1e";
+/// The `git log` format [`missing_role`] reads: sha, parents, author time (Unix seconds),
+/// subject, and the values of the `Role` trailers, one per line.
+pub const LOG_FORMAT: &str =
+    "%h%x1f%P%x1f%at%x1f%s%x1f%(trailers:key=Role,valueonly,separator=%x0a)%x1e";
 
 fn git_log(root: &Path, args: &[String]) -> Result<String> {
     let output = Command::new("git")
@@ -110,7 +116,7 @@ mod tests {
     }
 
     fn record_at(sha: &str, authored: i64, subject: &str, roles: &str) -> String {
-        format!("{sha}{FIELD}{authored}{FIELD}{subject}{FIELD}{roles}{RECORD}")
+        format!("{sha}{FIELD}p1{FIELD}{authored}{FIELD}{subject}{FIELD}{roles}{RECORD}")
     }
 
     /// A record whose second field is `%P`, the parents, as the log format now asks for.
