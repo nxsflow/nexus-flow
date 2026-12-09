@@ -13,6 +13,8 @@ use super::summary::{shown_key, text};
 use super::TicketError;
 use crate::opened::Opened;
 
+pub(crate) mod value;
+
 /// The collection of the migration records.
 const RECORDS: &str = "migrationRecord";
 
@@ -54,6 +56,23 @@ pub struct V1Change {
     /// What the move did with the op: `applied`, `noEffect`, `dropped`, `withheld` or
     /// `lateConflict`.
     pub outcome: String,
+    /// The value the op wrote, decoded from its canonical bytes and given as v1's `--json` gives
+    /// the field; `None` for an op that writes no value and for bytes that cannot be decoded.
+    pub value: Option<V1Value>,
+}
+
+/// A value a v1 op wrote, typed as v1's `--json` gives the field it wrote (RFC 0002, "Commands,
+/// JSON and the seam"; NXS-366).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum V1Value {
+    /// The text of an item field, a note, a single custom field or a chunk: v1 kept them as text
+    /// and gave them as JSON strings.
+    Text(String),
+    /// An entry of a list field, which v1 gave as `{"value", "label"}`, `label` only when set.
+    Entry {
+        value: String,
+        label: Option<String>,
+    },
 }
 
 /// The history of the ticket of the repository space of `opened` that `name` names, by key or
@@ -88,6 +107,7 @@ pub async fn history(opened: &Opened, name: &str) -> Result<History, TicketError
                     lamport: int("lamport")?,
                     site: int("site")?,
                     outcome: text("outcome")?.unwrap_or_default(),
+                    value: value::value(text("payload")?.as_deref()),
                 });
             }
             Some(changes)

@@ -5,13 +5,16 @@
 //! its migration record holds it, and is `null` for a ticket made in v2, which has no v1 part.
 //! `site` is a string, since v1's site is a 19-digit number that a JavaScript reader cannot hold
 //! exactly (decided by the owner, NXS-304). `waits_for` names what the changes made in v2 wait
-//! for, R6. `--md` prints a title line, a line per v1 op with its time, author and change, and a
-//! line on the wait. In a terminal it prints a screen of its own (`screen`, NXS-367).
+//! for, R6. Each op carries `value`, the value it wrote as v1's `--json` gave the field (a
+//! string, or a list entry as `{label, value}`), or `null` when it wrote none (NXS-366). `--md`
+//! prints a title line, a line per v1 op with its time, author, op and field (`set title`) and the
+//! value as JSON, and a line on the wait. In a terminal it prints a screen of its own (`screen`,
+//! NXS-367).
 
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_facade::{DataDirError, History, Options, V1Change};
+use nexus_flow_facade::{DataDirError, History, Options, V1Change, V1Value};
 use serde::Serialize;
 
 use crate::block_on::block_on;
@@ -49,6 +52,30 @@ struct ChangeRow {
     /// v1's site, as a string: it is wider than a JavaScript number holds exactly.
     site: String,
     outcome: String,
+    /// The value the op wrote, as v1's `--json` gives the field; `None` when it wrote none.
+    value: Option<ValueRow>,
+}
+
+/// The value a v1 op wrote, as v1's `--json` gave the field: a string, or a list field's entry
+/// as `{label, value}`, with `label` only when it is set.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+enum ValueRow {
+    Text(String),
+    Entry {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        value: String,
+    },
+}
+
+impl From<V1Value> for ValueRow {
+    fn from(value: V1Value) -> Self {
+        match value {
+            V1Value::Text(text) => ValueRow::Text(text),
+            V1Value::Entry { value, label } => ValueRow::Entry { label, value },
+        }
+    }
 }
 
 impl From<V1Change> for ChangeRow {
@@ -62,6 +89,7 @@ impl From<V1Change> for ChangeRow {
             lamport: c.lamport,
             site: c.site.to_string(),
             outcome: c.outcome,
+            value: c.value.map(ValueRow::from),
         }
     }
 }
@@ -87,11 +115,14 @@ impl Render for HistoryRecord {
             (Some(v1_id), Some(changes)) => {
                 md.push_str(&format!("Moved from v1 as `{v1_id}`.\n\n"));
                 for c in changes {
+                    let value = c.value.as_ref().map_or_else(String::new, |v| {
+                        format!(": {}", serde_json::to_string(v).unwrap_or_default())
+                    });
                     md.push_str(&format!(
-                        "- {} {}: {} ({})\n",
+                        "- {} {}: {}{value} ({})\n",
                         c.wall_clock.as_deref().unwrap_or("-"),
                         c.author.as_deref().unwrap_or("-"),
-                        c.kind,
+                        md_change(&c.kind),
                         c.outcome
                     ));
                 }
@@ -110,6 +141,23 @@ impl Render for HistoryRecord {
 
     fn pretty(&self, style: &Style) -> String {
         screen::screen(self, style, Zone::Local)
+    }
+}
+
+/// The op and field of the v1 op `kind` as `--md` names them: `set title` for
+/// `task/item/set/title`, the field qualified by its target when that is not the ticket item
+/// (`set note.deleted`), the op alone when there is no field (`create`); a kind of another shape as
+/// it is.
+fn md_change(kind: &str) -> String {
+    let parts: Vec<&str> = kind.split('/').collect();
+    let [_, target, op, field] = parts[..] else {
+        return kind.to_owned();
+    };
+    match (target, field) {
+        ("item", "") => op.to_owned(),
+        ("item", field) => format!("{op} {field}"),
+        (target, "") => format!("{op} {target}"),
+        (target, field) => format!("{op} {target}.{field}"),
     }
 }
 

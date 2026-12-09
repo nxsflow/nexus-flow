@@ -39,7 +39,10 @@ pub use branch::branch;
 pub use create::create;
 pub(crate) use create::repository as repository_space;
 pub use error::TicketError;
-pub use history::{history, History, V1Change, WAITS_FOR};
+/// The canonical bytes of a v1 op, as a run of the move stores them, for the test helpers.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use history::value::payload as op_payload;
+pub use history::{history, History, V1Change, V1Value, WAITS_FOR};
 pub use lifecycle::{claim, close, reopen};
 pub use list::{list, next};
 pub use notes::note;
