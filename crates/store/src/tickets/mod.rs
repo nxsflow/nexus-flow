@@ -42,7 +42,7 @@ pub use error::TicketError;
 /// The canonical bytes of a v1 op, as a run of the move stores them, for the test helpers.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use history::value::payload as op_payload;
-pub use history::{history, History, V1Change, WAITS_FOR};
+pub use history::{history, History, V1Change, V1Value, WAITS_FOR};
 pub use lifecycle::{claim, close, reopen};
 pub use list::{list, next};
 pub use notes::note;

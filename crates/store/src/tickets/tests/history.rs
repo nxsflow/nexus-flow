@@ -10,7 +10,7 @@ use crate::migration::replay::{
 };
 use crate::opened::Opened;
 use crate::tickets::history::value::payload;
-use crate::tickets::{self, History, V1Change, WAITS_FOR};
+use crate::tickets::{self, History, V1Change, V1Value, WAITS_FOR};
 
 /// Starts a run of the move and returns its object id.
 fn run(opened: &Opened) -> String {
@@ -140,12 +140,12 @@ fn a_moved_tickets_history_lists_every_op_record_in_v1_order() {
             v1: Some(vec![
                 change(&records[0]),
                 V1Change {
-                    value: Some("Retitled".to_owned()),
+                    value: Some(V1Value::Text("Retitled".to_owned())),
                     ..change(&records[2])
                 },
                 V1Change {
                     outcome: "noEffect".to_owned(),
-                    value: Some("Retitled".to_owned()),
+                    value: Some(V1Value::Text("Retitled".to_owned())),
                     ..change(&records[3])
                 },
             ]),

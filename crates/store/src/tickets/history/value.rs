@@ -11,23 +11,26 @@
 //! supersede of chunks gives the new chunk. Bytes that cannot be decoded give no value either, so
 //! one such record never fails the history it is part of.
 
+use super::V1Value;
+
 /// The tag in front of v1's canonical op bytes.
 const CANONICAL_FORM: &[u8] = b"nxs-op/2";
 
 /// The value the v1 op whose canonical bytes `payload` holds wrote, as v1's `--json` gives it;
 /// `None` for an op that writes no value, for a record without a payload, and for a payload that
 /// is not v1's canonical bytes.
-pub(super) fn value(payload: Option<&str>) -> Option<String> {
+pub(super) fn value(payload: Option<&str>) -> Option<V1Value> {
     let op = Op::decode(&from_base64url(payload?)?)?;
     let value = op.value?;
-    match (op.target_kind.as_str(), op.op_type.as_str()) {
+    let text = match (op.target_kind.as_str(), op.op_type.as_str()) {
         (_, "remove") | ("edge" | "label" | "thread_link", _) => None,
         ("field", "add") => value.split(ENTRY_SEP).next().map(str::to_owned),
         ("chunk", "supersede") => value
             .split_once(CHUNK_PAYLOAD_SEP)
             .map(|(_, chunk)| chunk.to_owned()),
         _ => Some(value),
-    }
+    };
+    text.map(V1Value::Text)
 }
 
 /// The separator between a list-field entry's value and its label.
@@ -176,43 +179,46 @@ fn base64url(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{base64url, from_base64url, payload, value};
+    use crate::tickets::V1Value;
 
-    fn of(target_kind: &str, field: &str, op_type: &str, v: Option<&str>) -> Option<String> {
+    fn of(target_kind: &str, field: &str, op_type: &str, v: Option<&str>) -> Option<V1Value> {
         value(Some(&payload(target_kind, field, op_type, v)))
+    }
+
+    fn text(text: &str) -> Option<V1Value> {
+        Some(V1Value::Text(text.to_owned()))
+    }
+
+    fn entry(value: &str, label: Option<&str>) -> Option<V1Value> {
+        Some(V1Value::Entry {
+            value: value.to_owned(),
+            label: label.map(str::to_owned),
+        })
     }
 
     #[test]
     fn an_item_set_gives_the_text_it_wrote() {
         assert_eq!(
             of("item", "title", "set", Some("Queue writes")),
-            Some("Queue writes".to_owned())
+            text("Queue writes")
         );
-        assert_eq!(
-            of("item", "priority", "set", Some("1")),
-            Some("1".to_owned())
-        );
-        assert_eq!(
-            of("item", "deleted", "set", Some("1")),
-            Some("1".to_owned())
-        );
+        assert_eq!(of("item", "priority", "set", Some("1")), text("1"));
+        assert_eq!(of("item", "deleted", "set", Some("1")), text("1"));
     }
 
     #[test]
     fn a_set_under_another_merge_strategy_gives_its_text() {
         assert_eq!(
             of("item", "description", "set_crdt_text", Some("Body")),
-            Some("Body".to_owned())
+            text("Body")
         );
     }
 
     #[test]
     fn text_keeps_every_character_it_has() {
-        let text = "Grüße\nzweite Zeile, \"zitiert\" 🦀";
-        assert_eq!(
-            of("item", "title", "set", Some(text)),
-            Some(text.to_owned())
-        );
-        assert_eq!(of("item", "title", "set", Some("")), Some(String::new()));
+        let written = "Grüße\nzweite Zeile, \"zitiert\" 🦀";
+        assert_eq!(of("item", "title", "set", Some(written)), text(written));
+        assert_eq!(of("item", "title", "set", Some("")), text(""));
     }
 
     #[test]
@@ -224,32 +230,30 @@ mod tests {
     fn a_note_custom_field_and_chunk_give_their_text() {
         assert_eq!(
             of("note", "body", "note_add", Some("Looked into it")),
-            Some("Looked into it".to_owned())
+            text("Looked into it")
+        );
+        assert_eq!(of("note", "deleted", "set", Some("1")), text("1"));
+        assert_eq!(of("field", "estimate", "set", Some("3d")), text("3d"));
+        assert_eq!(of("chunk", "log", "append", Some("line")), text("line"));
+    }
+
+    #[test]
+    fn a_list_entry_gives_its_value_and_label_as_v1s_json_gives_an_entry() {
+        assert_eq!(
+            of("field", "reviewers", "add", Some("ana\u{1f}work")),
+            entry("ana", Some("work"))
         );
         assert_eq!(
-            of("note", "deleted", "set", Some("1")),
-            Some("1".to_owned())
-        );
-        assert_eq!(
-            of("field", "estimate", "set", Some("3d")),
-            Some("3d".to_owned())
-        );
-        assert_eq!(
-            of("chunk", "log", "append", Some("line")),
-            Some("line".to_owned())
+            of("field", "reviewers", "add", Some("ben")),
+            entry("ben", None)
         );
     }
 
     #[test]
-    fn a_list_entry_gives_its_value_without_its_label() {
-        assert_eq!(
-            of("field", "reviewers", "add", Some("ana\u{1f}work")),
-            Some("ana".to_owned())
-        );
-        assert_eq!(
-            of("field", "reviewers", "add", Some("ben")),
-            Some("ben".to_owned())
-        );
+    fn a_malformed_list_entry_has_no_value() {
+        for raw in ["", "\u{1f}work", "ana\u{1f}", "ana\u{1f}work\u{1f}home"] {
+            assert_eq!(of("field", "reviewers", "add", Some(raw)), None, "{raw:?}");
+        }
     }
 
     #[test]
@@ -261,7 +265,7 @@ mod tests {
                 "supersede",
                 Some("op-1\u{1f}op-2\u{1e}merged")
             ),
-            Some("merged".to_owned())
+            text("merged")
         );
     }
 

@@ -76,7 +76,8 @@ pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
 pub use nexus_flow_store::tickets::{
     ArchiveReason, BatchResult, Derived, Edge, Focus, FocusGoal, GoalReference, History, Holder,
     NewNote, NewReference, NewTicket, NewWork, NextPage, Note, Reference, RootOutcome, Ticket,
-    TicketClose, TicketError, TicketQuery, TicketRequest, TicketUpdate, V1Change, WorkLink,
+    TicketClose, TicketError, TicketQuery, TicketRequest, TicketUpdate, V1Change, V1Value,
+    WorkLink,
 };
 pub use nexus_flow_store::token_relay::RelayError;
 pub use usage::ModuleUsage;
