@@ -1,0 +1,6 @@
+# 2026-12-09 · NXS-388 · nxs signs in to manufakt.io through the system browser, and its relay token comes from manufakt.io's backend
+
+- Decided by: Carsten (2026-12-09, NXS-388: "Ich stimme der Empfehlung zu", to pm's recommendation after reading how nexflowit-app does it)
+- Why: manufakt.io's relay accepts only connections with a relay token of at most 900 s. `nxs` and the seam support such a relay: `nxs sign-in` signs the device in with PKCE through the system browser (client `manufaktio-desktop`, CEN-59), the refresh token in the key store. A machine without a browser cannot sign in, since the broker offers no device grant. The relay token always comes from manufakt.io's backend (`relayApi.token`, MAN-54), which gets it by token exchange, so no client secret sits on a device or in a cloud environment. The SDK renews it through `OpenOptions::relay_with`; when renewal is refused, `nxs sync` fails with `sign_in_required`. How agent sessions reach the backend waits for CEN-58 (NXS-404). Written into RFC 0001 by NXS-405; built by NXS-403.
+- Instead of: a device flow for a machine without a browser, which the broker offers to no client; a client secret of the relay's client in the cloud environment, with which `nxs` would get tokens from central-infra itself.
+- Topics: sync, relay, auth, manufakt-io, cli
