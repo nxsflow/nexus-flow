@@ -18,6 +18,7 @@ mod layering;
 mod macos_tests;
 mod next_version;
 mod platforms;
+mod release_index;
 mod release_version;
 #[cfg(test)]
 mod retired_crates_tests;
