@@ -8,11 +8,8 @@ use std::collections::BTreeMap;
 
 use nocentraldb::{ObjectId, Value};
 
-use super::{repository, MovedTickets, ReplayError, BY_RUN, NOTES, RECORDS, RUNS};
+use super::{repository, MovedTickets, ReplayError, BY_RUN, BY_TICKET, NOTES, RECORDS, RUNS};
 use crate::opened::Opened;
-
-/// A ticket's notes, oldest first.
-const BY_TICKET: &str = "byTicket";
 
 /// What a run wrote before it stopped.
 #[derive(Debug, Default)]

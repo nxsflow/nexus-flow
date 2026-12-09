@@ -7,5 +7,5 @@ pub mod dropped;
 pub mod flow;
 pub mod fold;
 pub mod memories;
-mod notes;
+pub(crate) mod notes;
 pub(crate) mod record;

@@ -2,7 +2,9 @@
 //! workspace on disk to a verified repository space, one change at a time.
 //!
 //! [`Migration::start`] reads the workspace and looks up its runs through `byWorkspace` (the
-//! [`plan`]), then begins a run, carries on the one that stopped, or finds the move complete. A
+//! [`plan`]), then begins a run, carries on the one that stopped, finds the move complete, or
+//! catches up the replica's late ops into the complete run ([`catch_up`]) through a migration
+//! member of its own. A
 //! run that stopped is never replayed from the start: every change it wrote is complete, the
 //! change of each op set its `last`, and the replay's fold of the ops before it is rebuilt in
 //! memory from the log ([`FlowReplay::carry_on`]). The workspace is marked before the first op.
@@ -25,6 +27,7 @@ use nexus_flow_store::opened;
 use nexus_flow_store::space::{DeviceKeys, InitError};
 use nexus_flow_store::tickets::time;
 
+use crate::catch_up;
 use crate::closed_items::{self, ClosedError};
 use crate::decision_files::{self, DecisionFilesError};
 use crate::marker::{self, Mark};
@@ -64,6 +67,9 @@ pub enum State {
     Complete,
     /// A complete run had moved every op of the replica already.
     AlreadyComplete,
+    /// A complete run had moved the workspace, and the replica's late ops were caught up into it
+    /// (RFC 0008, "Several devices").
+    CaughtUp,
 }
 
 /// What a run did.
@@ -74,6 +80,9 @@ pub struct Migrated {
     pub run: String,
     /// What verifying found: empty, since a run with a mismatch is refused.
     pub mismatches: Vec<Mismatch>,
+    /// The late ops the catch-up kept in their records only, because v2 had changed what they
+    /// change since the move, each with the late op's value as `v1` and the space's as `v2`.
+    pub late_conflicts: Vec<Mismatch>,
 }
 
 /// Why a run did not end complete.
@@ -104,13 +113,6 @@ pub enum MigrateError {
     VerificationFailed {
         run: String,
         mismatches: Vec<Mismatch>,
-    },
-    /// The run is complete, and the replica holds ops without a record, which the catch-up moves
-    /// (RFC 0008, "Several devices"). Not yet: until the catch-up exists, the run refuses them and
-    /// writes nothing. It has no public code.
-    CatchUp {
-        run: String,
-        ops: Vec<String>,
     },
 }
 
@@ -148,11 +150,6 @@ impl fmt::Display for MigrateError {
                 f,
                 "verifying the run {run} found {} mismatches between v1 and the space; read them, then run nxs migrate --undo or file a ticket",
                 mismatches.len()
-            ),
-            MigrateError::CatchUp { run, ops } => write!(
-                f,
-                "the run {run} is complete and the replica holds {} ops without a record, which the catch-up moves",
-                ops.len()
             ),
         }
     }
@@ -269,13 +266,27 @@ impl Migration {
                     state: State::AlreadyComplete,
                     run: complete.id,
                     mismatches: Vec::new(),
+                    late_conflicts: Vec::new(),
                 }));
             }
             Plan::CatchUp(complete, late) => {
-                return Err(MigrateError::CatchUp {
+                mark(&mut workspace, input, &space, &complete.id)?;
+                let carry = CarryOn {
+                    name,
+                    run: complete.id.clone(),
+                    stopped: complete.member.clone(),
+                };
+                let run = store_run::carry_on(&input.repo, &input.data, input.keys.clone(), carry)
+                    .await?;
+                let late_conflicts =
+                    catch_up::catch_up(run.writer(), run.run(), &ops, &late).await?;
+                run.end().await?;
+                return Ok(Started::Done(Migrated {
+                    state: State::CaughtUp,
                     run: complete.id,
-                    ops: late,
-                })
+                    mismatches: Vec::new(),
+                    late_conflicts,
+                }));
             }
             Plan::Failed(failed) => {
                 let mismatches = failed
@@ -367,6 +378,7 @@ impl Migration {
                 state: State::Complete,
                 run,
                 mismatches,
+                late_conflicts: Vec::new(),
             })
         } else {
             Err(MigrateError::VerificationFailed { run, mismatches })

@@ -20,7 +20,7 @@ use nexus_flow_store::migration::replay::{NoteChange, Outcome};
 use crate::v1_reader::V1Op;
 
 /// What one note op writes.
-pub(super) struct NoteOp {
+pub(crate) struct NoteOp {
     /// The v1 item the op is about, when the replay knows it.
     pub item: Option<String>,
     /// The notes it writes.
@@ -29,7 +29,7 @@ pub(super) struct NoteOp {
 }
 
 /// The notes of one run's replay.
-pub(super) struct Notes {
+pub(crate) struct Notes {
     /// The v1 note ids that end redacted.
     redacted: HashSet<String>,
     /// The item of every note added so far, by v1 note id.
@@ -98,6 +98,6 @@ impl Notes {
 
 /// Whether `op` redacts a note: v1 folds a note's `set` of `deleted` into a tombstone, whatever
 /// its value.
-fn is_redaction(op: &V1Op) -> bool {
+pub(crate) fn is_redaction(op: &V1Op) -> bool {
     op.domain == "task" && op.target_kind == "note" && op.op_type == "set" && op.field == "deleted"
 }

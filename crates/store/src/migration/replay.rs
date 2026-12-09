@@ -31,10 +31,12 @@ use crate::write::{Write, WriteError};
 mod notes;
 mod resume;
 mod runs;
+mod withhold;
 
 pub use notes::{moved_notes, MovedNote, NoteChange};
 pub use resume::{notes_by_ticket, resume, Resumed, ShownNote};
 pub use runs::{end_run, runs, set_member, set_state, StoredRun};
+pub use withhold::{note_by_id, note_ids};
 
 /// The collection of a run.
 pub(super) const RUNS: &str = "migrationRun";
@@ -44,6 +46,8 @@ pub(super) const RECORDS: &str = "migrationRecord";
 pub(super) const NOTES: &str = "ticketsNote";
 /// The records by run, in position order.
 pub(super) const BY_RUN: &str = "byRun";
+/// A ticket's notes, oldest first.
+pub(super) const BY_TICKET: &str = "byTicket";
 /// The tickets by v1 id.
 const BY_V1_ID: &str = "byV1Id";
 /// The prefix that tells a v1 author from a member id (RFC 0002, "Who created a ticket").
@@ -315,7 +319,19 @@ pub async fn write(
     moved: &mut MovedTickets,
     replayed: Replayed,
 ) -> Result<(), ReplayError> {
+    write_withholding(opened, moved, replayed, &[]).await
+}
+
+/// [`write`], for a redaction that arrives late (NXS-187): the same change also withholds each
+/// note of `withhold` that moved with its text, with its `note_add`'s record ([`withhold`]).
+pub async fn write_withholding(
+    opened: &Opened,
+    moved: &mut MovedTickets,
+    replayed: Replayed,
+    withhold: &[NoteChange],
+) -> Result<(), ReplayError> {
     let space = repository(opened)?;
+    let withheld = withhold::Withheld::find(opened, &space, withhold).await?;
     let mut creates = replayed.changes.iter().filter(|c| c.create);
     let created = creates.next().map(|c| c.v1_id.clone());
     if creates.next().is_some() {
@@ -367,6 +383,7 @@ pub async fn write(
             for note in &replayed.notes {
                 notes.push((note.note.clone(), notes::create(w, note, &tickets)?));
             }
+            withheld.write(w)?;
             let ticket = replayed.ticket.as_ref().map(|v1_id| tickets[v1_id]);
             record(w, &replayed.record, run, ticket)?;
             w.update(RUNS, run, [("last", Value::from(replayed.record.position))])?;
