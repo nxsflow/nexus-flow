@@ -13,7 +13,6 @@
 /install.sh @cabcookie
 /Cargo.toml @cabcookie
 /Cargo.lock @cabcookie
-/agent-sidecar/package-lock.json @cabcookie
 /factory/GENESIS.md @cabcookie
 /factory/GOALS.md @cabcookie
 /factory/CONFIG.md @cabcookie

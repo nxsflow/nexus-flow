@@ -666,9 +666,9 @@ curl -fsSL https://nxsflow.com/nxs/install.sh | sh
   (302 → CloudFront tarball) + `.sha256` sidecar; **sha256 verification is mandatory**,
   minisign verification additionally if `minisign` is installed.
 - Installs to `${NXF_INSTALL_DIR:-$HOME/.local/bin}` (no sudo default): the `nxs` binary, the
-  `nxf`/`nxm`/`nxc` persona symlinks to it, and optionally (`NXF_INSTALL_RELAY=1`) `nxf-relay`;
-  checks PATH and otherwise prints the shell-profile line. No agent sidecar is placed — it lives
-  inside `nxs` (§5.2) — and a copy left there by 0.52.0/0.53.0 is removed.
+  `nxf`/`nxm`/`nxc` persona symlinks to it; checks PATH and otherwise prints the shell-profile
+  line. No agent sidecar is placed — it lives inside `nxs` (§5.2) — and a copy left there by
+  0.52.0/0.53.0 is removed.
 - Idempotent; `NXF_VERSION=0.2.0` pins a version (direct `download/<channel>/<v>/` path).
 
 ### 7.2 `nxs self-update`

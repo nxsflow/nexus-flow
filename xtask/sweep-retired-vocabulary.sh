@@ -357,9 +357,9 @@ VOCABULARY=(
   # still tells a reader to look in `~/Library/LaunchAgents` for something that is never written
   # there again. And the reader in question is often an agent, following a false map.
   #
-  # NOT on this list, deliberately: the bare word `launchd`. It is MORE live than before — the one
-  # background agent is a launchd agent, `crates/service/src/launchd.rs` is its home, and the guides
-  # explain it by name. A term on it would flag the survivor everywhere.
+  # NOT on this list, deliberately: the bare word `launchd`. v1's background service was a launchd
+  # agent until it left `v2` (NXS-195), and RFC 0008 still names it, since the move stops it. A
+  # term on it would flag that honest record everywhere.
   'LaunchdTimer'
   'NXC_TIMER=launchd'
   'TimerConfig::Launchd'
@@ -595,7 +595,7 @@ VOCABULARY=(
   # would flag that honest, live occurrence, the same reasoning that keeps `PRIME_WHEN_STUCK`'s
   # text off task 3's list above.
   # ---- THE SINGLE SessionStart HOOK SPLIT INTO ONE PER MODULE, nxf n2m6 + a2a1 -----------------
-  # `crates/nxs-init/src/assembler.rs` wired ONE SessionStart hook running `nxs prime`, promised as
+  # v1's agent-file assembler (`nxs-init`, which left `v2` in NXS-354) wired ONE SessionStart hook running `nxs prime`, promised as
   # "**exactly one**" in its module doc, in `HOOK_COMMAND`'s own doc and in spec §6.2 / TB-9. The
   # host truncates per hook OUTPUT at 10.240 B (2026-08-28 telemetry: 1.114 events / 947
   # transcripts; three ~8 KB hooks arrived whole, 24.127 B), so the wiring is now one entry per
@@ -995,6 +995,27 @@ VOCABULARY=(
   '--progress'
   'reply_progress'
   'ProgressReceipt'
+  # ---- v1's CRATES LEAVE v2 AT THE CUT-OVER, NXS-194, NXS-195 and NXS-354 ------------------------
+  # The crates go whole, so `cargo check` names nothing that still imports them; what rots is the
+  # prose and the paths that point at them. Each crate's path is the term: its package name also
+  # appears in the history this repository keeps on purpose (decisions, fragments, release notes).
+  'crates/cli/'
+  'crates/chat/'
+  'crates/fold-ddb/'
+  'crates/plugin-probe/'
+  'crates/sync/'
+  'crates/service/'
+  'crates/server/'
+  'crates/nxs-init/'
+  'crates/nxs-ui/'
+  'crates/guide/'
+  'crates/run-'
+  'agent-sidecar/'
+  'NXF_INSTALL_RELAY'
+  'nxs_sync::'
+  'nxs_service::'
+  'run-engine-determinism'
+  'layering check'
 )
 
 # ---- THE EXCLUSIONS, each with the reason it is not a defect ----------------------------------
@@ -1019,11 +1040,6 @@ EXCLUDE=(
   'require-green-ci.test.sh'     # GitHub's Actions API names its own payload `workflow_runs`, which
                         # is the same string chat's removed run table had. Nothing in that file has
                         # ever been about this vocabulary; it is a collision, not a leftover.
-  'crates/nxs-init/src/beads.rs'  # it has its OWN `HOOK_COMMAND`, and that one is LIVE: `bd prime`,
-                        # the beads hook this suite detects and rolls back. Same identifier, a
-                        # different constant in a different module, matched by the `HOOK_COMMAND`
-                        # term added for nxf n2m6 + a2a1. A collision, not a leftover — and it must
-                        # keep its name, since it is what `migrate_beads` greps settings.json for.
   'docs/superpowers/plans/'  # the SDD plan documents. Same REASON as `docs/specs/plans/` above —
                         # a plan records what was decided and measured on its date — but not the
                         # same standing: `docs/superpowers/` is untracked in this repo today, so
@@ -1037,7 +1053,7 @@ EXCLUDE=(
 # WORKFLOWS as well as a source tree, and four surviving workflows named them in comments — none
 # of which a sweep rooted only at source directories would ever have looked at. `infra` is gone
 # from the list for the plainer reason that the directory is gone.
-ROOTS=(crates xtask docs content agent-sidecar npm release .github examples tests changes
+ROOTS=(crates xtask docs content npm release .github tests changes
        README.md AGENTS.md CLAUDE.md NEXUS_MEMORY.md)
 
 # Every file this change opened: committed since BASE, staged, or dirty in the working tree.
