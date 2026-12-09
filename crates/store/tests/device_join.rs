@@ -126,7 +126,7 @@ fn a_device_that_belongs_to_an_account_is_refused_and_keeps_its_database() {
     ));
 
     assert!(
-        matches!(refused, Err(DeviceJoinError::InAccount)),
+        matches!(refused, Err(DeviceJoinError::InAccount { .. })),
         "{refused:?}"
     );
     assert_eq!(block_on(members::list(&setup.first())).unwrap(), before);

@@ -26,6 +26,23 @@ impl Engine {
         Ok(device_join::request(repository, &options.data, options.keys).await?)
     }
 
+    /// Opens this device's database for pairing as [`Engine::device_join_request`] does, but
+    /// leaves an account it holds (`nxs device join --request --leave-account`; RFC 0001,
+    /// "Sync"): a new database is opened for pairing beside it, in `device-<n>/`, which `nxs`
+    /// opens from then on, and the old one stays on the device untouched.
+    pub async fn device_join_leave_account(repository: &Path) -> Result<Joining, Error> {
+        Self::device_join_leave_account_with(repository, Options::from_env()?).await
+    }
+
+    /// [`Engine::device_join_leave_account`], in the data directory and with the keys `options`
+    /// names.
+    pub async fn device_join_leave_account_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<Joining, Error> {
+        Ok(device_join::request_beside(repository, &options.data, options.keys).await?)
+    }
+
     /// Completes this device's pairing with the `answer` [`Engine::device_pair`] gave on a device
     /// of the account, in the data directory from the environment, and returns its invitation,
     /// which now carries the account's certificate. An answer that is not this device's changes

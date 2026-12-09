@@ -310,7 +310,7 @@ fn session_kind(e: &SessionError) -> Kind {
 fn device_join_kind(e: &DeviceJoinError) -> Kind {
     match e {
         DeviceJoinError::Open(open) => open_kind(open),
-        DeviceJoinError::InAccount => Kind::Conflict,
+        DeviceJoinError::InAccount { .. } => Kind::Conflict,
         DeviceJoinError::NotAllowed { .. } => Kind::Forbidden,
         DeviceJoinError::NotRequested
         | DeviceJoinError::NotAnInvitation { .. }

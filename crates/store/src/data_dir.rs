@@ -130,9 +130,37 @@ impl DataDir {
         &self.root
     }
 
-    /// The device member's NoCentralDB database.
+    /// The device member's NoCentralDB database: the newest one, `device-<n>/` with the highest
+    /// `n`, once `nxs device join --request --leave-account` paired the device beside the account
+    /// it held, and `device/` until then (RFC 0001, "Sync", "The local data on disk").
     pub fn device(&self) -> PathBuf {
-        self.root.join("device")
+        match self.newest_beside() {
+            Some(n) => self.root.join(format!("device-{n}")),
+            None => self.root.join("device"),
+        }
+    }
+
+    /// Where the next device database goes beside the ones there are: `device-<n>/` with the next
+    /// free number, `device/` counting as the first, so the first one beside it is `device-2/`.
+    pub fn device_beside(&self) -> PathBuf {
+        let next = self.newest_beside().unwrap_or(1) + 1;
+        self.root.join(format!("device-{next}"))
+    }
+
+    /// The highest `n` of a folder `device-<n>/` in the directory; `None` when there is none.
+    fn newest_beside(&self) -> Option<u64> {
+        fs::read_dir(&self.root)
+            .ok()?
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let n = name.strip_prefix("device-")?;
+                n.bytes()
+                    .all(|b| b.is_ascii_digit())
+                    .then(|| n.parse().ok())?
+            })
+            .max()
     }
 
     /// The device member's own settings, `device.toml`: its relay and its last sync.
