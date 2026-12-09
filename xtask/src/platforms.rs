@@ -2,7 +2,8 @@
 //! four shipped platform keys.
 //!
 //! `release/platforms` is canonical. The key set was duplicated across the installer, the
-//! publish/promote scripts, the release-workflow build matrix, and the npx runner shim — each
+//! publish/promote scripts, the build matrices of the release and alpha workflows, and the npx
+//! runner shim — each
 //! independently maintained. This check reads the canonical file and asserts every copy agrees:
 //! the literal-list consumers (bash `PLATFORMS=(…)` arrays, the workflow matrix + `for p in …`
 //! loops) must equal the set exactly; the componentwise consumers (install.sh's `platform_for`,

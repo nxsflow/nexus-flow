@@ -612,7 +612,7 @@ mod tests {
         assert_eq!(env_release_tag(), None);
     }
 
-    /// The release workflow (NXS-358) calls `cargo xtask set-version <v>` in its build checkout
+    /// The alpha workflow (NXS-358) calls `cargo xtask set-version <v>` in its build checkout
     /// and `cargo xtask next-version --json` for the alpha (NXS-356).
     #[test]
     fn set_version_and_next_version_take_their_arguments() {
