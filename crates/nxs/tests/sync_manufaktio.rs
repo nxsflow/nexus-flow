@@ -122,6 +122,34 @@ fn a_relay_token_the_backend_refuses_with_403_fails_the_sync_at_once_with_sign_i
 }
 
 #[test]
+fn an_admission_refused_for_another_account_of_the_person_says_to_run_sign_in() {
+    let s = signed_in("sync-manufaktio-409");
+    s.fake.state.lock().unwrap().admission_error = Some((409, "RelayAdmissionOtherIdentity"));
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "30"]);
+
+    assert_ne!(out.code, 0);
+    assert_eq!(json(&out)["error"]["kind"], "refused", "{}", stdout(&out));
+    assert!(s.fake.methods().contains(&"relayApi.admission".to_owned()));
+    let msg = json(&out)["error"]["msg"].as_str().unwrap().to_owned();
+    assert!(msg.contains("run nxs sign-in"), "{msg}");
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
+#[test]
+fn an_admission_the_backend_could_not_give_does_not_send_the_person_to_sign_in() {
+    let s = signed_in("sync-manufaktio-refused");
+    s.fake.state.lock().unwrap().admission_error = Some((503, "Unavailable"));
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "30"]);
+
+    assert_eq!(json(&out)["error"]["kind"], "refused", "{}", stdout(&out));
+    let msg = json(&out)["error"]["msg"].as_str().unwrap().to_owned();
+    assert!(!msg.contains("nxs sign-in"), "{msg}");
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
+#[test]
 fn a_refresh_token_the_broker_refuses_fails_the_sync_with_sign_in_required() {
     let s = signed_in("sync-manufaktio-refresh");
     s.fake.state.lock().unwrap().refuse_refresh = true;

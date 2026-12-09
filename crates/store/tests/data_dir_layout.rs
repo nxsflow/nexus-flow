@@ -58,3 +58,33 @@ fn an_id_that_is_not_one_plain_name_is_refused_so_no_path_leaves_its_folder() {
         assert!(dir.migration(id).is_err(), "migration {id:?}");
     }
 }
+
+/// A data directory of its own at a fresh folder, which the test may fill.
+fn fresh(test: &str) -> (DataDir, PathBuf) {
+    let root = std::env::temp_dir().join(format!("nxs-layout-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let value = root.clone();
+    let dir = DataDir::resolve(Platform::current(), move |name| {
+        (name == "NXS_DATA_DIR").then(|| OsString::from(value.clone()))
+    })
+    .unwrap();
+    (dir, root)
+}
+
+#[test]
+fn the_device_opens_the_newest_device_database_and_the_next_goes_beside_it() {
+    let (dir, root) = fresh("newest");
+    assert_eq!(dir.device(), root.join("device"));
+    assert_eq!(dir.device_beside(), root.join("device-2"));
+
+    std::fs::create_dir_all(root.join("device")).unwrap();
+    std::fs::create_dir_all(root.join("device-2")).unwrap();
+    std::fs::create_dir_all(root.join("device-10")).unwrap();
+    std::fs::write(root.join("device-11"), "a file, not a database").unwrap();
+    std::fs::create_dir_all(root.join("device-x")).unwrap();
+
+    assert_eq!(dir.device(), root.join("device-10"));
+    assert_eq!(dir.device_beside(), root.join("device-11"));
+    std::fs::remove_dir_all(&root).unwrap();
+}

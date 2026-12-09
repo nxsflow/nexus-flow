@@ -106,17 +106,33 @@ pub fn run(
     }
     let token = relay_token(&host, &options)?;
     let engine = block_on(Engine::open_with(dir, options))?;
-    let engine = match token {
+    let engine = match &token {
         Some(token) => {
-            let admission = Arc::clone(&token);
+            let (url, admission) = (Arc::clone(token), Arc::clone(token));
             block_on(engine.with_relay(
-                move || token.url(),
+                move || url.url(),
                 move |identity| admission.admission(identity),
             ))?
         }
         None => engine,
     };
-    wait(engine, args)
+    wait(engine, args).map_err(|e| match &token {
+        Some(token) if e.kind == Kind::Refused && token.other_identity() => other_identity(e),
+        _ => e,
+    })
+}
+
+/// A `refused` whose admission manufakt.io's backend refused with 409
+/// `RelayAdmissionOtherIdentity`: the person's account is another device's, which `nxs sign-in`
+/// then reports as `pair` and `left_behind` (RFC 0001, "The backend's three calls"; NXS-408).
+fn other_identity(e: CliError) -> CliError {
+    CliError {
+        kind: e.kind,
+        msg: format!(
+            "{}; manufakt.io knows another account of yours, created on another device: run nxs sign-in to see how this device pairs into it",
+            e.msg
+        ),
+    }
 }
 
 /// The relay token of a device signed in to manufakt.io whose relay is its stage's; `None` for

@@ -25,6 +25,7 @@ use nocentraldb::{
 };
 
 use crate::data_dir::DataDir;
+use crate::device::DeviceSettings;
 use crate::members;
 use crate::model;
 use crate::open::{DeviceKeys, InitError};
@@ -86,8 +87,9 @@ pub struct DevicePaired {
 pub enum DeviceJoinError {
     /// The repository, the data directory or the database could not be opened.
     Open(InitError),
-    /// The device's database already belongs to an account.
-    InAccount,
+    /// The device's database already belongs to an account, whose identity it names where it
+    /// can be read: joining another account would leave it behind (RFC 0001, "Sync").
+    InAccount { identity: Option<String> },
     /// The device has no database waiting to be paired: run `nxs device join --request` first.
     NotRequested,
     /// The text is not an invitation.
@@ -104,12 +106,19 @@ impl fmt::Display for DeviceJoinError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DeviceJoinError::Open(e) => e.fmt(f),
-            DeviceJoinError::InAccount => f.write_str(
-                "this device already belongs to an account: only a device without a database joins one",
-            ),
-            DeviceJoinError::NotRequested => f.write_str(
-                "this device waits for no pairing: run nxs device join --request first",
-            ),
+            DeviceJoinError::InAccount { identity } => {
+                let account = match identity {
+                    Some(identity) => format!("an account of its own, {identity}"),
+                    None => "an account of its own".to_owned(),
+                };
+                write!(
+                    f,
+                    "this device already holds {account}: joining another account leaves it behind: it would stay on this device untouched, with every space it holds and everything written there, but nxs would no longer open it; to pair beside it anyway, run nxs device join --request --leave-account"
+                )
+            }
+            DeviceJoinError::NotRequested => {
+                f.write_str("this device waits for no pairing: run nxs device join --request first")
+            }
             DeviceJoinError::NotAnInvitation { message } => {
                 write!(f, "not an invitation: {message}")
             }
@@ -138,15 +147,43 @@ pub async fn request(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<Joining, DeviceJoinError> {
-    let db = open_waiting(dir, data, keys, true).await?;
+    let db = open_waiting(dir, data, &data.device(), keys, true).await?;
+    Ok(waiting(&db).await)
+}
+
+/// [`request`], for a device that leaves the account it holds (`nxs device join --request
+/// --leave-account`; RFC 0001, "Sync"): when the device's newest database belongs to an account,
+/// a new one is opened for pairing beside it, in [`DataDir::device_beside`], and the old one stays
+/// as it is, untouched; the last sync `device.toml` records goes with it. A device without an account, or one whose newest database already waits
+/// to be paired, requests as [`request`] does.
+pub async fn request_beside(
+    dir: &Path,
+    data: &DataDir,
+    keys: DeviceKeys,
+) -> Result<Joining, DeviceJoinError> {
+    match request(dir, data, keys.clone()).await {
+        Err(DeviceJoinError::InAccount { .. }) => {}
+        other => return other,
+    }
+    let db = open_waiting(dir, data, &data.device_beside(), keys, true).await?;
+    // The last sync `device.toml` records was the old database's; the new one has none yet.
+    let mut settings = DeviceSettings::read(data).map_err(InitError::Settings)?;
+    if settings.synced_at.take().is_some() {
+        settings.write(data).map_err(InitError::Settings)?;
+    }
+    Ok(waiting(&db).await)
+}
+
+/// What `nxs device join --request` returns for `db`, which waits to be paired.
+async fn waiting(db: &Db) -> Joining {
     let invitation = db.invitation().await.to_string();
-    Ok(Joining {
+    Joining {
         member_id: None,
         account_fingerprint: None,
         account_identity: None,
         state: JoinState::Waiting,
         invitation,
-    })
+    }
 }
 
 /// Completes the pairing of the new device in `data` with the `answer` a device of the account
@@ -157,7 +194,7 @@ pub async fn complete(
     keys: DeviceKeys,
     answer: &str,
 ) -> Result<Joining, DeviceJoinError> {
-    let db = open_waiting(dir, data, keys, false).await?;
+    let db = open_waiting(dir, data, &data.device(), keys, false).await?;
     let parsed: PairingAnswer =
         answer
             .trim()
@@ -167,7 +204,9 @@ pub async fn complete(
             })?;
     if let Err(e) = db.account().complete_pairing(&parsed).await {
         return Err(match e.code() {
-            ErrorCode::NotAllowed => DeviceJoinError::InAccount,
+            ErrorCode::NotAllowed => DeviceJoinError::InAccount {
+                identity: db.account().identity(),
+            },
             ErrorCode::InvalidValue | ErrorCode::InvalidCertificate => DeviceJoinError::Pairing {
                 message: e.to_string(),
             },
@@ -222,17 +261,18 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
     })
 }
 
-/// Opens the device's database in `data` as one waiting to be paired: creating it when `create`
-/// allows and there is none, and refusing one that belongs to an account.
+/// Opens the device database at `database` in `data` as one waiting to be paired: creating it
+/// when `create` allows and there is none, and refusing one that belongs to an account.
 async fn open_waiting(
     dir: &Path,
     data: &DataDir,
+    database: &Path,
     keys: DeviceKeys,
     create: bool,
 ) -> Result<Db, DeviceJoinError> {
     let root = RepoRoot::find(dir).map_err(InitError::from)?;
     root.check_data_dir(data).map_err(InitError::from)?;
-    let exists = data.device().exists();
+    let exists = database.exists();
     if !exists && !create {
         return Err(DeviceJoinError::NotRequested);
     }
@@ -241,15 +281,17 @@ async fn open_waiting(
         error,
     })?;
     // Only a new database is opened for pairing; one that exists keeps what it is, and is read.
-    let options = OpenOptions::new(model::LOCK).path(data.device());
+    let options = OpenOptions::new(model::LOCK).path(database);
     let options = if exists { options } else { options.pairing() };
-    let options = match keys {
+    let options = match keys.of(database) {
         DeviceKeys::KeyStore => options,
         DeviceKeys::File(file) => options.key_file(file),
     };
     let db = Db::open(options).await.map_err(InitError::from)?;
     if exists && belongs_to_account(&db).await? {
-        return Err(DeviceJoinError::InAccount);
+        return Err(DeviceJoinError::InAccount {
+            identity: db.account().identity(),
+        });
     }
     Ok(db)
 }
