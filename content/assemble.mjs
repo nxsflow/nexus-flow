@@ -10,11 +10,11 @@
 //
 // Inputs are the canonical, in-repo sources — the CI-drift-guarded terminal transcript, the
 // release-notes feed, and the same guide markdown the CLIs serve — so the web surface can never
-// drift stale-but-green from the CLI. Since 6j6v.9e3r there are THREE guide trees, one per building
-// block (crates/{cli,memory,chat}/docs/guide), and `buildDocs` reads them off the repo root; the
-// slug of a page is `<binary>-<topic>`, so the umbrella and the three blocks share one document
-// without colliding. Since 6j6v.1pxs a block reads from a SECOND source as well —
-// `content/docs-blocks/<block>/<locale>/` — for the pages the website carries and the CLI does not.
+// drift stale-but-green from the CLI. `buildDocs` reads each block's guide tree off the repo root,
+// and a SECOND source as well (6j6v.1pxs) — `content/docs-blocks/<block>/<locale>/` — for the pages
+// the website carries and the CLI does not; the slug of a page is `<block>-<topic>`, so the blocks
+// share one document without colliding. While v2 has no guide, the second source is all there is
+// (NXS-412).
 // Pure assembly here; validation is validate.mjs.
 //
 // Usage: node assemble.mjs [--out dir] [--channel stable|beta] [--base-path /nxs]

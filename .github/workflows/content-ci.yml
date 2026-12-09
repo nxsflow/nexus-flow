@@ -11,22 +11,14 @@ on:
   push:
     branches: [main]
     paths:
+      # The docs are read from content/docs-blocks alone while v2 has no guide tree (NXS-412).
       - "content/**"
-      # One guide tree per building block since 6j6v.9e3r — a topic added under ANY of
-      # them changes the published docs, so all three gate this workflow.
-      - "crates/cli/docs/guide/**"
-      - "crates/memory/docs/guide/**"
-      - "crates/chat/docs/guide/**"
       - "release-notes.json"
       - ".github/workflows/content-ci.yml"
   pull_request:
     paths:
+      # The docs are read from content/docs-blocks alone while v2 has no guide tree (NXS-412).
       - "content/**"
-      # One guide tree per building block since 6j6v.9e3r — a topic added under ANY of
-      # them changes the published docs, so all three gate this workflow.
-      - "crates/cli/docs/guide/**"
-      - "crates/memory/docs/guide/**"
-      - "crates/chat/docs/guide/**"
       - "release-notes.json"
       - ".github/workflows/content-ci.yml"
 
