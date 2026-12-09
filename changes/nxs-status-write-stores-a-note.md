@@ -1,7 +1,21 @@
 ---
-type: added
+type: feature
+tickets: [NXS-155]
 ---
-[en]
-`nxs status write <file | ->` stores the repository's status note from JSON in the draft's shape, as one change with its lines and the goals its health was computed from. It checks the note before it writes: the headline and each line are one line of at most 200 characters, the day, zone and period are valid, each ticket, decision and pull request a line names exists, no text holds a known secret pattern (`secret_in_note`), only pm, the owner or a developer writes (`status_writer_not_allowed`), a health that differs from the computed one says why (`health_override_needs_reason`), and the space is a repository space (`not_a_repository_space`). The health is computed again for the note's period, and the repository, the author and the goals are always nxs's own. A note is never edited: `corrects` names an earlier note of the same day. A second note of a day is written with a warning.
-[de]
-`nxs status write <file | ->` speichert die Statusnotiz des Repositorys aus JSON in der Form des Entwurfs, als eine Änderung mit ihren Zeilen und den Zielen, nach denen ihre Gesundheit berechnet wurde. Vor dem Schreiben prüft es die Notiz: Überschrift und jede Zeile sind eine Zeile von höchstens 200 Zeichen, Tag, Zeitzone und Zeitraum sind gültig, jedes genannte Ticket, jede Entscheidung und jeder Pull Request existiert, kein Text enthält ein bekanntes Geheimnis-Muster (`secret_in_note`), nur pm, der Owner oder ein Developer schreibt (`status_writer_not_allowed`), eine Gesundheit, die von der berechneten abweicht, nennt den Grund (`health_override_needs_reason`), und der Space ist ein Repository-Space (`not_a_repository_space`). Die Gesundheit wird für den Zeitraum der Notiz neu berechnet, und Repository, Autor und Ziele setzt immer nxs selbst. Eine Notiz wird nie bearbeitet: `corrects` nennt eine frühere Notiz desselben Tages. Eine zweite Notiz eines Tages wird mit einer Warnung geschrieben.
+`nxs status write <file | ->` stores the repository's status note, checked before it is written, and never edits a note once it is stored.
+
+## Problem
+A status note could be drafted but not stored: there was no command that wrote it to the repository space, and nothing checked a note before it was kept.
+
+## Use
+Run `nxs status write note.json`, or pipe the JSON in with `nxs status write -`. The JSON has the draft's shape, and the note is stored as one change with its lines and the goals its health was computed from. Before it writes, nxs checks the note:
+
+- the headline and each line are one line of at most 200 characters;
+- the day, zone and period are valid;
+- each ticket, decision and pull request a line names exists;
+- no text holds a known secret pattern (`secret_in_note`);
+- only pm, the owner or a developer writes (`status_writer_not_allowed`);
+- a health that differs from the computed one says why (`health_override_needs_reason`);
+- the space is a repository space (`not_a_repository_space`).
+
+The health is computed again for the note's period, and the repository, the author and the goals are always nxs's own. A note is never edited: to correct one, write a new note whose `corrects` names an earlier note of the same day. A second note of a day is written with a warning.
