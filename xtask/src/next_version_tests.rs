@@ -81,6 +81,17 @@ impl Repo {
         self.next_at(stage, "HEAD")
     }
 
+    fn notes(&self) -> Result<String> {
+        notes(
+            self.root(),
+            &Opts {
+                stage: Stage::Alpha,
+                head: "HEAD".into(),
+                index: "release-notes/index.json".into(),
+            },
+        )
+    }
+
     fn next_at(&self, stage: Stage, head: &str) -> Result<Answer> {
         compute(
             self.root(),
@@ -299,4 +310,68 @@ fn a_malformed_fragment_version_or_index_is_an_error_naming_the_file() {
         repo.next_at(Stage::Alpha, "no-such-ref").unwrap_err()
     );
     assert!(err.contains("no-such-ref"), "{err}");
+}
+
+#[test]
+fn the_notes_of_an_alpha_hold_its_fragments_as_they_stand_at_the_head() {
+    let repo = Repo::new("0.700.0");
+    repo.fragment("old", "feature");
+    repo.commit("old");
+    repo.tag("v0.700.0-alpha.1");
+    repo.fragment("new-fix", "fix");
+    repo.fragment("new-internal", "internal");
+    repo.commit("new");
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    // The working tree changes nothing.
+    repo.write("changes/new-fix.md", "no frontmatter\n");
+
+    let notes = notes(
+        repo.root(),
+        &Opts {
+            stage: Stage::Alpha,
+            head: head.trim().into(),
+            index: "release-notes/index.json".into(),
+        },
+    )
+    .unwrap();
+
+    assert!(
+        notes.starts_with("Alpha, not on any update channel. Previous alpha: v0.700.0-alpha.1.\n"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("## Fixes\n\n### NXS-356\n\nA summary.\n"),
+        "{notes}"
+    );
+    assert!(!notes.contains("## Features"), "{notes}");
+}
+
+#[test]
+fn an_alpha_that_is_skipped_has_no_notes() {
+    let repo = Repo::new("0.700.0");
+    repo.fragment("plumbing", "internal");
+    repo.commit("internal only");
+    let err = format!("{:#}", repo.notes().unwrap_err());
+    assert!(err.contains("no alpha follows"), "{err}");
+    assert!(err.contains("no fragment other than internal"), "{err}");
+}
+
+#[test]
+fn a_beta_has_no_raw_notes() {
+    let repo = Repo::new("0.700.0");
+    repo.fragment("f", "feature");
+    repo.commit("f");
+    let err = format!(
+        "{:#}",
+        notes(
+            repo.root(),
+            &Opts {
+                stage: Stage::Beta,
+                head: "HEAD".into(),
+                index: "release-notes/index.json".into(),
+            },
+        )
+        .unwrap_err()
+    );
+    assert!(err.contains("only an alpha"), "{err}");
 }
