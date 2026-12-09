@@ -6,7 +6,7 @@
 use std::fs;
 
 use crate::members::prime_block::{
-    parse, read, PrimeBlock, PrimeTickets, RoleFileError, RoleFileErrorCode,
+    parse, read, PrimeBlock, PrimeMode, PrimeTickets, RoleFileError, RoleFileErrorCode,
 };
 
 const FILE: &str = "factory/roles/coder.md";
@@ -44,6 +44,7 @@ fn the_rfcs_example_block_is_read() {
         Some(PrimeBlock {
             tickets: Some(PrimeTickets::Own),
             topics: topics(&["tickets", "rfc", "review"]),
+            ..PrimeBlock::default()
         })
     );
 }
@@ -55,6 +56,7 @@ fn next_takes_its_limit_and_is_seven_without_one() {
         Some(PrimeBlock {
             tickets: Some(PrimeTickets::Next { limit: 12 }),
             topics: Vec::new(),
+            ..PrimeBlock::default()
         })
     );
     assert_eq!(
@@ -62,6 +64,7 @@ fn next_takes_its_limit_and_is_seven_without_one() {
         Some(PrimeBlock {
             tickets: Some(PrimeTickets::Next { limit: 7 }),
             topics: Vec::new(),
+            ..PrimeBlock::default()
         })
     );
     assert_eq!(
@@ -85,6 +88,7 @@ fn every_key_is_optional_and_other_keys_than_prime_are_the_teams() {
         Some(PrimeBlock {
             tickets: None,
             topics: topics(&["review", "rfc"]),
+            ..PrimeBlock::default()
         })
     );
     assert_eq!(ok(&block("prime: {}\n")), Some(PrimeBlock::default()));
@@ -200,6 +204,7 @@ fn a_missing_role_file_is_role_file_missing_and_a_present_one_is_read() {
         Ok(Some(PrimeBlock {
             tickets: Some(PrimeTickets::Own),
             topics: Vec::new(),
+            ..PrimeBlock::default()
         }))
     );
 }
@@ -223,6 +228,54 @@ fn a_block_with_crlf_line_endings_is_read() {
         Some(PrimeBlock {
             tickets: Some(PrimeTickets::Own),
             topics: Vec::new(),
+            ..PrimeBlock::default()
         })
     );
+}
+
+#[test]
+fn genesis_and_goals_take_full_pointer_or_none() {
+    assert_eq!(
+        ok(&block(
+            "prime:\n  genesis: full\n  goals: pointer\n  tickets: next\n"
+        )),
+        Some(PrimeBlock {
+            tickets: Some(PrimeTickets::Next { limit: 7 }),
+            topics: Vec::new(),
+            genesis: Some(PrimeMode::Full),
+            goals: Some(PrimeMode::Pointer),
+        })
+    );
+    assert_eq!(
+        ok(&block("prime:\n  genesis: pointer\n  goals: full\n")),
+        Some(PrimeBlock {
+            genesis: Some(PrimeMode::Pointer),
+            goals: Some(PrimeMode::Full),
+            ..PrimeBlock::default()
+        })
+    );
+    assert_eq!(
+        ok(&block("prime:\n  genesis: none\n  goals: none\n")),
+        Some(PrimeBlock::default()),
+        "none prints no part, as no key does"
+    );
+}
+
+#[test]
+fn genesis_or_goals_other_than_full_pointer_or_none_is_invalid() {
+    for key in ["genesis", "goals"] {
+        for value in ["all", "Full", "true", "7", "[full]", ""] {
+            let error = invalid(&format!("prime:\n  {key}: {value}\n"));
+            assert!(
+                error.message.contains(&format!("prime.{key}")),
+                "{key}: {value}: {error:?}"
+            );
+            assert!(
+                error.message.contains("full, pointer or none"),
+                "says what it takes: {key}: {value}: {error:?}"
+            );
+        }
+    }
+    let error = invalid("prime:\n  genesis: full\n  goals: everything\n  tickets: own\n");
+    assert!(error.message.contains("prime.goals"), "{error:?}");
 }
