@@ -19,8 +19,8 @@
 //! Three decisions carry it:
 //!
 //! 1. THE LANE IS READ, NOT RESTATED. The package list comes out of `ci.yml`'s job — the same
-//!    single-source shape as the drift gates next to it. Dropping `-p nexus-chat` from the
-//!    workflow reddens this check instead of silently un-covering two tests. And the package list
+//!    single-source shape as the drift gates next to it. Dropping `-p nxs-service` from the
+//!    workflow reddens this check instead of silently un-covering its tests. And the package list
 //!    is only HALF of what decides coverage, so the lane's `cargo test` is read for scope too:
 //!    `--lib` or a libtest filter keeps every `-p` while dropping what actually runs, so a
 //!    narrowed lane fails here rather than reporting the coverage it no longer has.
@@ -1599,29 +1599,22 @@ jobs:
 
     // ---- against the real tree --------------------------------------------------------------
 
-    /// The gate is green on the repository it guards — and BOTH of the scanner's paths really
-    /// found something there, so a scanner that quietly reads nothing cannot pass for a clean
-    /// tree. (Sites, not tests: one module-level gate switches off nine tests at once.)
+    /// The gate is green on the repository it guards — and the scanner really found something
+    /// there, so a scanner that quietly reads nothing cannot pass for a clean tree. The `src` path
+    /// has no site in the real tree since `nexus-chat` left (NXS-194); the fixtures above hold it.
     #[test]
     fn the_real_tree_is_covered_and_the_scanner_really_read_it() {
         let root = repo_root();
         let sites = scan(&root).unwrap();
-        // A whole test target switched off by one inner attribute — the costliest shape…
+        // A whole test target switched off by one inner attribute — the costliest shape.
         assert!(
             sites
                 .iter()
-                .any(|s| s.path.ends_with("crates/nxs/tests/service_program.rs")),
-            "{sites:#?}"
-        );
-        // …and a single test gated beside its own `#[test]`, inside a `src` file.
-        assert!(
-            sites
-                .iter()
-                .any(|s| s.path.ends_with("crates/chat/src/timer.rs")),
+                .any(|s| s.path.ends_with("crates/service/tests/wake_release.rs")),
             "{sites:#?}"
         );
         let inventory = check(&root).unwrap();
-        assert!(inventory.sites >= 7, "{inventory}");
+        assert!(inventory.sites >= 2, "{inventory}");
     }
 
     /// The counter-proof the ticket's DoD asks for, in the cheap direction: drop a package from
@@ -1630,11 +1623,11 @@ jobs:
     fn dropping_a_package_from_the_real_lane_reddens_the_gate() {
         let root = repo_root();
         let ci = std::fs::read_to_string(root.join(CI_WORKFLOW)).unwrap();
-        let narrowed = ci.replace(" -p nexus-chat", "");
-        assert_ne!(narrowed, ci, "the lane no longer names -p nexus-chat");
+        let narrowed = ci.replace(" -p nxs-service", "");
+        assert_ne!(narrowed, ci, "the lane no longer names -p nxs-service");
         let lane = lane_packages(&narrowed).unwrap();
         let sites = scan(&root).unwrap();
         let err = verdict(&sites, &lane).unwrap_err().to_string();
-        assert!(err.contains("nexus-chat"), "{err}");
+        assert!(err.contains("nxs-service"), "{err}");
     }
 }
