@@ -1,0 +1,126 @@
+//! The screen of `nxs sync` (NXS-333, card B8): a first line like a traffic light, the member's
+//! fields aligned, then each space whose changes the relay refused, with what to do.
+
+use super::{Refused, Status};
+use crate::output::{Render, Style};
+
+/// 2026-12-05T12:00:00Z.
+const NOW: i64 = 1_796_472_000;
+
+fn style(color: bool, verbose: bool) -> Style {
+    Style {
+        color,
+        width: 100,
+        verbose,
+        now: NOW,
+    }
+}
+
+const MEMBER: &str = "a91f00000000000000000000000000000000000000000000000000000000ff02";
+const SPACE: &str = "9c1e0000000000000000000000000077";
+
+fn status(unconfirmed: u64, refused: Vec<Refused>) -> Status {
+    Status {
+        member: Some(MEMBER.to_owned()),
+        relay: Some("https://relay.example.dev".to_owned()),
+        sign_in: None,
+        unconfirmed,
+        synced_at: Some("2026-12-05T11:57:00Z".to_owned()),
+        refused,
+    }
+}
+
+fn not_a_member(changes: u64) -> Refused {
+    Refused {
+        space: SPACE.to_owned(),
+        code: "not_a_member".to_owned(),
+        changes,
+    }
+}
+
+#[test]
+fn refused_changes_turn_the_light_red_and_say_what_to_do() {
+    let screen = status(2, vec![not_a_member(2)]).pretty(&style(false, false));
+
+    assert_eq!(
+        screen,
+        "✗ 2 changes refused by the relay\n\
+         \n  member       a91f…02\
+         \n  relay        https://relay.example.dev\
+         \n  last sync    3 min ago\
+         \n  unconfirmed  2\n\
+         \n  refused  space 9c1e…  2 changes, first with not_a_member\
+         \n           they stay on this device; ask pm to add this member\n"
+    );
+}
+
+#[test]
+fn nothing_unconfirmed_is_in_sync_in_green() {
+    let screen = status(0, Vec::new()).pretty(&style(true, false));
+
+    assert_eq!(screen.lines().next(), Some("\x1b[32m✓ in sync\x1b[0m"));
+}
+
+#[test]
+fn unconfirmed_changes_are_yellow_and_one_is_singular() {
+    let many = status(3, Vec::new()).pretty(&style(true, false));
+    let one = status(1, Vec::new()).pretty(&style(false, false));
+
+    assert_eq!(
+        many.lines().next(),
+        Some("\x1b[33m○ 3 changes not confirmed yet\x1b[0m")
+    );
+    assert_eq!(one.lines().next(), Some("○ 1 change not confirmed yet"));
+}
+
+#[test]
+fn refused_is_red_with_colour() {
+    let screen = status(1, vec![not_a_member(1)]).pretty(&style(true, false));
+
+    assert_eq!(
+        screen.lines().next(),
+        Some("\x1b[31m✗ 1 change refused by the relay\x1b[0m")
+    );
+}
+
+#[test]
+fn without_a_relay_it_is_an_island_dimmed() {
+    let island = Status {
+        member: None,
+        relay: None,
+        sign_in: None,
+        unconfirmed: 0,
+        synced_at: None,
+        refused: Vec::new(),
+    };
+
+    let screen = island.pretty(&style(false, false));
+    let coloured = island.pretty(&style(true, false));
+
+    assert_eq!(
+        screen,
+        "island — no relay set\n\
+         \n  member       none yet\
+         \n  relay        none\
+         \n  last sync    never\
+         \n  unconfirmed  0\n"
+    );
+    assert_eq!(
+        coloured.lines().next(),
+        Some("\x1b[2misland — no relay set\x1b[0m")
+    );
+}
+
+#[test]
+fn verbose_shows_the_member_and_the_space_in_full() {
+    let screen = status(2, vec![not_a_member(2)]).pretty(&style(false, true));
+
+    assert!(
+        screen.contains(&format!("  member       {MEMBER}\n")),
+        "{screen}"
+    );
+    assert!(
+        screen.contains(&format!("  refused  space {SPACE}  2 changes")),
+        "{screen}"
+    );
+}

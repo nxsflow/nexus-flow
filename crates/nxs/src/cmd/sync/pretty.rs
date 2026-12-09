@@ -1,0 +1,93 @@
+//! The screen of `nxs sync` (NXS-333, card B8): a first line like a traffic light, the member's
+//! fields aligned, then each space whose changes the relay refused, with what to do.
+
+use super::{Refused, Status};
+use crate::cmd::pretty::{count, fields, short, space};
+use crate::output::Style;
+
+/// The indent of a refusal's second line, under its first's text.
+const UNDER_REFUSED: &str = "           ";
+
+/// `status` as the pretty format prints it.
+pub fn status(status: &Status, style: &Style) -> String {
+    let mut text = light(status, style);
+    text.push_str("\n\n");
+    let none = |what: &str| style.dim(what);
+    text.push_str(&fields(
+        style,
+        &[
+            (
+                "member",
+                status
+                    .member
+                    .as_deref()
+                    .map_or_else(|| none("none yet"), |m| short(style, m)),
+            ),
+            (
+                "relay",
+                status.relay.clone().unwrap_or_else(|| none("none")),
+            ),
+            (
+                "last sync",
+                status
+                    .synced_at
+                    .as_deref()
+                    .map_or_else(|| none("never"), |at| style.ago(at)),
+            ),
+            ("unconfirmed", status.unconfirmed.to_string()),
+        ],
+    ));
+    if status.sign_in == Some("required") {
+        text.push_str(&format!(
+            "\n  sign-in  {}\n",
+            style.dim("gone: run nxs sign-in again, so the relay takes your changes")
+        ));
+    }
+    if !status.refused.is_empty() {
+        text.push('\n');
+    }
+    for refused in &status.refused {
+        text.push_str(&format!(
+            "  refused  space {}  {}, first with {}\n",
+            space(style, &refused.space),
+            count(refused.changes, "change", "changes"),
+            refused.code
+        ));
+        text.push_str(&format!(
+            "{UNDER_REFUSED}{}\n",
+            style.dim(&what_to_do(refused))
+        ));
+    }
+    text
+}
+
+/// The first line: red when the relay refused changes, dim in an island, yellow while changes
+/// wait to be confirmed, and green in sync.
+fn light(status: &Status, style: &Style) -> String {
+    let refused: u64 = status.refused.iter().map(|r| r.changes).sum();
+    if refused > 0 {
+        style.failed(&format!(
+            "✗ {} refused by the relay",
+            count(refused, "change", "changes")
+        ))
+    } else if status.relay.is_none() {
+        style.dim("island — no relay set")
+    } else if status.unconfirmed > 0 {
+        style.caution(&format!(
+            "○ {} not confirmed yet",
+            count(status.unconfirmed, "change", "changes")
+        ))
+    } else {
+        style.ok("✓ in sync")
+    }
+}
+
+/// What a person does about a refusal, by the relay's code.
+fn what_to_do(refused: &Refused) -> String {
+    let next = match refused.code.as_str() {
+        "not_a_member" => "; ask pm to add this member",
+        "not_allowed" => "; add the account to the relay's allowlist: nxs account identity",
+        _ => "",
+    };
+    format!("they stay on this device{next}")
+}

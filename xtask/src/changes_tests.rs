@@ -283,8 +283,6 @@ fn one_shipping_path_among_exempt_ones_is_named_alone() {
 fn the_tests_of_a_consumed_surface_are_not_exempt() {
     for path in [
         "crates/facade/tests/validate.rs",
-        "crates/chat/tests/send.rs",
-        "crates/memory/tests/recall.rs",
         "crates/foundation/tests/store.rs",
     ] {
         let dir = pr_touching(&[path]);

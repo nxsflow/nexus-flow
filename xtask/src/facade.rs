@@ -366,15 +366,11 @@ mod tests {
     // ---- CONSUMED_SURFACES (the gate's reach, 6j6v.a7ce) ----
 
     #[test]
-    fn the_gate_covers_all_three_pinned_library_surfaces() {
-        // The reach IS the contract: a consumer pins these three in lockstep (spec §4.4), so a
-        // surface missing here is a surface nothing watches — the 2026-08-03 WorkflowStartRequest
-        // break got through exactly that way.
+    fn the_gate_covers_the_seam_alone() {
+        // v2's seam is the only crate an embedder links (RFC 0001, "The library seam"); v1's chat
+        // and memory surfaces ship from `main` only (NXS-194).
         let packages: Vec<&str> = CONSUMED_SURFACES.iter().map(|s| s.package).collect();
-        assert_eq!(
-            packages,
-            vec!["nexus-flow-facade", "nexus-chat", "nexus-memory"]
-        );
+        assert_eq!(packages, vec!["nexus-flow-facade"]);
     }
 
     #[test]
@@ -407,8 +403,6 @@ mod tests {
     #[test]
     fn touches_consumed_surface_matches_each_surface_and_the_critical_dirs() {
         assert!(touches_consumed_surface("crates/facade/src/validate.rs"));
-        assert!(touches_consumed_surface("crates/chat/src/facade.rs"));
-        assert!(touches_consumed_surface("crates/memory/src/facade.rs"));
         assert!(touches_consumed_surface("crates/facade/Cargo.toml"));
         // The whole substrate crate, not only the one file the two incidents happened to touch
         // (PR #315 review, Code Quality #2): the append-time attributability assert, the error
@@ -422,7 +416,8 @@ mod tests {
     fn touches_consumed_surface_ignores_unguarded_paths() {
         // A sibling crate whose name merely PREFIXES a guarded dir must not match (the trailing
         // slash), and neither must the rest of the workspace.
-        assert!(!touches_consumed_surface("crates/chat-extra/src/lib.rs"));
+        assert!(!touches_consumed_surface("crates/facade-extra/src/lib.rs"));
+        assert!(!touches_consumed_surface("crates/memory/src/facade.rs"));
         assert!(!touches_consumed_surface("crates/foundation-x/src/lib.rs"));
         assert!(!touches_consumed_surface("crates/core/src/lib.rs"));
         assert!(!touches_consumed_surface("xtask/src/facade.rs"));
@@ -445,10 +440,6 @@ mod tests {
                 "check-release",
                 "--package",
                 "nexus-flow-facade",
-                "--package",
-                "nexus-chat",
-                "--package",
-                "nexus-memory",
                 "--baseline-rev",
                 "v0.57.0",
             ]
@@ -588,5 +579,24 @@ mod tests {
         assert_eq!(got.tag, "v0.6.2");
         assert_eq!(got.axis, BumpAxis::Patch);
         assert!(got.axis.is_fail_closed());
+    }
+
+    // ---- line_baseline (the seam's line starts at 0.700.0, NXS-194) ----
+
+    #[test]
+    fn the_line_has_no_baseline_until_its_first_release() {
+        // v1's releases are another crate under the same name, and an alpha is no release.
+        let got = line_baseline(&tags(&["v0.224.0", "v0.225.0", "v0.700.0-alpha.3"]), "0.700.0")
+            .unwrap();
+        assert_eq!(got, None);
+    }
+
+    #[test]
+    fn the_line_compares_against_its_own_last_release() {
+        let got = line_baseline(&tags(&["v0.225.0", "v0.700.0", "v0.700.1"]), "0.700.2")
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.tag, "v0.700.1");
+        assert_eq!(got.axis, BumpAxis::Patch);
     }
 }

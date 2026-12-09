@@ -1,0 +1,66 @@
+//! A further device joins the developer's account on the seam (RFC 0001, "Joining a further
+//! device"): the counterparts of `nxs device join --request`, `nxs device pair` and `nxs device
+//! join --answer`. Requesting and completing run on the new device, which has no engine yet;
+//! pairing runs on an engine of a device of the account.
+
+use std::path::Path;
+
+use nexus_flow_store::device_account;
+use nexus_flow_store::device_join::{self, DevicePaired, Joining};
+
+use crate::engine::{Engine, Error, Options};
+
+impl Engine {
+    /// Opens this device's database for pairing, for the repository at or above `repository`,
+    /// in the data directory from the environment, and returns its invitation. A device whose
+    /// database already belongs to an account is refused, and nothing changes.
+    pub async fn device_join_request(repository: &Path) -> Result<Joining, Error> {
+        Self::device_join_request_with(repository, Options::from_env()?).await
+    }
+
+    /// [`Engine::device_join_request`], in the data directory and with the keys `options` names.
+    pub async fn device_join_request_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<Joining, Error> {
+        Ok(device_join::request(repository, &options.data, options.keys).await?)
+    }
+
+    /// Completes this device's pairing with the `answer` [`Engine::device_pair`] gave on a device
+    /// of the account, in the data directory from the environment, and returns its invitation,
+    /// which now carries the account's certificate. An answer that is not this device's changes
+    /// nothing, and the device still waits to be paired.
+    pub async fn device_join_complete(repository: &Path, answer: &str) -> Result<Joining, Error> {
+        Self::device_join_complete_with(repository, Options::from_env()?, answer).await
+    }
+
+    /// [`Engine::device_join_complete`], in the data directory and with the keys `options` names.
+    pub async fn device_join_complete_with(
+        repository: &Path,
+        options: Options,
+        answer: &str,
+    ) -> Result<Joining, Error> {
+        Ok(device_join::complete(repository, &options.data, options.keys, answer).await?)
+    }
+
+    /// Pairs the device of `invitation` into this device's account, and returns the answer it
+    /// completes its pairing with. NoCentralDB adds it, as admin, to every space where this
+    /// device is an admin.
+    pub async fn device_pair(&self, invitation: &str) -> Result<DevicePaired, Error> {
+        Ok(device_join::pair(&self.opened, invitation).await?)
+    }
+
+    /// The identity of the account this device's database holds, in the data directory and with
+    /// the keys `options` names, outside any repository; `None` when the device has no database
+    /// yet or waits to be paired. It never creates a database.
+    pub async fn device_account_with(options: Options) -> Result<Option<String>, Error> {
+        Ok(device_account::identity(&options.data, options.keys).await?)
+    }
+
+    /// Opens this device's database, creating it and its account when there is none, and gives
+    /// the account's identity: what `nxs sign-in` does when manufakt.io's backend knows no
+    /// account for the person and the device holds none (RFC 0001, "Sync").
+    pub async fn device_account_create_with(options: Options) -> Result<Option<String>, Error> {
+        Ok(device_account::create(&options.data, options.keys).await?)
+    }
+}
