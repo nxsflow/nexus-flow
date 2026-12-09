@@ -14,6 +14,7 @@ mod facade;
 mod fragments;
 mod layering;
 mod macos_tests;
+mod alpha_notes;
 mod next_version;
 mod platforms;
 mod release_version;
