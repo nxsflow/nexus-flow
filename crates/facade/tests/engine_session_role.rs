@@ -244,6 +244,7 @@ fn a_role_session_gets_its_role_files_prime_block_or_the_error_reading_it() {
         Some(PrimeBlock {
             tickets: Some(PrimeTickets::Next { limit: 12 }),
             topics: vec!["review".to_owned(), "all".to_owned()],
+            ..PrimeBlock::default()
         })
     );
     assert_eq!(pm.role_file_error, None);

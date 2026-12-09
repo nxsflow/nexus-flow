@@ -1,5 +1,5 @@
 //! `nxs prime` (RFC 0003, "`nxs prime`"): what a session reads before it starts, and again after
-//! its context is compacted. It has four parts, in this order.
+//! its context is compacted. It has six parts, in this order.
 //!
 //! **The usage**, through `Engine::usage`: one fixed text per module, compiled into the binary, under the
 //! key `usage` in JSON and the heading "Using nxs" in Markdown. It is the same with or without a
@@ -10,9 +10,13 @@
 //! in JSON and under the heading "Role" in Markdown. The record is the only source. A device, a
 //! session without a record and a record without a role get no role block, and the keys are
 //! absent. With a role block, the role file's `prime` block in the working tree chooses the
-//! tickets part and the topics of the decisions part; a missing role file or an invalid block
-//! adds `role_file_error` after `ticket_key`, as the Markdown's last "Role" line, and the output
-//! has no tickets part and every decision in force.
+//! genesis, goals and tickets parts and the topics of the decisions part; a missing role file or
+//! an invalid block adds `role_file_error` after `ticket_key`, as the Markdown's last "Role"
+//! line, and the output has none of those parts and every decision in force.
+//!
+//! **The genesis and the goals** ([`factory_text`]), when the block names them `full` or
+//! `pointer`: `factory/GENESIS.md` and `factory/GOALS.md`, in full or as a pointer, under the
+//! keys `genesis` and `goals` in JSON and the headings "Genesis" and "Goals in focus" in Markdown.
 //!
 //! **The tickets** ([`tickets`]), when the block names `tickets`: what `nxs ticket next --limit
 //! <limit>` or `nxs ticket show <ticket_key>` prints, under the key `tickets` in JSON and the
@@ -30,6 +34,7 @@ use std::path::Path;
 use nexus_flow_facade::{DataDirError, Engine, Options, SessionRole};
 use serde::Serialize;
 
+mod factory_text;
 mod tickets;
 mod topics;
 mod usage;
@@ -41,16 +46,24 @@ use crate::error::CliError;
 use crate::output::{Render, Style};
 
 /// What `nxs prime` prints: `{ "usage": [ … ], "role": …, "role_file": …, "ticket": …,
-/// "ticket_key": …, "role_file_error": …, "tickets": …, "decision_topics": [ … ], "decisions":
-/// [ … ] }` in JSON, the role keys only with a role block, `role_file_error` only when the role
-/// file gave no block, `tickets` only when the block names them, `decision_topics` only with a
-/// topic filter; in Markdown the usage under "Using nxs", the role block under "Role", the tickets
-/// under "Next tickets" or "Your ticket", then the index lines under "Decisions in force".
+/// "ticket_key": …, "role_file_error": …, "genesis": …, "goals": …, "tickets": …,
+/// "decision_topics": [ … ], "decisions": [ … ] }` in JSON, the role keys only with a role block,
+/// `role_file_error` only when the role file gave no block, `genesis`, `goals` and `tickets` only
+/// when the block names them, `decision_topics` only with a topic filter; in Markdown the usage
+/// under "Using nxs", the role block under "Role", the genesis under "Genesis", the goals under
+/// "Goals in focus", the tickets under "Next tickets" or "Your ticket", then the index lines
+/// under "Decisions in force".
 #[derive(Debug, Serialize)]
 pub struct Prime {
     usage: Vec<usage::Usage>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     role: Option<Role>,
+    /// `factory/GENESIS.md`, as the role file's `prime` block chooses; absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    genesis: Option<factory_text::FactoryText>,
+    /// The goals in focus, as the role file's `prime` block chooses; absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    goals: Option<factory_text::FactoryText>,
     /// The tickets part the role file's `prime` block chooses; absent without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     tickets: Option<tickets::Tickets>,
@@ -139,12 +152,17 @@ impl Render for Prime {
             Some(role) => format!("{}\n", role.markdown()),
             None => String::new(),
         };
+        let texts: String = [&self.genesis, &self.goals]
+            .into_iter()
+            .flatten()
+            .map(|part| format!("{}\n", part.markdown()))
+            .collect();
         let tickets = match &self.tickets {
             Some(tickets) => format!("{}\n", tickets.markdown()),
             None => String::new(),
         };
         let usage = usage::markdown(&self.usage);
-        let mut text = format!("{usage}{role}{tickets}# Decisions in force\n");
+        let mut text = format!("{usage}{role}{texts}{tickets}# Decisions in force\n");
         if let Some(applied) = &self.decision_topics {
             text.push('\n');
             text.push_str(&topics::markdown(applied));
@@ -158,13 +176,18 @@ impl Render for Prime {
     }
 
     /// The usage under "Using nxs", the role block under "Role", one labelled row per field, the
-    /// tickets part under its heading, then the decisions in force as `nxs decision list
+    /// genesis, goals and tickets parts under their headings, then the decisions in force as `nxs decision list
     /// --current` prints them for a person.
     fn pretty(&self, style: &Style) -> String {
         let role = match &self.role {
             Some(role) => format!("{}\n", role.pretty(style)),
             None => String::new(),
         };
+        let texts: String = [&self.genesis, &self.goals]
+            .into_iter()
+            .flatten()
+            .map(|part| format!("{}\n", part.pretty(style)))
+            .collect();
         let tickets = match &self.tickets {
             Some(tickets) => format!("{}\n", tickets.pretty(style)),
             None => String::new(),
@@ -175,12 +198,13 @@ impl Render for Prime {
             let heading = decisions.find('\n').map_or(decisions.len(), |at| at + 1);
             decisions.insert_str(heading, &topics::pretty(applied, style));
         }
-        format!("{usage}{role}{tickets}{decisions}")
+        format!("{usage}{role}{texts}{tickets}{decisions}")
     }
 }
 
-/// The usage, then the session's role block, the tickets part and the decisions in force from the
-/// local copy, as the role file's `prime` block chooses them.
+/// The usage, then the session's role block, the genesis and goals from the working tree, the
+/// tickets part and the decisions in force from the local copy, as the role file's `prime` block
+/// chooses them.
 pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
@@ -196,10 +220,19 @@ pub fn run(
         .and_then(|s| Some((s, s.prime.as_ref()?.tickets?)))
         .map(|(role, chosen)| tickets::Tickets::read(&engine, chosen, role))
         .transpose()?;
+    let prime = session.as_ref().and_then(|s| s.prime.as_ref());
+    let genesis = prime
+        .and_then(|p| p.genesis)
+        .map(|mode| factory_text::FactoryText::genesis(dir, mode));
+    let goals = prime
+        .and_then(|p| p.goals)
+        .map(|mode| factory_text::FactoryText::goals(dir, mode));
     let rules = block_on(engine.rules_in_force(decision_topics.as_deref().unwrap_or_default()))?;
     Ok(Prime {
         usage: Engine::usage().iter().map(usage::Usage::from).collect(),
         role: session.as_ref().map(Role::from),
+        genesis,
+        goals,
         tickets,
         decision_topics,
         decisions: index(&engine, rules)?,
@@ -225,6 +258,8 @@ mod tests {
         Prime {
             usage: Vec::new(),
             role,
+            genesis: None,
+            goals: None,
             tickets: None,
             decision_topics: None,
             decisions: List {
@@ -329,6 +364,42 @@ mod tests {
             "Role\n\
              \x20 role       coder\n\
              \x20 role file  factory/roles/coder.md\n\
+             \n\
+             Your ticket\n\
+             The role record names no ticket.\n\
+             \n\
+             Decisions in force (0)\n"
+        );
+    }
+
+    #[test]
+    fn the_screen_shows_genesis_and_goals_between_the_role_block_and_the_tickets() {
+        let mut primed = prime(Some(coder(None, None)));
+        primed.genesis = Some(factory_text::FactoryText::genesis(
+            Path::new("/nonexistent-nxs-prime"),
+            nexus_flow_facade::PrimeMode::Pointer,
+        ));
+        primed.goals = Some(factory_text::FactoryText::goals(
+            Path::new("/nonexistent-nxs-prime"),
+            nexus_flow_facade::PrimeMode::Pointer,
+        ));
+        primed.tickets = Some(tickets::Tickets::Own {
+            ticket: None,
+            absent: tickets::Absent::NotNamed,
+        });
+        let screen = primed.pretty(&plain());
+
+        assert_eq!(
+            after_usage(&screen),
+            "Role\n\
+             \x20 role       coder\n\
+             \x20 role file  factory/roles/coder.md\n\
+             \n\
+             Genesis\n\
+             Read factory/GENESIS.md.\n\
+             \n\
+             Goals in focus\n\
+             Read factory/GOALS.md.\n\
              \n\
              Your ticket\n\
              The role record names no ticket.\n\

@@ -1,13 +1,15 @@
 //! The role file's `prime` block (RFC 0003, "`nxs prime`"): the front matter of
 //! `factory/roles/<role>.md` in the working tree, read only at its key `prime`, which chooses the
-//! tickets part and the topics of the decisions part of `nxs prime`. It is the one place
+//! genesis part, the goals part, the tickets part and the topics of the decisions part of
+//! `nxs prime`. It is the one place
 //! nexus-flow reads inside the factory's files (RFC 0006, "The factory's files").
 //!
 //! **Where the block is.** The file's first line is exactly `---`, and the block ends at the next
 //! line that is exactly `---`. A file whose first line is anything else has no block.
 //!
 //! **What it holds.** A YAML mapping; only its key `prime` is read, and a block without `prime`
-//! counts as no block. `prime` is a mapping with the optional keys `tickets` (`next` or `own`),
+//! counts as no block. `prime` is a mapping with the optional keys `genesis` and `goals` (each
+//! `full`, `pointer` or `none`, where `none` is as if the key were absent), `tickets` (`next` or `own`),
 //! `limit` (1 to 100, only with `tickets: next`, 7 when absent) and `topics` (one or more
 //! lowercase tags), and no others.
 //!
@@ -33,6 +35,19 @@ pub struct PrimeBlock {
     pub tickets: Option<PrimeTickets>,
     /// The block's `topics`, as written; empty without `topics`.
     pub topics: Vec<String>,
+    /// How the block's `genesis` prints `factory/GENESIS.md`; `None` with `none` or without it.
+    pub genesis: Option<PrimeMode>,
+    /// How the block's `goals` prints the goals in focus; `None` with `none` or without it.
+    pub goals: Option<PrimeMode>,
+}
+
+/// How a `prime` block's `genesis` or `goals` prints its part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimeMode {
+    /// `full`: the part's text in full.
+    Full,
+    /// `pointer`: one line naming where the session reads it.
+    Pointer,
 }
 
 /// The tickets part a `prime` block chooses.
@@ -155,22 +170,20 @@ fn prime_of(file: &str, prime: &Value) -> Result<PrimeBlock, RoleFileError> {
     };
     for key in prime.keys() {
         match key.as_str() {
-            Some("tickets" | "limit" | "topics") => {}
+            Some("genesis" | "goals" | "tickets" | "limit" | "topics") => {}
             Some(key) => {
                 return Err(invalid(
                     file,
-                    format_args!(
-                        "prime.{key} is not a key of prime: it takes tickets, limit and topics"
-                    ),
+                    format_args!("prime.{key} is not a key of prime: it takes {KEYS}"),
                 ))
             }
             None => {
                 return Err(invalid(
                     file,
                     format_args!(
-                    "prime has a key that is {}, not a name: it takes tickets, limit and topics",
-                    kind(key)
-                ),
+                        "prime has a key that is {}, not a name: it takes {KEYS}",
+                        kind(key)
+                    ),
                 ))
             }
         }
@@ -217,7 +230,35 @@ fn prime_of(file: &str, prime: &Value) -> Result<PrimeBlock, RoleFileError> {
         None => Vec::new(),
         Some(topics) => topics_of(file, topics)?,
     };
-    Ok(PrimeBlock { tickets, topics })
+    let genesis = mode_of(file, prime, "genesis")?;
+    let goals = mode_of(file, prime, "goals")?;
+    Ok(PrimeBlock {
+        tickets,
+        topics,
+        genesis,
+        goals,
+    })
+}
+
+/// The keys `prime` takes, as the messages name them.
+const KEYS: &str = "genesis, goals, tickets, limit and topics";
+
+/// The mode of `prime`'s `key`, `genesis` or `goals`: `None` with `none` or without the key.
+fn mode_of(
+    file: &str,
+    prime: &serde_yaml::Mapping,
+    key: &str,
+) -> Result<Option<PrimeMode>, RoleFileError> {
+    match prime.get(key) {
+        None => Ok(None),
+        Some(Value::String(s)) if s == "full" => Ok(Some(PrimeMode::Full)),
+        Some(Value::String(s)) if s == "pointer" => Ok(Some(PrimeMode::Pointer)),
+        Some(Value::String(s)) if s == "none" => Ok(None),
+        Some(other) => Err(invalid(
+            file,
+            format_args!("prime.{key} is {}, not full, pointer or none", shown(other)),
+        )),
+    }
 }
 
 /// The two values of `tickets`.

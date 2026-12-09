@@ -44,7 +44,7 @@ pub use nexus_flow_store::goals::{
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::SessionVarError;
 pub use nexus_flow_store::members::prime_block::{
-    PrimeBlock, PrimeTickets, RoleFileError, RoleFileErrorCode,
+    PrimeBlock, PrimeMode, PrimeTickets, RoleFileError, RoleFileErrorCode,
 };
 pub use nexus_flow_store::members::{Member, MemberError, MemberKind, SessionRole, TicketRef};
 pub use nexus_flow_store::repo_root::RootError;
