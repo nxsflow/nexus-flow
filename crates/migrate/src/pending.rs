@@ -11,5 +11,7 @@ pub const RUN_ELSEWHERE: Option<&str> = None;
 pub const DECISION_FILE_INVALID: Option<&str> = None;
 
 /// A repository that holds decision files and no v1 workspace: RFC 0008 refuses
-/// `nothing_to_migrate` only when both are missing, and has no run for the files alone.
+/// `nothing_to_migrate` only when both are missing, and has no run for the files alone: NXS-393.
+/// The refusal is `CommandError::DecisionFilesOnly`, raised in one place, `command::target`, where
+/// a run of the files alone would start once the owner decides one.
 pub const DECISION_FILES_ONLY: Option<&str> = None;
