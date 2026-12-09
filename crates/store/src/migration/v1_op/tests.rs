@@ -26,7 +26,13 @@ fn canonical(value: Option<&[u8]>, lamport: i64, site: i64) -> Vec<u8> {
     field(&mut out, b"op-9");
     field(&mut out, &lamport.to_be_bytes());
     field(&mut out, &site.to_be_bytes());
-    for f in [&b"task"[..], b"edge", b"ab.1\x1fab.2\x1fdep", b"present", b"add"] {
+    for f in [
+        &b"task"[..],
+        b"edge",
+        b"ab.1\x1fab.2\x1fdep",
+        b"present",
+        b"add",
+    ] {
         field(&mut out, f);
     }
     match value {
