@@ -135,9 +135,11 @@ echo "proven-tree.sh"
 good_fixtures
 decide push refs/heads/v2
 expect_proven "a push to v2 whose tree a green full PR run of the merged PR recorded is proven"
-grep -qF "name=ci-tested-tree-$TREE" "$WORK/fx/calls" \
-  && ok "the artifact is looked up by the pushed commit's tree" \
-  || bad "the artifact lookup does not name the tree: $(cat "$WORK/fx/calls")"
+if grep -qF "name=ci-tested-tree-$TREE" "$WORK/fx/calls"; then
+  ok "the artifact is looked up by the pushed commit's tree"
+else
+  bad "the artifact lookup does not name the tree: $(cat "$WORK/fx/calls")"
+fi
 
 good_fixtures
 decide push refs/heads/main
@@ -148,16 +150,18 @@ expect_proven "a push to main is proven the same way"
 set +e
 NAME="$(cd "$REPO" && bash "$SCRIPT" artifact-name 2>&1)"
 set -e
-[ "$NAME" = "ci-tested-tree-$TREE" ] \
-  && ok "artifact-name prints the name of HEAD's tree" \
-  || bad "artifact-name printed '$NAME', want ci-tested-tree-$TREE"
+if [ "$NAME" = "ci-tested-tree-$TREE" ]; then
+  ok "artifact-name prints the name of HEAD's tree"
+else
+  bad "artifact-name printed '$NAME', want ci-tested-tree-$TREE"
+fi
 
 # ---- which runs may be proven ----------------------------------------------------------------------
 
 good_fixtures
 decide pull_request refs/pull/42/merge
 expect_full "a pull_request run is never proven" "only a push"
-[ ! -s "$WORK/fx/calls" ] && ok "a pull_request run asks GitHub nothing" || bad "a pull_request run called gh"
+if [ ! -s "$WORK/fx/calls" ]; then ok "a pull_request run asks GitHub nothing"; else bad "a pull_request run called gh"; fi
 
 good_fixtures
 decide workflow_dispatch refs/heads/v2
@@ -261,9 +265,11 @@ OUT="$(cd "$REPO" && GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/v2 GITHUB_SHA=
   GITHUB_REPOSITORY=o/r bash "$SCRIPT" decide 2>&1)"
 RC=$?
 set -e
-[ "$RC" = 2 ] && grep -q "GITHUB_OUTPUT" <<<"$OUT" \
-  && ok "decide without GITHUB_OUTPUT is an error, not a silent verdict" \
-  || bad "decide without GITHUB_OUTPUT: rc=$RC $OUT"
+if [ "$RC" = 2 ] && grep -q "GITHUB_OUTPUT" <<<"$OUT"; then
+  ok "decide without GITHUB_OUTPUT is an error, not a silent verdict"
+else
+  bad "decide without GITHUB_OUTPUT: rc=$RC $OUT"
+fi
 
 echo
 echo "$PASS passed, $FAIL failed"
