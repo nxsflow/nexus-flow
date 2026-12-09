@@ -81,6 +81,7 @@ pub struct Refused {
 /// Runs `nxs sync` in `dir`.
 pub fn run(
     dir: &Path,
+    _host: std::sync::Arc<dyn crate::manufaktio::Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: SyncArgs,
 ) -> Result<Status, CliError> {

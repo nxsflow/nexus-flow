@@ -80,8 +80,8 @@ fn sign_in_uses_pkce_through_the_browser_keeps_the_refresh_token_and_creates_the
     let at = |key: &str| text.find(&format!("\"{key}\":")).expect(key);
     assert!(
         at("stage") < at("account_identity")
-            && at("account_identity") < at("account\"")
-            && at("account\"") < at("left_behind"),
+            && at("account_identity") < at("account")
+            && at("account") < at("left_behind"),
         "{text}"
     );
 
