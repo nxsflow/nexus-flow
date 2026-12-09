@@ -44,6 +44,8 @@ pub struct State {
     pub refuse_refresh: bool,
     /// Whether the person denies the sign-in in the browser.
     pub deny: bool,
+    /// Whether the broker cannot be reached: its discovery document answers 503.
+    pub broker_down: bool,
     /// How long a relay token lives, in milliseconds.
     pub token_lifetime_ms: u64,
     pub authorize: Vec<BTreeMap<String, String>>,
@@ -83,6 +85,7 @@ impl Manufaktio {
             token_status: None,
             refuse_refresh: false,
             deny: false,
+            broker_down: false,
             token_lifetime_ms: 900_000,
             authorize: Vec::new(),
             token_requests: Vec::new(),
@@ -277,6 +280,9 @@ fn route(
     base: &str,
 ) -> Response {
     match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/.well-known/openid-configuration") if state.lock().unwrap().broker_down => {
+            Response::json(503, json!({}))
+        }
         ("GET", "/.well-known/openid-configuration") => Response::json(
             200,
             json!({
