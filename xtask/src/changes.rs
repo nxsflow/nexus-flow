@@ -229,6 +229,7 @@ const SHIPS_THOUGH_BELOW_AN_EXEMPT_DIR: &[&str] = &[
     // Every workflow that can publish — `contents`, `id-token` or `packages: write`, or callable
     // by one. `every_publishing_workflow_is_carved_out` keeps this in step with the workflows.
     ".github/workflows/release.yml",
+    ".github/workflows/alpha.yml",
     ".github/workflows/promote.yml",
     ".github/workflows/publish-content.yml",
     // The gate's own definition. Moving the boundary is a decision about what counts as product
