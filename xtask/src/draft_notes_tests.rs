@@ -117,7 +117,12 @@ fn the_first_beta_gets_the_skeleton_in_the_owners_order() {
         None,
         "You can try a thing.\nIt is new.",
     );
-    repo.fragment("b-the-old-flag-goes", "breaking", None, "The old flag goes.");
+    repo.fragment(
+        "breaking-the-old-flag",
+        "breaking",
+        None,
+        "The old flag goes.",
+    );
     repo.fragment("c-old-bug", "fix", Some("0.225.0"), "An old bug is gone.");
     repo.fragment("d-cycle-bug", "fix", Some("cycle"), "A cycle bug is gone.");
     repo.fragment("e-internal", "internal", None, "Nobody sees this.");
@@ -155,15 +160,15 @@ Problem of a-thing-to-try.
 
 Use of a-thing-to-try.
 
-## The old flag goes
+## Breaking the old flag
 
 The old flag goes.
 
-Problem of b-the-old-flag-goes.
+Problem of breaking-the-old-flag.
 
-Use of b-the-old-flag-goes.
+Use of breaking-the-old-flag.
 
-**Migration.** Migration of b-the-old-flag-goes.
+**Migration.** Migration of breaking-the-old-flag.
 
 ## Fixed bugs
 
@@ -287,7 +292,12 @@ fn a_later_beta_keeps_the_curated_notes_and_gets_the_changes_since_the_beta_befo
     let curated = "## New in this version\n\n- Curated.\n\n## Known issues\n\n- None known.\n";
     repo.write("release-notes/0.700.0.md", curated);
     repo.fragment("b-feature", "feature", None, "A second feature.");
-    repo.fragment("c-fix", "fix", Some("0.700.0-beta.1"), "A beta 1 bug is gone.");
+    repo.fragment(
+        "c-fix",
+        "fix",
+        Some("0.700.0-beta.1"),
+        "A beta 1 bug is gone.",
+    );
     repo.fragment("d-internal", "internal", None, "Nobody sees this.");
     repo.commit("after beta 1");
 
@@ -326,7 +336,12 @@ fn the_first_beta_refuses_to_overwrite_notes_that_exist() {
 fn a_stable_over_the_beta_notes_redrafts_the_fixed_bugs_and_drops_the_changes_since_beta() {
     let repo = Repo::new();
     repo.index(&["0.700.0-beta.1", "0.700.0"]);
-    repo.fragment("a-stable-bug", "fix", Some("0.700.0"), "A stable bug is gone.");
+    repo.fragment(
+        "a-stable-bug",
+        "fix",
+        Some("0.700.0"),
+        "A stable bug is gone.",
+    );
     repo.fragment(
         "b-beta-bug",
         "fix",

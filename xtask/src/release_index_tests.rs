@@ -95,6 +95,11 @@ fn the_committed_index_parses_and_every_entry_has_its_notes_file() {
     let text = std::fs::read_to_string(root.join("release-notes/index.json")).unwrap();
     for entry in parse(&text).unwrap() {
         let file = root.join(format!("release-notes/{}.md", entry.version.plain()));
-        assert!(file.is_file(), "{} has no {}", entry.version, file.display());
+        assert!(
+            file.is_file(),
+            "{} has no {}",
+            entry.version,
+            file.display()
+        );
     }
 }

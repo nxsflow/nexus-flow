@@ -193,7 +193,6 @@ pub struct Fragment {
 impl Fragment {
     /// The body of `wanted`, when the fragment has that section. The release notes (NXS-359)
     /// read the sections through it.
-    #[allow(dead_code)]
     pub fn section(&self, wanted: Section) -> Option<&str> {
         self.sections
             .iter()

@@ -382,7 +382,7 @@ fn main() -> Result<()> {
                 println!("skip: {}", answer.reason.as_deref().unwrap_or_default());
             }
         }
-        Command::DraftNotes(args) => println!("{}", draft_notes::draft(&root, &args)?.summary),
+        Command::DraftNotes(args) => draft_notes::run(&root, &args)?,
         Command::Changelog(cmd) => run_changelog(&root, cmd)?,
         Command::Changes(ChangesCmd::Check { base, labels }) => {
             let labels: Vec<String> = labels
