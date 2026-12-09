@@ -63,3 +63,74 @@ fn a_device_in_an_account_does_not_join_another() {
     );
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn a_device_in_an_account_pairs_beside_it_only_when_it_leaves_it() {
+    let base = scratch("engine-device-join-beside");
+    let repo = base.join("repo");
+    let first = options(&base.join("data"));
+    block_on(init(&repo, &first.data, first.keys.clone())).unwrap();
+    let first = block_on(Engine::open_with(&repo, first)).unwrap();
+    let person = first.account_identity().unwrap();
+    let own = block_on(Engine::device_account_create_with(options(
+        &base.join("new-data"),
+    )))
+    .unwrap()
+    .unwrap();
+
+    let refused = block_on(Engine::device_join_request_with(
+        &repo,
+        options(&base.join("new-data")),
+    ));
+    assert!(
+        matches!(refused, Err(Error::DeviceJoin(DeviceJoinError::InAccount))),
+        "{refused:?}"
+    );
+    let requested = block_on(Engine::device_join_leave_account_with(
+        &repo,
+        options(&base.join("new-data")),
+    ))
+    .unwrap();
+    assert_eq!(requested.state, JoinState::Waiting);
+    let again = block_on(Engine::device_join_leave_account_with(
+        &repo,
+        options(&base.join("new-data")),
+    ))
+    .unwrap();
+    assert_eq!(again.invitation, requested.invitation);
+    let paired = block_on(first.device_pair(&requested.invitation)).unwrap();
+    let completed = block_on(Engine::device_join_complete_with(
+        &repo,
+        options(&base.join("new-data")),
+        &paired.answer,
+    ))
+    .unwrap();
+
+    assert_eq!(completed.state, JoinState::Paired);
+    assert_eq!(completed.account_identity.as_deref(), Some(person.as_str()));
+    let data = options(&base.join("new-data")).data;
+    assert!(data.root().join("device").is_dir(), "the old database is gone");
+    assert_eq!(data.device(), data.root().join("device-2"));
+    let now = block_on(Engine::device_account_with(options(&base.join("new-data")))).unwrap();
+    assert_eq!(now.as_deref(), Some(person.as_str()));
+    assert_ne!(now.as_deref(), Some(own.as_str()));
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn leaving_on_a_device_without_an_account_requests_as_usual() {
+    let base = scratch("engine-device-join-leave-none");
+    let repo = base.join("repo");
+
+    let requested = block_on(Engine::device_join_leave_account_with(
+        &repo,
+        options(&base.join("new-data")),
+    ))
+    .unwrap();
+
+    assert_eq!(requested.state, JoinState::Waiting);
+    let data = options(&base.join("new-data")).data;
+    assert!(data.root().join("device").is_dir());
+    assert!(!data.root().join("device-2").exists());
+    fs::remove_dir_all(&base).unwrap();
+}
