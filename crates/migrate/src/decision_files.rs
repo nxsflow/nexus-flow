@@ -65,7 +65,10 @@ impl std::fmt::Display for DecisionFilesError {
                 "the move cannot read the base branch from the checkout's git, so it cannot read the decision files"
             ),
             DecisionFilesError::Invalid { path, rule } => {
-                write!(f, "the decision file {path} is refused: {rule}")
+                write!(
+                    f,
+                    "decision_file_invalid: the decision file {path} is refused: {rule}; fix it on the base branch, and nxs migrate carries the run on"
+                )
             }
             DecisionFilesError::Write(e) => e.fmt(f),
         }

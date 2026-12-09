@@ -11,8 +11,9 @@
 //! `late`. [`undo`] rolls the move back ([`crate::undo`]) and reports the stored report of the
 //! run it undid. Every report's `state` is the command's.
 //!
-//! Each refusal leaves the v1 data and the space as they were, and has RFC 0008's code, or, for
-//! the refusals the owner has not given a code yet, none ([`crate::pending`]).
+//! A repository with decision files and no v1 workspace moves them in a run of its own, whose
+//! report has no `workspace` (decided by the owner, NXS-393). Each refusal leaves the v1 data and
+//! the space as they were, and has RFC 0008's code.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -27,7 +28,6 @@ use nexus_flow_store::space::{DeviceKeys, InitError};
 
 use crate::decision_files::{self, DecisionFilesError};
 use crate::marker;
-use crate::pending;
 use crate::replay::flow::{FlowError, FlowReplay};
 use crate::replay::memories::{MemoryError, MemoryReplay};
 use crate::report::probes::{self, Surroundings};
@@ -68,8 +68,6 @@ pub enum CommandError {
     NotAdmin,
     /// Neither a v1 workspace nor `factory/decisions/` (`nothing_to_migrate`).
     NothingToMigrate,
-    /// The repository holds decision files and no v1 workspace, which RFC 0008 has no run for.
-    DecisionFilesOnly,
     /// The v1 workspace is refused, or cannot be read.
     Reader(v1_reader::Error),
     Migrate(MigrateError),
@@ -91,13 +89,12 @@ impl CommandError {
             CommandError::NoSpace(_) => Some("no_space"),
             CommandError::NotAdmin => Some("not_admin"),
             CommandError::NothingToMigrate => Some("nothing_to_migrate"),
-            CommandError::DecisionFilesOnly => pending::DECISION_FILES_ONLY,
             CommandError::Reader(e) | CommandError::Undo(UndoError::Reader(e)) => Some(e.code()),
             CommandError::Migrate(e) => e.code(),
             CommandError::Undo(UndoError::Marker(e)) => e.refusal().map(v1_reader::Refusal::code),
             CommandError::Flow(FlowError::Fold(_)) => Some("v1_fold_failed"),
             CommandError::DecisionFiles(DecisionFilesError::Invalid { .. }) => {
-                pending::DECISION_FILE_INVALID
+                Some("decision_file_invalid")
             }
             _ => None,
         }
@@ -113,9 +110,6 @@ impl fmt::Display for CommandError {
             ),
             CommandError::NothingToMigrate => f.write_str(
                 "nothing_to_migrate: there is neither a v1 workspace nor a factory/decisions/ folder to move",
-            ),
-            CommandError::DecisionFilesOnly => f.write_str(
-                "the repository holds factory/decisions/ and no v1 workspace; nxs migrate cannot move the decision files alone yet",
             ),
             CommandError::Reader(e) => e.fmt(f),
             CommandError::Migrate(e) => e.fmt(f),
@@ -174,10 +168,8 @@ fn target(command: &Command) -> Result<Target, CommandError> {
         Some(from) => (from.clone(), from.display().to_string()),
         None => (root.join(WORKSPACE), WORKSPACE.to_owned()),
     };
-    if !workspace.join(v1_reader::DB_FILE).is_file() {
-        if command.from.is_none() && root.join(DECISIONS).is_dir() {
-            return Err(CommandError::DecisionFilesOnly);
-        }
+    let files_only = command.from.is_none() && root.join(DECISIONS).is_dir();
+    if !workspace.join(v1_reader::DB_FILE).is_file() && !files_only {
         return Err(CommandError::NothingToMigrate);
     }
     Ok(Target {
@@ -210,22 +202,45 @@ fn info(workspace: &V1Workspace, shown: &str) -> WorkspaceInfo {
     }
 }
 
-/// The workspace read again, with every op of its log and what lies around it.
+/// The workspace read again, with every op of its log and what lies around it; no workspace for
+/// a run that moves decision files only.
 struct Read {
-    workspace: V1Workspace,
+    workspace: Option<V1Workspace>,
     ops: Vec<V1Op>,
     probes: Vec<Report>,
 }
 
 fn read(command: &Command, target: &Target) -> Result<Read, CommandError> {
-    let workspace = V1Workspace::open(&target.workspace)?;
-    let ops = workspace.ops()?;
-    let probes = probes::probe(&target.root, &workspace, &ops, &command.around)?;
+    let workspace = match V1Workspace::open(&target.workspace) {
+        Ok(workspace) => Some(workspace),
+        Err(v1_reader::Error::Refused(v1_reader::Refusal::NothingToMigrate)) => None,
+        Err(e) => return Err(e.into()),
+    };
+    let ops = match &workspace {
+        Some(workspace) => workspace.ops()?,
+        None => Vec::new(),
+    };
+    let probes = probes::probe(&target.root, workspace.as_ref(), &ops, &command.around)?;
     Ok(Read {
         workspace,
         ops,
         probes,
     })
+}
+
+impl Read {
+    /// The identity the run of what was read has: the workspace's, or `decisions:<space id>`.
+    fn identity(&self, device: &Opened) -> Result<String, CommandError> {
+        Ok(match &self.workspace {
+            Some(workspace) => run::identity(workspace),
+            None => run::files_identity(&replay::space_id(device)?),
+        })
+    }
+
+    /// What the report says of the workspace; nothing without one.
+    fn info(&self, shown: &str) -> Option<WorkspaceInfo> {
+        self.workspace.as_ref().map(|w| info(w, shown))
+    }
 }
 
 /// The report kinds that describe what lies around the workspace, looked up again each time.
@@ -272,7 +287,7 @@ async fn from_space(
 ) -> Result<MigrationReport, CommandError> {
     let mut report = MigrationReport {
         state: ReportState::Complete,
-        workspace: Some(info(&read.workspace, shown)),
+        workspace: read.info(shown),
         space: replay::space_id(device)?,
         run: Some(run.id.clone()),
         member: Some(run.member.clone()),
@@ -307,7 +322,7 @@ pub async fn migrate(command: &Command) -> Result<MigrationReport, CommandError>
     let migrated = run::migrate(&input(command, &target)).await?;
     let read = read(command, &target)?;
     let device = opened::repository(&target.root, &command.data, command.keys.clone()).await?;
-    let identity = run::identity(&read.workspace);
+    let identity = read.identity(&device)?;
     let run = stored_run(&device, &identity, &migrated.run).await?;
     let report = match migrated.state {
         State::Complete => {
@@ -352,9 +367,13 @@ pub async fn check(command: &Command, device: &Opened) -> Result<MigrationReport
         .filter(|op| RUN_DOMAINS.contains(&op.domain.as_str()))
         .cloned()
         .collect();
-    let identity = run::identity(&read.workspace);
+    let identity = read.identity(device)?;
     let runs = replay::runs(device, &identity).await?;
-    let replica = run::replica(&read.workspace);
+    let replica = read
+        .workspace
+        .as_ref()
+        .map(run::replica)
+        .unwrap_or_default();
     let report = match run::plan::plan(device, &runs, &replica, &ops).await? {
         Plan::Start | Plan::CarryOn(_) => dry(device, &read, &target.shown, &ops).await?,
         Plan::AlreadyComplete(run) => stored(device, &run, &read, &target.shown).await?,
@@ -421,7 +440,7 @@ async fn dry(
     reports.extend(read.probes.iter().cloned());
     let mut report = MigrationReport {
         state: ReportState::Checked,
-        workspace: Some(info(&read.workspace, shown)),
+        workspace: read.info(shown),
         space: replay::space_id(device)?,
         run: None,
         member: None,
@@ -463,7 +482,7 @@ pub async fn undo(
         None => {
             let device =
                 opened::repository(&target.root, &command.data, command.keys.clone()).await?;
-            let run = stored_run(&device, &run::identity(&read.workspace), &undone.run).await?;
+            let run = stored_run(&device, &read.identity(&device)?, &undone.run).await?;
             from_space(&device, &run, &read, &target.shown, Vec::new()).await?
         }
     };

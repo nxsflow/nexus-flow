@@ -34,7 +34,6 @@ use crate::catch_up;
 use crate::closed_items::{self, ClosedError};
 use crate::decision_files::{self, DecisionFilesError};
 use crate::marker::{self, Mark};
-use crate::pending;
 use crate::replay::flow::{FlowError, FlowReplay};
 use crate::replay::memories::{MemoryError, MemoryReplay};
 use crate::report::{build, Report};
@@ -135,9 +134,9 @@ impl MigrateError {
             ))) => Some("not_admin"),
             MigrateError::Flow(FlowError::Fold(_)) => Some("v1_fold_failed"),
             MigrateError::VerificationFailed { .. } => Some("verification_failed"),
-            MigrateError::OtherReplica { .. } => pending::RUN_ELSEWHERE,
+            MigrateError::OtherReplica { .. } => Some("run_elsewhere"),
             MigrateError::DecisionFiles(DecisionFilesError::Invalid { .. }) => {
-                pending::DECISION_FILE_INVALID
+                Some("decision_file_invalid")
             }
             _ => None,
         }
@@ -159,7 +158,7 @@ impl fmt::Display for MigrateError {
             MigrateError::Verify(e) => e.fmt(f),
             MigrateError::OtherReplica { run, replica } => write!(
                 f,
-                "the run {run} of this workspace stopped on the replica {replica}; carry it on there"
+                "run_elsewhere: the run {run} of this workspace was started on another device, the replica {replica}, and has not ended; run nxs migrate on that device, or nxs migrate --undo if that device is gone"
             ),
             MigrateError::VerificationFailed { run, mismatches } => write!(
                 f,
@@ -231,20 +230,37 @@ impl Migration {
     /// one that stopped, or finds the move complete. The workspace is marked before any op is
     /// replayed.
     pub async fn start(input: &Input) -> Result<Started, MigrateError> {
-        let mut workspace = V1Workspace::open(&input.workspace)?;
-        let ops: Vec<V1Op> = workspace
-            .ops()?
-            .into_iter()
-            .filter(|op| op.domain == FLOW || op.domain == MEMORY)
-            .collect();
-        let id = identity(&workspace);
-        let replica = replica(&workspace);
-        let (plan, space) = {
+        let mut workspace = match V1Workspace::open(&input.workspace) {
+            Ok(workspace) => Some(workspace),
+            Err(v1_reader::Error::Refused(v1_reader::Refusal::NothingToMigrate)) => None,
+            Err(e) => return Err(e.into()),
+        };
+        let ops: Vec<V1Op> = match &workspace {
+            Some(workspace) => workspace
+                .ops()?
+                .into_iter()
+                .filter(|op| op.domain == FLOW || op.domain == MEMORY)
+                .collect(),
+            None => Vec::new(),
+        };
+        let (plan, space, id, new_files) = {
             let device = opened::repository(&input.repo, &input.data, input.keys.clone()).await?;
+            let space = replay::space_id(&device)?;
+            let id = workspace
+                .as_ref()
+                .map_or_else(|| files_identity(&space), identity);
+            let replica = workspace.as_ref().map(replica).unwrap_or_default();
             let runs = replay::runs(&device, &id).await?;
             let plan = plan::plan(&device, &runs, &replica, &ops).await?;
-            (plan, replay::space_id(&device)?)
+            let new_files = match (&workspace, &plan) {
+                (None, Plan::AlreadyComplete(_)) => {
+                    !decision_files::planned(&device).await?.files.is_empty()
+                }
+                _ => false,
+            };
+            (plan, space, id, new_files)
         };
+        let replica = workspace.as_ref().map(replica).unwrap_or_default();
         let name = free_name(&input.data, &input.now);
         let (run, next) = match plan {
             Plan::Start => {
@@ -257,7 +273,7 @@ impl Migration {
                 };
                 let run =
                     store_run::begin(&input.repo, &input.data, input.keys.clone(), begin).await?;
-                mark(&mut workspace, input, &space, run.run())?;
+                mark(workspace.as_mut(), input, &space, run.run())?;
                 let rebuilt = Rebuilt::new(FlowReplay::new(run.run(), &ops), run.run(), 0);
                 (run, rebuilt)
             }
@@ -269,7 +285,7 @@ impl Migration {
                 };
                 let run = store_run::carry_on(&input.repo, &input.data, input.keys.clone(), carry)
                     .await?;
-                mark(&mut workspace, input, &space, run.run())?;
+                mark(workspace.as_mut(), input, &space, run.run())?;
                 let (flow, next) = FlowReplay::carry_on(run.writer(), run.run(), &ops).await?;
                 let mut rebuilt = Rebuilt::new(flow, run.run(), next as usize);
                 for (position, op) in ops.iter().enumerate().take(next as usize) {
@@ -277,8 +293,31 @@ impl Migration {
                 }
                 (run, rebuilt)
             }
+            Plan::AlreadyComplete(complete) if new_files => {
+                let carry = CarryOn {
+                    name,
+                    run: complete.id.clone(),
+                    stopped: complete.member.clone(),
+                };
+                let run = store_run::carry_on(&input.repo, &input.data, input.keys.clone(), carry)
+                    .await?;
+                let from = replay::records(run.writer(), run.run()).await?.len() as i64;
+                let moved = decision_files::move_files(run.writer(), run.run(), from).await?;
+                run.end().await?;
+                return Ok(Started::Done(Migrated {
+                    state: State::CaughtUp,
+                    run: complete.id,
+                    mismatches: Vec::new(),
+                    late_conflicts: Vec::new(),
+                    reports: moved
+                        .unresolved
+                        .into_iter()
+                        .map(build::unresolved)
+                        .collect(),
+                }));
+            }
             Plan::AlreadyComplete(complete) => {
-                mark(&mut workspace, input, &space, &complete.id)?;
+                mark(workspace.as_mut(), input, &space, &complete.id)?;
                 return Ok(Started::Done(Migrated {
                     state: State::AlreadyComplete,
                     run: complete.id,
@@ -288,7 +327,7 @@ impl Migration {
                 }));
             }
             Plan::CatchUp(complete, late) => {
-                mark(&mut workspace, input, &space, &complete.id)?;
+                mark(workspace.as_mut(), input, &space, &complete.id)?;
                 let carry = CarryOn {
                     name,
                     run: complete.id.clone(),
@@ -460,13 +499,23 @@ pub(crate) fn replica(workspace: &V1Workspace) -> String {
     format!("{} {}", replica.replica_uuid, replica.prefix)
 }
 
-/// Marks the workspace as moved by the run `run`, unless it carries a marker already.
+/// The identity of a run that moves decision files only: `decisions:<repository space id>`, which
+/// no v1 workspace's identity can be (decided by the owner, NXS-393).
+pub(crate) fn files_identity(space: &str) -> String {
+    format!("decisions:{space}")
+}
+
+/// Marks the workspace as moved by the run `run`, unless it carries a marker already; a run that
+/// moves decision files only has no workspace to mark.
 fn mark(
-    workspace: &mut V1Workspace,
+    workspace: Option<&mut V1Workspace>,
     input: &Input,
     space: &str,
     run: &str,
 ) -> Result<(), MigrateError> {
+    let Some(workspace) = workspace else {
+        return Ok(());
+    };
     if marker::read(workspace.dir())?.is_some() {
         return Ok(());
     }

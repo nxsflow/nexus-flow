@@ -31,7 +31,7 @@ fn around(f: &Fixture) -> (Surroundings, PathBuf) {
 fn reports(f: &Fixture, around: &Surroundings) -> Vec<Report> {
     let workspace = V1Workspace::open(&f.nxs()).unwrap();
     let ops = workspace.ops().unwrap();
-    probe(f.root(), &workspace, &ops, around).unwrap()
+    probe(f.root(), Some(&workspace), &ops, around).unwrap()
 }
 
 /// The reports of `kind`.

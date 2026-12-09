@@ -84,28 +84,37 @@ impl Surroundings {
 }
 
 /// The reports about what lies around the workspace of the repository at `root`.
+///
+/// Without a workspace, for a run that moves decision files only, it reports what lies around the
+/// repository alone: a second working copy, the v1 workspaces elsewhere and the v1 binaries.
 pub fn probe(
     root: &Path,
-    workspace: &V1Workspace,
+    workspace: Option<&V1Workspace>,
     ops: &[V1Op],
     around: &Surroundings,
 ) -> Result<Vec<Report>, v1_reader::Error> {
-    let mut reports: Vec<Report> = workspace
-        .parked_work()?
-        .into_iter()
-        .map(|(branch, commit)| Report::ParkedWork { branch, commit })
-        .collect();
+    let mut reports = Vec::new();
+    if let Some(workspace) = workspace {
+        reports.extend(
+            workspace
+                .parked_work()?
+                .into_iter()
+                .map(|(branch, commit)| Report::ParkedWork { branch, commit }),
+        );
+        reports.extend(other_replicas(workspace.replica().site_id, ops));
+    }
     reports.extend(second_working_copy(root));
-    reports.extend(other_replicas(workspace.replica().site_id, ops));
     let registered = registry(around);
-    let own = canonical(workspace.dir());
-    reports.extend(elsewhere(&registered, around, &own));
+    let own = workspace.map(|w| canonical(w.dir()));
+    reports.extend(elsewhere(&registered, around, own.as_deref()));
     reports.extend(binaries(around));
-    reports.push(Report::V1Service {
-        registered: registered
-            .iter()
-            .any(|root| canonical(&root.join(WORKSPACE)) == own),
-    });
+    if let Some(own) = &own {
+        reports.push(Report::V1Service {
+            registered: registered
+                .iter()
+                .any(|root| canonical(&root.join(WORKSPACE)) == *own),
+        });
+    }
     Ok(reports)
 }
 
@@ -182,14 +191,14 @@ fn registry(around: &Surroundings) -> Vec<PathBuf> {
 }
 
 /// The registered and default workspaces that hold a database and no marker, other than `own`.
-fn elsewhere(registered: &[PathBuf], around: &Surroundings, own: &Path) -> Vec<Report> {
+fn elsewhere(registered: &[PathBuf], around: &Surroundings, own: Option<&Path>) -> Vec<Report> {
     let default = around.data_home.as_ref().map(|d| d.join(MCP_HOME));
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for root in registered.iter().chain(default.as_ref()) {
         let dir = root.join(WORKSPACE);
         let real = canonical(&dir);
-        if real == own || !seen.insert(real) {
+        if Some(real.as_path()) == own || !seen.insert(real) {
             continue;
         }
         if dir.join(DB_FILE).is_file() && !dir.join(MARKER).exists() {

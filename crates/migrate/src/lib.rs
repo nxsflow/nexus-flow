@@ -5,7 +5,6 @@ pub mod closed_items;
 pub mod command;
 pub mod decision_files;
 pub mod marker;
-pub mod pending;
 pub mod replay;
 pub mod report;
 pub mod run;
