@@ -18,8 +18,113 @@ const CANONICAL_FORM: &[u8] = b"nxs-op/2";
 /// `None` for an op that writes no value, for a record without a payload, and for a payload that
 /// is not v1's canonical bytes.
 pub(super) fn value(payload: Option<&str>) -> Option<String> {
-    let _ = payload;
-    None
+    let op = Op::decode(&from_base64url(payload?)?)?;
+    let value = op.value?;
+    match (op.target_kind.as_str(), op.op_type.as_str()) {
+        (_, "remove") | ("edge" | "label" | "thread_link", _) => None,
+        ("field", "add") => value.split(ENTRY_SEP).next().map(str::to_owned),
+        ("chunk", "supersede") => value
+            .split_once(CHUNK_PAYLOAD_SEP)
+            .map(|(_, chunk)| chunk.to_owned()),
+        _ => Some(value),
+    }
+}
+
+/// The separator between a list-field entry's value and its label.
+const ENTRY_SEP: char = '\u{1f}';
+
+/// The separator between the chunks a supersede replaces and its new chunk.
+const CHUNK_PAYLOAD_SEP: char = '\u{1e}';
+
+/// The fields of a v1 op its value is read with.
+struct Op {
+    target_kind: String,
+    op_type: String,
+    value: Option<String>,
+}
+
+impl Op {
+    /// The op whose canonical bytes are `bytes`, or `None` when they are not v1's canonical form:
+    /// another tag, a field cut short, text that is not UTF-8, or bytes left over.
+    fn decode(bytes: &[u8]) -> Option<Op> {
+        let mut bytes = Reader(bytes.strip_prefix(CANONICAL_FORM)?);
+        // op_id, lamport, site, domain, then the target, its id, the field and the op.
+        for _ in 0..4 {
+            bytes.field()?;
+        }
+        let target_kind = bytes.text()?;
+        bytes.field()?;
+        bytes.field()?;
+        let op_type = bytes.text()?;
+        let value = match bytes.byte()? {
+            0 => None,
+            1 => Some(bytes.text()?),
+            _ => return None,
+        };
+        // author and wall_clock end the bytes.
+        bytes.field()?;
+        bytes.field()?;
+        bytes.0.is_empty().then_some(Op {
+            target_kind,
+            op_type,
+            value,
+        })
+    }
+}
+
+/// The canonical bytes not read yet.
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    /// The next byte.
+    fn byte(&mut self) -> Option<u8> {
+        let (byte, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some(*byte)
+    }
+
+    /// The next field: its 8-byte big-endian length, then that many bytes.
+    fn field(&mut self) -> Option<&'a [u8]> {
+        let (len, rest) = self.0.split_first_chunk::<8>()?;
+        let len = usize::try_from(u64::from_be_bytes(*len)).ok()?;
+        if len > rest.len() {
+            return None;
+        }
+        let (field, rest) = rest.split_at(len);
+        self.0 = rest;
+        Some(field)
+    }
+
+    /// The next field as UTF-8 text.
+    fn text(&mut self) -> Option<String> {
+        String::from_utf8(self.field()?.to_vec()).ok()
+    }
+}
+
+/// The bytes the base64url text `text`, without padding, holds; `None` for any other text.
+fn from_base64url(text: &str) -> Option<Vec<u8>> {
+    let sextet = |c: u8| -> Option<u32> {
+        Some(u32::from(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            _ => return None,
+        }))
+    };
+    let mut bytes = Vec::with_capacity(text.len() / 4 * 3 + 2);
+    for chunk in text.as_bytes().chunks(4) {
+        if chunk.len() == 1 {
+            return None;
+        }
+        let mut n = 0u32;
+        for (i, c) in chunk.iter().enumerate() {
+            n |= sextet(*c)? << (18 - 6 * i);
+        }
+        bytes.extend((0..chunk.len() - 1).map(|i| (n >> (16 - 8 * i)) as u8));
+    }
+    Some(bytes)
 }
 
 /// The canonical bytes of a `task` op on `target_kind` with `field`, `op_type` and `value`, in
@@ -70,7 +175,7 @@ fn base64url(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{base64url, payload, value};
+    use super::{base64url, from_base64url, payload, value};
 
     fn of(target_kind: &str, field: &str, op_type: &str, v: Option<&str>) -> Option<String> {
         value(Some(&payload(target_kind, field, op_type, v)))
@@ -188,8 +293,8 @@ mod tests {
     fn a_payload_that_is_not_v1s_canonical_bytes_has_no_value() {
         let good = payload("item", "title", "set", Some("Queue writes"));
         let cut = &good[..good.len() - 6];
-        let mut other_tag = good.clone();
-        other_tag.replace_range(..4, &base64url(b"nxs-op/1")[..4]);
+        let bytes = from_base64url(&good).unwrap();
+        let other_tag = base64url(&[&b"nxs-op/1"[..], &bytes[8..]].concat());
         for bad in [
             "",
             "cGF5bG9hZA",

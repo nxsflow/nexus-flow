@@ -93,7 +93,7 @@ pub async fn history(opened: &Opened, name: &str) -> Result<History, TicketError
                     lamport: int("lamport")?,
                     site: int("site")?,
                     outcome: text("outcome")?.unwrap_or_default(),
-                    value: None,
+                    value: value::value(text("payload")?.as_deref()),
                 });
             }
             Some(changes)
