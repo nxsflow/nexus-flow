@@ -3,6 +3,8 @@
 //! verifying found (`mismatches`). Every array is present, empty when there is nothing to say, and
 //! `reports` is ordered by `kind`, then by the report's own keys, bytewise.
 
+pub mod probes;
+
 use serde::{Deserialize, Serialize};
 
 use crate::verify::Mismatch;
