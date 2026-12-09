@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::layering::read_metadata;
+use crate::metadata::read_metadata;
 
 fn dep(name: &str, kind: Option<&str>) -> Value {
     json!({ "name": name, "kind": kind, "rename": null, "features": [] })

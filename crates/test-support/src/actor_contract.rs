@@ -69,7 +69,7 @@
 //! The table and the runner live HERE, once, so a boundary that moves moves in a single reviewable
 //! place. The WIRING lives beside each surface (`crates/{facade,memory,chat}/tests/
 //! actor_contract.rs`), because the three call shapes differ and because `cargo test -p nexus-chat`
-//! should run chat's rows. Same split as the verb-seam gate ([`crate::verb_seam`]).
+//! should run chat's rows.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -185,8 +185,7 @@ impl Outcome {
 
 /// A boundary this entry point answers differently, with the reason it may.
 ///
-/// Same philosophy as [`crate::verb_seam::Waiver`]: an exception carries a reason or it is a
-/// finding. The runner also refuses an override that no longer deviates from [`BOUNDARIES`] — a
+/// An exception carries a reason or it is a finding. The runner also refuses an override that no longer deviates from [`BOUNDARIES`] — a
 /// stale exception is worse than none, because it silently absorbs the very movement this detector
 /// exists to report.
 #[derive(Debug, Clone, Copy)]
@@ -493,7 +492,7 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
 }
 
 /// The `pub fn`s in `items` whose body calls the shared actor rule, following inherent `impl`s and
-/// inline `pub mod`s exactly as [`crate::verb_seam::public_symbols`] does.
+/// inline `pub mod`s.
 fn collect_validating(items: &[syn::Item], out: &mut BTreeSet<String>) {
     fn is_public(vis: &syn::Visibility) -> bool {
         matches!(vis, syn::Visibility::Public(_))

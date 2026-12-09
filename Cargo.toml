@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/foundation", "crates/core", "crates/memory", "crates/nxs-init", "crates/nxs-ui", "crates/guide", "crates/test-support", "crates/run-contracts", "crates/run-engine", "crates/run-store-sqlite", "crates/run-session-claude", "crates/run-host", "crates/store", "crates/facade", "crates/nxs", "crates/merge-gate", "crates/migrate", "xtask"]
+members = ["crates/foundation", "crates/core", "crates/memory", "crates/test-support", "crates/store", "crates/facade", "crates/nxs", "crates/merge-gate", "crates/migrate", "xtask"]
 
 # Single source of truth for the shipped version. Product crates inherit it via
 # `version.workspace = true`; the binaries report it through CARGO_PKG_VERSION (clap).

@@ -1617,16 +1617,13 @@ jobs:
     fn dropping_a_package_from_the_real_lane_reddens_the_gate() {
         let root = repo_root();
         let ci = std::fs::read_to_string(root.join(CI_WORKFLOW)).unwrap();
-        let gated = [site("nexus-run-session-claude")];
+        let gated = [site("nexus-flow-store")];
         verdict(&gated, &lane_packages(&ci).unwrap()).expect("the real lane covers it");
-        let narrowed = ci.replace(" -p nexus-run-session-claude", "");
-        assert_ne!(
-            narrowed, ci,
-            "the lane no longer names -p nexus-run-session-claude"
-        );
+        let narrowed = ci.replace(" -p nexus-flow-store", "");
+        assert_ne!(narrowed, ci, "the lane no longer names -p nexus-flow-store");
         let err = verdict(&gated, &lane_packages(&narrowed).unwrap())
             .unwrap_err()
             .to_string();
-        assert!(err.contains("nexus-run-session-claude"), "{err}");
+        assert!(err.contains("nexus-flow-store"), "{err}");
     }
 }

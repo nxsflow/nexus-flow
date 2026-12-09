@@ -176,7 +176,7 @@ fn enforce_explicit_facade_verdict(
 /// **The boundary is what ships, not the file type.** `crates/*/docs/guide/**` is compiled into
 /// the binary and published, `docs/architecture/**` carries the diagrams those pages embed, and
 /// `npm/mcp`'s README is in the published package. So this is an ALLOWLIST: every crate's `src/`,
-/// the guide trees, `npm/`, `agent-sidecar/src`, `content/`, `install.sh`, `release/`, the
+/// the guide trees, `npm/`, `content/`, `install.sh`, `release/`, the
 /// manifests, `LICENSE` and the feed need a fragment or the label. A new top-level directory is
 /// red until someone decides what it is, and a new workflow that can publish is red until it is
 /// named in [`SHIPS_THOUGH_BELOW_AN_EXEMPT_DIR`] (a test holds that).
@@ -200,9 +200,8 @@ const NO_PRODUCT_IMPACT: &[&str] = &[
     "tests/",
     // CI. What can build, sign or publish is carved out below, by name.
     ".github/workflows/",
-    // Tests of the npm shim, the agent sidecar and the content assembler; none is published.
+    // Tests of the npm shim and the content assembler; neither is published.
     "npm/mcp/test/",
-    "agent-sidecar/test/",
     "content/test/",
     // Sample code, never shipped.
     "examples/",

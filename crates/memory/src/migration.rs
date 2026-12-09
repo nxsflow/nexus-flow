@@ -132,10 +132,8 @@ pub fn is_generated(content: &str) -> bool {
 /// The byte ranges of assembler-managed blocks in `content`: from a line beginning `<!-- BEGIN `
 /// (column 0) through its matching `<!-- END <NAME> -->` line.
 ///
-/// This mirrors `nxs_init::assembler`'s own marker convention rather than sharing its code, which is
-/// private there. The duplication is held honest by a test that runs the REAL assembler over
-/// memory's own manifest and asserts this function finds exactly the block it wrote — a stronger
-/// pin than a shared helper, because it compares against produced output instead of an intention.
+/// This is the marker convention v1's agent-file assembler wrote, which left `v2` with `nxs-init`
+/// (NXS-354); the tests below pin it by the blocks that assembler wrote.
 ///
 /// An unbalanced BEGIN (no matching END) claims the rest of the file: a corrupted managed region is
 /// exactly the case where importing "the remainder" would import a machine's text as a human's.
@@ -1560,30 +1558,6 @@ mod tests {
         );
         assert_eq!(skipped.len(), 2, "both skips are stated, not silent");
         assert!(skipped.iter().all(|s| s.reason == "managed"));
-    }
-
-    #[test]
-    fn the_managed_region_scanner_matches_what_the_real_assembler_writes() {
-        // The one duplication this design cannot avoid — the assembler's marker handling is private
-        // — held honest against its actual OUTPUT rather than against an intention.
-        let tmp = TempDir::new().unwrap();
-        let module = nxs_init::assembler::ModuleManifest {
-            module: "memory".to_string(),
-            binary: "nxm".to_string(),
-            manifest: crate::onboarding::manifest(),
-        };
-        nxs_init::assembler::assemble(tmp.path(), std::slice::from_ref(&module)).unwrap();
-        let agents = std::fs::read_to_string(tmp.path().join("AGENTS.md")).unwrap();
-
-        let regions = managed_regions(&agents);
-        assert_eq!(regions.len(), 1, "exactly the block the assembler wrote");
-        let block = &agents[regions[0].clone()];
-        assert!(block.starts_with("<!-- BEGIN "), "{block}");
-        assert!(block.trim_end().ends_with("-->"), "{block}");
-        assert!(
-            !agents[..regions[0].start].contains("<!-- BEGIN"),
-            "the region starts at the marker"
-        );
     }
 
     #[test]

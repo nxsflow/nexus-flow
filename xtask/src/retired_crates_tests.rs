@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::layering::read_metadata;
+use crate::metadata::read_metadata;
 
 const RETIRED: &[&str] = &["nxs-sync", "nxs-service", "nxs-server"];
 
