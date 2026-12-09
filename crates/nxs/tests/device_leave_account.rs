@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use common::{block_on, json, nxs, options, scratch, stdout};
-use nexus_flow_facade::Engine;
+use nexus_flow_facade::{DeviceSettings, Engine};
 use nxs::Outcome;
 
 /// Runs `nxs <args>` in `dir` as the new device, with the data directory `base/new-data`.
@@ -89,6 +89,34 @@ fn leave_account_pairs_beside_the_old_database_and_nxs_opens_the_newest() {
     assert_ne!(json(&identity)["account_identity"], own.as_str());
     let listed = new_device(&base, &repo, &["member", "list"]);
     assert_eq!(listed.code, 0, "{}", stdout(&listed));
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn leave_account_forgets_the_old_database_s_last_sync() {
+    let base = scratch("device-leave-synced");
+    two_accounts(&base);
+    let repo = base.join("repo");
+    let data = options(&base.join("new-data")).data;
+    let mut settings = DeviceSettings::read(&data).unwrap();
+    settings.synced_at = Some(1_700_000_000);
+    settings.write(&data).unwrap();
+
+    let requested = new_device(
+        &base,
+        &repo,
+        &["device", "join", "--request", "--leave-account"],
+    );
+    assert_eq!(requested.code, 0, "{}", stdout(&requested));
+    let invitation = json(&requested)["invitation"].as_str().unwrap().to_owned();
+    let paired = nxs(&base, &repo, &["device", "pair", &invitation]);
+    let answer = json(&paired)["answer"].as_str().unwrap().to_owned();
+    let completed = new_device(&base, &repo, &["device", "join", "--answer", &answer]);
+    assert_eq!(completed.code, 0, "{}", stdout(&completed));
+
+    let status = new_device(&base, &repo, &["sync", "--status"]);
+    assert_eq!(status.code, 0, "{}", stdout(&status));
+    assert!(json(&status)["synced_at"].is_null(), "{}", stdout(&status));
     fs::remove_dir_all(&base).unwrap();
 }
 
