@@ -17,8 +17,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -226,21 +228,53 @@ fn binaries(around: &Surroundings) -> Vec<Report> {
     out
 }
 
-/// The version `file --version` prints, its first line's last word; empty when it prints none.
+/// How long a binary's `--version` may take before it is stopped.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(2);
+/// How much of a binary's `--version` output is read.
+const VERSION_CAP: u64 = 4096;
+
+/// The version `file --version` prints: its first line's last word. `None` when the binary fails,
+/// prints nothing, or does not finish within [`VERSION_TIMEOUT`], after which it is killed; only
+/// the first [`VERSION_CAP`] bytes of its output are read.
 fn version(file: &Path) -> Option<String> {
-    Command::new(file)
+    let mut child = Command::new(file)
         .arg("--version")
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
-        .ok()
-        .and_then(|out| {
-            let text = String::from_utf8_lossy(&out.stdout).into_owned();
-            text.lines()
-                .next()
-                .and_then(|line| line.split_whitespace().last())
-                .map(str::to_owned)
-        })
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take()?;
+    let (send, read) = std::sync::mpsc::channel();
+    // The reader is never joined: a process the binary started can hold its output open after the
+    // binary is killed, and the move does not wait for it.
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout.take(VERSION_CAP).read_to_end(&mut out);
+        let _ = send.send(out);
+    });
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(None) if started.elapsed() < VERSION_TIMEOUT => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(Some(_)) => return None,
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let left = VERSION_TIMEOUT.saturating_sub(started.elapsed());
+    let out = read.recv_timeout(left).ok()?;
+    String::from_utf8_lossy(&out)
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().last())
+        .map(str::to_owned)
 }
 
 /// `path` with every link followed, or as given when it does not exist.
