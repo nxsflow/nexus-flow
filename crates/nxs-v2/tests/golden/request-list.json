@@ -1,1 +1,0 @@
-[{"id":"<id>","key":"<key>","title":"A webhook endpoint","from":{"name":"app","space":"<app>","left":false},"to":{"name":"central-infra","space":"<infra>","left":false},"direction":"outgoing","status":"open","conflict":null,"goal":null,"opened_by":"<member>","opened_at":"<at>","status_at":"<at>","comments":1}]

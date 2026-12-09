@@ -1,54 +1,97 @@
-//! nexus-flow-facade — the shared engine seam between the meaning-free core and its
-//! consumers (the `nxf` CLI, the MCP server, and embedding apps like the Tauri desktop).
-//!
-//! The facade is a strict **compute→render split** (E5 #9t7.1 / E9 #49g): the read paths
-//! (`prime`/`blocked`/`next`/`show`/`list`) compute the *canonical record as a value*
-//! here — no `println!`, no clap, no presentation. Each consumer renders over it: the CLI
-//! serializes the record under `--json` (byte-identical to before) or draws the plugin's human
-//! view; an app reads the typed records directly.
-//!
-//! It is deliberately dependency-light — `core` + serde + toml + ulid, nothing more. No clap,
-//! no tokio, no rmcp — so an embedding app links the engine without dragging in the CLI.
-//!
-//! - [`error`]: the structured error envelope shared by every consumer.
-//! - [`manifest`]: the foundation agent-file Manifest contract (spec §6.2), re-exported so the
-//!   CLI emits its declared contribution without a separate foundation dependency edge.
-//! - [`plugin`]: the declarative plugin config (vocabulary, ranking, presentation).
-//! - [`workspace`]: on-disk `.nexusflow/` resolution + store opening.
-//! - [`record`]: the canonical, presentation-independent JSON record.
-//! - [`read`]: the read compute layer — typed records + their canonical `to_value()`.
-//! - [`write`]: the write compute layer — validate→mint→record, the shared mutation seam.
-//! - [`validate`]: shared input validation (dates) for the write paths.
-//! - [`engine`]: a long-lived, `Send + Sync` in-process handle owning workspace + store.
-//! - [`watch`]: file-based change notification (`PRAGMA data_version` poll, no daemon).
-//! - [`ThreadLink`] / [`LinkRelation`] / [`LinkWeight`]: the thread↔item link types, owned by the
-//!   core and re-exported so an embedding app can NAME what [`engine`] hands it.
+//! v2's library seam (RFC 0001, "The library seam"), built as `crates/facade` until the cut-over (NEX-194) names it `nexus-flow-facade`.
 
-/// The board's graph types (6j6v.t1ym), owned by the core and re-exported for the reason the
-/// thread-link types below are: a [`read::ActiveBoard`] — the input of the store-free lanes —
-/// carries a [`Board`], and a caller that builds one names these types from this crate alone.
-///
-/// Their fields are all public, so they are part of this crate's contract: a field added to them in
-/// the core is a facade change like any other.
-pub use nexus_flow_core::graph::{Board, Edge, Ticket};
-/// The thread↔item link types (nxf 6j6v.8dbe), owned by the core and re-exported here.
-///
-/// They ride [`engine::Engine`]'s thread-link surface (6j6v.72zn), and an embedding consumer links
-/// `nexus-flow-facade` alone — never `nexus-flow-core`. Without this they would appear in the
-/// public signature without being writable in the caller's own, which is the same as not being
-/// there: a bridge cannot declare `fn links(…) -> Vec<ThreadLink>` for a type it cannot name.
-pub use nexus_flow_core::model::{
-    Chunk, FieldEntry, LinkRelation, LinkWeight, ThreadLink, MAX_CHUNK_BYTES,
+mod device;
+mod engine;
+pub mod genesis;
+mod goals;
+mod init;
+pub mod install;
+pub mod merge_gate;
+mod migrate;
+mod requests;
+mod status;
+mod tickets;
+mod usage;
+mod wrong_space;
+
+pub use engine::{
+    clear_manufaktio, record_sign_in, set_manufaktio, set_relay, set_relay_from_env,
+    set_session_relay, Engine, Error, Options,
 };
-pub mod engine;
-pub mod error;
-/// The agent-file Manifest contract (spec §6.2), owned by the foundation and re-exported here.
-pub use nxs_foundation::manifest;
-pub mod matrix;
-pub mod plugin;
-pub mod read;
-pub mod record;
-pub mod validate;
-pub mod watch;
-pub mod workspace;
-pub mod write;
+pub use init::{init, init_with, Init};
+pub use migrate::MigrateOptions;
+pub use nexus_flow_migrate::command::CommandError as MigrateError;
+pub use nexus_flow_migrate::report::{
+    Counts as MigrationCounts, MigrationReport, Report as MigrationReportEntry,
+    ReportState as MigrationReportState, WorkspaceInfo as MigrationWorkspace,
+};
+pub use nexus_flow_store::config::{ConfigError, Problem};
+pub use nexus_flow_store::coordination::JoinError;
+pub use nexus_flow_store::data_dir::{DataDir, DataDirError, Platform};
+pub use nexus_flow_store::decisions::{
+    Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, Linked, NewDecision,
+    Subject, SubjectKind,
+};
+pub use nexus_flow_store::device::{
+    DeviceSettings, Manufaktio, NotARelayUrl, RelayUrl, SettingsError, SignIn,
+};
+pub use nexus_flow_store::device_join::{
+    DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining,
+};
+pub use nexus_flow_store::goals::{
+    Goal, GoalEdit, GoalError, GoalPlace, GoalStatus, NewGoal, NotAGoalStatus, StatusChange,
+};
+pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
+pub use nexus_flow_store::member_select::SessionVarError;
+pub use nexus_flow_store::members::prime_block::{
+    PrimeBlock, PrimeTickets, RoleFileError, RoleFileErrorCode,
+};
+pub use nexus_flow_store::members::{Member, MemberError, MemberKind, SessionRole, TicketRef};
+pub use nexus_flow_store::repo_root::RootError;
+pub use nexus_flow_store::requests::{
+    Coordination, CoordinationError, Direction, NewRequest, NotARequestStatus, Repository, Request,
+    RequestChange, RequestDetail, RequestError, RequestEvent, RequestFilter, RequestGoal,
+    RequestStatus, RequestTicket, RequestTransition, RequestWatch, ThreadEntry,
+};
+pub use nexus_flow_store::session::{
+    Ended as SessionEnded, PairingStarted as SessionPairingStarted, SessionError,
+    Started as SessionStarted,
+};
+pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};
+pub use nexus_flow_store::space_kind::{SpaceKind, WrongSpace};
+pub use nexus_flow_store::status::draft::{DraftGoal, DraftOptions, StatusDraft, Template};
+pub use nexus_flow_store::status::health::{Counts, Health, HealthBasis, Verdict};
+pub use nexus_flow_store::status::lines::{
+    DecisionTarget, ItemKind, ItemTarget, StatusItem, TicketTarget,
+};
+pub use nexus_flow_store::status::note::{
+    Elsewhere, ElsewhereKind, NewItem, NewStatusNote, NewTarget, NoteItem, NoteRef, NoteTarget,
+    StatusNote, WrittenNote,
+};
+pub use nexus_flow_store::status::secrets::{SecretInNote, SecretPattern};
+pub use nexus_flow_store::status::StatusError;
+pub use nexus_flow_store::subscribe::{Change, Origin, Subscription};
+pub use nexus_flow_store::sync::{Behind, SpaceBehind, SpaceRefused, SyncError, SyncStatus};
+pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
+pub use nexus_flow_store::tickets::{
+    ArchiveReason, BatchResult, Derived, Edge, Focus, FocusGoal, GoalReference, History, Holder,
+    NewNote, NewReference, NewTicket, NewWork, NextPage, Note, Reference, RootOutcome, Ticket,
+    TicketClose, TicketError, TicketQuery, TicketRequest, TicketUpdate, V1Change, WorkLink,
+};
+pub use nexus_flow_store::token_relay::RelayError;
+pub use usage::ModuleUsage;
+pub use wrong_space::coordination_wrong_space;
+
+/// The store's test helpers, for the tests of the crates above the seam: invitations of members
+/// nexus-flow cannot start yet.
+#[cfg(feature = "test-support")]
+pub use nexus_flow_store::testing;
+
+/// The migrate crate's test helpers and the surroundings `nxs migrate` looks at, for the tests of
+/// the crates above the seam.
+#[cfg(feature = "test-support")]
+pub mod migrate_testing {
+    pub use crate::migrate::testing::set_surroundings;
+    pub use nexus_flow_migrate::report::probes::Surroundings;
+    pub use nexus_flow_migrate::testing::{log, v1_workspace};
+}

@@ -28,12 +28,6 @@ serde_yaml = "0.9"
 # Edit Cargo.toml / Cargo.lock in place preserving formatting (same crate cargo itself uses).
 toml_edit = "0.22"
 anyhow = "1"
-# Living-documentation generation (nexus-flow-4oa.1): render the nxf clap command tree
-# (the single source of truth) into man-pages and Markdown. The cli crate is depended on
-# as a library purely to reach its `command()` factory.
-nexus-flow-cli = { path = "../crates/cli" }
-clap-markdown = "0.1"
-clap_mangen = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,758 +1,726 @@
-//! flow's long-lived embedding handle (E5 #9t7.2): the product layer over the foundation's
-//! product-agnostic [`Engine`](nxs_foundation::engine::Engine) (spec §4.4 — "Produkte legen
-//! Read-Schicht + Plugins darüber").
+//! `Engine`, the seam's entry point (RFC 0001, "The library seam"): a member's database, open on
+//! a repository's spaces or on one space by id. Each module RFC adds its reads and writes to it,
+//! with derived state computed in the store.
 //!
-//! The foundation handle owns the lifecycle (the `Arc<Mutex<Store>>`, the change watch, the
-//! repoint-on-swap) and is generic over the store + carries NO plugin. This `Engine` specializes it
-//! to flow's [`Store`](nexus_flow_core::store::Store), supplies the store factory, and layers flow's
-//! read/write compute + the active plugin config (vocabulary + ranking) on top. The methods are a
-//! thin concurrency-safe wrapper over [`crate::read`]/[`crate::write`] — no new semantics, the same
-//! derivation and canonical records as the CLI.
+//! `open` and `open_space` take the data directory from the environment (`NXS_DATA_DIR`, else
+//! the platform's) and run as the member a command runs as ("Reading and writing"): the session's
+//! member when `NXS_SESSION` names a running session, otherwise the device's, whose keys stay in
+//! the platform's key store. A caller that keeps them elsewhere, such as a machine with no key
+//! store, names both with `open_with` and `open_space_with`, which open the device's member;
+//! `as_session` reopens any engine on a running session's member.
+//!
+//! An engine open on a checkout creates, joins and leaves the repository's coordination space,
+//! with the repository's record in it (RFC 0009, "Creating it", "Repositories in the space"):
+//! [`Engine::coordination_create`], [`Engine::coordination_join`] and
+//! [`Engine::coordination_leave`], the counterparts of `nxs space create-coordination`,
+//! `join-coordination` and `leave-coordination`. [`Engine::repositories`], the counterpart of
+//! `nxs repository list`, lists the records of the open coordination space.
+//!
+//! An open engine adds, removes and lists the members of its spaces, each with its role record
+//! (RFC 0001, "Members"): [`Engine::member_add`], [`Engine::member_remove`],
+//! [`Engine::member_retag`] and [`Engine::members`], the counterparts of `nxs member add`,
+//! `remove`, `retag` and `list`.
+//!
+//! An open engine writes a decision with its topics, subjects and supersessions, after the
+//! checks of RFC 0003, "Writing a decision": [`Engine::decision_add`], the counterpart of
+//! `nxs decision add`. [`Engine::decisions_with_handle`] finds every decision of a handle, so a
+//! writer learns that the handle it wrote was taken already. [`Engine::decisions`],
+//! [`Engine::decisions_full`] and [`Engine::decision`], the counterparts of `nxs decision list`,
+//! `list --full` and `show`, read the decisions (RFC 0003, "Reading decisions").
+//!
+//! [`Engine::session_start`] starts a role session's member, and [`Engine::session_end`] ends the
+//! session an engine runs as (RFC 0001, "Starting a role session", "Ending a session's member"),
+//! the counterparts of `nxs session start` and `end`. [`Engine::session_start_pairing`] starts
+//! pm's session for pairing, [`Engine::member_pair`] pairs it into the device's account, and
+//! [`Engine::session_complete_pairing`] completes the pairing as pm (RFC 0001, "Starting pm"), the
+//! counterparts of `nxs session start --role pm --pairing`, `nxs member pair` and `nxs session
+//! complete-pairing`. [`Engine::session_invitation`] gives the session's invitation again, the
+//! counterpart of `nxs session invitation`.
+//!
+//! An open engine adds, changes and edits the goals of the coordination space (RFC 0005):
+//! [`Engine::goal_add`], [`Engine::goal_status`] and [`Engine::goal_edit`], the counterparts of
+//! `nxs goal add`, `nxs goal status` and `nxs goal edit`.
+//!
+//! An open engine creates, lists, shows, comments on and moves the requests of the coordination
+//! space, acting for the repository a caller passes (RFC 0009): [`Engine::request_create`],
+//! [`Engine::requests`], [`Engine::request`], [`Engine::request_comment`] and
+//! [`Engine::request_transition`], the counterparts of `nxs request create`, `list`, `show`,
+//! `comment`, and `accept`, `decline`, `done` and `reopen`. [`Engine::repository`] gives the record of
+//! the checkout's repository, the one `nxs` acts for.
+//!
+//! An open engine syncs through the relay its member's own settings name (RFC 0001, "Sync"):
+//! [`Engine::sync`] waits until nothing is behind or unconfirmed, and [`Engine::sync_status`]
+//! reads the sync state of the member a command runs as from the local database without the
+//! network. [`set_relay`] sets the device's relay, in the data directory, and
+//! [`set_session_relay`] a running session's, in its folder; [`set_relay_from_env`] sets the relay
+//! of the member a command runs as. A session never syncs through the device's relay (NXS-230).
 
-use crate::error::Result;
-use crate::plugin::{self, PluginConfig};
-use crate::read::{
-    self, BlockedItem, ListQuery, MentionedByQuery, NextPage, NextQuery, PrimeReport, ShowRecord,
-};
-use crate::validate;
-use crate::workspace::{Workspace, WorkspaceExt};
-use crate::write::{self, NewItem};
-use nexus_flow_core::model::{ItemRow, LinkRelation, LinkWeight, ThreadLink};
-use nexus_flow_core::store::Store;
-use nxs_foundation::engine::{Engine as Handle, OpenStoreFn};
-use nxs_foundation::watch::Change;
-use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::fmt;
 use std::path::Path;
-use std::sync::mpsc::Receiver;
-use std::sync::Arc;
 use std::time::Duration;
 
-/// A long-lived in-process handle owning workspace + flow store + the active plugin for the app's
-/// lifetime. `Clone` + `Send` + `Sync`: clone freely and share across async tasks. Reads are short
-/// and lock-internal; nothing is held across `.await`.
-#[derive(Clone)]
-pub struct Engine {
-    handle: Handle<Store>,
-    /// The plugin config the workspace selected (vocabulary + ranking), read once at open — flow's
-    /// presentation axis, layered over the product-agnostic foundation handle.
-    cfg: PluginConfig,
+use crate::genesis;
+use crate::install::factory::{install, Defaults, InstallError, Report};
+use nexus_flow_merge_gate::decide::InputError;
+use nexus_flow_merge_gate::rules::GitError;
+use nexus_flow_migrate::command::CommandError as MigrateError;
+use nexus_flow_store::data_dir::{DataDir, DataDirError};
+use nexus_flow_store::decisions::{
+    self, Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, NewDecision,
+};
+use nexus_flow_store::device::{RelayUrl, SettingsError, SignIn};
+use nexus_flow_store::device_join::DeviceJoinError;
+use nexus_flow_store::goals::GoalError;
+use nexus_flow_store::id::{SessionId, SpaceId};
+use nexus_flow_store::member_select::{RunAs, SessionVarError};
+use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
+use nexus_flow_store::opened::{self, Opened};
+use nexus_flow_store::repo_root::{RepoRoot, RootError};
+use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
+use nexus_flow_store::session::{self, Ended, PairingStarted, SessionError, Started};
+use nexus_flow_store::space::{DeviceKeys, InitError};
+use nexus_flow_store::status::StatusError;
+use nexus_flow_store::subscribe::{self, Subscription};
+use nexus_flow_store::sync::{self, SyncError, SyncStatus};
+use nexus_flow_store::tickets::TicketError;
+use nexus_flow_store::token_relay::{RelayError, TokenRelay};
+
+/// Where the device member's database and keys live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    /// nexus-flow's data directory, which holds the database under `device/`.
+    pub data: DataDir,
+    /// Where the device's keys live.
+    pub keys: DeviceKeys,
 }
 
-/// flow's store factory for the foundation handle: open the flow store (task reducer + flow views)
-/// over a resolved workspace, in WAL mode.
-fn flow_store_factory() -> OpenStoreFn<Store> {
-    Arc::new(|ws: &Workspace| ws.open_store())
+impl Options {
+    /// The data directory from the environment, and the keys in the platform's key store.
+    pub fn from_env() -> Result<Self, DataDirError> {
+        Ok(Options {
+            data: DataDir::from_env()?,
+            keys: DeviceKeys::KeyStore,
+        })
+    }
+}
+
+/// Why an engine could not be opened.
+#[derive(Debug)]
+pub enum Error {
+    /// The data directory could not be found from the environment.
+    DataDir(DataDirError),
+    /// `NXS_SESSION` names no session.
+    Session(SessionVarError),
+    /// The repository, its `nexus-flow.toml` or the database could not be opened, or the session
+    /// is not running.
+    Open(InitError),
+    /// Sync did not finish: no relay is set, the timeout passed, or the relay refused changes.
+    Sync(SyncError),
+    /// No `nexus-flow.toml` was found at or above the folder the factory's install was given.
+    Root(RootError),
+    /// Installing the factory's defaults, or writing `AGENTS.md` or `CLAUDE.md`, could not read
+    /// or write a file.
+    Install(InstallError),
+    /// `init` could not create GENESIS: a file or git could not be read, or a file written.
+    Genesis(genesis::GenesisError),
+    /// A member could not be added, removed or listed.
+    Member(MemberError),
+    /// A decision was refused, or could not be written.
+    Decision(DecisionError),
+    /// The coordination space could not be created, joined, left or read.
+    Coordination(CoordinationError),
+    /// The local git could not give what the merge gate reads: the base or the head names no
+    /// commit.
+    Git(GitError),
+    /// A ticket was refused, could not be written, or is not in the local copy.
+    Ticket(TicketError),
+    /// A goal was refused, or could not be written.
+    Goal(GoalError),
+    /// A request was refused, could not be written, or is not in the local copy.
+    Request(RequestError),
+    /// A status draft was refused, or could not be read.
+    Status(StatusError),
+    /// A session could not be ended: the engine is the device's, or its member's writes would be
+    /// lost.
+    SessionEnd(SessionError),
+    /// pm's pairing could not be completed, or a session's invitation not given: the engine is
+    /// the device's, the session is not waiting to be paired or still waits, or the response is
+    /// not this member's.
+    Pairing(SessionError),
+    /// A device could not join an account, or not be paired.
+    DeviceJoin(DeviceJoinError),
+    /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
+    /// or the reviews are not the forge's list of reviews.
+    MergeGateInput(InputError),
+    /// `nxs migrate` refused, or did not finish; its `code` is RFC 0008's for a refusal it names.
+    Migrate(MigrateError),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::DataDir(e) => e.fmt(f),
+            Error::Session(e) => e.fmt(f),
+            Error::Open(e) => e.fmt(f),
+            Error::Sync(e) => e.fmt(f),
+            Error::Root(e) => e.fmt(f),
+            Error::Install(e) => e.fmt(f),
+            Error::Genesis(e) => e.fmt(f),
+            Error::Member(e) => e.fmt(f),
+            Error::Decision(e) => e.fmt(f),
+            Error::Coordination(e) => e.fmt(f),
+            Error::Git(e) => e.fmt(f),
+            Error::Ticket(e) => e.fmt(f),
+            Error::Goal(e) => e.fmt(f),
+            Error::Request(e) => e.fmt(f),
+            Error::Status(e) => e.fmt(f),
+            Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
+            Error::DeviceJoin(e) => e.fmt(f),
+            Error::MergeGateInput(e) => e.fmt(f),
+            Error::Migrate(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<DataDirError> for Error {
+    fn from(e: DataDirError) -> Self {
+        Error::DataDir(e)
+    }
+}
+
+impl From<GitError> for Error {
+    fn from(e: GitError) -> Self {
+        Error::Git(e)
+    }
+}
+
+impl From<SessionVarError> for Error {
+    fn from(e: SessionVarError) -> Self {
+        Error::Session(e)
+    }
+}
+
+impl From<InitError> for Error {
+    fn from(e: InitError) -> Self {
+        Error::Open(e)
+    }
+}
+
+impl From<SyncError> for Error {
+    fn from(e: SyncError) -> Self {
+        match e {
+            SyncError::Open(e) => Error::Open(e),
+            e => Error::Sync(e),
+        }
+    }
+}
+
+impl From<CoordinationError> for Error {
+    fn from(e: CoordinationError) -> Self {
+        Error::Coordination(e)
+    }
+}
+
+impl From<MemberError> for Error {
+    fn from(e: MemberError) -> Self {
+        Error::Member(e)
+    }
+}
+
+impl From<DecisionError> for Error {
+    fn from(e: DecisionError) -> Self {
+        Error::Decision(e)
+    }
+}
+
+impl From<SessionError> for Error {
+    fn from(e: SessionError) -> Self {
+        match e {
+            SessionError::Open(e) => Error::Open(e),
+            e => Error::SessionEnd(e),
+        }
+    }
+}
+
+impl From<DeviceJoinError> for Error {
+    fn from(e: DeviceJoinError) -> Self {
+        match e {
+            DeviceJoinError::Open(e) => Error::Open(e),
+            e => Error::DeviceJoin(e),
+        }
+    }
+}
+
+impl From<TicketError> for Error {
+    fn from(e: TicketError) -> Self {
+        Error::Ticket(e)
+    }
+}
+
+impl From<GoalError> for Error {
+    fn from(e: GoalError) -> Self {
+        Error::Goal(e)
+    }
+}
+
+impl From<RequestError> for Error {
+    fn from(e: RequestError) -> Self {
+        Error::Request(e)
+    }
+}
+
+impl From<StatusError> for Error {
+    fn from(e: StatusError) -> Self {
+        Error::Status(e)
+    }
+}
+
+impl From<SettingsError> for Error {
+    fn from(e: SettingsError) -> Self {
+        Error::Open(InitError::Settings(e))
+    }
+}
+
+/// Sets the relay the device's database syncs through, in the data directory `options` names;
+/// it is never written into `nexus-flow.toml`. An engine opened afterwards syncs through it.
+pub fn set_relay(options: &Options, relay: &RelayUrl) -> Result<(), Error> {
+    Ok(sync::set_relay(&options.data, relay)?)
+}
+
+/// Records the device's sign-in to manufakt.io at `stage` in the data directory `options` names.
+/// Its relay is then the stage's, which an engine reaches only through [`Engine::with_relay`]:
+/// the fixed relay is cleared, so a plain open connects to no relay.
+pub fn set_manufaktio(options: &Options, stage: &str) -> Result<(), Error> {
+    Ok(sync::set_manufaktio(&options.data, stage)?)
+}
+
+/// Removes the device's sign-in to manufakt.io from the data directory `options` names.
+pub fn clear_manufaktio(options: &Options) -> Result<(), Error> {
+    Ok(sync::clear_manufaktio(&options.data)?)
+}
+
+/// Records what a renewal of the device's relay token found, in the data directory `options`
+/// names, so `Engine::sync_status` reports it without the network.
+pub fn record_sign_in(options: &Options, sign_in: SignIn) -> Result<(), Error> {
+    Ok(sync::record_sign_in(&options.data, sign_in)?)
+}
+
+/// Sets the relay the running session `session`'s member syncs through, in its folder in the data
+/// directory `options` names; the device's relay is left alone. An engine opened on the session
+/// afterwards syncs through it. A session that is not running is refused, naming it, and nothing
+/// is written.
+pub fn set_session_relay(
+    options: &Options,
+    session: &SessionId,
+    relay: &RelayUrl,
+) -> Result<(), Error> {
+    Ok(sync::set_session_relay(&options.data, session, relay)?)
+}
+
+/// Sets the relay of the member a command runs as, as [`Engine::open`] selects it: the session's
+/// when `NXS_SESSION` names one, with [`set_session_relay`], otherwise the device's, with
+/// [`set_relay`], in the data directory from the environment.
+pub fn set_relay_from_env(relay: &RelayUrl) -> Result<(), Error> {
+    let (options, run_as) = from_env()?;
+    match run_as {
+        RunAs::Session(session) => set_session_relay(&options, &session, relay),
+        RunAs::Device(_) => set_relay(&options, relay),
+    }
+}
+
+/// A member's database, open on the spaces a caller reads.
+#[derive(Debug)]
+pub struct Engine {
+    pub(crate) opened: Opened,
+    data: DataDir,
 }
 
 impl Engine {
-    /// Open the workspace `--db`/discovery resolves from `start`, load its plugin config, and open
-    /// the flow store — holding all three for the handle's lifetime. Fails
-    /// (`no_workspace`/`io`/`validation`) if there is no workspace, the db cannot be opened, or the
-    /// selected plugin is unknown.
-    pub fn open(db: Option<&str>, start: &Path) -> Result<Engine> {
-        Self::open_with_poll_interval(db, start, nxs_foundation::watch::POLL_INTERVAL)
+    /// Opens the database of the member a command runs as and the spaces `nexus-flow.toml`
+    /// names, for the repository at or above `repository`.
+    pub async fn open(repository: &Path) -> Result<Self, Error> {
+        let (options, run_as) = from_env()?;
+        let opened = opened::repository_as(repository, &options.data, run_as).await?;
+        Ok(Engine::new(opened, options))
     }
 
-    /// Like [`open`](Engine::open) but with an explicit change-watcher poll interval. This is a
-    /// **test seam** — production always uses [`open`] (the default cadence).
-    #[doc(hidden)]
-    pub fn open_with_poll_interval(
-        db: Option<&str>,
-        start: &Path,
-        poll_interval: Duration,
-    ) -> Result<Engine> {
-        // Resolve the workspace to read its plugin selection (the same resolution the foundation
-        // handle does); a malformed/unknown plugin fails here before the handle opens.
-        let ws = Workspace::resolve(db, start)?;
-        let cfg = plugin::load(&crate::workspace::flow_plugin(&ws.config))?;
-        let handle =
-            Handle::open_with_poll_interval(db, start, poll_interval, flow_store_factory())?;
-        Ok(Engine { handle, cfg })
+    /// [`Engine::open`] as the device's member, with the data directory and keys `options`
+    /// names.
+    pub async fn open_with(repository: &Path, options: Options) -> Result<Self, Error> {
+        let opened = opened::repository(repository, &options.data, options.keys.clone()).await?;
+        Ok(Engine::new(opened, options))
     }
 
-    /// Subscribe to external-write notifications (#9t7.3). Returns a receiver that yields a
-    /// [`Change`] whenever ANOTHER writer commits to this workspace — the app's cue to re-read.
-    pub fn subscribe(&self) -> Result<Receiver<Change>> {
-        self.handle.subscribe()
+    /// Opens the database of the member a command runs as on the space `space`, for a caller
+    /// without a checkout; "on main" is then `null`. With `git`, "on main" is read from that
+    /// repository's checkout.
+    pub async fn open_space(space: SpaceId, git: Option<&Path>) -> Result<Self, Error> {
+        let (options, run_as) = from_env()?;
+        let opened = opened::space_as(space, git, &options.data, run_as).await?;
+        Ok(Engine::new(opened, options))
     }
 
-    /// Blocked items, each with its open blockers, in the shared default order (rank, C2 #916.2).
-    /// Fallible (#76u.13): a db error in the blocker reads surfaces as `io` instead of unwinding.
-    pub fn blocked(&self) -> Result<Vec<BlockedItem>> {
-        self.handle
-            .try_with_state(|s| read::blocked(&self.cfg, &s.store, None))
+    /// [`Engine::open_space`] as the device's member, with the data directory and keys `options`
+    /// names.
+    pub async fn open_space_with(
+        space: SpaceId,
+        git: Option<&Path>,
+        options: Options,
+    ) -> Result<Self, Error> {
+        let opened = opened::space(space, git, &options.data, options.keys.clone()).await?;
+        Ok(Engine::new(opened, options))
     }
 
-    /// The `next` recommendation: the actionable candidates (`ready ∪ in_progress` — claimed work
-    /// is always included), in the finish-first tiered default order (C4 #916.3,
-    /// `docs/specs/next-finish-first-tiers.md`). A malformed `now` is `validation`-rejected here
-    /// (#9t7.9), as for [`prime`](Engine::prime).
-    pub fn next(&self, now: &str) -> Result<Vec<ItemRow>> {
-        validate::iso_date(now)?;
-        self.handle
-            .try_with_state(|s| read::next(&self.cfg, &s.store, now, None))
-    }
-
-    /// The `deferred` lane: open, unblocked, acyclic work whose `defer_until` is still in the
-    /// future, in the shared default order (defer-date ascending, C3 #916.4). `now` is the defer
-    /// boundary; a malformed `now` is `validation`-rejected here (#9t7.9).
-    pub fn deferred(&self, now: &str) -> Result<Vec<ItemRow>> {
-        validate::iso_date(now)?;
-        self.handle
-            .try_with_state(|s| read::deferred(&self.cfg, &s.store, now, None))
-    }
-
-    /// The `closed` lane: closed, non-archived items in the shared default order (close-date
-    /// descending — recency, C3 #916.4). Fallible (#76u.13): a db error surfaces as `io`.
-    pub fn closed(&self) -> Result<Vec<ItemRow>> {
-        self.handle
-            .try_with_state(|s| read::closed(&self.cfg, &s.store, None))
-    }
-
-    /// The `archived` lane: every archived item (any status) in the shared default order
-    /// (archive-date descending — recency, C3 #916.4). Fallible (#76u.13): a db error surfaces as `io`.
-    pub fn archived(&self) -> Result<Vec<ItemRow>> {
-        self.handle
-            .try_with_state(|s| read::archived(&self.cfg, &s.store, None))
-    }
-
-    /// Lane-ranked substring search (C6 #916.6): matches grouped by lane priority (next+ip →
-    /// blocked → deferred → closed [→ archived]), each group in its natural in-lane order — the
-    /// SAME implementation the CLI's `nxf search` runs. `now` is the defer boundary; a malformed
-    /// `now` is `validation`-rejected here (#9t7.9). Archive is excluded unless `include_archived`
-    /// (appends it) or `archived_only` (searches only it).
-    pub fn search(
-        &self,
-        now: &str,
-        query: &str,
-        status: Option<&str>,
-        item_type: Option<&str>,
-        include_archived: bool,
-        archived_only: bool,
-    ) -> Result<Vec<ItemRow>> {
-        validate::iso_date(now)?;
-        self.handle.try_with_state(|s| {
-            read::search(
-                &self.cfg,
-                &s.store,
-                now,
-                query,
-                read::SearchArgs {
-                    status,
-                    item_type,
-                    include_archived,
-                    archived_only,
-                    sort: None,
-                },
-            )
+    /// The same engine, opened on the running session `session`'s member database: the same
+    /// spaces, and the same checkout. A session that is not running fails, and nothing is
+    /// created.
+    pub async fn as_session(self, session: SessionId) -> Result<Self, Error> {
+        let opened = self.opened.as_session(&self.data, session).await?;
+        Ok(Engine {
+            opened,
+            data: self.data,
         })
     }
 
-    /// Full detail of one item, or `not_found` if it is missing/deleted.
-    pub fn show(&self, id: &str) -> Result<ShowRecord> {
-        self.handle.try_with_state(|s| read::show(&s.store, id))
-    }
-
-    /// Every live item, optionally filtered by core status / type, in the shared default order
-    /// (rank, C2 #916.2). Fallible (#76u.13): a db error in the underlying `list_items` read
-    /// surfaces as `io` instead of unwinding a long-lived embed task — the symmetric flow half of
-    /// memory's `memories` hardening (jo9).
-    pub fn list(&self, status: Option<&str>, item_type: Option<&str>) -> Result<Vec<ItemRow>> {
-        self.handle
-            .try_with_state(|s| read::list(&self.cfg, &s.store, status, item_type, None))
-    }
-
-    /// The `prime` session-bootstrap record. A malformed `now` is `validation`-rejected here
-    /// (#9t7.9). `bound` (is the workspace bound to a sync stream?) gates the sync hint; the
-    /// embedding host passes its own sync state.
-    pub fn prime(&self, now: &str, bound: bool) -> Result<PrimeReport> {
-        validate::iso_date(now)?;
-        self.handle
-            .try_with_state(|s| read::prime(&self.cfg, &s.store, now, bound))
-    }
-
-    /// The plugin config the workspace selected — for a consumer that renders the typed records
-    /// (vocabulary, ranking, presentation) itself.
-    pub fn plugin_config(&self) -> PluginConfig {
-        self.cfg.clone()
-    }
-
-    /// The resolved workspace (db path, replica identity).
-    pub fn workspace(&self) -> Workspace {
-        self.handle.workspace()
-    }
-
-    // ---- write methods (#9t7.5) --------------------------------------------
-    //
-    // Each takes `now` + `actor` as explicit parameters and routes through the shared
-    // [`crate::write`] layer — the same ops, derivation, and validation as the CLI and MCP. The
-    // store is mutated under the foundation handle's state lock; `now`/`actor` are the caller's.
-
-    /// Create an item and return its materialized record. The id is minted under the workspace's
-    /// replica prefix. Validation / dangling-reference failures write nothing.
-    ///
-    /// `NewItem::priority` is the plugin LABEL (`"P0".."P4"`), not the read-form ordinal reads emit
-    /// — translate at your seam if you store the ordinal (see [`NewItem`](crate::write::NewItem)).
-    pub fn create(
-        &self,
-        now: &str,
-        actor: &str,
-        ty: &str,
-        title: &str,
-        new: NewItem,
-    ) -> Result<ItemRow> {
-        self.handle.with_state_mut(|s| {
-            write::create(
-                &mut s.store,
-                &self.cfg,
-                &s.ws.replica.prefix,
-                now,
-                actor,
-                ty,
-                title,
-                new,
-            )
+    /// The same engine, syncing through a token-gated relay (RFC 0001, "The library seam",
+    /// "Sync"): `url` gives the relay's URL with a fresh token before each connect, and
+    /// `admission` fetches an admission for the account's identity when the relay refuses a
+    /// space's genesis. Both go to the SDK as `OpenOptions::relay_with` and
+    /// `OpenOptions::admission`. A `url` that answers [`RelayError::SignInRequired`] makes
+    /// [`Engine::sync`] fail at once with `SyncError::SignInRequired`; one that answers
+    /// [`RelayError::Unavailable`] is called again after the SDK's backoff.
+    pub async fn with_relay<U, UF, A, AF>(self, url: U, admission: A) -> Result<Self, Error>
+    where
+        U: Fn() -> UF + Send + Sync + 'static,
+        UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+        A: Fn(String) -> AF + Send + Sync + 'static,
+        AF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+    {
+        let opened = self
+            .opened
+            .with_relay(TokenRelay::new(url, admission))
+            .await?;
+        Ok(Engine {
+            opened,
+            data: self.data,
         })
     }
 
-    /// Update item fields via `field=value` assignments (validated as a batch before any write).
-    /// `priority=<label>` takes the plugin LABEL (`P0..P4`), not the read-form ordinal — translate
-    /// at your seam if you store the ordinal (see [`NewItem`](crate::write::NewItem)).
-    pub fn update(&self, now: &str, actor: &str, id: &str, sets: &[String]) -> Result<ItemRow> {
-        self.handle
-            .with_state_mut(|s| write::update(&mut s.store, &self.cfg, now, actor, id, sets))
-    }
-
-    /// Claim an item: mark it in progress, optionally assigning it.
-    pub fn claim(
+    /// Adds the member of `invitation` with the role `role`, the ticket `ticket` it was started
+    /// on, written `<space id>/<object id>`, and the ticket tag `tag`, or a free one when it is
+    /// `None`: to the repository space, and to the coordination space unless it is a role session
+    /// or the migration member, each with its `spaceMember` record. A role that names a role
+    /// file, a role session's, also gets an ad-hoc space of its own in the same call: this member
+    /// creates it, is its admin, adds the session there as a reader and writes the same record
+    /// there (RFC 0001, "Roles in a space"; NXS-342). Returns it as
+    /// [`Engine::members`] lists it. A role other than the frame's own (`owner`, `developer`,
+    /// `app`, `migration`) must name a file `factory/roles/<role>.md` in the checkout (RFC 0006,
+    /// "The factory's files"), so an engine without a checkout adds only those. Only an admin of
+    /// those spaces adds, and a refusal changes nothing. `fingerprint` is the invitation's account
+    /// fingerprint as a person compared it (RFC 0001, "Adding another developer's device"): a
+    /// member of an account this device does not know is added only with it, and one that does
+    /// not match the invitation's is refused.
+    pub async fn member_add(
         &self,
-        now: &str,
-        actor: &str,
-        id: &str,
-        assignee: Option<&str>,
-    ) -> Result<ItemRow> {
-        self.handle
-            .with_state_mut(|s| write::claim(&mut s.store, now, actor, id, assignee))
+        invitation: &str,
+        role: &str,
+        ticket: Option<&str>,
+        tag: Option<&str>,
+        fingerprint: Option<&str>,
+    ) -> Result<Member, Error> {
+        Ok(members::add(&self.opened, invitation, role, ticket, tag, fingerprint).await?)
     }
 
-    /// Close an item with a mandatory closing comment.
-    pub fn close(&self, now: &str, actor: &str, id: &str, reason: Option<&str>) -> Result<ItemRow> {
-        self.handle
-            .with_state_mut(|s| write::close(&mut s.store, now, actor, id, reason))
+    /// Removes the member `member`, by its id, from every open space it is a member of and from
+    /// every ad-hoc space this member gave it, and returns it as it was listed. Its role record stays. Only an admin removes.
+    pub async fn member_remove(&self, member: &str) -> Result<Member, Error> {
+        Ok(members::remove(&self.opened, member).await?)
     }
 
-    /// Add a `from -> to` dependency (from depends on to); rejected at write time if it would
-    /// create a cycle.
-    pub fn dep_add(&self, now: &str, actor: &str, from: &str, to: &str) -> Result<()> {
-        self.handle
-            .with_state_mut(|s| write::dep_add(&mut s.store, now, actor, from, to))
+    /// Gives the member `member`, by its id, the ticket tag `tag` in every open space it is a
+    /// member of, and returns it as [`Engine::members`] lists it (RFC 0002, "Two members with one
+    /// tag"). The keys it already wrote keep their tag. Only an admin retags, and a tag a current
+    /// member holds is refused.
+    pub async fn member_retag(&self, member: &str, tag: &str) -> Result<Member, Error> {
+        Ok(members::retag(&self.opened, member, tag).await?)
     }
 
-    /// Remove the `from -> to` dependency.
-    pub fn dep_remove(&self, now: &str, actor: &str, from: &str, to: &str) -> Result<()> {
-        self.handle
-            .with_state_mut(|s| write::dep_remove(&mut s.store, now, actor, from, to))
+    /// Answers the pairing request `request` of a pm session with the account of the device
+    /// this engine runs as, pairing pm into it as an agent, and returns the response pm completes
+    /// its pairing with (RFC 0001, "Starting pm"). pm joins no space by it. Only a member that
+    /// holds the account key pairs: an agent or a session is refused.
+    pub async fn member_pair(&self, request: &str) -> Result<String, Error> {
+        Ok(members::pair(&self.opened, request).await?)
     }
 
-    /// Record a `from -> to` reference edge (free-text short-id citation; never blocks).
-    pub fn mention_add(&self, now: &str, actor: &str, from: &str, to: &str) -> Result<()> {
-        self.handle
-            .with_state_mut(|s| write::mention_add(&mut s.store, now, actor, from, to))
+    /// The identity of the account this engine's member belongs to, as a relay's allowlist names
+    /// it: 64 lowercase hex digits, the `account_identity` [`Engine::members`] names on this
+    /// account's rows. `None` for a member that holds no account. It reads no space and needs no
+    /// sync, so a device paired a moment ago already has it (NXS-308).
+    pub fn account_identity(&self) -> Option<String> {
+        members::account_identity(&self.opened)
     }
 
-    /// Remove the `from -> to` reference edge.
-    pub fn mention_remove(&self, now: &str, actor: &str, from: &str, to: &str) -> Result<()> {
-        self.handle
-            .with_state_mut(|s| write::mention_remove(&mut s.store, now, actor, from, to))
+    /// The current members of the repository space, in member-id order, with their role records.
+    pub async fn members(&self) -> Result<Vec<Member>, Error> {
+        Ok(members::list(&self.opened).await?)
     }
 
-    /// The ids `id` mentions — its outgoing reference edges, sorted (6j6v.q29p): the read
-    /// [`mention_add`](Engine::mention_add) writes, and what the CLI's `mention list` prints.
-    /// `not_found` if the item is missing/deleted, `io` on a db fault.
-    pub fn mentions(&self, id: &str) -> Result<Vec<String>> {
-        self.handle.try_with_state(|s| read::mentions(&s.store, id))
+    /// Creates a coordination space with this member as its first admin, writes the record of
+    /// the checkout's repository, named `name` or by the git remote `origin`, and names the space
+    /// in `nexus-flow.toml` (RFC 0009, "Creating it"). A file that already names a coordination
+    /// space is refused, and nothing is created.
+    pub async fn coordination_create(&mut self, name: Option<&str>) -> Result<Coordination, Error> {
+        Ok(requests::create(&mut self.opened, name).await?)
     }
 
-    /// The items that mention `id` (6j6v.q29p): the live mentioners — closed and archived included,
-    /// deleted ones not — in id order, narrowed by `query`'s filter (type, container, label, as for
-    /// [`next_query`](Engine::next_query)) and cut or paged exactly as `next_query` pages: the
-    /// same `total`/`start`/`next_token`/`restarted`, the same machine-local `next_page_cache`
-    /// (so the same db write another handle's [`subscribe`](Engine::subscribe) sees), the same
-    /// expiry and invalidation. The CLI's `mention by`. `not_found` if `id` is missing/deleted;
-    /// `validation` for `paginate` without a non-zero `limit`, or a token without `paginate`.
-    pub fn mentioned_by(&self, id: &str, query: &MentionedByQuery) -> Result<NextPage> {
-        self.handle
-            .try_with_state(|s| read::mentioned_by_page(&s.store, id, query))
+    /// Joins the coordination space `space`, which this database must hold: writes the record of
+    /// the checkout's repository, or clears `left` on it and renames it to `name`, and names the
+    /// space in `nexus-flow.toml` (RFC 0009, "Joining"). A name another repository's record holds,
+    /// another coordination space and the repository's own space are refused, and nothing is
+    /// written.
+    pub async fn coordination_join(
+        &mut self,
+        space: SpaceId,
+        name: Option<&str>,
+    ) -> Result<Coordination, Error> {
+        Ok(requests::join(&mut self.opened, space, name).await?)
     }
 
-    /// [`mentioned_by`](Engine::mentioned_by) as JSON: `{"items", "total"}`, plus `next_token`
-    /// and `restarted` when the query paginates — `items` being the records
-    /// [`list_value`](Engine::list_value) gives. The envelope the CLI's
-    /// `mention by --limit <n> --json` prints.
-    pub fn mentioned_by_value(&self, id: &str, query: &MentionedByQuery) -> Result<Value> {
-        self.handle.try_with_state(|s| {
-            let page = read::mentioned_by_page(&s.store, id, query)?;
-            let items = read::list_to_value_with_custom(&self.cfg, &s.store, &page.items)?;
-            Ok(read::next_page_envelope(items, &page, query.paginate))
-        })
+    /// Leaves the coordination space `nexus-flow.toml` names: sets `left` on the repository's
+    /// record, which is never deleted, and takes the space out of the file (RFC 0009, "Leaving").
+    pub async fn coordination_leave(&mut self) -> Result<Coordination, Error> {
+        Ok(requests::leave(&mut self.opened).await?)
     }
 
-    /// Record a `from -> to` contributes-to edge (n:m; never blocks).
-    pub fn contributes_add(&self, now: &str, actor: &str, from: &str, to: &str) -> Result<()> {
-        self.handle
-            .with_state_mut(|s| write::contributes_add(&mut s.store, now, actor, from, to))
+    /// The repository records of the open coordination space, in name order, as the local copy
+    /// holds them.
+    pub async fn repositories(&self) -> Result<Vec<Repository>, Error> {
+        Ok(requests::list(&self.opened).await?)
     }
 
-    /// Remove the `from -> to` contributes-to edge.
-    pub fn contributes_remove(&self, now: &str, actor: &str, from: &str, to: &str) -> Result<()> {
-        self.handle
-            .with_state_mut(|s| write::contributes_remove(&mut s.store, now, actor, from, to))
+    /// Writes `decision` into the repository space with its topics, subjects and supersessions,
+    /// as one change, after the checks of RFC 0003, "Writing a decision", and returns it in full.
+    /// A refusal names its problem and writes nothing. A handle taken already is written all the
+    /// same: [`Engine::decisions_with_handle`] then finds more than this decision.
+    pub async fn decision_add(&self, decision: NewDecision) -> Result<Decision, Error> {
+        Ok(decisions::add(&self.opened, decision).await?)
     }
 
-    /// Append an immutable worklog note; returns the minted note id.
-    pub fn note_add(&self, now: &str, actor: &str, id: &str, text: &str) -> Result<String> {
-        self.handle
-            .with_state_mut(|s| write::note_add(&mut s.store, now, actor, id, text))
+    /// The object ids of every decision of the repository space with the handle `handle`, as the
+    /// local copy holds them.
+    pub async fn decisions_with_handle(&self, handle: &str) -> Result<Vec<String>, Error> {
+        Ok(decisions::with_handle(&self.opened, handle).await?)
     }
 
-    /// Append an opaque chunk to an item's chunk field (6j6v.c0kn); returns the chunk's id. The
-    /// engine transports chunks and never reads them; `validation` past
-    /// [`MAX_CHUNK_BYTES`](crate::MAX_CHUNK_BYTES) or for a malformed field, `not_found` for a
-    /// missing item.
-    pub fn chunk_append(
+    /// The index lines of the decisions `filter` selects, with their derived state, oldest first
+    /// and the same day by handle: `nxs decision list`.
+    pub async fn decisions(
         &self,
-        now: &str,
-        actor: &str,
-        id: &str,
-        field: &str,
-        payload: &str,
-    ) -> Result<String> {
-        self.handle
-            .with_state_mut(|s| write::chunk_append(&mut s.store, now, actor, id, field, payload))
+        filter: &DecisionFilter,
+    ) -> Result<Vec<DecisionIndexLine>, Error> {
+        Ok(decisions::list(&self.opened, filter).await?)
     }
 
-    /// Replace the chunks `replaced` of an item's chunk field with one new chunk (6j6v.c0kn);
-    /// returns its id. Replaced chunks leave [`chunks`](Engine::chunks) on every replica, whatever
-    /// order the ops arrive in.
-    pub fn chunk_supersede(
-        &self,
-        now: &str,
-        actor: &str,
-        id: &str,
-        field: &str,
-        replaced: &[&str],
-        payload: &str,
-    ) -> Result<String> {
-        self.handle.with_state_mut(|s| {
-            write::chunk_supersede(&mut s.store, now, actor, id, field, replaced, payload)
-        })
+    /// The same decisions in full: `nxs decision list --full`.
+    pub async fn decisions_full(&self, filter: &DecisionFilter) -> Result<Vec<Decision>, Error> {
+        Ok(decisions::list_full(&self.opened, filter).await?)
     }
 
-    /// The live chunks of an item's chunk field, in canonical op order (6j6v.c0kn). Not part of
-    /// [`show`](Engine::show), search or any rendered text. `not_found` for a missing item.
-    pub fn chunks(&self, id: &str, field: &str) -> Result<Vec<crate::Chunk>> {
-        self.handle
-            .try_with_state(|s| read::chunks(&s.store, id, field))
+    /// The index lines of the decisions in force, oldest first: what `nxs prime` prints as its
+    /// decisions part, the same lines as `nxs decision list --current`. With `topics`, only those
+    /// with one of them or with the topic `all`, which no role's topics can hide (RFC 0003, "`nxs
+    /// prime`"), in the same order. It reads the local copy only.
+    pub async fn rules_in_force(&self, topics: &[String]) -> Result<Vec<DecisionIndexLine>, Error> {
+        let current = DecisionFilter {
+            current: true,
+            ..DecisionFilter::default()
+        };
+        let mut rules = self.decisions(&current).await?;
+        if topics.is_empty() {
+            return Ok(rules);
+        }
+        let mut chosen = BTreeSet::new();
+        for topic in topics.iter().map(String::as_str).chain(["all"]) {
+            let filter = DecisionFilter {
+                topic: Some(topic.to_owned()),
+                ..current.clone()
+            };
+            chosen.extend(self.decisions(&filter).await?.into_iter().map(|l| l.id));
+        }
+        rules.retain(|line| chosen.contains(&line.id));
+        Ok(rules)
     }
 
-    // ---- list-field entries (6j6v.4g6r) -------------------------------------
-    //
-    // A plugin list field (`[fields.<name>] list = true`) holds entries — a value of the field's
-    // type and an optional label — as an observed-remove set: concurrent adds and removes on two
-    // devices both survive, and an add the remover did not see wins. The value is the entry's
-    // identity. Records carry the entries under `custom` (`[{"value", "label"?}]`).
-
-    /// Add an entry to the list field `field` of item `id`, optionally labelled. Adding a value
-    /// the field already holds relabels that entry (or unlabels it, with `label = None`) instead
-    /// of adding a second one. Returns the entry as stored — a `datetime` as its UTC instant —
-    /// which [`write::entry_add_receipt`] spells as a receipt. `validation` for a field that is not
-    /// a declared list field of the item's type, or a value its type refuses; `not_found` for a
-    /// missing item.
-    pub fn field_entry_add(
-        &self,
-        now: &str,
-        actor: &str,
-        id: &str,
-        field: &str,
-        value: &str,
-        label: Option<&str>,
-    ) -> Result<crate::FieldEntry> {
-        self.handle.with_state_mut(|s| {
-            write::entry_add(&mut s.store, &self.cfg, now, actor, id, field, value, label)
-        })
+    /// The role block of `nxs prime` (RFC 0003, "`nxs prime`"): run as a session, the role its
+    /// role record in its ad-hoc space gives it, where it is a reader, never the copy in the
+    /// repository space (NXS-342), the role file `factory/roles/<role>.md`, the
+    /// ticket the record names and that ticket's key when the local copy holds it. The record is
+    /// the only source. `None`, not an error, for the device's member, a session without such a
+    /// record and a record without a role. With a role, it reads the role file's `prime` block in the
+    /// working tree: `prime` when it is valid, `role_file_error` when the file is missing or the
+    /// block invalid. It reads the local copy and that one file only.
+    pub async fn session_role(&self) -> Result<Option<SessionRole>, Error> {
+        Ok(members::session_role(&self.opened).await?)
     }
 
-    /// Remove the entry `value` from the list field `field` of item `id`, whatever its label
-    /// (observed-remove; removing a value the field does not hold is a no-op). The field's `on`
-    /// scope does not apply, so every entry on show stays removable. Returns the value as matched
-    /// (a `datetime` as its UTC instant), which [`write::entry_remove_receipt`] spells.
-    /// `validation` for a field that is not a declared list field, or a blank value; `not_found`
-    /// for a missing item.
-    pub fn field_entry_remove(
-        &self,
-        now: &str,
-        actor: &str,
-        id: &str,
-        field: &str,
-        value: &str,
-    ) -> Result<String> {
-        self.handle.with_state_mut(|s| {
-            write::entry_remove(&mut s.store, &self.cfg, now, actor, id, field, value)
-        })
+    /// One decision by handle or object id, in full: `nxs decision show`. A handle that names
+    /// several decisions is an error that lists their object ids.
+    pub async fn decision(&self, key: &DecisionKey) -> Result<Decision, Error> {
+        Ok(decisions::show(&self.opened, key).await?)
     }
 
-    /// The present entries of the list field `field` of item `id`, in order (each entry where its
-    /// value was first added). `not_found` for a missing item, `validation` for a field that is not
-    /// a declared list field.
-    pub fn field_entries(&self, id: &str, field: &str) -> Result<Vec<crate::FieldEntry>> {
-        self.handle
-            .try_with_state(|s| read::field_entries(&self.cfg, &s.store, id, field))
+    /// A stream of changes to the whole local database, from now on, for a view that redraws
+    /// (RFC 0001, "The library seam", R3): every space the member's database holds, not only
+    /// the spaces this engine opened. Each [`Change`](crate::Change) names its space, so a view
+    /// of one space filters by it, and its origin: this member's own write or one sync brought.
+    /// One change per fold, bursts coalesced. It never touches the network; a change sync
+    /// brings arrives once it is in the local database. Dropping it stops it.
+    pub fn subscribe(&self) -> Subscription {
+        subscribe::subscribe(&self.opened)
     }
 
-    /// Archive a batch of roots, cascading DOWN each fully-closed subtree (C5 #916.5). Partial:
-    /// atomic per root, independent between roots; the result reports each root's outcome plus the
-    /// full set of ids actually archived (incl. cascaded).
-    pub fn archive(&self, now: &str, actor: &str, ids: &[String]) -> Result<write::BatchResult> {
-        self.handle
-            .with_state_mut(|s| write::archive(&mut s.store, now, actor, ids))
+    /// Waits until nothing in the open spaces is behind or unconfirmed, and reports the sync
+    /// state. With `timeout`, a wait that outlasts it fails with what is still behind. Without a
+    /// relay it fails at once: there is nothing to sync with.
+    pub async fn sync(&mut self, timeout: Option<Duration>) -> Result<SyncStatus, Error> {
+        Ok(sync::wait(&mut self.opened, timeout).await?)
     }
 
-    /// Unarchive a batch of roots, cascading UP only (surface each item's ancestor chain, never
-    /// its children/siblings — C5 #916.5). Same partial-batch result shape as [`archive`](Engine::archive).
-    pub fn unarchive(&self, now: &str, actor: &str, ids: &[String]) -> Result<write::BatchResult> {
-        self.handle
-            .with_state_mut(|s| write::unarchive(&mut s.store, now, actor, ids))
+    /// The sync state of the member a command runs as, for the repository at or above
+    /// `repository`, read from the local database: it opens the database off the network. Like
+    /// [`Engine::open`], it runs as the session `NXS_SESSION` names, otherwise as the device.
+    pub async fn sync_status(repository: &Path) -> Result<SyncStatus, Error> {
+        let (options, run_as) = from_env()?;
+        Ok(sync::status_as(repository, &options.data, run_as).await?)
     }
 
-    // ---- who wrote an op, and whom this workspace believes (6j6v.pzkb) ------
-    //
-    // Every op this workspace writes is signed with its replica key; every op it receives is
-    // verified and the verdict kept beside it; an agent action follows an op only when it is this
-    // replica's own or verified by a key on the local trust list. These are the embedding twins of
-    // `nxs sync key|trust|verify` — the same substrate calls, so an app and the CLI cannot disagree
-    // about whom the workspace believes. Nothing here syncs: the trust list is this replica's.
-
-    /// This replica's key id (`ed25519:…`) — what another replica trusts to believe this one.
-    pub fn key_id(&self) -> String {
-        self.handle.with_state(|s| s.store.key_id().to_string())
+    /// The sync state of the device's database, as [`Engine::sync_status`] reads it, with the data
+    /// directory and keys `options` names.
+    pub async fn sync_status_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<SyncStatus, Error> {
+        Ok(sync::status(repository, &options.data, options.keys).await?)
     }
 
-    /// The trust list, this replica's own key first.
-    pub fn trusted_keys(&self) -> Vec<nxs_foundation::trust::TrustedKey> {
-        self.handle.with_state(|s| s.store.trusted_keys())
+    /// Installs the factory's shipped defaults into `factory/` at the root of the repository at
+    /// or above `repository`, and reports each shipped file's state and the factory's paths no
+    /// CODEOWNERS rule covers (RFC 0006, "Installing the shipped defaults"). A missing file gets
+    /// the current default; with `update`, an earlier default is replaced by it. Nothing else is
+    /// written, nothing is deleted or committed. It touches only files: it opens no database, so
+    /// it takes no engine and needs no key store (NXS-300).
+    pub fn factory_install(repository: &Path, update: bool) -> Result<Report, Error> {
+        let root = RepoRoot::find(repository).map_err(Error::Root)?;
+        install(root.path(), &Defaults::embedded(), update).map_err(Error::Install)
     }
 
-    /// Trust `key_id` under `name`, as of `now`: the ops it signed and signs may carry agent
-    /// actions here. `true` when it was not trusted before. A key id that names no Ed25519 key, or
-    /// a name that is not one line of at most 64 characters, is a `validation` error.
-    pub fn trust_key(&self, now: &str, key_id: &str, name: &str) -> Result<bool> {
-        self.handle
-            .with_state_mut(|s| s.store.trust_key(key_id, name, now))
+    /// Writes `factory/GENESIS.md` from the template for the repository at or above
+    /// `repository`, only where the path is free, and reports what it found (RFC 0004,
+    /// "Installing the template"). It touches only files and the local git: it opens no database,
+    /// so it takes no engine. `update` applies to the guide only, never to GENESIS.
+    pub fn genesis_create(
+        repository: &Path,
+        update: bool,
+    ) -> Result<genesis::Report, genesis::GenesisError> {
+        genesis::create(repository, update)
     }
 
-    /// Stop trusting `key_id` — effective at once. `true` when it was trusted. This replica's own
-    /// key is a `validation` error.
-    pub fn distrust_key(&self, key_id: &str) -> Result<bool> {
-        self.handle.with_state_mut(|s| s.store.distrust_key(key_id))
+    /// Starts a role session for the repository at or above `repository`, in the data directory
+    /// from the environment: creates its member as a sub-agent, with its database and key file
+    /// under `sessions/<session id>/`, and returns its invitation for pm to add (RFC 0001,
+    /// "Starting a role session"). The invitation holds nothing secret.
+    pub async fn session_start(repository: &Path) -> Result<Started, Error> {
+        Self::session_start_with(repository, Options::from_env()?).await
     }
 
-    /// The keys that signed ops in this workspace's log without being trusted, with the authors
-    /// their ops claim — what an app shows next to "trust this key?".
-    pub fn untrusted_signers(&self) -> Vec<nxs_foundation::trust::UntrustedSigner> {
-        self.handle.with_state(|s| s.store.untrusted_signers())
+    /// [`Engine::session_start`], in the data directory `options` names. The device's keys are
+    /// not used: a session has keys of its own.
+    pub async fn session_start_with(repository: &Path, options: Options) -> Result<Started, Error> {
+        Ok(session::start(repository, &options.data).await?)
     }
 
-    /// Where the op `op_id` came from and whether an agent action may follow it. `not_found` for an
-    /// op this workspace's log does not hold.
-    pub fn op_provenance(&self, op_id: &str) -> Result<nxs_foundation::trust::OpProvenance> {
-        self.handle.try_with_state(|s| {
-            s.store.op_provenance(op_id).ok_or_else(|| {
-                nxs_foundation::error::NxfError::not_found(format!("no op {op_id} in this log"))
+    /// Starts pm's session for the repository at or above `repository`, in the data directory
+    /// from the environment: creates its member as an agent waiting to be paired into the
+    /// commissioner's account, with its database and key file under `sessions/<session id>/`,
+    /// and returns its pairing request (RFC 0001, "Starting pm"). The request holds nothing
+    /// secret.
+    pub async fn session_start_pairing(repository: &Path) -> Result<PairingStarted, Error> {
+        Self::session_start_pairing_with(repository, Options::from_env()?).await
+    }
+
+    /// [`Engine::session_start_pairing`], in the data directory `options` names. The device's
+    /// keys are not used: pm has keys of its own.
+    pub async fn session_start_pairing_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<PairingStarted, Error> {
+        Ok(session::start_pairing(repository, &options.data).await?)
+    }
+
+    /// Completes the pairing of the pm session this engine runs as with the `response`
+    /// [`Engine::member_pair`] gave on a device of the account, and returns the session with its
+    /// invitation, which now carries the account's certificate, for `nxs member add --role pm`
+    /// (RFC 0001, "Starting pm"). pm then holds a certificate, never the account key. A response
+    /// that is not this member's changes nothing, and the session still waits to be paired.
+    pub async fn session_complete_pairing(&self, response: &str) -> Result<Started, Error> {
+        session::complete_pairing(&self.opened, response)
+            .await
+            .map_err(|e| match e {
+                SessionError::Open(e) => Error::Open(e),
+                e => Error::Pairing(e),
             })
-        })
     }
 
-    /// **The check before an action**: may an agent action follow the op `op_id` here, now? Only
-    /// for this replica's own ops and those verified by a trusted key — `false` for everything
-    /// else, an op this log does not hold included.
-    pub fn acts_on(&self, op_id: &str) -> bool {
-        self.handle.with_state(|s| s.store.acts_on(op_id))
+    /// The invitation of the session this engine runs as, as [`Engine::session_start`] or
+    /// [`Engine::session_complete_pairing`] returned it, for a session whose output was lost
+    /// (RFC 0001, "Starting pm", "Starting a role session"). It holds nothing secret. pm still
+    /// waiting to be paired has no invitation yet, and is refused with [`SessionError::Waiting`];
+    /// an engine on the device's member is no session.
+    pub async fn session_invitation(&self) -> Result<Started, Error> {
+        session::invitation(&self.opened)
+            .await
+            .map_err(|e| match e {
+                SessionError::Open(e) => Error::Open(e),
+                e => Error::Pairing(e),
+            })
     }
 
-    // ---- user labels (h89s) ------------------------------------------------
-    //
-    // The h89s OR-set was wired for the CLI/MCP/migration as store-level free functions but never
-    // surfaced on this handle — the only surface an embedding consumer (app-foundations
-    // engine-bridge → manufakt.io / nexflow.it) has. These mirror the dep/mention wrappers (writes
-    // under `with_state_mut`, reads under `try_with_state`). Labels are an observed-remove VIEW, not
-    // an `ItemRow`/`ShowRecord` field (the canonical-record byte-identity contract), so
-    // labels-on-records ride the JSON `*_value` projections — the exact shape the CLI/MCP emit —
-    // rather than mutating the typed records.
-
-    /// Attach a user label to an item (idempotent OR-set add). `not_found` if the item is
-    /// missing/deleted; an empty or separator-bearing label is a `validation` error.
-    pub fn label_add(&self, now: &str, actor: &str, id: &str, label: &str) -> Result<()> {
-        self.handle
-            .with_state_mut(|s| write::label_add(&mut s.store, now, actor, id, label))
+    /// Ends the session this engine runs as, and deletes its database and key file (RFC 0001,
+    /// "Ending a session's member"). With a relay setting of its own, its member leaves every
+    /// space it holds, and the engine waits on that relay until its writes are confirmed, bounded
+    /// by `timeout`; a wait that times out refuses and keeps the database and keys. Without one,
+    /// a member that has unconfirmed writes or holds a space is refused, and nothing is deleted.
+    /// The last admin of a space it holds leaves nothing and is refused. An engine on the
+    /// device's member is no session to end.
+    pub async fn session_end(self, timeout: Option<Duration>) -> Result<Ended, Error> {
+        Ok(session::end(self.opened, timeout).await?)
     }
 
-    /// Detach a user label from an item (observed-remove; removing an absent label is a no-op).
-    pub fn label_remove(&self, now: &str, actor: &str, id: &str, label: &str) -> Result<()> {
-        self.handle
-            .with_state_mut(|s| write::label_remove(&mut s.store, now, actor, id, label))
+    /// The data directory the engine's database is in.
+    pub(crate) fn data(&self) -> &DataDir {
+        &self.data
     }
 
-    /// An item's present user labels, sorted; `not_found` if the item is missing/deleted, `io` on a
-    /// db fault (mirrors [`show`](Engine::show)).
-    pub fn labels(&self, id: &str) -> Result<Vec<String>> {
-        self.handle.try_with_state(|s| read::labels(&s.store, id))
+    fn new(opened: Opened, options: Options) -> Self {
+        Engine {
+            opened,
+            data: options.data,
+        }
     }
+}
 
-    /// Present labels for MANY items in ONE query (1w5v) — the bulk sibling of [`labels`](Engine::labels)
-    /// for decorating a whole lane (the app-bridge `with_labels` seam) without N round-trips. Returns
-    /// `id → sorted labels` for ids carrying ≥1 label; an id with none — or a stale/missing id — is
-    /// absent from the map. Unlike [`labels`](Engine::labels) this does NOT `not_found`: a lane hands
-    /// ids it already read, and a miss just means "no labels". `io` on a db fault.
-    pub fn labels_bulk(&self, ids: &[&str]) -> Result<BTreeMap<String, Vec<String>>> {
-        self.handle
-            .try_with_state(|s| read::labels_bulk(&s.store, ids))
-    }
-
-    /// Filter an already-read item set to those carrying `label` — the `--label` filter behind
-    /// `list`/`next`, reachable through the handle (kept off their signatures so the read surface
-    /// stays additive).
-    pub fn with_label(&self, items: Vec<ItemRow>, label: &str) -> Result<Vec<ItemRow>> {
-        self.handle
-            .try_with_state(|s| read::with_label(&s.store, items, label))
-    }
-
-    /// [`show`](Engine::show) as the canonical `--json` object WITH the item's user labels attached
-    /// (a sparse `labels` key, present only when labelled) — the label-bearing detail read for a
-    /// consumer that reads records through the handle. `not_found` if the item is missing/deleted.
-    pub fn show_value(&self, id: &str) -> Result<Value> {
-        self.handle
-            .try_with_state(|s| read::show_value_with_custom(&self.cfg, &s.store, id))
-    }
-
-    /// [`list`](Engine::list) as the canonical `--json` array with each record's user labels attached
-    /// (a sparse `labels` key per record). Same filter/order as [`list`](Engine::list).
-    pub fn list_value(&self, status: Option<&str>, item_type: Option<&str>) -> Result<Value> {
-        self.handle.try_with_state(|s| {
-            let items = read::list(&self.cfg, &s.store, status, item_type, None)?;
-            read::list_to_value_with_custom(&self.cfg, &s.store, &items)
-        })
-    }
-
-    /// [`list`](Engine::list) narrowed, ordered and paged (6j6v.n698): `--status`, `--type`, `--in`,
-    /// `--label`, `--sort`, `--limit`, `--paginate` and the page token, as one [`ListQuery`].
-    /// Additive beside [`list`](Engine::list), whose signature and order stay. The CLI's `list`.
-    ///
-    /// The order is id unless the query sorts; `SortKey::Rank` ranks by the plugin's
-    /// `[ranking.list]` policy (its per-type orders `[ranking.list.<type>]` and cross-type order
-    /// `types`, else the `[ranking.next]` default order). The type and container filters mean what
-    /// they mean for [`next_query`](Engine::next_query), and the page is cut and paged exactly as
-    /// `next_query` pages: the same `total`/`start`/`next_token`/`restarted`, the same
-    /// machine-local `next_page_cache` (so the same db write another handle's
-    /// [`subscribe`](Engine::subscribe) sees), the same expiry and invalidation. `validation` for
-    /// `paginate` without a non-zero `limit`, or a token without `paginate`.
-    ///
-    /// **`now` (6j6v.x0wf).** When the rows a ranked query keeps rank by a derived key of
-    /// `[ranking.list]` that reads the rank of a type `next` ranks, that rank is computed over
-    /// `next`'s candidates at a reference time: set it with [`ListQuery::now`], or the query
-    /// answers `validation` ("pass `now`"). The filters narrow the rows before they are ranked, so
-    /// a type filter whose order reads no such rank needs no `now`; the id order never does. A
-    /// malformed `now` answers `validation` too.
-    ///
-    /// **The ref filter (6j6v.9tx3).** [`ListQuery::referencing`] keeps the items whose declared
-    /// ref field holds a full item id — a single value equal to it or a present list entry equal
-    /// to it ([`read::ref_filter_keeps`]); several refs are alternatives. It narrows the rows
-    /// inside the selection, never the rank scope, so a ranked `--ref` list orders its rows as the
-    /// unfiltered ranked list orders them. Deleted referrers are dropped, closed ones kept, archived
-    /// ones never listed (`list` lists live, unarchived items). An id nothing holds is an empty
-    /// page with total 0. `validation` for a field that is not a declared ref, an id that is not
-    /// id-shaped, and more than [`read::MAX_REFS`] refs. The page token's key names the refs.
-    pub fn list_query(&self, query: &ListQuery) -> Result<NextPage> {
-        self.handle
-            .try_with_state(|s| read::list_page(&self.cfg, &s.store, query))
-    }
-
-    /// [`list_query`](Engine::list_query) as JSON: `{"items", "total"}`, plus `next_token` and
-    /// `restarted` when the query paginates — `items` being the records
-    /// [`list_value`](Engine::list_value) gives. The envelope the CLI's `list --limit <n> --json`
-    /// prints. `now` and the ref filter mean exactly what they mean for
-    /// [`list_query`](Engine::list_query).
-    pub fn list_query_value(&self, query: &ListQuery) -> Result<Value> {
-        self.handle.try_with_state(|s| {
-            let page = read::list_page(&self.cfg, &s.store, query)?;
-            let items = read::list_to_value_with_custom(&self.cfg, &s.store, &page.items)?;
-            Ok(read::next_page_envelope(items, &page, query.paginate))
-        })
-    }
-
-    /// [`next`](Engine::next) as the canonical `--json` array with each record's user labels attached
-    /// (a sparse `labels` key per record). A malformed `now` is `validation`-rejected, as for
-    /// [`next`](Engine::next).
-    pub fn next_value(&self, now: &str) -> Result<Value> {
-        validate::iso_date(now)?;
-        self.handle.try_with_state(|s| {
-            let items = read::next(&self.cfg, &s.store, now, None)?;
-            read::next_to_value_with_custom(&self.cfg, &s.store, &items)
-        })
-    }
-
-    /// [`next`](Engine::next) narrowed and paged (6j6v.15ed): `--type`, `--in`, `--label`,
-    /// `--sort`, `--limit`, `--paginate` and the page token, as one [`NextQuery`]. Additive beside
-    /// [`next`](Engine::next), whose signature stays.
-    ///
-    /// The page says how many rows the whole list has (`total`), where it starts in it (`start`),
-    /// the token for the page after it (`next_token`, under `paginate` while rows remain), and
-    /// whether a stale or invalid token made it the first page of a fresh list (`restarted`). The
-    /// list a paginating query hands out is cached in this workspace's machine-local
-    /// `next_page_cache` table, which writes to the db: another handle's
-    /// [`subscribe`](Engine::subscribe) sees that write as a change. `validation` for a malformed
-    /// `now`, `paginate` without a non-zero `limit`, or a token without `paginate`.
-    pub fn next_query(&self, query: &NextQuery) -> Result<NextPage> {
-        self.handle
-            .try_with_state(|s| read::next_page(&self.cfg, &s.store, query))
-    }
-
-    /// [`next_query`](Engine::next_query) as JSON: `{"items", "total"}`, plus `next_token` and
-    /// `restarted` when the query paginates — `items` being the records
-    /// [`next_value`](Engine::next_value) gives. The envelope the CLI's `next --limit <n> --json`
-    /// prints, and with `--paginate` (review of #43, Code Quality #5).
-    pub fn next_query_value(&self, query: &NextQuery) -> Result<Value> {
-        self.handle.try_with_state(|s| {
-            let page = read::next_page(&self.cfg, &s.store, query)?;
-            let items = read::next_to_value_with_custom(&self.cfg, &s.store, &page.items)?;
-            Ok(read::next_page_envelope(items, &page, query.paginate))
-        })
-    }
-
-    // ---- custom-carrying lane / bulk value reads (6j6v.1hh7) ----------------
-    //
-    // The `blocked`/`deferred`/`closed`/`archived` lanes carry the sparse plugin-`custom` join on
-    // the CLI/MCP `--json` surface (the `read::*_with_custom` free fns), but the embedding Engine
-    // carried `custom` only on `show`/`list`/`next`. These add the missing lane `_value` reads plus
-    // a bulk custom read, so an app-foundations consumer (41j0.5rnj) mirrors the full `--json`
-    // custom coverage in-process — notably WITHOUT an N+1 `show_value` on the non-live archived
-    // lane. Additive (`facade changed`, not breaking): the typed `blocked`/`deferred`/`closed`/
-    // `archived` reads and `PrimeReport` are untouched; `custom` rides the same sparse JSON key it
-    // does everywhere else.
-
-    /// The [`closed`](Engine::closed) lane as the canonical `--json` array with the sparse declared
-    /// `custom` map attached per record — the embedding sibling of the CLI's `closed --json`.
-    /// Byte-identical to the plain lane when the active plugin declares no `[fields]`.
-    pub fn closed_value(&self) -> Result<Value> {
-        self.handle.try_with_state(|s| {
-            let items = read::closed(&self.cfg, &s.store, None)?;
-            read::items_in_order_value_with_custom(&self.cfg, &s.store, &items)
-        })
-    }
-
-    /// The [`deferred`](Engine::deferred) lane as the canonical `--json` array with the sparse
-    /// declared `custom` map attached per record. A malformed `now` is `validation`-rejected here,
-    /// as for [`deferred`](Engine::deferred).
-    pub fn deferred_value(&self, now: &str) -> Result<Value> {
-        validate::iso_date(now)?;
-        self.handle.try_with_state(|s| {
-            let items = read::deferred(&self.cfg, &s.store, now, None)?;
-            read::items_in_order_value_with_custom(&self.cfg, &s.store, &items)
-        })
-    }
-
-    /// The [`archived`](Engine::archived) lane as the canonical `--json` array with the sparse
-    /// declared `custom` map attached per record.
-    pub fn archived_value(&self) -> Result<Value> {
-        self.handle.try_with_state(|s| {
-            let items = read::archived(&self.cfg, &s.store, None)?;
-            read::items_in_order_value_with_custom(&self.cfg, &s.store, &items)
-        })
-    }
-
-    /// The [`blocked`](Engine::blocked) lane as the canonical `--json` array with each record's open
-    /// `blockers` list AND the sparse declared `custom` map attached — the embedding sibling of the
-    /// CLI's `blocked --json`.
-    pub fn blocked_value(&self) -> Result<Value> {
-        self.handle.try_with_state(|s| {
-            let rows = read::blocked(&self.cfg, &s.store, None)?;
-            read::blocked_to_value_with_custom(&self.cfg, &s.store, &rows)
-        })
-    }
-
-    /// The sparse declared `custom` object per id: `id → {field: value, …}` for each id carrying ≥1
-    /// declared custom value (an id with none — or a stale/missing id — is absent). The bulk sibling
-    /// of the lane `_value` reads, for joining `custom` onto a row set the handle does not itself
-    /// project with `custom` — notably [`prime`](Engine::prime)'s `next` list (whose
-    /// [`PrimeReport`](crate::read::PrimeReport) deliberately carries no custom, so the CLI joins it
-    /// the same way behind `prime --json`). Empty map when the plugin declares no `[fields]`.
-    pub fn custom_fields_bulk(&self, ids: &[&str]) -> Result<BTreeMap<String, Value>> {
-        self.handle
-            .try_with_state(|s| read::declared_custom_by_id(&self.cfg, &s.store, ids))
-    }
-
-    // ---- thread links (6j6v.8dbe) ------------------------------------------
-    //
-    // The chat-thread↔item edge shipped as store-level free functions plus the `nxf thread` CLI,
-    // but never on this handle — and an embedding consumer (app-foundations' engine-bridge →
-    // manufakt.io / nexflow.it) has no other door: the `Handle<Store>` above is PRIVATE, so
-    // `with_state_mut`/`try_with_state` are unreachable from outside and the `&Store`/`&mut Store`
-    // the free functions want cannot be obtained at all (6j6v.72zn). Same cut as the h89s labels
-    // one section up, same fix: thin wrappers, no new semantics.
-    //
-    // Note what is deliberately NOT here — a thread check. Only the ITEM endpoint is
-    // existence-checked, in `write::thread_link_add`; the thread lives in the chat store's id
-    // space, which flow neither owns nor can read, so adjudicating it here would make threads from
-    // a foreign workspace unlinkable and take the edge's point away. The types (`ThreadLink`,
-    // `LinkRelation`, `LinkWeight`) are re-exported at the crate root, so a consumer that links the
-    // facade but not `nexus-flow-core` can name them in its own signature.
-
-    /// Attach `thread` to `item` with a relation and a weight. Idempotent in effect and re-callable
-    /// at any point in the thread's life: re-attaching the same pair with different attributes is
-    /// how a link firms up (`passing` → `bearing`), not an error. `not_found` if the ITEM is
-    /// missing/deleted; the thread is only normalized, never resolved (a blank or
-    /// separator-bearing thread id is a `validation` error).
-    pub fn thread_link_add(
-        &self,
-        now: &str,
-        actor: &str,
-        thread: &str,
-        item: &str,
-        relation: LinkRelation,
-        weight: LinkWeight,
-    ) -> Result<()> {
-        self.handle.with_state_mut(|s| {
-            write::thread_link_add(&mut s.store, now, actor, thread, item, relation, weight)
-        })
-    }
-
-    /// Detach `thread` from `item` (observed-remove), whatever attributes the link currently
-    /// carries. The item is validated exactly as in
-    /// [`thread_link_add`](Engine::thread_link_add), so a typo is a loud `not_found` rather than a
-    /// silently-successful no-op (mirrors [`dep_remove`](Engine::dep_remove)).
-    pub fn thread_link_remove(
-        &self,
-        now: &str,
-        actor: &str,
-        thread: &str,
-        item: &str,
-    ) -> Result<()> {
-        self.handle
-            .with_state_mut(|s| write::thread_link_remove(&mut s.store, now, actor, thread, item))
-    }
-
-    /// The chat threads presently linked to `item`, sorted by thread id. `not_found` if the item is
-    /// missing/deleted (explicit lookup, as [`show`](Engine::show)); `io` on a db fault.
-    pub fn thread_links(&self, item: &str) -> Result<Vec<ThreadLink>> {
-        self.handle
-            .try_with_state(|s| read::thread_links(&s.store, item))
-    }
-
-    /// The board items `thread` is presently linked to, sorted by item id — the other direction, so
-    /// a thread can enumerate what it is about. A thread flow has never seen simply has no links
-    /// and reads back EMPTY, exactly as a linkless known one does; it is never rejected.
-    pub fn thread_items(&self, thread: &str) -> Result<Vec<ThreadLink>> {
-        self.handle
-            .try_with_state(|s| read::thread_items(&s.store, thread))
-    }
+/// The options from the environment, and the member `NXS_SESSION` selects. `NXS_SESSION` is read
+/// first, so that a bad one fails before anything else.
+fn from_env() -> Result<(Options, RunAs), Error> {
+    let session = RunAs::session_from_env()?;
+    let options = Options::from_env()?;
+    let run_as = match session {
+        Some(session) => RunAs::Session(session),
+        None => RunAs::Device(options.keys.clone()),
+    };
+    Ok((options, run_as))
 }
