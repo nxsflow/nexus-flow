@@ -163,6 +163,16 @@ pub async fn discard(
     Ok(tag)
 }
 
+/// Discards every migration member whose folder is under this device's `<data dir>/migration/`
+/// and whose id is not in `named`, the members the runs of the space name. Returns their ids.
+pub async fn discard_orphans(
+    device: &Opened,
+    named: &std::collections::BTreeSet<String>,
+) -> Result<Vec<String>, MigrationMemberError> {
+    let _ = (device, named);
+    Ok(Vec::new())
+}
+
 /// The member id of the migration member whose folder is `folder`, read from its database
 /// without a relay; `None` when it cannot be opened, such as while another process holds it.
 async fn member_of(folder: &Path) -> Option<String> {
