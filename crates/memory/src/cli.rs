@@ -565,25 +565,6 @@ fn init(json: bool, quiet: bool, from_beads: bool) -> Result<()> {
         .map_or(0, |f| f.len());
     let import_suggestion = import_source.filter(|_| import_count > 0);
 
-    // **The workspace comes to the background service at its birth on THIS path too** (nxf
-    // 6j6v.y12q). `nxs init` has done it since 6j6v.npf9, and this is the path that never reaches
-    // it: under `--json` or `--quiet` the re-exec above does not happen, which is exactly how an
-    // agent enters. Since 6j6v.8see the service's list is where a workspace's deadlines come from.
-    //
-    // Registration only — INSTALLING the service stays the umbrella's question, and npf9 settled
-    // that it is never asked and never done under `--json` or in a pipe.
-    let service = nxs_init::service::register_workspace(&ws.dir);
-    // **A note is not summary output, so `--quiet` does not silence it** (review of PR #421, Code
-    // Quality #1). The first version of this suppressed notes under `--quiet` on the grounds that
-    // the umbrella prints them a moment later — true only when the umbrella is the one DRIVING
-    // this init. A bare `nxf init --quiet`/`nxm init --quiet` reaches here too, and there is no
-    // second chance there: the failure to register, or the overlap this run just created, would be
-    // swallowed. That is the class of silence this ticket exists to end, so the worst case is now
-    // the harmless one — the umbrella-driven path may say the same thing twice.
-    for note in &service.notes {
-        eprintln!("note: {note}");
-    }
-
     if json {
         let mut out = serde_json::json!({
             "ok": true,
@@ -603,11 +584,6 @@ fn init(json: bool, quiet: bool, from_beads: bool) -> Result<()> {
                 "hook_added": report.hook_added,
                 "commands": report.hook_commands,
             },
-            // nxf 6j6v.y12q. The same key `nxs init --json` carries, meaning the same thing:
-            // whether this workspace is on the list the background service attends. No `answer`
-            // beside it — this verb never asks the install question, so it reports nothing about
-            // one.
-            "service": { "registered": service.registered },
         });
         // Additive `advertisement` field (aye.31): present only when an addable module is inactive.
         if let Some(ad) = &ad {
@@ -635,7 +611,6 @@ fn init(json: bool, quiet: bool, from_beads: bool) -> Result<()> {
             // be that many places to go stale the next time it moves.
             nxs_init::assembler::describe_hooks(report.hook_added, &report.hook_commands)
         );
-        println!("  service: {}", service.summary_line());
         // The manufakt-Forge upsell CTA (TTY-gated → ember on a terminal, plain otherwise).
         if let Some(ad) = &ad {
             let theme = nxs_ui::Theme::detect(false);

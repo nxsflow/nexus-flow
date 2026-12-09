@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     # `release/<major>.<minor>` maintenance lines run the full gate too (nexus-flow-aye.18):
-    # quality-gates + postgres-parity ARE the derivation-parity gate we keep green on EVERY active
+    # quality-gates IS the derivation-parity gate we keep green on EVERY active
     # backport line (current + 2 previous, spec §4.5), not just main.
     #
     # NARROWED from `release/**` (6j6v.31rs). That glob also caught the RELEASE-PREPARATION branches,
@@ -233,8 +233,7 @@ jobs:
           retention-days: 30
 
       # Docs-only? (NEX-36, NXS-410) Decided once here for the long jobs, which skip at job level on
-      # `docs_only=true`: postgres-parity, postgres-tls, dynamodb-local, relay-install-dynamodb, the
-      # hosted macOS lane and the Windows platform gate. A skipped job starts no runner; this step's
+      # `docs_only=true`: the hosted macOS lane and the Windows platform gate. A skipped job starts no runner; this step's
       # notice and job summary name them and say why, which a skipped check alone would not.
       # `quality-gates` keeps its own step, so the required check says by name what it skipped.
       - name: Docs-only change?
@@ -244,7 +243,7 @@ jobs:
         env:
           NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
-        run: bash .github/scripts/docs-only.sh decide "the jobs postgres-parity, postgres-tls, dynamodb-local, relay-install-dynamodb, macOS tests (hosted) and Platform gates (windows-latest), skipped at job level"
+        run: bash .github/scripts/docs-only.sh decide "the jobs macOS tests (hosted) and Platform gates (windows-latest), skipped at job level"
 
       - uses: dtolnay/rust-toolchain@1.99.1
         if: steps.proof.outputs.proven != 'true'
@@ -516,17 +515,6 @@ jobs:
         id: tests_debug
         run: cargo test --all --no-fail-fast
 
-      # The purge's test seams (6j6v.f6yb) exist only behind the `test-seams` feature, which only
-      # this package's own tests turn on — so every test above ran a relay WITH them. This builds
-      # the relay the way it ships (no dev-dependencies, so no `test-seams`) and runs one SQLite
-      # purge with every NXF_RELAY_TEST_PURGE_* variable set: it must exit 0 with the target empty.
-      # The release workflow runs the same script against the release artefact (MF-4).
-      - name: The shipped nxf-relay carries no purge test seam
-        if: ${{ !cancelled() && (steps.tests_debug.outcome == 'success' || steps.tests_debug.outcome == 'failure') }}
-        run: |
-          cargo build -p nxs-server --bin nxf-relay --release
-          bash crates/server/scripts/purge-seam-inertness.sh target/release/nxf-relay
-
       # Release profile is a REQUIRED gate, not a nicety: a side effect placed inside
       # `debug_assert!` is compiled out of release builds and silently no-ops there,
       # while passing the entire debug test suite. That bug class shipped once
@@ -588,14 +576,12 @@ jobs:
 
       # Scope is the library and binary, not `--all-targets`: Windows is not a unix, and several
       # `#[cfg(test)]` modules use `std::os::unix` directly — while the `cfg(not(unix))` PRODUCTION
-      # code this exists to compile lives exactly here. `-p nxs-service` (6j6v.5zst): the
-      # `cfg(not(unix))` half of the single-instance lock, the only production code in this repo
-      # that no unix build ever compiles. `-p nexus-run-host` (6j6v.6bcb): the run host and, as its
+      # code this exists to compile lives exactly here. `-p nexus-run-host` (6j6v.6bcb): the run host and, as its
       # dependencies, the four other `nexus-run-*` crates; on Windows the Claude adapter compiles to
       # a backend that refuses every start. v2's `nxs` ships for no Windows platform
       # (`release/platforms`), so it is not linted here (NXS-194).
-      - name: Clippy (nxs-service and the run host, warnings are errors)
-        run: cargo clippy -p nxs-service -p nexus-run-host -- -D warnings
+      - name: Clippy (the run host, warnings are errors)
+        run: cargo clippy -p nexus-run-host -- -D warnings
 
   # The macOS half runs on the ORG'S OWN Mac (6j6v.31rs, owner directive: "auf GitHub sollte niemals
   # der macOS-Runner laufen") — same repo variable and JSON label array `release.yml` already routes
@@ -666,7 +652,7 @@ jobs:
         env:
           NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
-        run: bash .github/scripts/docs-only.sh decide "clippy on nxs and nxs-service for macOS"
+        run: bash .github/scripts/docs-only.sh decide "clippy on nxs for macOS"
 
       - uses: dtolnay/rust-toolchain@1.99.1
         if: steps.scope.outputs.docs_only != 'true'
@@ -683,7 +669,7 @@ jobs:
       # too.
       - name: Clippy (nxs, warnings are errors)
         if: steps.scope.outputs.docs_only != 'true'
-        run: cargo clippy -p nxs -p nxs-service --all-targets -- -D warnings
+        run: cargo clippy -p nxs --all-targets -- -D warnings
 
   # ── THE macOS TEST LANE (nexus-flow-6j6v.fb1d) ────────────────────────────────────────────────
   #
@@ -731,13 +717,13 @@ jobs:
   #
   # ── SCOPE ────────────────────────────────────────────────────────────────────────────────────
   #
-  # Named packages, not `--all`. `nxs-service` holds the macOS-gated tests, and the drift gate in
-  # `quality-gates` is what keeps that part of the list honest: adding such a test to another
-  # package fails there by name, on ubuntu, for free. `nexus-run-host` and
-  # `nexus-run-session-claude` are here by hand, and the gate cannot see them: their macOS code sits
-  # in `src/` (the start-time reader) while their tests carry no `cfg(macos)`. Everything else about
-  # these crates is already proved on ubuntu minutes earlier. v1's `nxs` and `nexus-chat`, which
-  # held most of the gated tests, left `v2` (NXS-194).
+  # Named packages, not `--all`. No package holds a macOS-gated test today: v1's `nxs` and
+  # `nexus-chat` left `v2` in NXS-194, and v1's background service in NXS-195. The drift gate in
+  # `quality-gates` keeps the list honest: adding such a test to a package missing here fails there
+  # by name, on ubuntu, for free. `nexus-run-host` and `nexus-run-session-claude` are here by hand,
+  # and the gate cannot see them: their macOS code sits in `src/` (the start-time reader) while their
+  # tests carry no `cfg(macos)`. Everything else about these crates is already proved on ubuntu
+  # minutes earlier.
   #
   # ── WHAT IT ACTUALLY COSTS, measured rather than estimated ───────────────────────────────────
   #
@@ -777,237 +763,7 @@ jobs:
       # failing binary's verdict from THAT log, not the first one and a second 10x run to find the
       # rest.
       - name: Tests (debug, macOS)
-        run: cargo test --no-fail-fast -p nxs-service -p nexus-run-host -p nexus-run-session-claude
-
-  # The durable Postgres backend (spec §5/§10) is verified by differential parity against
-  # a REAL Postgres. The parity tests skip themselves unless DATABASE_URL is set, so this
-  # is the gate that actually exercises them: a Postgres service provides the database, and
-  # the `postgres` feature compiles the backend + the parity suite in.
-  postgres-parity:
-    needs: lint
-    if: needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
-    runs-on: ubuntu-latest
-    # About twice the slowest of the last 30 green runs (3-11 min); see `quality-gates`.
-    timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: nxf_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/nxf_test
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Clippy (postgres backend, warnings are errors)
-        run: cargo clippy -p nxs-server --all-targets --features postgres -- -D warnings
-
-      # `--no-fail-fast` and the steps after a red: see `Tests (debug)` in `quality-gates`.
-      - name: Postgres parity tests (debug)
-        id: tests_debug
-        run: cargo test -p nxs-server --features postgres --no-fail-fast
-
-      # Staggered with the same rule as `Tests (release)` above (6j6v.6e0e): the release profile is a
-      # push-to-`main`/maintenance-line gate (and a full dispatch's), not a per-PR one. Kept uniform on purpose — a rule that
-      # holds for every job is one a reader can trust; exempting the two cheap parity steps would
-      # forgo 72s of the 427s and leave "which profile runs where" to be looked up per job.
-      - name: Postgres parity tests (release)
-        if: ${{ !cancelled() && needs.lint.outputs.full == 'true' && (steps.tests_debug.outcome == 'success' || steps.tests_debug.outcome == 'failure') }}
-        run: cargo test -p nxs-server --features postgres --release --no-fail-fast
-
-  # The `postgres-parity` job above runs against a stock `postgres:16`, which has SSL **off** —
-  # so `sslmode=prefer` negotiates plaintext there and the entire `tokio-postgres-rustls`/`ring`
-  # handshake goes unexercised. Reaching a MANAGED Postgres (Supabase, Neon, RDS) is the headline
-  # capability of the shipped relay, so leaving it to one manual verification is exactly the shape
-  # of gap this backend was fixed for (PR #305 review, Test Quality #1).
-  #
-  # Not a service container: the certificates have to exist before Postgres starts, and service
-  # containers boot before any step can create them. So the server is started by a step, with a
-  # throwaway CA minted in the job — no secret, nothing to rotate, and the CA-rejection path
-  # becomes testable precisely because the CA is private.
-  postgres-tls:
-    needs: lint
-    if: needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
-    runs-on: ubuntu-latest
-    # Normally under 2 min; the margin is for a cold cache's compile, not for the tests. See
-    # `quality-gates`.
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@1.99.1
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Mint a throwaway CA and a server certificate for localhost
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/pgtls"
-          cd "$RUNNER_TEMP/pgtls"
-          openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt \
-            -days 1 -subj "/CN=nxf-relay CI test CA"
-          openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr \
-            -subj "/CN=localhost"
-          printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > ext.cnf
-          openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
-            -out server.crt -days 1 -extfile ext.cnf
-          # The postgres image runs as uid 999 and REFUSES to start if the key is group/world
-          # readable, so ownership and mode are part of the setup, not hygiene.
-          sudo chown 999:999 server.key server.crt
-          sudo chmod 600 server.key
-
-      - name: Start Postgres with TLS enabled
-        run: |
-          set -euo pipefail
-          docker run -d --name pgtls \
-            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=nxf_test \
-            -p 5432:5432 \
-            -v "$RUNNER_TEMP/pgtls":/certs \
-            postgres:16 \
-            -c ssl=on -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key
-          for i in $(seq 1 30); do
-            if docker exec pgtls pg_isready -U postgres >/dev/null 2>&1; then break; fi
-            sleep 2
-          done
-          # Fail loudly here rather than let every test report a connection error: if the server
-          # came up WITHOUT ssl, this job would otherwise "pass" while proving nothing.
-          docker exec pgtls psql -U postgres -tAc "show ssl;" | grep -qx on
-
-      # Two invocations, because the trust anchor is process-global env (see the suite's header).
-      # `--no-fail-fast` and the steps after a red: see `Tests (debug)` in `quality-gates`.
-      - name: TLS handshake succeeds and the session is really encrypted
-        id: tls_handshake
-        env:
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432/nxf_test?sslmode=require
-          NXF_RELAY_PG_TLS_MODE: ca
-        run: |
-          export NXF_RELAY_PG_CA_FILE="$RUNNER_TEMP/pgtls/ca.crt"
-          cargo test -p nxs-server --features postgres --no-fail-fast --test postgres_tls -- --nocapture
-
-      - name: An untrusted server certificate is refused
-        id: tls_refused
-        if: ${{ !cancelled() && (steps.tls_handshake.outcome == 'success' || steps.tls_handshake.outcome == 'failure') }}
-        env:
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432/nxf_test?sslmode=require
-          NXF_RELAY_PG_TLS_MODE: no-ca
-        run: cargo test -p nxs-server --features postgres --no-fail-fast --test postgres_tls -- --nocapture
-
-      # The rest of the Postgres surface, driven over a REAL TLS connection rather than the
-      # plaintext one `postgres-parity` uses — same suites, different transport.
-      - name: Parity + runtime-context suites over TLS
-        if: ${{ !cancelled() && (steps.tls_refused.outcome == 'success' || steps.tls_refused.outcome == 'failure') }}
-        env:
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432/nxf_test?sslmode=require
-        run: |
-          export NXF_RELAY_PG_CA_FILE="$RUNNER_TEMP/pgtls/ca.crt"
-          # `purge_pg`: the purge dials its own connection through `tls_pg`; here it is proven
-          # over a real TLS session (MF-7 — the plaintext job above cannot).
-          cargo test -p nxs-server --features postgres --no-fail-fast \
-            --test postgres_parity --test postgres_in_runtime --test purge_pg
-
-      - name: Stop Postgres
-        if: always()
-        run: docker rm -f pgtls || true
-
-  # NO `managed-postgres` JOB ON v2 (NEX-39). `main` runs it: the proof of v1's Postgres relay
-  # against a real Supabase project, which v1 releases still need. On `v2` storage moves to
-  # NoCentralDB (RFC 0001), so that proof no longer serves `v2`'s target, and the shared project's
-  # rate limit and the job's repository-wide concurrency group turned unrelated pull requests red or
-  # cancelled. The owner turned it off here on 2026-11-15. When `main` is merged into `v2`, keep the
-  # job deleted; `crates/server/tests/ci_runs_no_managed_postgres.rs` fails if it comes back.
-  # `postgres-parity` and `postgres-tls` above stay: they need no external service.
-
-  # The durable DynamoDB backend (ddb-opstore epic) is verified against a REAL DynamoDB
-  # Local instance — same rationale as postgres-parity above: the suite skips itself unless
-  # NXF_RELAY_DDB_ENDPOINT is set, so this job is what actually exercises it (and turns the
-  # harness's CI-hard-fail-on-missing-endpoint into a real, live check rather than dead
-  # code). The `dynamodb` feature pulls the full AWS SDK tree including aws-lc-sys (a native
-  # C build, ~4 minutes cold) — Swatinem/rust-cache keeps that off the common path the same
-  # way it already does for the postgres job above.
-  dynamodb-local:
-    needs: lint
-    if: needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
-    runs-on: ubuntu-latest
-    # About twice a normal run (28-62 min over the last 30 green runs); see `quality-gates`.
-    timeout-minutes: 120
-    services:
-      dynamodb-local:
-        image: amazon/dynamodb-local:latest
-        ports:
-          - 8000:8000
-        # DynamoDB Local has no dedicated readiness binary (unlike postgres's pg_isready),
-        # but the image does carry `curl`: a bare, unauthenticated GET always completes
-        # with SOME HTTP response (400 "missing auth token" once the JVM is actually
-        # serving), so `-o /dev/null` without `-f` is what proves liveness — `-f` would
-        # treat that same 400 as a health-check failure forever. GitHub Actions blocks the
-        # job's own steps until this reports healthy, exactly as it does for postgres's
-        # health-cmd above.
-        options: >-
-          --health-cmd "curl -s -o /dev/null http://localhost:8000"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-    env:
-      NXF_RELAY_DDB_ENDPOINT: http://localhost:8000
-      # DynamoDB Local accepts any credentials, but the SDK's credential chain still needs
-      # *something* present or client construction fails looking for a real provider.
-      AWS_ACCESS_KEY_ID: test
-      AWS_SECRET_ACCESS_KEY: test
-      AWS_REGION: us-east-1
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Clippy (dynamodb backend, warnings are errors)
-        run: cargo clippy -p nxs-server --all-targets --features dynamodb -- -D warnings
-
-      # `--no-fail-fast` and the steps after a red: see `Tests (debug)` in `quality-gates`.
-      - name: DynamoDB Local tests (debug)
-        id: tests_debug
-        run: cargo test -p nxs-server --features dynamodb --no-fail-fast
-
-      # Same staggering as the other two release steps (6j6v.6e0e).
-      - name: DynamoDB Local tests (release)
-        if: ${{ !cancelled() && needs.lint.outputs.full == 'true' && (steps.tests_debug.outcome == 'success' || steps.tests_debug.outcome == 'failure') }}
-        run: cargo test -p nxs-server --features dynamodb --release --no-fail-fast
-
-  # The relay as a consumer installs it (6j6v.907m): foundations' hosted-engine image runs
-  # `cargo install --locked --git … nxs-server --features dynamodb --bin nxf-relay`. `cargo install`
-  # drops the dev-dependencies, so a feature that names one fails there and nowhere else — every
-  # other job builds inside the workspace, where dev-dependencies resolve, and the release binaries
-  # carry no `dynamodb`. That broke 0.217.0 through 0.220.0 unnoticed; this runs the consumer's
-  # command on the tree. ubuntu-latest has the C toolchain and `cmake` aws-lc-sys needs.
-  relay-install-dynamodb:
-    needs: lint
-    if: needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
-    runs-on: ubuntu-latest
-    # A cold release build of the relay with the AWS SDK is ~10 min; three times that is a hang.
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@1.99.1
-      - uses: Swatinem/rust-cache@v2
-      - name: cargo install nxf-relay --features dynamodb, as a consumer does
-        run: cargo install --locked --path crates/server --features dynamodb --bin nxf-relay --root "$RUNNER_TEMP/relay"
-      - name: The installed relay runs
-        run: |
-          out=$("$RUNNER_TEMP/relay/bin/nxf-relay" --help 2>&1 || true)
-          echo "$out"
-          grep -q "nxf-relay purge" <<<"$out"
+        run: cargo test --no-fail-fast -p nexus-run-host -p nexus-run-session-claude
 
   # The dependency vulnerability gate (6j6v.2dn0): `cargo xtask deps audit` runs cargo deny over
   # deny.toml, checks that no recorded exception has expired, and runs npm audit for the npm

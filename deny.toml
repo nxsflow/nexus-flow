@@ -7,9 +7,8 @@
 # .github/workflows/dependency-audit.yml, because an advisory arrives without a code change.
 
 [graph]
-# Every feature, because the shipped artifacts are built with different ones: the `nxs` binary,
-# and `nxf-relay` with `postgres` (and `dynamodb` for the hosted relay). A crate that ships under
-# one feature set is shipped.
+# Every feature, because a crate that ships under any feature set the `nxs` binary is built with is
+# shipped.
 all-features = true
 # Dev-dependencies never reach a user: they build tests, not artifacts. Leaving them out is what
 # makes a red here mean "a SHIPPED dependency has an advisory" — the bar the runbook sets.

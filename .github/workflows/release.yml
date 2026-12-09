@@ -121,8 +121,8 @@ jobs:
   # never falls back to testing anything itself, and it never waves anything through.
   #
   # STRICTLY MORE COVERAGE than the two commands it replaces: the run it demands is the WHOLE CI
-  # workflow — the `xtask` drift gates, the verb-seam gate, the platform gates, `postgres-parity`
-  # and `dynamodb-local` — not just the two `cargo test` invocations that were mirrored here.
+  # workflow — the `xtask` drift gates, the verb-seam gate and the platform gates — not just the
+  # two `cargo test` invocations that were mirrored here.
   #
   # `push` runs, and `workflow_dispatch` runs whose `Tests (release)` step succeeded, ONLY. That is
   # not a formality: `ci.yml`'s release-profile steps run only on a full gate, so a `pull_request`
@@ -242,29 +242,13 @@ jobs:
           # it costs nothing and a re-run of the same tag could still use it.
           save-if: false
 
-      # `--features nxs-server/postgres` on BOTH build steps, and deliberately NOT `dynamodb`
-      # (nexus-flow-6j6v.7nee, spec §5.2). Which backends the shipped `nxf-relay` can actually
-      # select is decided HERE, so the reason belongs here too, measured rather than asserted:
-      #
-      #   backend        crates   cold relay build   binary
-      #   sqlite only        76             57 s     3.8 MB
-      #   + postgres       153             71 s      5.0 MB   ← shipped
-      #   + dynamodb       247          3 m 35 s     22.6 MB
-      #
-      # Postgres is nearly free and is what makes "sync to a Postgres, e.g. Supabase" true of
-      # the artifact people download. DynamoDB pulls `aws-lc-sys` (native C/asm) and would need
-      # `cmake` + a C toolchain on all four runners — including the two musl legs that cross-
-      # compile through zig — to add ~19 MB to every tarball for a capability no consumer takes
-      # from a tarball: the one deployment that uses it (manufakt-io) builds the relay from a
-      # pinned source revision with its own toolchain. It stays a source build, on purpose and
-      # in writing (spec §5.6, guide `running-a-relay`), so nobody "fixes" the omission here.
       - name: Build (darwin, native/cross)
         if: matrix.builder == 'cargo'
         # Multicall (nexus-flow-5jz.7): ONE CLI binary, `nxs` (it serves nxf/nxm by argv[0]); the
         # personas are symlinks created at install/update, never shipped or built separately.
         run: |
           cargo build --release --target "$TARGET" \
-            --bin nxs --bin nxf-relay --features nxs-server/postgres
+            --bin nxs
 
       - name: Install zig + cargo-zigbuild (musl)
         if: matrix.builder == 'zigbuild'
@@ -278,7 +262,7 @@ jobs:
           set -euo pipefail
           cargo install --locked cargo-zigbuild
           cargo zigbuild --release --target "$TARGET" \
-            --bin nxs --bin nxf-relay --features nxs-server/postgres
+            --bin nxs
 
       # macOS first-install trust anchor (nexus-flow-85y.30, spec §5.3): codesign the two
       # darwin binaries with the Developer ID Application identity (hardened runtime +
@@ -514,9 +498,9 @@ jobs:
           echo "Signing with identity $identity"
 
           bindir="target/${TARGET}/release"
-          # Multicall (5jz.7): only the TWO real Mach-O binaries exist — `nxs` and `nxf-relay`.
+          # Multicall (5jz.7): `nxs` is the only real Mach-O binary; v2 ships no relay (NXS-195).
           # The nxf/nxm personas are symlinks (created at install/update), not signable artifacts.
-          for bin in nxs nxf-relay; do
+          for bin in nxs; do
             # Hardened runtime (--options runtime) + secure timestamp are notarization
             # prerequisites; --force re-signs cleanly if a prior ad-hoc sig exists.
             codesign --force --timestamp --options runtime --sign "$identity" "$bindir/$bin"
@@ -527,7 +511,7 @@ jobs:
           # Mach-O). This zip is ONLY the submission carrier — it is never shipped; the
           # notarization binds to each binary's cdhash on Apple's servers, not to the zip.
           mkdir -p "$stage"
-          cp "$bindir/nxs" "$bindir/nxf-relay" "$stage/"
+          cp "$bindir/nxs" "$stage/"
           ditto -c -k --keepParent "$stage" "$zip_path"
 
           echo "Submitting to Apple notary service (this waits for the verdict)…"
@@ -578,24 +562,17 @@ jobs:
         run: |
           echo "::warning::darwin ${PLATFORM} built UNSIGNED — set repo var NXF_MACOS_SIGNING_ENABLED=true and provision the Apple Developer ID secrets (nexus-flow-85y.30) to enable codesign + notarization."
 
-      # The purge's test seams (6j6v.f6yb) must not be in what ships — CI proves it on its own
-      # release build; this proves it on the release ARTEFACT (MF-4). The linux-x86_64 binary is
-      # the one the ubuntu runner can execute natively.
-      - name: The released nxf-relay carries no purge test seam
-        if: matrix.platform == 'linux-x86_64'
-        run: bash crates/server/scripts/purge-seam-inertness.sh "target/${TARGET}/release/nxf-relay"
-
-      # One tarball per platform. Multicall (nexus-flow-5jz.7): ship the TWO real binaries — `nxs`
-      # (the whole CLI suite; nxf/nxm are symlinks install.sh + self-update create locally) and the
-      # opt-in `nxf-relay` server (+ LICENSE/README when present — added once the repo gets root
-      # docs; absence must not fail the rehearsal).
+      # One tarball per platform. Multicall (nexus-flow-5jz.7): ship the one real binary, `nxs`
+      # (the whole CLI suite; nxf/nxm are symlinks install.sh + self-update create locally); v2
+      # ships no relay (NXS-195). LICENSE/README ride along when present — absence must not fail
+      # the rehearsal.
       - name: Package tarball
         run: |
           set -euo pipefail
           bindir="target/${TARGET}/release"
           stage="$(mktemp -d)"
-          cp "${bindir}/nxs" "${bindir}/nxf-relay" "$stage/"
-          # TWO members, not three: the `nxc` agent sidecar is compiled into `nxs` itself
+          cp "${bindir}/nxs" "$stage/"
+          # One member, not two: the `nxc` agent sidecar is compiled into `nxs` itself
           # (nexus-flow-6j6v.smsz, see the bundle step above), so there is no third file to ship,
           # to place, or to forget. An update is one file replaced — which is the only shape that
           # can carry a NEW delivery mechanism, because the update is always performed by the OLD
@@ -606,7 +583,7 @@ jobs:
           # Tar an explicit member list so archive entries are bare names (`nxs`, not `./nxs`):
           # the publish self-verify and install.sh extract members by exact name. A bash array
           # keeps each member a separate argv entry (no word-splitting fragility).
-          members=(nxs nxf-relay)
+          members=(nxs)
           for doc in LICENSE LICENSE-MIT LICENSE-APACHE README.md; do
             if [ -f "$doc" ]; then cp "$doc" "$stage/"; members+=("$doc"); fi
           done
