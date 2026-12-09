@@ -11,7 +11,8 @@
 #   - A green run for this exact commit is the ONLY way out with exit 0.
 #   - No run, a red run, a cancelled run, a run that never finishes, or a failure to ASK GitHub at
 #     all ⇒ non-zero. There is no fallback that tests the tree itself and no path that shrugs.
-#   - Only `push` runs and FULL-GATE `workflow_dispatch` runs count. `ci.yml`'s release-profile
+#   - Only `push` runs (full, or proven by a full pull_request run on the same tree, NXS-410) and
+#     FULL-GATE `workflow_dispatch` runs count. `ci.yml`'s release-profile
 #     steps run only when its `lint` job decides the run is a full one, so a `pull_request` run is a
 #     smaller gate — and the release profile catches a class (a side effect inside `debug_assert!`,
 #     compiled out of release and silently no-op) that has shipped from this repo once already.
@@ -99,8 +100,10 @@ start="$(date +%s)"
 while :; do
   runs="$(runs_for_sha)"
 
-  # A green push run is full by construction (push runs exist only on `main` and maintenance lines,
-  # where `ci.yml` always runs both profiles). A green dispatch must prove it, run by run.
+  # A green push run is full by construction: a push run on `main`, `v2` or a maintenance line runs
+  # both profiles, or, on `main` and `v2`, is skipped as proven (NXS-410) only when a green
+  # pull_request run of `ci.yml` whose own `Tests (release)` and hosted macOS lane passed tested
+  # the same tree (`.github/scripts/proven-tree.sh`). A green dispatch must prove it, run by run.
   green="$(printf '%s' "$runs" \
     | jq -r '[.[] | select(.event == "push" and .status == "completed" and .conclusion == "success")] | first // empty | .html_url')"
   if [ -z "$green" ]; then
