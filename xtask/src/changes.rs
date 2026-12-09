@@ -204,7 +204,7 @@ const NO_PRODUCT_IMPACT: &[&str] = &[
     "npm/mcp/test/",
     "agent-sidecar/test/",
     "content/test/",
-    // A sample embedding host, built by example-check.yml and never shipped.
+    // Sample code, never shipped.
     "examples/",
     // Repository prose. `README.md` rides in every release tarball as prose about the product,
     // not as product behaviour; a README typo is the archetypal first contribution.

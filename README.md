@@ -343,10 +343,7 @@ ranked. The binary ships two plugins — the issue tracker above and a personal 
 app that embeds the engine brings its own.
 
 Link `nexus-flow-facade` (as a path or git dependency — it is not on crates.io), hold one
-`Engine`, and read the same derived lanes the CLI does — in-process, no subprocess. A minimal, real desktop example lives in
-[`examples/tauri-board/`](examples/tauri-board/): a Tauri window that renders the live lists and
-re-renders on its own whenever anything writes to the workspace. It's the "powered by nexus-flow"
-model in ~120 lines of Rust and one HTML file. Our own products, **manufakt.io** and **nexflow.it**,
+`Engine`, and read the same derived lanes the CLI does — in-process, no subprocess. Our own products, **manufakt.io** and **nexflow.it**,
 are built exactly this way: each bundles the engine invisibly and puts its own product over it.
 
 ## Build & test
