@@ -55,10 +55,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Darwin codesign + notarization of an alpha (NXS-395, a question to the owner): the one switch,
-  # read by the darwin sign step below and nowhere else. Off: the darwin archives ship unsigned by
-  # Apple, still sha256'd and minisign-signed like every archive. `"true"` turns it on, fail-closed
-  # on the Apple secrets.
+  # Darwin codesign + notarization of an alpha: the one switch, read by the darwin sign step below
+  # and nowhere else. Off, as the owner decided (NXS-395, "Alphas are not notarized"): the darwin
+  # archives ship unsigned by Apple, still sha256'd and minisign-signed like every archive.
+  # `"true"` turns it on, fail-closed on the Apple secrets.
   ALPHA_DARWIN_SIGNING: "false"
 
 jobs:
@@ -280,7 +280,7 @@ jobs:
           echo "$out"
           [ "$out" = "nxs $VERSION" ] || { echo "::error::expected 'nxs $VERSION'"; exit 1; }
 
-      # Off by the switch at the top (NXS-395). When on, every Apple secret is required: no silently
+      # Off by the switch at the top, as the owner decided (NXS-395). When on, every Apple secret is required: no silently
       # unsigned darwin alpha. A GitHub-hosted runner is ephemeral, so the keychain is made, used and
       # dropped with the machine; release.yml's reconciler for the shared self-hosted Mac is not needed.
       - name: Sign + notarize the darwin binary (Developer ID)
