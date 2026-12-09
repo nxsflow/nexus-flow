@@ -5,8 +5,9 @@
 //! its migration record holds it, and is `null` for a ticket made in v2, which has no v1 part.
 //! `site` is a string, since v1's site is a 19-digit number that a JavaScript reader cannot hold
 //! exactly (decided by the owner, NXS-304). `waits_for` names what the changes made in v2 wait
-//! for, R6. `--md` prints a title line, a line per v1 op with its time, author and change, and a
-//! line on the wait. In a terminal it prints a screen of its own (`screen`, NXS-367).
+//! for, R6. Each op carries `value`, the value it wrote as v1's `--json` gives the field, or
+//! `null` when it wrote none (NXS-366). `--md` prints a title line, a line per v1 op with its time,
+//! author and change, the change followed by its value as JSON, and a line on the wait. In a terminal it prints a screen of its own (`screen`, NXS-367).
 
 use std::path::Path;
 
@@ -90,8 +91,11 @@ impl Render for HistoryRecord {
             (Some(v1_id), Some(changes)) => {
                 md.push_str(&format!("Moved from v1 as `{v1_id}`.\n\n"));
                 for c in changes {
+                    let value = c.value.as_ref().map_or_else(String::new, |v| {
+                        format!(": {}", serde_json::Value::from(v.as_str()))
+                    });
                     md.push_str(&format!(
-                        "- {} {}: {} ({})\n",
+                        "- {} {}: {}{value} ({})\n",
                         c.wall_clock.as_deref().unwrap_or("-"),
                         c.author.as_deref().unwrap_or("-"),
                         c.kind,
