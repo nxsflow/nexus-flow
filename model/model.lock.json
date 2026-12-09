@@ -268,6 +268,12 @@
         "endedAt": { "rule": 1, "since": 5, "type": "ncdb/string" },
         "last": { "rule": 1, "since": 5, "type": "ncdb/int" },
         "member": { "rule": 1, "since": 5, "type": "ncdb/string" },
+        "members": {
+          "of": { "type": "ncdb/string" },
+          "rule": 1,
+          "since": 14,
+          "type": "ncdb/set"
+        },
         "ops": { "rule": 1, "since": 5, "type": "ncdb/int" },
         "replica": { "rule": 1, "since": 5, "type": "ncdb/string" },
         "report": { "rule": 1, "since": 5, "type": "ncdb/string" },
@@ -989,9 +995,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:99473dbbfa70b06d9acb573e76f0d791c552e869cacdfeae3f28f082f9b41bd9",
+    "hash": "sha256:664a466d68f41a51663059074d81f92f7526aecef05b828399f8f59f8e6a0109",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 13
+    "version": 14
   },
   "plugins": {}
 }

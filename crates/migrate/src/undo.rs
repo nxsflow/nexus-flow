@@ -179,15 +179,15 @@ fn report(undone: &mut Undone, tickets: Vec<RunTicket>) {
     undone.changed.sort_by(|a, b| a.key.cmp(&b.key));
 }
 
-/// Writes the decision that supersedes every decision in force the run's migration members
-/// wrote, and returns its object id; writes nothing when there is none.
+/// Writes the decision that supersedes every decision in force that a migration member the run
+/// keeps wrote, and returns its object id; writes nothing when there is none.
 async fn supersede(
     device: &Opened,
     run: &replay::StoredRun,
     input: &Input,
     decided_by: Option<&str>,
 ) -> Result<Option<String>, UndoError> {
-    let members = space::members_of(device, &run.member).await?;
+    let members = &run.members;
     let current = DecisionFilter {
         current: true,
         ..DecisionFilter::default()
