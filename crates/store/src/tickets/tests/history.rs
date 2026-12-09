@@ -9,6 +9,7 @@ use crate::migration::replay::{
     self, start_run, Field, MovedTickets, Outcome, Record, Replayed, RunStart, TicketChange,
 };
 use crate::opened::Opened;
+use crate::tickets::history::value::payload;
 use crate::tickets::{self, History, V1Change, WAITS_FOR};
 
 /// Starts a run of the move and returns its object id.
@@ -88,6 +89,7 @@ fn change(record: &Record) -> V1Change {
         lamport: record.lamport,
         site: record.site,
         outcome: "applied".to_owned(),
+        value: None,
     }
 }
 
@@ -101,12 +103,16 @@ fn a_moved_tickets_history_lists_every_op_record_in_v1_order() {
         created(record(&run, "op-a", 0, "ab.1", "task/item/create/"), "ab.1"),
         created(record(&run, "op-b", 1, "ab.2", "task/item/create/"), "ab.2"),
         retitled(
-            record(&run, "op-c", 2, "ab.1", "task/item/set/title"),
+            Record {
+                payload: Some(payload("item", "title", "set", Some("Retitled"))),
+                ..record(&run, "op-c", 2, "ab.1", "task/item/set/title")
+            },
             "ab.1",
         ),
         Replayed {
             record: Record {
                 outcome: Outcome::NoEffect,
+                payload: Some(payload("item", "title", "set", Some("Retitled"))),
                 ..record(&run, "op-d", 3, "ab.1", "task/item/set/title")
             },
             ticket: Some("ab.1".to_owned()),
@@ -133,9 +139,13 @@ fn a_moved_tickets_history_lists_every_op_record_in_v1_order() {
             v1_id: Some("ab.1".to_owned()),
             v1: Some(vec![
                 change(&records[0]),
-                change(&records[2]),
+                V1Change {
+                    value: Some("Retitled".to_owned()),
+                    ..change(&records[2])
+                },
                 V1Change {
                     outcome: "noEffect".to_owned(),
+                    value: Some("Retitled".to_owned()),
                     ..change(&records[3])
                 },
             ]),
