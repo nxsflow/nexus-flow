@@ -33,3 +33,8 @@ nxs-foundation = { path = "../foundation" }
 # nor v1's crates; never enabled in a build that ships.
 [features]
 test-support = []
+
+[dev-dependencies]
+# The store's test helpers: a space whose ticket tags are all held but one, so a second run's
+# migration member takes the tag the first freed (NXS-380).
+nexus-flow-store = { path = "../store", features = ["test-support"] }
