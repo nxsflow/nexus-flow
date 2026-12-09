@@ -6,13 +6,15 @@
 //! delete or restore of an existing object must not be one of a write-once collection
 //! (`crate::write_once`), such as a decision. A collection only the move from v1 writes
 //! (`crate::migration`) is written only through [`Opened::write_as_move`]. A refused write
-//! refuses the whole change, so nothing of it is written.
+//! refuses the whole change, so nothing of it is written. A change SQLite refused because another
+//! open of the database wrote at the same time is recorded and written again (`crate::locked`).
 
 use std::fmt;
 
 use nocentraldb::{ObjectId, Space, Transaction, Value, Written};
 
 use crate::id::SpaceId;
+use crate::locked;
 use crate::migration::{self, MoveOnly};
 use crate::opened::Opened;
 use crate::space_kind::{self, SpaceKind, WrongSpace};
@@ -174,10 +176,12 @@ impl Write<'_, '_> {
 impl Opened {
     /// Writes what `record` records into the open space `space`, as one change. When `record`
     /// returns an error, or a write it records is refused, nothing is written and the error is
-    /// returned.
+    /// returned. When another open of the database wrote while the change was being written,
+    /// SQLite refuses it as locked and writes nothing of it; `record` is then called again and
+    /// the change written anew, for up to five seconds (`crate::locked`, NXS-406).
     pub async fn write<F>(&self, space: &SpaceId, record: F) -> Result<Written, WriteError>
     where
-        F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
+        F: FnMut(&mut Write<'_, '_>) -> Result<(), WriteError>,
     {
         self.write_by(space, false, record).await
     }
@@ -187,7 +191,7 @@ impl Opened {
     /// holds as for any write, so a record still takes no write after its create.
     pub async fn write_as_move<F>(&self, space: &SpaceId, record: F) -> Result<Written, WriteError>
     where
-        F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
+        F: FnMut(&mut Write<'_, '_>) -> Result<(), WriteError>,
     {
         self.write_by(space, true, record).await
     }
@@ -199,7 +203,7 @@ impl Opened {
         record: F,
     ) -> Result<Written, WriteError>
     where
-        F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
+        F: FnMut(&mut Write<'_, '_>) -> Result<(), WriteError>,
     {
         let Some((_, held)) = self.spaces().iter().find(|(id, _)| id == space) else {
             return Err(WriteError::NotOpen(*space));
@@ -220,7 +224,7 @@ impl Opened {
         record: F,
     ) -> Result<Written, WriteError>
     where
-        F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
+        F: FnMut(&mut Write<'_, '_>) -> Result<(), WriteError>,
     {
         let kind = match space_marker::read_held(self, space).await? {
             Marked::Kind(kind) => Some(kind),
@@ -230,29 +234,34 @@ impl Opened {
     }
 }
 
-/// Writes what `record` records into `target`, a space of kind `kind`, as one change.
+/// Writes what `record` records into `target`, a space of kind `kind`, as one change, recording
+/// it again for each try a lock cost.
 async fn write_to<F>(
     target: &Space,
     kind: Option<SpaceKind>,
     by_move: bool,
-    record: F,
+    mut record: F,
 ) -> Result<Written, WriteError>
 where
-    F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
+    F: FnMut(&mut Write<'_, '_>) -> Result<(), WriteError>,
 {
-    let mut refused = None;
-    let written = target
-        .write(|tx| {
-            let outcome = record(&mut Write { tx, kind, by_move });
-            outcome.map_err(|e| {
-                refused = Some(e);
-                abort(tx)
+    let mut patience = locked::Patience::new();
+    loop {
+        let mut refused = None;
+        let written = target
+            .write(|tx| {
+                let outcome = record(&mut Write { tx, kind, by_move });
+                outcome.map_err(|e| {
+                    refused = Some(e);
+                    abort(tx)
+                })
             })
-        })
-        .await;
-    match (refused, written) {
-        (Some(e), _) => Err(e),
-        (None, written) => Ok(written?),
+            .await;
+        match (refused, written) {
+            (Some(e), _) => return Err(e),
+            (None, Err(e)) if patience.again(&e) => {}
+            (None, written) => return Ok(written?),
+        }
     }
 }
 

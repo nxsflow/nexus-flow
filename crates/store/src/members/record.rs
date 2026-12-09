@@ -142,10 +142,10 @@ async fn write_to(
     ];
     let existing = find(opened.db(), space, member).await?.map(|o| o.id());
     let record = |w: &mut Write<'_, '_>| match existing {
-        Some(object) => w.update(COLLECTION, object, values),
+        Some(object) => w.update(COLLECTION, object, values.clone()),
         None => {
             let member = Value::from(member.to_string());
-            let values = std::iter::once(("member", member)).chain(values);
+            let values = std::iter::once(("member", member)).chain(values.clone());
             w.create(COLLECTION, values).map(|_| ())
         }
     };
@@ -170,10 +170,10 @@ pub(crate) async fn set_tag(
     let tag = Value::from(tag.as_str());
     opened
         .write(id, |w| match existing {
-            Some(object) => w.update(COLLECTION, object, [("tag", tag)]),
+            Some(object) => w.update(COLLECTION, object, [("tag", tag.clone())]),
             None => {
                 let member = Value::from(member.to_string());
-                w.create(COLLECTION, [("member", member), ("tag", tag)])
+                w.create(COLLECTION, [("member", member), ("tag", tag.clone())])
                     .map(|_| ())
             }
         })

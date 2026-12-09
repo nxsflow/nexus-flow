@@ -74,8 +74,8 @@ pub async fn status(opened: &Opened, goal: &str, change: StatusChange) -> Result
             if change.status != was {
                 values.push(("statusAt", Value::from(now.as_str())));
             }
-            values.extend(rank.map(|rank| ("rank", rank)));
-            values.extend(comment.map(|comment| ("statusComment", comment)));
+            values.extend(rank.clone().map(|rank| ("rank", rank)));
+            values.extend(comment.clone().map(|comment| ("statusComment", comment)));
             w.update(GOALS, id, values)
         })
         .await?;
