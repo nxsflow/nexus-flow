@@ -12,6 +12,7 @@ pub mod data_dir;
 pub mod decisions;
 mod derived;
 pub mod device;
+pub mod device_account;
 pub mod device_join;
 mod git;
 pub mod goals;
