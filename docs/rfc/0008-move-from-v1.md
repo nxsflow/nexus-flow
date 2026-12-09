@@ -179,8 +179,8 @@ One `migrationRun` object per run records the run:
 
 | Field | Type | Holds |
 | --- | --- | --- |
-| `workspace` | `nc.string()` | The v1 workspace's identity: its `sync.toml` stream id when it is bound to one, else its `replica_uuid` |
-| `replica` | `nc.string()` | The `replica_uuid` and `prefix` of the replica the run read |
+| `workspace` | `nc.string()` | The v1 workspace's identity: its `sync.toml` stream id when it is bound to one, else its `replica_uuid`; `decisions:<repository space id>` for a run that moves decision files only (see "The decision files") |
+| `replica` | `nc.string()` | The `replica_uuid` and `prefix` of the replica the run read; empty for a run that moves decision files only |
 | `member` | `nc.string()` | The migration member's id |
 | `startedAt`, `endedAt` | `nc.string()` | RFC 3339 |
 | `state` | `nc.oneOf(["replaying", "verifying", "complete", "verificationFailed", "undone"])` | Where it is |
@@ -224,6 +224,7 @@ The marker is written before the replay, not after, so that no v1 write lands be
 | --- | --- | --- |
 | No run | Starts one | `complete` |
 | A run in `replaying` or `verifying`, from this replica | Carries it on: the migration member of the stopped run is gone with its process, so it adds a new one, and replays from the op after `last`, then verifies | `complete` |
+| A run in `replaying` or `verifying`, from another replica | Refuses with `run_elsewhere`, and writes nothing. The message names the device that started the run, and tells the team to run `nxs migrate` there, or `nxs migrate --undo` if that device is gone. This device cannot tell a stopped run from one still running on a device that has not synced yet, and two devices replaying into one space would break the verification (decided by the owner, NXS-391). *Not taken:* taking the run over, which is safe only once the other device is known to have stopped | — |
 | A complete run, and every non-chat op of the replica has its record | Writes the marker if this replica has none, and nothing else | `already_complete` |
 | A complete run, and the replica holds ops without a record | Catches them up (see "Several devices") | `caught_up` |
 | A run in `verificationFailed` | Refuses with `verification_failed` and the run's mismatches; the team reads them and runs `--undo` or files a ticket | — |
@@ -261,6 +262,10 @@ A decision takes no write after the change that creates it (RFC 0003, "Append-on
 A repository's `factory/decisions/` moves with the same run, after the memories, by RFC 0003's mapping ("Migration"), one decision per file, older first, so a supersession always finds the decision it names. Each file also gets a migration record with `source` `file`, its path as `origin` and `item`, and its git blob id in `kind` (`decision-file:<blob>`), so a second run moves only the files without a record.
 
 The move reads the files from the commit the base branch points at (`[git] base`, RFC 0001), not from the working tree: a decision on an unmerged branch is not one the team made yet. A file merged after the move is moved by the next run, so decisions of pull requests that were open during the move are not lost. A `Supersedes:` line that names a file the folder does not hold keeps its text in `body`, and the report names it (`unresolved_supersedes`).
+
+A file RFC 0003 would not take (no heading, a missing field, a title over 200 characters) stops the move with `decision_file_invalid`. The message names the file's path and the rule it breaks, never its contents. The files before it stay moved and the run stays in `replaying`; once the team fixes the file on the base branch, `nxs migrate` carries the run on (decided by the owner, NXS-392). *Not taken:* skipping the file and reporting it, which would let a decision go missing unnoticed.
+
+A repository with decision files and no v1 workspace moves them in a run like any other. Its `migrationRun` has `workspace` `decisions:<repository space id>`, so `byWorkspace` finds it and no v1 workspace collides with it, and an empty `replica`. Its report has `workspace` `null` and 0 ops and memories. A later run moves only the files merged since, by their records. A v1 workspace that turns up later gets a run of its own, and the files that already have records are not moved again (decided by the owner, NXS-393). *Not taken:* refusing until the team has a v1 workspace, which a team that only kept decision files in git would never have.
 
 The folder stays in git, untouched. From the move on, the factory records decisions with `nxs decision add`; switching the roles and FACTORY.md to it is the move's ticket (RFC 0003, "Migration").
 
@@ -367,6 +372,7 @@ A `.nxs` line in `.gitignore` does not count.
 }
 ```
 
+- `workspace` is `null` for a run that moves decision files only (see "The decision files").
 - `state` is one of `complete`, `already_complete`, `caught_up`, `checked` (with `--check`) and `undone` (with `--undo`). `--check` on a workspace whose run is complete prints that run's stored report, with `state` `checked`, and any late ops it would catch up.
 - `parked_work`: every row of v1's `parked_work` with no `resumed_at`, with its branch and commit (RFC 0006).
 - `second_working_copy`: `<repository root>-v2/`, when it exists and is not clean (RFC 0006).
@@ -377,7 +383,7 @@ A `.nxs` line in `.gitignore` does not count.
 - `v1_binary`: every `nxf`, `nxm`, `nxc` or v1 `nxs` on `PATH`, with its version, and `v1_service`: whether v1's sync service still has the workspace registered (see "The installed base").
 - `mismatches`: what verifying found, empty unless `state` is a refusal with `verification_failed`. Each is `{kind, item, field, v1, v2}`: `kind` is `ticket`, `note`, `memory`, `decision_file`, `closed` or `record`; `item` is the v1 id, the memory key, the path or the op id; `v1` and `v2` are the two values, or `null` where one side has none. The run keeps them in its `report`, so a later run refuses with them.
 
-Every array is present, empty when there is nothing to say, and ordered by `kind`, then by the report's own keys, bytewise. The codes of the errors are those above: `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed`, `v1_unreadable` and `verification_failed`.
+Every array is present, empty when there is nothing to say, and ordered by `kind`, then by the report's own keys, bytewise. The codes of the errors are those above: `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed`, `v1_unreadable`, `verification_failed`, `run_elsewhere` and `decision_file_invalid`.
 
 ### The installed base
 
@@ -406,9 +412,9 @@ A v1 binary that stays installed, or is installed again for a rollback, refuses 
 GENESIS.md reserves these for the owner:
 
 - **Command:** `nxs migrate [--check] [--from <path>] [--undo] [--md]`, and the refusal of v2's `nxs` under the names `nxf`, `nxm` and `nxc`.
-- **JSON output:** the report above, its `state` and `reports[].kind` values, and the error codes `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed`, `v1_unreadable`, `verification_failed` and `retired_entry_point`; and the field `v1_markers` in the report of `nxs init`.
+- **JSON output:** the report above, its `state` and `reports[].kind` values, and the error codes `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed`, `v1_unreadable`, `verification_failed`, `run_elsewhere`, `decision_file_invalid` and `retired_entry_point`; and the field `v1_markers` in the report of `nxs init`.
 - **Library seam:** `Engine::migrate`, `Engine::migrate_check`, `Engine::migrate_undo`, `MigrateOptions`, `MigrationReport`.
-- **Stored formats:** the collections `migrationRun` and `migrationRecord` with their fields and indexes; the role `migration` in RFC 0001's `spaceMember`; the `v1:` prefix in `createdBy` and `updatedBy`; the first note of a moved ticket; the field `v1Id` and the index `byV1Id` added to RFC 0002's `ticketsTicket`, and the v1 id in RFC 0002's on-main rule; the mapping of a memory's key, category and references; `.nxs/migrated.toml` with its `[header]` table, and the raised header of a moved `.nxs/db.sqlite`; and the migration member's directory `<data dir>/migration/<run>/`.
+- **Stored formats:** the collections `migrationRun` and `migrationRecord` with their fields and indexes; the role `migration` in RFC 0001's `spaceMember`; the `v1:` prefix in `createdBy` and `updatedBy`; the first note of a moved ticket; the field `v1Id` and the index `byV1Id` added to RFC 0002's `ticketsTicket`, and the v1 id in RFC 0002's on-main rule; the mapping of a memory's key, category and references; `.nxs/migrated.toml` with its `[header]` table, and the raised header of a moved `.nxs/db.sqlite`; and the migration member's directory `<data dir>/migration/<run>/`; and the `decisions:<repository space id>` form of `migrationRun.workspace`.
 
 ### Changes to the decided RFCs
 
@@ -466,3 +472,4 @@ None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers 
 - 2026-12-08: the shape of a mismatch (`{kind, item, field, v1, v2}`) written into the report (NXS-186).
 - 2026-12-08: the owner's answer to NXS-364, question 1 (the update channel stays in `~/.config/nxf/config.toml`) written into the table of what v1 leaves on disk.
 - 2026-12-08: the owner's answer to NXS-377 (a late redaction withholds the record of its note, the one write the store accepts to an existing migration record) written into the text.
+- 2026-12-09: the owner's answers to NXS-391 (a stopped run from another replica is refused with `run_elsewhere`), NXS-392 (a decision file RFC 0003 would not take stops the move with `decision_file_invalid`) and NXS-393 (a move of decision files without a v1 workspace) written into the text.
