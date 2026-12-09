@@ -5,6 +5,7 @@ pub mod closed_items;
 pub mod decision_files;
 pub mod marker;
 pub mod replay;
+pub mod report;
 pub mod run;
 pub mod undo;
 pub mod v1_reader;
