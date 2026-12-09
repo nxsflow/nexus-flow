@@ -83,7 +83,7 @@ impl ReplicaKey {
 
     /// The signature over a snapshot's `digest` (6j6v.0cfa) — over [`snapshot_message`], never the
     /// bare digest, so it cannot stand for anything but a snapshot. What the digest covers is the
-    /// snapshot format's business (`nxs_sync::snapshot`); this key only vouches for it.
+    /// snapshot format's business (v1's sync layer); this key only vouches for it.
     pub fn sign_snapshot(&self, digest: &[u8; 32]) -> String {
         self.sign(&snapshot_message(digest))
     }

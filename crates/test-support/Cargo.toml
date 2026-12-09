@@ -2,7 +2,7 @@
 name = "nxs-test-support"
 version.workspace = true
 edition = "2021"
-description = "Test-only harness support: the cross-cutting test gates (verb seam, actor contract, pinned home)"
+description = "Test-only harness support: the cross-cutting test gates (actor contract, pinned home)"
 publish = false
 
 # TEST-ONLY, never a dependency of a shipped crate: a dev-dependency of the suites that use its gates.

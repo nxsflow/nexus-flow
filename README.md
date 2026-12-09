@@ -360,16 +360,15 @@ cargo fmt --check                           # formatting gate
 ## Repository layout
 
 ```
-crates/foundation   shared substrate: kind-tagged op-log + reducer registry + workspace
-crates/core         nexus-flow-core — the engine (data model, derivation, store)
-crates/facade       stable public API surface (SemVer contract)
-crates/cli          nxf — the nexus-flow agent CLI
-crates/memory       nexus-memory / nxm — the durable-knowledge product
-crates/chat         nexus-chat / nxc — the channel product
-crates/nxs          nxs — the single multicall binary (nxf/nxm/nxc dispatch by argv[0]); init/prime fan-out, migrate/doctor
-crates/nxs-init     shared init/compose registry (modules self-register; the umbrella composes them)
-crates/nxs-ui       shared CLI presentation layer
-crates/guide        the embedded offline guides each tool serves
+crates/nxs          nxs — nexus-flow's binary, on the library seam
+crates/facade       nexus-flow-facade — the library seam an embedder links (RFC 0001)
+crates/store        the storage crate, the only one that depends on the NoCentralDB SDK
+crates/merge-gate   the factory module's merge gate (RFC 0010)
+crates/migrate      the move of a v1 workspace into NoCentralDB (RFC 0008)
+crates/foundation   v1's substrate, kept for the move: op-log + reducer registry + signing
+crates/core         v1's engine, kept for the move: its reducers fold v1's tasks
+crates/memory       v1's memory library, kept for the move: its reducers fold v1's memories
+crates/test-support the cross-cutting test gates (actor contract, pinned home)
 docs/specs          engineering specs (data model, sync substrate, platform)
 docs/vision         narrative product visions (flow, memory, chat)
 ```
