@@ -8,8 +8,8 @@
 //! relay = "wss://relay.example.org"   # optional: without it the database is in island mode
 //! synced_at = 1795000000              # optional: seconds since the Unix epoch
 //!
-//! [manufaktio]                        # only on a device signed in to manufakt.io
-//! stage = "prod"                      # the stage it signed in to (RFC 0001, "Sync")
+//! [manufaktio]                        # only on a device signed in to manufakt.io; without a
+//! stage = "prod"                      # relay above, it syncs through the stage's (RFC 0001)
 //! sign_in = "required"                # optional: what the last renewal of its relay token found
 //! ```
 //!
@@ -133,9 +133,13 @@ pub struct DeviceSettings {
 }
 
 impl DeviceSettings {
-    /// What `nxs sync --status` reports as `sign_in`: `None` on a member not signed in to
-    /// manufakt.io, otherwise what the last renewal recorded, `signed_in` until one failed.
+    /// What `nxs sync --status` reports as `sign_in`: `None` on a member that does not sync
+    /// through manufakt.io's relay, because it is not signed in there or a relay of its own is
+    /// set, otherwise what the last renewal recorded, `signed_in` until one failed.
     pub fn sign_in(&self) -> Option<SignIn> {
+        if self.relay.is_some() {
+            return None;
+        }
         self.manufaktio
             .as_ref()
             .map(|m| m.sign_in.unwrap_or(SignIn::SignedIn))

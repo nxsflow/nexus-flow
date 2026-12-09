@@ -8,18 +8,21 @@
 //! machine, such as a cloud container, has no device (NXS-230). Otherwise it runs as the device.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use clap::Args;
 use nexus_flow_seam::{
-    set_relay, set_relay_from_env, DataDirError, Engine, Error, Options, RelayUrl, SyncError,
-    SyncStatus,
+    set_relay, set_relay_from_env, DataDirError, DeviceSettings, Engine, Error, Options, RelayUrl,
+    SyncError, SyncStatus,
 };
 use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
+use crate::manufaktio::relay::RelayToken;
+use crate::manufaktio::{Host, Stage};
 use crate::output::{Render, Style};
 
 mod pretty;
@@ -81,7 +84,7 @@ pub struct Refused {
 /// Runs `nxs sync` in `dir`.
 pub fn run(
     dir: &Path,
-    _host: std::sync::Arc<dyn crate::manufaktio::Host>,
+    host: Arc<dyn Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: SyncArgs,
 ) -> Result<Status, CliError> {
@@ -94,10 +97,52 @@ pub fn run(
         set_relay(&options, relay)?;
     }
     if args.status {
-        return Ok(block_on(Engine::sync_status_with(dir, options))?.into());
+        let stage = signed_in_stage(&host, &options)?;
+        let mut status: Status = block_on(Engine::sync_status_with(dir, options))?.into();
+        if let (None, Some(stage)) = (&status.relay, stage) {
+            status.relay = Some(stage.relay);
+        }
+        return Ok(status);
     }
+    let token = relay_token(&host, &options)?;
     let engine = block_on(Engine::open_with(dir, options))?;
+    let engine = match token {
+        Some(token) => {
+            let admission = Arc::clone(&token);
+            block_on(engine.with_relay(
+                move || token.url(),
+                move |identity| admission.admission(identity),
+            ))?
+        }
+        None => engine,
+    };
     wait(engine, args)
+}
+
+/// The relay token of a device signed in to manufakt.io whose relay is its stage's; `None` for
+/// any other relay, which gets no token (RFC 0001, "The backend's three calls").
+fn relay_token(
+    host: &Arc<dyn Host>,
+    options: &Options,
+) -> Result<Option<Arc<RelayToken>>, CliError> {
+    let Some(stage) = signed_in_stage(host, options)? else {
+        return Ok(None);
+    };
+    Ok(Some(RelayToken::new(
+        Arc::clone(host),
+        stage,
+        options.clone(),
+    )))
+}
+
+/// The stage a device signed in to, when it syncs through that stage's relay: signed in, and no
+/// relay of its own set since.
+fn signed_in_stage(host: &Arc<dyn Host>, options: &Options) -> Result<Option<Stage>, CliError> {
+    let settings = DeviceSettings::read(&options.data).map_err(Error::from)?;
+    match (settings.manufaktio, settings.relay) {
+        (Some(manufaktio), None) => Ok(host.stage(&manufaktio.stage)),
+        _ => Ok(None),
+    }
 }
 
 /// Runs `nxs sync` in `dir` as the session `NXS_SESSION` names, from the environment.

@@ -14,6 +14,7 @@ pub mod backend;
 pub mod broker;
 mod keystore;
 mod pkce;
+pub mod relay;
 pub mod tokens;
 
 /// The values of one manufakt.io stage (RFC 0001, "Sync", the table of stages).

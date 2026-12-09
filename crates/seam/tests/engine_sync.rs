@@ -98,8 +98,7 @@ fn sync_status_says_whether_the_manufaktio_sign_in_holds_from_the_last_renewal()
     let status = block_on(Engine::sync_status_with(&base.join("repo"), setup.clone())).unwrap();
     assert_eq!(status.sign_in, None, "no manufakt.io sign-in, no sign_in");
 
-    let relay: RelayUrl = "wss://sync.staging.manufakt.io/".parse().unwrap();
-    set_manufaktio(&setup, "staging", &relay).unwrap();
+    set_manufaktio(&setup, "staging").unwrap();
     let status = block_on(Engine::sync_status_with(&base.join("repo"), setup.clone())).unwrap();
     assert_eq!(status.sign_in, Some(SignIn::SignedIn));
 

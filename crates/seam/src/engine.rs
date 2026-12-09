@@ -286,10 +286,11 @@ pub fn set_relay(options: &Options, relay: &RelayUrl) -> Result<(), Error> {
     Ok(sync::set_relay(&options.data, relay)?)
 }
 
-/// Records the device's sign-in to manufakt.io at `stage` in the data directory `options` names,
-/// with the stage's relay `relay`, which an engine opened afterwards syncs through.
-pub fn set_manufaktio(options: &Options, stage: &str, relay: &RelayUrl) -> Result<(), Error> {
-    Ok(sync::set_manufaktio(&options.data, stage, relay)?)
+/// Records the device's sign-in to manufakt.io at `stage` in the data directory `options` names.
+/// Its relay is then the stage's, which an engine reaches only through [`Engine::with_relay`]:
+/// the fixed relay is cleared, so a plain open connects to no relay.
+pub fn set_manufaktio(options: &Options, stage: &str) -> Result<(), Error> {
+    Ok(sync::set_manufaktio(&options.data, stage)?)
 }
 
 /// Removes the device's sign-in to manufakt.io from the data directory `options` names.

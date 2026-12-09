@@ -328,8 +328,7 @@ fn sync_without_a_relay_is_a_validation_error_that_names_relay() {
 fn status_reports_sign_in_from_the_last_renewal_on_a_device_signed_in_to_manufaktio() {
     let (base, repo) = repository("sync-status-sign-in");
     let options = common::options(&base.join("data"));
-    let relay: nexus_flow_seam::RelayUrl = "wss://sync.staging.manufakt.io/".parse().unwrap();
-    nexus_flow_seam::set_manufaktio(&options, "staging", &relay).unwrap();
+    nexus_flow_seam::set_manufaktio(&options, "staging").unwrap();
 
     let out = nxs(&base, &repo, &["sync", "--status"]);
     assert_eq!(out.code, 0, "{}", stdout(&out));

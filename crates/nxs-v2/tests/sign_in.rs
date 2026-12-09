@@ -123,8 +123,10 @@ fn sign_in_uses_pkce_through_the_browser_keeps_the_refresh_token_and_creates_the
     assert!(identity.is_some(), "no account was created");
     let settings = device_toml(&base);
     assert!(settings.contains("stage = \"staging\""), "{settings}");
-    let relay = format!("relay = \"{}\"", fake.stage("staging").relay);
-    assert!(settings.contains(&relay), "{settings}");
+    assert!(
+        !settings.contains("relay ="),
+        "a fixed relay connects without a token: {settings}"
+    );
     fs::remove_dir_all(&base).unwrap();
 }
 

@@ -10,14 +10,15 @@
 //!   the person pairs with `nxs device join`.
 //!
 //! An answer it cannot read creates nothing and records nothing, so a backend that was down
-//! never makes a second account. Once signed in, the device's relay is the stage's, and the stage
-//! is kept in `device.toml` as `[manufaktio] stage`.
+//! never makes a second account. Once signed in, the stage is kept in `device.toml` as
+//! `[manufaktio] stage`, and the device syncs through the stage's relay, which `nxs sync` reaches
+//! only with a relay token: the fixed relay is cleared, so no other command connects without one.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use clap::Args;
-use nexus_flow_seam::{set_manufaktio, DataDirError, Engine, Options, RelayUrl};
+use nexus_flow_seam::{set_manufaktio, DataDirError, Engine, Options};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -87,13 +88,6 @@ pub fn run(
             args.stage
         ),
     })?;
-    let relay: RelayUrl = stage
-        .relay
-        .parse()
-        .map_err(|e: nexus_flow_seam::NotARelayUrl| CliError {
-            kind: Kind::Validation,
-            msg: e.to_string(),
-        })?;
     let options = options()?;
     let endpoints = broker::discover(&stage).map_err(broker_error)?;
     let tokens = broker::sign_in(host.as_ref(), &stage, &endpoints).map_err(broker_error)?;
@@ -120,7 +114,7 @@ pub fn run(
         (Some(identity), Some(own)) if identity == own => ("same", false),
         (Some(_), own) => ("pair", own.is_some()),
     };
-    set_manufaktio(&options, &stage.name, &relay)?;
+    set_manufaktio(&options, &stage.name)?;
     Ok(SignedIn {
         stage: stage.name,
         account_identity: known,

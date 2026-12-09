@@ -25,7 +25,9 @@ pub use nexus_flow_store::decisions::{
     Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, Linked, NewDecision,
     Subject, SubjectKind,
 };
-pub use nexus_flow_store::device::{NotARelayUrl, RelayUrl, SettingsError, SignIn};
+pub use nexus_flow_store::device::{
+    DeviceSettings, Manufaktio, NotARelayUrl, RelayUrl, SettingsError, SignIn,
+};
 pub use nexus_flow_store::device_join::{
     DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining,
 };

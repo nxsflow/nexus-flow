@@ -80,7 +80,7 @@ fn the_manufaktio_stage_and_the_last_renewal_are_read_back_from_device_toml() {
     let base = scratch("settings-manufaktio");
     let data = data_dir(&base.join("data"));
     let settings = DeviceSettings {
-        relay: Some("wss://sync.staging.manufakt.io/".parse().unwrap()),
+        relay: None,
         synced_at: None,
         manufaktio: Some(Manufaktio {
             stage: "staging".to_owned(),

@@ -181,11 +181,13 @@ pub fn set_relay(data: &DataDir, relay: &RelayUrl) -> Result<(), SettingsError> 
     settings.write(data)
 }
 
-/// Records the device's sign-in to manufakt.io at `stage` in its settings in `data`, with the
-/// stage's relay `relay`; the time of the last sync is kept, and no renewal has run yet.
-pub fn set_manufaktio(data: &DataDir, stage: &str, relay: &RelayUrl) -> Result<(), SettingsError> {
+/// Records the device's sign-in to manufakt.io at `stage` in its settings in `data`; the time of
+/// the last sync is kept, and no renewal has run yet. The device's relay becomes the stage's,
+/// which only a token-gated relay function reaches (`crate::token_relay`), so the fixed relay is
+/// cleared: a plain open of the database then connects to no relay without a token.
+pub fn set_manufaktio(data: &DataDir, stage: &str) -> Result<(), SettingsError> {
     let mut settings = DeviceSettings::read(data)?;
-    settings.relay = Some(relay.clone());
+    settings.relay = None;
     settings.manufaktio = Some(Manufaktio {
         stage: stage.to_owned(),
         sign_in: None,
