@@ -144,6 +144,12 @@ pub fn compute(root: &Path, opts: &Opts) -> Result<Answer> {
     })
 }
 
+/// The raw notes of the next alpha of `opts.head` (NXS-358), from its fragments as they stand
+/// there.
+pub fn notes(_root: &Path, _opts: &Opts) -> Result<String> {
+    Ok(String::new())
+}
+
 /// Every fragment in `changes/` at `head`, sorted by path, with its type. Every one must pass
 /// the schema.
 fn present_fragments(root: &Path, head: &str) -> Result<Vec<(String, Kind)>> {
