@@ -124,6 +124,12 @@ impl From<DecisionError> for UndoError {
 /// Rolls the move of `input`'s workspace back on this replica; `decided_by` names who decided
 /// the undo, in its decision.
 pub async fn undo(input: &Input, decided_by: &str) -> Result<Undone, UndoError> {
+    undo_by(input, Some(decided_by)).await
+}
+
+/// [`undo`], with the writer's role from its role record as who decided, when `decided_by` is
+/// `None` (RFC 0003, "Writing a decision").
+pub async fn undo_by(input: &Input, decided_by: Option<&str>) -> Result<Undone, UndoError> {
     let marked = marker::read(&input.workspace)?.ok_or(marker::Error::NotMarked)?;
     v1_reader::refuse_in_use(&input.workspace.join(v1_reader::DB_FILE))?;
     let device = opened::repository(&input.repo, &input.data, input.keys.clone()).await?;
@@ -177,7 +183,7 @@ async fn supersede(
     device: &Opened,
     run: &replay::StoredRun,
     input: &Input,
-    decided_by: &str,
+    decided_by: Option<&str>,
 ) -> Result<Option<String>, UndoError> {
     let members = space::members_of(device, &run.member).await?;
     let current = DecisionFilter {
@@ -206,7 +212,7 @@ async fn supersede(
             tickets: Vec::new(),
             supersedes: moved.into_iter().map(|d| d.id).collect(),
             pr: None,
-            decided_by: Some(decided_by.to_owned()),
+            decided_by: decided_by.map(str::to_owned),
             date,
             slug: None,
             body: None,

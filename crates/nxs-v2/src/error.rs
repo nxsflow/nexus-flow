@@ -216,6 +216,7 @@ impl From<Error> for CliError {
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
+            Error::Migrate(_) => Kind::Validation,
         };
         CliError { kind, msg }
     }

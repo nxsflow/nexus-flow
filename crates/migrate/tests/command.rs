@@ -182,7 +182,7 @@ fn undo_reports_the_run_it_rolled_back_as_undone() {
     let command = command(&repo);
     let moved = migrate(&command).unwrap();
 
-    let undone = block_on(command::undo(&command, "ana")).unwrap();
+    let undone = block_on(command::undo(&command, Some("ana"))).unwrap();
 
     assert_eq!(undone.state, ReportState::Undone);
     assert_eq!(undone.run, moved.run);

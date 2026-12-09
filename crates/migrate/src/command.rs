@@ -436,8 +436,12 @@ async fn dry(
 }
 
 /// `nxs migrate --undo`: rolls the move back on this replica and reports the run it undid;
-/// `decided_by` names who decided it, in the decision that supersedes the run's.
-pub async fn undo(command: &Command, decided_by: &str) -> Result<MigrationReport, CommandError> {
+/// `decided_by` names who decided it, in the decision that supersedes the run's, and the writer's
+/// role does when it is `None`.
+pub async fn undo(
+    command: &Command,
+    decided_by: Option<&str>,
+) -> Result<MigrationReport, CommandError> {
     let root = RepoRoot::find(&command.dir)
         .map_err(CommandError::NoSpace)?
         .path()
@@ -452,7 +456,7 @@ pub async fn undo(command: &Command, decided_by: &str) -> Result<MigrationReport
         workspace,
     };
     let before = report_before_undo(command, &target).await?;
-    let undone = undo::undo(&input(command, &target), decided_by).await?;
+    let undone = undo::undo_by(&input(command, &target), decided_by).await?;
     let read = read(command, &target)?;
     let report = match before {
         Some(report) => with_probes(report, &read.probes),

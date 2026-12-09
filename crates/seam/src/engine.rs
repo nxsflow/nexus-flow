@@ -64,6 +64,7 @@ use crate::genesis;
 use crate::install::factory::{install, Defaults, InstallError, Report};
 use nexus_flow_merge_gate::decide::InputError;
 use nexus_flow_merge_gate::rules::GitError;
+use nexus_flow_migrate::command::CommandError as MigrateError;
 use nexus_flow_store::data_dir::{DataDir, DataDirError};
 use nexus_flow_store::decisions::{
     self, Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, NewDecision,
@@ -151,8 +152,8 @@ pub enum Error {
     /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
     /// or the reviews are not the forge's list of reviews.
     MergeGateInput(InputError),
-    /// `nxs migrate` refused, or did not finish.
-    Migrate,
+    /// `nxs migrate` refused, or did not finish; its `code` is RFC 0008's for a refusal it names.
+    Migrate(MigrateError),
 }
 
 impl fmt::Display for Error {
@@ -176,7 +177,7 @@ impl fmt::Display for Error {
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
-            Error::Migrate => f.write_str("nxs migrate refused"),
+            Error::Migrate(e) => e.fmt(f),
         }
     }
 }
@@ -654,6 +655,11 @@ impl Engine {
     /// device's member is no session to end.
     pub async fn session_end(self, timeout: Option<Duration>) -> Result<Ended, Error> {
         Ok(session::end(self.opened, timeout).await?)
+    }
+
+    /// The data directory the engine's database is in.
+    pub(crate) fn data(&self) -> &DataDir {
+        &self.data
     }
 
     fn new(opened: Opened, options: Options) -> Self {

@@ -17,6 +17,7 @@ mod wrong_space;
 pub use engine::{set_relay, set_relay_from_env, set_session_relay, Engine, Error, Options};
 pub use init::{init, init_with, Init};
 pub use migrate::MigrateOptions;
+pub use nexus_flow_migrate::command::CommandError as MigrateError;
 pub use nexus_flow_migrate::report::{
     Counts as MigrationCounts, MigrationReport, Report as MigrationReportEntry,
     ReportState as MigrationReportState, WorkspaceInfo as MigrationWorkspace,
@@ -74,3 +75,12 @@ pub use wrong_space::coordination_wrong_space;
 /// nexus-flow cannot start yet.
 #[cfg(feature = "test-support")]
 pub use nexus_flow_store::testing;
+
+/// The migrate crate's test helpers and the surroundings `nxs migrate` looks at, for the tests of
+/// the crates above the seam.
+#[cfg(feature = "test-support")]
+pub mod migrate_testing {
+    pub use crate::migrate::testing::set_surroundings;
+    pub use nexus_flow_migrate::report::probes::Surroundings;
+    pub use nexus_flow_migrate::testing::{log, v1_workspace};
+}
