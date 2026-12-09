@@ -55,6 +55,10 @@ pub struct Status {
     member: Option<String>,
     /// The relay the member syncs through; `null` in island mode.
     relay: Option<String>,
+    /// Whether the device's sign-in to manufakt.io holds: `signed_in` or `required`, from what
+    /// the last renewal of its relay token recorded; `null` on a member that does not sync
+    /// through manufakt.io's relay (NXS-403).
+    sign_in: Option<&'static str>,
     /// This member's changes no relay has confirmed yet.
     unconfirmed: u64,
     /// When a sync last found nothing behind or unconfirmed, in RFC 3339 UTC; `null` until then.
@@ -141,6 +145,7 @@ impl From<SyncStatus> for Status {
         Status {
             member: status.member,
             relay: status.relay.map(|r| r.to_string()),
+            sign_in: status.sign_in.map(|s| s.as_str()),
             unconfirmed: status.unconfirmed,
             synced_at: status.synced_at.map(rfc3339),
             refused: status
@@ -166,6 +171,10 @@ impl Render for Status {
             Some(relay) => format!("relay `{relay}`"),
             None => "no relay: island mode".to_owned(),
         };
+        let sign_in = self.sign_in.map(|state| match state {
+            "required" => "the sign-in to manufakt.io is gone: run `nxs sign-in` again".to_owned(),
+            _ => "signed in to manufakt.io".to_owned(),
+        });
         let unconfirmed = format!("{} unconfirmed", self.unconfirmed);
         let synced = match &self.synced_at {
             Some(at) => format!("last synced at {at}"),
@@ -177,8 +186,10 @@ impl Render for Status {
                 r.space, r.changes, r.code
             )
         });
-        [member, relay, unconfirmed, synced]
+        [member, relay]
             .into_iter()
+            .chain(sign_in)
+            .chain([unconfirmed, synced])
             .chain(refused)
             .map(|line| format!("- {line}\n"))
             .collect()

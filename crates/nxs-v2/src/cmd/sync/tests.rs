@@ -23,6 +23,7 @@ fn status(unconfirmed: u64, refused: Vec<Refused>) -> Status {
     Status {
         member: Some(MEMBER.to_owned()),
         relay: Some("https://relay.example.dev".to_owned()),
+        sign_in: None,
         unconfirmed,
         synced_at: Some("2026-12-05T11:57:00Z".to_owned()),
         refused,
@@ -87,6 +88,7 @@ fn without_a_relay_it_is_an_island_dimmed() {
     let island = Status {
         member: None,
         relay: None,
+        sign_in: None,
         unconfirmed: 0,
         synced_at: None,
         refused: Vec::new(),

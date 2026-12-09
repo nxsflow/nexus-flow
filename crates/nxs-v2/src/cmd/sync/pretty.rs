@@ -37,6 +37,12 @@ pub fn status(status: &Status, style: &Style) -> String {
             ("unconfirmed", status.unconfirmed.to_string()),
         ],
     ));
+    if status.sign_in == Some("required") {
+        text.push_str(&format!(
+            "\n  sign-in  {}\n",
+            style.dim("gone: run nxs sign-in again, so the relay takes your changes")
+        ));
+    }
     if !status.refused.is_empty() {
         text.push('\n');
     }
