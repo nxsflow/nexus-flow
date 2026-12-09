@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Is this CI run's change DOCS-ONLY? (NEX-36)
 #
-# Every heavy job in `ci.yml` and `facade-semver.yml` calls this as its first step after checkout.
-# On a docs-only change the job's later steps are skipped and the job ends GREEN UNDER ITS OWN NAME,
-# with a `::notice::` and a job-summary line that name what was not run and why. A job-level `if:`
-# is not used: GitHub reports a skipped required check as green with no reason attached, a silent
-# pass nobody can tell from a real one.
+# `ci.yml`'s `quality-gates` and `platform-gates-macos` and `pr-checks.yml`'s facade step call this
+# after checkout: on a docs-only change their later steps are skipped and the job ends GREEN UNDER
+# ITS OWN NAME, with a `::notice::` and a job-summary line that name what was not run and why.
+# `ci.yml`'s `lint` calls it once for the other long jobs (NXS-410), which skip at job level on its
+# verdict and start no runner; lint's notice and summary name them, since GitHub reports a skipped
+# job as green with no reason attached.
 #
 #   docs-only.sh classify              NUL-separated paths on stdin; exit 0 docs-only, 1 not
 #   docs-only.sh decide "<what>"       the CI step: writes docs_only=true|false to $GITHUB_OUTPUT
@@ -133,10 +134,10 @@ decide() {
   echo "$reason"
   echo "docs_only=$verdict" >> "$GITHUB_OUTPUT" || return 2
   if [ "$verdict" = "true" ]; then
-    echo "::notice title=Docs-only change::Not run: $what. Every changed path is under $ALLOWLIST, which nothing this job builds or tests reads (.github/scripts/docs-only.sh)."
+    echo "::notice title=Docs-only change::Not run: $what. Every changed path is under $ALLOWLIST, which nothing the skipped work builds or tests reads (.github/scripts/docs-only.sh)."
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
       # shellcheck disable=SC2016  # the backticks are Markdown for the job summary, not a command
-      printf '**Skipped as docs-only:** %s. Every changed path is under `%s`, which nothing this job builds or tests reads (`.github/scripts/docs-only.sh`).\n' \
+      printf '**Skipped as docs-only:** %s. Every changed path is under `%s`, which nothing the skipped work builds or tests reads (`.github/scripts/docs-only.sh`).\n' \
         "$what" "$ALLOWLIST" >> "$GITHUB_STEP_SUMMARY"
     fi
   fi
