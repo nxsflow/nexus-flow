@@ -40,6 +40,9 @@ pub struct State {
     pub known: Known,
     /// The status `relayApi.token` answers with instead of a token, such as 403 or 503.
     pub token_status: Option<u16>,
+    /// The status and name `relayApi.admission` answers with instead of an admission, such as
+    /// 409 `RelayAdmissionOtherIdentity` once the backend knows another account of the person.
+    pub admission_error: Option<(u16, &'static str)>,
     /// Whether the broker refuses every refresh token, as after a revocation.
     pub refuse_refresh: bool,
     /// Whether the person denies the sign-in in the browser.
@@ -83,6 +86,7 @@ impl Manufaktio {
         let state = Arc::new(Mutex::new(State {
             known,
             token_status: None,
+            admission_error: None,
             refuse_refresh: false,
             deny: false,
             broker_down: false,
@@ -407,6 +411,10 @@ fn backend(
                 .unwrap()
                 .as_millis() as u64;
             json!({"accessToken": token, "expiresAt": now + state.token_lifetime_ms})
+        }
+        "relayApi.admission" if state.admission_error.is_some() => {
+            let (status, name) = state.admission_error.unwrap();
+            return error(status, name);
         }
         "relayApi.admission" => {
             let identity = call["params"]["identity"].as_str().unwrap_or_default();
