@@ -125,6 +125,9 @@ pub enum SyncError {
     TimedOut(Behind),
     /// The relay refused changes of these spaces: they stay on this device.
     Refused(Vec<SpaceRefused>),
+    /// The token-gated relay's function answered that the person must sign in again, so the
+    /// member's changes cannot reach the relay (RFC 0001, "When the sign-in lapses").
+    SignInRequired,
 }
 
 impl fmt::Display for SyncError {
@@ -135,6 +138,9 @@ impl fmt::Display for SyncError {
                 "no relay is set, so the space stays on this device in island mode; nxs sync --relay <url> sets one",
             ),
             SyncError::TimedOut(behind) => write!(f, "sync timed out: {behind}"),
+            SyncError::SignInRequired => f.write_str(
+                "the sign-in to the relay's backend is gone, so no relay token can be had: run nxs sign-in again",
+            ),
             SyncError::Refused(refused) => {
                 f.write_str("the relay refused changes, which stay on this device and reach no other member")?;
                 for space in refused {
@@ -225,12 +231,15 @@ pub async fn sync(
 /// and no sync is recorded: those changes never leave this device. A database opened without a
 /// relay, in island mode, has nothing to wait for, and it ends in [`SyncError::NoRelay`].
 pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<SyncStatus, SyncError> {
-    if opened.relay().is_none() {
+    if opened.relay().is_none() && opened.token().is_none() {
         return Err(SyncError::NoRelay);
     }
     let deadline = timeout.map(|t| Instant::now() + t);
     let mut stuck = Stuck::default();
     loop {
+        if opened.token().is_some_and(|t| t.sign_in_required()) {
+            return Err(SyncError::SignInRequired);
+        }
         let behind = behind(opened).await?;
         if stuck.reopen(behind.as_ref()) && opened.reopen().await? {
             stuck = Stuck::default();
@@ -262,7 +271,7 @@ pub(crate) async fn confirm(
     opened: &mut Opened,
     timeout: Option<Duration>,
 ) -> Result<(), SyncError> {
-    if opened.relay().is_none() {
+    if opened.relay().is_none() && opened.token().is_none() {
         return Err(SyncError::NoRelay);
     }
     let deadline = timeout.map(|t| Instant::now() + t);

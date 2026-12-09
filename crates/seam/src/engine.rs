@@ -83,6 +83,7 @@ use nexus_flow_store::status::StatusError;
 use nexus_flow_store::subscribe::{self, Subscription};
 use nexus_flow_store::sync::{self, SyncError, SyncStatus};
 use nexus_flow_store::tickets::TicketError;
+use nexus_flow_store::token_relay::{RelayError, TokenRelay};
 
 /// Where the device member's database and keys live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -356,6 +357,30 @@ impl Engine {
     /// created.
     pub async fn as_session(self, session: SessionId) -> Result<Self, Error> {
         let opened = self.opened.as_session(&self.data, session).await?;
+        Ok(Engine {
+            opened,
+            data: self.data,
+        })
+    }
+
+    /// The same engine, syncing through a token-gated relay (RFC 0001, "The library seam",
+    /// "Sync"): `url` gives the relay's URL with a fresh token before each connect, and
+    /// `admission` fetches an admission for the account's identity when the relay refuses a
+    /// space's genesis. Both go to the SDK as `OpenOptions::relay_with` and
+    /// `OpenOptions::admission`. A `url` that answers [`RelayError::SignInRequired`] makes
+    /// [`Engine::sync`] fail at once with `SyncError::SignInRequired`; one that answers
+    /// [`RelayError::Unavailable`] is called again after the SDK's backoff.
+    pub async fn with_relay<U, UF, A, AF>(self, url: U, admission: A) -> Result<Self, Error>
+    where
+        U: Fn() -> UF + Send + Sync + 'static,
+        UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+        A: Fn(String) -> AF + Send + Sync + 'static,
+        AF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+    {
+        let opened = self
+            .opened
+            .with_relay(TokenRelay::new(url, admission))
+            .await?;
         Ok(Engine {
             opened,
             data: self.data,

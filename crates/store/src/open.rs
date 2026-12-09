@@ -22,6 +22,7 @@ use crate::id::{NotASpaceId, SessionId};
 use crate::member_select::{RunAs, SessionFiles};
 use crate::model;
 use crate::repo_root::{RepoRoot, RootError};
+use crate::token_relay::TokenRelay;
 
 /// Where the device member's keys live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +145,17 @@ pub(crate) async fn open_db(
     keys: DeviceKeys,
     relay: Option<&RelayUrl>,
 ) -> Result<Db, InitError> {
+    open_device(data, keys, relay, None).await
+}
+
+/// [`open_db`], syncing through `token` instead of `relay` when it is given (RFC 0001, "Sync",
+/// **A token-gated relay.**).
+pub(crate) async fn open_device(
+    data: &DataDir,
+    keys: DeviceKeys,
+    relay: Option<&RelayUrl>,
+    token: Option<&TokenRelay>,
+) -> Result<Db, InitError> {
     data.open().map_err(|error| InitError::DataDir {
         path: data.root().to_path_buf(),
         error,
@@ -153,9 +165,10 @@ pub(crate) async fn open_db(
         DeviceKeys::KeyStore => options,
         DeviceKeys::File(file) => options.key_file(file),
     };
-    let options = match relay {
-        Some(relay) => options.relay(relay.as_str()),
-        None => options,
+    let options = match (token, relay) {
+        (Some(token), _) => token.options(options),
+        (None, Some(relay)) => options.relay(relay.as_str()),
+        (None, None) => options,
     };
     Ok(Db::open(options).await?)
 }
@@ -169,13 +182,24 @@ pub(crate) async fn open_member(
     run_as: RunAs,
     network: Network,
 ) -> Result<(Db, Option<RelayUrl>), InitError> {
+    open_member_through(data, run_as, network, None).await
+}
+
+/// [`open_member`], syncing through `token` instead of the relay the member's settings name when
+/// it is given.
+pub(crate) async fn open_member_through(
+    data: &DataDir,
+    run_as: RunAs,
+    network: Network,
+    token: Option<&TokenRelay>,
+) -> Result<(Db, Option<RelayUrl>), InitError> {
     match run_as {
         RunAs::Device(keys) => {
             let relay = match network {
                 Network::Relay => DeviceSettings::read(data)?.relay,
                 Network::Offline => None,
             };
-            let db = open_db(data, keys, relay.as_ref()).await?;
+            let db = open_device(data, keys, relay.as_ref(), token).await?;
             Ok((db, relay))
         }
         RunAs::Session(session) => {
@@ -197,9 +221,10 @@ pub(crate) async fn open_member(
                 Network::Offline => None,
             };
             let options = options.path(files.database).key_file(files.keys);
-            let options = match &relay {
-                Some(relay) => options.relay(relay.as_str()),
-                None => options,
+            let options = match (token, &relay) {
+                (Some(token), _) => token.options(options),
+                (None, Some(relay)) => options.relay(relay.as_str()),
+                (None, None) => options,
             };
             Ok((Db::open(options).await?, relay))
         }

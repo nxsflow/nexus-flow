@@ -66,6 +66,7 @@ pub use nexus_flow_store::tickets::{
     NewNote, NewReference, NewTicket, NewWork, NextPage, Note, Reference, RootOutcome, Ticket,
     TicketClose, TicketError, TicketQuery, TicketRequest, TicketUpdate, V1Change, WorkLink,
 };
+pub use nexus_flow_store::token_relay::RelayError;
 pub use usage::ModuleUsage;
 pub use wrong_space::coordination_wrong_space;
 

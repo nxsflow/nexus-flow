@@ -35,5 +35,6 @@ pub mod sync;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod tickets;
+pub mod token_relay;
 pub mod write;
 pub mod write_once;
