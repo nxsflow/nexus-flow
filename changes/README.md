@@ -6,8 +6,9 @@ who reads them: what changed, why it matters to them, and what they do with it.
 
 ## When a PR needs one
 
-The `changes` check runs on every PR (`.github/workflows/changes.yml`, which only calls `cargo
-xtask changes check`). It fails when the PR touches a product path and adds no new fragment.
+The `changes` check runs on every PR (the `pr-checks` job, `.github/workflows/pr-checks.yml`,
+which calls `cargo xtask changes check`). It fails when the PR touches a product path and adds no
+new fragment.
 Editing an existing fragment does not count as a new one.
 
 No fragment is needed when every path the PR touches is on the allowlist: docs, the factory

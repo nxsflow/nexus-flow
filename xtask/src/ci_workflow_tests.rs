@@ -26,12 +26,7 @@ fn text(v: &Value) -> String {
 }
 
 fn job_ids(wf: &Value) -> Vec<String> {
-    wf["jobs"]
-        .as_mapping()
-        .unwrap()
-        .keys()
-        .map(|k| text(k))
-        .collect()
+    wf["jobs"].as_mapping().unwrap().keys().map(text).collect()
 }
 
 fn needs(job: &Value) -> Vec<String> {
@@ -243,8 +238,22 @@ fn the_folded_and_retired_workflows_are_gone() {
             "{file} is folded into pr-checks.yml or retired"
         );
     }
+    // v1's version check is retired on pull requests; it stays only on a `v*` tag, which
+    // release.yml still builds betas and stables from.
+    let wf = workflow("pr-checks.yml");
+    let version = steps(&wf["jobs"]["pr-checks"])
+        .into_iter()
+        .find(|s| text(&s["run"]).contains("cargo xtask version check"))
+        .expect("pr-checks checks a release tag against the workspace version");
+    assert!(
+        text(&version["if"]).contains("github.ref_type == 'tag'"),
+        "{version:?}"
+    );
     for entry in std::fs::read_dir(workflows()).unwrap() {
         let path = entry.unwrap().path();
+        if path.ends_with("pr-checks.yml") {
+            continue;
+        }
         let body = std::fs::read_to_string(&path).unwrap();
         assert!(
             !body.contains("cargo xtask version check"),

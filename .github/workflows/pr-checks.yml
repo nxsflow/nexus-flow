@@ -1,0 +1,150 @@
+name: pr-checks
+
+# The small checks of a pull request, in ONE job (NXS-410). They were five workflows (commit-roles,
+# changes, facade-semver, version-check and, on v1, changelog-check), and each started a runner of
+# its own on every PR event, for about a minute of work each (NXS-409). Now one runner checks out,
+# builds xtask once, and runs them in turn:
+#
+#   - commit-roles (NEX-37): every commit a PR against v2 brings names the session role that made
+#     it, in a `Role:` trailer such as `Role: coder on NEX-37` (factory/FACTORY.md, "Rules for every
+#     coding agent"). Trailers survive the squash merge, the branch's author names do not. Only PRs
+#     against v2 (or a stack that targets it): main keeps shipping v1 without the factory's rules.
+#     Left out: commits already on the base branch, merge commits, commits that come from main (the
+#     weekly merge of main into v2), and commits authored before the rule landed on v2.
+#   - changes (NXS-357): what it judges lives in xtask/src/changes.rs: the schema of every fragment
+#     under changes/ (xtask/src/fragments.rs), a NEW fragment on every PR that touches a path outside
+#     the allowlist (docs, factory, tests, CI and the repository's tooling and prose), the explicit
+#     `facade:` verdict when the PR touches a consumed library surface, and the `skip-changes` label
+#     that waives the new fragment (never the schema). The labels reach xtask from the event payload
+#     through env; the labeled/unlabeled triggers make a label toggle re-evaluate the check. And
+#     every entry's stored `notes` in release-notes.json must still render from its own `items`.
+#   - facade-semver (spec §4.3/§4.4, nexus-flow-aye.14): diff the public Rust API of the CONSUMED
+#     LIBRARY SURFACES (`facade::CONSUMED_SURFACES`: nexus-flow-facade, nexus-chat, nexus-memory,
+#     pinned by git tag by app-foundations and manufakt-io) against the baseline release tag, and
+#     fail on a PATCH bump that breaks it. On an ordinary PR the workspace version equals the last
+#     tag (axis "none") and it only reports; it fails closed on the version-bump PR and on the `v*`
+#     tag, where the bump axis is known. It also runs on a push to `main` or a maintenance line: the
+#     contract holds PER LINE (select_baseline picks the highest tag ≤ the line version).
+#   - version check, on a `v*` tag only: the tag equals `v<workspace version>`, and every crate that
+#     inherits the workspace version has it in Cargo.lock. `release.yml` builds betas and stables
+#     from such a tag with the version Cargo.toml carries, so this still guards what a release from
+#     main ships. The pull-request half of version-check (the same consistency on every PR) is
+#     retired with v1's release process: `version set` writes manifest and lock together, NXS-350's
+#     `changes` replaces the changelog it fed, and an alpha writes its version from its own tag.
+#
+# The rulesets require the check `pr-checks`, the job below, where they required `commit-roles`,
+# `changes` and `version-check`.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  push:
+    # Narrowed from `release/**` (6j6v.31rs), for the reason `ci.yml` spells out in full: that glob
+    # also caught the `release/v<X.Y.Z>` RELEASE-PREPARATION branches, whose PR already runs this.
+    branches: [main, "release/[0-9]+.[0-9]+"]
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Read is all the job needs: it checks out, fetches branches and tags and runs `cargo xtask`. The
+# labels come from the event payload, not from an API call.
+permissions:
+  contents: read
+
+# One run per ref: a second push to a PR supersedes the first. A push run on `main`, a maintenance
+# line or a tag is that ref's standing record and always finishes. A `labeled` or `unlabeled` run
+# for a label this workflow ignores does no work (the merge train, NXS-318), so it gets a group of
+# its own and cannot cancel the PR's running check.
+concurrency:
+  group: >-
+    pr-checks-${{ github.ref }}${{ contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+    && github.event.label.name != 'ci' && github.event.label.name != 'skip-changes'
+    && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pr-checks:
+    # The merge train (NXS-318; the reasoning is at `on:` in ci.yml): on a pull request this runs only
+    # with the label `ci`, or for a PR that is not a draft and is outside any stack or the top of
+    # one. Skipped, it reports as passing, which is why a middle PR of a stack is never merged alone.
+    # `skip-changes` toggled on or off re-runs it, since the changes check reads the label.
+    if: >-
+      github.event_name != 'pull_request'
+      || ((!contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+      || github.event.label.name == 'ci' || github.event.label.name == 'skip-changes')
+      && (contains(github.event.pull_request.labels.*.name, 'ci')
+      || (!github.event.pull_request.draft
+      && (!github.event.pull_request.stack
+      || github.event.pull_request.stack.position == github.event.pull_request.stack.size))))
+    runs-on: ubuntu-latest
+    # Normally a few minutes; the margin covers a cold cargo cache (6j6v.6n9m).
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Full history and tags: the commit range from the base branch, the three-dot diff of the
+          # changes check, and the baseline release tag the SemVer check resolves locally.
+          fetch-depth: 0
+
+      # Docs-only? (NEX-36) For the SemVer check alone: a change that touches only RFCs, research
+      # notes, factory files or change fragments cannot move a public API. The rule is
+      # `.github/scripts/docs-only.sh`; `ci.yml`'s `quality-gates` says why it is a step output. A
+      # push of a `v*` tag, to `main` or to a maintenance line always runs in full.
+      - name: Docs-only change?
+        id: scope
+        shell: bash
+        env:
+          NXF_FULL: ${{ github.event.pull_request.stack != null }}
+          NXF_PUSH_BEFORE: ${{ github.event.before }}
+        run: bash .github/scripts/docs-only.sh decide "the facade SemVer check (cargo-semver-checks)"
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@v2
+
+      # Every check below runs even when one before it went red (`!cancelled()`), so one run gives
+      # every verdict. Event data flows through env, never interpolated into shell.
+      - name: Fetch the base branch and main
+        if: github.event_name == 'pull_request'
+        env:
+          # A stack top judges the whole stack, against the branch the stack targets.
+          BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF"
+          git fetch --no-tags origin main
+
+      - name: Every commit carries a Role trailer
+        if: >-
+          !cancelled() && github.event_name == 'pull_request'
+          && (github.event.pull_request.stack.base.ref || github.base_ref) == 'v2'
+        env:
+          BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: cargo xtask commit-roles "origin/$BASE_REF" --head "$HEAD_SHA" --exclude origin/main
+
+      - name: Fragments follow the schema, and a product change adds one
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: cargo xtask changes check "origin/$BASE_REF" --labels "$LABELS"
+
+      # It checks the committed feed, not the PR's fragments, so no label opts out of it.
+      - name: Feed notes still render from their items
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: cargo xtask changelog rerender --check
+
+      # Prebuilt binary (no compile): cargo-semver-checks generates the rustdoc JSON it needs
+      # itself, so the toolchain above suffices.
+      - uses: taiki-e/install-action@v2
+        if: ${{ !cancelled() && steps.scope.outputs.docs_only != 'true' }}
+        with:
+          tool: cargo-semver-checks
+      - name: Consumed-surface public-API SemVer gate (patch never breaks)
+        if: ${{ !cancelled() && steps.scope.outputs.docs_only != 'true' }}
+        run: cargo xtask facade semver-check
+
+      # `version check` reads $GITHUB_REF_TYPE / $GITHUB_REF_NAME itself: on a `v*` tag it enforces
+      # tag == v<version> (a malformed tag is an error, never a skip).
+      - name: Release tag equals the workspace version
+        if: ${{ !cancelled() && github.ref_type == 'tag' }}
+        run: cargo xtask version check

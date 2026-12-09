@@ -1,6 +1,7 @@
 //! The commit-role gate (NEX-37): every commit a pull request brings carries a `Role:` trailer
 //! naming the session role that made it, such as `Role: coder on NEX-37` or `Role: pm`.
-//! `factory/FACTORY.md` states the rule; `.github/workflows/commit-roles.yml` runs this check.
+//! `factory/FACTORY.md` states the rule; the `pr-checks` job (`.github/workflows/pr-checks.yml`)
+//! runs this check.
 //!
 //! Three kinds of commit are left out, because no session can give them the trailer:
 //! - merge commits: bringing a branch up to date makes one that no session wrote, and the squash
@@ -15,7 +16,8 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
-/// The file whose arrival on the base branch puts the rule in force.
+/// The file whose arrival on the base branch put the rule in force. It was folded into
+/// `pr-checks.yml` later (NXS-410); `git log` still finds the commit that added it.
 pub const RULE_FILE: &str = ".github/workflows/commit-roles.yml";
 
 /// Separates the fields of one commit in the `git log` output this module reads.
@@ -247,13 +249,23 @@ mod tests {
     /// The workflow checks only PRs against v2, and leaves out what comes from main.
     #[test]
     fn the_workflow_runs_on_v2_and_excludes_main() {
-        let text = std::fs::read_to_string("../.github/workflows/commit-roles.yml").unwrap();
+        let text = std::fs::read_to_string("../.github/workflows/pr-checks.yml").unwrap();
         let yaml: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
-        let branches = &yaml["on"]["pull_request"]["branches"];
-        assert_eq!(
-            branches,
-            &serde_yaml::from_str::<serde_yaml::Value>("[v2]").unwrap()
+        let steps = yaml["jobs"]["pr-checks"]["steps"].as_sequence().unwrap();
+        let step = steps
+            .iter()
+            .find(|s| {
+                s["run"]
+                    .as_str()
+                    .is_some_and(|r| r.contains("cargo xtask commit-roles"))
+            })
+            .expect("pr-checks runs the commit-roles check");
+        let cond = step["if"].as_str().unwrap();
+        assert!(
+            cond.contains("github.event_name == 'pull_request'"),
+            "{cond}"
         );
+        assert!(cond.contains("== 'v2'"), "only PRs against v2: {cond}");
         assert!(text.contains("--exclude origin/main"), "{text}");
         assert!(text.contains("git fetch --no-tags origin main"), "{text}");
     }

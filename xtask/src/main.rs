@@ -688,7 +688,7 @@ mod tests {
         assert!(Cli::try_parse_from(["xtask", "next-version", "--notes", "--json"]).is_err());
     }
 
-    /// `commit-roles.yml` calls `cargo xtask commit-roles <base> --head <sha> --exclude <ref>`
+    /// `pr-checks.yml` calls `cargo xtask commit-roles <base> --head <sha> --exclude <ref>`
     /// (NEX-37).
     #[test]
     fn commit_roles_takes_a_base_and_a_head() {
