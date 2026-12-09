@@ -266,3 +266,17 @@ fn a_refused_workspace_has_the_readers_code_in_check_too() {
 
     assert_eq!(checked.code(), Some("unsupported_plugin"), "{checked}");
 }
+
+/// NXS-389: a check writes nothing, so it takes no lock: it reads while a run of this device holds
+/// the move's lock.
+#[test]
+fn a_check_takes_no_lock() {
+    let repo = Repo::new("cmd-check-no-lock", &log());
+    let held =
+        nexus_flow_store::migration::lock::take(&repo.data, || panic!("nothing holds it")).unwrap();
+
+    let checked = check(&repo, &command(&repo));
+
+    assert!(checked.is_ok(), "{checked:?}");
+    drop(held);
+}
