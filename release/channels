@@ -3,7 +3,7 @@
 # `stable` and `beta`: an alpha is a GitHub prerelease with the binaries only, on no update channel
 # (decided by the owner, NXS-350), so neither `nxs self-update` nor install.sh offers one (NXS-355).
 # The list is written down twice besides: the `CHANNELS` array in
-# crates/nxs-v2/src/self_update/channel.rs, which `nxs self-update --channel` parses against, and
+# crates/nxs/src/self_update/channel.rs, which `nxs self-update --channel` parses against, and
 # install.sh's `NXF_CHANNEL` doc comment. `cargo xtask channels check` (a CI gate) asserts both
 # agree with this file, so adding or renaming a channel is a single edit here followed by a failing
 # check that names every consumer still to update. Lines starting with `#` and blank lines are

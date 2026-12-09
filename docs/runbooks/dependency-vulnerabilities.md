@@ -172,9 +172,9 @@ Recorded on 2026-11-21 by NEX-88, when the NoCentralDB SDK brought in zbus 5:
 
 | Advisory | Crate | Kind | Expires | Item |
 |---|---|---|---|---|
-| RUSTSEC-2026-0370 | zvariant 5.15.1, via nocentraldb (zbus-secret-service-keyring-store → secret-service → zbus 5.19) (nxs-v2) | unmaintained | 2027-02-21 | NEX-214 |
-| RUSTSEC-2026-0371 | zbus_names 4.3.5, via the same path (nxs-v2) | unmaintained | 2027-02-21 | NEX-214 |
-| RUSTSEC-2026-0372 | zvariant_derive 5.15.1, via the same path (nxs-v2) | unmaintained | 2027-02-21 | NEX-214 |
+| RUSTSEC-2026-0370 | zvariant 5.15.1, via nocentraldb (zbus-secret-service-keyring-store → secret-service → zbus 5.19) (nxs) | unmaintained | 2027-02-21 | NEX-214 |
+| RUSTSEC-2026-0371 | zbus_names 4.3.5, via the same path (nxs) | unmaintained | 2027-02-21 | NEX-214 |
+| RUSTSEC-2026-0372 | zvariant_derive 5.15.1, via the same path (nxs) | unmaintained | 2027-02-21 | NEX-214 |
 
 The three crates were merged into zbus 6, and reach us only through nocentraldb's Linux keyring
 store, which pins zbus 5; no safe upgrade exists. NEX-214 drops all three at the pin move that
@@ -184,7 +184,7 @@ Recorded on 2026-11-30 by NXS-277, when the NoCentralDB pin moved to 0.2.0-beta.
 
 | Advisory | Crate | Kind | Expires | Item |
 |---|---|---|---|---|
-| RUSTSEC-2026-0215 | smallstr 0.3.1, via nocentraldb (ncdb-core → yrs 0.28.2) (nxs-v2) | unmaintained | 2027-02-28 | NXS-293 |
+| RUSTSEC-2026-0215 | smallstr 0.3.1, via nocentraldb (ncdb-core → yrs 0.28.2) (nxs) | unmaintained | 2027-02-28 | NXS-293 |
 
 No fixed version exists, and only NoCentralDB or yrs can drop it. The same pin move took
 ed25519-dalek and curve25519-dalek 4.1.3 out of the graph, so the exception for RUSTSEC-2026-0620

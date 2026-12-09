@@ -28,7 +28,7 @@ nocentraldb = "=0.4.0-beta.2"
 ncdb-relay-server = "=0.4.0-beta.2"
 
 # What the v2 crates after NEX-212 build with, declared once here so that those tickets touch neither
-# this file nor the lockfile: NEX-97 (nxs-v2: clap, serde, serde_json), NEX-169 (merge-gate:
+# this file nor the lockfile: NEX-97 (nxs: clap, serde, serde_json), NEX-169 (merge-gate:
 # pulldown-cmark) and NEX-177 (migrate: rusqlite, serde, toml). The versions are the ones v1's crates
 # already resolve, so the lockfile gains no second copy; pulldown-cmark is new to the workspace.
 clap = { version = "4", features = ["derive"] }
