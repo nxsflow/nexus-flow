@@ -31,9 +31,9 @@ design, and components, and renders the suite story on the `nxsflow.com` homepag
 ## Sources (canonical, never hand-copied)
 
 - Story copy: [`data/story.mjs`](data/story.mjs) (EN + DE), grounded in the repo `README.md`.
-- Terminal demo: [`data/terminal-demo.json`](data/terminal-demo.json) — **generated + drift-guarded**
-  by `crates/cli/tests/terminal_demo.rs` (real `nxf` output; regenerate with
-  `UPDATE_DEMO=1 cargo test -p nexus-flow-cli --test terminal_demo`).
+- Terminal demo: [`data/terminal-demo.json`](data/terminal-demo.json) — real `nxf` output, frozen:
+  the test that generated it and held it to the binary left v2 with v1's crates (NXS-194), so
+  nothing regenerates or checks it now. NXS-414 regenerates it from v2's `nxs`.
 - Changelog entries: the repo-root `release-notes.json` (prod embeds the stable ring, staging the
   beta ring), plus `feed: /nxs/release-notes.json`.
 - Docs: `lib/docs.mjs`'s `BUILDING_BLOCKS` is the one list that drives them. A block reads up to
