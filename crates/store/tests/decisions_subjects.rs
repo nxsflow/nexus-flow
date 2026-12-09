@@ -63,7 +63,12 @@ fn labels(opened: &Opened, id: &str) -> Vec<String> {
 fn a_moved_memory_lists_its_references_as_subjects_by_label_and_ticket_finds_it() {
     let checkout = Checkout::new("decisions-subjects-memory");
     let opened = checkout.opened();
-    let id = written(&checkout, &opened, "no ticket", &["zz.9", "ab.gone", "NXS-7"]);
+    let id = written(
+        &checkout,
+        &opened,
+        "no ticket",
+        &["zz.9", "ab.gone", "NXS-7"],
+    );
 
     assert_eq!(labels(&opened, &id), ["NXS-7", "ab.gone", "zz.9"]);
 
