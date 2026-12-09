@@ -11,7 +11,8 @@
 //! when the space still holds the value the move wrote. Where v2 has changed it since, v2's value
 //! stays, the op's record is `lateConflict`, and the catch-up reports both values as a
 //! [`Mismatch`] of kind [`KIND_LATE_CONFLICT`]. An item that only late ops hold gets its ticket in
-//! the change of its first late op, with its state in the full fold.
+//! the change of its first late op, with its state in the full fold. A link or parent to an item
+//! that has no ticket yet waits until the change that creates that ticket ([`waiting`]).
 //!
 //! A late note is written as the replay writes one. A late redaction of a note that moved with its
 //! text withholds that note: the change empties its body, deletes it, and withholds its
