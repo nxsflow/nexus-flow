@@ -51,3 +51,4 @@ pub mod member;
 pub mod memories;
 pub mod replay;
 pub mod run;
+pub mod undo;

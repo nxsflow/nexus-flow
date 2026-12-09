@@ -5,5 +5,6 @@ pub mod decision_files;
 pub mod marker;
 pub mod replay;
 pub mod run;
+pub mod undo;
 pub mod v1_reader;
 pub mod verify;
