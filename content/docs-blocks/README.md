@@ -21,16 +21,14 @@ this side, `the_*_embedded_dir_and_topics_list_are_in_sync` on the Rust side. A 
 guide tree that the binary does not know is a failing build, not a hidden page. A document that must
 not reach `nxs guide` therefore needs a tree of its own.
 
-`develop/getting-started` is the case that forces it: `nxs` already carries a `getting-started`, and
-two topics of one name across one binary's two catalogs is a failing build too
-(`topic_names_do_not_collide_across_the_two_nxs_catalogs` in `crates/nxs/src/guide.rs`). Renaming it
-would have solved the collision and cost the convention the website's interpreter stands on — the
-one block whose entry document is called something else. **Noted loss:** `nxs guide` has no page
-that tells a contributor how to clone and build, and contributors sit in a terminal. If that bites,
-the content can later become a guide topic under a non-colliding name, and the web document points
-at it.
+v1's `develop/getting-started` was the case that forced it: v1's `nxs` already carried a
+`getting-started`, and two topics of one name across one binary's two catalogs was a failing build
+too.
 
 ## What lives here
+
+While v2 ships no guide (NXS-412), this tree is the whole feed: `nxs/getting-started`, the start
+page, says v2's docs are coming. NXS-414 writes v2's guides and the block indexes that go with them.
 
 Each non-`nxs` block owes the website an `index` — its own introduction, which the landing renders
 at `/open-source/docs/<block>` and stacks onto the docs start page. That is a **convention the
@@ -46,7 +44,7 @@ page:
 > no `nxs init`, no workspace layout. It introduces ITS block: what the block is for, what the first
 > step inside it is, and where to go from there.
 
-Cross-links use the published slug (`[commands](nxf-commands)`), the same as in the guides;
+Cross-links use the published slug (`[commands](nxs-commands)`), the same as in the guides;
 `checkCrossLinks` fails the build on a target the landing could not resolve. Fenced ` ```console `
 blocks are **not** executed here — unlike the guide trees, this tree has no crate test behind it, so
 keep samples to what the guides already prove.

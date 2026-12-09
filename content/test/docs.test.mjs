@@ -20,10 +20,6 @@ import {
 
 const here = path.dirname(url.fileURLToPath(import.meta.url));
 const repoRoot = path.join(here, "..", "..");
-const flow = BUILDING_BLOCKS.find((b) => b.id === "nxf");
-const memory = BUILDING_BLOCKS.find((b) => b.id === "nxm");
-const chat = BUILDING_BLOCKS.find((b) => b.id === "nxc");
-const flowGuideDir = path.join(repoRoot, ...flow.dir);
 /** Every page a block publishes, in nav order: its web documents first, then its guide topics. */
 const blockPages = (b) => [...(b.documents ?? []), ...b.order];
 /** Every block that ships pages today, in declared order — the blocks that contribute a group. */
@@ -104,24 +100,18 @@ test("splitTitle fails closed on a missing H1 or empty body", () => {
   assert.throws(() => splitTitle("# Title only\n\n", "x"), /empty body/);
 });
 
-test("buildDocs produces an ordered nav with per-locale titles + urls from the real guides", () => {
+test("buildDocs produces an ordered nav with per-locale titles + urls from the real tree", () => {
   const { manifest } = buildDocs({ repoRoot });
   assert.equal(manifest.contract, "1");
   assert.deepEqual(manifest.locales, { default: "en", required: ["en", "de"] });
   assert.deepEqual(manifest.nav.map((n) => n.slug), allSlugs);
-  // The UMBRELLA heads the nav since 6j6v.0fvt: first setup and the map of the blocks are what a
-  // reader needs before they know the blocks exist. Flow's own page is asserted right after, so
-  // this still says "the head moved" rather than "flow's page changed" — it did not.
+  // The UMBRELLA heads the nav since 6j6v.0fvt: its getting-started is the docs start page.
   const gs = manifest.nav[0];
   assert.equal(gs.slug, "nxs-getting-started");
   assert.equal(gs.title.en, "Getting Started");
   assert.equal(gs.title.de, "Erste Schritte");
   assert.equal(gs.url.en, "/nxs/docs/en/nxs-getting-started.md");
   assert.equal(gs.url.de, "/nxs/docs/de/nxs-getting-started.md");
-  const flowGs = manifest.nav.find((n) => n.slug === "nxf-getting-started");
-  assert.ok(flowGs, "flow keeps its own getting-started page");
-  assert.equal(flowGs.url.en, "/nxs/docs/en/nxf-getting-started.md");
-  assert.equal(flowGs.url.de, "/nxs/docs/de/nxf-getting-started.md");
 });
 
 test("every slug is namespaced by its building block and unique across the manifest", () => {
@@ -231,14 +221,9 @@ test("every nav entry says which source it came from (6j6v.1pxs)", () => {
     ],
   );
   // …and on the real registry: every entry declares one of the two, never absent, never invented.
-  const real = buildDocs({ repoRoot }).manifest.nav;
-  for (const entry of real) {
+  for (const entry of buildDocs({ repoRoot }).manifest.nav) {
     assert.ok(["guide", "web"].includes(entry.source), `${entry.slug} declares its source`);
   }
-  assert.ok(
-    real.some((n) => n.source === "web") && real.some((n) => n.source === "guide"),
-    "both sources are represented in the published feed",
-  );
 });
 
 test("a web document is never published under a legacy alias key (6j6v.1pxs)", () => {
@@ -301,50 +286,6 @@ test("a web document listed but missing in a locale fails the build (6j6v.1pxs)"
   );
 });
 
-/** Every `{module}:{topic}` → summary pair the golden `nxs guide --json` output holds.
- *
- *  This corpus is not a copy of anything: `crates/nxs/tests/golden/guide.trycmd` IS the command's
- *  output, kept honest by trycmd against the real binary. Reading it here costs no cargo — which
- *  matters, because the publish job is pure Node and could not run `nxs guide --json` if it wanted
- *  to (6j6v.5cxr). */
-function goldenGuideSummaries() {
-  const trycmd = fs.readFileSync(
-    path.join(repoRoot, "crates", "nxs", "tests", "golden", "guide.trycmd"),
-    "utf8",
-  );
-  const line = trycmd.split("\n").find((l) => l.startsWith('{"modules":'));
-  assert.ok(line, "guide.trycmd no longer holds a `nxs guide --json` payload to hold the feed to");
-  const out = new Map();
-  for (const mod of JSON.parse(line).modules) {
-    for (const topic of mod.topics) out.set(`${mod.module}:${topic.topic}`, topic.summary);
-  }
-  return out;
-}
-
-test("every English guide summary in the feed is the string `nxs guide --json` prints (6j6v.5cxr)", () => {
-  // THE DRIFT GATE, and it exists as a by-product: the summaries live in BUILDING_BLOCKS now (the
-  // Rust catalogs are English-only and unreachable from a Node publish job), so the feed and the
-  // CLI could say two different things about the same topic with nothing to notice. The golden
-  // corpus is the second copy that makes the comparison possible.
-  const golden = goldenGuideSummaries();
-  const { manifest } = buildDocs({ repoRoot });
-  let checked = 0;
-  for (const entry of manifest.nav) {
-    if (entry.source !== "guide") continue;
-    const block = BUILDING_BLOCKS.find((b) => b.id === entry.group);
-    const topic = entry.slug.slice(block.id.length + 1);
-    const expected = golden.get(`${block.module}:${topic}`);
-    assert.ok(expected, `${entry.slug} has no counterpart in guide.trycmd (${block.module}:${topic})`);
-    assert.equal(
-      entry.summary.en,
-      expected,
-      `${entry.slug}: the feed and \`nxs guide --json\` disagree about this topic's summary`,
-    );
-    checked++;
-  }
-  // Not a vacuous pass: every guide topic of every block was held against the golden output.
-  assert.equal(checked, populated.flatMap((b) => b.order).length);
-});
 
 test("every nav entry carries its own summary, in both locales (6j6v.5cxr)", () => {
   // The two halves the golden output cannot hold: German has no counterpart anywhere (the Rust
@@ -458,34 +399,6 @@ test("a block index does not repeat what nxs/getting-started already said (6j6v.
   }
 });
 
-test("chat's guides are federated under their own group (6j6v.t6vd)", () => {
-  // The content ticket's own acceptance point, held where it is observable: the guides appear
-  // under the chat block, in the order chat's `TOPICS` declares, with en+de urls each.
-  const { manifest } = buildDocs({ repoRoot });
-  const chatNav = manifest.nav.filter((n) => n.group === "nxc");
-  assert.deepEqual(
-    chatNav.map((n) => n.slug),
-    // The block index leads (6j6v.cdmf); chat's own follow in the order `TOPICS` declares. The
-    // COUNT is deliberately not in this test's name or in this comment any more (6j6v.9w08 made it
-    // seven): the list is derived from `BUILDING_BLOCKS`, so a number here would only ever be a
-    // second copy that rots.
-    blockPages(chat).map((t) => `nxc-${t}`),
-  );
-  for (const entry of chatNav) {
-    for (const locale of ["en", "de"]) {
-      assert.equal(entry.url[locale], `/nxs/docs/${locale}/${entry.slug}.md`);
-      assert.ok(entry.title[locale], `${entry.slug} has a ${locale} title`);
-    }
-  }
-  // The collision the namespace exists for is now REAL, not hypothetical: two blocks carry
-  // `getting-started` and two carry `commands`, and both pairs are distinct slugs.
-  for (const shared of ["getting-started", "commands"]) {
-    const carriers = populated.filter((b) => b.order.includes(shared));
-    assert.ok(carriers.length > 1, `${shared} is carried by more than one block`);
-    const slugs = carriers.map((b) => slugFor(b, shared));
-    assert.equal(new Set(slugs).size, slugs.length);
-  }
-});
 
 test("populated blocks assemble as contiguous groups in block order", () => {
   // The nav shape the registry produces, on a fixture small enough to read: one group per block,
@@ -525,43 +438,6 @@ test("populated blocks assemble as contiguous groups in block order", () => {
   assert.equal(new Set(slugs).size, slugs.length);
 });
 
-test("memory's five guides are federated under their own group (6j6v.h4k0)", () => {
-  // The content ticket's own acceptance point, held where it is observable: the guides appear
-  // under the memory block, in the order memory's `TOPICS` declares, with en+de urls each — the
-  // THIRD group beside flow and chat, which is the gap the published docs showed until now.
-  const { manifest } = buildDocs({ repoRoot });
-  assert.ok(manifest.groups.some((g) => g.id === "nxm"), "memory declares a group");
-  const memoryNav = manifest.nav.filter((n) => n.group === "nxm");
-  assert.deepEqual(
-    memoryNav.map((n) => n.slug),
-    // The block index leads (6j6v.cdmf); memory's own five follow in the order `TOPICS` declares.
-    blockPages(memory).map((t) => `nxm-${t}`),
-  );
-  for (const entry of memoryNav) {
-    for (const locale of ["en", "de"]) {
-      assert.equal(entry.url[locale], `/nxs/docs/${locale}/${entry.slug}.md`);
-      assert.ok(entry.title[locale], `${entry.slug} has a ${locale} title`);
-    }
-  }
-  // With memory populated the shared topics collide across blocks — which is the whole reason the
-  // `<binary>-<topic>` namespace exists. The counts are spelled out PER TOPIC rather than shared,
-  // because the exact collision is the claim: since 6j6v.0fvt `getting-started` is carried by FOUR
-  // groups (the umbrella's suite-wide one plus each block's own), while `core-concepts` and
-  // `commands` stay with the three blocks — the umbrella owns no domain and carries neither.
-  for (const [shared, expected] of [
-    // FIVE since 6j6v.cdmf: the umbrella's suite-wide one, each block's own — and develop's, which
-    // is a WEB document precisely because a fifth guide topic of that name could not exist
-    // (`nxs` serves the develop catalog and already carries `getting-started`).
-    ["getting-started", 5],
-    ["core-concepts", 3],
-    ["commands", 3],
-  ]) {
-    const carriers = populated.filter((b) => blockPages(b).includes(shared));
-    assert.equal(carriers.length, expected, `${shared} is carried by ${expected} groups`);
-    const slugs = carriers.map((b) => slugFor(b, shared));
-    assert.equal(new Set(slugs).size, slugs.length);
-  }
-});
 
 test("pages are separate markdown objects (no monolith) — one per topic per locale", () => {
   const { manifest, files } = buildDocs({ repoRoot });
@@ -579,45 +455,19 @@ test("pages are separate markdown objects (no monolith) — one per topic per lo
   }
 });
 
-test("legacy deep links to the pre-rename nxf topics stay resolvable as alias objects", () => {
-  // 6j6v.9e3r DoD: the eight nxf topics were published at /nxs/docs/<locale>/<topic>.md before the
-  // slug rename. They are written a SECOND time under those keys, byte-identical, so an existing
-  // link keeps answering — and the alias is a file only, never a nav/page entry, so it cannot
-  // become a second (duplicate) slug.
-  const { manifest, files } = buildDocs({ repoRoot });
-  const paths = new Set(files.map((f) => f.path));
-  for (const topic of flow.order) {
-    for (const locale of ["en", "de"]) {
-      assert.ok(paths.has(`docs/${locale}/${topic}.md`), `legacy alias for ${locale}/${topic}`);
-      assert.ok(paths.has(`docs/${locale}/nxf-${topic}.md`), `canonical ${locale}/${topic}`);
-    }
-  }
-  const canonical = files.find((f) => f.path === "docs/en/nxf-commands.md");
-  const alias = files.find((f) => f.path === "docs/en/commands.md");
-  assert.equal(alias.markdown, canonical.markdown, "the alias is byte-identical");
-  const slugs = new Set(manifest.nav.map((n) => n.slug));
-  for (const topic of flow.order) assert.ok(!slugs.has(topic), `${topic} is not a slug any more`);
-  // Only the block that WAS published unprefixed gets aliases.
-  assert.deepEqual(legacyAliases({ id: "nxm", order: [] }, "getting-started", "en"), []);
-});
 
 test("buildDocs fails closed when a topic is missing a locale", () => {
-  const blocks = [{ ...flow, order: [...flow.order, "does-not-exist"] }];
-  assert.throws(() => buildDocs({ repoRoot, blocks }), /missing listed topic/);
+  const blocks = [umbrellaBlock(), twoSourceBlock()];
+  const root = fixtureRoot(blocks);
+  blocks[1].order = [...blocks[1].order, "does-not-exist"];
+  assert.throws(() => buildDocs({ repoRoot: root, blocks }), /missing listed topic/);
 });
 
-test("the deferring-and-waiting topic is federated (F3 regression)", () => {
-  const { manifest } = buildDocs({ repoRoot });
-  const slugs = manifest.nav.map((n) => n.slug);
-  assert.ok(slugs.includes("nxf-deferring-and-waiting"), "must appear in the docs nav");
-  // Counted against every populated block's own order rather than a literal: the guard exists to
-  // catch a topic being silently DROPPED (F3), and `assertTopicParity` already fails closed if the
-  // order and the guides on disk disagree.
-  assert.equal(slugs.length, allSlugs.length, "every guide topic is federated");
-});
 
-test("assertTopicParity passes for the real guides and fails closed on drift", () => {
-  assert.doesNotThrow(() => assertTopicParity(flowGuideDir, flow.order));
+test("assertTopicParity passes for a tree in step and fails closed on drift", () => {
+  const block = twoSourceBlock();
+  const flowGuideDir = path.join(fixtureRoot([block]), ...block.dir);
+  assert.doesNotThrow(() => assertTopicParity(flowGuideDir, block.order));
   // A list that omits an on-disk guide fails closed (the exact silent-drop F3 caught) — and names
   // the block, which matters now that there are three trees.
   assert.throws(
@@ -630,8 +480,18 @@ test("assertTopicParity holds EVERY block's tree, not just flow's", () => {
   // One guard per block, run over the real trees: a `.md` added to any of the three without its
   // line in `order` goes red instead of vanishing from the federated nav (F3).
   for (const block of BUILDING_BLOCKS) {
+    if (block.dir) {
+      assert.doesNotThrow(() =>
+        assertTopicParity(path.join(repoRoot, ...block.dir), block.order, undefined, `${block.id} guide`),
+      );
+    }
     assert.doesNotThrow(() =>
-      assertTopicParity(path.join(repoRoot, ...block.dir), block.order, undefined, `${block.id} guide`),
+      assertTopicParity(
+        path.join(repoRoot, ...DOCS_BLOCKS_DIR, block.id),
+        block.documents ?? [],
+        undefined,
+        `${block.id} documents`,
+      ),
     );
   }
 });
@@ -825,7 +685,7 @@ test("publish trigger covers every published source", () => {
 
   // Every block that ships guides must gate the workflow — derived from BUILDING_BLOCKS, so a
   // fifth block cannot be added without this failing.
-  for (const block of populated) {
+  for (const block of populated.filter((b) => b.dir)) {
     const dir = block.dir.join("/");
     assert.ok(
       patterns.includes(`${dir}/**`),
@@ -837,7 +697,7 @@ test("publish trigger covers every published source", () => {
   // Asserted rather than assumed: it is the same silent class — a `paths:` filter that fails to
   // match is not an error, it is a page that never publishes.
   assert.ok(
-    covers(`${DOCS_BLOCKS_DIR.join("/")}/nxf/en/index.md`),
+    covers(`${DOCS_BLOCKS_DIR.join("/")}/nxs/en/getting-started.md`),
     `publish-content.yml does not trigger on ${DOCS_BLOCKS_DIR.join("/")}/** — a web document ` +
       `would publish nothing`,
   );

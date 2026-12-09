@@ -1,0 +1,6 @@
+# 2026-12-09 · NXS-412 · The docs feed is the nxs placeholder alone until v2 has guides
+
+- Decided by: coder on NXS-412
+- Why: v1's guide trees for flow, chat, the umbrella and develop left v2 with their crates (NXS-194). Memory's guide tree is still in the repository, but v2 retires `nxm`, `nexus-memory` stays only for `nxs migrate`, and its guides cross-link flow's and chat's pages, so the assembler's cross-link gate would refuse it. The landing opens the docs at `nxs-getting-started`, so the feed keeps that one page, as a web document in `content/docs-blocks/nxs/` saying v2's docs are coming. A block may now leave out its guide tree. `DOCS_ASSETS` is empty, because only the develop guides embedded the diagrams. The test that held the guide summaries to `nxs guide --json` goes, because the golden file it read left with v1's `nxs` and no guide topic is published. The content workflows trigger on `content/**` and the release notes only. NXS-414 writes v2's guides and brings their blocks, assets and summary gate back.
+- Instead of: keeping memory's block, which publishes the docs of a retired binary and needs its guides edited in `crates/memory` to drop the dead links; or dropping the `nxs` block too, which leaves the landing without its start page.
+- Topics: docs, content, v2

@@ -36,35 +36,28 @@ design, and components, and renders the suite story on the `nxsflow.com` homepag
   `UPDATE_DEMO=1 cargo test -p nexus-flow-cli --test terminal_demo`).
 - Changelog entries: the repo-root `release-notes.json` (prod embeds the stable ring, staging the
   beta ring), plus `feed: /nxs/release-notes.json`.
-- Docs: `crates/{nxs,cli,memory,chat}/docs/{guide,develop}/{en,de}/*.md` — one tree per building
-  block plus the umbrella's second one for the `develop` group, the same
-  guides `nxf guide` / `nxm guide` / `nxc guide` serve (and `nxs guide` fans out over), so the web
-  docs can never drift stale-but-green from the CLI. `lib/docs.mjs`'s `BUILDING_BLOCKS` is the one
-  list that drives them; all three trees carry guides now (`6j6v.t6vd` wrote chat's first six and
-  `6j6v.9w08` added `writing-declarations` to them, `6j6v.h4k0` memory's five), and a block with no
-  topics contributes no group at all — the state a
-  fourth block would be in between its mechanism and its content (the contract rejects an empty
+- Docs: `lib/docs.mjs`'s `BUILDING_BLOCKS` is the one list that drives them. A block reads up to
+  two trees: its guide tree (`crates/<crate>/docs/guide/{en,de}/*.md`, the topics its binary's
+  `guide` command serves) and its web documents (below). v2 ships no guide yet: v1's guide trees left
+  with the crates that carried them, so the registry is the `nxs` block alone, with a placeholder
+  start page saying v2's docs are coming (NXS-412). NXS-414 writes v2's guides and brings their
+  blocks back. A block with no pages at all contributes no group (the contract rejects an empty
   one).
 - Web documents: [`docs-blocks/<block>/{en,de}/*.md`](docs-blocks/README.md) — a block's **second**
-  source (`6j6v.1pxs`), published beside its guide topics and before them. Website-only: it carries
-  each non-`nxs` block's `index` and develop's `getting-started`, which cannot be a guide topic
-  because `nxs` already serves one. Web-only is a PLACE, not a switch — a `.md` under a guide tree
-  that the binary does not know is a failing build. Each nav entry says which source it came from
-  (`source: "guide" | "web"`); the list itself is source-blind.
+  source (`6j6v.1pxs`), published before its guide topics. Website-only: it carries each non-`nxs`
+  block's `index`, and pages no binary serves. Web-only is a PLACE, not a switch — a `.md` under a
+  guide tree that the binary does not know is a failing build. Each nav entry says which source it
+  came from (`source: "guide" | "web"`); the list itself is source-blind.
 
 - Page summaries: `BUILDING_BLOCKS[].summaries` in [`lib/docs.mjs`](lib/docs.mjs) — one line per
   page per locale, which becomes that page's `<meta description>` (`6j6v.5cxr`). Mandatory: a page
-  without one fails the build. The English half of every **guide** topic is held against
-  `crates/nxs/tests/golden/guide.trycmd` — the exact `nxs guide --json` output — so the feed and the
-  CLI cannot say two different things; German and the web documents exist nowhere else and are held
-  on presence.
+  without one fails the build.
 
-  Published slugs are **`<binary>-<topic>`** (`nxf-getting-started`): the three blocks share one
-  document, so bare topic names would collide, and docs.json slugs are duplicate-free by contract.
-  Cross-links between guides use that slug, and `checkCrossLinks` fails the build on any target the
-  landing's `docsHref` could not resolve — an un-carried cross-reference degrades to plain text with
-  no error otherwise. flow's eight topics are ALSO written under their pre-rename keys
-  (`docs/<locale>/<topic>.md`) so existing deep links keep resolving.
+  Published slugs are **`<block>-<topic>`** (`nxs-getting-started`): blocks share one document, so
+  bare topic names would collide, and docs.json slugs are duplicate-free by contract. Cross-links
+  between pages use that slug, and `checkCrossLinks` fails the build on any target the landing's
+  `docsHref` could not resolve — an un-carried cross-reference degrades to plain text with no error
+  otherwise.
 
 ## Commands
 
