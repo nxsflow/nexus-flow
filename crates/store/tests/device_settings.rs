@@ -32,6 +32,7 @@ fn a_relay_written_is_read_back_from_the_data_directory() {
     let settings = DeviceSettings {
         relay: Some(relay.clone()),
         synced_at: Some(1_795_000_000),
+        manufaktio: None,
     };
     settings.write(&data).unwrap();
 

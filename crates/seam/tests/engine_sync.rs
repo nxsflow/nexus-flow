@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use common::{block_on, options, scratch};
 use nexus_flow_seam::{
-    record_sign_in, set_manufaktio_stage, set_relay, Engine, Error, RelayUrl, SignIn, SyncError,
+    record_sign_in, set_manufaktio, set_relay, Engine, Error, RelayUrl, SignIn, SyncError,
 };
 use nexus_flow_store::space::init;
 
@@ -98,7 +98,8 @@ fn sync_status_says_whether_the_manufaktio_sign_in_holds_from_the_last_renewal()
     let status = block_on(Engine::sync_status_with(&base.join("repo"), setup.clone())).unwrap();
     assert_eq!(status.sign_in, None, "no manufakt.io sign-in, no sign_in");
 
-    set_manufaktio_stage(&setup, "staging").unwrap();
+    let relay: RelayUrl = "wss://sync.staging.manufakt.io/".parse().unwrap();
+    set_manufaktio(&setup, "staging", &relay).unwrap();
     let status = block_on(Engine::sync_status_with(&base.join("repo"), setup.clone())).unwrap();
     assert_eq!(status.sign_in, Some(SignIn::SignedIn));
 

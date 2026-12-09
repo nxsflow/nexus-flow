@@ -7,9 +7,15 @@
 //! ```toml
 //! relay = "wss://relay.example.org"   # optional: without it the database is in island mode
 //! synced_at = 1795000000              # optional: seconds since the Unix epoch
+//!
+//! [manufaktio]                        # only on a device signed in to manufakt.io
+//! stage = "prod"                      # the stage it signed in to (RFC 0001, "Sync")
+//! sign_in = "required"                # optional: what the last renewal of its relay token found
 //! ```
 //!
-//! The SDK reports no time of the last sync, so nxs records `synced_at` itself (NEX-102).
+//! The SDK reports no time of the last sync, so nxs records `synced_at` itself (NEX-102). Its
+//! relay function records `sign_in` after each renewal, so `nxs sync --status` reports it without
+//! the network ("When the sign-in lapses"; NXS-403).
 
 use std::fmt;
 use std::fs;
@@ -85,6 +91,35 @@ impl fmt::Display for SettingsError {
 
 impl std::error::Error for SettingsError {}
 
+/// What the last renewal of a manufakt.io relay token found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignIn {
+    /// The sign-in holds: the last renewal got a token, or none failed since signing in.
+    SignedIn,
+    /// The device is not signed in, or the broker or the backend refused its sign-in: the person
+    /// must run `nxs sign-in` again.
+    Required,
+}
+
+impl SignIn {
+    /// The state as `device.toml` and `nxs sync --status` write it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SignIn::SignedIn => "signed_in",
+            SignIn::Required => "required",
+        }
+    }
+}
+
+/// A device's sign-in to manufakt.io, in `device.toml`'s `[manufaktio]` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Manufaktio {
+    /// The stage it signed in to, such as `prod` or `staging`.
+    pub stage: String,
+    /// What the last renewal found; `None` until one ran.
+    pub sign_in: Option<SignIn>,
+}
+
 /// A member's settings: the device's from `device.toml`, a session's from its `member.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceSettings {
@@ -93,9 +128,19 @@ pub struct DeviceSettings {
     /// When `nxs sync` last found nothing behind or unconfirmed, in seconds since the Unix
     /// epoch; `None` until it first did.
     pub synced_at: Option<u64>,
+    /// The device's sign-in to manufakt.io; `None` on a member that is not signed in there.
+    pub manufaktio: Option<Manufaktio>,
 }
 
 impl DeviceSettings {
+    /// What `nxs sync --status` reports as `sign_in`: `None` on a member not signed in to
+    /// manufakt.io, otherwise what the last renewal recorded, `signed_in` until one failed.
+    pub fn sign_in(&self) -> Option<SignIn> {
+        self.manufaktio
+            .as_ref()
+            .map(|m| m.sign_in.unwrap_or(SignIn::SignedIn))
+    }
+
     /// Reads the device's settings in `data`; a missing file holds none.
     pub fn read(data: &DataDir) -> Result<Self, SettingsError> {
         Self::read_file(&data.settings())
@@ -124,6 +169,9 @@ impl DeviceSettings {
                 }
                 ("synced_at", Value::Integer(seconds)) if seconds >= 0 => {
                     settings.synced_at = Some(seconds as u64)
+                }
+                ("manufaktio", Value::Table(table)) => {
+                    settings.manufaktio = Some(manufaktio(table).map_err(fail)?)
                 }
                 ("relay", _) => return Err(fail("relay must be a string".to_owned())),
                 ("synced_at", _) => {
@@ -161,6 +209,38 @@ impl DeviceSettings {
             let seconds = i64::try_from(seconds).unwrap_or(i64::MAX);
             table.insert("synced_at".to_owned(), Value::Integer(seconds));
         }
+        if let Some(manufaktio) = &self.manufaktio {
+            let mut inner = Table::new();
+            inner.insert("stage".to_owned(), Value::String(manufaktio.stage.clone()));
+            if let Some(sign_in) = manufaktio.sign_in {
+                inner.insert(
+                    "sign_in".to_owned(),
+                    Value::String(sign_in.as_str().to_owned()),
+                );
+            }
+            table.insert("manufaktio".to_owned(), Value::Table(inner));
+        }
         fs::write(file, table.to_string()).map_err(fail)
     }
+}
+
+/// The `[manufaktio]` table, or what is wrong with it.
+fn manufaktio(table: Table) -> Result<Manufaktio, String> {
+    let mut stage = None;
+    let mut sign_in = None;
+    for (key, value) in table {
+        match (key.as_str(), value) {
+            ("stage", Value::String(name)) => stage = Some(name),
+            ("sign_in", Value::String(state)) => {
+                sign_in = Some(match state.as_str() {
+                    "signed_in" => SignIn::SignedIn,
+                    "required" => SignIn::Required,
+                    _ => return Err("manufaktio.sign_in must be signed_in or required".to_owned()),
+                })
+            }
+            (other, _) => return Err(format!("manufaktio.{other} is not a key nxs knows")),
+        }
+    }
+    let stage = stage.ok_or("manufaktio.stage must be a string")?;
+    Ok(Manufaktio { stage, sign_in })
 }

@@ -25,7 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use nocentraldb::{Connection, SpaceModel};
 
 use crate::data_dir::DataDir;
-use crate::device::{DeviceSettings, RelayUrl, SettingsError};
+use crate::device::{DeviceSettings, Manufaktio, RelayUrl, SettingsError, SignIn};
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::{RunAs, SessionFiles};
 use crate::open::{DeviceKeys, InitError, Network};
@@ -47,6 +47,9 @@ pub struct SyncStatus {
     pub member: Option<String>,
     /// The relay the database syncs through; `None` in island mode.
     pub relay: Option<RelayUrl>,
+    /// Whether the device's sign-in to manufakt.io holds, from what the last renewal of its relay
+    /// token recorded; `None` on a member that does not sync through manufakt.io's relay.
+    pub sign_in: Option<SignIn>,
     /// This member's changes no relay has confirmed yet.
     pub unconfirmed: u64,
     /// When a sync last found nothing behind or unconfirmed, in seconds since the Unix epoch.
@@ -175,6 +178,37 @@ impl From<SettingsError> for SyncError {
 pub fn set_relay(data: &DataDir, relay: &RelayUrl) -> Result<(), SettingsError> {
     let mut settings = DeviceSettings::read(data)?;
     settings.relay = Some(relay.clone());
+    settings.write(data)
+}
+
+/// Records the device's sign-in to manufakt.io at `stage` in its settings in `data`, with the
+/// stage's relay `relay`; the time of the last sync is kept, and no renewal has run yet.
+pub fn set_manufaktio(data: &DataDir, stage: &str, relay: &RelayUrl) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read(data)?;
+    settings.relay = Some(relay.clone());
+    settings.manufaktio = Some(Manufaktio {
+        stage: stage.to_owned(),
+        sign_in: None,
+    });
+    settings.write(data)
+}
+
+/// Removes the device's sign-in to manufakt.io from its settings in `data`, as `nxs sign-out`
+/// does; the relay and the time of the last sync are kept.
+pub fn clear_manufaktio(data: &DataDir) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read(data)?;
+    settings.manufaktio = None;
+    settings.write(data)
+}
+
+/// Records what a renewal of the device's relay token found, when the device is signed in to
+/// manufakt.io; a device that is not keeps its settings as they are. Written only when it changes.
+pub fn record_sign_in(data: &DataDir, sign_in: SignIn) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read(data)?;
+    match &mut settings.manufaktio {
+        Some(m) if m.sign_in != Some(sign_in) => m.sign_in = Some(sign_in),
+        _ => return Ok(()),
+    }
     settings.write(data)
 }
 
@@ -399,7 +433,8 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
     let settings = DeviceSettings::read_file(&settings_file(opened))?;
     Ok(SyncStatus {
         member: member(opened).await?,
-        relay: settings.relay,
+        relay: settings.relay.clone(),
+        sign_in: settings.sign_in(),
         unconfirmed: opened.db().sync().current().unconfirmed,
         synced_at: settings.synced_at,
         refused: refused(opened),

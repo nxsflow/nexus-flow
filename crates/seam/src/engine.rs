@@ -68,7 +68,7 @@ use nexus_flow_store::data_dir::{DataDir, DataDirError};
 use nexus_flow_store::decisions::{
     self, Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, NewDecision,
 };
-use nexus_flow_store::device::{RelayUrl, SettingsError};
+use nexus_flow_store::device::{RelayUrl, SettingsError, SignIn};
 use nexus_flow_store::device_join::DeviceJoinError;
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
@@ -284,6 +284,23 @@ impl From<SettingsError> for Error {
 /// it is never written into `nexus-flow.toml`. An engine opened afterwards syncs through it.
 pub fn set_relay(options: &Options, relay: &RelayUrl) -> Result<(), Error> {
     Ok(sync::set_relay(&options.data, relay)?)
+}
+
+/// Records the device's sign-in to manufakt.io at `stage` in the data directory `options` names,
+/// with the stage's relay `relay`, which an engine opened afterwards syncs through.
+pub fn set_manufaktio(options: &Options, stage: &str, relay: &RelayUrl) -> Result<(), Error> {
+    Ok(sync::set_manufaktio(&options.data, stage, relay)?)
+}
+
+/// Removes the device's sign-in to manufakt.io from the data directory `options` names.
+pub fn clear_manufaktio(options: &Options) -> Result<(), Error> {
+    Ok(sync::clear_manufaktio(&options.data)?)
+}
+
+/// Records what a renewal of the device's relay token found, in the data directory `options`
+/// names, so `Engine::sync_status` reports it without the network.
+pub fn record_sign_in(options: &Options, sign_in: SignIn) -> Result<(), Error> {
+    Ok(sync::record_sign_in(&options.data, sign_in)?)
 }
 
 /// Sets the relay the running session `session`'s member syncs through, in its folder in the data
