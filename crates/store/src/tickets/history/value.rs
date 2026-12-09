@@ -3,11 +3,11 @@
 //! are the tag, then each field of the op length-prefixed (8 bytes, big-endian), with a presence
 //! byte before `value`. They are decoded here, in the store, so no v1 crate is needed to read them.
 //!
-//! The value is given as v1's `--json` gives the field it wrote: v1 kept every item field, note
-//! and custom field as text, so a value is a string (RFC 0002, "Commands, JSON and the seam";
-//! NXS-366). An op that writes no value has none: a removal, whose bytes hold only the tags it
+//! The value is given as v1's `--json` gives the field it wrote (RFC 0002, "Commands, JSON and the
+//! seam"; NXS-366): v1 kept every item field, note and single custom field as text and gave it as
+//! a string, and gave a list field's entry as `{value, label}`. An op that writes no value has none: a removal, whose bytes hold only the tags it
 //! observed, an add of a link, label or thread link, which v1 writes without a value, and an op
-//! that cleared a field. An entry added to a list field gives the entry without its label, and a
+//! that cleared a field. An entry added to a list field gives the entry with its label, and a
 //! supersede of chunks gives the new chunk. Bytes that cannot be decoded give no value either, so
 //! one such record never fails the history it is part of.
 
@@ -22,15 +22,28 @@ const CANONICAL_FORM: &[u8] = b"nxs-op/2";
 pub(super) fn value(payload: Option<&str>) -> Option<V1Value> {
     let op = Op::decode(&from_base64url(payload?)?)?;
     let value = op.value?;
-    let text = match (op.target_kind.as_str(), op.op_type.as_str()) {
+    match (op.target_kind.as_str(), op.op_type.as_str()) {
         (_, "remove") | ("edge" | "label" | "thread_link", _) => None,
-        ("field", "add") => value.split(ENTRY_SEP).next().map(str::to_owned),
+        ("field", "add") => entry(&value),
         ("chunk", "supersede") => value
             .split_once(CHUNK_PAYLOAD_SEP)
-            .map(|(_, chunk)| chunk.to_owned()),
-        _ => Some(value),
+            .map(|(_, chunk)| V1Value::Text(chunk.to_owned())),
+        _ => Some(V1Value::Text(value)),
+    }
+}
+
+/// The list-field entry an entry add's value holds: the value, then [`ENTRY_SEP`] and the label
+/// when there is one; `None` for an empty value or label, or a second separator.
+fn entry(raw: &str) -> Option<V1Value> {
+    let (value, label) = match raw.split_once(ENTRY_SEP) {
+        Some((value, label)) => (value, Some(label)),
+        None => (raw, None),
     };
-    text.map(V1Value::Text)
+    let label_ok = label.is_none_or(|l| !l.is_empty() && !l.contains(ENTRY_SEP));
+    (!value.is_empty() && label_ok).then(|| V1Value::Entry {
+        value: value.to_owned(),
+        label: label.map(str::to_owned),
+    })
 }
 
 /// The separator between a list-field entry's value and its label.
