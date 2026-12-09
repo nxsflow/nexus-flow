@@ -304,7 +304,7 @@ The untouched v1 data is the rollback (NEX-22). `nxs migrate --undo` rolls the m
 
 A later `nxs migrate` starts a new run, with new tickets and keys. In a workspace on several devices, `--undo` runs on each device that wrote a marker; the space's run is undone by the first.
 
-Rolling back is meant for the time before the team works in v2. Work done in v2 on a moved ticket since the move stays only in the deleted ticket, which v1 never sees; the report of `--undo` lists every deleted ticket that a member other than the migration member changed.
+Rolling back is meant for the time before the team works in v2. Work done in v2 on a moved ticket since the move stays only in the deleted ticket, which v1 never sees; the report of `--undo` lists every deleted ticket that a member other than the migration member changed, as `changed_after_move` entries (decided by the owner, NXS-394).
 
 ### Workspaces the move refuses
 
@@ -366,7 +366,8 @@ A `.nxs` line in `.gitignore` does not count.
     { "kind": "unresolved_supersedes", "decision": "…", "names": "…" },
     { "kind": "v1_workspace_elsewhere", "path": "…" },
     { "kind": "v1_binary", "path": "…", "version": "…" },
-    { "kind": "v1_service", "registered": true }
+    { "kind": "v1_service", "registered": true },
+    { "kind": "changed_after_move", "ticket": "mg.4", "v1": "6j6v.0042", "members": ["…"] }
   ],
   "mismatches": []
 }
@@ -380,8 +381,9 @@ A `.nxs` line in `.gitignore` does not count.
 - `dropped`: every ticket that held a custom field, with `what` `custom_field` and its last value as a string, or a list field, with `what` `list_field` and its last list value as an array of strings; each empty when it was cleared (see "Workspaces the move refuses").
 - `forgotten_memory`: every memory forgotten at the time of the move, which becomes no decision, with its key, last introduction and body, and when it was forgotten (see "Memories").
 - `v1_workspace_elsewhere`: every v1 workspace in `~/.nexusflow/workspaces.toml` and the default MCP workspace that has not moved, so a team finds the workspaces it has not run the move for.
+- `changed_after_move`: only with `state` `undone`, every deleted ticket that a member other than the migration member changed, with its v2 key, its v1 id and the ids of those members (see "Rolling back").
 - `v1_binary`: every `nxf`, `nxm`, `nxc` or v1 `nxs` on `PATH`, with its version, and `v1_service`: whether v1's sync service still has the workspace registered (see "The installed base").
-- `mismatches`: what verifying found, empty unless `state` is a refusal with `verification_failed`. Each is `{kind, item, field, v1, v2}`: `kind` is `ticket`, `note`, `memory`, `decision_file`, `closed` or `record`; `item` is the v1 id, the memory key, the path or the op id; `v1` and `v2` are the two values, or `null` where one side has none. The run keeps them in its `report`, so a later run refuses with them.
+- `mismatches`: what verifying found, empty unless `state` is a refusal with `verification_failed`. Each is `{kind, item, field, v1, v2}`: `kind` is `ticket`, `note`, `memory`, `decision_file`, `closed` or `record`; `item` is the v1 id, the memory key, the path or the op id; `v1` and `v2` are the two values, or `null` where one side has none. The run keeps them in its `report`, so a later run refuses with them. A refusal with `verification_failed` prints the run's whole report beside the error, `{ "error": {code, msg}, "report": {…} }`, and the exit code stays the refusal's; with `--md` the mismatches follow the error as a table (decided by the owner, NXS-394). *Not taken:* a `details` field on every error, which would change RFC 0001's error object for one command.
 
 Every array is present, empty when there is nothing to say, and ordered by `kind`, then by the report's own keys, bytewise. The codes of the errors are those above: `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed`, `v1_unreadable`, `verification_failed`, `run_elsewhere` and `decision_file_invalid`.
 
@@ -473,3 +475,4 @@ None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers 
 - 2026-12-08: the owner's answer to NXS-364, question 1 (the update channel stays in `~/.config/nxf/config.toml`) written into the table of what v1 leaves on disk.
 - 2026-12-08: the owner's answer to NXS-377 (a late redaction withholds the record of its note, the one write the store accepts to an existing migration record) written into the text.
 - 2026-12-09: the owner's answers to NXS-391 (a stopped run from another replica is refused with `run_elsewhere`), NXS-392 (a decision file RFC 0003 would not take stops the move with `decision_file_invalid`) and NXS-393 (a move of decision files without a v1 workspace) written into the text.
+- 2026-12-09: the owner's answer to NXS-394 (`changed_after_move` in the report of `--undo`, and the report printed beside a `verification_failed` refusal) written into the text.
