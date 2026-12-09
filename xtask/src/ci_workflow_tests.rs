@@ -53,14 +53,7 @@ const DOCS_ONLY: &str = "needs.lint.outputs.docs_only != 'true'";
 
 /// The jobs a docs-only change skips at job level (E). `quality-gates` keeps its own docs-only
 /// step: it is a required check, and it says by name what it did not run.
-const LONG_JOBS: &[&str] = &[
-    "postgres-parity",
-    "postgres-tls",
-    "dynamodb-local",
-    "relay-install-dynamodb",
-    "macos-tests",
-    "platform-gates-windows",
-];
+const LONG_JOBS: &[&str] = &["macos-tests", "platform-gates-windows"];
 
 /// The self-hosted Mac's clippy: no billed minutes, and the only gate that lints the macOS code.
 const RUNS_ON_A_PROVEN_PUSH: &str = "platform-gates-macos";

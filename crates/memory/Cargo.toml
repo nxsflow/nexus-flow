@@ -61,11 +61,9 @@ libc = "0.2"
 [dev-dependencies]
 assert_cmd = "2"
 trycmd = "1.2.0"
-# The aye.23 multi-module integration test proves fact + task coexist in ONE op-log and that a
-# fact-op survives the SHARED sync wire (domain preserved) and folds at the peer. Those are DEV-
-# only deps — the memory LIBRARY stays flow-free; only the cross-product proof references both.
+# The aye.23 multi-module integration test proves fact + task coexist in ONE op-log. A DEV-only
+# dep — the memory LIBRARY stays flow-free; only the cross-product proof references both.
 nexus-flow-core = { path = "../core" }
-nxs-sync = { path = "../sync", features = ["engine"] }
 # The stale-multicall-binary gate (0yyw): `nxm` is an argv[0] symlink to `nxs`, which `-p
 # nexus-memory` never rebuilds — without this the suite silently asserts against an old binary.
 nxs-test-support = { path = "../test-support" }

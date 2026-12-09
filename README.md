@@ -370,9 +370,6 @@ crates/nxs          nxs — the single multicall binary (nxf/nxm/nxc dispatch by
 crates/nxs-init     shared init/compose registry (modules self-register; the umbrella composes them)
 crates/nxs-ui       shared CLI presentation layer
 crates/guide        the embedded offline guides each tool serves
-crates/sync         CRDT sync
-crates/service      the background service seam: machine-wide home, workspace registry, single-instance lock
-crates/server       durable sync server
 docs/specs          engineering specs (data model, sync substrate, platform)
 docs/vision         narrative product visions (flow, memory, chat)
 ```
