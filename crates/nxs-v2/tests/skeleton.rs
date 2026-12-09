@@ -4,7 +4,7 @@
 use std::path::Path;
 
 const RFC: &str = "RFC 0001";
-const WORKSPACE_DEPS: &[&str] = &["nexus-flow-seam"];
+const WORKSPACE_DEPS: &[&str] = &["nexus-flow-facade"];
 
 fn read(file: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
@@ -66,4 +66,16 @@ fn links_only_the_workspace_crates_it_may() {
     workspace.sort_unstable();
     workspace.dedup();
     assert_eq!(workspace, WORKSPACE_DEPS, "workspace dependencies");
+}
+
+/// NXS-194: at the cut-over v2's binary is the package `nxs` in `crates/nxs` (RFC 0001, "The
+/// library seam"), so `cargo build -p nxs` builds it.
+#[test]
+fn the_binary_is_the_package_nxs_in_crates_nxs() {
+    assert_eq!(env!("CARGO_PKG_NAME"), "nxs");
+    assert!(
+        env!("CARGO_MANIFEST_DIR").ends_with("crates/nxs"),
+        "the binary lives in crates/nxs: {}",
+        env!("CARGO_MANIFEST_DIR")
+    );
 }

@@ -73,3 +73,21 @@ fn links_only_the_workspace_crates_it_may() {
     workspace.dedup();
     assert_eq!(workspace, WORKSPACE_DEPS, "workspace dependencies");
 }
+
+/// NXS-194: at the cut-over the seam takes v1's crate name, in a new major version (RFC 0001,
+/// "The library seam"), and lives where v1's facade lived.
+#[test]
+fn the_seam_is_the_package_nexus_flow_facade_in_crates_facade() {
+    assert_eq!(env!("CARGO_PKG_NAME"), "nexus-flow-facade");
+    assert!(
+        env!("CARGO_MANIFEST_DIR").ends_with("crates/facade"),
+        "the seam lives in crates/facade: {}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let minor: u64 = env!("CARGO_PKG_VERSION_MINOR").parse().unwrap();
+    assert!(
+        env!("CARGO_PKG_VERSION_MAJOR") != "0" || minor >= 700,
+        "a new major version beside v1's 0.2xx line: {}",
+        env!("CARGO_PKG_VERSION")
+    );
+}
