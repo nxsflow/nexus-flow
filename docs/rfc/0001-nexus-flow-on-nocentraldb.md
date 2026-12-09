@@ -473,4 +473,4 @@ None. The owner answered them on 2026-11-17 (NEX-38), and the answers are writte
 - 2026-12-08: `nxs session end`'s output, `--timeout` and its `conflict` refusal, as NXS-310 built them, written into "Sessions" and the command list.
 - 2026-12-08: the owner's answer to NXS-372 (`nxs member remove` deletes the ad-hoc space it empties) written into "Ending a session's member".
 - 2026-12-08: the owner's answer to NXS-364, question 2 (`nxs self-update` in "Public surfaces this RFC brings") written into the text.
-- 2026-12-09: the owner's answer to NXS-383 (on manufakt.io's relay the first device creates the account and later devices pair in, instead of an account link) written into "Sync", "Members", "Creating and finding a space" and "What it does not do" (NXS-399).
+- 2026-12-09: the owner's answer to NXS-383 (on manufakt.io's relay the first device creates the account and later devices pair in, instead of an account link) written into "Sync", "Members", "Creating and finding a space" and "What it does not do", in #414 (NXS-399).
