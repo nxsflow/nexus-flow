@@ -66,6 +66,20 @@ pub async fn set_state(opened: &Opened, run: &str, state: &str) -> Result<(), Re
     set(opened, run, state, None, None).await
 }
 
+/// Sets the run `run`'s `report` alone, as one change of the move: the report `nxs migrate`
+/// printed when the run ended, or when a catch-up extended it.
+pub async fn set_report(opened: &Opened, run: &str, report: &str) -> Result<(), ReplayError> {
+    let space = repository(opened)?;
+    let id = id(run)?;
+    opened
+        .write_as_move(&space, |w| {
+            w.update(RUNS, id, [("report", Value::from(report))])?;
+            Ok(())
+        })
+        .await?;
+    Ok(())
+}
+
 /// Sets the run `run`'s member to `member`: a run carried on writes through a new one.
 pub async fn set_member(opened: &Opened, run: &str, member: &str) -> Result<(), ReplayError> {
     let space = repository(opened)?;

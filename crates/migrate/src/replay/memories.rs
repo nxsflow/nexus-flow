@@ -143,6 +143,12 @@ impl MemoryReplay {
         self.step(None, op, position).await.map(|_| ())
     }
 
+    /// Folds `op`, the op at `position` in v1's order, and returns what the move would do with
+    /// it, writing nothing (`nxs migrate --check`). An op that is not memory's returns `None`.
+    pub async fn fold(&mut self, op: &V1Op, position: i64) -> Result<Option<Outcome>, MemoryError> {
+        self.step(None, op, position).await
+    }
+
     async fn step(
         &mut self,
         opened: Option<&Opened>,
@@ -192,6 +198,22 @@ impl MemoryReplay {
         opened: &Opened,
         tickets: &MovedTickets,
     ) -> Result<Moved, MemoryError> {
+        let moved = self.planned();
+        for key in &moved.decisions {
+            let Some(row) = self.row(key) else {
+                continue;
+            };
+            let decision = decision(&row);
+            if !memories::written(opened, &decision).await? {
+                memories::write(opened, tickets, &decision).await?;
+            }
+        }
+        Ok(moved)
+    }
+
+    /// What [`finish`](Self::finish) writes, writing nothing: the keys of the memories that
+    /// become decisions, oldest first, and the memories forgotten at the time of the move.
+    pub fn planned(&self) -> Moved {
         let mut moved = Moved::default();
         for key in &self.keys {
             let Some(row) = self.row(key) else {
@@ -208,13 +230,9 @@ impl MemoryReplay {
                 }
                 continue;
             }
-            let decision = decision(&row);
-            if !memories::written(opened, &decision).await? {
-                memories::write(opened, tickets, &decision).await?;
-            }
             moved.decisions.push(key.clone());
         }
-        Ok(moved)
+        moved
     }
 
     /// The decision of every memory the replay folded, oldest first, with whether it is forgotten,

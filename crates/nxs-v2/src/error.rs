@@ -26,8 +26,8 @@
 use nexus_flow_seam::merge_gate::GitError;
 use nexus_flow_seam::{
     ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError, Error, GoalError,
-    InitError, JoinError, KeyError, MemberError, Problem, RequestError, RootError, SessionError,
-    StatusError, SyncError, TicketError, WrongSpace,
+    InitError, JoinError, KeyError, MemberError, MigrateError, Problem, RequestError, RootError,
+    SessionError, StatusError, SyncError, TicketError, WrongSpace,
 };
 
 use crate::output::Format;
@@ -108,6 +108,9 @@ pub enum Kind {
     StatusWriterNotAllowed,
     /// A note's health differs from the computed one, and no `health_why` says why (RFC 0007).
     HealthOverrideNeedsReason,
+    /// A refusal of `nxs migrate` with the code RFC 0008 gives it, such as `no_space`,
+    /// `not_admin` or `nothing_to_migrate`.
+    Migration(&'static str),
 }
 
 impl Kind {
@@ -144,6 +147,7 @@ impl Kind {
             Kind::SecretInNote => "secret_in_note",
             Kind::StatusWriterNotAllowed => "status_writer_not_allowed",
             Kind::HealthOverrideNeedsReason => "health_override_needs_reason",
+            Kind::Migration(code) => code,
         }
     }
 }
@@ -227,8 +231,23 @@ impl From<Error> for CliError {
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
+            Error::Migrate(migrate) => migrate_kind(migrate),
         };
         CliError { kind, msg }
+    }
+}
+
+/// A refusal of `nxs migrate` prints RFC 0008's code; one whose code the owner has not decided
+/// yet is `validation`, and a database that could not be opened, read or written what it is
+/// elsewhere.
+fn migrate_kind(e: &MigrateError) -> Kind {
+    if let Some(code) = e.code() {
+        return Kind::Migration(code);
+    }
+    match e {
+        MigrateError::Open(open) => open_kind(open),
+        MigrateError::Replay(_) | MigrateError::Decision(_) => Kind::Io,
+        _ => Kind::Validation,
     }
 }
 

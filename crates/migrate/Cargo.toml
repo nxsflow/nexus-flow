@@ -28,3 +28,8 @@ nexus-flow-store = { path = "../store" }
 # `assess_open` too, to check that v1 refuses a workspace the move has marked (NEX-180). The crate
 # still reads v1's data by its format, which `tests/skeleton.rs` checks.
 nxs-foundation = { path = "../foundation" }
+
+# A v1 workspace for the tests of the crates above this one (`testing`), which link neither SQLite
+# nor v1's crates; never enabled in a build that ships.
+[features]
+test-support = []

@@ -533,6 +533,20 @@ fn targets<'a>(
 }
 
 /// Refuses unless this database's member is an admin of `space`.
+/// Whether this member is an admin of the first space `opened` holds, its repository space in a
+/// checkout: whether it may add a member there, as a run of the move does (RFC 0008, "The
+/// command", `not_admin`). `false` when it holds no space.
+pub async fn is_admin(opened: &Opened) -> Result<bool, MemberError> {
+    match opened.spaces().first() {
+        Some((_, Some(space))) => match admin(space).await {
+            Ok(()) => Ok(true),
+            Err(MemberError::NotAdmin { .. }) => Ok(false),
+            Err(e) => Err(e),
+        },
+        _ => Ok(false),
+    }
+}
+
 pub(crate) async fn admin(space: &Space) -> Result<(), MemberError> {
     let me = space
         .members()

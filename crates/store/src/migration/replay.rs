@@ -35,7 +35,7 @@ mod withhold;
 
 pub use notes::{moved_notes, MovedNote, NoteChange};
 pub use resume::{notes_by_ticket, resume, Resumed, ShownNote};
-pub use runs::{end_run, runs, set_member, set_state, StoredRun};
+pub use runs::{end_run, runs, set_member, set_report, set_state, StoredRun};
 pub use withhold::{note_by_id, note_ids};
 
 /// The collection of a run.
