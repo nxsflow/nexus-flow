@@ -138,7 +138,38 @@ fn set_of(items: impl IntoIterator<Item = String>) -> BTreeSet<String> {
 /// first consumer that disagrees with `release/platforms`.
 /// The workflows that build the shipped archives: the release workflow and the alpha workflow
 /// (NXS-358). Each carries a build matrix and a `for p in …` platform loop.
-const WORKFLOWS: [&str; 1] = [".github/workflows/release.yml"];
+const WORKFLOWS: [&str; 2] = [
+    ".github/workflows/release.yml",
+    ".github/workflows/alpha.yml",
+];
+
+/// One workflow's build matrix and platform loops against the canonical keys.
+fn check_workflow(canon: &Canonical, workflow: &str, body: &str) -> Result<()> {
+    let matrix = yaml_matrix_platforms(body);
+    if matrix.is_empty() {
+        bail!("{workflow}: no `platform:` matrix entries found");
+    }
+    if set_of(matrix) != canon.keys {
+        bail!("{workflow}: build-matrix platforms disagree with release/platforms");
+    }
+    let mut saw_platform_loop = false;
+    for list in for_in_lists(body) {
+        let set = set_of(list);
+        // Only loops that reference platform keys are platform loops; `for doc in LICENSE …`
+        // and the like carry their own literals and are not our concern.
+        if set.is_disjoint(&canon.keys) {
+            continue;
+        }
+        saw_platform_loop = true;
+        if set != canon.keys {
+            bail!("{workflow}: a `for p in …` platform loop disagrees with release/platforms");
+        }
+    }
+    if !saw_platform_loop {
+        bail!("{workflow}: expected a literal `for p in …` platform loop");
+    }
+    Ok(())
+}
 
 pub fn check(root: &Path) -> Result<()> {
     let canon = load_canonical(root)?;
@@ -156,32 +187,10 @@ pub fn check(root: &Path) -> Result<()> {
         }
     }
 
-    // 2. The release workflow: build matrix `platform:` values AND every `for p in …` loop.
-    let release_yml = read(root, ".github/workflows/release.yml")?;
-    let matrix = yaml_matrix_platforms(&release_yml);
-    if matrix.is_empty() {
-        bail!(".github/workflows/release.yml: no `platform:` matrix entries found");
-    }
-    if set_of(matrix) != canon.keys {
-        bail!(
-            ".github/workflows/release.yml: build-matrix platforms disagree with release/platforms"
-        );
-    }
-    let mut saw_platform_loop = false;
-    for list in for_in_lists(&release_yml) {
-        let set = set_of(list);
-        // Only loops that reference platform keys are platform loops; `for doc in LICENSE …`
-        // and the like carry their own literals and are not our concern.
-        if set.is_disjoint(&canon.keys) {
-            continue;
-        }
-        saw_platform_loop = true;
-        if set != canon.keys {
-            bail!(".github/workflows/release.yml: a `for p in …` platform loop disagrees with release/platforms");
-        }
-    }
-    if !saw_platform_loop {
-        bail!(".github/workflows/release.yml: expected a literal `for p in …` platform loop");
+    // 2. The workflows that build the archives: build matrix `platform:` values AND every
+    //    `for p in …` loop.
+    for workflow in WORKFLOWS {
+        check_workflow(&canon, workflow, &read(root, workflow)?)?;
     }
 
     // 3. Componentwise consumers must map every canonical os/arch token.
