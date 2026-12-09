@@ -69,7 +69,7 @@ use nexus_flow_store::data_dir::{DataDir, DataDirError};
 use nexus_flow_store::decisions::{
     self, Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, NewDecision,
 };
-use nexus_flow_store::device::{RelayUrl, SettingsError};
+use nexus_flow_store::device::{RelayUrl, SettingsError, SignIn};
 use nexus_flow_store::device_join::DeviceJoinError;
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
@@ -84,6 +84,7 @@ use nexus_flow_store::status::StatusError;
 use nexus_flow_store::subscribe::{self, Subscription};
 use nexus_flow_store::sync::{self, SyncError, SyncStatus};
 use nexus_flow_store::tickets::TicketError;
+use nexus_flow_store::token_relay::{RelayError, TokenRelay};
 
 /// Where the device member's database and keys live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -289,6 +290,24 @@ pub fn set_relay(options: &Options, relay: &RelayUrl) -> Result<(), Error> {
     Ok(sync::set_relay(&options.data, relay)?)
 }
 
+/// Records the device's sign-in to manufakt.io at `stage` in the data directory `options` names.
+/// Its relay is then the stage's, which an engine reaches only through [`Engine::with_relay`]:
+/// the fixed relay is cleared, so a plain open connects to no relay.
+pub fn set_manufaktio(options: &Options, stage: &str) -> Result<(), Error> {
+    Ok(sync::set_manufaktio(&options.data, stage)?)
+}
+
+/// Removes the device's sign-in to manufakt.io from the data directory `options` names.
+pub fn clear_manufaktio(options: &Options) -> Result<(), Error> {
+    Ok(sync::clear_manufaktio(&options.data)?)
+}
+
+/// Records what a renewal of the device's relay token found, in the data directory `options`
+/// names, so `Engine::sync_status` reports it without the network.
+pub fn record_sign_in(options: &Options, sign_in: SignIn) -> Result<(), Error> {
+    Ok(sync::record_sign_in(&options.data, sign_in)?)
+}
+
 /// Sets the relay the running session `session`'s member syncs through, in its folder in the data
 /// directory `options` names; the device's relay is left alone. An engine opened on the session
 /// afterwards syncs through it. A session that is not running is refused, naming it, and nothing
@@ -360,6 +379,30 @@ impl Engine {
     /// created.
     pub async fn as_session(self, session: SessionId) -> Result<Self, Error> {
         let opened = self.opened.as_session(&self.data, session).await?;
+        Ok(Engine {
+            opened,
+            data: self.data,
+        })
+    }
+
+    /// The same engine, syncing through a token-gated relay (RFC 0001, "The library seam",
+    /// "Sync"): `url` gives the relay's URL with a fresh token before each connect, and
+    /// `admission` fetches an admission for the account's identity when the relay refuses a
+    /// space's genesis. Both go to the SDK as `OpenOptions::relay_with` and
+    /// `OpenOptions::admission`. A `url` that answers [`RelayError::SignInRequired`] makes
+    /// [`Engine::sync`] fail at once with `SyncError::SignInRequired`; one that answers
+    /// [`RelayError::Unavailable`] is called again after the SDK's backoff.
+    pub async fn with_relay<U, UF, A, AF>(self, url: U, admission: A) -> Result<Self, Error>
+    where
+        U: Fn() -> UF + Send + Sync + 'static,
+        UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+        A: Fn(String) -> AF + Send + Sync + 'static,
+        AF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+    {
+        let opened = self
+            .opened
+            .with_relay(TokenRelay::new(url, admission))
+            .await?;
         Ok(Engine {
             opened,
             data: self.data,

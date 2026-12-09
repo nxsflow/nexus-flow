@@ -60,6 +60,7 @@ fn a_session_member_has_no_relay_to_sync_with_and_never_reaches_the_devices() {
     DeviceSettings {
         relay: Some(url.parse().unwrap()),
         synced_at: Some(7),
+        manufaktio: None,
     }
     .write(&data)
     .unwrap();

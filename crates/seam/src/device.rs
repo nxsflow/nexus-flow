@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use nexus_flow_store::device_account;
 use nexus_flow_store::device_join::{self, DevicePaired, Joining};
 
 use crate::engine::{Engine, Error, Options};
@@ -47,5 +48,19 @@ impl Engine {
     /// device is an admin.
     pub async fn device_pair(&self, invitation: &str) -> Result<DevicePaired, Error> {
         Ok(device_join::pair(&self.opened, invitation).await?)
+    }
+
+    /// The identity of the account this device's database holds, in the data directory and with
+    /// the keys `options` names, outside any repository; `None` when the device has no database
+    /// yet or waits to be paired. It never creates a database.
+    pub async fn device_account_with(options: Options) -> Result<Option<String>, Error> {
+        Ok(device_account::identity(&options.data, options.keys).await?)
+    }
+
+    /// Opens this device's database, creating it and its account when there is none, and gives
+    /// the account's identity: what `nxs sign-in` does when manufakt.io's backend knows no
+    /// account for the person and the device holds none (RFC 0001, "Sync").
+    pub async fn device_account_create_with(options: Options) -> Result<Option<String>, Error> {
+        Ok(device_account::create(&options.data, options.keys).await?)
     }
 }

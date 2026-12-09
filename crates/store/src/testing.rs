@@ -20,6 +20,8 @@ use crate::open::{open_db, DeviceKeys};
 
 pub mod ad_hoc;
 #[cfg(feature = "test-support")]
+pub mod gate;
+#[cfg(feature = "test-support")]
 pub mod relay;
 
 /// Opens a new member's database in `folder`, with its keys in a file there.

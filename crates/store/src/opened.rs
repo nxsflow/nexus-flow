@@ -31,10 +31,13 @@ use crate::data_dir::DataDir;
 use crate::device::RelayUrl;
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::RunAs;
-use crate::open::{open_db, open_in, open_member, DeviceKeys, InitError, Network};
+use crate::open::{
+    open_db, open_device, open_in, open_member, open_member_through, DeviceKeys, InitError, Network,
+};
 use crate::repo_root::RepoRoot;
 use crate::space_kind::{self, SpaceKind, WrongSpace};
 use crate::space_marker::{self, Marked};
+use crate::token_relay::TokenRelay;
 
 /// The local git a caller reads "on main" from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +61,9 @@ pub struct Opened {
     keys: Option<DeviceKeys>,
     /// The relay it syncs through; `None` in island mode or when opened off the network.
     relay: Option<RelayUrl>,
+    /// The token-gated relay it syncs through instead, when a caller gave one
+    /// ([`Opened::with_relay`]).
+    token: Option<TokenRelay>,
     spaces: Vec<(SpaceId, Option<Space>)>,
     /// The kinds `nexus-flow.toml` names, for the spaces it names.
     kinds: Vec<(SpaceId, SpaceKind)>,
@@ -147,6 +153,45 @@ impl Opened {
         self.relay.as_ref()
     }
 
+    /// The token-gated relay the database syncs through, when a caller gave one.
+    pub(crate) fn token(&self) -> Option<&TokenRelay> {
+        self.token.as_ref()
+    }
+
+    /// The same spaces and checkout, opened again on the same member's database, syncing through
+    /// the token-gated relay `token` (RFC 0001, "The library seam", `Engine::with_relay`). A
+    /// database the store opened for another member cannot be opened again, and fails.
+    pub async fn with_relay(self, token: TokenRelay) -> Result<Opened, InitError> {
+        let ids = self.spaces.iter().map(|(id, _)| *id).collect();
+        let (kinds, checkout, relay) = (self.kinds, self.checkout, self.relay);
+        let (session, keys, data) = (self.session, self.keys, self.data);
+        drop(self.db);
+        let db = match (&session, &keys) {
+            (Some(session), _) => {
+                let run_as = RunAs::Session(session.clone());
+                open_member_through(&data, run_as, Network::Relay, Some(&token))
+                    .await?
+                    .0
+            }
+            (None, Some(keys)) => open_device(&data, keys.clone(), None, Some(&token)).await?,
+            (None, None) => {
+                return Err(InitError::Database {
+                    message: "this database cannot be opened again on another relay".to_owned(),
+                })
+            }
+        };
+        let member = Member {
+            db,
+            data: &data,
+            session,
+            keys,
+            relay,
+        };
+        let mut opened = open(member, ids, kinds, checkout).await?;
+        opened.token = Some(token);
+        Ok(opened)
+    }
+
     /// The open spaces, each with what the database holds of it.
     pub(crate) fn spaces(&self) -> &[(SpaceId, Option<Space>)] {
         &self.spaces
@@ -212,9 +257,15 @@ impl Opened {
         let db = match (&self.session, &self.keys) {
             (Some(session), _) => {
                 let run_as = RunAs::Session(session.clone());
-                open_member(&self.data, run_as, Network::Relay).await?.0
+                let token = self.token.as_ref();
+                open_member_through(&self.data, run_as, Network::Relay, token)
+                    .await?
+                    .0
             }
-            (None, Some(keys)) => open_db(&self.data, keys.clone(), self.relay.as_ref()).await?,
+            (None, Some(keys)) => {
+                let (relay, token) = (self.relay.as_ref(), self.token.as_ref());
+                open_device(&self.data, keys.clone(), relay, token).await?
+            }
             (None, None) => return Ok(false),
         };
         let mut spaces = Vec::with_capacity(self.spaces.len());
@@ -436,6 +487,7 @@ async fn open(
         session: member.session,
         keys: member.keys,
         relay: member.relay,
+        token: None,
         spaces,
         kinds,
         marked: Vec::new(),

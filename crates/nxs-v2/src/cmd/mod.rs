@@ -17,6 +17,7 @@ pub mod repository;
 pub mod request;
 pub mod self_update;
 pub mod session;
+pub mod sign_in;
 pub mod space;
 pub mod status;
 pub mod sync;

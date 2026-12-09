@@ -51,6 +51,9 @@ pub enum Kind {
     /// The relay refused changes of a space, such as a relay that does not allow the space's
     /// creator, so they stay on this device (NXS-228).
     Refused,
+    /// The device must sign in to manufakt.io again before its relay takes its changes: run
+    /// `nxs sign-in` (RFC 0001, "When the sign-in lapses"; NXS-403).
+    SignInRequired,
     /// This member may not do it, such as a member that is not an admin adding or removing one.
     Forbidden,
     /// What the command names does not exist, such as a member that is not one.
@@ -123,6 +126,7 @@ impl Kind {
             Kind::NoKeyStore => "no_key_store",
             Kind::Timeout => "timeout",
             Kind::Refused => "refused",
+            Kind::SignInRequired => "sign_in_required",
             Kind::Forbidden => "forbidden",
             Kind::NotFound => "not_found",
             Kind::NoFreeTag => "no_free_tag",
@@ -215,6 +219,7 @@ impl From<Error> for CliError {
             Error::Sync(SyncError::TimedOut(_)) => Kind::Timeout,
             Error::Sync(SyncError::NoRelay) => Kind::Validation,
             Error::Sync(SyncError::Refused(_)) => Kind::Refused,
+            Error::Sync(SyncError::SignInRequired) => Kind::SignInRequired,
             Error::Sync(SyncError::Open(open)) => open_kind(open),
             Error::Root(root) => root_kind(root),
             Error::Install(_) => Kind::Io,

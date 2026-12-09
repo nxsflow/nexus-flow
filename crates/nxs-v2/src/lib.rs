@@ -17,6 +17,7 @@
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use nexus_flow_seam::{DataDirError, Options};
@@ -24,6 +25,7 @@ use nexus_flow_seam::{DataDirError, Options};
 mod block_on;
 mod cmd;
 mod error;
+pub mod manufaktio;
 mod output;
 mod retired;
 mod run_as;
@@ -114,6 +116,8 @@ enum Command {
     /// Write the repository's GENESIS from the template, only where none exists.
     #[command(subcommand)]
     Genesis(cmd::genesis::GenesisCommand),
+    /// Sign this device in to manufakt.io through the system browser, for its relay.
+    SignIn(cmd::sign_in::SignInArgs),
     /// Update nxs to the newest verified release on its channel, beta or stable, or check for one.
     SelfUpdate(cmd::self_update::SelfUpdateArgs),
 }
@@ -145,7 +149,43 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    collected(|out| run_on(terminal, args, dir, options, &mut std::io::stdin(), out))
+    let host = manufaktio::SystemHost::shared();
+    collected(|out| {
+        run_on(
+            host,
+            terminal,
+            args,
+            dir,
+            options,
+            &mut std::io::stdin(),
+            out,
+        )
+    })
+}
+
+/// [`run`], with `host` as the machine `nxs sign-in` and the relay function on manufakt.io use:
+/// the stages, the system browser and the key store (NXS-403).
+pub fn run_hosted<I, T>(
+    host: Arc<dyn manufaktio::Host>,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    collected(|out| {
+        run_on(
+            host,
+            Terminal::NONE,
+            args,
+            dir,
+            options,
+            &mut std::io::stdin(),
+            out,
+        )
+    })
 }
 
 /// [`run_in`], writing the lines of a command that runs until it is stopped to `out` as they
@@ -161,7 +201,16 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    run_on(terminal, args, dir, options, &mut std::io::stdin(), out)
+    let host = manufaktio::SystemHost::shared();
+    run_on(
+        host,
+        terminal,
+        args,
+        dir,
+        options,
+        &mut std::io::stdin(),
+        out,
+    )
 }
 
 /// [`run`], with `stdin` as what a command reads from stdin.
@@ -175,7 +224,8 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    collected(|out| run_on(Terminal::NONE, args, dir, options, stdin, out))
+    let host = manufaktio::SystemHost::shared();
+    collected(|out| run_on(host, Terminal::NONE, args, dir, options, stdin, out))
 }
 
 /// Runs `run` with a writer for the lines of a command that runs until it is stopped, and puts
@@ -190,6 +240,7 @@ fn collected(run: impl FnOnce(&mut dyn Write) -> Outcome) -> Outcome {
 
 /// [`run_to`], with `stdin` as what a command reads from stdin.
 fn run_on<I, T>(
+    host: Arc<dyn manufaktio::Host>,
     terminal: Terminal,
     args: I,
     dir: &Path,
@@ -210,7 +261,7 @@ where
         Err(e) => return parse_error(e, &args, terminal),
     };
     let format = choose(cli.md, cli.json, cli.verbose, terminal);
-    let mut outcome = dispatch(cli.command, dir, options, format, stdin, out);
+    let mut outcome = dispatch(host, cli.command, dir, options, format, stdin, out);
     if let Some(notice) = v1_notice::check(dir) {
         outcome.stderr.extend_from_slice(notice.as_bytes());
     }
@@ -219,6 +270,7 @@ where
 
 /// Runs a parsed command and returns what it prints, before any notice is added.
 fn dispatch(
+    host: Arc<dyn manufaktio::Host>,
     command: Command,
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
@@ -247,7 +299,12 @@ fn dispatch(
         Command::Session(command) => {
             cmd::session::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
-        Command::Sync(args) => cmd::sync::run(dir, options, args).map(|r| (format.render(&r), 0)),
+        Command::Sync(args) => {
+            cmd::sync::run(dir, host, options, args).map(|r| (format.render(&r), 0))
+        }
+        Command::SignIn(args) => {
+            cmd::sign_in::run(dir, host, options, args).map(|r| (format.render(&r), 0))
+        }
         Command::Prime => cmd::prime::run(dir, options).map(|r| (format.render(&r), 0)),
         Command::MergeGate(args) => cmd::merge_gate::run(dir, args, format),
         Command::Genesis(command) => return cmd::genesis::run(dir, command, format),

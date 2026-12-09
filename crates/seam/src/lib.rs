@@ -14,7 +14,10 @@ mod tickets;
 mod usage;
 mod wrong_space;
 
-pub use engine::{set_relay, set_relay_from_env, set_session_relay, Engine, Error, Options};
+pub use engine::{
+    clear_manufaktio, record_sign_in, set_manufaktio, set_relay, set_relay_from_env,
+    set_session_relay, Engine, Error, Options,
+};
 pub use init::{init, init_with, Init};
 pub use migrate::MigrateOptions;
 pub use nexus_flow_migrate::command::CommandError as MigrateError;
@@ -29,7 +32,9 @@ pub use nexus_flow_store::decisions::{
     Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, Linked, NewDecision,
     Subject, SubjectKind,
 };
-pub use nexus_flow_store::device::{NotARelayUrl, RelayUrl, SettingsError};
+pub use nexus_flow_store::device::{
+    DeviceSettings, Manufaktio, NotARelayUrl, RelayUrl, SettingsError, SignIn,
+};
 pub use nexus_flow_store::device_join::{
     DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining,
 };
@@ -73,6 +78,7 @@ pub use nexus_flow_store::tickets::{
     NewNote, NewReference, NewTicket, NewWork, NextPage, Note, Reference, RootOutcome, Ticket,
     TicketClose, TicketError, TicketQuery, TicketRequest, TicketUpdate, V1Change, WorkLink,
 };
+pub use nexus_flow_store::token_relay::RelayError;
 pub use usage::ModuleUsage;
 pub use wrong_space::coordination_wrong_space;
 

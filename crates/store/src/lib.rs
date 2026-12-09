@@ -12,6 +12,7 @@ pub mod data_dir;
 pub mod decisions;
 mod derived;
 pub mod device;
+pub mod device_account;
 pub mod device_join;
 mod git;
 pub mod goals;
@@ -36,5 +37,6 @@ pub mod sync;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod tickets;
+pub mod token_relay;
 pub mod write;
 pub mod write_once;

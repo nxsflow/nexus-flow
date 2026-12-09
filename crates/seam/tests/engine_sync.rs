@@ -16,7 +16,9 @@ use std::thread;
 use std::time::Duration;
 
 use common::{block_on, options, scratch};
-use nexus_flow_seam::{set_relay, Engine, Error, RelayUrl, SyncError};
+use nexus_flow_seam::{
+    record_sign_in, set_manufaktio, set_relay, Engine, Error, RelayUrl, SignIn, SyncError,
+};
 use nexus_flow_store::space::init;
 
 /// A relay that accepts every connection, counts it and never answers.
@@ -85,5 +87,23 @@ fn sync_status_reads_the_local_database_without_the_network() {
     assert_eq!(status.synced_at, None);
     thread::sleep(Duration::from_millis(500));
     assert_eq!(connections.load(Ordering::SeqCst), 0, "status went online");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn sync_status_says_whether_the_manufaktio_sign_in_holds_from_the_last_renewal() {
+    let base = scratch("engine-sync-sign-in");
+    let setup = options(&base.join("data"));
+    block_on(init(&base.join("repo"), &setup.data, setup.keys.clone())).unwrap();
+    let status = block_on(Engine::sync_status_with(&base.join("repo"), setup.clone())).unwrap();
+    assert_eq!(status.sign_in, None, "no manufakt.io sign-in, no sign_in");
+
+    set_manufaktio(&setup, "staging").unwrap();
+    let status = block_on(Engine::sync_status_with(&base.join("repo"), setup.clone())).unwrap();
+    assert_eq!(status.sign_in, Some(SignIn::SignedIn));
+
+    record_sign_in(&setup, SignIn::Required).unwrap();
+    let status = block_on(Engine::sync_status_with(&base.join("repo"), setup)).unwrap();
+    assert_eq!(status.sign_in, Some(SignIn::Required));
     fs::remove_dir_all(&base).unwrap();
 }

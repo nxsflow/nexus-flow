@@ -8,7 +8,7 @@ mod common;
 use std::fs;
 
 use common::{data_dir, scratch};
-use nexus_flow_store::device::{DeviceSettings, RelayUrl};
+use nexus_flow_store::device::{DeviceSettings, Manufaktio, RelayUrl, SignIn};
 
 #[test]
 fn a_fresh_data_directory_has_no_relay_and_never_synced() {
@@ -32,6 +32,7 @@ fn a_relay_written_is_read_back_from_the_data_directory() {
     let settings = DeviceSettings {
         relay: Some(relay.clone()),
         synced_at: Some(1_795_000_000),
+        manufaktio: None,
     };
     settings.write(&data).unwrap();
 
@@ -71,5 +72,45 @@ fn a_settings_file_with_an_unknown_key_is_refused() {
     let refused = DeviceSettings::read(&data).unwrap_err();
 
     assert!(refused.to_string().contains("colour"), "{refused}");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn the_manufaktio_stage_and_the_last_renewal_are_read_back_from_device_toml() {
+    let base = scratch("settings-manufaktio");
+    let data = data_dir(&base.join("data"));
+    let settings = DeviceSettings {
+        relay: None,
+        synced_at: None,
+        manufaktio: Some(Manufaktio {
+            stage: "staging".to_owned(),
+            sign_in: Some(SignIn::Required),
+        }),
+    };
+
+    settings.write(&data).unwrap();
+    let text = fs::read_to_string(data.settings()).unwrap();
+
+    assert!(text.contains("[manufaktio]"), "{text}");
+    assert!(text.contains("stage = \"staging\""), "{text}");
+    assert!(text.contains("sign_in = \"required\""), "{text}");
+    assert_eq!(DeviceSettings::read(&data).unwrap(), settings);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_sign_in_state_nxs_does_not_know_is_refused() {
+    let base = scratch("settings-sign-in-unknown");
+    let data = data_dir(&base.join("data"));
+    data.open().unwrap();
+    fs::write(
+        data.settings(),
+        "[manufaktio]\nstage = \"prod\"\nsign_in = \"maybe\"\n",
+    )
+    .unwrap();
+
+    let err = DeviceSettings::read(&data).unwrap_err();
+
+    assert!(err.to_string().contains("sign_in"), "{err}");
     fs::remove_dir_all(&base).unwrap();
 }

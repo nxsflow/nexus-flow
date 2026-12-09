@@ -25,7 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use nocentraldb::{Connection, SpaceModel};
 
 use crate::data_dir::DataDir;
-use crate::device::{DeviceSettings, RelayUrl, SettingsError};
+use crate::device::{DeviceSettings, Manufaktio, RelayUrl, SettingsError, SignIn};
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::{RunAs, SessionFiles};
 use crate::open::{DeviceKeys, InitError, Network};
@@ -47,6 +47,9 @@ pub struct SyncStatus {
     pub member: Option<String>,
     /// The relay the database syncs through; `None` in island mode.
     pub relay: Option<RelayUrl>,
+    /// Whether the device's sign-in to manufakt.io holds, from what the last renewal of its relay
+    /// token recorded; `None` on a member that does not sync through manufakt.io's relay.
+    pub sign_in: Option<SignIn>,
     /// This member's changes no relay has confirmed yet.
     pub unconfirmed: u64,
     /// When a sync last found nothing behind or unconfirmed, in seconds since the Unix epoch.
@@ -125,6 +128,9 @@ pub enum SyncError {
     TimedOut(Behind),
     /// The relay refused changes of these spaces: they stay on this device.
     Refused(Vec<SpaceRefused>),
+    /// The token-gated relay's function answered that the person must sign in again, so the
+    /// member's changes cannot reach the relay (RFC 0001, "When the sign-in lapses").
+    SignInRequired,
 }
 
 impl fmt::Display for SyncError {
@@ -135,6 +141,9 @@ impl fmt::Display for SyncError {
                 "no relay is set, so the space stays on this device in island mode; nxs sync --relay <url> sets one",
             ),
             SyncError::TimedOut(behind) => write!(f, "sync timed out: {behind}"),
+            SyncError::SignInRequired => f.write_str(
+                "the sign-in to the relay's backend is gone, so no relay token can be had: run nxs sign-in again",
+            ),
             SyncError::Refused(refused) => {
                 f.write_str("the relay refused changes, which stay on this device and reach no other member")?;
                 for space in refused {
@@ -169,6 +178,39 @@ impl From<SettingsError> for SyncError {
 pub fn set_relay(data: &DataDir, relay: &RelayUrl) -> Result<(), SettingsError> {
     let mut settings = DeviceSettings::read(data)?;
     settings.relay = Some(relay.clone());
+    settings.write(data)
+}
+
+/// Records the device's sign-in to manufakt.io at `stage` in its settings in `data`; the time of
+/// the last sync is kept, and no renewal has run yet. The device's relay becomes the stage's,
+/// which only a token-gated relay function reaches (`crate::token_relay`), so the fixed relay is
+/// cleared: a plain open of the database then connects to no relay without a token.
+pub fn set_manufaktio(data: &DataDir, stage: &str) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read(data)?;
+    settings.relay = None;
+    settings.manufaktio = Some(Manufaktio {
+        stage: stage.to_owned(),
+        sign_in: None,
+    });
+    settings.write(data)
+}
+
+/// Removes the device's sign-in to manufakt.io from its settings in `data`, as `nxs sign-out`
+/// does; the relay and the time of the last sync are kept.
+pub fn clear_manufaktio(data: &DataDir) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read(data)?;
+    settings.manufaktio = None;
+    settings.write(data)
+}
+
+/// Records what a renewal of the device's relay token found, when the device is signed in to
+/// manufakt.io; a device that is not keeps its settings as they are. Written only when it changes.
+pub fn record_sign_in(data: &DataDir, sign_in: SignIn) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read(data)?;
+    match &mut settings.manufaktio {
+        Some(m) if m.sign_in != Some(sign_in) => m.sign_in = Some(sign_in),
+        _ => return Ok(()),
+    }
     settings.write(data)
 }
 
@@ -225,12 +267,15 @@ pub async fn sync(
 /// and no sync is recorded: those changes never leave this device. A database opened without a
 /// relay, in island mode, has nothing to wait for, and it ends in [`SyncError::NoRelay`].
 pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<SyncStatus, SyncError> {
-    if opened.relay().is_none() {
+    if opened.relay().is_none() && opened.token().is_none() {
         return Err(SyncError::NoRelay);
     }
     let deadline = timeout.map(|t| Instant::now() + t);
     let mut stuck = Stuck::default();
     loop {
+        if opened.token().is_some_and(|t| t.sign_in_required()) {
+            return Err(SyncError::SignInRequired);
+        }
         let behind = behind(opened).await?;
         if stuck.reopen(behind.as_ref()) && opened.reopen().await? {
             stuck = Stuck::default();
@@ -262,7 +307,7 @@ pub(crate) async fn confirm(
     opened: &mut Opened,
     timeout: Option<Duration>,
 ) -> Result<(), SyncError> {
-    if opened.relay().is_none() {
+    if opened.relay().is_none() && opened.token().is_none() {
         return Err(SyncError::NoRelay);
     }
     let deadline = timeout.map(|t| Instant::now() + t);
@@ -390,7 +435,8 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
     let settings = DeviceSettings::read_file(&settings_file(opened))?;
     Ok(SyncStatus {
         member: member(opened).await?,
-        relay: settings.relay,
+        relay: settings.relay.clone(),
+        sign_in: settings.sign_in(),
         unconfirmed: opened.db().sync().current().unconfirmed,
         synced_at: settings.synced_at,
         refused: refused(opened),

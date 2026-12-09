@@ -39,6 +39,20 @@ impl Relay {
         Relay::start(Options::new().allow_identity(identity))
     }
 
+    /// A relay that creates a space only for an account that presents an admission it signed, as
+    /// manufakt.io's relay does with the admissions its backend signs (RFC 0001, "Sync").
+    pub fn admitting() -> Relay {
+        Relay::start(Options::new().admit_any())
+    }
+
+    /// An admission for the account `identity`, which [`Relay::admitting`] takes: what a fake
+    /// backend's `relayApi.admission` answers.
+    pub fn admission(&self, identity: &str) -> Result<String, String> {
+        let fetch = self.relay.admissions();
+        let ready = fetch(identity.to_owned());
+        ready.into_inner().map_err(|e| e.to_string())
+    }
+
     fn start(options: Options) -> Relay {
         Relay {
             relay: TestRelay::start(options).expect("the test relay starts"),

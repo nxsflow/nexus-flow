@@ -3233,9 +3233,13 @@ dependencies = [
 name = "nxs-v2"
 version = "0.700.0"
 dependencies = [
+ "apple-native-keyring-store",
+ "base64",
  "chrono",
  "clap",
  "flate2",
+ "getrandom 0.4.3",
+ "keyring-core",
  "minisign",
  "minisign-verify",
  "nexus-flow-seam",
@@ -3247,6 +3251,9 @@ dependencies = [
  "toml",
  "ulid",
  "ureq",
+ "url",
+ "windows-native-keyring-store",
+ "zbus-secret-service-keyring-store",
 ]
 
 [[package]]

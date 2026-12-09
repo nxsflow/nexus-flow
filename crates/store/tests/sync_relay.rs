@@ -79,6 +79,7 @@ fn setting_the_relay_keeps_the_last_sync_and_leaves_nexus_flow_toml_alone() {
     DeviceSettings {
         relay: None,
         synced_at: Some(7),
+        manufaktio: None,
     }
     .write(&data)
     .unwrap();

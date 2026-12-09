@@ -1,6 +1,7 @@
 //! `nxs sync` (RFC 0001, "Sync"; "Public surfaces this RFC brings"): `--relay <url>` stores the
 //! device's relay in the data directory, never in `nexus-flow.toml`; `--status` prints `member`,
-//! `relay`, `unconfirmed`, `synced_at` and `refused` from the local database without the network;
+//! `relay`, `sign_in`, `unconfirmed`, `synced_at` and `refused` from the local database without
+//! the network;
 //! a plain command never waits for sync; `--watch` keeps the database open.
 //!
 //! The relay here is a TCP listener that counts connections and never answers; `sync_relay.rs`
@@ -130,12 +131,14 @@ fn status_prints_member_relay_unconfirmed_synced_at_and_refused_without_the_netw
     let at = |key: &str| text.find(&format!("\"{key}\":")).expect(key);
     assert!(
         at("member") < at("relay")
-            && at("relay") < at("unconfirmed")
+            && at("relay") < at("sign_in")
+            && at("sign_in") < at("unconfirmed")
             && at("unconfirmed") < at("synced_at")
             && at("synced_at") < at("refused"),
         "{text}"
     );
-    assert_eq!(status.as_object().unwrap().len(), 5, "{text}");
+    assert_eq!(status.as_object().unwrap().len(), 6, "{text}");
+    assert!(status["sign_in"].is_null(), "{status}");
     assert_eq!(status["member"].as_str().map(str::len), Some(64));
     assert_eq!(status["relay"], relay.url.as_str());
     assert!(status["unconfirmed"].as_u64().unwrap() > 0, "{status}");
@@ -318,5 +321,24 @@ fn sync_without_a_relay_is_a_validation_error_that_names_relay() {
     assert_eq!(json(&out)["error"]["kind"], "validation");
     let msg = json(&out)["error"]["msg"].as_str().unwrap().to_owned();
     assert!(msg.contains("nxs sync --relay <url>"), "{msg}");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn status_reports_sign_in_from_the_last_renewal_on_a_device_signed_in_to_manufaktio() {
+    let (base, repo) = repository("sync-status-sign-in");
+    let options = common::options(&base.join("data"));
+    nexus_flow_seam::set_manufaktio(&options, "staging").unwrap();
+
+    let out = nxs(&base, &repo, &["sync", "--status"]);
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    assert_eq!(json(&out)["sign_in"], "signed_in");
+    assert_eq!(json(&out)["relay"], "wss://sync.staging.manufakt.io/");
+
+    nexus_flow_seam::record_sign_in(&options, nexus_flow_seam::SignIn::Required).unwrap();
+    let out = nxs(&base, &repo, &["sync", "--status"]);
+    assert_eq!(json(&out)["sign_in"], "required");
+    let md = nxs(&base, &repo, &["sync", "--status", "--md"]);
+    assert!(stdout(&md).contains("nxs sign-in"), "{}", stdout(&md));
     fs::remove_dir_all(&base).unwrap();
 }

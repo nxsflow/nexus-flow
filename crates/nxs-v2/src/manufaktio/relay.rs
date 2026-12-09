@@ -1,0 +1,178 @@
+//! The relay function `nxs` passes to `Engine::with_relay` on a device signed in to manufakt.io
+//! (RFC 0001, "Sync", **A token-gated relay.**, **The backend's three calls.**; NXS-403): before
+//! each connect it gives the stage's relay URL with a relay token from `relayApi.token` as
+//! `?access_token=`, keeping a token until 60 seconds before it ends; the admission function asks
+//! `relayApi.admission`. A token goes only to the relay of the stage the device signed in to.
+//!
+//! A 403 from `relayApi.token`, a refresh the broker refuses, or no refresh token in the key store
+//! means the person must sign in again: the function answers `SignInRequired`, and it records
+//! `sign_in = "required"` in `device.toml`, so `nxs sync --status` reports it without the
+//! network. A 503, a 500 or an unreachable backend answers `Unavailable`, which the SDK tries
+//! again after its backoff.
+//!
+//! The backend is asked over blocking HTTP on a thread of its own, so the SDK's sync thread is
+//! never blocked, and the SDK's 30 s bound on each call still holds.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use nexus_flow_seam::{record_sign_in, Options, RelayError, SignIn};
+use serde_json::json;
+
+use super::backend::BackendError;
+use super::tokens::{CallError, Signed};
+use super::{Host, Stage};
+
+/// How long before its end a relay token is no longer used, in milliseconds.
+const MARGIN_MS: u64 = 60_000;
+
+/// The relay token of a signed-in device, and where to record what its renewal found.
+pub struct RelayToken {
+    signed: Signed,
+    options: Options,
+    cached: Mutex<Option<(String, u64)>>,
+}
+
+impl RelayToken {
+    /// The relay token of the device signed in to `stage`, whose settings `options` names.
+    pub fn new(host: Arc<dyn Host>, stage: Stage, options: Options) -> Arc<RelayToken> {
+        Arc::new(RelayToken {
+            signed: Signed::new(host, stage),
+            options,
+            cached: Mutex::new(None),
+        })
+    }
+
+    /// The relay function: the stage's relay URL with a fresh token.
+    pub fn url(self: &Arc<Self>) -> impl Future<Output = Result<String, RelayError>> {
+        let token = Arc::clone(self);
+        off_thread(move || token.url_now())
+    }
+
+    /// The admission function: an admission for the account `identity`.
+    pub fn admission(
+        self: &Arc<Self>,
+        identity: String,
+    ) -> impl Future<Output = Result<String, RelayError>> {
+        let token = Arc::clone(self);
+        off_thread(move || {
+            let answer = token
+                .signed
+                .call("relayApi.admission", Some(json!({ "identity": identity })))
+                .map_err(lapse)?;
+            answer["admission"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or(RelayError::Unavailable)
+        })
+    }
+
+    fn url_now(&self) -> Result<String, RelayError> {
+        let answer = self.token();
+        let sign_in = match &answer {
+            Ok(_) => Some(SignIn::SignedIn),
+            Err(RelayError::SignInRequired) => Some(SignIn::Required),
+            Err(RelayError::Unavailable) => None,
+        };
+        if let Some(sign_in) = sign_in {
+            let _ = record_sign_in(&self.options, sign_in);
+        }
+        let token = answer?;
+        let encoded: String = url::form_urlencoded::byte_serialize(token.as_bytes()).collect();
+        Ok(format!(
+            "{}?access_token={encoded}",
+            self.signed.stage().relay
+        ))
+    }
+
+    /// A relay token that holds for at least another minute: the cached one, or a new one.
+    fn token(&self) -> Result<String, RelayError> {
+        let now = now_ms();
+        if let Some((token, ends)) = self.cached.lock().unwrap().clone() {
+            if fresh(ends, now) {
+                return Ok(token);
+            }
+        }
+        let answer = self.signed.call("relayApi.token", None).map_err(lapse)?;
+        let token = answer["accessToken"]
+            .as_str()
+            .ok_or(RelayError::Unavailable)?
+            .to_owned();
+        let ends = answer["expiresAt"].as_u64().unwrap_or(0);
+        *self.cached.lock().unwrap() = Some((token.clone(), ends));
+        Ok(token)
+    }
+}
+
+/// Whether a token that ends at `ends` holds at `now` for at least [`MARGIN_MS`] more.
+fn fresh(ends: u64, now: u64) -> bool {
+    now.saturating_add(MARGIN_MS) < ends
+}
+
+/// What a failed call means for the relay: sign in again, or try again later.
+fn lapse(e: CallError) -> RelayError {
+    match e {
+        CallError::SignInRequired(_) | CallError::KeyStore(_) => RelayError::SignInRequired,
+        CallError::Backend(BackendError::Status(403, _)) => RelayError::SignInRequired,
+        CallError::Unavailable(_) | CallError::Backend(_) => RelayError::Unavailable,
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The result of `work`, run on a thread of its own, as a future.
+fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> impl Future<Output = T> {
+    let slot = Arc::new(Mutex::new((None, None::<Waker>)));
+    let filled = Arc::clone(&slot);
+    thread::spawn(move || {
+        let value = work();
+        let mut slot = filled.lock().unwrap();
+        slot.0 = Some(value);
+        if let Some(waker) = slot.1.take() {
+            waker.wake();
+        }
+    });
+    OffThread { slot }
+}
+
+struct OffThread<T> {
+    slot: Arc<Mutex<(Option<T>, Option<Waker>)>>,
+}
+
+impl<T> Future for OffThread<T> {
+    type Output = T;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
+        let mut slot = self.slot.lock().unwrap();
+        match slot.0.take() {
+            Some(value) => Poll::Ready(value),
+            None => {
+                slot.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_is_kept_until_sixty_seconds_before_it_ends() {
+        let ends = 1_000_000;
+        assert!(fresh(ends, ends - 60_001));
+        assert!(!fresh(ends, ends - 60_000));
+        assert!(!fresh(ends, ends + 1));
+    }
+}
