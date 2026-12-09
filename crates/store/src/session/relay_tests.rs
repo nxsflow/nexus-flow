@@ -2,7 +2,8 @@
 //! leaves every space its member holds, the ad-hoc space pm gave it included, waits on the
 //! session's relay until its writes are confirmed, and only then deletes the database and keys.
 //! A wait that times out keeps them, and a member that is the last admin of a space it holds
-//! leaves nothing.
+//! leaves nothing. pm, once it has removed its role session, which deletes the ad-hoc space it
+//! emptied (NXS-374), ends cleanly.
 //!
 //! The device adds pm, pm adds a role session, which gives it an ad-hoc space (NXS-342), and
 //! every member syncs through NoCentralDB's in-process test relay.
@@ -239,4 +240,30 @@ fn the_last_admin_of_a_space_it_holds_leaves_nothing_and_is_refused() {
     .unwrap();
     assert_eq!(status.unconfirmed, 0, "pm wrote its leaving");
     assert!(SessionFiles::of(&f.agents, &f.pm).folder.exists());
+}
+
+#[test]
+fn pm_that_removed_its_session_ends_and_its_ad_hoc_space_is_gone() {
+    let f = Factory::new("session-end-pm-removed");
+    let coder = f.member(&f.coder);
+    let pm = f.session(&f.pm);
+    assert_eq!(
+        block_on(ad_hoc::held(&pm)).unwrap().len(),
+        1,
+        "pm gave no ad-hoc space"
+    );
+    block_on(members::remove(&pm, &coder)).unwrap();
+    assert!(
+        block_on(ad_hoc::held(&pm)).unwrap().is_empty(),
+        "the ad-hoc space pm emptied is still one"
+    );
+    drop(pm);
+
+    let ended = block_on(end(f.session(&f.pm), Some(WAIT))).unwrap();
+
+    assert_eq!(ended.session, f.pm);
+    assert!(
+        !SessionFiles::of(&f.agents, &f.pm).folder.exists(),
+        "the database and keys were kept"
+    );
 }

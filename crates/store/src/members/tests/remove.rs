@@ -1,13 +1,17 @@
 //! Removing a member (RFC 0001, "Ending a session's member"): an admin removes it from every open
 //! space it is a member of. Its `spaceMember` record stays, so that who wrote what stays readable
 //! (RFC 0001, "Who decided"), and a member added again gets its record back with the new role.
+//! A remove that empties the session's ad-hoc space deletes every object in it (NXS-374).
 
 use std::fs;
 use std::path::PathBuf;
 
+use nocentraldb::{AddMember, Invitation, Role};
+
 use super::{block_on, data_dir, keys, role_files, scratch};
 use crate::data_dir::DataDir;
-use crate::members::{self, Member, MemberError};
+use crate::id::SpaceId;
+use crate::members::{self, ad_hoc, Member, MemberError};
 use crate::opened::{self, Opened};
 use crate::space::init;
 use crate::testing;
@@ -65,11 +69,38 @@ impl Repo {
     fn remove(&self, member: &str) -> Result<Member, MemberError> {
         block_on(members::remove(&self.open(), member))
     }
-}
 
-impl Drop for Repo {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
+    /// The ids of the ad-hoc spaces the device's database holds.
+    fn ad_hoc(&self) -> Vec<SpaceId> {
+        let opened = self.open();
+        block_on(ad_hoc::held(&opened))
+            .unwrap()
+            .iter()
+            .map(|space| SpaceId(space.id()))
+            .collect()
+    }
+
+    /// How many objects of `collection` the ad-hoc space `id` holds, found through `index`, whose
+    /// equality prefix is empty; deleted ones are left out.
+    fn objects(&self, id: &SpaceId, collection: &str, index: &str) -> usize {
+        let opened = self.open();
+        let space = block_on(opened.copy(id)).unwrap().expect("a held space");
+        block_on(opened.find_in(&space, collection, index, Vec::new()))
+            .unwrap()
+            .len()
+    }
+
+    /// Adds the member `invitation` names to the ad-hoc space `id` as a reader, beside the
+    /// session nexus-flow added there.
+    fn add_beside(&self, id: &SpaceId, invitation: &str) {
+        let opened = self.open();
+        let space = block_on(opened.copy(id)).unwrap().expect("a held space");
+        let invitation: Invitation = invitation.parse().unwrap();
+        let options = AddMember {
+            role: Role::Reader,
+            fingerprint: None,
+        };
+        block_on(space.members().add(&invitation, options)).unwrap();
     }
 }
 
@@ -148,4 +179,42 @@ fn a_member_that_is_not_an_admin_is_refused_and_nothing_changes() {
 
     assert!(matches!(err, MemberError::NotAdmin { .. }), "{err:?}");
     assert_eq!(repo.list(), before);
+}
+
+#[test]
+fn a_remove_that_empties_the_ad_hoc_space_deletes_its_marker_and_records() {
+    let repo = Repo::new("member-remove-ad-hoc");
+    let added = repo.add(&repo.agent("coder"), "coder");
+    let spaces = repo.ad_hoc();
+    assert_eq!(spaces.len(), 1, "the add gave no ad-hoc space");
+    let space = spaces[0];
+
+    let removed = repo.remove(&added.member).unwrap();
+
+    assert_eq!(removed, added, "remove reports the member as it was");
+    assert!(repo.ad_hoc().is_empty(), "the ad-hoc space is still one");
+    assert_eq!(repo.objects(&space, "spaceKind", "byKind"), 0, "the marker");
+    assert_eq!(
+        repo.objects(&space, "spaceMember", "byTag"),
+        0,
+        "the record"
+    );
+}
+
+#[test]
+fn a_remove_that_leaves_another_member_keeps_the_ad_hoc_space() {
+    let repo = Repo::new("member-remove-ad-hoc-kept");
+    let added = repo.add(&repo.agent("coder"), "coder");
+    let space = repo.ad_hoc()[0];
+    repo.add_beside(&space, &repo.agent("beside"));
+
+    repo.remove(&added.member).unwrap();
+
+    assert_eq!(repo.ad_hoc(), vec![space], "the ad-hoc space was deleted");
+    assert_eq!(repo.objects(&space, "spaceKind", "byKind"), 1, "the marker");
+    assert_eq!(
+        repo.objects(&space, "spaceMember", "byTag"),
+        1,
+        "the record"
+    );
 }
