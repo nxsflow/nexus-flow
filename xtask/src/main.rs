@@ -2,6 +2,7 @@
 //! `.cargo/config.toml`). Houses the version + changelog tooling so the core workflow
 //! stays single-toolchain (Rust only). Spec §4.
 
+mod alpha_notes;
 mod cache;
 mod changelog;
 mod changes;
@@ -14,7 +15,6 @@ mod facade;
 mod fragments;
 mod layering;
 mod macos_tests;
-mod alpha_notes;
 mod next_version;
 mod platforms;
 mod release_version;

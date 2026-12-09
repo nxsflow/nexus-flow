@@ -339,7 +339,10 @@ fn the_notes_of_an_alpha_hold_its_fragments_as_they_stand_at_the_head() {
         notes.starts_with("Alpha, not on any update channel. Previous alpha: v0.700.0-alpha.1.\n"),
         "{notes}"
     );
-    assert!(notes.contains("## Fixes\n\n### NXS-356\n\nA summary.\n"), "{notes}");
+    assert!(
+        notes.contains("## Fixes\n\n### NXS-356\n\nA summary.\n"),
+        "{notes}"
+    );
     assert!(!notes.contains("## Features"), "{notes}");
 }
 

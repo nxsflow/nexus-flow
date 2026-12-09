@@ -93,7 +93,9 @@ fn the_first_alpha_names_no_previous_and_a_type_without_fragments_has_no_heading
     let notes = render(None, &fragments);
 
     assert!(
-        notes.starts_with("Alpha, not on any update channel. Previous alpha: none.\n\n## Features\n"),
+        notes.starts_with(
+            "Alpha, not on any update channel. Previous alpha: none.\n\n## Features\n"
+        ),
         "{notes}"
     );
     assert!(!notes.contains("## Fixes"), "{notes}");
