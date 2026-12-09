@@ -10,9 +10,10 @@
 //! bump, so the tool's adequacy verdict is authoritative) or report-only (no version bump yet, so
 //! the API may legitimately be ahead of the last tag — surface drift without failing the PR).
 //!
-//! **Baseline (documented):** the highest release tag `vX.Y.Z` whose version is ≤ the current
-//! workspace version — i.e. the last release we promised compatibility against. The bump axis is
-//! that tag → the current version. See `select_baseline`.
+//! **Baseline (documented):** the highest release tag `vX.Y.Z` of the seam's line (at or above
+//! [`LINE_START`]) whose version is ≤ the current workspace version — i.e. the last release we
+//! promised compatibility against. The bump axis is that tag → the current version. See
+//! `line_baseline` and `select_baseline`.
 //!
 //! **Trigger:** runs on PRs, `main`, and `v*` tags. On an ordinary feature PR the workspace
 //! version equals the last tag (axis `None`) → report-only; the fail-closed gate fires on the
@@ -48,33 +49,18 @@ pub struct ConsumedSurface {
 /// Every library surface a consumer pins by git tag and compiles against (spec §4.4) — the ONE
 /// list, so the gate's reach and the changelog rule's reach are the same set by construction.
 ///
-/// All three are pinned in lockstep and all three are public library API:
-///
-/// ```text
-/// app-foundations/Cargo.toml
-///   nexus-flow-facade = { …, tag = "v0.42.0" }
-///   nexus-chat        = { …, tag = "v0.42.0", default-features = false }
-///   nexus-memory      = { …, tag = "v0.42.0" }
-/// ```
-///
-/// Guarding only `crates/facade` was the gap `6j6v.a7ce` closes: on 2026-08-03 the COMPILER (not
-/// the release notes) found that `nexus_chat::orchestration::WorkflowStartRequest` had gained
-/// fields in v0.41.0 — a break for anyone constructing it — because no gate was watching that
-/// package.
-pub const CONSUMED_SURFACES: &[ConsumedSurface] = &[
-    ConsumedSurface {
-        package: "nexus-flow-facade",
-        dir: "crates/facade/",
-    },
-    ConsumedSurface {
-        package: "nexus-chat",
-        dir: "crates/chat/",
-    },
-    ConsumedSurface {
-        package: "nexus-memory",
-        dir: "crates/memory/",
-    },
-];
+/// v2's seam, `nexus-flow-facade`, is the only crate an embedder links (RFC 0001, "The library
+/// seam"). v1's `nexus-chat` and `nexus-memory` surfaces ship from `main` only, where their own
+/// gate keeps watching them (NXS-194).
+pub const CONSUMED_SURFACES: &[ConsumedSurface] = &[ConsumedSurface {
+    package: "nexus-flow-facade",
+    dir: "crates/facade/",
+}];
+
+/// The first version of the seam's line (RFC 0001: the same crate name in a new major version).
+/// A release tag below it is v1's facade, another crate under the same name, so it is never a
+/// baseline; until the line's first plain release the gate has nothing to compare (NXS-194).
+pub const LINE_START: &str = "0.700.0";
 
 /// Directories OUTSIDE the consumed surfaces whose BEHAVIOUR is nonetheless part of what those
 /// surfaces promise, so a diff touching one obliges an explicit facade verdict just as a surface
@@ -216,6 +202,21 @@ pub fn select_baseline(tags: &[String], current: &str) -> Result<Option<Baseline
     }
 }
 
+/// [`select_baseline`] over the tags of the seam's own line, those at or above [`LINE_START`].
+pub fn line_baseline(tags: &[String], current: &str) -> Result<Option<Baseline>> {
+    let start = semver_components(LINE_START)?;
+    let on_line: Vec<String> = tags
+        .iter()
+        .filter(|tag| {
+            let version = tag.strip_prefix('v').unwrap_or(tag);
+            let core = version.split(['-', '+']).next().unwrap_or(version);
+            semver_components(core).is_ok_and(|key| key >= start)
+        })
+        .cloned()
+        .collect();
+    select_baseline(&on_line, current)
+}
+
 /// Decide the gate outcome from the bump axis and whether `cargo-semver-checks` passed. On a
 /// fail-closed axis (a forward bump) the tool's verdict is authoritative: a patch with a break
 /// (`tool_succeeded == false`) fails the build; a no-op patch passes. On a report-only axis (no
@@ -270,7 +271,7 @@ fn tool_available() -> bool {
 /// point), or `none` when there is no prior release tag. Used in CI logs and by humans.
 pub fn print_baseline(root: &Path) -> Result<()> {
     let current = workspace_version(root)?;
-    match select_baseline(&git_release_tags(root)?, &current)? {
+    match line_baseline(&git_release_tags(root)?, &current)? {
         Some(b) => println!(
             "baseline {} · axis {} · current {current}",
             b.tag,
@@ -288,10 +289,10 @@ pub fn print_baseline(root: &Path) -> Result<()> {
 /// rustdoc build, and a failure in any of them is the same verdict.
 pub fn semver_check(root: &Path) -> Result<()> {
     let current = workspace_version(root)?;
-    let Some(baseline) = select_baseline(&git_release_tags(root)?, &current)? else {
+    let Some(baseline) = line_baseline(&git_release_tags(root)?, &current)? else {
         println!(
-            "facade semver-check: no prior release tag at or below {current} — nothing to diff \
-             (first release on this line). Skipping."
+            "facade semver-check: no release tag from {LINE_START} up to {current} — nothing to \
+             diff (first release on this line). Skipping."
         );
         return Ok(());
     };
