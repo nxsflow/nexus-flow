@@ -4,7 +4,9 @@
 
 use super::screen::screen;
 use super::{ChangeRow, HistoryRecord};
-use crate::output::{Style, Zone};
+use crate::output::{Render, Style, Zone};
+use nexus_flow_facade::V1Value;
+use serde_json::json;
 
 /// One hour east of UTC, so 05:06Z is told as 06:06.
 const EAST: Zone = Zone::Fixed(3600);
@@ -299,7 +301,7 @@ fn a_change_name_is_cut_to_the_width() {
 /// `change` with the value `value`.
 fn with(value: &str, change: ChangeRow) -> ChangeRow {
     ChangeRow {
-        value: Some(value.to_owned()),
+        value: Some(V1Value::Text(value.to_owned()).into()),
         ..change
     }
 }
@@ -381,5 +383,80 @@ fn an_empty_value_shows_no_value() {
     assert!(
         text.contains("  2025-03-02 06:06  ana  title changed\n"),
         "{text}"
+    );
+}
+
+/// `change` with the list entry `value`, labelled `label`.
+fn with_entry(value: &str, label: Option<&str>, change: ChangeRow) -> ChangeRow {
+    ChangeRow {
+        value: Some(
+            V1Value::Entry {
+                value: value.to_owned(),
+                label: label.map(str::to_owned),
+            }
+            .into(),
+        ),
+        ..change
+    }
+}
+
+#[test]
+fn a_list_entry_is_its_value_and_label_in_json_and_on_the_screen() {
+    let at = "2025-03-02T05:06:07Z";
+    let labelled = with_entry(
+        "ana",
+        Some("work"),
+        applied("task/field/add/reviewers", "ana", at),
+    );
+    let bare = with_entry("ben", None, applied("task/field/add/reviewers", "ana", at));
+
+    assert_eq!(
+        serde_json::to_value(&labelled).unwrap()["value"],
+        json!({"value": "ana", "label": "work"})
+    );
+    assert_eq!(
+        serde_json::to_value(&bare).unwrap()["value"],
+        json!({"value": "ben"})
+    );
+    let first = applied("task/item/create/", "ana", "2025-03-01T05:06:07Z");
+    let text = screen(&moved(vec![first, labelled, bare]), &plain(80), EAST);
+    assert!(
+        text.contains("  2025-03-02 06:06  ana  custom field entry added  ana (work)\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  2025-03-02 06:06  ana  custom field entry added  ben\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn md_names_each_op_and_field_and_gives_the_value_as_json() {
+    let at = "2025-03-02T05:06:07Z";
+    let changes = vec![
+        applied("task/item/create/", "ana", at),
+        with("Queue writes", applied("task/item/set/title", "ana", at)),
+        with("1", applied("task/note/set/deleted", "ana", at)),
+        with_entry(
+            "ana",
+            Some("work"),
+            applied("task/field/add/reviewers", "ben", at),
+        ),
+        applied("task/edge/add/present", "ben", at),
+        with("x", op("odd-kind", "ben", at, "dropped")),
+    ];
+
+    let md = moved(changes).markdown();
+
+    assert!(
+        md.contains(&format!(
+            "- {at} ana: create (applied)\n\
+             - {at} ana: set title: \"Queue writes\" (applied)\n\
+             - {at} ana: set note.deleted: \"1\" (applied)\n\
+             - {at} ben: add field.reviewers: {{\"label\":\"work\",\"value\":\"ana\"}} (applied)\n\
+             - {at} ben: add edge.present (applied)\n\
+             - {at} ben: odd-kind: \"x\" (dropped)\n"
+        )),
+        "{md}"
     );
 }

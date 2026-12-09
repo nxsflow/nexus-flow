@@ -5,7 +5,7 @@
 //! author and time, fold into one "created" line. The value a change set (NXS-366) follows its
 //! name as the last column, on one line and cut to the width.
 
-use super::{ChangeRow, HistoryRecord};
+use super::{ChangeRow, HistoryRecord, ValueRow};
 use crate::output::{Style, Zone};
 
 /// The indent of a change's line.
@@ -77,7 +77,10 @@ fn row(change: &ChangeRow, name: &str, style: &Style, zone: Zone) -> Vec<String>
 /// The value a line shows after its change: the value the op wrote, on one line; none for the
 /// creation, which folds several ops, and for an op that wrote none or an empty one.
 fn value(change: &ChangeRow, name: &str) -> Option<String> {
-    let value = change.value.as_deref().filter(|_| name != "created")?;
+    let value = match change.value.as_ref().filter(|_| name != "created")? {
+        ValueRow::Text(text) => text,
+        ValueRow::Entry { value, .. } => value,
+    };
     let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
     (!value.is_empty()).then_some(value)
 }

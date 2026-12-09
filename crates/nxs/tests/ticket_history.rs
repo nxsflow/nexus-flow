@@ -173,9 +173,9 @@ fn history_md_lists_each_v1_op_with_its_author_and_time() {
         format!(
             "# {key} history\n\n\
              Moved from v1 as `ab.1`.\n\n\
-             - 2025-03-01T05:06:07Z ana: task/item/create/ (applied)\n\
-             - 2025-03-03T05:06:07Z ben: task/item/set/title: \"Retitled\" (applied)\n\
-             - 2025-03-04T05:06:07Z ben: task/item/set/title: \"Retitled\" (noEffect)\n\n\
+             - 2025-03-01T05:06:07Z ana: create (applied)\n\
+             - 2025-03-03T05:06:07Z ben: set title: \"Retitled\" (applied)\n\
+             - 2025-03-04T05:06:07Z ben: set title: \"Retitled\" (noEffect)\n\n\
              The changes made in v2 wait for R6 (who signed a change).\n"
         )
     );

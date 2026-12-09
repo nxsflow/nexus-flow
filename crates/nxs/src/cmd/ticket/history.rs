@@ -12,7 +12,7 @@
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_facade::{DataDirError, History, Options, V1Change};
+use nexus_flow_facade::{DataDirError, History, Options, V1Change, V1Value};
 use serde::Serialize;
 
 use crate::block_on::block_on;
@@ -51,7 +51,29 @@ struct ChangeRow {
     site: String,
     outcome: String,
     /// The value the op wrote, as v1's `--json` gives the field; `None` when it wrote none.
-    value: Option<String>,
+    value: Option<ValueRow>,
+}
+
+/// The value a v1 op wrote, as v1's `--json` gave the field: a string, or a list field's entry
+/// as `{label, value}`, with `label` only when it is set.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+enum ValueRow {
+    Text(String),
+    Entry {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        value: String,
+    },
+}
+
+impl From<V1Value> for ValueRow {
+    fn from(value: V1Value) -> Self {
+        match value {
+            V1Value::Text(text) => ValueRow::Text(text),
+            V1Value::Entry { value, label } => ValueRow::Entry { label, value },
+        }
+    }
 }
 
 impl From<V1Change> for ChangeRow {
@@ -65,7 +87,7 @@ impl From<V1Change> for ChangeRow {
             lamport: c.lamport,
             site: c.site.to_string(),
             outcome: c.outcome,
-            value: c.value,
+            value: c.value.map(ValueRow::from),
         }
     }
 }
@@ -92,7 +114,7 @@ impl Render for HistoryRecord {
                 md.push_str(&format!("Moved from v1 as `{v1_id}`.\n\n"));
                 for c in changes {
                     let value = c.value.as_ref().map_or_else(String::new, |v| {
-                        format!(": {}", serde_json::Value::from(v.as_str()))
+                        format!(": {}", serde_json::to_string(v).unwrap_or_default())
                     });
                     md.push_str(&format!(
                         "- {} {}: {}{value} ({})\n",
