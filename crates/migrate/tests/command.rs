@@ -69,11 +69,11 @@ fn migrate_reports_the_complete_run_with_its_counts() {
 
     assert_eq!(report.state, ReportState::Complete);
     assert!(report.verified);
-    assert_eq!(report.workspace.path, ".nxs");
-    assert_eq!(report.workspace.id, WORKSPACE);
-    assert_eq!(report.workspace.prefix, "6j6v");
-    assert_eq!(report.workspace.plugin, "issue-tracker");
-    assert_eq!(report.workspace.schema, 9);
+    assert_eq!(report.workspace.as_ref().unwrap().path, ".nxs");
+    assert_eq!(report.workspace.as_ref().unwrap().id, WORKSPACE);
+    assert_eq!(report.workspace.as_ref().unwrap().prefix, "6j6v");
+    assert_eq!(report.workspace.as_ref().unwrap().plugin, "issue-tracker");
+    assert_eq!(report.workspace.as_ref().unwrap().schema, 9);
     let run = report.run.clone().expect("the run's id");
     let device = repo.device();
     let stored = block_on(replay::runs(&device, WORKSPACE)).unwrap();
@@ -206,9 +206,12 @@ fn from_moves_the_workspace_it_names() {
 
     let report = migrate(&command).unwrap();
 
-    assert_eq!(report.workspace.path, other.nxs().display().to_string());
-    assert_eq!(report.workspace.prefix, "k2p9");
-    assert_eq!(report.workspace.id, "other-replica");
+    assert_eq!(
+        report.workspace.as_ref().unwrap().path,
+        other.nxs().display().to_string()
+    );
+    assert_eq!(report.workspace.as_ref().unwrap().prefix, "k2p9");
+    assert_eq!(report.workspace.as_ref().unwrap().id, "other-replica");
     assert_eq!(report.counts.tickets, 2);
 }
 
@@ -238,17 +241,6 @@ fn neither_a_workspace_nor_decision_files_is_refused_with_nothing_to_migrate() {
 
     assert_eq!(moved.code(), Some("nothing_to_migrate"), "{moved}");
     assert_eq!(checked.code(), Some("nothing_to_migrate"), "{checked}");
-}
-
-#[test]
-fn decision_files_without_a_workspace_are_refused_without_a_public_code_yet() {
-    let repo = Repo::new("cmd-files-only", &[]);
-    std::fs::remove_dir_all(repo.v1.nxs()).unwrap();
-
-    let error = migrate(&command(&repo)).unwrap_err();
-
-    assert!(matches!(error, CommandError::DecisionFilesOnly), "{error}");
-    assert_eq!(error.code(), None);
 }
 
 #[test]

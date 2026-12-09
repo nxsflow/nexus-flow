@@ -115,7 +115,8 @@ pub enum Report {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MigrationReport {
     pub state: ReportState,
-    pub workspace: WorkspaceInfo,
+    /// The v1 workspace the run read; `None` for a run that moves decision files only.
+    pub workspace: Option<WorkspaceInfo>,
     pub space: String,
     /// The run's object id.
     pub run: Option<String>,

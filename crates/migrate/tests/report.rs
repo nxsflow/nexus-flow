@@ -19,7 +19,7 @@ fn workspace() -> WorkspaceInfo {
 fn report(reports: Vec<Report>) -> MigrationReport {
     MigrationReport {
         state: ReportState::Complete,
-        workspace: workspace(),
+        workspace: Some(workspace()),
         space: "space".to_owned(),
         run: Some("run".to_owned()),
         member: Some("member".to_owned()),

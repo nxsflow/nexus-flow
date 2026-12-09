@@ -75,13 +75,15 @@ fn no_space(e: Error) -> CliError {
 impl Render for Printed {
     fn markdown(&self) -> String {
         let r = &self.0;
-        let w = &r.workspace;
         let c = &r.counts;
         let mut out = format!("# nxs migrate: `{}`\n\n", state(r));
-        out.push_str(&format!(
-            "- workspace `{}`: `{}`, replica `{}`, prefix `{}`, plugin `{}`, schema {}\n",
-            w.path, w.id, w.replica, w.prefix, w.plugin, w.schema
-        ));
+        match &r.workspace {
+            Some(w) => out.push_str(&format!(
+                "- workspace `{}`: `{}`, replica `{}`, prefix `{}`, plugin `{}`, schema {}\n",
+                w.path, w.id, w.replica, w.prefix, w.plugin, w.schema
+            )),
+            None => out.push_str("- no v1 workspace: the decision files only\n"),
+        }
         out.push_str(&format!("- space `{}`\n", r.space));
         match (&r.run, &r.member, &r.tag) {
             (Some(run), member, tag) => out.push_str(&format!(

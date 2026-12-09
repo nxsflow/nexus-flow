@@ -272,7 +272,7 @@ async fn from_space(
 ) -> Result<MigrationReport, CommandError> {
     let mut report = MigrationReport {
         state: ReportState::Complete,
-        workspace: info(&read.workspace, shown),
+        workspace: Some(info(&read.workspace, shown)),
         space: replay::space_id(device)?,
         run: Some(run.id.clone()),
         member: Some(run.member.clone()),
@@ -421,7 +421,7 @@ async fn dry(
     reports.extend(read.probes.iter().cloned());
     let mut report = MigrationReport {
         state: ReportState::Checked,
-        workspace: info(&read.workspace, shown),
+        workspace: Some(info(&read.workspace, shown)),
         space: replay::space_id(device)?,
         run: None,
         member: None,

@@ -68,7 +68,7 @@ fn migrate_moves_the_workspace_and_reports_the_complete_run() {
     assert_eq!(report.state, MigrationReportState::Complete);
     assert!(report.verified);
     assert!(report.run.is_some());
-    assert_eq!(report.workspace.path, ".nxs");
+    assert_eq!(report.workspace.as_ref().unwrap().path, ".nxs");
     assert_eq!(
         (
             report.counts.tickets,
@@ -136,6 +136,9 @@ fn from_names_a_workspace_outside_the_repository() {
 
     let report = block_on(engine(&repo, &options).migrate(from)).unwrap();
 
-    assert_eq!(report.workspace.path, elsewhere.display().to_string());
+    assert_eq!(
+        report.workspace.as_ref().unwrap().path,
+        elsewhere.display().to_string()
+    );
     assert!(elsewhere.join("migrated.toml").is_file());
 }
