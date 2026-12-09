@@ -185,7 +185,7 @@ fn the_pinned_set_is_every_entry_point_that_validates_an_actor() {
     let covered: Vec<&str> = cases(root.path()).iter().map(|(name, _)| *name).collect();
     actor_contract::assert_every_entry_point_is_covered(
         "nexus-memory",
-        &nxs_test_support::verb_seam::crate_relative(env!("CARGO_MANIFEST_DIR"), "src"),
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &covered,
         &[],
     );

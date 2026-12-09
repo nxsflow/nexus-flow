@@ -24,8 +24,7 @@ It runs every check below, even after one has failed, and is red when any of the
 |---|---|
 | `cargo deny check` (config: `deny.toml`) | A RustSec advisory (vulnerability, unsound, unmaintained) or a yanked version, against any crate a shipped artifact links, under every feature. Dev-dependencies are excluded: they build tests, not artifacts. Also: a license outside the allow-list, `openssl-sys` in the graph, a crate from an unknown registry or git source. |
 | deny.toml exceptions (`cargo xtask deps exceptions` on its own) | An ignore entry in `deny.toml` whose reason does not start with `expires YYYY-MM-DD:`, names no board item, or whose date has passed. Also a `deny.toml` that does not set `unmaintained = "all"` and `unsound = "all"` under `[advisories]`: cargo-deny's own default for both checks only the workspace's direct dependencies. |
-| npm audit `agent-sidecar` (`cargo xtask deps npm-audit agent-sidecar` on its own) | Any `npm audit --omit=dev` advisory against the sidecar's production dependencies that `agent-sidecar/npm-audit.toml` does not record, or an invalid or expired entry there. An audit that could not reach the registry is red too. |
-| npm audit `npm/mcp` | The `@nexus-flow/mcp` runner shim gaining a runtime dependency without a lockfile to audit. Today it has none. |
+| npm audit `npm/mcp` (`cargo xtask deps npm-audit npm/mcp` on its own) | The `@nexus-flow/mcp` runner shim gaining a runtime dependency without a lockfile to audit, or, once it has one, any `npm audit --omit=dev` advisory against it that `npm/mcp/npm-audit.toml` does not record, or an invalid or expired entry there. An audit that could not reach the registry is red too. Today it has no runtime dependency. |
 
 Both workflows install one exact cargo-deny version (`tool: cargo-deny@<x.y.z>`), and a test in
 `xtask/src/deps.rs` keeps it that way. A new cargo-deny release can change what the gate checks:
@@ -114,7 +113,7 @@ ignore = [
 ```
 
 ```toml
-# agent-sidecar/npm-audit.toml (create it when the first npm exception is needed)
+# npm/mcp/npm-audit.toml (create it when the first npm exception is needed)
 ignore = [
     { id = "GHSA-xxxx-xxxx-xxxx", reason = "expires 2026-12-31: <why> (6j6v.xxxx)" },
 ]

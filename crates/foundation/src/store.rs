@@ -2964,8 +2964,8 @@ mod tests {
     /// The unit-level statement of the bug's mechanism: a SECOND handle over the same file writes,
     /// and the first handle — already open, never told — must still mint above it. Two handles in
     /// one process are the same divergence two processes have (each `Store` owns its own connection
-    /// and its own in-memory clock); the two-process proof this cannot fake lives in
-    /// `crates/cli/tests/lamport_clock_two_process.rs`.
+    /// and its own in-memory clock); the two-process proof this cannot fake ran v1's `nxf` and left
+    /// `v2` with it (NXS-194).
     #[test]
     fn a_handle_mints_above_what_a_sibling_handle_wrote_after_it_opened() {
         let tmp = tempfile::TempDir::new().unwrap();

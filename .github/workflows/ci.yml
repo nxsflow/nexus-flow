@@ -233,7 +233,7 @@ jobs:
           retention-days: 30
 
       # Docs-only? (NEX-36, NXS-410) Decided once here for the long jobs, which skip at job level on
-      # `docs_only=true`: the hosted macOS lane and the Windows platform gate. A skipped job starts no runner; this step's
+      # `docs_only=true`: the hosted macOS lane. A skipped job starts no runner; this step's
       # notice and job summary name them and say why, which a skipped check alone would not.
       # `quality-gates` keeps its own step, so the required check says by name what it skipped.
       - name: Docs-only change?
@@ -243,7 +243,7 @@ jobs:
         env:
           NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
-        run: bash .github/scripts/docs-only.sh decide "the jobs macOS tests (hosted) and Platform gates (windows-latest), skipped at job level"
+        run: bash .github/scripts/docs-only.sh decide "the job macOS tests (hosted), skipped at job level"
 
       - uses: dtolnay/rust-toolchain@1.99.1
         if: steps.proof.outputs.proven != 'true'
@@ -255,13 +255,6 @@ jobs:
       - name: Format
         if: steps.proof.outputs.proven != 'true'
         run: cargo fmt --all --check
-
-      # The nxc rebuild's layering gate (6j6v.k8cw): which crates may import which, the external
-      # dependencies, the size budget, no inline tests, the engine's purity. A metadata and source
-      # lint, so it needs no engine build, and every later ticket of the rebuild is gated by it.
-      - name: Layering gate
-        if: steps.proof.outputs.proven != 'true'
-        run: cargo xtask layering check
 
       # The SDK boundary (NEX-89, RFC 0001 "The dependency on NoCentralDB"): only nexus-flow-store
       # depends on NoCentralDB's SDK, in any dependency kind, so an API change at a pin move touches
@@ -350,13 +343,6 @@ jobs:
       - name: RFC check
         if: steps.proof.outputs.proven != 'true'
         run: cargo xtask rfc-index --check
-
-      # `decide` over the scripted cases in two separate processes, under a different clock and
-      # environment (6j6v.zjyv §11). It says so and passes until nexus-run-engine exists, and requires
-      # the test from then on.
-      - name: Engine determinism
-        if: steps.proof.outputs.proven != 'true'
-        run: bash .github/scripts/run-engine-determinism.sh
 
       - name: Clippy (warnings are errors)
         if: steps.proof.outputs.proven != 'true'
@@ -480,15 +466,6 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         run: cargo xtask channels check
 
-      # The OMISSION gate (nexus-flow-6j6v.vtvs): every `nxm` verb must have a counterpart on the
-      # memory engine's library seam. It compares the two verb LISTS, both derived (the clap tree,
-      # the engine/facade sources). Named here so a "quickly add a verb to the CLI" regression fails
-      # by name, before the long test step, not somewhere inside it. v1's flow and chat halves left
-      # with v1's `nxs` (NXS-194).
-      - name: Verb seam check (nxm ↔ Engine)
-        if: steps.scope.outputs.docs_only != 'true'
-        run: cargo test --no-fail-fast --test verb_seam -p nexus-memory
-
       # NOT `cargo nextest run` (nexus-flow-6j6v.1xkg, measured 2026-09-03 on run 33774500959).
       # nextest is a one-line change everyone believes is faster, so the ticket set itself a rule:
       # measure, and below ~60s of gain do not switch. Measured on ONE tree, ONE job, one warm
@@ -538,52 +515,15 @@ jobs:
         if: ${{ !cancelled() && needs.lint.outputs.full == 'true' && (steps.tests_debug.outcome == 'success' || steps.tests_debug.outcome == 'failure') }}
         run: cargo test --all --release --no-fail-fast
 
-  # The PLATFORM-GATED halves of the sync daemon (6j6v.4t9p). Every job above runs on
-  # ubuntu-latest, which means `#[cfg(target_os = "macos")]` and `#[cfg(not(unix))]` code was
-  # never compiled — not by a build, not by clippy, not by a test. `launchd.rs`'s user-facing
-  # verbs (`plist_path`, `log_dir`, `install`, `uninstall`, `install_quiet`) are macOS-only in
-  # their entirety, and macOS is the platform the daemon actually runs on; `daemon.rs`'s
-  # `DaemonLock` fallback is the mirror case on the other side. Both could break in a refactor
-  # and stay green here until a Mac user ran them.
+  # The PLATFORM-GATED code (6j6v.4t9p). Every job above runs on ubuntu-latest, which means
+  # `#[cfg(target_os = "macos")]` code is never compiled there — not by a build, not by clippy, not
+  # by a test. `clippy` and not a test run, on purpose: the gated code is a thin layer over logic
+  # that IS tested on every platform, so what is missing is compilation and lint coverage, not a
+  # second execution of the same assertions. The Windows half linted the run host alone, and left
+  # with the run crates (NXS-354): v2's `nxs` ships for no Windows platform (`release/platforms`), so
+  # it was never linted there (NXS-194).
   #
-  # `clippy` and not a test run, on purpose (the ticket's own design note): the gated code is a
-  # thin layer of wrappers over pure logic that IS tested on every platform
-  # (`render_plist`/`install_with`/`uninstall_with`), so what is missing is compilation and lint
-  # coverage, not a second execution of the same assertions. A macOS runner bills at 10x on a
-  # private repo — this keeps it to one analysis pass over one package.
-  #
-  # VERIFIED ONCE, as the ticket's DoD requires: a deliberate `deliberate_break()` call planted in
-  # launchd.rs's macOS-only `log_dir()` failed this job (run 30890372479, `error[E0425]`) while
-  # every ubuntu job on the same commit stayed green — which is both halves of the proof.
-  # The Windows job passed on that same run, so the `cfg(not(unix))` fallback compiles today and
-  # is kept rather than deleted.
-  # SPLIT INTO TWO JOBS, not one matrix (PR #300 review, Integrity & Robustness #1). They used to
-  # share a matrix, which forced one `runs-on` expression to serve both halves — and the macOS half
-  # needs an event condition the Windows half must not have. A job-level `if:` cannot read the
-  # `matrix` context, so the split is what lets each say its own rule plainly.
-  platform-gates-windows:
-    name: Platform gates (windows-latest)
-    needs: lint
-    if: needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-
-      # Scope is the library and binary, not `--all-targets`: Windows is not a unix, and several
-      # `#[cfg(test)]` modules use `std::os::unix` directly — while the `cfg(not(unix))` PRODUCTION
-      # code this exists to compile lives exactly here. `-p nexus-run-host` (6j6v.6bcb): the run host and, as its
-      # dependencies, the four other `nexus-run-*` crates; on Windows the Claude adapter compiles to
-      # a backend that refuses every start. v2's `nxs` ships for no Windows platform
-      # (`release/platforms`), so it is not linted here (NXS-194).
-      - name: Clippy (the run host, warnings are errors)
-        run: cargo clippy -p nexus-run-host -- -D warnings
-
-  # The macOS half runs on the ORG'S OWN Mac (6j6v.31rs, owner directive: "auf GitHub sollte niemals
+  # It runs on the ORG'S OWN Mac (6j6v.31rs, owner directive: "auf GitHub sollte niemals
   # der macOS-Runner laufen") — same repo variable and JSON label array `release.yml` already routes
   # its darwin build/sign/notarize legs with (`NXF_MACOS_RUNS_ON`, set since 2026-07-25). Unset ⇒
   # GitHub-hosted `macos-latest`, so a fork or a fresh clone still gets the gate.
@@ -665,8 +605,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: vars.NXF_MACOS_RUNS_ON == '' && steps.scope.outputs.docs_only != 'true'
 
-      # `--all-targets` here, unlike the Windows half: macOS IS a unix, so the test modules compile
-      # too.
+      # `--all-targets`: macOS IS a unix, so the test modules compile too.
       - name: Clippy (nxs, warnings are errors)
         if: steps.scope.outputs.docs_only != 'true'
         run: cargo clippy -p nxs --all-targets -- -D warnings
@@ -718,12 +657,12 @@ jobs:
   # ── SCOPE ────────────────────────────────────────────────────────────────────────────────────
   #
   # Named packages, not `--all`. No package holds a macOS-gated test today: v1's `nxs` and
-  # `nexus-chat` left `v2` in NXS-194, and v1's background service in NXS-195. The drift gate in
-  # `quality-gates` keeps the list honest: adding such a test to a package missing here fails there
-  # by name, on ubuntu, for free. `nexus-run-host` and `nexus-run-session-claude` are here by hand,
-  # and the gate cannot see them: their macOS code sits in `src/` (the start-time reader) while their
-  # tests carry no `cfg(macos)`. Everything else about these crates is already proved on ubuntu
-  # minutes earlier.
+  # `nexus-chat` left `v2` in NXS-194, v1's background service in NXS-195, and the run crates in
+  # NXS-354. The drift gate in `quality-gates` keeps the list honest: adding such a test to a
+  # package missing here fails there by name, on ubuntu, for free. `nxs` and `nexus-flow-store` are
+  # here by hand, and the gate cannot see them: their macOS code sits in `src/` while their tests
+  # carry no `cfg(macos)`, so running their suites on macOS is what exercises it. Everything else
+  # about these crates is already proved on ubuntu minutes earlier.
   #
   # ── WHAT IT ACTUALLY COSTS, measured rather than estimated ───────────────────────────────────
   #
@@ -758,12 +697,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
 
-      # `--no-fail-fast`, for the same reason the verb-seam gate gives: this lane runs once per
+      # `--no-fail-fast`: this lane runs once per
       # work order on a runner that bills at 10x, so a reader who has just gone red wants every
       # failing binary's verdict from THAT log, not the first one and a second 10x run to find the
       # rest.
       - name: Tests (debug, macOS)
-        run: cargo test --no-fail-fast -p nexus-run-host -p nexus-run-session-claude
+        run: cargo test --no-fail-fast -p nxs -p nexus-flow-store
 
   # The dependency vulnerability gate (6j6v.2dn0): `cargo xtask deps audit` runs cargo deny over
   # deny.toml, checks that no recorded exception has expired, and runs npm audit for the npm

@@ -13,8 +13,8 @@ function client(url) {
 // the slow-loris case where a CDN accepts then goes silent.
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-// Hard cap on a single response body. The largest legitimate artifact is one tarball (nxs +
-// nxf-relay + docs, tens of MB); this ceiling is comfortably above that but stops a malicious /
+// Hard cap on a single response body. The largest legitimate artifact is one tarball (`nxs` and
+// docs, tens of MB); this ceiling is comfortably above that but stops a malicious /
 // compromised origin from OOM-ing startup by streaming unbounded bytes BEFORE verification.
 const DEFAULT_MAX_BYTES = 256 * 1024 * 1024;
 

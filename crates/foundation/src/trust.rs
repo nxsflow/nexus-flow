@@ -32,8 +32,8 @@ use crate::error::{NxfError, Result};
 use crate::signing::{parse_key_id, Provenance};
 use crate::store::Store;
 
-/// The longest name a trusted key may carry, in characters — the machine-name bound
-/// (`nxs_service::machine::MAX_NAME_CHARS`), since the name is usually the other machine's.
+/// The longest name a trusted key may carry, in characters — v1's machine-name bound, since the
+/// name is usually the other machine's.
 pub const MAX_NAME_CHARS: usize = 64;
 
 /// One key on the trust list.

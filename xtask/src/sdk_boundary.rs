@@ -9,7 +9,7 @@ use std::path::Path;
 
 use anyhow::{bail, Result};
 
-use crate::layering::{read_metadata, Metadata};
+use crate::metadata::{read_metadata, Metadata};
 
 /// The storage crate, the one workspace crate that may depend on the SDK (decided in NEX-88).
 pub const STORE: &str = "nexus-flow-store";

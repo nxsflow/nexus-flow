@@ -6,12 +6,7 @@ use std::path::Path;
 
 /// The crates the `nexus-memory` LIBRARY links (its own manifest plus the workspace crates it
 /// depends on). Their `[dependencies]` sections are what the write path can possibly reach.
-const LINKED_MANIFESTS: &[&str] = &[
-    "crates/memory/Cargo.toml",
-    "crates/foundation/Cargo.toml",
-    "crates/nxs-init/Cargo.toml",
-    "crates/nxs-ui/Cargo.toml",
-];
+const LINKED_MANIFESTS: &[&str] = &["crates/memory/Cargo.toml", "crates/foundation/Cargo.toml"];
 
 /// Crates that would mean the write path can talk to a model provider.
 const NETWORK_CRATES: &[&str] = &[

@@ -31,7 +31,6 @@
 #   NXF_CHANNEL=stable        channel to install from (stable|beta), the two `nxs self-update` knows
 #   NXF_VERSION=0.2.0         pin an exact version (bypasses /latest, hits download/<ch>/<v>/…)
 #   NXF_INSTALL_DIR=~/.local/bin   target directory (created if absent; never needs sudo)
-#   NXF_INSTALL_RELAY=1       also install the `nxf-relay` binary
 #   NXF_BASE_URL=https://nxsflow.com/nxs   public origin (point at staging to rehearse)
 #   NXF_PLATFORM=linux-x86_64 override host detection (escape hatch / testing)
 #   NXF_MINISIGN_PUBKEY=…     override the embedded minisign public key
@@ -488,7 +487,7 @@ main() {
 
   # Extract ONLY the binaries we install, by exact member name — naming the members defeats any
   # `../`/absolute-path entry a tampered tarball might carry (defense-in-depth behind sha256 +
-  # minisign; the archive ships bare names `nxs`/`nxf-relay`, see release.yml packaging).
+  # minisign; the archive ships bare names, see release.yml packaging).
   #
   # Multicall (nexus-flow-5jz.7): the tarball ships ONE real binary, `nxs`, which contains the whole
   # suite and serves the `nxf`/`nxm`/`nxc` surfaces by argv[0]. Install `nxs`, then create
@@ -512,10 +511,6 @@ main() {
       || die "failed to extract nxc-agent-sidecar.mjs from the verified tarball"
   fi
   sync_sidecar "$work"
-  if [ "${NXF_INSTALL_RELAY:-0}" = "1" ]; then
-    tar -xzf "$tarball" -C "$work" nxf-relay
-    install_one nxf-relay "$work"
-  fi
 
   check_path
   log ""

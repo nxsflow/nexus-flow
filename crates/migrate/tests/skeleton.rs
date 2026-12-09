@@ -21,22 +21,14 @@ const WORKSPACE_DEPS: &[&str] = &[
 const V1_FOLD: &[&str] = &["nexus-flow-core", "nexus-memory", "nxs-foundation"];
 /// The workspace crates the tests may link besides [`WORKSPACE_DEPS`]: none.
 const WORKSPACE_DEV_DEPS: &[&str] = &[];
-/// v1's crates on the base branch. The move reads v1's data by its format, never through them, and
-/// folds and checks it with [`V1_FOLD`] alone.
+/// v1's crates left on the base branch once the rest left at the cut-over (NXS-194, NXS-195,
+/// NXS-354). The move reads v1's data by its format, never through them, and folds and checks it
+/// with [`V1_FOLD`] alone.
 const V1_CRATES: &[&str] = &[
-    "nexus-chat",
-    "nexus-flow-cli",
     "nexus-flow-core",
-    "nexus-flow-facade",
     "nexus-memory",
-    "nxs",
-    "nxs-fold-ddb",
     "nxs-foundation",
-    "nxs-guide",
-    "nxs-init",
     "nxs-test-support",
-    "nxs-ui",
-    "plugin-probe",
 ];
 
 fn read(file: &str) -> String {

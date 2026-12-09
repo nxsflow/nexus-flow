@@ -391,9 +391,9 @@ pub fn npm_audit_with(
     Ok(summary)
 }
 
-/// The npm packages that ship, and so are audited: the agent sidecar, whose bundle is compiled
-/// into every `nxs`, and the `@nexus-flow/mcp` runner shim.
-pub const SHIPPED_NPM_PACKAGES: &[&str] = &["agent-sidecar", "npm/mcp"];
+/// The npm packages that ship, and so are audited: the `@nexus-flow/mcp` runner shim. The agent
+/// sidecar left with the run crates (NXS-354).
+pub const SHIPPED_NPM_PACKAGES: &[&str] = &["npm/mcp"];
 
 /// The outcome of every check, in order: `Ok` with each line when all passed, `Err` naming every
 /// check that failed. Every check has run by then — one red never hides the next.
@@ -583,7 +583,7 @@ ignore = [
         }
     }
 
-    /// Trimmed from a real `npm audit --omit=dev --json` run on agent-sidecar before 2dn0 fixed
+    /// Trimmed from a real `npm audit --omit=dev --json` run on v1's agent sidecar before 2dn0 fixed
     /// it: a package with its own advisory, and one whose `via` only points at another package.
     const AUDIT: &str = r#"{
   "auditReportVersion": 2,
@@ -662,7 +662,7 @@ ignore = [
     fn the_verdict_passes_only_when_every_check_passed_and_says_what_each_found() {
         let all_green = verdict(vec![
             ("cargo deny check".into(), Ok("advisories ok".into())),
-            ("agent-sidecar".into(), Ok("npm audit clean".into())),
+            ("npm/mcp".into(), Ok("npm audit clean".into())),
         ])
         .unwrap();
         assert!(
@@ -670,7 +670,7 @@ ignore = [
             "{all_green}"
         );
         assert!(
-            all_green.contains("agent-sidecar: npm audit clean"),
+            all_green.contains("npm/mcp: npm audit clean"),
             "{all_green}"
         );
     }
@@ -683,7 +683,7 @@ ignore = [
                 Err(anyhow::anyhow!("advisories FAILED")),
             ),
             ("deny.toml exceptions".into(), Ok("1 recorded".into())),
-            ("agent-sidecar".into(), Err(anyhow::anyhow!("2 advisories"))),
+            ("npm/mcp".into(), Err(anyhow::anyhow!("2 advisories"))),
         ])
         .unwrap_err()
         .to_string();
@@ -693,7 +693,7 @@ ignore = [
             "{err}"
         );
         assert!(
-            err.contains("agent-sidecar") && err.contains("2 advisories"),
+            err.contains("npm/mcp") && err.contains("2 advisories"),
             "{err}"
         );
     }
