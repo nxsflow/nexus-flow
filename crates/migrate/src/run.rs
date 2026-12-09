@@ -21,6 +21,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use nexus_flow_store::data_dir::DataDir;
+use nexus_flow_store::migration::lock::{self, MoveLock};
 use nexus_flow_store::migration::replay::{self, ReplayError, StoredRun};
 use nexus_flow_store::migration::run::{self as store_run, Begin, CarryOn, Run, RunError};
 use nexus_flow_store::opened;
@@ -193,6 +194,8 @@ enum Phase {
 
 /// A run under way, one change at a time.
 pub struct Migration {
+    /// The move's lock on the data directory, held until the run ends.
+    _lock: MoveLock,
     run: Run,
     ops: Vec<V1Op>,
     flow: FlowReplay,
@@ -214,6 +217,7 @@ impl Migration {
     /// one that stopped, or finds the move complete. The workspace is marked before any op is
     /// replayed.
     pub async fn start(input: &Input) -> Result<Started, MigrateError> {
+        let held = lock::take(&input.data, waiting)?;
         let mut workspace = V1Workspace::open(&input.workspace)?;
         let ops: Vec<V1Op> = workspace
             .ops()?
@@ -301,6 +305,7 @@ impl Migration {
             }
         };
         Ok(Started::Moving(Box::new(Migration {
+            _lock: held,
             run,
             ops,
             flow: next.flow,
@@ -459,6 +464,11 @@ fn free_name(data: &DataDir, now: &str) -> String {
         name = format!("run-{stem}-{n}");
     }
     name
+}
+
+/// What a run says on stderr, once, while another run of this device holds the move's lock.
+pub(crate) fn waiting() {
+    eprintln!("waiting for another nxs migrate on this device");
 }
 
 /// The latest run, for a plan.
