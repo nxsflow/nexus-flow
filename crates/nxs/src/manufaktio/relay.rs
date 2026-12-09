@@ -10,11 +10,16 @@
 //! network. A 503, a 500 or an unreachable backend answers `Unavailable`, which the SDK tries
 //! again after its backoff.
 //!
+//! A 409 `RelayAdmissionOtherIdentity` from `relayApi.admission` means the backend knows another
+//! account of the person: the space stays refused, and the token remembers it, so `nxs sync`'s
+//! `refused` says to run `nxs sign-in`, which reports `pair` and `left_behind` (NXS-408).
+//!
 //! The backend is asked over blocking HTTP on a thread of its own, so the SDK's sync thread is
 //! never blocked, and the SDK's 30 s bound on each call still holds.
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::thread;
@@ -27,6 +32,9 @@ use super::backend::BackendError;
 use super::tokens::{CallError, Signed};
 use super::{Host, Stage};
 
+/// The name of the backend's 409 for an admission of a second account of the person.
+const OTHER_IDENTITY: &str = "RelayAdmissionOtherIdentity";
+
 /// How long before its end a relay token is no longer used, in milliseconds.
 const MARGIN_MS: u64 = 60_000;
 
@@ -35,6 +43,8 @@ pub struct RelayToken {
     signed: Signed,
     options: Options,
     cached: Mutex<Option<(String, u64)>>,
+    /// Whether the backend refused an admission with 409 `RelayAdmissionOtherIdentity`.
+    other_identity: AtomicBool,
 }
 
 impl RelayToken {
@@ -44,6 +54,7 @@ impl RelayToken {
             signed: Signed::new(host, stage),
             options,
             cached: Mutex::new(None),
+            other_identity: AtomicBool::new(false),
         })
     }
 
@@ -63,12 +74,23 @@ impl RelayToken {
             let answer = token
                 .signed
                 .call("relayApi.admission", Some(json!({ "identity": identity })))
-                .map_err(lapse)?;
+                .map_err(|e| {
+                    if matches!(&e, CallError::Backend(BackendError::Status(409, name)) if name == OTHER_IDENTITY)
+                    {
+                        token.other_identity.store(true, Ordering::Relaxed);
+                    }
+                    lapse(e)
+                })?;
             answer["admission"]
                 .as_str()
                 .map(str::to_owned)
                 .ok_or(RelayError::Unavailable)
         })
+    }
+
+    /// Whether the backend refused an admission because it knows another account of the person.
+    pub fn other_identity(&self) -> bool {
+        self.other_identity.load(Ordering::Relaxed)
     }
 
     fn url_now(&self) -> Result<String, RelayError> {

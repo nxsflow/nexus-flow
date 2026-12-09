@@ -2,22 +2,14 @@
 name = "nxs-test-support"
 version.workspace = true
 edition = "2021"
-description = "Test-only harness support: the cross-cutting test gates (verb seam, actor contract, pinned home)"
+description = "Test-only harness support: the cross-cutting test gates (actor contract, pinned home)"
 publish = false
 
 # TEST-ONLY, never a dependency of a shipped crate: a dev-dependency of the suites that use its gates.
 [dependencies]
-# The verb-seam gate (6j6v.vtvs) walks the persona's REAL `clap` tree — the same one that renders
-# `--help` and the generated command reference — so the CLI half of the comparison is derived rather
-# than maintained. Same major as every persona crate; cargo unifies it to one build.
-clap = "4"
-# …and parses the module's engine/facade sources for the other half. Rust has no reflection over an
-# `impl` block, so the seam list has to come from the source text; `syn` is how it is read without a
-# regex that would trip over an attribute, a doc comment or a nested module. Already in the graph
-# via clap/serde derive.
-# `visit` is the actor-contract detector's completeness gate (6j6v.d4dw): it walks CALL expressions
-# to find the write entry points that validate an actor, rather than text-matching a name that also
-# appears in half a dozen doc comments.
+# The actor-contract detector's completeness gate (6j6v.d4dw) reads the crate's sources: `visit`
+# walks CALL expressions to find the write entry points that validate an actor, rather than
+# text-matching a name that also appears in half a dozen doc comments.
 syn = { version = "2", features = ["full", "visit"] }
 
 [dev-dependencies]

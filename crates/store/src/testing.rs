@@ -327,11 +327,13 @@ pub async fn clear_device_tag(repo: &Path, data: &DataDir, keys: DeviceKeys) {
 
 /// Moves the v1 item `ab.1` into the repository space of the checkout at `repo` as a run of the
 /// move writes it (RFC 0008, "How the ops are replayed"): its create by `ana`, an op on another
-/// item, then a retitle by `ben` and a set that had no effect. Returns the moved ticket's key.
+/// item, then a retitle by `ben` and a set that had no effect, each with its canonical bytes.
+/// Returns the moved ticket's key.
 pub async fn moved_ticket(repo: &Path, data: &DataDir, keys: DeviceKeys) -> String {
     use crate::migration::replay::{
         self, Field, MovedTickets, Outcome, Record, Replayed, RunStart, TicketChange,
     };
+    use crate::tickets::op_payload as payload;
 
     let opened = crate::opened::repository(repo, data, keys)
         .await
@@ -361,7 +363,10 @@ pub async fn moved_ticket(repo: &Path, data: &DataDir, keys: DeviceKeys) -> Stri
         key_id: None,
         sig: None,
         provenance: "unsigned".to_owned(),
-        payload: Some("cGF5bG9hZA".to_owned()),
+        payload: Some(match kind {
+            "task/item/set/title" => payload("item", "title", "set", Some("Retitled")),
+            _ => payload("item", "", "create", None),
+        }),
         outcome: Outcome::Applied,
     };
     let create = |v1_id: &str, author: &str, at: &str| TicketChange {

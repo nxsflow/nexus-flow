@@ -244,6 +244,7 @@ fn a_role_session_gets_its_role_files_prime_block_or_the_error_reading_it() {
         Some(PrimeBlock {
             tickets: Some(PrimeTickets::Next { limit: 12 }),
             topics: vec!["review".to_owned(), "all".to_owned()],
+            ..PrimeBlock::default()
         })
     );
     assert_eq!(pm.role_file_error, None);
@@ -334,7 +335,7 @@ fn a_write_by_the_session_into_its_ad_hoc_space_is_refused() {
 }
 
 #[test]
-fn member_remove_removes_the_session_from_its_ad_hoc_space_too() {
+fn member_remove_deletes_the_ad_hoc_space_it_empties() {
     let space = Space::new("engine-session-ad-hoc-remove");
     let (coder, member) = space.role_member("coder", None);
     let ad_hoc = space.ad_hoc(&coder)[0].space;
@@ -343,13 +344,9 @@ fn member_remove_removes_the_session_from_its_ad_hoc_space_too() {
     block_on(pm.member_remove(&member)).unwrap();
     drop(pm);
 
-    let pm_view = space
-        .ad_hoc(&space.pm)
-        .into_iter()
-        .find(|s| s.space == ad_hoc)
-        .expect("pm still holds the space");
+    let held = space.ad_hoc(&space.pm);
     assert!(
-        pm_view.members.iter().all(|(m, _)| *m != member),
-        "{pm_view:?}"
+        held.iter().all(|s| s.space != ad_hoc),
+        "the emptied ad-hoc space is still one: {held:?}"
     );
 }

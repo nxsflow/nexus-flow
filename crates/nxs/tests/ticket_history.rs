@@ -79,6 +79,7 @@ fn change(
     kind: &str,
     author: &str,
     outcome: &str,
+    value: Option<&str>,
 ) -> serde_json::Value {
     json!({
         "position": position,
@@ -89,6 +90,7 @@ fn change(
         "lamport": position + 1,
         "site": "1",
         "outcome": outcome,
+        "value": value,
     })
 }
 
@@ -108,9 +110,9 @@ fn history_lists_a_moved_tickets_v1_ops_oldest_first() {
             "id": id,
             "v1_id": "ab.1",
             "v1": [
-                change(0, "op-a", "task/item/create/", "ana", "applied"),
-                change(2, "op-c", "task/item/set/title", "ben", "applied"),
-                change(3, "op-d", "task/item/set/title", "ben", "noEffect"),
+                change(0, "op-a", "task/item/create/", "ana", "applied", None),
+                change(2, "op-c", "task/item/set/title", "ben", "applied", Some("Retitled")),
+                change(3, "op-d", "task/item/set/title", "ben", "noEffect", Some("Retitled")),
             ],
             "waits_for": "R6",
         })
@@ -171,9 +173,9 @@ fn history_md_lists_each_v1_op_with_its_author_and_time() {
         format!(
             "# {key} history\n\n\
              Moved from v1 as `ab.1`.\n\n\
-             - 2025-03-01T05:06:07Z ana: task/item/create/ (applied)\n\
-             - 2025-03-03T05:06:07Z ben: task/item/set/title (applied)\n\
-             - 2025-03-04T05:06:07Z ben: task/item/set/title (noEffect)\n\n\
+             - 2025-03-01T05:06:07Z ana: create (applied)\n\
+             - 2025-03-03T05:06:07Z ben: set title: \"Retitled\" (applied)\n\
+             - 2025-03-04T05:06:07Z ben: set title: \"Retitled\" (noEffect)\n\n\
              The changes made in v2 wait for R6 (who signed a change).\n"
         )
     );
@@ -192,8 +194,8 @@ fn history_in_a_terminal_names_each_change_with_its_local_time_and_author() {
             "{key}  moved from v1 as ab.1\n\
              \n  \
              {}  ana  created\n  \
-             {}  ben  title changed\n  \
-             {}  ben  title changed (no effect)\n\
+             {}  ben  title changed              Retitled\n  \
+             {}  ben  title changed (no effect)  Retitled\n\
              \nThe changes made in v2 wait for R6 (who signed a change).\n",
             local("2025-03-01T05:06:07Z"),
             local("2025-03-03T05:06:07Z"),

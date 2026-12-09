@@ -4,14 +4,14 @@ const zlib = require('node:zlib');
 
 const BLOCK = 512;
 
-// Cap on the INFLATED tar size. Well above a real release (nxs + nxf-relay + docs, tens of MB) yet
+// Cap on the INFLATED tar size. Well above a real release (`nxs` and docs, tens of MB) yet
 // bounded, so a decompression bomb (a tiny gzip that inflates to gigabytes) throws instead of
 // exhausting memory. This runs before verification only for the tarball path already byte-capped in
 // download.js — defense in depth on the two DoS surfaces the review flagged.
 const DEFAULT_MAX_OUTPUT = 512 * 1024 * 1024;
 
 // Read the NUL-terminated name from a ustar header block (bytes 0..100). Release tarballs ship bare
-// member names (`nxs`, `nxf-relay`, …), all well under 100 chars, so the `prefix` field is never
+// member names (`nxs`, …), all well under 100 chars, so the `prefix` field is never
 // needed here.
 function headerName(block) {
   const raw = block.subarray(0, 100);

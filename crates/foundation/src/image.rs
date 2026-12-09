@@ -14,8 +14,8 @@
 //! database (chat's session map and transcripts, a lease, a queue); that is this machine's own and
 //! must not reach another replica.
 //!
-//! The substrate knows nothing about relays: where the log was pulled from, and how far, is the sync
-//! layer's half (`nxs_sync::snapshot`).
+//! The substrate knows nothing about relays: where the log was pulled from, and how far, was v1's
+//! sync layer's half, which left `v2` (NXS-195).
 
 use crate::schema;
 use rusqlite::types::{Value, ValueRef};

@@ -2,10 +2,10 @@
 //! per change with its time in the local zone to the minute, its author and a human name for the
 //! change, such as "title changed", where v1 wrote `task/item/set/title`; and the wait for R6 as a
 //! footer. The ops v1 wrote when it created a ticket, one per field and all with the creator's
-//! author and time, fold into one "created" line. A change's name is the last column, so the
-//! value it set (NXS-366) can follow it.
+//! author and time, fold into one "created" line. The value a change set (NXS-366) follows its
+//! name as the last column, on one line and cut to the width.
 
-use super::{ChangeRow, HistoryRecord};
+use super::{ChangeRow, HistoryRecord, ValueRow};
 use crate::output::{Style, Zone};
 
 /// The indent of a change's line.
@@ -65,11 +65,28 @@ fn row(change: &ChangeRow, name: &str, style: &Style, zone: Zone) -> Vec<String>
         Some(outcome) => format!("{name} {}", style.dim(&format!("({outcome})"))),
         None => name.to_owned(),
     };
-    vec![
+    let mut cells = vec![
         format!("{INDENT}{}", style.dim(&when)),
         change.author.clone().unwrap_or_else(|| "–".to_owned()),
         what,
-    ]
+    ];
+    cells.extend(value(change, name));
+    cells
+}
+
+/// The value a line shows after its change: the value the op wrote, on one line; none for the
+/// creation, which folds several ops, and for an op that wrote none or an empty one.
+fn value(change: &ChangeRow, name: &str) -> Option<String> {
+    let value = match change.value.as_ref().filter(|_| name != "created")? {
+        ValueRow::Text(text) => text.clone(),
+        ValueRow::Entry { value, label: None } => value.clone(),
+        ValueRow::Entry {
+            value,
+            label: Some(label),
+        } => format!("{value} ({label})"),
+    };
+    let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!value.is_empty()).then_some(value)
 }
 
 /// What the move did with an op it did not apply, in words; `None` for an applied op.

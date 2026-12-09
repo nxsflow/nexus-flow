@@ -2,7 +2,8 @@
 //! leaves every space its member holds, the ad-hoc space pm gave it included, waits on the
 //! session's relay until its writes are confirmed, and only then deletes the database and keys.
 //! A wait that times out keeps them, and a member that is the last admin of a space it holds
-//! leaves nothing.
+//! leaves nothing. pm, once it has removed its role session, which deletes the ad-hoc space it
+//! emptied (NXS-374), ends cleanly.
 //!
 //! The device adds pm, pm adds a role session, which gives it an ad-hoc space (NXS-342), and
 //! every member syncs through NoCentralDB's in-process test relay.
@@ -239,4 +240,49 @@ fn the_last_admin_of_a_space_it_holds_leaves_nothing_and_is_refused() {
     .unwrap();
     assert_eq!(status.unconfirmed, 0, "pm wrote its leaving");
     assert!(SessionFiles::of(&f.agents, &f.pm).folder.exists());
+}
+
+#[test]
+fn pm_that_removed_its_session_ends_and_its_ad_hoc_space_is_gone() {
+    let f = Factory::new("session-end-pm-removed");
+    let coder = f.member(&f.coder);
+    let pm = f.session(&f.pm);
+    let given = coder_space(&pm, &coder).expect("pm gave no ad-hoc space");
+    block_on(members::remove(&pm, &coder)).unwrap();
+    assert!(
+        !ad_hoc_ids(&pm).contains(&given),
+        "the ad-hoc space pm emptied is still one"
+    );
+    drop(pm);
+
+    let ended = block_on(end(f.session(&f.pm), Some(WAIT))).unwrap();
+
+    assert_eq!(ended.session, f.pm);
+    assert!(
+        !SessionFiles::of(&f.agents, &f.pm).folder.exists(),
+        "the database and keys were kept"
+    );
+}
+
+/// The id of the ad-hoc space `opened` holds where `member` is a member.
+fn coder_space(opened: &Opened, member: &str) -> Option<nocentraldb::SpaceId> {
+    block_on(ad_hoc::held(opened))
+        .unwrap()
+        .into_iter()
+        .find(|space| {
+            block_on(space.members().list())
+                .unwrap()
+                .iter()
+                .any(|m| m.id.to_string() == member)
+        })
+        .map(|space| space.id())
+}
+
+/// The ids of the ad-hoc spaces `opened` holds.
+fn ad_hoc_ids(opened: &Opened) -> Vec<nocentraldb::SpaceId> {
+    block_on(ad_hoc::held(opened))
+        .unwrap()
+        .iter()
+        .map(|space| space.id())
+        .collect()
 }

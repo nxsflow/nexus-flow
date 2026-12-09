@@ -44,7 +44,7 @@ pub use nexus_flow_store::goals::{
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::SessionVarError;
 pub use nexus_flow_store::members::prime_block::{
-    PrimeBlock, PrimeTickets, RoleFileError, RoleFileErrorCode,
+    PrimeBlock, PrimeMode, PrimeTickets, RoleFileError, RoleFileErrorCode,
 };
 pub use nexus_flow_store::members::{Member, MemberError, MemberKind, SessionRole, TicketRef};
 pub use nexus_flow_store::repo_root::RootError;
@@ -76,7 +76,8 @@ pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
 pub use nexus_flow_store::tickets::{
     ArchiveReason, BatchResult, Derived, Edge, Focus, FocusGoal, GoalReference, History, Holder,
     NewNote, NewReference, NewTicket, NewWork, NextPage, Note, Reference, RootOutcome, Ticket,
-    TicketClose, TicketError, TicketQuery, TicketRequest, TicketUpdate, V1Change, WorkLink,
+    TicketClose, TicketError, TicketQuery, TicketRequest, TicketUpdate, V1Change, V1Value,
+    WorkLink,
 };
 pub use nexus_flow_store::token_relay::RelayError;
 pub use usage::ModuleUsage;

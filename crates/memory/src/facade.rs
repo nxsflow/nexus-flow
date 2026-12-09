@@ -315,9 +315,9 @@ pub const PRIME_INTRO: &str =
 /// view.** The task-4 brief pulled this paragraph out of `nxm prime` for the session-start budget
 /// (see [`PrimeReport::render_markdown`]'s doc comment for the full accounting) — but the CLAIM
 /// above did not become false, only unstated in the one place every session used to read it. It
-/// remains true independently: `crates/nxs-init/src/assembler.rs`'s `HOOK_FALLBACK` doc comment
-/// reasons about the exact same subset relationship ("`NEXUS_MEMORY.md` is a projection of the
-/// same memories `prime` replays … so the fallback can only ever deliver less than the main path")
+/// remained true independently: v1's agent-file assembler (`nxs-init`, which left `v2` in NXS-354),
+/// in its `HOOK_FALLBACK` doc comment, reasoned about the exact same subset relationship
+/// ("`NEXUS_MEMORY.md` is a projection of the same memories `prime` replays … so the fallback can only ever deliver less than the main path")
 /// for its own, unrelated reason (bounding what a hook-less contributor's fallback `cat` can ever
 /// show) — checked 2026-08-28 and it names neither this constant nor `nxm prime`, so nothing there
 /// depended on this paragraph and nothing there needed to change. *(That reasoning moved from the

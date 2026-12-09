@@ -1,13 +1,9 @@
 //! The repository's cross-cutting test gates, the ones whose subject is a whole surface rather
-//! than one function: [`verb_seam`], the omission gate that holds a persona's CLI verb list against
-//! the library seam an embedding app links (nexus-flow-6j6v.vtvs); [`actor_contract`], the detector
-//! that pins what the public write entry points do with the `actor` they are handed (6j6v.d4dw);
+//! than one function: [`actor_contract`], the detector that pins what the public write entry points do with the `actor` they are handed (6j6v.d4dw);
 //! and [`PinHome`], the one place a black-box invocation's `$HOME` is pinned, so that the
 //! variables which out-vote a pinned home are pinned with it and the source gate beside it can be
-//! absolute (6j6v.9bjv). The stale-multicall-binary gate left with v1's `nxs` (NXS-194).
-
-/// The verb-seam omission gate (nexus-flow-6j6v.vtvs).
-pub mod verb_seam;
+//! absolute (6j6v.9bjv). The stale-multicall-binary gate left with v1's `nxs` (NXS-194), and the
+//! verb-seam gate with v1's `nxm` command tree (NXS-354).
 
 /// The actor-contract detector (nexus-flow-6j6v.d4dw).
 pub mod actor_contract;

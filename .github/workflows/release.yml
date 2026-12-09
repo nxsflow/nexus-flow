@@ -121,7 +121,7 @@ jobs:
   # never falls back to testing anything itself, and it never waves anything through.
   #
   # STRICTLY MORE COVERAGE than the two commands it replaces: the run it demands is the WHOLE CI
-  # workflow — the `xtask` drift gates, the verb-seam gate and the platform gates — not just the
+  # workflow — the `xtask` drift gates and the platform gates — not just the
   # two `cargo test` invocations that were mirrored here.
   #
   # `push` runs, and `workflow_dispatch` runs whose `Tests (release)` step succeeded, ONLY. That is

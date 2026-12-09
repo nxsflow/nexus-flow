@@ -84,19 +84,16 @@ fn a_write_by_the_session_into_its_ad_hoc_space_is_refused() {
 }
 
 #[test]
-fn nxs_member_remove_removes_the_session_from_its_ad_hoc_space_too() {
+fn nxs_member_remove_deletes_the_ad_hoc_space_it_empties() {
     let space = Space::new("prime-ad-hoc-remove");
     let (coder, member) = space.role_member("coder", None);
     let ad_hoc_space = ad_hoc(&space, &coder)[0].space;
 
     space.ok(Some(&space.pm), &["member", "remove", &member]);
 
-    let pm_view = ad_hoc(&space, &space.pm)
-        .into_iter()
-        .find(|s| s.space == ad_hoc_space)
-        .expect("pm still holds the space");
+    let held = ad_hoc(&space, &space.pm);
     assert!(
-        pm_view.members.iter().all(|(m, _)| *m != member),
-        "{pm_view:?}"
+        held.iter().all(|s| s.space != ad_hoc_space),
+        "the emptied ad-hoc space is still one: {held:?}"
     );
 }

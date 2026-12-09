@@ -80,7 +80,8 @@ pub(super) async fn own_record(opened: &Opened) -> Result<Option<Record>, Member
 }
 
 /// Removes `member` from every ad-hoc space the database holds where it is a current member and
-/// this database's member is an admin: the spaces this member gave it.
+/// this database's member is an admin: the spaces this member gave it. A space the remove leaves
+/// with no member but this one is deleted ([`delete`]).
 pub(super) async fn remove(opened: &Opened, member: MemberId) -> Result<(), MemberError> {
     for space in held(opened).await? {
         let members = space.members().list().await?;
@@ -89,7 +90,35 @@ pub(super) async fn remove(opened: &Opened, member: MemberId) -> Result<(), Memb
             .any(|m| m.is_self && m.role == Some(Role::Admin));
         if admin && members.iter().any(|m| m.id == member) {
             space.members().remove(member).await?;
+            if space.members().list().await?.iter().all(|m| m.is_self) {
+                delete(opened, &space).await?;
+            }
         }
     }
+    Ok(())
+}
+
+/// Deletes the ad-hoc space `space` as far as NoCentralDB lets an app (decided by pm, NXS-374):
+/// every `spaceMember` record and the `spaceKind` marker, in one change. NoCentralDB cannot
+/// delete a space, nor let its last admin leave, so the space itself stays at the relay with
+/// nothing but deleted objects; without its marker it is no ad-hoc space to any reader, and
+/// `nxs session end` leaves it behind.
+async fn delete(opened: &Opened, space: &Space) -> Result<(), MemberError> {
+    let mut objects = Vec::new();
+    for (collection, index) in [
+        (space_marker::COLLECTION, "byKind"),
+        (record::COLLECTION, "byTag"),
+    ] {
+        for object in opened.find_in(space, collection, index, Vec::new()).await? {
+            objects.push((collection, object.id()));
+        }
+    }
+    space
+        .write(|tx| {
+            objects
+                .iter()
+                .try_for_each(|(collection, id)| tx.delete(collection, *id))
+        })
+        .await?;
     Ok(())
 }

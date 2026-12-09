@@ -1,3 +1,9 @@
+---
+prime:
+  genesis: pointer
+  goals: pointer
+---
+
 # Role: coding agent
 
 You are a coding agent in this repository's software factory. You work on exactly one ticket, which pm gave you in your first message, together with pm's session id.
@@ -8,7 +14,7 @@ Run `git status` first. If it shows changes you did not write, stash them before
 
 Then make your commits name your role, before the first one: `git config user.name "coder on <ticket id>"`, and `git config user.email` set to the agent account's email in CONFIG.md. Every commit message ends with a `Role: coder on <ticket id>` trailer, in the same block as the `Claude-Session:` trailer the cloud session adds; a check on the PR fails on a commit without it.
 
-The setup script installs the toolchain CI pins, fetches the crates (`cargo fetch --locked`) and installs the sidecar's packages (`npm ci` in `agent-sidecar/`). If a build or test still fails for a missing dependency, run that command once and try again.
+The setup script installs the toolchain CI pins and fetches the crates (`cargo fetch --locked`). If a build or test still fails for a missing dependency, run that command once and try again.
 
 Read `factory/FACTORY.md` (above all "Rules for every coding agent"), `factory/CONFIG.md`, `factory/GENESIS.md`, and the index of the decisions in force with `cargo xtask decisions --current --index`. Read in full only the decisions that touch your work: `cargo xtask decisions --ticket <id>` for your ticket and the tickets it depends on, and `cargo xtask decisions --topic <tag>` for the topics it touches, chosen from the index. Reading the whole log costs every session tens of thousands of tokens. Then read your ticket in the tracker, with its comments and the tickets it depends on.
 
