@@ -128,12 +128,56 @@ pub struct MigrationReport {
 impl MigrationReport {
     /// The report as JSON, with `reports` in its order.
     pub fn to_json(&self) -> String {
-        String::new()
+        let mut report = self.clone();
+        report.order();
+        serde_json::to_string(&report).expect("a report always serializes")
     }
 
     /// A report [`MigrationReport::to_json`] printed, as a run's `report` stores it.
     pub fn from_json(text: &str) -> Option<MigrationReport> {
-        let _ = text;
-        None
+        serde_json::from_str(text).ok()
+    }
+
+    /// Orders `reports` by `kind`, then by the report's own keys in their order, bytewise.
+    pub fn order(&mut self) {
+        self.reports.sort_by_cached_key(Report::order_key);
+    }
+}
+
+impl Report {
+    /// The report's `kind`, then the values of its own keys in their order, each as the bytes
+    /// JSON prints it with.
+    fn order_key(&self) -> Vec<Vec<u8>> {
+        let value = serde_json::to_value(self).expect("a report always serializes");
+        let Some(object) = value.as_object() else {
+            return Vec::new();
+        };
+        let mut key = vec![text(&object["kind"])];
+        key.extend(self.keys().iter().map(|k| text(&object[*k])));
+        key
+    }
+
+    /// The report's own keys, in the order RFC 0008 prints them.
+    fn keys(&self) -> &'static [&'static str] {
+        match self {
+            Report::ParkedWork { .. } => &["branch", "commit"],
+            Report::SecondWorkingCopy { .. } => &["path", "clean"],
+            Report::OtherReplicas { .. } => &["site", "prefix", "last_op_at"],
+            Report::Dropped { .. } => &["ticket", "what", "field", "value"],
+            Report::LateConflict { .. } => &["ticket", "field", "v1", "v2"],
+            Report::ForgottenMemory { .. } => &["key", "introduction", "body", "forgotten_at"],
+            Report::UnresolvedSupersedes { .. } => &["decision", "names"],
+            Report::V1WorkspaceElsewhere { .. } => &["path"],
+            Report::V1Binary { .. } => &["path", "version"],
+            Report::V1Service { .. } => &["registered"],
+        }
+    }
+}
+
+/// A value's bytes: a string's own, anything else as JSON prints it.
+fn text(value: &serde_json::Value) -> Vec<u8> {
+    match value {
+        serde_json::Value::String(s) => s.as_bytes().to_vec(),
+        other => other.to_string().into_bytes(),
     }
 }
