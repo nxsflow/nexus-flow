@@ -148,15 +148,26 @@ impl MigrationReport {
 }
 
 impl Report {
+    /// The report's `kind`.
+    pub fn kind(&self) -> String {
+        let value = serde_json::to_value(self).expect("a report always serializes");
+        value["kind"].as_str().unwrap_or_default().to_owned()
+    }
+
+    /// The report's own keys with their values, in the order RFC 0008 prints them.
+    pub fn fields(&self) -> Vec<(&'static str, serde_json::Value)> {
+        let value = serde_json::to_value(self).expect("a report always serializes");
+        self.keys()
+            .iter()
+            .map(|k| (*k, value[*k].clone()))
+            .collect()
+    }
+
     /// The report's `kind`, then the values of its own keys in their order, each as the bytes
     /// JSON prints it with.
     fn order_key(&self) -> Vec<Vec<u8>> {
-        let value = serde_json::to_value(self).expect("a report always serializes");
-        let Some(object) = value.as_object() else {
-            return Vec::new();
-        };
-        let mut key = vec![text(&object["kind"])];
-        key.extend(self.keys().iter().map(|k| text(&object[*k])));
+        let mut key = vec![self.kind().into_bytes()];
+        key.extend(self.fields().iter().map(|(_, v)| text(v)));
         key
     }
 
