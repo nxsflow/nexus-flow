@@ -198,12 +198,14 @@ else
 fi
 refute_file "$BIN/nxs" "B2b nothing installed on a refused channel"
 
-# B3 relay opt-in.
+# B3 no relay: v1's relay left with v1 (NXS-195), so NXF_INSTALL_RELAY is no option any more, and
+# a v1 archive that still carries `nxf-relay` installs nxs alone (NXS-354).
 rm -rf "$BIN"
-if run_install NXF_INSTALL_RELAY=1 >/dev/null 2>&1 && [ -x "$BIN/nxf-relay" ]; then
-  ok "B3 NXF_INSTALL_RELAY=1 installs nxf-relay"
+if run_install NXF_INSTALL_RELAY=1 >/dev/null 2>&1; then
+  assert_file "$BIN/nxs" "B3 nxs installed with NXF_INSTALL_RELAY=1 set"
+  refute_file "$BIN/nxf-relay" "B3 NXF_INSTALL_RELAY=1 installs no nxf-relay"
 else
-  bad "B3 nxf-relay not installed under opt-in"
+  bad "B3 install with NXF_INSTALL_RELAY=1 set failed"
 fi
 
 # B3b relay-less tarball (multicall): a tarball with `nxs` but no `nxf-relay` installs nxs + the
