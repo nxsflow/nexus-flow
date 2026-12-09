@@ -25,6 +25,7 @@ use nocentraldb::{
 };
 
 use crate::data_dir::DataDir;
+use crate::device::DeviceSettings;
 use crate::members;
 use crate::model;
 use crate::open::{DeviceKeys, InitError};
@@ -153,7 +154,7 @@ pub async fn request(
 /// [`request`], for a device that leaves the account it holds (`nxs device join --request
 /// --leave-account`; RFC 0001, "Sync"): when the device's newest database belongs to an account,
 /// a new one is opened for pairing beside it, in [`DataDir::device_beside`], and the old one stays
-/// as it is, untouched. A device without an account, or one whose newest database already waits
+/// as it is, untouched; the last sync `device.toml` records goes with it. A device without an account, or one whose newest database already waits
 /// to be paired, requests as [`request`] does.
 pub async fn request_beside(
     dir: &Path,
@@ -165,6 +166,11 @@ pub async fn request_beside(
         other => return other,
     }
     let db = open_waiting(dir, data, &data.device_beside(), keys, true).await?;
+    // The last sync `device.toml` records was the old database's; the new one has none yet.
+    let mut settings = DeviceSettings::read(data).map_err(InitError::Settings)?;
+    if settings.synced_at.take().is_some() {
+        settings.write(data).map_err(InitError::Settings)?;
+    }
     Ok(waiting(&db).await)
 }
 
