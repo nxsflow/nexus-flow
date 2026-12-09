@@ -114,7 +114,14 @@ fn a_case_variant_is_reported_with_the_path_found() {
             "\n"
         )
     );
-    assert!(!repo.join(GENESIS).exists());
+    // The directory's entries, not `exists()`: on a case-insensitive file system (macOS) the
+    // canonical path resolves to the variant, so only the listing shows that none was written.
+    let mut names: Vec<String> = fs::read_dir(repo.join("factory"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["Genesis.md", "genesis-guide.md"]);
     cleanup(&repo);
 }
 
