@@ -15,7 +15,11 @@
 //! when the device next syncs. Nothing records a sync in the device's settings.
 
 use std::fmt;
+use std::future::Future;
 use std::io;
+use std::ops::{Deref, DerefMut};
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -103,8 +107,8 @@ impl From<ReplayError> for RunError {
 
 /// A run under way: the device and its migration member, both syncing through the run's relay.
 pub struct Run {
-    writer: Opened,
-    device: Opened,
+    writer: Syncing,
+    device: Syncing,
     member: MigrationMember,
     run: String,
     url: RelayUrl,
@@ -257,8 +261,8 @@ async fn started(
 ) -> Result<Run, RunError> {
     match writer(&mut device, &member, &url, run).await {
         Ok((writer, run)) => Ok(Run {
-            writer,
-            device,
+            writer: Syncing(writer),
+            device: Syncing(device),
             member,
             run,
             url,
@@ -304,3 +308,44 @@ async fn settle(opened: &mut Opened) -> Result<(), RunError> {
         }
     }
 }
+
+/// A database of a run, which pauses its sync when it is dropped.
+///
+/// Stop-gap until NoCentralDB closes a database before `drop` returns (NXS-390, NOC-889). The
+/// SDK's sync thread holds the database for a moment after the last handle is dropped, and may
+/// still write what the run's relay sent it. The device's database is opened again in this
+/// process right after a run, and a write there that meets such a late write fails with "database
+/// is locked". A paused database records nothing more (`SyncReport::pause`), so the drop leaves no
+/// write behind. Remove it with NXS-390.
+struct Syncing(Opened);
+
+impl Deref for Syncing {
+    type Target = Opened;
+
+    fn deref(&self) -> &Opened {
+        &self.0
+    }
+}
+
+impl DerefMut for Syncing {
+    fn deref_mut(&mut self) -> &mut Opened {
+        &mut self.0
+    }
+}
+
+impl Drop for Syncing {
+    fn drop(&mut self) {
+        pause(&self.0);
+    }
+}
+
+/// Pauses `opened`'s sync: from its return on, the SDK records nothing more that a relay sends.
+/// The pause takes the database's lock and awaits nothing else, so it is done in one poll.
+fn pause(opened: &Opened) {
+    let sync = opened.db().sync();
+    let paused = pin!(sync.pause()).poll(&mut Context::from_waker(Waker::noop()));
+    debug_assert!(matches!(paused, Poll::Ready(())), "a pause awaits nothing");
+}
+
+#[cfg(test)]
+mod tests;
