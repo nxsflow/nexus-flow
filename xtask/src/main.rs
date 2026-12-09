@@ -65,8 +65,9 @@ enum Command {
         /// Print the whole answer as JSON.
         #[arg(long)]
         json: bool,
-        /// Print the raw notes of the alpha (NXS-358).
-        #[arg(long)]
+        /// Print the raw notes of the alpha, every fragment since the previous alpha, as Markdown
+        /// (NXS-358). Refused when the alpha is skipped.
+        #[arg(long, conflicts_with_all = ["beta", "json"])]
         notes: bool,
         /// The commit to compute for; every file is read as it stands there.
         #[arg(long, default_value = "HEAD")]
@@ -371,7 +372,7 @@ fn main() -> Result<()> {
         Command::NextVersion {
             beta,
             json,
-            notes: _,
+            notes,
             head,
             index,
         } => {
@@ -380,7 +381,12 @@ fn main() -> Result<()> {
             } else {
                 next_version::Stage::Alpha
             };
-            let answer = next_version::compute(&root, &next_version::Opts { stage, head, index })?;
+            let opts = next_version::Opts { stage, head, index };
+            if notes {
+                print!("{}", next_version::notes(&root, &opts)?);
+                return Ok(());
+            }
+            let answer = next_version::compute(&root, &opts)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&answer)?);
             } else if let Some(tag) = &answer.tag {
