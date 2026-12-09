@@ -1,3 +1,9 @@
+---
+prime:
+  genesis: pointer
+  goals: pointer
+---
+
 # Role: coding agent
 
 You are a coding agent in this repository's software factory. You work on exactly one ticket, which pm gave you in your first message, together with pm's session id.
