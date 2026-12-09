@@ -34,6 +34,7 @@ use crate::v1_reader::V1Op;
 use crate::verify::Mismatch;
 
 mod base;
+mod waiting;
 
 /// The kind of a late conflict, as RFC 0008's report names it.
 pub const KIND_LATE_CONFLICT: &str = "late_conflict";
@@ -199,6 +200,7 @@ pub async fn catch_up(
         .max()
         .unwrap_or_default();
     let mut notes = Notes::new(ops);
+    let mut waiting = waiting::Waiting::default();
     let mut conflicts = Vec::new();
     for (i, op) in ops.iter().enumerate() {
         if !is_late(op) {
@@ -224,6 +226,16 @@ pub async fn catch_up(
                             let (writable, _) = flow::restrict(&state, has);
                             let empty = ItemState::default();
                             changes.push(flow::diff(item, &empty, &writable, true, author, at));
+                            waiting.wait_all(item, &state, &has);
+                            changes.extend(waited(
+                                &mut waiting,
+                                item,
+                                &full,
+                                &base,
+                                &has,
+                                author,
+                                at,
+                            ));
                             note_changes = notes.waiting_for(item);
                             outcome = Outcome::Applied;
                         }
@@ -246,6 +258,9 @@ pub async fn catch_up(
                                     holds.get(&aspect).cloned(),
                                 ));
                                 outcome = Outcome::LateConflict;
+                                continue;
+                            }
+                            if waiting.wait(item, &aspect, state.as_ref(), &has) {
                                 continue;
                             }
                             changed |= apply(
@@ -303,6 +318,33 @@ pub async fn catch_up(
     }
     conflicts.sort();
     Ok(conflicts)
+}
+
+/// The changes that write what waited for the ticket of `created`, which the change of the same
+/// late op creates: one per waiting item, each aspect as `full` holds it.
+fn waited(
+    waiting: &mut waiting::Waiting,
+    created: &str,
+    full: &Fold,
+    base: &Fold,
+    has: &impl Fn(&str) -> bool,
+    author: &str,
+    at: &str,
+) -> Vec<TicketChange> {
+    let mut changes: BTreeMap<String, TicketChange> = BTreeMap::new();
+    for (item, aspect) in waiting.take(created) {
+        let change = changes
+            .entry(item.clone())
+            .or_insert_with(|| TicketChange::new(&item, author, at));
+        apply(
+            change,
+            &aspect,
+            full.state(&item).as_ref(),
+            base.state(&item).as_ref(),
+            has,
+        );
+    }
+    changes.into_values().collect()
 }
 
 /// Adds `aspect`, as `full` holds it, to `change`; `base` is what the move wrote. Returns whether
