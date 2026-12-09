@@ -19,6 +19,8 @@ mod macos_tests;
 mod next_version;
 mod platforms;
 mod release_version;
+#[cfg(test)]
+mod retired_crates_tests;
 mod rfc_index;
 mod runners;
 mod sdk_boundary;
