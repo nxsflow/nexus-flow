@@ -139,6 +139,19 @@ impl Space {
     /// directory `pm-data`, and `NXS_SESSION` naming `session` when it is given; it must succeed.
     /// Returns its stdout.
     pub fn read(&self, session: Option<&str>, args: &[&str]) -> String {
+        let out = self.output(session, args);
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success(),
+            "nxs {args:?} as {session:?}: {text}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        text
+    }
+
+    /// Runs `nxs-v2 <args>` as [`Space::read`] does, and returns what it printed and its exit
+    /// status, whether it succeeded or not.
+    pub fn output(&self, session: Option<&str>, args: &[&str]) -> std::process::Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_nxs-v2"));
         command
             .args(args)
@@ -152,14 +165,7 @@ impl Space {
         if let Some(session) = session {
             command.env("NXS_SESSION", session);
         }
-        let out = command.output().expect("run nxs-v2");
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        assert!(
-            out.status.success(),
-            "nxs {args:?} as {session:?}: {text}{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        text
+        command.output().expect("run nxs-v2")
     }
 
     /// [`Space::read`] as JSON.

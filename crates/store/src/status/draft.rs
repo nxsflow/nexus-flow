@@ -20,8 +20,8 @@ use crate::tickets::{self, Focus, Ticket, TicketQuery};
 /// The template's path, relative to the repository's root (RFC 0007, "The template").
 pub const TEMPLATE: &str = "factory/status-note.md";
 
-const NOTES: &str = "statusNote";
-const BY_DATE: &str = "byDate";
+pub(super) const NOTES: &str = "statusNote";
+pub(super) const BY_DATE: &str = "byDate";
 
 /// What `nxs status draft` takes; every option has a default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -192,7 +192,7 @@ async fn notes(opened: &Opened, space: &crate::id::SpaceId) -> Result<Vec<NoteUn
 }
 
 /// The health the rule computes over `every` ticket in `span`, and the goals in focus it went by.
-async fn health_of(
+pub(super) async fn health_of(
     opened: &Opened,
     every: &[Ticket],
     queue: &[Ticket],

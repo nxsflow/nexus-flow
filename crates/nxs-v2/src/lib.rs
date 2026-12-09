@@ -233,7 +233,7 @@ fn dispatch(
             return cmd::request::run(dir, options, command, format, stdin, out)
         }
         Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
-        Command::Status(command) => return cmd::status::run(dir, options, command, format),
+        Command::Status(command) => return cmd::status::run(dir, options, command, format, stdin),
         Command::Init => return cmd::init::run(dir, options, format),
         Command::Account(command) => {
             cmd::account::run(dir, options, command).map(|r| (format.render(&r), 0))

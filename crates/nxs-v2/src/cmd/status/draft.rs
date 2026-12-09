@@ -8,7 +8,7 @@ use std::path::Path;
 
 use clap::Args;
 use nexus_flow_seam::{
-    DataDirError, DraftOptions, Health, ItemTarget, Options, StatusDraft, StatusItem,
+    DataDirError, DraftGoal, DraftOptions, Health, ItemTarget, Options, StatusDraft, StatusItem,
 };
 use serde::Serialize;
 
@@ -71,19 +71,20 @@ pub struct Draft {
     template: Template,
 }
 
+/// A goal in focus as the rule saw it, as a draft and a note print it.
 #[derive(Debug, Serialize)]
-struct Goal {
-    goal: GoalRef,
-    position: u32,
-    verdict: &'static str,
+pub(super) struct Goal {
+    pub(super) goal: GoalRef,
+    pub(super) position: u32,
+    pub(super) verdict: &'static str,
     counts: Counts,
 }
 
 #[derive(Debug, Serialize)]
-struct GoalRef {
+pub(super) struct GoalRef {
     id: String,
     space: String,
-    label: String,
+    pub(super) label: String,
     state: &'static str,
 }
 
@@ -136,7 +137,7 @@ struct Template {
     exists: bool,
 }
 
-fn health(health: Option<Health>) -> Option<&'static str> {
+pub(super) fn health(health: Option<Health>) -> Option<&'static str> {
     health.map(Health::as_str)
 }
 
@@ -184,30 +185,7 @@ impl From<StatusDraft> for Draft {
             health_computed: health(d.health_computed),
             health_why: None,
             health_basis: d.health_basis.map(|b| b.as_str()),
-            goals: d
-                .goals
-                .into_iter()
-                .map(|g| Goal {
-                    goal: GoalRef {
-                        id: g.id,
-                        space: g.space,
-                        label: g.label,
-                        state: "ok",
-                    },
-                    position: g.position,
-                    verdict: g.verdict.as_str(),
-                    counts: Counts {
-                        open: g.counts.open,
-                        in_progress: g.counts.in_progress,
-                        ready: g.counts.ready,
-                        blocked: g.counts.blocked,
-                        done_in_period: g.counts.done_in_period,
-                        overdue: g.counts.overdue,
-                        flagged: g.counts.flagged,
-                        waiting_for_owner: g.counts.waiting_for_owner,
-                    },
-                })
-                .collect(),
+            goals: d.goals.into_iter().map(Goal::from).collect(),
             headline: String::new(),
             body: String::new(),
             items: d.items.into_iter().map(Item::from).collect(),
@@ -220,8 +198,33 @@ impl From<StatusDraft> for Draft {
     }
 }
 
+impl From<DraftGoal> for Goal {
+    fn from(g: DraftGoal) -> Self {
+        Goal {
+            goal: GoalRef {
+                id: g.id,
+                space: g.space,
+                label: g.label,
+                state: "ok",
+            },
+            position: g.position,
+            verdict: g.verdict.as_str(),
+            counts: Counts {
+                open: g.counts.open,
+                in_progress: g.counts.in_progress,
+                ready: g.counts.ready,
+                blocked: g.counts.blocked,
+                done_in_period: g.counts.done_in_period,
+                overdue: g.counts.overdue,
+                flagged: g.counts.flagged,
+                waiting_for_owner: g.counts.waiting_for_owner,
+            },
+        }
+    }
+}
+
 /// The headings of the kinds, in their order (RFC 0007, "Reading notes").
-const HEADINGS: [(&str, &str); 5] = [
+pub(super) const HEADINGS: [(&str, &str); 5] = [
     ("changed", "What changed"),
     ("works", "What works now"),
     ("waits", "What waits for the owner"),

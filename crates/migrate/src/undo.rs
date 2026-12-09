@@ -18,6 +18,7 @@
 use std::fmt;
 
 use nexus_flow_store::decisions::{self, Decision, DecisionError, DecisionFilter, NewDecision};
+use nexus_flow_store::migration::lock;
 use nexus_flow_store::migration::replay::{self, ReplayError};
 use nexus_flow_store::migration::undo::{self as space, RunTicket};
 use nexus_flow_store::opened::{self, Opened};
@@ -130,6 +131,7 @@ pub async fn undo(input: &Input, decided_by: &str) -> Result<Undone, UndoError> 
 /// [`undo`], with the writer's role from its role record as who decided, when `decided_by` is
 /// `None` (RFC 0003, "Writing a decision").
 pub async fn undo_by(input: &Input, decided_by: Option<&str>) -> Result<Undone, UndoError> {
+    let _held = lock::take(&input.data, crate::run::waiting)?;
     let marked = marker::read(&input.workspace)?.ok_or(marker::Error::NotMarked)?;
     v1_reader::refuse_in_use(&input.workspace.join(v1_reader::DB_FILE))?;
     let device = opened::repository(&input.repo, &input.data, input.keys.clone()).await?;
