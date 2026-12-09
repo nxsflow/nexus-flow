@@ -4,6 +4,9 @@
 //! transactions are deferred: one that has read when the other connection commits fails at once,
 //! whatever the busy timeout, and SQLite rolls it back, so nothing of the change is written. The
 //! next try reads afresh and goes through once the other connection is done.
+//!
+//! The retry goes once NoCentralDB begins its write transactions IMMEDIATE, so that a writer
+//! waits for the lock in SQLite's busy timeout instead (NXS-407).
 
 use std::thread;
 use std::time::{Duration, Instant};
