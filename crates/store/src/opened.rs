@@ -73,6 +73,11 @@ pub struct Opened {
 }
 
 impl Opened {
+    /// Where the device member's keys live; `None` for a session's member.
+    pub fn device_keys(&self) -> Option<&DeviceKeys> {
+        self.keys.as_ref()
+    }
+
     /// The session whose member's database is open; `None` for the device's member.
     pub fn session(&self) -> Option<&SessionId> {
         self.session.as_ref()

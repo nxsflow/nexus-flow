@@ -130,6 +130,29 @@ pub(super) fn ops(conn: &Connection) -> Result<Vec<V1Op>, Error> {
         .map_err(|source| sqlite(conn, source))
 }
 
+/// The parks of v1's `parked_work` that were never resumed, as `(branch, commit)` in the order v1
+/// recorded them; none when the workspace never parked work and has no such table.
+pub(super) fn parked_work(conn: &Connection) -> Result<Vec<(String, String)>, Error> {
+    let exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'parked_work')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|source| sqlite(conn, source))?;
+    if !exists {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn
+        .prepare("SELECT branch, commit_id FROM parked_work WHERE resumed_at IS NULL ORDER BY id")
+        .map_err(|source| sqlite(conn, source))?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|source| sqlite(conn, source))?;
+    rows.collect::<Result<_, _>>()
+        .map_err(|source| sqlite(conn, source))
+}
+
 fn pragma(conn: &Connection, name: &str) -> Result<i64, Error> {
     conn.pragma_query_value(None, name, |r| r.get(0))
         .map_err(|source| sqlite(conn, source))

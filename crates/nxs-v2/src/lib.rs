@@ -94,6 +94,9 @@ enum Command {
     /// Sync the member's database with its relay, report its sync state, or set its relay:
     /// the session's NXS_SESSION names, otherwise this device's.
     Sync(cmd::sync::SyncArgs),
+    /// Move this repository's v1 workspace into its space, check what the move would do, or undo
+    /// it on this replica.
+    Migrate(cmd::migrate::MigrateArgs),
     /// Install the factory's shipped defaults under factory/.
     #[command(subcommand)]
     Factory(cmd::factory::FactoryCommand),
@@ -308,6 +311,9 @@ fn dispatch(
         Command::SelfUpdate(args) => cmd::self_update::run(args).map(|r| (format.render(&r), 0)),
         Command::Factory(command) => {
             cmd::factory::run(dir, command).map(|r| (format.render(&r), 0))
+        }
+        Command::Migrate(args) => {
+            cmd::migrate::run(dir, options, args).map(|r| (format.render(&r), 0))
         }
         Command::Repository(command) => {
             cmd::repository::run(dir, options, command).map(|r| (format.render(&r), 0))

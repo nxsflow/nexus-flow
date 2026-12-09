@@ -1,7 +1,7 @@
 # Canonical list of the shipped platform keys, one "<os>-<arch>" per line. This file is the
 # SINGLE SOURCE OF TRUTH for the four targets nexus-flow ships (nexus-flow-4sr). The list was
 # duplicated across install.sh, .github/scripts/{publish,promote}-release.sh,
-# .github/workflows/release.yml and npm/mcp/lib/platform.js; `cargo xtask platforms check`
+# .github/workflows/{release,alpha}.yml and npm/mcp/lib/platform.js; `cargo xtask platforms check`
 # (a CI gate) now asserts every one of those copies agrees with this file, so a 5th platform or a
 # rename is a single edit here followed by a failing check that names every consumer still to
 # update. Lines starting with `#` and blank lines are ignored.

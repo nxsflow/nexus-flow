@@ -65,7 +65,10 @@ impl std::fmt::Display for DecisionFilesError {
                 "the move cannot read the base branch from the checkout's git, so it cannot read the decision files"
             ),
             DecisionFilesError::Invalid { path, rule } => {
-                write!(f, "the decision file {path} is refused: {rule}")
+                write!(
+                    f,
+                    "decision_file_invalid: the decision file {path} is refused: {rule}; fix it on the base branch, and nxs migrate carries the run on"
+                )
             }
             DecisionFilesError::Write(e) => e.fmt(f),
         }
@@ -96,6 +99,17 @@ pub async fn move_files(
     run: &str,
     from: i64,
 ) -> Result<Moved, DecisionFilesError> {
+    files(opened, Some(run), from).await
+}
+
+/// What [`move_files`] would move now, writing nothing: the files that have no record yet, and
+/// their unresolved `Supersedes:` names (`nxs migrate --check`).
+pub async fn planned(opened: &Opened) -> Result<Moved, DecisionFilesError> {
+    files(opened, None, 0).await
+}
+
+/// [`move_files`] for the run `run`, or [`planned`] without one.
+async fn files(opened: &Opened, run: Option<&str>, from: i64) -> Result<Moved, DecisionFilesError> {
     let checkout = opened.checkout().ok_or(DecisionFilesError::NoGit)?;
     let Some(commit) =
         git::base_commit(&checkout.path, &checkout.base).map_err(|()| DecisionFilesError::NoGit)?
@@ -153,7 +167,9 @@ pub async fn move_files(
             topics: read.topics.clone(),
             supersedes,
         };
-        decision_files::write(opened, run, position, &decision).await?;
+        if let Some(run) = run {
+            decision_files::write(opened, run, position, &decision).await?;
+        }
         position += 1;
         moved.files.push(path);
     }

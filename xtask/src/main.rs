@@ -2,6 +2,7 @@
 //! `.cargo/config.toml`). Houses the version + changelog tooling so the core workflow
 //! stays single-toolchain (Rust only). Spec §4.
 
+mod alpha_notes;
 mod cache;
 mod changelog;
 mod changes;
@@ -64,6 +65,10 @@ enum Command {
         /// Print the whole answer as JSON.
         #[arg(long)]
         json: bool,
+        /// Print the raw notes of the alpha, every fragment since the previous alpha, as Markdown
+        /// (NXS-358). Refused when the alpha is skipped.
+        #[arg(long, conflicts_with_all = ["beta", "json"])]
+        notes: bool,
         /// The commit to compute for; every file is read as it stands there.
         #[arg(long, default_value = "HEAD")]
         head: String,
@@ -367,6 +372,7 @@ fn main() -> Result<()> {
         Command::NextVersion {
             beta,
             json,
+            notes,
             head,
             index,
         } => {
@@ -375,7 +381,12 @@ fn main() -> Result<()> {
             } else {
                 next_version::Stage::Alpha
             };
-            let answer = next_version::compute(&root, &next_version::Opts { stage, head, index })?;
+            let opts = next_version::Opts { stage, head, index };
+            if notes {
+                print!("{}", next_version::notes(&root, &opts)?);
+                return Ok(());
+            }
+            let answer = next_version::compute(&root, &opts)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&answer)?);
             } else if let Some(tag) = &answer.tag {
@@ -601,7 +612,7 @@ mod tests {
         assert_eq!(env_release_tag(), None);
     }
 
-    /// The release workflow (NXS-358) calls `cargo xtask set-version <v>` in its build checkout
+    /// The alpha workflow (NXS-358) calls `cargo xtask set-version <v>` in its build checkout
     /// and `cargo xtask next-version --json` for the alpha (NXS-356).
     #[test]
     fn set_version_and_next_version_take_their_arguments() {
@@ -621,6 +632,7 @@ mod tests {
                 json,
                 head,
                 index,
+                ..
             } => {
                 assert!(!beta && !json);
                 assert_eq!(
@@ -648,12 +660,30 @@ mod tests {
                 json,
                 head,
                 index,
+                ..
             } => {
                 assert!(beta && json);
                 assert_eq!((head.as_str(), index.as_str()), ("abc", "i.json"));
             }
             other => panic!("parsed as {other:?}"),
         }
+    }
+
+    /// The alpha workflow (NXS-358) calls `cargo xtask next-version --notes` for the body of the
+    /// prerelease; the notes are an alpha's alone and are not JSON.
+    #[test]
+    fn next_version_takes_notes_and_refuses_it_with_beta_or_json() {
+        let cli =
+            Cli::try_parse_from(["xtask", "next-version", "--notes", "--head", "abc"]).unwrap();
+        match cli.command {
+            Command::NextVersion { notes, head, .. } => {
+                assert!(notes);
+                assert_eq!(head, "abc");
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["xtask", "next-version", "--notes", "--beta"]).is_err());
+        assert!(Cli::try_parse_from(["xtask", "next-version", "--notes", "--json"]).is_err());
     }
 
     /// `commit-roles.yml` calls `cargo xtask commit-roles <base> --head <sha> --exclude <ref>`

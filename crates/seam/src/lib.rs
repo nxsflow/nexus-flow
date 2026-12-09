@@ -7,6 +7,7 @@ mod goals;
 mod init;
 pub mod install;
 pub mod merge_gate;
+mod migrate;
 mod requests;
 mod status;
 mod tickets;
@@ -18,6 +19,12 @@ pub use engine::{
     set_session_relay, Engine, Error, Options,
 };
 pub use init::{init, init_with, Init};
+pub use migrate::MigrateOptions;
+pub use nexus_flow_migrate::command::CommandError as MigrateError;
+pub use nexus_flow_migrate::report::{
+    Counts as MigrationCounts, MigrationReport, Report as MigrationReportEntry,
+    ReportState as MigrationReportState, WorkspaceInfo as MigrationWorkspace,
+};
 pub use nexus_flow_store::config::{ConfigError, Problem};
 pub use nexus_flow_store::coordination::JoinError;
 pub use nexus_flow_store::data_dir::{DataDir, DataDirError, Platform};
@@ -79,3 +86,12 @@ pub use wrong_space::coordination_wrong_space;
 /// nexus-flow cannot start yet.
 #[cfg(feature = "test-support")]
 pub use nexus_flow_store::testing;
+
+/// The migrate crate's test helpers and the surroundings `nxs migrate` looks at, for the tests of
+/// the crates above the seam.
+#[cfg(feature = "test-support")]
+pub mod migrate_testing {
+    pub use crate::migrate::testing::set_surroundings;
+    pub use nexus_flow_migrate::report::probes::Surroundings;
+    pub use nexus_flow_migrate::testing::{log, v1_workspace};
+}

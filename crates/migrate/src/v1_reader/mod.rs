@@ -143,6 +143,14 @@ impl V1Workspace {
         ops
     }
 
+    /// The work v1 parked and never resumed, as `(branch, commit)` (RFC 0006), read as
+    /// [`ops`](Self::ops) reads.
+    pub fn parked_work(&self) -> Result<Vec<(String, String)>, Error> {
+        let parked = db::parked_work(&self.conn);
+        self.unchanged.check()?;
+        parked
+    }
+
     /// Marks the workspace as moved before the run replays it (RFC 0008, "The marker"): writes
     /// `migrated.toml` and raises the database's header to [`marker::RAISED`], so every v1 binary
     /// refuses the workspace from then on. Refused with [`Refusal::V1InUse`] while a v1 process

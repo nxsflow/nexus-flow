@@ -101,6 +101,15 @@ impl fmt::Display for Error {
 }
 
 impl Error {
+    /// The error's code: the refusal's, or `v1_unreadable` for a workspace that exists but
+    /// cannot be read (decided by the owner, NXS-220).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::Refused(refusal) => refusal.code(),
+            Error::Io { .. } | Error::Toml { .. } | Error::Sqlite { .. } => "v1_unreadable",
+        }
+    }
+
     /// The refusal, when the workspace was refused rather than unreadable.
     pub fn refusal(&self) -> Option<&Refusal> {
         match self {

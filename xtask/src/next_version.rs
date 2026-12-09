@@ -27,6 +27,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
+use crate::alpha_notes;
 use crate::fragments::{self, Kind};
 use crate::release_version::{self, Version};
 
@@ -142,6 +143,27 @@ pub fn compute(root: &Path, opts: &Opts) -> Result<Answer> {
         last_release: last_release.map(|v| v.to_string()),
         fragments,
     })
+}
+
+/// The raw notes of the next alpha of `opts.head` (NXS-358), from its fragments as they stand
+/// there. A beta's notes are curated, not raw, and a skipped alpha has none: both are errors.
+pub fn notes(root: &Path, opts: &Opts) -> Result<String> {
+    if opts.stage != Stage::Alpha {
+        bail!("raw notes are only an alpha's: a beta's notes are curated");
+    }
+    let answer = compute(root, opts)?;
+    if answer.skip {
+        bail!(
+            "no alpha follows: {}",
+            answer.reason.as_deref().unwrap_or_default()
+        );
+    }
+    let mut parsed = Vec::new();
+    for path in &answer.fragments {
+        let text = git(root, &["show", &format!("{}:{path}", opts.head)])?;
+        parsed.push(fragments::parse(&text).with_context(|| format!("malformed fragment {path}"))?);
+    }
+    Ok(alpha_notes::render(answer.previous.as_deref(), &parsed))
 }
 
 /// Every fragment in `changes/` at `head`, sorted by path, with its type. Every one must pass
