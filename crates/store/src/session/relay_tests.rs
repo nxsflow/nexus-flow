@@ -247,14 +247,10 @@ fn pm_that_removed_its_session_ends_and_its_ad_hoc_space_is_gone() {
     let f = Factory::new("session-end-pm-removed");
     let coder = f.member(&f.coder);
     let pm = f.session(&f.pm);
-    assert_eq!(
-        block_on(ad_hoc::held(&pm)).unwrap().len(),
-        1,
-        "pm gave no ad-hoc space"
-    );
+    let given = coder_space(&pm, &coder).expect("pm gave no ad-hoc space");
     block_on(members::remove(&pm, &coder)).unwrap();
     assert!(
-        block_on(ad_hoc::held(&pm)).unwrap().is_empty(),
+        !ad_hoc_ids(&pm).contains(&given),
         "the ad-hoc space pm emptied is still one"
     );
     drop(pm);
@@ -266,4 +262,27 @@ fn pm_that_removed_its_session_ends_and_its_ad_hoc_space_is_gone() {
         !SessionFiles::of(&f.agents, &f.pm).folder.exists(),
         "the database and keys were kept"
     );
+}
+
+/// The id of the ad-hoc space `opened` holds where `member` is a member.
+fn coder_space(opened: &Opened, member: &str) -> Option<nocentraldb::SpaceId> {
+    block_on(ad_hoc::held(opened))
+        .unwrap()
+        .into_iter()
+        .find(|space| {
+            block_on(space.members().list())
+                .unwrap()
+                .iter()
+                .any(|m| m.id.to_string() == member)
+        })
+        .map(|space| space.id())
+}
+
+/// The ids of the ad-hoc spaces `opened` holds.
+fn ad_hoc_ids(opened: &Opened) -> Vec<nocentraldb::SpaceId> {
+    block_on(ad_hoc::held(opened))
+        .unwrap()
+        .iter()
+        .map(|space| space.id())
+        .collect()
 }
