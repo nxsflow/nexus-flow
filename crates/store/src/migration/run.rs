@@ -181,7 +181,7 @@ pub async fn begin(
     begin: Begin,
 ) -> Result<Run, RunError> {
     let (relay, url, device) = through_relay(dir, data, keys).await?;
-    let member = member::create(&device, &begin.name).await?;
+    let member = member::create(&device, &begin.name, &begin.workspace).await?;
     let start = RunStart {
         workspace: begin.workspace,
         replica: begin.replica,
@@ -202,6 +202,8 @@ pub struct CarryOn {
     pub run: String,
     /// The migration member the run wrote through before it stopped.
     pub stopped: String,
+    /// The v1 workspace's identity, as the run records it, which the new member's folder names.
+    pub workspace: String,
 }
 
 /// Carries on the run `carry` names, which stopped, for the repository at or above `dir`, as the
@@ -217,7 +219,8 @@ pub async fn carry_on(
 ) -> Result<Run, RunError> {
     let (relay, url, device) = through_relay(dir, data, keys).await?;
     let tag = member::discard(&device, &carry.stopped).await?;
-    let member = member::create_tagged(&device, &carry.name, tag.as_deref()).await?;
+    let member =
+        member::create_tagged(&device, &carry.name, &carry.workspace, tag.as_deref()).await?;
     started(relay, url, device, member, Started::Carried(carry.run)).await
 }
 
@@ -251,7 +254,8 @@ enum Started {
 }
 
 /// Syncs the device's copy of the space to the run's relay, opens the member on it once it holds
-/// the space, and writes the run, or its new member, as the member. A failure removes the member.
+/// the space, writes the run, or its new member, as the member, and waits until the device holds
+/// that change. A failure removes the member.
 async fn started(
     relay: TestRelay,
     url: RelayUrl,
@@ -291,7 +295,28 @@ async fn writer(
             run
         }
     };
+    settle(&mut writer).await?;
+    hold(device, &run, &member.member).await?;
     Ok((writer, run))
+}
+
+/// Waits until the device holds the run `run` with `member` as its member, as the member wrote it
+/// (NXS-389): the device's database is on disk, so a run that stops at any point after this
+/// returns, a process killed included, is one the next run finds and carries on.
+async fn hold(device: &mut Opened, run: &str, member: &str) -> Result<(), RunError> {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let behind = sync::behind(device).await?;
+        let held = crate::migration::undo::run(device, run).await?;
+        match behind {
+            None if held.is_some_and(|r| r.member == member) => return Ok(()),
+            Some(behind) if Instant::now() >= deadline => {
+                return Err(RunError::TimedOut(Some(behind)))
+            }
+            _ if Instant::now() >= deadline => return Err(RunError::TimedOut(None)),
+            _ => thread::sleep(sync::POLL),
+        }
+    }
 }
 
 /// Waits until `opened` holds its spaces, has folded what the run's relay holds and the relay has

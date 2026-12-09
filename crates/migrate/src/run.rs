@@ -21,6 +21,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use nexus_flow_store::data_dir::DataDir;
+use nexus_flow_store::migration::lock::{self, MoveLock};
+use nexus_flow_store::migration::member;
 use nexus_flow_store::migration::replay::{self, ReplayError, StoredRun};
 use nexus_flow_store::migration::run::{self as store_run, Begin, CarryOn, Run, RunError};
 use nexus_flow_store::opened;
@@ -193,6 +195,8 @@ enum Phase {
 
 /// A run under way, one change at a time.
 pub struct Migration {
+    /// The move's lock on the data directory, held until the run ends.
+    _lock: MoveLock,
     run: Run,
     ops: Vec<V1Op>,
     flow: FlowReplay,
@@ -214,6 +218,7 @@ impl Migration {
     /// one that stopped, or finds the move complete. The workspace is marked before any op is
     /// replayed.
     pub async fn start(input: &Input) -> Result<Started, MigrateError> {
+        let held = lock::take(&input.data, waiting)?;
         let mut workspace = V1Workspace::open(&input.workspace)?;
         let ops: Vec<V1Op> = workspace
             .ops()?
@@ -225,6 +230,10 @@ impl Migration {
         let (plan, space) = {
             let device = opened::repository(&input.repo, &input.data, input.keys.clone()).await?;
             let runs = replay::runs(&device, &id).await?;
+            let named = runs.iter().map(|r| r.member.clone()).collect();
+            member::discard_orphans(&device, &id, &named)
+                .await
+                .map_err(RunError::Member)?;
             let plan = plan::plan(&device, &runs, &replica, &ops).await?;
             (plan, replay::space_id(&device)?)
         };
@@ -249,6 +258,7 @@ impl Migration {
                     name,
                     run: stopped.id.clone(),
                     stopped: stopped.member.clone(),
+                    workspace: id.clone(),
                 };
                 let run = store_run::carry_on(&input.repo, &input.data, input.keys.clone(), carry)
                     .await?;
@@ -275,6 +285,7 @@ impl Migration {
                     name,
                     run: complete.id.clone(),
                     stopped: complete.member.clone(),
+                    workspace: id.clone(),
                 };
                 let run = store_run::carry_on(&input.repo, &input.data, input.keys.clone(), carry)
                     .await?;
@@ -301,6 +312,7 @@ impl Migration {
             }
         };
         Ok(Started::Moving(Box::new(Migration {
+            _lock: held,
             run,
             ops,
             flow: next.flow,
@@ -459,6 +471,11 @@ fn free_name(data: &DataDir, now: &str) -> String {
         name = format!("run-{stem}-{n}");
     }
     name
+}
+
+/// What a run says on stderr, once, while another run of this device holds the move's lock.
+pub(crate) fn waiting() {
+    eprintln!("waiting for another nxs migrate on this device");
 }
 
 /// The latest run, for a plan.
