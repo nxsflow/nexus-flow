@@ -1,6 +1,7 @@
 ---
 type: feature
 tickets: [NXS-374]
+facade: none
 ---
 `nxs member remove` now deletes a role session's ad-hoc space once that session was its only member besides pm, so pm's own `nxs session end` succeeds after pm has removed its sessions.
 
