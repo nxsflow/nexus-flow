@@ -12,6 +12,7 @@ mod ci_workflow_tests;
 mod commit_roles;
 mod decisions;
 mod deps;
+mod draft_notes;
 mod facade;
 mod fragments;
 mod layering;
@@ -80,6 +81,10 @@ enum Command {
         #[arg(long, default_value = "release-notes/index.json")]
         index: String,
     },
+    /// Draft the curated notes of a version, `release-notes/X.Y.Z.md`, from its fragments: the
+    /// skeleton for its first beta, the changes since the beta before for a later one, and the
+    /// fixed bugs of the stable with `--stable` (NXS-359).
+    DraftNotes(draft_notes::Args),
     /// The release-notes.json feed.
     #[command(subcommand)]
     Changelog(ChangelogCmd),
@@ -377,6 +382,7 @@ fn main() -> Result<()> {
                 println!("skip: {}", answer.reason.as_deref().unwrap_or_default());
             }
         }
+        Command::DraftNotes(args) => println!("{}", draft_notes::draft(&root, &args)?.summary),
         Command::Changelog(cmd) => run_changelog(&root, cmd)?,
         Command::Changes(ChangesCmd::Check { base, labels }) => {
             let labels: Vec<String> = labels
