@@ -38,6 +38,8 @@ fn an_engine_reads_a_moved_tickets_v1_history_and_a_v2_tickets_wait_for_r6() {
     assert_eq!(origins, ["op-a", "op-c", "op-d"]);
     let authors: Vec<_> = v1.iter().map(|c| c.author.as_deref()).collect();
     assert_eq!(authors, [Some("ana"), Some("ben"), Some("ben")]);
+    let values: Vec<_> = v1.iter().map(|c| c.value.as_deref()).collect();
+    assert_eq!(values, [None, Some("Retitled"), Some("Retitled")]);
     assert_eq!(history.waits_for, "R6");
     assert_eq!(v2.v1, None, "a ticket made in v2 has no v1 part");
     assert_eq!(v2.waits_for, "R6");
