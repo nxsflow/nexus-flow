@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use nexus_flow_store::data_dir::DataDir;
 use nexus_flow_store::migration::lock::{self, MoveLock};
+use nexus_flow_store::migration::member;
 use nexus_flow_store::migration::replay::{self, ReplayError, StoredRun};
 use nexus_flow_store::migration::run::{self as store_run, Begin, CarryOn, Run, RunError};
 use nexus_flow_store::opened;
@@ -229,6 +230,10 @@ impl Migration {
         let (plan, space) = {
             let device = opened::repository(&input.repo, &input.data, input.keys.clone()).await?;
             let runs = replay::runs(&device, &id).await?;
+            let named = runs.iter().map(|r| r.member.clone()).collect();
+            member::discard_orphans(&device, &id, &named)
+                .await
+                .map_err(RunError::Member)?;
             let plan = plan::plan(&device, &runs, &replica, &ops).await?;
             (plan, replay::space_id(&device)?)
         };

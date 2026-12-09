@@ -31,6 +31,9 @@ use crate::model;
 use crate::open::InitError;
 use crate::opened::Opened;
 
+/// The file in a migration member's folder that names the v1 workspace of its run (NXS-389).
+const WORKSPACE_FILE: &str = "workspace";
+
 /// The role of the migration member's `spaceMember` record (RFC 0008, "The migration member").
 pub const ROLE: &str = "migration";
 
@@ -102,7 +105,6 @@ pub async fn create_tagged(
     workspace: &str,
     tag: Option<&str>,
 ) -> Result<MigrationMember, MigrationMemberError> {
-    let _ = workspace;
     let space = match device.spaces().first() {
         Some((_, Some(space))) => space,
         Some((id, None)) => return Err(MemberError::NotHeld { space: *id }.into()),
@@ -116,6 +118,16 @@ pub async fn create_tagged(
     members::admin(space).await?;
     let folder = folder(device.data(), run)?;
     claim(&folder)?;
+    // Before the member's database exists, so that no folder holds a member without naming its
+    // workspace (NXS-389).
+    if let Err(error) = fs::write(folder.join(WORKSPACE_FILE), workspace) {
+        let _ = fs::remove_dir_all(&folder);
+        return Err(InitError::DataDir {
+            path: folder.join(WORKSPACE_FILE),
+            error,
+        }
+        .into());
+    }
     match pair_and_add(device, &folder, tag).await {
         Ok((member, tag)) => Ok(MigrationMember {
             run: run.to_owned(),
@@ -169,10 +181,12 @@ pub async fn discard(
     Ok(tag)
 }
 
-/// Discards every migration member whose folder is under this device's `<data dir>/migration/`
-/// and whose id is not in `named`, the members the runs of the space name (NXS-389): a run killed
-/// before the device held it leaves such a member in the space, a writer holding its tag. Returns
-/// their ids, in folder order. A folder whose database cannot be opened is left alone. Called only
+/// Discards every migration member whose folder is under this device's `<data dir>/migration/`,
+/// names the workspace `workspace`, and holds a member not in `named`, the members the runs of
+/// that workspace name (NXS-389): a run killed before the device held it leaves such a member in
+/// the space, a writer holding its tag. Returns their ids, in folder order. A folder of another
+/// workspace is left to that workspace's runs. A folder that names no workspace, or whose database
+/// cannot be opened, cannot be attributed: it is left alone, and said so on stderr. Called only
 /// under the move's lock (`crate::migration::lock`), where no other run of this device is between
 /// creating its member and holding its run.
 pub async fn discard_orphans(
@@ -180,7 +194,6 @@ pub async fn discard_orphans(
     workspace: &str,
     named: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<String>, MigrationMemberError> {
-    let _ = workspace;
     let root = device.data().root().join("migration");
     let Ok(entries) = fs::read_dir(&root) else {
         return Ok(Vec::new());
@@ -193,7 +206,22 @@ pub async fn discard_orphans(
     folders.sort();
     let mut discarded = Vec::new();
     for folder in folders {
+        match fs::read_to_string(folder.join(WORKSPACE_FILE)) {
+            Ok(own) if own == workspace => {}
+            Ok(_) => continue,
+            Err(_) => {
+                eprintln!(
+                    "nxs migrate left {} alone: it names no workspace",
+                    folder.display()
+                );
+                continue;
+            }
+        }
         let Some(member) = member_of(&folder).await else {
+            eprintln!(
+                "nxs migrate left {} alone: its database cannot be opened",
+                folder.display()
+            );
             continue;
         };
         if !named.contains(&member) {
