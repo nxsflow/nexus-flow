@@ -1,0 +1,6 @@
+# 2026-12-09 · NXS-366 · History decodes each op's value in the store, and an undecodable op has none
+
+- Decided by: coder on NXS-366
+- Why: `value` (RFC 0002) is read from the record's `payload`, v1's `nxs-op/2` canonical bytes, by a decoder of its own in `nexus-flow-store`, so reading a history links no v1 crate. v1 kept every item field, note and custom field as text, and its `--json` gives them as strings, so every value is a string (`"priority": "1"`). An op writes no value, and has `null`, when its bytes hold none: a cleared field, an add of a link, label or thread link, and every removal, whose bytes hold only the tags it observed. A list-field entry gives the entry without its label, and a chunk supersede the new chunk. A record without a payload (a withheld op) or with bytes that do not decode has `null` too, and the history is still printed. `--md` appends `: <value as JSON>` to an op's kind when it has a value (`task/item/set/title: "Queue writes"`), and the terminal screen shows the value as a last column after the change's name, on one line and cut to the width
+- Instead of: linking a v1 crate into the store to decode the bytes, while v1 leaves v2 (NXS-354); failing the whole history on one undecodable record; printing the removal's tags or the entry's label
+- Topics: tickets, history, migration, json, cli-output
