@@ -118,3 +118,57 @@ fn root(dir: &Path) -> PathBuf {
         .unwrap_or(dir)
         .to_path_buf()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plain() -> Style {
+        Style {
+            color: false,
+            width: 80,
+            verbose: false,
+            now: 0,
+        }
+    }
+
+    fn part(text: Option<Option<&str>>) -> FactoryText {
+        FactoryText {
+            heading: "Genesis",
+            mode: if text.is_some() { "full" } else { "pointer" },
+            source: None,
+            path: "factory/GENESIS.md",
+            text: text.map(|t| t.map(str::to_owned)),
+        }
+    }
+
+    #[test]
+    fn the_screen_shows_the_heading_then_the_text_the_pointer_or_the_missing_line() {
+        assert_eq!(
+            part(Some(Some("# GENESIS.md\n\nWhat we build."))).pretty(&plain()),
+            "Genesis\n# GENESIS.md\n\nWhat we build.\n"
+        );
+        assert_eq!(
+            part(None).pretty(&plain()),
+            "Genesis\nRead factory/GENESIS.md.\n"
+        );
+        assert_eq!(
+            part(Some(None)).pretty(&plain()),
+            "Genesis\nfactory/GENESIS.md is not in the working tree.\n"
+        );
+    }
+
+    #[test]
+    fn the_root_is_the_nearest_folder_with_nexus_flow_toml() {
+        let base = std::env::temp_dir().join(format!("nxs-prime-root-{}", std::process::id()));
+        let inner = base.join("repo/crates/nxs");
+        fs::create_dir_all(&inner).unwrap();
+        fs::write(base.join("repo").join(CONFIG), "format = 1\n").unwrap();
+        let found = root(&inner);
+        let none = root(&base);
+        fs::remove_dir_all(&base).unwrap();
+
+        assert_eq!(found, base.join("repo"));
+        assert_eq!(none, base, "the folder itself where none holds the file");
+    }
+}

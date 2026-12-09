@@ -373,6 +373,42 @@ mod tests {
     }
 
     #[test]
+    fn the_screen_shows_genesis_and_goals_between_the_role_block_and_the_tickets() {
+        let mut primed = prime(Some(coder(None, None)));
+        primed.genesis = Some(factory_text::FactoryText::genesis(
+            Path::new("/nonexistent-nxs-prime"),
+            nexus_flow_facade::PrimeMode::Pointer,
+        ));
+        primed.goals = Some(factory_text::FactoryText::goals(
+            Path::new("/nonexistent-nxs-prime"),
+            nexus_flow_facade::PrimeMode::Pointer,
+        ));
+        primed.tickets = Some(tickets::Tickets::Own {
+            ticket: None,
+            absent: tickets::Absent::NotNamed,
+        });
+        let screen = primed.pretty(&plain());
+
+        assert_eq!(
+            after_usage(&screen),
+            "Role\n\
+             \x20 role       coder\n\
+             \x20 role file  factory/roles/coder.md\n\
+             \n\
+             Genesis\n\
+             Read factory/GENESIS.md.\n\
+             \n\
+             Goals in focus\n\
+             Read factory/GOALS.md.\n\
+             \n\
+             Your ticket\n\
+             The role record names no ticket.\n\
+             \n\
+             Decisions in force (0)\n"
+        );
+    }
+
+    #[test]
     fn without_a_role_block_the_screen_is_the_usage_then_the_decisions() {
         let screen = prime(None).pretty(&plain());
 
