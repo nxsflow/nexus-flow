@@ -82,8 +82,10 @@ const ROWS: &[Row] = &[
     },
 ];
 
-/// The only existing crates that may import the host.
-const HOST_IMPORTERS: &[&str] = &["nexus-chat", "nxs"];
+/// The only existing crate that may import the host. `nexus-chat` left `v2` with v1's `nxs`
+/// (NXS-194), so no crate in the tree imports it now, and v2's `nxs` may not; the run crates and
+/// this table go in NXS-196.
+const HOST_IMPORTERS: &[&str] = &["nexus-chat"];
 
 /// The part of `cargo metadata --no-deps` the gate reads; with `--no-deps` every package is a
 /// workspace member.

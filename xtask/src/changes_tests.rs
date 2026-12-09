@@ -283,8 +283,6 @@ fn one_shipping_path_among_exempt_ones_is_named_alone() {
 fn the_tests_of_a_consumed_surface_are_not_exempt() {
     for path in [
         "crates/facade/tests/validate.rs",
-        "crates/chat/tests/send.rs",
-        "crates/memory/tests/recall.rs",
         "crates/foundation/tests/store.rs",
     ] {
         let dir = pr_touching(&[path]);
@@ -507,15 +505,15 @@ fn a_deletion_from_a_consumed_surface_asks_for_the_verdict() {
 fn a_move_out_of_a_consumed_surface_asks_for_the_verdict() {
     let dir = init_repo();
     let root = dir.path();
-    write_at(root, "crates/memory/src/leaving.rs", "pub fn m() {}\n");
+    write_at(root, "crates/facade/src/leaving.rs", "pub fn m() {}\n");
     commit_all(root, "base");
     git(root, &["checkout", "-q", "-b", "feature"]);
-    fs::remove_file(root.join("crates/memory/src/leaving.rs")).unwrap();
+    fs::remove_file(root.join("crates/facade/src/leaving.rs")).unwrap();
     write_at(root, "crates/core/src/leaving.rs", "pub fn m() {}\n");
     write_at(root, "changes/move.md", FEATURE);
     commit_all(root, "move");
     let e = run(root).unwrap_err().to_string();
-    assert!(e.contains("crates/memory/src/leaving.rs"), "{e}");
+    assert!(e.contains("crates/facade/src/leaving.rs"), "{e}");
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! Shared harness of the purge suites (`purge_sqlite`, `purge_pg`, `purge_ddb`,
-//! `purge_acceptance`): run `nxf-relay purge` as a process, and read what it said.
+//! Shared harness of the purge suites (`purge_sqlite`, `purge_pg`): run `nxf-relay purge` as a
+//! process, and read what it said.
 #![allow(dead_code)] // each suite uses a different subset
 
 use std::path::Path;

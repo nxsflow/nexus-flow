@@ -207,7 +207,7 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
       BUILDER: ${{ matrix.builder }}
       # Compiled into `nxs` so the shipped binary verifies the signature of every update
-      # (crates/nxs-v2/src/self_update/verify.rs). Required: see the check below.
+      # (crates/nxs/src/self_update/verify.rs). Required: see the check below.
       NXF_MINISIGN_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
     steps:
       - uses: actions/checkout@v5
@@ -238,9 +238,9 @@ jobs:
         with:
           version: 0.13.0
 
-      # v2's binary is the package `nxs-v2`: built as `nxs-v2` until the cut-over names it `nxs`
-      # (NEX-194). The binary is found through cargo's own build messages, by package, so the
-      # rename changes nothing here and a stale binary of another name can never be picked up.
+      # v2's binary is the package `nxs` (NXS-194). The binary is found through cargo's own build
+      # messages, by its bin target's name, so a stale binary of another name can never be picked
+      # up.
       - name: Build v2's nxs
         id: build
         run: |
@@ -251,12 +251,12 @@ jobs:
           else
             build=(cargo build)
           fi
-          "${build[@]}" --release --target "$TARGET" -p nxs-v2 \
+          "${build[@]}" --release --target "$TARGET" -p nxs \
             --message-format=json-render-diagnostics > build.jsonl
           bin="$(jq -r 'select(.reason == "compiler-artifact" and .executable != null
-                          and (.target.kind | index("bin")) and (.package_id | test("nxs-v2")))
+                          and (.target.kind | index("bin")) and .target.name == "nxs")
                         | .executable' build.jsonl | tail -n1)"
-          [ -n "$bin" ] && [ -f "$bin" ] || { echo "::error::cargo reported no nxs-v2 binary"; exit 1; }
+          [ -n "$bin" ] && [ -f "$bin" ] || { echo "::error::cargo reported no nxs binary"; exit 1; }
           echo "bin=$bin" >> "$GITHUB_OUTPUT"
           echo "built $bin"
 

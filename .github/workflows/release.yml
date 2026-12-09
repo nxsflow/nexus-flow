@@ -121,9 +121,8 @@ jobs:
   # never falls back to testing anything itself, and it never waves anything through.
   #
   # STRICTLY MORE COVERAGE than the two commands it replaces: the run it demands is the WHOLE CI
-  # workflow — the four `xtask` drift gates, the verb-seam gate, the sidecar suite, the sidecar
-  # BUNDLE build, both lean feature variants, the platform gates, `postgres-parity` and
-  # `dynamodb-local` — not just the two `cargo test` invocations that were mirrored here.
+  # workflow — the `xtask` drift gates, the verb-seam gate, the platform gates, `postgres-parity`
+  # and `dynamodb-local` — not just the two `cargo test` invocations that were mirrored here.
   #
   # `push` runs, and `workflow_dispatch` runs whose `Tests (release)` step succeeded, ONLY. That is
   # not a formality: `ci.yml`'s release-profile steps run only on a full gate, so a `pull_request`
@@ -171,41 +170,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SHA: ${{ steps.commit.outputs.sha }}
         run: ./.github/scripts/require-green-ci.sh
-
-  # The board-fold purge's test seams (6j6v.dbmd) must not be in what consumers build either (MF-2,
-  # the release-side twin of f6yb's MF-4 step in the build job). `nxf-fold-purge` is in no tarball:
-  # the consuming stack builds it from the same pin as its board-fold, with exactly the command
-  # below — so the "release artefact" is THAT build of the tagged commit, made here without
-  # dev-dependencies (no `test-seams`) and purged against DynamoDB Local with every
-  # NXF_FOLD_TEST_PURGE_* variable set. CI runs the same script on every push; this proves it on
-  # the commit being released, and `publish` waits for it.
-  fold-purge-seam-inertness:
-    needs: [ci-green]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    services:
-      dynamodb-local:
-        image: amazon/dynamodb-local:latest
-        ports:
-          - 8000:8000
-        options: >-
-          --health-cmd "curl -s -o /dev/null http://localhost:8000"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-    env:
-      AWS_ACCESS_KEY_ID: test
-      AWS_SECRET_ACCESS_KEY: test
-      AWS_REGION: us-east-1
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@1.99.1
-      - uses: Swatinem/rust-cache@v2
-      - name: The board-fold purge as consumers build it carries no purge test seam
-        run: |
-          cargo build -p nxs-fold-ddb --bin nxf-fold-purge --features dynamodb --release
-          bash crates/fold-ddb/scripts/fold-purge-seam-inertness.sh target/release/nxf-fold-purge http://localhost:8000
 
   # 4 targets, one job each (spec §5.2). The `platform:` keys below + the `for p in …` loop in
   # the publish job are checked against release/platforms by `cargo xtask platforms check` (CI),
@@ -278,47 +242,6 @@ jobs:
           # it costs nothing and a re-run of the same tag could still use it.
           save-if: false
 
-      # The `nxc` agent sidecar, bundled into ONE self-contained ESM file (nexus-flow-6j6v.81v5) —
-      # and since 6j6v.smsz compiled INTO `nxs` rather than shipped beside it, which is why this
-      # step now runs BEFORE the cargo builds instead of after them. `crates/chat/build.rs` reads
-      # `agent-sidecar/dist/nxc-agent-sidecar.mjs`; a build that ran first would embed nothing.
-      #
-      # The reason for the move, stated once: the sidecar used to be a THIRD tarball member that
-      # `install.sh` and `nxs self-update` placed beside the binary. The code that places it lives
-      # in the version being installed, so the update that INTRODUCES it is always performed by the
-      # PREVIOUS version, which knows nothing about it — every machine coming from <=0.51.0 landed
-      # without one. Embedded, there is no second file for anyone to forget.
-      #
-      # Bundled, not vendored: `agent-sidecar/node_modules` is ~286 MB (245 MB of it the Claude Code
-      # native binary in a platform package) and thousands of files, against 1.4 MB for the bundle.
-      # The SDK's own resolution of that native binary cannot work from a bundle anyway — `nxs`
-      # resolves the machine's installed `claude` and states it in the spec (`claudePath`).
-      #
-      # PLAIN `npm ci`, deliberately: `--omit=optional` would skip esbuild's OWN integrity-pinned
-      # `@esbuild/<platform>` package alongside the SDK's, and esbuild's postinstall then fetches
-      # its binary from the registry with no lockfile `integrity` check. That would put a build tool
-      # of version-only provenance in the middle of a chain whose whole point is that the artifact
-      # is sha256'd and minisign-signed. Install minutes are the cheaper side of that trade.
-      #
-      # Platform-independent output (it is JavaScript), so every matrix leg produces the same file;
-      # building it per leg keeps each leg self-contained with no cross-job artifact plumbing.
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-      - name: Bundle the nxc agent sidecar
-        run: |
-          set -euo pipefail
-          cd agent-sidecar
-          npm ci
-          npm run build
-          ls -l dist/nxc-agent-sidecar.mjs
-
-      # `NXF_EMBED_SIDECAR=require` on BOTH build steps: `crates/chat/build.rs` tolerates a missing
-      # bundle (a contributor's `cargo build` must not need Node), and tolerance is exactly wrong
-      # for an artifact that ships — it would produce an `nxs` that installs cleanly and cannot
-      # start an agent, which is the bug this ticket exists for, one layer down. With the variable
-      # set, the absent case fails the build instead of emitting `None`.
-      #
       # `--features nxs-server/postgres` on BOTH build steps, and deliberately NOT `dynamodb`
       # (nexus-flow-6j6v.7nee, spec §5.2). Which backends the shipped `nxf-relay` can actually
       # select is decided HERE, so the reason belongs here too, measured rather than asserted:
@@ -339,8 +262,6 @@ jobs:
         if: matrix.builder == 'cargo'
         # Multicall (nexus-flow-5jz.7): ONE CLI binary, `nxs` (it serves nxf/nxm by argv[0]); the
         # personas are symlinks created at install/update, never shipped or built separately.
-        env:
-          NXF_EMBED_SIDECAR: require
         run: |
           cargo build --release --target "$TARGET" \
             --bin nxs --bin nxf-relay --features nxs-server/postgres
@@ -353,8 +274,6 @@ jobs:
 
       - name: Build (linux musl, static, via zigbuild)
         if: matrix.builder == 'zigbuild'
-        env:
-          NXF_EMBED_SIDECAR: require
         run: |
           set -euo pipefail
           cargo install --locked cargo-zigbuild
@@ -709,7 +628,7 @@ jobs:
     # `ci-green` is listed explicitly (fail-closed gate, nexus-flow-85y.29): even though `build`
     # already transitively depends on it, naming it here makes the no-publish-on-red guarantee
     # verbatim in this job's needs.
-    needs: [meta, build, ci-green, fold-purge-seam-inertness]
+    needs: [meta, build, ci-green]
     runs-on: ubuntu-latest
     permissions:
       contents: write # GitHub Pre-Release + asset upload (prod/tag path only)

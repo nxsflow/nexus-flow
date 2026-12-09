@@ -1,8 +1,7 @@
 //! `nxf-relay purge` on SQLite (6j6v.f6yb), one file and two files: every DoD line of the design
 //! that SQLite can show, each run as a real `nxf-relay purge` process against relay files the
-//! server's own stores wrote. The real-relay acceptance with real workspaces is
-//! `purge_acceptance.rs`; this suite seeds through the stores so it can afford one fresh store
-//! per case.
+//! server's own stores wrote. It seeds through the stores so it can afford one fresh store per
+//! case.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -359,9 +359,6 @@ jobs:
         if: steps.proof.outputs.proven != 'true'
         run: bash .github/scripts/run-engine-determinism.sh
 
-      # Without the sidecar bundle on purpose: `crates/chat/build.rs` embeds `None` when it is
-      # absent and `NXF_EMBED_SIDECAR` is unset, and clippy lints the same code either way. The
-      # bundle is built, required and run in `quality-gates`, where the binaries are tested.
       - name: Clippy (warnings are errors)
         if: steps.proof.outputs.proven != 'true'
         run: cargo clippy --all-targets -- -D warnings
@@ -410,7 +407,7 @@ jobs:
         env:
           NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
           NXF_PUSH_BEFORE: ${{ github.event.before }}
-        run: bash .github/scripts/docs-only.sh decide "the sidecar suite and bundle, the xtask drift gates, the lean builds and cargo test --all"
+        run: bash .github/scripts/docs-only.sh decide "the xtask drift gates and cargo test --all"
 
       # ---- room for both profiles AND the cache save (nxf 6j6v.z5ae) ------------------------
       #
@@ -435,78 +432,6 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         if: steps.scope.outputs.docs_only != 'true'
-
-      # ---- the nxc agent sidecar, BEFORE any cargo step (nexus-flow-6j6v.smsz) --------------
-      #
-      # The bundle is compiled INTO `nxs` now (`crates/chat/build.rs` reads
-      # `agent-sidecar/dist/nxc-agent-sidecar.mjs`), so it has to exist before the first cargo
-      # invocation or every Rust gate below would run against a binary carrying no sidecar — and
-      # the one test that would notice (`the_bundle_is_embedded_exactly_when_the_build_had_one`)
-      # would pass trivially, both halves absent. Building it first is what makes the embedded path
-      # the one CI actually exercises. It is the same work as before, moved, not added.
-      #
-      # The nxc agent sidecar is Node, so its pure helpers (`spec-helpers.mjs`, and the transcript
-      # normalizer that carries the whole T1↔T2 wire contract — 0dbp) are unit-tested with
-      # `node --test`. That suite had NO gate at all until 6j6v.81v5: it could rot silently while
-      # every Rust gate stayed green. Node is pinned (not the runner's default) so a silent major
-      # bump cannot change behavior under us, matching content-ci. No `npm ci` for THAT
-      # step on purpose — the pure modules are dependency-free by design, and
-      # `main-teardown.test.mjs` (which DOES run main.mjs, the one file that imports the SDK)
-      # redirects that bare specifier to a generated stub through an `--import`ed resolve hook, so
-      # the real package is never resolved. `node --test` skips node_modules, so the suite runs from
-      # a bare checkout with no SDK installed — verified by running it with
-      # `agent-sidecar/node_modules` removed entirely.
-      - uses: actions/setup-node@v5
-        if: steps.scope.outputs.docs_only != 'true'
-        with:
-          node-version: "22"
-
-      - name: Sidecar tests (node --test)
-        if: steps.scope.outputs.docs_only != 'true'
-        working-directory: agent-sidecar
-        run: node --test
-
-      # The sidecar that SHIPS is the bundle, not the source tree (nexus-flow-6j6v.81v5) — and the
-      # release job is the only other place that builds it. Without this step a bundling break (a
-      # new import esbuild cannot resolve, a bumped SDK that no longer bundles) would first show up
-      # mid-release, on a tag, with the version already cut.
-      #
-      # PLAIN `npm ci`, no `--omit=optional`. The flag was aimed at the SDK's ~245 MB platform
-      # packages, but esbuild declares ITS platform binary optional too — so omitting them skipped
-      # the integrity-pinned `@esbuild/<platform>` and esbuild's postinstall fell back to fetching
-      # the binary from the registry with no lockfile `integrity` check at all. A build tool of
-      # version-only provenance produced JavaScript that then got legitimately minisign-signed and
-      # run on every user's machine; CI minutes are the cheaper side of that trade.
-      #
-      # And the bundle is RUN, not just listed: `node --test` exercises `src/main.mjs` with the SDK
-      # redirected to a stub, so the bundled file's own module graph is never loaded by anything
-      # else. A break that survives esbuild but fails at load (an unresolved dynamic require, a
-      # `__dirname` shim, an SDK bump that bundles but does not run) would otherwise ship green.
-      # `claudePath` points at nothing on purpose: reaching the SDK's own "cannot launch" is proof
-      # the whole graph loaded, and it needs no API call and no `claude` on the runner.
-      #
-      # Finally `NXF_EMBED_SIDECAR=require` goes into the job environment, so every cargo step below
-      # FAILS rather than quietly embedding `None` if this step ever stops producing a bundle. The
-      # tolerant default exists for a contributor without Node; it has no business in a gate.
-      - name: Sidecar bundle builds and runs
-        if: steps.scope.outputs.docs_only != 'true'
-        working-directory: agent-sidecar
-        run: |
-          set -euo pipefail
-          npm ci
-          npm run build
-          ls -l dist/nxc-agent-sidecar.mjs
-          printf '%s' '{"role":"ci","message":"x","cwd":".","env":{},"tools":[],"claudePath":"/nonexistent/claude"}' > /tmp/ci-spec.json
-          if node dist/nxc-agent-sidecar.mjs --spec /tmp/ci-spec.json > /tmp/ci-out 2>&1; then
-            echo "::error::the bundled sidecar exited 0 against a nonexistent claude — it cannot have reached the SDK"
-            cat /tmp/ci-out; exit 1
-          fi
-          grep -q "Claude Code" /tmp/ci-out || {
-            echo "::error::the bundled sidecar did not reach the SDK's own executable check — the bundle is broken, not the spec"
-            cat /tmp/ci-out; exit 1
-          }
-          echo "the bundle loads its whole module graph and reaches query()"
-          echo "NXF_EMBED_SIDECAR=require" >> "$GITHUB_ENV"
 
       # fmt and `clippy --all-targets` moved to the `lint` job this one needs (6j6v.ee3e).
 
@@ -556,80 +481,14 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         run: cargo xtask channels check
 
-      # Living documentation (nexus-flow-4oa.1): the nxf clap command tree is the single source
-      # of truth for the command reference. Fail fast and by name if docs/generated/ (Markdown +
-      # man-pages + commands.json) drifts from the tree — i.e. a command changed without running
-      # `cargo xtask docs gen`. Fail-closed. (cargo test --all also covers this; this is the gate.)
-      - name: Docs drift check
+      # The OMISSION gate (nexus-flow-6j6v.vtvs): every `nxm` verb must have a counterpart on the
+      # memory engine's library seam. It compares the two verb LISTS, both derived (the clap tree,
+      # the engine/facade sources). Named here so a "quickly add a verb to the CLI" regression fails
+      # by name, before the long test step, not somewhere inside it. v1's flow and chat halves left
+      # with v1's `nxs` (NXS-194).
+      - name: Verb seam check (nxm ↔ Engine)
         if: steps.scope.outputs.docs_only != 'true'
-        run: cargo xtask docs check
-
-      # Living-documentation coverage (nexus-flow-4oa.2): every non-hidden subcommand must have a
-      # reference entry AND a golden trycmd example under BOTH shipped plugins. Fail-closed and by
-      # name if a command was added/renamed without a golden example. The example-execution gate
-      # itself (the trycmd cases run against the built nxf binary) is part of `cargo test --all`.
-      - name: Docs coverage check
-        if: steps.scope.outputs.docs_only != 'true'
-        run: cargo xtask docs coverage
-
-      # The OMISSION gate (nexus-flow-6j6v.vtvs): every CLI verb must have a counterpart on the
-      # library seam an embedding app links. The three parity differentials next to it compare what
-      # exists on BOTH seams byte for byte and are, by construction, blind to a verb that exists on
-      # only one — which is how `nxm prime`/`nxc prime` stayed CLI-only for a year with all three
-      # green, until app-foundations had to rebuild the same assembly in TypeScript. This compares
-      # the two verb LISTS, both derived (the clap tree, the engine/facade sources).
-      #
-      # Named here for the same reason as the drift gates above — `cargo test --all` runs it either
-      # way, but a "quickly add a verb to the CLI" regression should fail by name, before the long
-      # test step, not somewhere inside it.
-      #
-      # ONE invocation with `--no-fail-fast`, not three sequential ones (PR #277 review, Code
-      # Quality #4): the first run of this gate is an inventory, and a reader who has just moved
-      # code between modules wants every module's verdict from one CI log, not the first one that
-      # goes red and nothing about the other two.
-      - name: Verb seam check (CLI ↔ Engine, all three modules)
-        if: steps.scope.outputs.docs_only != 'true'
-        run: >
-          cargo test --no-fail-fast --test verb_seam
-          -p nexus-flow-cli -p nexus-memory -p nexus-chat
-
-      # ---- THE LEAN BUILDS RUN BEFORE THE LONG TEST STEP (nexus-flow-6j6v.1xkg) -------------
-      #
-      # They used to sit at the very end of this job, BEHIND `Tests (debug)`. Measured on run
-      # 33717260226 (a green PR run) that step is 281s — 63% of the job — so a lean-build break
-      # cost 4.7 minutes of waiting before it could even be reported. The two builds are 23s and
-      # 9s together, and nothing downstream depends on their result, so moving them forward makes
-      # exactly that class go red about five minutes earlier at no cost to any other gate.
-      #
-      # It is the class most worth failing early on: [[build-test]] calls these "the ones that
-      # actually bite", because `crates/nxs` takes chat's default features — so the
-      # `default-features = false` variant, the one app-foundations embeds, has NO in-repo consumer
-      # and NO local gate. It once stayed broken for a day behind six green checks (6j6v.qvfp).
-      #
-      # The drift gates stay AHEAD of them (fmt and clippy, in the `lint` job, ahead of this whole
-      # job): they are under a minute and they fail on even cheaper mistakes.
-      #
-      # The MCP seam (E9 #76u) is feature-gated and default-on, so the gates below build+test the
-      # `mcp`-on variant. This is the OTHER variant: the lean `nxs` must still compile + lint clean
-      # without rmcp/tokio (#9ul acceptance — "CI builds both feature variants").
-      - name: Lean build (nxs without the mcp feature)
-        if: steps.scope.outputs.docs_only != 'true'
-        run: |
-          cargo build -p nxs --no-default-features
-          cargo clippy -p nxs --no-default-features --all-targets -- -D warnings
-
-      # The `nxc` CLI/onboarding surface is feature-gated and default-on (a6ah), so the gates below
-      # build+test the `cli`-on variant. This is the OTHER variant: an embedding consumer links only
-      # `nexus_chat::engine::Engine` with `default-features = false`, so the LIBRARY must still
-      # compile + lint clean without clap/nxs-ui/nxs-init/inventory. (`sha2` was in that list until
-      # nxf 6j6v.qvfp moved the DM channel id onto the shared orchestration path, which the engine
-      # seam takes too — it is an unconditional dependency now.) `--lib` scope on purpose —
-      # the black-box tests spawn the built binary (cli on); the embed surface is the library.
-      - name: Lean build (nexus-chat without the cli feature)
-        if: steps.scope.outputs.docs_only != 'true'
-        run: |
-          cargo build -p nexus-chat --no-default-features
-          cargo clippy -p nexus-chat --no-default-features --lib -- -D warnings
+        run: cargo test --no-fail-fast --test verb_seam -p nexus-memory
 
       # NOT `cargo nextest run` (nexus-flow-6j6v.1xkg, measured 2026-09-03 on run 33774500959).
       # nextest is a one-line change everyone believes is faster, so the ticket set itself a rule:
@@ -728,19 +587,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       # Scope is the library and binary, not `--all-targets`: Windows is not a unix, and several
-      # `#[cfg(test)]` modules in this package use `std::os::unix` directly — while the
-      # `cfg(not(unix))` PRODUCTION code this exists to compile lives exactly here.
-      # `-p nxs-service` alongside `-p nxs` (6j6v.5zst): the `cfg(not(unix))` half of the
-      # single-instance lock moved into that crate, and it is the only production code in this repo
-      # that no unix build ever compiles. `-p nxs` pulls the crate in as a LIBRARY dependency, which
-      # compiles that half — but not its `#[cfg(test)]` module, so naming the crate itself is what
-      # keeps its tests under the same lint gate they had before the move.
-      # `-p nexus-run-host` (6j6v.6bcb): the v2 run host and, as its dependencies, the four other
-      # `nexus-run-*` crates. On Windows the Claude adapter compiles to a backend that refuses every
-      # start; nothing else compiles that half until `nxs` depends on the host (6j6v.b7ck), and after
-      # that this names it so a later change of `nxs`'s dependencies cannot drop it unseen.
-      - name: Clippy (nxs, warnings are errors)
-        run: cargo clippy -p nxs -p nxs-service -p nexus-run-host -- -D warnings
+      # `#[cfg(test)]` modules use `std::os::unix` directly — while the `cfg(not(unix))` PRODUCTION
+      # code this exists to compile lives exactly here. `-p nxs-service` (6j6v.5zst): the
+      # `cfg(not(unix))` half of the single-instance lock, the only production code in this repo
+      # that no unix build ever compiles. `-p nexus-run-host` (6j6v.6bcb): the run host and, as its
+      # dependencies, the four other `nexus-run-*` crates; on Windows the Claude adapter compiles to
+      # a backend that refuses every start. v2's `nxs` ships for no Windows platform
+      # (`release/platforms`), so it is not linted here (NXS-194).
+      - name: Clippy (nxs-service and the run host, warnings are errors)
+        run: cargo clippy -p nxs-service -p nexus-run-host -- -D warnings
 
   # The macOS half runs on the ORG'S OWN Mac (6j6v.31rs, owner directive: "auf GitHub sollte niemals
   # der macOS-Runner laufen") — same repo variable and JSON label array `release.yml` already routes
@@ -876,16 +731,13 @@ jobs:
   #
   # ── SCOPE ────────────────────────────────────────────────────────────────────────────────────
   #
-  # Named packages, not `--all`. `nxs`, `nexus-chat` and `nxs-service` hold macOS-gated tests, and
-  # the drift gate in `quality-gates` is what keeps that part of the list honest: adding such a test
-  # to another package fails there by name, on ubuntu, for free. `nexus-run-host` and
+  # Named packages, not `--all`. `nxs-service` holds the macOS-gated tests, and the drift gate in
+  # `quality-gates` is what keeps that part of the list honest: adding such a test to another
+  # package fails there by name, on ubuntu, for free. `nexus-run-host` and
   # `nexus-run-session-claude` are here by hand, and the gate cannot see them: their macOS code sits
   # in `src/` (the start-time reader) while their tests carry no `cfg(macos)`. Everything else about
-  # these crates is already proved on ubuntu minutes earlier.
-  #
-  # No sidecar bundle is built here, unlike `quality-gates`: `crates/chat/build.rs` falls back to
-  # the source-tree sidecar when the bundle is absent, and the one test that could notice passes
-  # either way. `npm ci` on a 10x runner is minutes bought for nothing.
+  # these crates is already proved on ubuntu minutes earlier. v1's `nxs` and `nexus-chat`, which
+  # held most of the gated tests, left `v2` (NXS-194).
   #
   # ── WHAT IT ACTUALLY COSTS, measured rather than estimated ───────────────────────────────────
   #
@@ -920,19 +772,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
 
-      # `nxf`/`nxm`/`nxc` are argv[0] symlinks to the single `nxs` binary, and `nxs` is its own
-      # package that DEPENDS on the persona crates rather than the other way round — so the black
-      # box tests below resolve `target/debug/nxs` and the freshness gate (0yyw) refuses a stale
-      # one. Building it first is what the postgres job does for the same reason.
-      - name: Build the shipped nxs/nxf binaries the suites drive
-        run: cargo build -p nxs
-
       # `--no-fail-fast`, for the same reason the verb-seam gate gives: this lane runs once per
       # work order on a runner that bills at 10x, so a reader who has just gone red wants every
       # failing binary's verdict from THAT log, not the first one and a second 10x run to find the
       # rest.
       - name: Tests (debug, macOS)
-        run: cargo test --no-fail-fast -p nxs -p nexus-chat -p nxs-service -p nexus-run-host -p nexus-run-session-claude
+        run: cargo test --no-fail-fast -p nxs-service -p nexus-run-host -p nexus-run-session-claude
 
   # The durable Postgres backend (spec §5/§10) is verified by differential parity against
   # a REAL Postgres. The parity tests skip themselves unless DATABASE_URL is set, so this
@@ -970,21 +815,6 @@ jobs:
       - name: Clippy (postgres backend, warnings are errors)
         run: cargo clippy -p nxs-server --all-targets --features postgres -- -D warnings
 
-      # The E2E proof (6j6v.6hbd) that runs inside this job: `tests/relay_e2e.rs` drives the
-      # SHIPPED `nxf`/`nxs` binary in two real workspaces against the SHIPPED `nxf-relay`, so an
-      # item has to travel A -> relay -> B for real. `nxf-relay` is THIS package's own bin target
-      # and `cargo test -p nxs-server` builds it; `nxs` belongs to another package, so without this
-      # step it would be missing — or, far worse, an arbitrarily old copy left in `target/` (the
-      # 0yyw stale-binary trap, which is why the test resolves it through the freshness gate and
-      # would fail loudly rather than assert against foreign code).
-      #
-      # This is the half of that ticket's DoD that must hold on EVERY change with no foreign
-      # dependency: the service container above is the endpoint, so the proof is deterministic.
-      # On `main` the `managed-postgres` job runs the very same test against a real Supabase
-      # project; `v2` has no such job (NEX-39, at the place the job stood below).
-      - name: Build the shipped nxs/nxf binaries the relay E2E drives
-        run: cargo build -p nxs
-
       # `--no-fail-fast` and the steps after a red: see `Tests (debug)` in `quality-gates`.
       - name: Postgres parity tests (debug)
         id: tests_debug
@@ -994,16 +824,8 @@ jobs:
       # push-to-`main`/maintenance-line gate (and a full dispatch's), not a per-PR one. Kept uniform on purpose — a rule that
       # holds for every job is one a reader can trust; exempting the two cheap parity steps would
       # forgo 72s of the 427s and leave "which profile runs where" to be looked up per job.
-      # Debug and release use separate profile dirs, so the release run needs its OWN `nxs`: the
-      # E2E resolves `target/release/nxf` and would otherwise abort on a binary that is not there.
-      # Guarded by the same condition as the step it feeds, so a pull request pays nothing for it.
-      - name: Build the shipped nxs/nxf binaries (release)
-        id: build_release
-        if: ${{ !cancelled() && needs.lint.outputs.full == 'true' && (steps.tests_debug.outcome == 'success' || steps.tests_debug.outcome == 'failure') }}
-        run: cargo build -p nxs --release
-
       - name: Postgres parity tests (release)
-        if: ${{ !cancelled() && steps.build_release.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.lint.outputs.full == 'true' && (steps.tests_debug.outcome == 'success' || steps.tests_debug.outcome == 'failure') }}
         run: cargo test -p nxs-server --features postgres --release --no-fail-fast
 
   # The `postgres-parity` job above runs against a stock `postgres:16`, which has SSL **off** —
@@ -1150,45 +972,18 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
 
-      # The server fold (6j6v.k7w7) is the second DynamoDB adapter: `nxs-fold-ddb --features
-      # dynamodb`. Its rules run on every `cargo test` against the in-memory table; only the SDK
-      # adapter needs this job — the same items as in memory, the same lanes, and a recorder that
-      # proves no request is a Scan.
       - name: Clippy (dynamodb backend, warnings are errors)
-        run: cargo clippy -p nxs-server -p nxs-fold-ddb --all-targets --features nxs-server/dynamodb,nxs-fold-ddb/dynamodb -- -D warnings
-
-      # The purge acceptance (6j6v.f6yb, `tests/purge_acceptance.rs`) writes its target stream
-      # through two real workspaces, so the shipped `nxs`/`nxf` must exist and be current (the
-      # freshness gate in nxs-test-support refuses a stale one).
-      - name: Build the shipped nxs/nxf binaries the purge acceptance drives
-        run: cargo build -p nxs
+        run: cargo clippy -p nxs-server --all-targets --features dynamodb -- -D warnings
 
       # `--no-fail-fast` and the steps after a red: see `Tests (debug)` in `quality-gates`.
       - name: DynamoDB Local tests (debug)
         id: tests_debug
-        run: cargo test -p nxs-server -p nxs-fold-ddb --features nxs-server/dynamodb,nxs-fold-ddb/dynamodb --no-fail-fast
-
-      # The board-fold purge's test seams (6j6v.dbmd) exist only behind `nxs-fold-ddb`'s
-      # `test-seams` feature, which only its own tests turn on. This builds `nxf-fold-purge` the
-      # way the consuming stack builds it (no dev-dependencies, so no `test-seams`) and purges one
-      # stream on DynamoDB Local with every NXF_FOLD_TEST_PURGE_* variable set: it must exit 0 with
-      # the partition empty. The release workflow runs the same script on the tagged commit (MF-2).
-      - name: The shipped nxf-fold-purge carries no purge test seam
-        if: ${{ !cancelled() && (steps.tests_debug.outcome == 'success' || steps.tests_debug.outcome == 'failure') }}
-        run: |
-          cargo build -p nxs-fold-ddb --bin nxf-fold-purge --features dynamodb --release
-          bash crates/fold-ddb/scripts/fold-purge-seam-inertness.sh target/release/nxf-fold-purge "$NXF_RELAY_DDB_ENDPOINT"
-
-      # The release-profile run of the purge acceptance needs a current release `nxs` too.
-      - name: Build the shipped nxs/nxf binaries (release)
-        id: build_release
-        if: ${{ !cancelled() && needs.lint.outputs.full == 'true' && (steps.tests_debug.outcome == 'success' || steps.tests_debug.outcome == 'failure') }}
-        run: cargo build -p nxs --release
+        run: cargo test -p nxs-server --features dynamodb --no-fail-fast
 
       # Same staggering as the other two release steps (6j6v.6e0e).
       - name: DynamoDB Local tests (release)
-        if: ${{ !cancelled() && steps.build_release.outcome == 'success' }}
-        run: cargo test -p nxs-server -p nxs-fold-ddb --features nxs-server/dynamodb,nxs-fold-ddb/dynamodb --release --no-fail-fast
+        if: ${{ !cancelled() && needs.lint.outputs.full == 'true' && (steps.tests_debug.outcome == 'success' || steps.tests_debug.outcome == 'failure') }}
+        run: cargo test -p nxs-server --features dynamodb --release --no-fail-fast
 
   # The relay as a consumer installs it (6j6v.907m): foundations' hosted-engine image runs
   # `cargo install --locked --git … nxs-server --features dynamodb --bin nxf-relay`. `cargo install`

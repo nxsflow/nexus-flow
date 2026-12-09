@@ -1,0 +1,277 @@
+//! `nxs sync` (RFC 0001, "Sync"): `--relay <url>` sets the relay of the member it runs as in the
+//! data directory; `--status` reports the sync state from the local database without the network;
+//! `--watch` keeps the database open, and so syncing, until the process is stopped; otherwise it
+//! waits until nothing is behind or unconfirmed, bounded by `--timeout <seconds>`.
+//!
+//! It runs as the session `NXS_SESSION` names, when it names one, and then opens that session's
+//! database from the environment, as `nxs session end` does, never the device's: a session's
+//! machine, such as a cloud container, has no device (NXS-230). Otherwise it runs as the device.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use clap::Args;
+use nexus_flow_facade::{
+    set_relay, set_relay_from_env, DataDirError, DeviceSettings, Engine, Error, Options, RelayUrl,
+    SyncError, SyncStatus,
+};
+use serde::Serialize;
+
+use crate::block_on::block_on;
+use crate::error::{CliError, Kind};
+use crate::manufaktio::relay::RelayToken;
+use crate::manufaktio::{Host, Stage};
+use crate::output::{Render, Style};
+
+mod pretty;
+
+/// The variable that names the session a command runs as.
+const NXS_SESSION: &str = "NXS_SESSION";
+
+/// How long `--watch` waits in one look before it looks again, and rests once synced.
+const WATCH_STEP: Duration = Duration::from_secs(1);
+
+/// The flags of `nxs sync`.
+#[derive(Debug, Args)]
+pub struct SyncArgs {
+    /// Keep the database open, and so syncing, until stopped.
+    #[arg(long, conflicts_with_all = ["status", "timeout"])]
+    watch: bool,
+    /// Report the sync state from the local database, without the network.
+    #[arg(long, conflicts_with = "timeout")]
+    status: bool,
+    /// Stop waiting after this many seconds, report what is still behind, and fail.
+    #[arg(long, value_name = "seconds")]
+    timeout: Option<u64>,
+    /// Set the relay the member syncs through, in the data directory: the session's NXS_SESSION
+    /// names, otherwise this device's.
+    #[arg(long, value_name = "url")]
+    relay: Option<String>,
+}
+
+/// What `nxs sync` prints (RFC 0001, "Public surfaces this RFC brings").
+#[derive(Debug, Serialize)]
+pub struct Status {
+    /// The member's id; `null` while the database holds none of the repository's spaces.
+    member: Option<String>,
+    /// The relay the member syncs through; `null` in island mode.
+    relay: Option<String>,
+    /// Whether the device's sign-in to manufakt.io holds: `signed_in` or `required`, from what
+    /// the last renewal of its relay token recorded; `null` on a member that does not sync
+    /// through manufakt.io's relay (NXS-403).
+    sign_in: Option<&'static str>,
+    /// This member's changes no relay has confirmed yet.
+    unconfirmed: u64,
+    /// When a sync last found nothing behind or unconfirmed, in RFC 3339 UTC; `null` until then.
+    synced_at: Option<String>,
+    /// The spaces whose changes the relay refused, such as a space whose creator the relay does
+    /// not allow; empty when it refused nothing (NXS-228).
+    refused: Vec<Refused>,
+}
+
+/// One space whose changes the relay refused.
+#[derive(Debug, Serialize)]
+pub struct Refused {
+    space: String,
+    /// The relay's code for the space's first refused change, such as `not_allowed`.
+    code: String,
+    /// How many of this member's changes in the space the relay refused.
+    changes: u64,
+}
+
+/// Runs `nxs sync` in `dir`.
+pub fn run(
+    dir: &Path,
+    host: Arc<dyn Host>,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    args: SyncArgs,
+) -> Result<Status, CliError> {
+    let relay = args.relay.as_deref().map(relay_url).transpose()?;
+    if std::env::var_os(NXS_SESSION).is_some_and(|v| !v.is_empty()) {
+        return as_session(dir, relay, args);
+    }
+    let options = options()?;
+    if let Some(relay) = &relay {
+        set_relay(&options, relay)?;
+    }
+    if args.status {
+        let stage = signed_in_stage(&host, &options)?;
+        let mut status: Status = block_on(Engine::sync_status_with(dir, options))?.into();
+        if let (None, Some(stage)) = (&status.relay, stage) {
+            status.relay = Some(stage.relay);
+        }
+        return Ok(status);
+    }
+    let token = relay_token(&host, &options)?;
+    let engine = block_on(Engine::open_with(dir, options))?;
+    let engine = match token {
+        Some(token) => {
+            let admission = Arc::clone(&token);
+            block_on(engine.with_relay(
+                move || token.url(),
+                move |identity| admission.admission(identity),
+            ))?
+        }
+        None => engine,
+    };
+    wait(engine, args)
+}
+
+/// The relay token of a device signed in to manufakt.io whose relay is its stage's; `None` for
+/// any other relay, which gets no token (RFC 0001, "The backend's three calls").
+fn relay_token(
+    host: &Arc<dyn Host>,
+    options: &Options,
+) -> Result<Option<Arc<RelayToken>>, CliError> {
+    let Some(stage) = signed_in_stage(host, options)? else {
+        return Ok(None);
+    };
+    Ok(Some(RelayToken::new(
+        Arc::clone(host),
+        stage,
+        options.clone(),
+    )))
+}
+
+/// The stage a device signed in to, when it syncs through that stage's relay: signed in, and no
+/// relay of its own set since.
+fn signed_in_stage(host: &Arc<dyn Host>, options: &Options) -> Result<Option<Stage>, CliError> {
+    let settings = DeviceSettings::read(&options.data).map_err(Error::from)?;
+    match (settings.manufaktio, settings.relay) {
+        (Some(manufaktio), None) => Ok(host.stage(&manufaktio.stage)),
+        _ => Ok(None),
+    }
+}
+
+/// Runs `nxs sync` in `dir` as the session `NXS_SESSION` names, from the environment.
+fn as_session(dir: &Path, relay: Option<RelayUrl>, args: SyncArgs) -> Result<Status, CliError> {
+    if let Some(relay) = &relay {
+        set_relay_from_env(relay)?;
+    }
+    if args.status {
+        return Ok(block_on(Engine::sync_status(dir))?.into());
+    }
+    let engine = block_on(Engine::open(dir))?;
+    wait(engine, args)
+}
+
+/// `url` as a relay's URL, or a validation error.
+fn relay_url(url: &str) -> Result<RelayUrl, CliError> {
+    url.parse()
+        .map_err(|e: nexus_flow_facade::NotARelayUrl| CliError {
+            kind: Kind::Validation,
+            msg: e.to_string(),
+        })
+}
+
+/// Waits on `engine` until nothing is behind or unconfirmed, or keeps it syncing with `--watch`.
+fn wait(mut engine: Engine, args: SyncArgs) -> Result<Status, CliError> {
+    if args.watch {
+        return Err(watch(&mut engine).into());
+    }
+    let timeout = args.timeout.map(Duration::from_secs);
+    Ok(block_on(engine.sync(timeout))?.into())
+}
+
+/// Keeps `engine` open and syncing until the process is stopped; returns only an error.
+fn watch(engine: &mut Engine) -> Error {
+    loop {
+        match block_on(engine.sync(Some(WATCH_STEP))) {
+            Ok(_) => thread::sleep(WATCH_STEP),
+            Err(Error::Sync(SyncError::TimedOut(_))) => {}
+            Err(e) => return e,
+        }
+    }
+}
+
+impl From<SyncStatus> for Status {
+    fn from(status: SyncStatus) -> Self {
+        Status {
+            member: status.member,
+            relay: status.relay.map(|r| r.to_string()),
+            sign_in: status.sign_in.map(|s| s.as_str()),
+            unconfirmed: status.unconfirmed,
+            synced_at: status.synced_at.map(rfc3339),
+            refused: status
+                .refused
+                .into_iter()
+                .map(|r| Refused {
+                    space: r.space.to_string(),
+                    code: r.code,
+                    changes: r.changes,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Render for Status {
+    fn markdown(&self) -> String {
+        let member = match &self.member {
+            Some(member) => format!("member `{member}`"),
+            None => "no member yet: the database holds none of the repository's spaces".to_owned(),
+        };
+        let relay = match &self.relay {
+            Some(relay) => format!("relay `{relay}`"),
+            None => "no relay: island mode".to_owned(),
+        };
+        let sign_in = self.sign_in.map(|state| match state {
+            "required" => "the sign-in to manufakt.io is gone: run `nxs sign-in` again".to_owned(),
+            _ => "signed in to manufakt.io".to_owned(),
+        });
+        let unconfirmed = format!("{} unconfirmed", self.unconfirmed);
+        let synced = match &self.synced_at {
+            Some(at) => format!("last synced at {at}"),
+            None => "never synced".to_owned(),
+        };
+        let refused = self.refused.iter().map(|r| {
+            format!(
+                "space `{}`: the relay refused {} changes, first with `{}`; they stay on this device",
+                r.space, r.changes, r.code
+            )
+        });
+        [member, relay]
+            .into_iter()
+            .chain(sign_in)
+            .chain([unconfirmed, synced])
+            .chain(refused)
+            .map(|line| format!("- {line}\n"))
+            .collect()
+    }
+
+    fn pretty(&self, style: &Style) -> String {
+        pretty::status(self, style)
+    }
+}
+
+/// `seconds` since the Unix epoch as an RFC 3339 time in UTC, to the second.
+fn rfc3339(seconds: u64) -> String {
+    let days = seconds / 86_400;
+    let rest = seconds % 86_400;
+    let (year, month, day) = civil(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
+/// The proleptic Gregorian date `days` after 1970-01-01 (Howard Hinnant's `civil_from_days`).
+fn civil(days: u64) -> (u64, u64, u64) {
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    (year, month, day)
+}
+
+#[cfg(test)]
+mod tests;

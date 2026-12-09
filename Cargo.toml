@@ -1,12 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/foundation", "crates/core", "crates/facade", "crates/cli", "crates/memory", "crates/chat", "crates/nxs", "crates/nxs-init", "crates/nxs-ui", "crates/guide", "crates/sync", "crates/service", "crates/server", "crates/fold-ddb", "crates/plugin-probe", "crates/test-support", "crates/run-contracts", "crates/run-engine", "crates/run-store-sqlite", "crates/run-session-claude", "crates/run-host", "crates/store", "crates/seam", "crates/nxs-v2", "crates/merge-gate", "crates/migrate", "xtask"]
-# The Tauri example links the engine as a real embedding host. It is kept OUT of the workspace so
-# `cargo test`/CI never build Tauri + WebKit; it builds standalone from its own dir. Being out of
-# the workspace is also how it silently rotted for seven weeks (a facade signature moved under
-# it), so `.github/workflows/example-check.yml` runs `cargo check` on it by itself.
-# See examples/tauri-board/README.md.
-exclude = ["examples/tauri-board/src-tauri"]
+members = ["crates/foundation", "crates/core", "crates/memory", "crates/nxs-init", "crates/nxs-ui", "crates/guide", "crates/sync", "crates/service", "crates/server", "crates/test-support", "crates/run-contracts", "crates/run-engine", "crates/run-store-sqlite", "crates/run-session-claude", "crates/run-host", "crates/store", "crates/facade", "crates/nxs", "crates/merge-gate", "crates/migrate", "xtask"]
 
 # Single source of truth for the shipped version. Product crates inherit it via
 # `version.workspace = true`; the binaries report it through CARGO_PKG_VERSION (clap).
@@ -28,7 +22,7 @@ nocentraldb = "=0.4.0-beta.2"
 ncdb-relay-server = "=0.4.0-beta.2"
 
 # What the v2 crates after NEX-212 build with, declared once here so that those tickets touch neither
-# this file nor the lockfile: NEX-97 (nxs-v2: clap, serde, serde_json), NEX-169 (merge-gate:
+# this file nor the lockfile: NEX-97 (nxs: clap, serde, serde_json), NEX-169 (merge-gate:
 # pulldown-cmark) and NEX-177 (migrate: rusqlite, serde, toml). The versions are the ones v1's crates
 # already resolve, so the lockfile gains no second copy; pulldown-cmark is new to the workspace.
 clap = { version = "4", features = ["derive"] }

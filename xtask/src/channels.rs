@@ -4,10 +4,9 @@
 //! `release/channels` is canonical. The channels (`stable|beta`; NXS-350 took `alpha` off every
 //! update channel) are written down twice besides: in `nxs self-update`'s list and in install.sh's
 //! `NXF_CHANNEL` doc comment. This check reads the canonical file and asserts both copies agree:
-//! `crates/nxs-v2/src/self_update/channel.rs`'s `const CHANNELS = [...]` array, which `--channel`
+//! `crates/nxs/src/self_update/channel.rs`'s `const CHANNELS = [...]` array, which `--channel`
 //! parses against, and install.sh's `(stable|beta)` doc token alternation must each equal the
-//! canonical list. Drift fails CI fail-closed, naming every disagreeing consumer. v1's copies in
-//! `crates/cli` are not read: they end with v1's binaries (NXS-355).
+//! canonical list. Drift fails CI fail-closed, naming every disagreeing consumer (NXS-355).
 //!
 //! A FIFTH CONSUMER USED TO BE CHECKED HERE AND IS NOT ANY MORE (nexus-flow-6j6v.sgfr): the
 //! updater Lambda's `download/(stable|beta|alpha)/…` path regex, read out of
@@ -194,8 +193,7 @@ fn extract_consumers(root: &Path) -> Result<Vec<(&'static str, &'static str, Vec
     let mut out = Vec::new();
 
     // 1. `nxs self-update`'s `CHANNELS` array, which its `--channel` parses against (NXS-355).
-    //    v1's copies in crates/cli are no longer consumers: v1's ring ends with v1's binaries.
-    let updater_rs = "crates/nxs-v2/src/self_update/channel.rs";
+    let updater_rs = "crates/nxs/src/self_update/channel.rs";
     let updater = read(root, updater_rs)?;
     let updater_channels = bracketed_string_list(&updater, "CHANNELS")
         .ok_or_else(|| anyhow!("{updater_rs}: no `CHANNELS = [..]` array found"))?;
@@ -263,7 +261,7 @@ mod tests {
             format!("# canon\n{}\n", channels.join("\n")),
         );
         w(
-            "crates/nxs-v2/src/self_update/channel.rs",
+            "crates/nxs/src/self_update/channel.rs",
             format!(
                 "pub const CHANNELS: [&str; {}] = [{quoted}];\n",
                 channels.len()
@@ -282,7 +280,7 @@ mod tests {
     fn drift_one_consumer(root: &Path, rel: &str) {
         let w = |body: String| std::fs::write(root.join(rel), body).unwrap();
         match rel {
-            "crates/nxs-v2/src/self_update/channel.rs" => {
+            "crates/nxs/src/self_update/channel.rs" => {
                 w("pub const CHANNELS: [&str; 2] = [\"stable\", \"beta\"];\n".to_string())
             }
             "install.sh" => w("#   NXF_CHANNEL  ring (stable|beta)\n".to_string()),
@@ -315,7 +313,7 @@ mod tests {
         // Each consumer INDEPENDENTLY: perturb exactly one, leave the rest canonical, and assert
         // the check fails AND names that specific consumer, so install.sh has drift coverage of
         // its own instead of riding on the updater's list.
-        for consumer in ["crates/nxs-v2/src/self_update/channel.rs", "install.sh"] {
+        for consumer in ["crates/nxs/src/self_update/channel.rs", "install.sh"] {
             let dir = tempfile::tempdir().unwrap();
             write_fixture(dir.path(), &three);
             check(dir.path()).expect("consistent fixture passes before perturbation");
@@ -340,7 +338,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             write_fixture(dir.path(), &three);
             std::fs::write(
-                dir.path().join("crates/nxs-v2/src/self_update/channel.rs"),
+                dir.path().join("crates/nxs/src/self_update/channel.rs"),
                 "pub const CHANNELS: [&str; 3] = [\"beta\", \"stable\", \"alpha\"];\n",
             )
             .unwrap();
@@ -356,7 +354,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             write_fixture(dir.path(), &three);
             std::fs::write(
-                dir.path().join("crates/nxs-v2/src/self_update/channel.rs"),
+                dir.path().join("crates/nxs/src/self_update/channel.rs"),
                 "pub const CHANNELS: [&str; 3] = [\"stable\", \"stable\", \"beta\"];\n",
             )
             .unwrap();
@@ -400,7 +398,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_fixture(dir.path(), &three);
         std::fs::write(
-            dir.path().join("crates/nxs-v2/src/self_update/channel.rs"),
+            dir.path().join("crates/nxs/src/self_update/channel.rs"),
             "// CHANNELS used to be [\"stable\", \"beta\", \"alpha\"] in the old layout.\n\
              pub const CHANNELS: [&str; 2] = [\"stable\", \"beta\"];\n",
         )

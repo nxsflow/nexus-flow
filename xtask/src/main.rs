@@ -12,7 +12,6 @@ mod ci_workflow_tests;
 mod commit_roles;
 mod decisions;
 mod deps;
-mod docs;
 mod facade;
 mod fragments;
 mod layering;
@@ -90,10 +89,6 @@ enum Command {
     /// Promotion-channel tooling (single source of truth for the stable|beta|alpha ring).
     #[command(subcommand)]
     Channels(ChannelsCmd),
-    /// Living-documentation pipeline: generate the command reference from the clap tree,
-    /// or check the committed artifacts for drift (fail-closed CI gate). Epic E7.
-    #[command(subcommand)]
-    Docs(DocsCmd),
     /// Facade-contract tooling: the cargo-semver-checks gate on crates/facade (nexus-flow-aye.14).
     #[command(subcommand)]
     Facade(FacadeCmd),
@@ -253,17 +248,6 @@ enum ChannelsCmd {
 }
 
 #[derive(Subcommand, Debug)]
-enum DocsCmd {
-    /// Generate the command reference (Markdown + man-pages + JSON) into docs/generated/.
-    Gen,
-    /// Assert docs/generated/ matches the clap tree (CI gate, fail-closed on drift).
-    Check,
-    /// Assert every non-hidden command has a reference entry + golden example under both
-    /// plugins (CI gate, fail-closed). Epic E7 / nexus-flow-4oa.2.
-    Coverage,
-}
-
-#[derive(Subcommand, Debug)]
 enum FacadeCmd {
     /// Diff the public API of crates/facade against the baseline release tag and fail-closed on a
     /// patch bump that breaks it (cargo-semver-checks; nexus-flow-aye.14). Report-only when the
@@ -353,14 +337,7 @@ fn main() -> Result<()> {
             // nothing folds them into release-notes.json any more (NXS-357).
             changes::before_version_set(&root, &version)?;
             version::set(&root, &version)?;
-            // A version bump changes the version stamp embedded in docs/generated (commands.json
-            // + the man-pages), so regenerate the reference in the same step. Otherwise the
-            // committed docs would be stale and the `docs check` drift gate would fail RED on the
-            // release PR. Wired here in the dispatch (not inside version::set) so the version.rs
-            // unit tests that call version::set directly stay unaffected.
-            docs::gen(&root)?;
             println!("version set to {version}");
-            println!("reference docs regenerated into docs/generated");
         }
         Command::Version(VersionCmd::Check { tag }) => {
             let tag = tag.or_else(env_release_tag);
@@ -419,18 +396,6 @@ fn main() -> Result<()> {
         Command::Channels(ChannelsCmd::Check) => {
             channels::check(&root)?;
             println!("channels check ok");
-        }
-        Command::Docs(DocsCmd::Gen) => {
-            docs::gen(&root)?;
-            println!("docs generated into docs/generated");
-        }
-        Command::Docs(DocsCmd::Check) => {
-            docs::check(&root)?;
-            println!("docs check ok");
-        }
-        Command::Docs(DocsCmd::Coverage) => {
-            docs::coverage(&root)?;
-            println!("docs coverage ok");
         }
         Command::Facade(FacadeCmd::SemverCheck) => {
             facade::semver_check(&root)?;

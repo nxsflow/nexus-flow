@@ -58,7 +58,6 @@ fn legal() -> Vec<Value> {
             "nexus-chat",
             vec![dep("nexus-run-host"), dep("nexus-flow-core")],
         ),
-        pkg("nxs", vec![dep("nexus-run-host"), dep("nexus-chat")]),
         pkg("nexus-flow-core", vec![dep("nexus-run-contracts")]),
         pkg("xtask", vec![dep("serde")]),
     ]
@@ -89,6 +88,15 @@ fn refused(result: Result<()>) -> String {
 #[test]
 fn the_crates_as_the_specification_draws_them_pass() {
     check(&metadata(legal())).unwrap();
+}
+
+#[test]
+fn v2s_nxs_that_imports_the_host_is_refused() {
+    // v1's `nxs` imported the host; since NXS-194 the package `nxs` is v2's binary, which may not.
+    let mut packages = legal();
+    packages.push(pkg("nxs", vec![dep("nexus-run-host")]));
+    let message = refused(check(&metadata(packages)));
+    assert!(message.contains("nxs -> nexus-run-host"), "{message}");
 }
 
 #[test]
@@ -255,8 +263,8 @@ fn a_normal_edge_enabling_test_support_is_refused() {
 
 #[test]
 fn a_build_edge_enabling_test_support_is_refused() {
-    let message = refused(check(&with_host_feature("nxs", Some("build"))));
-    assert!(message.contains("nxs"), "{message}");
+    let message = refused(check(&with_host_feature("nexus-chat", Some("build"))));
+    assert!(message.contains("nexus-chat"), "{message}");
     assert!(message.contains("test-support"), "{message}");
 }
 
@@ -531,7 +539,6 @@ fn the_real_metadata_names_the_contracts_crate_and_it_has_a_row() {
         .packages
         .iter()
         .any(|p| p.name == "nexus-run-contracts"));
-    assert!(metadata.packages.iter().any(|p| p.name == "nexus-chat"));
 }
 
 #[test]
