@@ -9,8 +9,10 @@
 //! - `join --request`, on the new device, opens its database for pairing and adds `invitation`,
 //!   which `device pair` takes. `member_id` is `null` until NoCentralDB can say it (RFC 0001,
 //!   R16), and `account_fingerprint` and `account_identity` are `null`: the device has no account
-//!   yet. A device that
-//!   belongs to an account already is refused with `conflict`.
+//!   yet. A device that belongs to an account already is refused with `conflict`, naming what
+//!   would stay behind; with `--leave-account` it opens a new database for pairing beside it, in
+//!   `device-<n>/`, which nxs opens from then on, and the old one stays untouched (RFC 0001,
+//!   "Sync"; NXS-408).
 //! - `pair`, on a device of the account, pairs the new device and adds `answer`, which `join
 //!   --answer` takes. NoCentralDB adds the new device as admin to every space where this device
 //!   is an admin, and this device writes its record there with its own role; `member_id` is the
@@ -40,16 +42,21 @@ pub enum DeviceCommand {
     Pair(PairArgs),
 }
 
-/// The arguments of `nxs device join`: exactly one of `--request` and `--answer`.
+/// The arguments of `nxs device join`: exactly one of `--request` and `--answer`, and
+/// `--leave-account` only with `--request`.
 #[derive(Debug, Args)]
-#[group(required = true, multiple = false)]
+#[command(group(clap::ArgGroup::new("verb").required(true).multiple(false)))]
 pub struct JoinArgs {
     /// Open this device's database for pairing, and print its invitation.
-    #[arg(long)]
+    #[arg(long, group = "verb")]
     request: bool,
     /// Complete this device's pairing with the answer `nxs device pair` printed (`ncdb-pair-…`).
-    #[arg(long, value_name = "code")]
+    #[arg(long, value_name = "code", group = "verb")]
     answer: Option<String>,
+    /// With --request: pair beside the account this device holds, into a new database; the old
+    /// one stays on the device untouched, and nxs no longer opens it.
+    #[arg(long, requires = "request", conflicts_with = "answer")]
+    leave_account: bool,
 }
 
 /// The arguments of `nxs device pair`.
@@ -88,6 +95,11 @@ pub fn run(
     command: DeviceCommand,
 ) -> Result<Printed, CliError> {
     Ok(match command {
+        DeviceCommand::Join(JoinArgs {
+            answer: None,
+            leave_account: true,
+            ..
+        }) => block_on(Engine::device_join_leave_account_with(dir, options()?))?.into(),
         DeviceCommand::Join(JoinArgs { answer: None, .. }) => {
             block_on(Engine::device_join_request_with(dir, options()?))?.into()
         }

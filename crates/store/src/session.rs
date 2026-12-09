@@ -15,7 +15,8 @@
 //! holds, the ad-hoc space pm gave it included, and waits on that relay until every write, its
 //! leaving included, is confirmed; a wait that times out refuses and keeps the folder, and a
 //! later `end` carries on. A member that is the last admin of a space it holds leaves none of
-//! them and is refused. A session without a relay setting has nothing to send its writes
+//! them and is refused; an ad-hoc space `nxs member remove` deleted, which holds no marker and
+//! no member but this one, is no longer held (NXS-374). A session without a relay setting has nothing to send its writes
 //! through, so it is refused while it has unconfirmed writes or holds a space (NXS-310).
 
 use std::collections::hash_map::RandomState;
@@ -35,6 +36,7 @@ use crate::model;
 use crate::open::InitError;
 use crate::opened::Opened;
 use crate::repo_root::RepoRoot;
+use crate::space_marker::{self, Marked};
 use crate::sync::{self, SyncError};
 
 /// What `nxs session start` prints (RFC 0001, "Public surfaces this RFC brings").
@@ -299,7 +301,8 @@ struct Held {
 
 /// The spaces of nexus-flow's model the database holds a copy of and its member is still a
 /// member of: the open ones and those beside them, such as the session's ad-hoc space. A space
-/// it left is no longer one.
+/// it left is no longer one, nor is a space `nxs member remove` deleted: one that holds no
+/// marker and no member but this one (NXS-374).
 async fn held(opened: &Opened) -> Result<Vec<Held>, SessionError> {
     let mut held = Vec::new();
     for (id, space) in opened.copies().await.map_err(InitError::from)? {
@@ -307,6 +310,9 @@ async fn held(opened: &Opened) -> Result<Vec<Held>, SessionError> {
         let Some(me) = members.iter().find(|m| m.is_self) else {
             continue;
         };
+        if members.len() == 1 && deleted(opened, &space).await? {
+            continue;
+        }
         let admins = members
             .iter()
             .filter(|m| m.role == Some(Role::Admin))
@@ -319,6 +325,14 @@ async fn held(opened: &Opened) -> Result<Vec<Held>, SessionError> {
         });
     }
     Ok(held)
+}
+
+/// Whether the space `space` holds no marker, as a space `nxs member remove` deleted holds none.
+async fn deleted(opened: &Opened, space: &Space) -> Result<bool, SessionError> {
+    let marked = space_marker::read_held(opened, space)
+        .await
+        .map_err(InitError::from)?;
+    Ok(marked == Marked::None)
 }
 
 /// Closes `opened` and deletes `folder`, which holds its database, unless something would be

@@ -11,7 +11,7 @@
 
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use nocentraldb::{Db, ErrorCode, OpenOptions};
 
@@ -32,6 +32,31 @@ pub enum DeviceKeys {
     KeyStore,
     /// A file, for a machine with no key store. Only the file's permissions protect it.
     File(PathBuf),
+}
+
+impl DeviceKeys {
+    /// The keys of the device database at `database`. The key store keeps each database's keys
+    /// under its own path already; a key file holds one database's keys, so a database beside
+    /// `device/`, `device-<n>/`, keeps its own in the file named with `-<n>` after its stem
+    /// (`device.keys` becomes `device-2.keys`), and never reads the keys of the account it left.
+    pub(crate) fn of(&self, database: &Path) -> DeviceKeys {
+        let DeviceKeys::File(file) = self else {
+            return self.clone();
+        };
+        let beside = database
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("device"))
+            .filter(|n| !n.is_empty());
+        let (Some(n), Some(stem)) = (beside, file.file_stem().and_then(|s| s.to_str())) else {
+            return self.clone();
+        };
+        let name = match file.extension().and_then(|e| e.to_str()) {
+            Some(ext) => format!("{stem}{n}.{ext}"),
+            None => format!("{stem}{n}"),
+        };
+        DeviceKeys::File(file.with_file_name(name))
+    }
 }
 
 /// Why the device's database could not be opened, or the space not created.
@@ -160,10 +185,10 @@ pub(crate) async fn open_device(
         path: data.root().to_path_buf(),
         error,
     })?;
-    let options = OpenOptions::new(model::LOCK).path(data.device());
-    let options = match keys {
-        DeviceKeys::KeyStore => options,
-        DeviceKeys::File(file) => options.key_file(file),
+    let database = data.device();
+    let options = match keys.of(&database) {
+        DeviceKeys::KeyStore => OpenOptions::new(model::LOCK).path(database),
+        DeviceKeys::File(file) => OpenOptions::new(model::LOCK).path(database).key_file(file),
     };
     let options = match (token, relay) {
         (Some(token), _) => token.options(options),
