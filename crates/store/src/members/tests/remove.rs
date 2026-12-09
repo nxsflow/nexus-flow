@@ -104,6 +104,12 @@ impl Repo {
     }
 }
 
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
 #[test]
 fn a_removed_member_is_no_longer_listed() {
     let repo = Repo::new("member-remove");
