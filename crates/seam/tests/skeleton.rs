@@ -1,10 +1,16 @@
 //! NEX-212: the skeleton's crate doc names its RFC, and its dependency edges hold: it reaches
 //! NoCentralDB only through `store`, and links only the workspace crates RFC 0001 allows it.
+//! NXS-189: it links `nexus-flow-migrate` too, for the counterparts of `nxs migrate` that RFC 0008,
+//! "The library seam", adds to `Engine`.
 
 use std::path::Path;
 
 const RFC: &str = "RFC 0001";
-const WORKSPACE_DEPS: &[&str] = &["nexus-flow-merge-gate", "nexus-flow-store"];
+const WORKSPACE_DEPS: &[&str] = &[
+    "nexus-flow-merge-gate",
+    "nexus-flow-migrate",
+    "nexus-flow-store",
+];
 
 fn read(file: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);

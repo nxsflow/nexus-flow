@@ -151,6 +151,8 @@ pub enum Error {
     /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
     /// or the reviews are not the forge's list of reviews.
     MergeGateInput(InputError),
+    /// `nxs migrate` refused, or did not finish.
+    Migrate,
 }
 
 impl fmt::Display for Error {
@@ -174,6 +176,7 @@ impl fmt::Display for Error {
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
+            Error::Migrate => f.write_str("nxs migrate refused"),
         }
     }
 }

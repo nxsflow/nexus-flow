@@ -7,6 +7,7 @@ mod goals;
 mod init;
 pub mod install;
 pub mod merge_gate;
+mod migrate;
 mod requests;
 mod status;
 mod tickets;
@@ -15,6 +16,11 @@ mod wrong_space;
 
 pub use engine::{set_relay, set_relay_from_env, set_session_relay, Engine, Error, Options};
 pub use init::{init, init_with, Init};
+pub use migrate::MigrateOptions;
+pub use nexus_flow_migrate::report::{
+    Counts as MigrationCounts, MigrationReport, Report as MigrationReportEntry,
+    ReportState as MigrationReportState, WorkspaceInfo as MigrationWorkspace,
+};
 pub use nexus_flow_store::config::{ConfigError, Problem};
 pub use nexus_flow_store::coordination::JoinError;
 pub use nexus_flow_store::data_dir::{DataDir, DataDirError, Platform};

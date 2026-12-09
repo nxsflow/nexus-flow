@@ -12,3 +12,7 @@ pub mod run;
 pub mod undo;
 pub mod v1_reader;
 pub mod verify;
+
+/// A v1 workspace for the tests of the crates above this one.
+#[cfg(feature = "test-support")]
+pub mod testing;
