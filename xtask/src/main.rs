@@ -65,6 +65,9 @@ enum Command {
         /// Print the whole answer as JSON.
         #[arg(long)]
         json: bool,
+        /// Print the raw notes of the alpha (NXS-358).
+        #[arg(long)]
+        notes: bool,
         /// The commit to compute for; every file is read as it stands there.
         #[arg(long, default_value = "HEAD")]
         head: String,
@@ -368,6 +371,7 @@ fn main() -> Result<()> {
         Command::NextVersion {
             beta,
             json,
+            notes: _,
             head,
             index,
         } => {
@@ -622,6 +626,7 @@ mod tests {
                 json,
                 head,
                 index,
+                ..
             } => {
                 assert!(!beta && !json);
                 assert_eq!(
@@ -649,12 +654,30 @@ mod tests {
                 json,
                 head,
                 index,
+                ..
             } => {
                 assert!(beta && json);
                 assert_eq!((head.as_str(), index.as_str()), ("abc", "i.json"));
             }
             other => panic!("parsed as {other:?}"),
         }
+    }
+
+    /// The alpha workflow (NXS-358) calls `cargo xtask next-version --notes` for the body of the
+    /// prerelease; the notes are an alpha's alone and are not JSON.
+    #[test]
+    fn next_version_takes_notes_and_refuses_it_with_beta_or_json() {
+        let cli =
+            Cli::try_parse_from(["xtask", "next-version", "--notes", "--head", "abc"]).unwrap();
+        match cli.command {
+            Command::NextVersion { notes, head, .. } => {
+                assert!(notes);
+                assert_eq!(head, "abc");
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["xtask", "next-version", "--notes", "--beta"]).is_err());
+        assert!(Cli::try_parse_from(["xtask", "next-version", "--notes", "--json"]).is_err());
     }
 
     /// `commit-roles.yml` calls `cargo xtask commit-roles <base> --head <sha> --exclude <ref>`
