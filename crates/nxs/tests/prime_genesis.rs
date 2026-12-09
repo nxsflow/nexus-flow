@@ -17,7 +17,7 @@ mod prime_space;
 use std::fs;
 
 use prime_space::{decisions_part, without_usage, Space};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 const GENESIS: &str = "# GENESIS.md — the product\n\nWhat we build, \"quoted\".\n";
 const GOALS: &str = "# GOALS.md — the owner's goals\n\n## G1 · The first goal\n";
@@ -41,9 +41,9 @@ fn coder_file(space: &Space, keys: &str) {
     );
 }
 
-/// The JSON text of `value`, as `nxs` prints it in one line.
-fn compact(value: Value) -> String {
-    serde_json::to_string(&value).unwrap()
+/// `text` as a JSON string.
+fn quoted(text: &str) -> String {
+    serde_json::to_string(text).unwrap()
 }
 
 #[test]
@@ -65,12 +65,14 @@ fn full_and_pointer_print_the_parts_after_the_role_block_and_none_prints_none() 
     coder_file(&space, "  topics: [sessions]\n");
     let without = space.read(Some(&coder), &["prime"]);
 
-    let genesis_full = compact(json!({
-        "mode": "full", "path": "factory/GENESIS.md", "text": GENESIS
-    }));
-    let goals_full = compact(json!({
-        "mode": "full", "source": "goals_md", "path": "factory/GOALS.md", "text": GOALS
-    }));
+    let genesis_full = format!(
+        "{{\"mode\":\"full\",\"path\":\"factory/GENESIS.md\",\"text\":{}}}",
+        quoted(GENESIS)
+    );
+    let goals_full = format!(
+        "{{\"mode\":\"full\",\"source\":\"goals_md\",\"path\":\"factory/GOALS.md\",\"text\":{}}}",
+        quoted(GOALS)
+    );
     assert!(
         full.contains(&format!(
             "\"ticket_key\":null,\"genesis\":{genesis_full},\"goals\":{goals_full},\"tickets\":{{\"kind\":\"own\""
@@ -86,8 +88,9 @@ fn full_and_pointer_print_the_parts_after_the_role_block_and_none_prints_none() 
         "a pointer names the file and holds no text: {pointer}"
     );
     assert_eq!(none, without, "none prints what no key prints");
-    assert!(!none.contains("\"genesis\""), "{none}");
-    assert!(!none.contains("\"goals\""), "{none}");
+    let none: Value = serde_json::from_str(&none).unwrap();
+    assert!(none.get("genesis").is_none(), "{none}");
+    assert!(none.get("goals").is_none(), "{none}");
 }
 
 #[test]
