@@ -49,6 +49,8 @@ struct ChangeRow {
     /// v1's site, as a string: it is wider than a JavaScript number holds exactly.
     site: String,
     outcome: String,
+    /// The value the op wrote, as v1's `--json` gives the field; `None` when it wrote none.
+    value: Option<String>,
 }
 
 impl From<V1Change> for ChangeRow {
@@ -62,6 +64,7 @@ impl From<V1Change> for ChangeRow {
             lamport: c.lamport,
             site: c.site.to_string(),
             outcome: c.outcome,
+            value: c.value,
         }
     }
 }

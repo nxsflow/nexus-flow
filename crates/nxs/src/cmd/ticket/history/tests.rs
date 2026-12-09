@@ -29,6 +29,7 @@ fn op(kind: &str, author: &str, at: &str, outcome: &str) -> ChangeRow {
         lamport: 1,
         site: "1".to_owned(),
         outcome: outcome.to_owned(),
+        value: None,
     }
 }
 
@@ -293,4 +294,92 @@ fn a_change_name_is_cut_to_the_width() {
     let text = screen(&moved(changes), &plain(30), EAST);
 
     assert!(text.contains("  2025-03-02 06:06  ana  clos…\n"), "{text}");
+}
+
+/// `change` with the value `value`.
+fn with(value: &str, change: ChangeRow) -> ChangeRow {
+    ChangeRow {
+        value: Some(value.to_owned()),
+        ..change
+    }
+}
+
+#[test]
+fn a_change_shows_the_value_it_set_after_its_name() {
+    let changes = vec![
+        with(
+            "Item",
+            applied("task/item/create/", "ana", "2025-03-01T05:06:07Z"),
+        ),
+        with(
+            "Queue writes",
+            applied("task/item/set/title", "ana", "2025-03-02T05:06:07Z"),
+        ),
+        with(
+            "1",
+            op(
+                "task/item/set/priority",
+                "ben",
+                "2025-03-03T05:06:07Z",
+                "noEffect",
+            ),
+        ),
+        applied("task/edge/add/present", "ben", "2025-03-04T05:06:07Z"),
+    ];
+
+    assert_eq!(
+        screen(&moved(changes), &plain(80), EAST),
+        format!(
+            "e5.2  moved from v1 as p4zy.zafb\n\
+             \n  \
+             2025-03-01 06:06  ana  created\n  \
+             2025-03-02 06:06  ana  title changed                 Queue writes\n  \
+             2025-03-03 06:06  ben  priority changed (no effect)  1\n  \
+             2025-03-04 06:06  ben  link added\n\
+             \n{WAIT}"
+        )
+    );
+}
+
+#[test]
+fn a_value_on_several_lines_is_shown_on_one_and_cut_to_the_width() {
+    let changes = vec![
+        applied("task/item/create/", "ana", "2025-03-01T05:06:07Z"),
+        with(
+            "First line\n\n  second line, which is long",
+            applied("task/item/set/title", "ana", "2025-03-02T05:06:07Z"),
+        ),
+    ];
+
+    let wide = screen(&moved(changes.clone()), &plain(80), EAST);
+    let narrow = screen(&moved(changes), &plain(53), EAST);
+
+    assert!(
+        wide.contains(
+            "  2025-03-02 06:06  ana  title changed  First line second line, which is long\n"
+        ),
+        "{wide}"
+    );
+    assert!(
+        narrow.contains("  2025-03-02 06:06  ana  title changed  First line s…\n"),
+        "{narrow}"
+    );
+}
+
+#[test]
+fn an_empty_value_shows_no_value() {
+    let changes = vec![
+        applied("task/item/create/", "ana", "2025-03-01T05:06:07Z"),
+        with(
+            "",
+            applied("task/item/set/title", "ana", "2025-03-02T05:06:07Z"),
+        ),
+    ];
+
+    let text = screen(&moved(changes), &plain(80), EAST);
+
+    assert!(
+        text.contains("  2025-03-02 06:06  ana  title changed\n"),
+        "{text}"
+    );
 }
