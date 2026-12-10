@@ -82,7 +82,10 @@ fn v1_the_tag_is_a_beta_or_a_release() {
     assert!(msg.contains("alpha tags are not published"), "{msg}");
     for tag in ["0.700.0", "v0.700", "v0.700.0-rc.1", "v0.700.0-beta.0"] {
         let msg = refused(&repo, tag, &head);
-        assert!(msg.contains("expected vX.Y.Z or vX.Y.Z-beta.N"), "{tag}: {msg}");
+        assert!(
+            msg.contains("expected vX.Y.Z or vX.Y.Z-beta.N"),
+            "{tag}: {msg}"
+        );
     }
     let msg = refused(&repo, "v0.700.0-beta.1", "no-such-commit");
     assert!(msg.contains("is not a commit"), "{msg}");

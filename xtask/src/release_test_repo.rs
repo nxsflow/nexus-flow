@@ -41,7 +41,9 @@ impl Repo {
         );
         repo.write(
             "Cargo.lock",
-            &format!("version = 4\n\n[[package]]\nname = \"a\"\nversion = \"{workspace_version}\"\n"),
+            &format!(
+                "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"{workspace_version}\"\n"
+            ),
         );
         repo.write("changes/README.md", "# not a fragment\n");
         repo.write("release-notes/index.json", "{\n  \"releases\": []\n}\n");

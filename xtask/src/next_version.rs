@@ -194,7 +194,7 @@ pub(crate) fn is_fragment(path: &str) -> bool {
 }
 
 /// `[workspace.package] version` of `Cargo.toml` at `head`, which must be a plain `X.Y.Z`.
-fn workspace_version(root: &Path, head: &str) -> Result<Version> {
+pub(crate) fn workspace_version(root: &Path, head: &str) -> Result<Version> {
     let text = git(root, &["show", &format!("{head}:Cargo.toml")])
         .with_context(|| format!("Cargo.toml: missing at {head}"))?;
     let doc: toml_edit::DocumentMut = text.parse().context("Cargo.toml: does not parse")?;

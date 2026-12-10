@@ -92,6 +92,24 @@ enum Command {
     /// skeleton for its first beta, the changes since the beta before for a later one, and the
     /// fixed bugs of the stable with `--stable` (NXS-359).
     DraftNotes(draft_notes::Args),
+    /// Whether a pushed beta or stable tag may be published (NXS-360): its shape and version,
+    /// that it is on `release/X.Y`, and for a stable a beta before it, the branch head, only notes
+    /// and fragments changed since that beta, no fragment left, and the notes file. `release.yml`
+    /// runs it before it builds anything.
+    VerifyTag {
+        /// The pushed tag, `vX.Y.Z` or `vX.Y.Z-beta.N`.
+        #[arg(long)]
+        tag: String,
+        /// The tagged commit.
+        #[arg(long)]
+        commit: String,
+        /// The remote whose `release/X.Y` is read as `<remote>/release/X.Y`.
+        #[arg(long, default_value = "origin")]
+        remote: String,
+        /// Print `{stage, version, last_beta}` as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// The release-notes.json feed.
     #[command(subcommand)]
     Changelog(ChangelogCmd),
@@ -378,6 +396,28 @@ fn main() -> Result<()> {
             }
         }
         Command::DraftNotes(args) => draft_notes::run(&root, &args)?,
+        Command::VerifyTag {
+            tag,
+            commit,
+            remote,
+            json,
+        } => {
+            let opts = verify_tag::Opts {
+                tag: tag.clone(),
+                commit,
+                remote,
+            };
+            let ok = verify_tag::verify(&root, &opts)
+                .map_err(|e| anyhow::anyhow!("verify-tag: {e:#}"))?;
+            if json {
+                println!("{}", serde_json::to_string(&ok)?);
+            } else {
+                println!(
+                    "verify-tag: {tag} may be published ({} of {})",
+                    ok.stage, ok.version
+                );
+            }
+        }
         Command::Changelog(cmd) => run_changelog(&root, cmd)?,
         Command::Changes(ChangesCmd::Check { base, labels }) => {
             let labels: Vec<String> = labels
