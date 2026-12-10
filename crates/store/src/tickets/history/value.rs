@@ -1,7 +1,6 @@
 //! The value a v1 op wrote, read back from its migration record's `payload`: v1's canonical op
-//! bytes (`nxs-op/2`, RFC 0008, "The migration records"), base64url without padding. The bytes
-//! are the tag, then each field of the op length-prefixed (8 bytes, big-endian), with a presence
-//! byte before `value`. They are decoded here, in the store, so no v1 crate is needed to read them.
+//! bytes (`nxs-op/2`, RFC 0008, "The migration records"), which
+//! [`v1_op::decode`](crate::migration::v1_op::decode) reads, so no v1 crate is needed to read them.
 //!
 //! The value is given as v1's `--json` gave the field it wrote (RFC 0002, "Commands, JSON and the
 //! seam"; NXS-366): v1 kept every item field, note and single custom field as text and gave it as
@@ -12,15 +11,13 @@
 //! never fails the history it is part of.
 
 use super::V1Value;
-
-/// The tag in front of v1's canonical op bytes.
-const CANONICAL_FORM: &[u8] = b"nxs-op/2";
+use crate::migration::v1_op::decode;
 
 /// The value the v1 op whose canonical bytes `payload` holds wrote, as v1's `--json` gives it;
 /// `None` for an op that writes no value, for a record without a payload, and for a payload that
 /// is not v1's canonical bytes.
 pub(super) fn value(payload: Option<&str>) -> Option<V1Value> {
-    let op = Op::decode(&from_base64url(payload?)?)?;
+    let op = decode(payload?)?;
     let value = op.value?;
     match (op.target_kind.as_str(), op.op_type.as_str()) {
         (_, "remove") | ("edge" | "label" | "thread_link", _) => None,
@@ -52,97 +49,6 @@ const ENTRY_SEP: char = '\u{1f}';
 /// The separator between the chunks a supersede replaces and its new chunk.
 const CHUNK_PAYLOAD_SEP: char = '\u{1e}';
 
-/// The fields of a v1 op its value is read with.
-struct Op {
-    target_kind: String,
-    op_type: String,
-    value: Option<String>,
-}
-
-impl Op {
-    /// The op whose canonical bytes are `bytes`, or `None` when they are not v1's canonical form:
-    /// another tag, a field cut short, text that is not UTF-8, or bytes left over.
-    fn decode(bytes: &[u8]) -> Option<Op> {
-        let mut bytes = Reader(bytes.strip_prefix(CANONICAL_FORM)?);
-        // op_id, lamport, site, domain, then the target, its id, the field and the op.
-        for _ in 0..4 {
-            bytes.field()?;
-        }
-        let target_kind = bytes.text()?;
-        bytes.field()?;
-        bytes.field()?;
-        let op_type = bytes.text()?;
-        let value = match bytes.byte()? {
-            0 => None,
-            1 => Some(bytes.text()?),
-            _ => return None,
-        };
-        // author and wall_clock end the bytes.
-        bytes.field()?;
-        bytes.field()?;
-        bytes.0.is_empty().then_some(Op {
-            target_kind,
-            op_type,
-            value,
-        })
-    }
-}
-
-/// The canonical bytes not read yet.
-struct Reader<'a>(&'a [u8]);
-
-impl<'a> Reader<'a> {
-    /// The next byte.
-    fn byte(&mut self) -> Option<u8> {
-        let (byte, rest) = self.0.split_first()?;
-        self.0 = rest;
-        Some(*byte)
-    }
-
-    /// The next field: its 8-byte big-endian length, then that many bytes.
-    fn field(&mut self) -> Option<&'a [u8]> {
-        let (len, rest) = self.0.split_first_chunk::<8>()?;
-        let len = usize::try_from(u64::from_be_bytes(*len)).ok()?;
-        if len > rest.len() {
-            return None;
-        }
-        let (field, rest) = rest.split_at(len);
-        self.0 = rest;
-        Some(field)
-    }
-
-    /// The next field as UTF-8 text.
-    fn text(&mut self) -> Option<String> {
-        String::from_utf8(self.field()?.to_vec()).ok()
-    }
-}
-
-/// The bytes the base64url text `text`, without padding, holds; `None` for any other text.
-fn from_base64url(text: &str) -> Option<Vec<u8>> {
-    let sextet = |c: u8| -> Option<u32> {
-        Some(u32::from(match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'-' => 62,
-            b'_' => 63,
-            _ => return None,
-        }))
-    };
-    let mut bytes = Vec::with_capacity(text.len() / 4 * 3 + 2);
-    for chunk in text.as_bytes().chunks(4) {
-        if chunk.len() == 1 {
-            return None;
-        }
-        let mut n = 0u32;
-        for (i, c) in chunk.iter().enumerate() {
-            n |= sextet(*c)? << (18 - 6 * i);
-        }
-        bytes.extend((0..chunk.len() - 1).map(|i| (n >> (16 - 8 * i)) as u8));
-    }
-    Some(bytes)
-}
-
 /// The canonical bytes of a `task` op on `target_kind` with `field`, `op_type` and `value`, in
 /// base64url without padding, as a run of the move stores them in a record's `payload`.
 #[cfg(any(test, feature = "test-support"))]
@@ -151,7 +57,7 @@ pub fn payload(target_kind: &str, field: &str, op_type: &str, value: Option<&str
         out.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
         out.extend_from_slice(bytes);
     }
-    let mut out = CANONICAL_FORM.to_vec();
+    let mut out = b"nxs-op/2".to_vec();
     field_bytes(&mut out, b"op-1");
     field_bytes(&mut out, &7i64.to_be_bytes());
     field_bytes(&mut out, &1i64.to_be_bytes());
@@ -191,7 +97,8 @@ fn base64url(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{base64url, from_base64url, payload, value};
+    use super::{base64url, payload, value};
+    use crate::migration::v1_op::from_base64url;
     use crate::tickets::V1Value;
 
     fn of(target_kind: &str, field: &str, op_type: &str, v: Option<&str>) -> Option<V1Value> {
