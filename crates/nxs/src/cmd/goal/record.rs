@@ -1,10 +1,11 @@
 //! A goal as `nxs goal show` prints it (RFC 0005, "Public surfaces this RFC brings", JSON
 //! output): the keys of a goal in `nxs goal list`, with `description` after the title, `tickets`
-//! as a list instead of a number, and `requests`. `nxs goal add` prints the goal it added so:
-//! no ticket serves it yet, so `tickets` is `[]`, or `null` without a repository space, and
-//! `requests` is `[]` until requests exist (RFC 0009).
+//! as a list instead of a number, each ticket with RFC 0002's `id`, `key`, `title`, `status`,
+//! `ready`, `done` and `on_main`, and `requests`, which is `[]`. `nxs goal add` prints the goal
+//! it added so: no ticket serves it yet, so `tickets` is `[]`, or `null` without a repository
+//! space. Markdown names the tickets and the requests under headings of their own for `show`.
 
-use nexus_flow_facade::Goal;
+use nexus_flow_facade::{Goal, GoalDetail, GoalTicket};
 use serde::Serialize;
 
 use crate::cmd::pretty::fields;
@@ -27,19 +28,66 @@ pub struct Record {
     created_at: Option<String>,
     created_by: Option<String>,
     conflict: Option<bool>,
-    tickets: Option<Vec<serde_json::Value>>,
+    tickets: Option<Vec<Ticket>>,
     requests: Vec<serde_json::Value>,
     /// The verb that wrote the goal; only the pretty view names it.
     #[serde(skip)]
     verb: Verb,
 }
 
-/// The verb that wrote a goal.
+/// A ticket of this repository that serves the goal.
+#[derive(Debug, Serialize)]
+pub struct Ticket {
+    id: String,
+    key: String,
+    title: String,
+    status: String,
+    ready: Option<bool>,
+    done: Option<bool>,
+    on_main: Option<bool>,
+}
+
+impl From<GoalTicket> for Ticket {
+    fn from(ticket: GoalTicket) -> Self {
+        Ticket {
+            id: ticket.id,
+            key: ticket.key,
+            title: ticket.title,
+            status: ticket.status,
+            ready: ticket.ready,
+            done: ticket.done,
+            on_main: ticket.on_main,
+        }
+    }
+}
+
+impl Ticket {
+    /// The ticket in one line: its key, title, status and what of `ready`, `done` and `on_main`
+    /// holds.
+    fn line(&self) -> String {
+        let mut state = vec![self.status.clone()];
+        let flags = [
+            (self.ready, "ready"),
+            (self.done, "done"),
+            (self.on_main, "on main"),
+        ];
+        state.extend(
+            flags
+                .into_iter()
+                .filter(|(value, _)| *value == Some(true))
+                .map(|(_, name)| name.to_owned()),
+        );
+        format!("{} · {} · {}", self.key, self.title, state.join(", "))
+    }
+}
+
+/// The verb that wrote a goal, or `Show` for one that is only read.
 #[derive(Debug, Clone, Copy)]
 pub enum Verb {
     Add,
     Status,
     Edit,
+    Show,
 }
 
 impl Record {
@@ -73,6 +121,30 @@ impl From<Goal> for Record {
     }
 }
 
+impl From<GoalDetail> for Record {
+    fn from(detail: GoalDetail) -> Self {
+        Record {
+            tickets: detail
+                .tickets
+                .map(|tickets| tickets.into_iter().map(Ticket::from).collect()),
+            verb: Verb::Show,
+            ..Record::from(detail.goal)
+        }
+    }
+}
+
+impl Record {
+    /// The tickets and the requests under headings of their own, as `show` adds them.
+    fn served(&self, line: impl Fn(&str) -> String) -> String {
+        let tickets = match &self.tickets {
+            None => "Not known: this database holds no repository space.\n".to_owned(),
+            Some(tickets) if tickets.is_empty() => "None.\n".to_owned(),
+            Some(tickets) => tickets.iter().map(|t| line(&t.line())).collect(),
+        };
+        format!("\n## Tickets\n\n{tickets}\n## Requests\n\nNone.\n")
+    }
+}
+
 impl Render for Record {
     fn markdown(&self) -> String {
         let mut text = format!("# {} · {}\n\n", self.key, self.title);
@@ -97,6 +169,9 @@ impl Render for Record {
         if let Some(description) = &self.description {
             text.push_str(&format!("\n{}\n", description.trim_end()));
         }
+        if let Verb::Show = self.verb {
+            text.push_str(&self.served(|t| format!("- {t}\n")));
+        }
         text
     }
 
@@ -108,6 +183,7 @@ impl Render for Record {
             Verb::Add => format!("✓ added goal {key}"),
             Verb::Status => format!("✓ set goal {key} to {}", self.status),
             Verb::Edit => format!("✓ edited goal {key}"),
+            Verb::Show => format!("goal {key}"),
         };
         let status = match self.position {
             Some(position) => format!("{}, position {position}", self.status),
@@ -133,9 +209,16 @@ impl Render for Record {
             some("status by", &self.status_by);
             some("status comment", &self.status_comment);
         }
-        let mut text = format!("{}\n\n{}", style.ok(&first), fields(style, &shown));
+        let first = match self.verb {
+            Verb::Show => first,
+            _ => style.ok(&first),
+        };
+        let mut text = format!("{first}\n\n{}", fields(style, &shown));
         if let Some(description) = &self.description {
             text.push_str(&format!("\n{}\n", description.trim_end()));
+        }
+        if let Verb::Show = self.verb {
+            text.push_str(&self.served(|t| format!("  {t}\n")));
         }
         text
     }
