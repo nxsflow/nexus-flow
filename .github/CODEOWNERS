@@ -3,7 +3,7 @@
 # lockfiles, and the factory's rules and designs: its product file, its goals, its values, its process,
 # and the role files that define when pm may merge without the owner. The RFCs in docs/rfc/
 # are out until the merge gate (RFC 0010) runs (NEX-86): pm merges a PR there only when it
-# writes in the owner's own ticket answers, and an implementation PR must not touch them. Branch protection on main and v2 requires a code owner's review, so a
+# writes in the owner's own ticket answers, and an implementation PR must not touch them. Branch protection on main requires a code owner's review, so a
 # pull request that touches one of them cannot be merged by an agent, and no agent can widen
 # its own merge rights. The decision log in factory/decisions/ stays out, so pm can merge a
 # decided RFC's implementation together with the engine-internal decisions it records.

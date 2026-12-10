@@ -22,12 +22,13 @@
 #
 # THE EVENTS. Only these may take the docs-only path, and every other case runs in full:
 #   pull_request        the merge commit against its first parent (the base tip GitHub merged onto)
-#   push to v2          the pushed commit against `github.event.before`
-#   workflow_dispatch   the dispatched commit against the tip of `v2`, on any ref but `main` and
-#                       the `release/` lines; a branch behind `v2` therefore also counts `v2`'s own
-#                       changes, which can only turn a "yes" into a "no"
-# `full=true` ($NXF_FULL) always runs in full; so does a push to `main` or a maintenance line, an
-# empty change, and any git failure on the way to an answer (fail toward the full run).
+#   workflow_dispatch   the dispatched commit against the tip of `main`, on any ref but `main` and
+#                       the `release/` lines; a branch behind `main` therefore also counts `main`'s
+#                       own changes, which can only turn a "yes" into a "no"
+# `full=true` ($NXF_FULL) always runs in full; so does every push, an empty change, and any git
+# failure on the way to an answer (fail toward the full run). No push is docs-only: a release
+# trusts the push run on `main` or a maintenance line to be the full gate (require-green-ci.sh),
+# and `main` is the base branch (NXS-424).
 #
 # Bash 3.2 on purpose: `platform-gates-macos` runs this on the org's own Mac, whose /bin/bash is 3.2.
 set -uo pipefail
@@ -35,11 +36,8 @@ set -uo pipefail
 # The prefixes, with their trailing slash so a near-miss (`docs/rfcs/`, `factoryx/`) never matches.
 ALLOWLIST="docs/rfc/ docs/research/ factory/ changes/"
 
-# The base branch (factory/CONFIG.md): the one branch whose pushes may be docs-only, and what a
-# dispatch is compared with. Judged by the FULL ref, so a pushed tag of the same name never counts.
-BASE_BRANCH="v2"
-
-ZERO_SHA="0000000000000000000000000000000000000000"
+# The base branch (factory/CONFIG.md), what a dispatch is compared with.
+BASE_BRANCH="main"
 
 # ---- classify ---------------------------------------------------------------------------------
 
@@ -101,15 +99,7 @@ base_commit() {
       git rev-parse -q --verify "$sha^1^{commit}" || { echo "full run: $sha has no first parent"; return 1; }
       ;;
     push)
-      if [ "$ref" != "refs/heads/$BASE_BRANCH" ]; then
-        echo "full run: a push to $ref always runs in full"; return 1
-      fi
-      local before="${NXF_PUSH_BEFORE:-}"
-      if [ -z "$before" ] || [ "$before" = "$ZERO_SHA" ]; then
-        echo "full run: the push names no previous commit"; return 1
-      fi
-      fetch_commits 1 "$before" >&2 || { echo "full run: could not fetch the previous commit $before"; return 1; }
-      git rev-parse -q --verify "$before^{commit}" || { echo "full run: $before is not a commit"; return 1; }
+      echo "full run: a push to $ref always runs in full"; return 1
       ;;
     workflow_dispatch)
       case "$ref" in
