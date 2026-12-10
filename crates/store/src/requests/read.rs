@@ -31,6 +31,9 @@ const BY_TO: &str = "byTo";
 /// The index of the requests by the repository that asks and status, oldest first.
 const BY_FROM: &str = "byFrom";
 
+/// The index of the requests by the goal they serve and status.
+const BY_GOAL: &str = "byGoal";
+
 /// The requests `filter` names, as the repository `own` sees them, in the order of
 /// [`list_requests`]'s module.
 pub async fn list_requests(
@@ -72,6 +75,44 @@ pub async fn list_requests(
         let request = request_of(opened, &group, own, object).await?;
         if filter.direction.is_none_or(|d| d == request.direction) {
             requests.push(request);
+        }
+    }
+    requests.sort_by(order);
+    Ok(requests)
+}
+
+/// The requests of every status that serve the goal `goal` of the coordination space, read
+/// through `byGoal`, in the order of [`list_requests`], as the checkout's repository sees them:
+/// the one [`own_repository`] gives, or none for a database whose repository is not in the group,
+/// so that every request reads as `other`.
+///
+/// [`own_repository`]: super::own_repository
+pub(crate) async fn serving_goal(
+    opened: &Opened,
+    goal: ObjectId,
+) -> Result<Vec<Request>, RequestError> {
+    let own = match super::own_repository(opened).await {
+        Ok(own) => own,
+        Err(RequestError::NotInGroup { .. })
+        | Err(RequestError::Repository(super::CoordinationError::NoCheckout)) => Repository {
+            name: String::new(),
+            space: String::new(),
+            left: false,
+        },
+        Err(e) => return Err(e),
+    };
+    let group = Group::of(opened).await?;
+    let mut requests = Vec::new();
+    for status in RequestStatus::ALL {
+        let equal = vec![Value::from(goal), Value::from(status.as_str())];
+        for object in opened.find(&group.id, REQUESTS, BY_GOAL, equal).await? {
+            if !object.deleted()
+                && !requests
+                    .iter()
+                    .any(|r: &Request| r.id == object.id().to_string())
+            {
+                requests.push(request_of(opened, &group, &own, &object).await?);
+            }
         }
     }
     requests.sort_by(order);
