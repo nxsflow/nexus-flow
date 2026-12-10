@@ -154,14 +154,18 @@ fn a_late_removal_of_a_link_to_an_item_without_a_row_is_no_late_conflict() {
     let base = log_with_unheld_links();
     let repo = Repo::new("catch-up-unheld-link", &base);
     let first = repo.migrate().unwrap();
-    assert!(tickets(&repo, &first.run)["6j6v.aaaa"].depends_on.is_empty());
+    assert!(tickets(&repo, &first.run)["6j6v.aaaa"]
+        .depends_on
+        .is_empty());
     let late = written_by(3, &base, |s| {
         s.remove_edge("6j6v.aaaa", "zzzz.none", EdgeKind::Dep, "cy");
     });
 
     let caught = catch_up(&repo, &late);
     assert_eq!(caught.late_conflicts, Vec::<Mismatch>::new());
-    assert!(tickets(&repo, &first.run)["6j6v.aaaa"].depends_on.is_empty());
+    assert!(tickets(&repo, &first.run)["6j6v.aaaa"]
+        .depends_on
+        .is_empty());
 }
 
 #[test]
