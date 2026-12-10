@@ -462,6 +462,17 @@ fn refuse_problems(path: &Path, exceptions: &[Exception], today: &str) -> Result
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_audited_npm_package_is_in_the_repository() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for dir in SHIPPED_NPM_PACKAGES {
+            assert!(
+                root.join(dir).join("package.json").is_file(),
+                "{dir} is audited but holds no package.json"
+            );
+        }
+    }
+
     fn ex(id: &str, reason: &str) -> Exception {
         Exception {
             id: id.into(),
