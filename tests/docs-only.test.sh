@@ -213,6 +213,47 @@ checkout_shallow "$M"
 EVENT=pull_request REF=refs/pull/10/merge SHA="$M" FULL=true decide
 expect_decision "full=true runs in full even on a docs-only change" false
 
+echo "decide: a full checkout stays whole (NXS-421)"
+# pr-checks checks out with fetch-depth: 0, and the commit-roles step after `decide` reads the
+# history. A `--depth` fetch into that full clone writes shallow boundaries at the merge ref's
+# parents, and git then sees the PR head as a commit without parents: on #438 the head was a merge
+# commit, so commit-roles listed it as a plain commit and failed it. Here the head is a merge too.
+git -C "$SEED" checkout -q -b pr-merge-head "$BASE"
+commit_files pr-merge-head docs/rfc/0009-m.md >/dev/null
+git -C "$SEED" checkout -q v2
+V2_NEXT="$(commit_files v2-next docs/research/next.md)"
+git -C "$SEED" push -q origin v2
+git -C "$SEED" checkout -q pr-merge-head
+git -C "$SEED" merge -q --no-ff --no-edit v2 >/dev/null
+HEAD_MERGE="$(git -C "$SEED" rev-parse HEAD)"
+git -C "$SEED" checkout -q --detach "$V2_NEXT"
+git -C "$SEED" merge -q --no-ff --no-edit pr-merge-head >/dev/null
+M="$(git -C "$SEED" rev-parse HEAD)"
+git -C "$SEED" push -q origin "$M:refs/pull/pr-merge-head/merge" "pr-merge-head:pr-merge-head"
+git -C "$SEED" checkout -q v2
+REPO="$WORK/checkout-full"
+rm -rf "$REPO"
+git clone -q --no-checkout "file://$ORIGIN" "$REPO"
+git -C "$REPO" fetch -q --no-tags origin "+refs/pull/pr-merge-head/merge:refs/remotes/pull/merge"
+git -C "$REPO" checkout -q --detach "$M"
+EVENT=pull_request REF=refs/pull/9/merge SHA="$M" decide
+expect_decision "a full checkout of a pull request that changes only allowlisted paths is docs-only" true
+if [ "$(git -C "$REPO" rev-parse --is-shallow-repository)" = "false" ]; then
+  ok "decide leaves a full checkout unshallow"
+else
+  bad "decide leaves a full checkout unshallow (shallow: $(cat "$REPO/.git/shallow" 2>/dev/null | tr '\n' ' '))"
+fi
+if [ "$(git -C "$REPO" log -1 --format=%P "$HEAD_MERGE" | wc -w)" = 2 ]; then
+  ok "the PR head, a merge commit, keeps both parents after decide"
+else
+  bad "the PR head, a merge commit, keeps both parents after decide (got: $(git -C "$REPO" log -1 --format=%P "$HEAD_MERGE"))"
+fi
+if [ "$(git -C "$REPO" log -1 --format=%P "$V2_NEXT" | wc -w)" = 1 ]; then
+  ok "the base tip keeps its parent after decide"
+else
+  bad "the base tip keeps its parent after decide"
+fi
+
 echo "decide: push"
 git -C "$SEED" checkout -q v2
 V2_DOCS="$(commit_files v2-docs docs/rfc/0005-e.md factory/CONFIG.md)"
