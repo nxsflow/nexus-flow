@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hermetic test harness for .github/scripts/proven-tree.sh (NXS-410).
 #
-# That script decides, at the start of a push run of `ci.yml` on `v2` or `main`, whether the pushed
+# That script decides, at the start of a push run of `ci.yml` on `main`, whether the pushed
 # tree was already proven by a green, full `pull_request` run, and the push run then does no work.
 # Every wrong "yes" is a gate that silently did not run, so every way the script can answer is
 # asserted here, the "no"s above all: another event or ref, no recorded tree, a red, cancelled or
@@ -98,7 +98,7 @@ edit() { # <fixture> <jq program>
 
 # Runs `proven-tree.sh decide` as the CI step would; sets OUT (stdout+stderr), RC, VERDICT, SUMMARY.
 decide() { # [event] [ref]
-  local event="${1:-push}" ref="${2:-refs/heads/v2}"
+  local event="${1:-push}" ref="${2:-refs/heads/main}"
   : > "$WORK/output"; : > "$WORK/summary"; : > "$WORK/fx/calls"
   set +e
   OUT="$(cd "$REPO" && PATH="$WORK/bin:$PATH" FX="$WORK/fx" \
@@ -133,17 +133,14 @@ echo "proven-tree.sh"
 # ---- the one way to "proven" ---------------------------------------------------------------------
 
 good_fixtures
-decide push refs/heads/v2
-expect_proven "a push to v2 whose tree a green full PR run of the merged PR recorded is proven"
+decide push refs/heads/main
+expect_proven "a push to main whose tree a green full PR run of the merged PR recorded is proven"
 if grep -qF "name=ci-tested-tree-$TREE" "$WORK/fx/calls"; then
   ok "the artifact is looked up by the pushed commit's tree"
 else
   bad "the artifact lookup does not name the tree: $(cat "$WORK/fx/calls")"
 fi
 
-good_fixtures
-decide push refs/heads/main
-expect_proven "a push to main is proven the same way"
 
 # ---- the name the pull_request run records under -------------------------------------------------
 
@@ -164,7 +161,7 @@ expect_full "a pull_request run is never proven" "only a push"
 if [ ! -s "$WORK/fx/calls" ]; then ok "a pull_request run asks GitHub nothing"; else bad "a pull_request run called gh"; fi
 
 good_fixtures
-decide workflow_dispatch refs/heads/v2
+decide workflow_dispatch refs/heads/main
 expect_full "a dispatch is never proven" "only a push"
 
 good_fixtures
@@ -172,8 +169,12 @@ decide push refs/heads/release/0.52
 expect_full "a push to a maintenance line always runs in full" "refs/heads/release/0.52"
 
 good_fixtures
-decide push refs/tags/v2
-expect_full "a pushed tag named v2 is not the branch" "refs/tags/v2"
+decide push refs/heads/v2
+expect_full "a push to the retired v2 branch always runs in full (NXS-424)" "refs/heads/v2"
+
+good_fixtures
+decide push refs/tags/main
+expect_full "a pushed tag named main is not the branch" "refs/tags/main"
 
 # ---- what the proving run must be ------------------------------------------------------------------
 
@@ -263,7 +264,7 @@ done
 set +e
 # `env -u`: on a CI runner GITHUB_OUTPUT is set, and this case is about its absence.
 OUT="$(cd "$REPO" && env -u GITHUB_OUTPUT PATH="$WORK/bin:$PATH" FX="$WORK/fx" \
-  GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/v2 GITHUB_SHA="$SHA" \
+  GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main GITHUB_SHA="$SHA" \
   GITHUB_REPOSITORY=o/r bash "$SCRIPT" decide 2>&1)"
 RC=$?
 set -e

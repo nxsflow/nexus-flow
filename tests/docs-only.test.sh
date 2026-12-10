@@ -42,7 +42,7 @@ export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 export GIT_CONFIG_NOSYSTEM=1 HOME="$WORK/home"
 mkdir -p "$HOME"
-git config --global init.defaultBranch v2
+git config --global init.defaultBranch main
 git config --global advice.detachedHead false
 
 # ---- classify: the allowlist itself -----------------------------------------------------------
@@ -114,10 +114,10 @@ commit_files() { # <message> <path…> — writes each path with fresh content a
   git -C "$SEED" rev-parse HEAD
 }
 
-# The base branch `v2`: some code and some docs.
-git -C "$SEED" checkout -q -b v2
+# The base branch `main`: some code and some docs.
+git -C "$SEED" checkout -q -b main
 BASE="$(commit_files base crates/core/src/lib.rs crates/core/src/gone.rs docs/rfc/0001-a.md factory/GENESIS.md)"
-git -C "$SEED" push -q origin v2
+git -C "$SEED" push -q origin main
 
 # A pull request's merge commit, as GitHub builds `refs/pull/<n>/merge`: the head branch merged into
 # the base tip, first parent the base. Echoes the merge commit.
@@ -214,84 +214,72 @@ EVENT=pull_request REF=refs/pull/10/merge SHA="$M" FULL=true decide
 expect_decision "full=true runs in full even on a docs-only change" false
 
 echo "decide: push"
-git -C "$SEED" checkout -q v2
-V2_DOCS="$(commit_files v2-docs docs/rfc/0005-e.md factory/CONFIG.md)"
-git -C "$SEED" push -q origin v2
-checkout_shallow "$V2_DOCS"
-EVENT=push REF=refs/heads/v2 SHA="$V2_DOCS" BEFORE="$BASE" decide
-expect_decision "a docs-only push to v2 is docs-only" true
-
-V2_CODE="$(commit_files v2-code crates/core/src/lib.rs)"
-git -C "$SEED" push -q origin v2
-checkout_shallow "$V2_CODE"
-EVENT=push REF=refs/heads/v2 SHA="$V2_CODE" BEFORE="$V2_DOCS" decide
-expect_decision "a push to v2 that changes code runs in full" false
-
-git -C "$SEED" push -q origin "$V2_DOCS:refs/heads/main" "$V2_DOCS:refs/heads/release/0.52"
-checkout_shallow "$V2_DOCS"
-EVENT=push REF=refs/heads/main SHA="$V2_DOCS" BEFORE="$BASE" decide
+# Every push runs in full (NXS-424): a release trusts the push run on `main` to be the full gate
+# (require-green-ci.sh), so no push may skip it, whatever it changed and whatever its `before`.
+git -C "$SEED" checkout -q main
+MAIN_DOCS="$(commit_files main-docs docs/rfc/0005-e.md factory/CONFIG.md)"
+git -C "$SEED" push -q origin main
+checkout_shallow "$MAIN_DOCS"
+EVENT=push REF=refs/heads/main SHA="$MAIN_DOCS" BEFORE="$BASE" decide
 expect_decision "a docs-only push to main runs in full" false
-checkout_shallow "$V2_DOCS"
-EVENT=push REF=refs/heads/release/0.52 SHA="$V2_DOCS" BEFORE="$BASE" decide
+
+MAIN_CODE="$(commit_files main-code crates/core/src/lib.rs)"
+git -C "$SEED" push -q origin main
+checkout_shallow "$MAIN_CODE"
+EVENT=push REF=refs/heads/main SHA="$MAIN_CODE" BEFORE="$MAIN_DOCS" decide
+expect_decision "a push to main that changes code runs in full" false
+
+git -C "$SEED" push -q origin "$MAIN_DOCS:refs/heads/v2" "$MAIN_DOCS:refs/heads/release/0.52"
+checkout_shallow "$MAIN_DOCS"
+EVENT=push REF=refs/heads/v2 SHA="$MAIN_DOCS" BEFORE="$BASE" decide
+expect_decision "a docs-only push to the retired v2 branch runs in full" false
+checkout_shallow "$MAIN_DOCS"
+EVENT=push REF=refs/heads/release/0.52 SHA="$MAIN_DOCS" BEFORE="$BASE" decide
 expect_decision "a docs-only push to a maintenance line runs in full" false
 
-checkout_shallow "$V2_DOCS"
-EVENT=push REF=refs/tags/v2 SHA="$V2_DOCS" BEFORE="$BASE" decide
-expect_decision "a pushed TAG named v2 runs in full (the ref, not its short name, decides)" false
-
-checkout_shallow "$V2_DOCS"
-EVENT=push REF=refs/heads/v2 SHA="$V2_DOCS" BEFORE=0000000000000000000000000000000000000000 decide
-expect_decision "a push with no previous commit (a new branch) runs in full" false
-
-checkout_shallow "$V2_DOCS"
-EVENT=push REF=refs/heads/v2 SHA="$V2_DOCS" BEFORE=1234567890123456789012345678901234567890 decide
-expect_decision "a push whose previous commit cannot be fetched runs in full" false
-
-checkout_shallow "$V2_DOCS"
-EVENT=push REF=refs/heads/v2 SHA="$V2_DOCS" BEFORE="" decide
-expect_decision "a push with no 'before' at all runs in full" false
+checkout_shallow "$MAIN_DOCS"
+EVENT=push REF=refs/tags/main SHA="$MAIN_DOCS" BEFORE="$BASE" decide
+expect_decision "a pushed TAG named main runs in full" false
 
 echo "decide: workflow_dispatch"
-git -C "$SEED" checkout -q -b dispatch-docs "$V2_CODE"
+git -C "$SEED" checkout -q -b dispatch-docs "$MAIN_CODE"
 D_DOCS="$(commit_files dispatch docs/rfc/0006-f.md)"
 git -C "$SEED" push -q origin dispatch-docs
 checkout_shallow "$D_DOCS"
 EVENT=workflow_dispatch REF=refs/heads/dispatch-docs SHA="$D_DOCS" decide
-expect_decision "a dispatch on a branch that differs from v2 only in docs is docs-only" true
+expect_decision "a dispatch on a branch that differs from main only in docs is docs-only" true
 
 checkout_shallow "$D_DOCS"
 EVENT=workflow_dispatch REF=refs/heads/dispatch-docs SHA="$D_DOCS" FULL=true decide
 expect_decision "a dispatch with full=true runs in full" false
 
-git -C "$SEED" checkout -q -b dispatch-code "$V2_CODE"
+git -C "$SEED" checkout -q -b dispatch-code "$MAIN_CODE"
 D="$(commit_files dispatch crates/core/src/lib.rs)"
 git -C "$SEED" push -q origin dispatch-code
 checkout_shallow "$D"
 EVENT=workflow_dispatch REF=refs/heads/dispatch-code SHA="$D" decide
 expect_decision "a dispatch on a branch that changes code runs in full" false
 
-# `main` and a maintenance line pointed at the docs-only commit, so only the ref can say "full".
-git -C "$SEED" push -q -f origin "$D_DOCS:refs/heads/main" "$D_DOCS:refs/heads/release/0.52"
-checkout_shallow "$D_DOCS"
-EVENT=workflow_dispatch REF=refs/heads/main SHA="$D_DOCS" decide
-expect_decision "a dispatch on main runs in full" false
+# A maintenance line pointed at the docs-only commit, so only the ref can say "full".
+git -C "$SEED" push -q -f origin "$D_DOCS:refs/heads/release/0.52"
 checkout_shallow "$D_DOCS"
 EVENT=workflow_dispatch REF=refs/heads/release/0.52 SHA="$D_DOCS" decide
 expect_decision "a dispatch on a maintenance line runs in full" false
 
-checkout_shallow "$V2_CODE"
-EVENT=workflow_dispatch REF=refs/heads/v2 SHA="$V2_CODE" decide
-expect_decision "a dispatch on v2 itself (nothing changed) runs in full" false
+checkout_shallow "$MAIN_CODE"
+EVENT=workflow_dispatch REF=refs/heads/main SHA="$MAIN_CODE" decide
+expect_decision "a dispatch on main itself runs in full" false
 
 echo "decide: anything else"
-checkout_shallow "$V2_DOCS"
-EVENT=schedule REF=refs/heads/v2 SHA="$V2_DOCS" BEFORE="$BASE" decide
+checkout_shallow "$MAIN_DOCS"
+EVENT=schedule REF=refs/heads/main SHA="$MAIN_DOCS" BEFORE="$BASE" decide
 expect_decision "an event the rule does not know runs in full" false
 
-checkout_shallow "$V2_DOCS"
+M="$(pr_merge pr-no-output docs/rfc/0007-g.md)"
+checkout_shallow "$M"
 RC=0
-OUT="$(cd "$REPO" && env -u GITHUB_OUTPUT GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/v2 \
-  GITHUB_SHA="$V2_DOCS" NXF_PUSH_BEFORE="$BASE" bash "$SCRIPT" decide "the test suites" 2>&1)" || RC=$?
+OUT="$(cd "$REPO" && env -u GITHUB_OUTPUT GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/11/merge \
+  GITHUB_SHA="$M" bash "$SCRIPT" decide "the test suites" 2>&1)" || RC=$?
 if [ "$RC" != 0 ]; then
   ok "with nowhere to write its verdict the step fails rather than let the job run unguarded"
 else
