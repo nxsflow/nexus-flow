@@ -60,7 +60,7 @@ fn a_beta_adds_its_index_entry_and_nothing_else() {
     );
     assert_eq!(
         repo.git(&["status", "--porcelain"]).trim(),
-        "M release-notes/index.json"
+        "M  release-notes/index.json"
     );
     assert_eq!(did, ["indexed v0.700.0-beta.1"]);
     assert!(
@@ -115,7 +115,9 @@ fn a_stable_archives_its_notes_and_removes_the_fragments_it_shipped() {
     // main moved on: one shipped fragment was edited there, and a new one came.
     repo.write(
         "changes/a-fix.md",
-        &repo.read("changes/a-fix.md").replace("A summary", "An edited summary"),
+        &repo
+            .read("changes/a-fix.md")
+            .replace("A summary", "An edited summary"),
     );
     repo.fragment("a-later-feature", "feature", "NXS-3");
     let head = repo.commit("main moves on");
@@ -158,7 +160,10 @@ fn it_refuses_before_writing_anything() {
     );
     assert!(msg.contains("v0.700.0-beta.9 does not exist"), "{msg}");
     on_branch(&repo, || repo.tag("v0.700.0-beta.1"));
-    let msg = format!("{:#}", back(&repo, "v0.700.0-beta.1", "11.12.2026").unwrap_err());
+    let msg = format!(
+        "{:#}",
+        back(&repo, "v0.700.0-beta.1", "11.12.2026").unwrap_err()
+    );
     assert!(msg.contains("YYYY-MM-DD"), "{msg}");
     repo.write("stray.txt", "x\n");
     let msg = format!(

@@ -94,6 +94,20 @@ enum Command {
     /// skeleton for its first beta, the changes since the beta before for a later one, and the
     /// fixed bugs of the stable with `--stable` (NXS-359).
     DraftNotes(draft_notes::Args),
+    /// Write back to a checkout of `main` what a published beta or stable changes there
+    /// (NXS-360): its entry in `release-notes/index.json`, and for a stable its notes as tagged and
+    /// the removal of the fragments it shipped. Stages what it wrote and commits nothing.
+    CommitBack {
+        /// The published tag, `vX.Y.Z-beta.N` or `vX.Y.Z`.
+        #[arg(long)]
+        tag: String,
+        /// The day it was published, `YYYY-MM-DD`.
+        #[arg(long)]
+        date: String,
+        /// The branch the checkout stands on, `<remote>/<branch>`.
+        #[arg(long, default_value = "origin/main")]
+        main: String,
+    },
     /// Cut `release/X.Y` (NXS-360): create it at the notes PR's merge commit for `X.Y.0`, or set
     /// a patch version on its head, in a worktree of its own, and print the next steps.
     Cut {
@@ -415,6 +429,14 @@ fn main() -> Result<()> {
             }
         }
         Command::DraftNotes(args) => draft_notes::run(&root, &args)?,
+        Command::CommitBack { tag, date, main } => {
+            let opts = commit_back::Opts { tag, date, main };
+            let did = commit_back::commit_back(&root, &opts)
+                .map_err(|e| anyhow::anyhow!("commit-back: {e:#}"))?;
+            for line in did {
+                println!("commit-back: {line}");
+            }
+        }
         Command::Cut {
             version,
             from,
