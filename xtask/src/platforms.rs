@@ -278,13 +278,6 @@ mod tests {
             .chain(arches.iter().map(|a| format!("    _pf_arch=\"{a}\"\n")))
             .collect();
         w("install.sh", format!("#!/bin/sh\n{install}"));
-        // The npx shim's componentwise consumer (osFor/archFor use single-quoted returns).
-        let shim: String = oses
-            .iter()
-            .map(|o| format!("      return '{o}';\n"))
-            .chain(arches.iter().map(|a| format!("      return '{a}';\n")))
-            .collect();
-        w("npm/mcp/lib/platform.js", shim);
     }
 
     #[test]

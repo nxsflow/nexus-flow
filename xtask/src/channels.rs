@@ -268,11 +268,6 @@ mod tests {
             ),
         );
         w("install.sh", format!("#   NXF_CHANNEL  ring ({alt})\n"));
-        // The npx shim: only the DEFAULT_CHANNEL (the canonical most-stable, i.e. channels[0]).
-        w(
-            "npm/mcp/lib/constants.js",
-            format!("const DEFAULT_CHANNEL = '{}';\n", channels[0]),
-        );
     }
 
     /// Re-write a single consumer file in an otherwise-consistent fixture so it drops a channel
