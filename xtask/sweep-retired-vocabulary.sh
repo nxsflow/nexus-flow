@@ -185,8 +185,8 @@ VOCABULARY=(
   'NxsGitHubDeploy'
   # The cross-account pin and the E2E wiring: repo secrets/vars that address nothing after the
   # teardown. Anchored on the distinguishing tail rather than the `NXS_` prefix, which
-  # `NXS_STAGING_ACCOUNT_ID` and `NXS_PROD_ACCOUNT_ID` share — and those two STAY (release.yml,
-  # promote.yml and publish-content.yml build role and bucket names out of them at run time).
+  # `NXS_STAGING_ACCOUNT_ID` and `NXS_PROD_ACCOUNT_ID` share — and those two STAY (release.yml
+  # and publish-content.yml build role and bucket names out of them at run time).
   'LANDING_DISTRIBUTION_ARN'
   'NXS_E2E_'
   'NXS_STAGING_PUBLIC_URL'

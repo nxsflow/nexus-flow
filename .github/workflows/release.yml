@@ -1193,8 +1193,8 @@ jobs:
   # commit-back: `cargo xtask commit-back` writes the entry of the tag into
   # `release-notes/index.json` and, for a stable, `release-notes/X.Y.Z.md` as tagged and the removal
   # of the fragments the stable shipped. `main` takes every change through a pull request (ruleset,
-  # no bypass), so this job pushes a branch of its own and opens the PR, as promote.yml did for
-  # v1's feed; the owner chose that over a bypass token for a workflow (6j6v.exga). A PR opened
+  # no bypass), so this job pushes a branch of its own and opens the PR, as v1's promotion did for
+  # its feed; the owner chose that over a bypass token for a workflow (6j6v.exga). A PR opened
   # with GITHUB_TOKEN starts no workflows, so its checks start when someone closes and re-opens it:
   # the job summary says how. `needs: publish` makes it strictly post-publish: nothing that did not
   # ship is indexed. A re-run regenerates the same branch.
@@ -1265,10 +1265,9 @@ jobs:
   # Refresh the STAGING federated content after a real beta release so the staging landing's
   # /open-source changelog reflects the new beta (nexus-flow-s8a, re-homed to the content provider
   # by 6j6v.0a6p). The provider embeds the ring per env: staging previews the BETA ring, prod shows
-  # stable — so re-publishing content to staging picks up the just-released beta from the committed
-  # release-notes.json. The public prod content only flips on stable promotion (promote.yml). Without
-  # this the staging landing stays frozen at the last content push and never reflects a new beta.
-  # A stable refreshes the public content instead (`refresh-prod-content`, NXS-360).
+  # stable — so re-publishing content to staging picks up the just-released beta. A stable refreshes
+  # the public content instead (`refresh-prod-content`, NXS-360). Without this the staging landing
+  # stays frozen at the last content push and never reflects a new beta.
   #
   # A separate, minimal job (not a step in `publish`) keeps `actions: write` scoped here and off the
   # signing job. `needs: publish` makes it strictly post-publish AND fail-closed: if the release did
@@ -1283,9 +1282,8 @@ jobs:
       actions: write # dispatch publish-content.yml (staging refresh)
     steps:
       # Explicit dispatch, not an `on: push` trigger: a GITHUB_TOKEN-driven event never fires
-      # publish-content.yml's push trigger (Actions recursion guard) — exactly how promote.yml drives
-      # the prod refresh. `--ref main` assembles from main (its committed release-notes.json is already
-      # current at this point); `-f env=staging` selects the staging bucket + the beta ring. GH_REPO
+      # publish-content.yml's push trigger (Actions recursion guard). `--ref main` assembles from
+      # main; `-f env=staging` selects the staging bucket + the beta ring. GH_REPO
       # lets `gh` resolve the workflow without a checkout (this job needs no repo content).
       - name: Refresh staging content (new beta release notes + docs)
         env:
@@ -1294,9 +1292,8 @@ jobs:
         run: gh workflow run publish-content.yml --ref main -f env=staging
 
   # Refresh the PUBLIC federated content after a stable release (NXS-360): prod shows the stable
-  # ring. Before NXS-360 the merge of promote.yml's feed PR fired publish-content.yml's push
-  # trigger; the stable is now published here, so this job dispatches it, as the beta's job does
-  # for staging. Strictly post-publish, never on a dry run or a beta.
+  # ring. The stable is published here, so this job dispatches publish-content.yml, as the beta's
+  # job does for staging. Strictly post-publish, never on a dry run or a beta.
   refresh-prod-content:
     needs: [meta, publish]
     if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true' && needs.meta.outputs.channel == 'stable'

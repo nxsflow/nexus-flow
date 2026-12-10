@@ -56,8 +56,11 @@ fn a_tag_is_held_to_verify_tag_before_anything_is_built() {
         Value::Number(0.into()),
         "verify-tag reads the history, the release branches and the tags"
     );
-    let (_, verify) = step_running(meta, "cargo xtask verify-tag --tag \"$TAG\" --commit \"$SHA\"")
-        .expect("meta runs verify-tag on the tagged commit");
+    let (_, verify) = step_running(
+        meta,
+        "cargo xtask verify-tag --tag \"$TAG\" --commit \"$SHA\"",
+    )
+    .expect("meta runs verify-tag on the tagged commit");
     assert_eq!(text(&verify["if"]), "github.event_name == 'push'");
     let env = serde_yaml::to_string(&verify["env"]).unwrap();
     assert!(
@@ -102,9 +105,12 @@ fn the_channel_is_the_ring_of_the_tag() {
         "the channel is decided, not fixed: {channel}"
     );
     let (verify_at, _) = step_running(meta, "cargo xtask verify-tag").unwrap();
-    let (ring_at, ring) = step_running(meta, "channel=stable")
-        .expect("a stable tag publishes on the stable channel");
-    assert!(verify_at < ring_at, "the channel comes from verify-tag's answer");
+    let (ring_at, ring) =
+        step_running(meta, "channel=stable").expect("a stable tag publishes on the stable channel");
+    assert!(
+        verify_at < ring_at,
+        "the channel comes from verify-tag's answer"
+    );
     let run = text(&ring["run"]);
     assert!(run.contains("release) channel=stable"), "{run}");
     assert!(run.contains("beta) channel=beta"), "{run}");
@@ -218,7 +224,8 @@ fn no_workflow_flips_a_prerelease_to_stable() {
 
 #[test]
 fn publish_release_takes_only_the_beta_and_stable_channels() {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/scripts/publish-release.sh");
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/scripts/publish-release.sh");
     for channel in ["alpha", "nightly"] {
         let out = Command::new("bash")
             .arg(&script)
@@ -233,7 +240,8 @@ fn publish_release_takes_only_the_beta_and_stable_channels() {
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(!out.status.success(), "{channel}: {stdout}");
         assert!(
-            format!("{stdout}{stderr}").contains(&format!("channel '{channel}' is neither beta nor stable")),
+            format!("{stdout}{stderr}")
+                .contains(&format!("channel '{channel}' is neither beta nor stable")),
             "{channel}: {stdout}{stderr}"
         );
     }

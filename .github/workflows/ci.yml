@@ -13,11 +13,12 @@ on:
     # release profile (~22m vs ~8m). Measured on SHA 61b33407 (release/v0.52.0): ~20m37 of runner
     # time for the PR run, ~44m57 for the push run, on one identical tree.
     #
-    # The pattern is the branch-filter spelling of `promote.yml`'s own `^release/[0-9]+\.[0-9]+$`
-    # validation, so both places agree on what a maintenance line IS. `+` means "one or more of the
-    # preceding character" in a GitHub filter pattern and `.` is literal, so this matches
-    # `release/0.52` and NOT `release/v0.52.0`. There is no coverage loss: a release is cut by
-    # tagging a commit on `main` or on a maintenance line, and the push run on THAT branch is the
+    # The pattern is the branch-filter spelling of `^release/[0-9]+\.[0-9]+$`, the release branch
+    # `cargo xtask cut` creates and `cargo xtask verify-tag` holds every beta and stable tag to
+    # (NXS-360). `+` means "one or more of the preceding character" in a GitHub filter pattern and
+    # `.` is literal, so this matches `release/0.52` and NOT `release/v0.52.0`. There is no coverage
+    # loss: a beta or stable is cut by tagging a commit on `release/X.Y`, and the push run on that
+    # branch is the
     # full both-profile gate (see `Tests (release)` below) — the preparation branch's own push run
     # only ever re-answered the question its PR run had already answered.
     #
@@ -443,7 +444,7 @@ jobs:
         run: cargo xtask macos-tests check
 
       # Single source of truth for the 4 shipped platform keys (nexus-flow-4sr): fail fast and
-      # by name if install.sh / the publish+promote scripts / the release matrix+loops / the npx
+      # by name if install.sh / the publish script / the release matrix+loops / the npx
       # shim drift from release/platforms. (cargo test --all also covers this; this is the named
       # gate.) The updater Lambda's decide.ts was checked here too until 6j6v.sgfr moved it out
       # of the repo; release/platforms' header says what that costs.

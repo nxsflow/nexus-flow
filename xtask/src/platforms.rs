@@ -2,7 +2,7 @@
 //! four shipped platform keys.
 //!
 //! `release/platforms` is canonical. The key set was duplicated across the installer, the
-//! publish/promote scripts, the build matrices of the release and alpha workflows, and the npx
+//! publish script, the build matrices of the release and alpha workflows, and the npx
 //! runner shim — each
 //! independently maintained. This check reads the canonical file and asserts every copy agrees:
 //! the literal-list consumers (bash `PLATFORMS=(…)` arrays, the workflow matrix + `for p in …`
@@ -175,11 +175,8 @@ fn check_workflow(canon: &Canonical, workflow: &str, body: &str) -> Result<()> {
 pub fn check(root: &Path) -> Result<()> {
     let canon = load_canonical(root)?;
 
-    // 1. Literal bash arrays in the publish/promote scripts.
-    for script in [
-        ".github/scripts/publish-release.sh",
-        ".github/scripts/promote-release.sh",
-    ] {
+    // 1. The literal bash array in the publish script.
+    for script in [".github/scripts/publish-release.sh"] {
         let body = read(root, script)?;
         let arr = bash_array(&body, "PLATFORMS")
             .ok_or_else(|| anyhow!("{script}: no `PLATFORMS=(…)` array found"))?;
@@ -250,10 +247,6 @@ mod tests {
         );
         w(
             ".github/scripts/publish-release.sh",
-            format!("#!/bin/sh\nPLATFORMS=({arr})\n"),
-        );
-        w(
-            ".github/scripts/promote-release.sh",
             format!("#!/bin/sh\nPLATFORMS=({arr})\n"),
         );
         let matrix: String = keys
@@ -342,7 +335,7 @@ mod tests {
 
     #[test]
     fn every_consumer_agrees_with_the_canonical_list() {
-        // The live single-source assertion: install.sh, the publish/promote scripts, the release
+        // The live single-source assertion: install.sh, the publish script, the release
         // workflow matrix + loops, and the npx shim all match release/platforms. If this fails, a
         // platform was added/renamed without updating every consumer — exactly what 4sr prevents.
         check(&repo_root()).expect("all consumers agree with release/platforms");
