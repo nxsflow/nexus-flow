@@ -2,7 +2,8 @@
 //! the links between items that only late ops hold. The base is the fold of every op the space's
 //! records hold, ops this replica never received included, so a field one of them set is no false
 //! late conflict. A link from an item a late op creates to an item whose ticket the same catch-up
-//! creates later lands once that ticket exists.
+//! creates later lands once that ticket exists. A link or parent to an item v1 has no row for,
+//! which the space cannot hold, is no late conflict when a late op changes it (NXS-418).
 
 mod fixture;
 mod moved_repo;
@@ -17,7 +18,8 @@ use nexus_flow_store::migration::replay::{self, Field, MovedTicket};
 use replay_run::block_on;
 use std::collections::BTreeMap;
 
-/// The flow ops the replica of `site` writes after it has seen `seen`, in its own order.
+/// The flow ops the replica of `site` writes after it has seen `seen`, in its own order: its
+/// ops that are not among `seen`.
 fn written_by(site: i64, seen: &[CoreOp], write: impl FnOnce(&mut Store)) -> Vec<CoreOp> {
     let mut store = Store::open_in_memory(site);
     let flow: Vec<CoreOp> = seen
@@ -31,7 +33,7 @@ fn written_by(site: i64, seen: &[CoreOp], write: impl FnOnce(&mut Store)) -> Vec
     store
         .export()
         .into_iter()
-        .filter(|op| op.site == site)
+        .filter(|op| op.site == site && !seen.iter().any(|s| s.op_id == op.op_id))
         .collect()
 }
 
@@ -133,5 +135,53 @@ fn a_moved_items_link_to_an_item_a_later_late_op_creates_lands() {
         moved["6j6v.aaaa"].depends_on.contains("k2p9.eeee"),
         "{:?}",
         moved["6j6v.aaaa"]
+    );
+}
+
+/// The small log, with links from moved items to `zzzz.none`, an item v1 holds no row for: a
+/// dependency of `6j6v.aaaa` and the parent of `6j6v.bbbb`.
+fn log_with_unheld_links() -> Vec<CoreOp> {
+    let base = log();
+    let unheld = written_by(1, &base, |s| {
+        s.add_edge("6j6v.aaaa", "zzzz.none", EdgeKind::Dep, "ana");
+        s.add_edge("6j6v.bbbb", "zzzz.none", EdgeKind::Parent, "ana");
+    });
+    base.into_iter().chain(unheld).collect()
+}
+
+#[test]
+fn a_late_removal_of_a_link_to_an_item_without_a_row_is_no_late_conflict() {
+    let base = log_with_unheld_links();
+    let repo = Repo::new("catch-up-unheld-link", &base);
+    let first = repo.migrate().unwrap();
+    assert!(tickets(&repo, &first.run)["6j6v.aaaa"]
+        .depends_on
+        .is_empty());
+    let late = written_by(3, &base, |s| {
+        s.remove_edge("6j6v.aaaa", "zzzz.none", EdgeKind::Dep, "cy");
+    });
+
+    let caught = catch_up(&repo, &late);
+    assert_eq!(caught.late_conflicts, Vec::<Mismatch>::new());
+    assert!(tickets(&repo, &first.run)["6j6v.aaaa"]
+        .depends_on
+        .is_empty());
+}
+
+#[test]
+fn a_late_parent_replacing_a_parent_without_a_row_lands_without_a_late_conflict() {
+    let base = log_with_unheld_links();
+    let repo = Repo::new("catch-up-unheld-parent", &base);
+    let first = repo.migrate().unwrap();
+    assert_eq!(tickets(&repo, &first.run)["6j6v.bbbb"].parent, None);
+    let late = written_by(3, &base, |s| {
+        s.set_parent("6j6v.bbbb", "6j6v.aaaa", "cy").unwrap();
+    });
+
+    let caught = catch_up(&repo, &late);
+    assert_eq!(caught.late_conflicts, Vec::<Mismatch>::new());
+    assert_eq!(
+        tickets(&repo, &first.run)["6j6v.bbbb"].parent.as_deref(),
+        Some("6j6v.aaaa")
     );
 }
