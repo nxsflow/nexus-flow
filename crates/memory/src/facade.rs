@@ -5,7 +5,7 @@
 //! [`MemoryRecord`] **as a value** — no `println!`, no clap, no presentation. Each consumer renders
 //! over it: the `nxm` CLI serializes the record under `--json` (byte-identical to before) or draws
 //! the human line; the in-process [`Engine`](crate::engine::Engine) hands the typed record to an
-//! embedding app; the MCP server (E9/#76u) maps it to a tool result.
+//! embedding app.
 //!
 //! `now` and `actor` are **explicit parameters** on every write (like flow's facade), never read
 //! from the ambient clock/env here — the seam is deterministic and the caller owns time/identity.
@@ -205,9 +205,8 @@ pub fn recall(store: &MemoryStore, key: &str) -> Result<MemoryRecord> {
 /// List the active memories a [`MemoryQuery`] selects, as records (the same read the store
 /// performs; no new semantics). The default query is the one this seam always served: no filter,
 /// key-sorted. Fallible (#76u.13): a db error from the underlying `memories` read maps to the
-/// structured `io` kind, so the long-lived `nxs mcp serve` stdio server (where
-/// `memory_list`/`memory_search` reach this) reports a tool error instead of a handler panic
-/// unwinding the connection. The symmetric flow half is `read::list`.
+/// structured `io` kind, so a long-lived caller reports an error instead of a panic unwinding it.
+/// The symmetric flow half is `read::list`.
 pub fn memories(store: &MemoryStore, query: &MemoryQuery) -> Result<Vec<MemoryRecord>> {
     Ok(store
         .memories(query)?
@@ -1188,7 +1187,7 @@ pub fn migrate_status(store: &MemoryStore) -> Result<MigrationStatus> {
 /// reaches every future session as a placeholder. Deriving it from the body was the previous
 /// mechanism and it demonstrably produced empty lines; asking for it at the write is the only
 /// moment somebody is deciding what the memory says. Enforced HERE rather than in the CLI so the
-/// embedding [`Engine`](crate::engine::Engine) and the MCP tools cannot each be a way around it.
+/// embedding [`Engine`](crate::engine::Engine) cannot be a way around it.
 ///
 /// An UPDATE is not exempt: `remember --key <existing>` restates the introduction like any other
 /// write. The body changed, so whether the line still describes it is exactly the question, and
