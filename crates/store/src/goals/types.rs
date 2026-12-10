@@ -156,3 +156,39 @@ pub struct GoalEdit {
     /// Where the goal moves among the goals in focus; it must be in focus.
     pub place: Option<GoalPlace>,
 }
+
+/// Which goals a list gives (RFC 0005, `nxs goal list`). By default the goals in focus, proposed
+/// or later; `statuses` gives the goals of those statuses instead, and `all` adds the reached and
+/// the dropped ones.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GoalFilter {
+    /// The statuses to give; empty for `focus`, `proposed` and `later`.
+    pub statuses: Vec<GoalStatus>,
+    /// Adds the goals that are `reached` or `dropped`.
+    pub all: bool,
+}
+
+/// A ticket of this repository that serves a goal, with the keys RFC 0005 prints for one in
+/// `nxs goal show`, as RFC 0002 prints them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalTicket {
+    pub id: String,
+    pub key: String,
+    pub title: String,
+    pub status: String,
+    /// RFC 0002's derived "ready".
+    pub ready: Option<bool>,
+    /// RFC 0002's derived "done".
+    pub done: Option<bool>,
+    /// RFC 0002's derived "on main"; `None` without a checkout.
+    pub on_main: Option<bool>,
+}
+
+/// A goal as `nxs goal show` prints it: the goal, and this repository's tickets that serve it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalDetail {
+    /// The goal; its `tickets` is the number of `tickets`.
+    pub goal: Goal,
+    /// The tickets that serve it, in key order; `None` without a repository space.
+    pub tickets: Option<Vec<GoalTicket>>,
+}

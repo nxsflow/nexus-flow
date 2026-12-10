@@ -40,7 +40,8 @@ pub use nexus_flow_store::device_join::{
     DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining,
 };
 pub use nexus_flow_store::goals::{
-    Goal, GoalEdit, GoalError, GoalPlace, GoalStatus, NewGoal, NotAGoalStatus, StatusChange,
+    Goal, GoalDetail, GoalEdit, GoalError, GoalFilter, GoalPlace, GoalStatus, GoalTicket, NewGoal,
+    NotAGoalStatus, StatusChange,
 };
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::SessionVarError;

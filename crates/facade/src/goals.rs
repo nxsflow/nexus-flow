@@ -1,8 +1,11 @@
 //! The goals module on the seam (RFC 0005, "Public surfaces this RFC brings"): an open engine
-//! adds a goal to the coordination space `nexus-flow.toml` names, changes its status and edits
-//! it, the counterparts of `nxs goal add`, `nxs goal status` and `nxs goal edit`.
+//! adds a goal to the coordination space `nexus-flow.toml` names, lists the goals, shows one,
+//! changes its status and edits it, the counterparts of `nxs goal add`, `nxs goal list`,
+//! `nxs goal show`, `nxs goal status` and `nxs goal edit`.
 
-use nexus_flow_store::goals::{self, Goal, GoalEdit, NewGoal, StatusChange};
+use nexus_flow_store::goals::{
+    self, Goal, GoalDetail, GoalEdit, GoalFilter, NewGoal, StatusChange,
+};
 
 use crate::engine::{Engine, Error};
 
@@ -18,6 +21,25 @@ impl Engine {
     /// [`GoalError::NoCoordinationSpace`]: nexus_flow_store::goals::GoalError::NoCoordinationSpace
     pub async fn goal_add(&self, goal: NewGoal) -> Result<Goal, Error> {
         Ok(goals::add(&self.opened, goal).await?)
+    }
+
+    /// The goals of the coordination space that `filter` names (RFC 0005, `nxs goal list`): the
+    /// goals in focus in their order, then the `proposed` and `later` ones, longest-standing
+    /// first; `filter.all` adds the `reached` and `dropped` ones, and `filter.statuses` gives
+    /// the goals of those statuses instead. Each goal's `position` is its place in the order,
+    /// and its `tickets` the number of this repository's tickets that serve it, `None` without a
+    /// repository space.
+    pub async fn goals(&self, filter: &GoalFilter) -> Result<Vec<Goal>, Error> {
+        Ok(goals::list(&self.opened, filter).await?)
+    }
+
+    /// The goal `goal`, by key or object id, with the tickets of this repository that serve it,
+    /// as `Engine::tickets` with the `goal` filter lists them (RFC 0005, `nxs goal show`); fails
+    /// with [`GoalError::GoalNotFound`] for a goal the coordination space does not hold.
+    ///
+    /// [`GoalError::GoalNotFound`]: nexus_flow_store::goals::GoalError::GoalNotFound
+    pub async fn goal(&self, goal: &str) -> Result<GoalDetail, Error> {
+        Ok(goals::show(&self.opened, goal).await?)
     }
 
     /// Sets the status of the goal `goal`, by key or object id, as `change` says, writing that

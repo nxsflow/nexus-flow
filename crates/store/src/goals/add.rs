@@ -12,6 +12,7 @@
 use nocentraldb::{MemberId, Object, ObjectId, Space, Value};
 
 use super::order::{self, InFocus};
+use super::read::{count, serving};
 use super::{Goal, GoalError, GoalStatus, NewGoal};
 use crate::coordination_keys::{self, GOALS};
 use crate::id::SpaceId;
@@ -133,7 +134,8 @@ pub(super) async fn me(space: &Space) -> Result<(MemberId, MemberKind), GoalErro
         })
 }
 
-/// The goal `id` of the coordination space `space`, with its place among `in_focus`.
+/// The goal `id` of the coordination space `space`, with its place among `in_focus` and the
+/// number of this repository's tickets that serve it.
 pub(super) async fn read(
     opened: &Opened,
     space: &SpaceId,
@@ -148,18 +150,19 @@ pub(super) async fn read(
         })?;
     let mut goal = goal_of(&object)?;
     goal.position = order::position(in_focus, id);
-    goal.tickets = tickets(opened);
+    if repository_held(opened) {
+        let target = nocentraldb::Reference::new(space.0, id);
+        goal.tickets = Some(count(serving(opened, target).await?.len()));
+    }
     Ok(goal)
 }
 
-/// The number of this repository's tickets that serve a goal just added: none, with a repository
-/// space held, and unknown without one.
-fn tickets(opened: &Opened) -> Option<u32> {
+/// Whether the database holds a repository space, whose tickets may serve a goal.
+pub(super) fn repository_held(opened: &Opened) -> bool {
     opened
         .spaces()
         .iter()
         .any(|(id, space)| space.is_some() && opened.kind(id) == Some(SpaceKind::Repository))
-        .then_some(0)
 }
 
 /// A goal as its object holds it; a goal without a status reads as `later`.

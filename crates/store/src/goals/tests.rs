@@ -1,11 +1,13 @@
-//! The goal tests that need an agent's database, which only the store's own unit tests open
-//! without the feature `test-support` (`crate::testing`).
+//! The goal tests that need an agent's database, or a database opened on the coordination space
+//! alone, which only the store's own unit tests open without the feature `test-support`
+//! (`crate::testing`).
 
 use std::fs;
 
 use nocentraldb::Value;
 
-use super::{status, GoalError, GoalStatus, StatusChange};
+use super::StatusChange;
+use super::{add, list, show, status, GoalError, GoalFilter, GoalPlace, GoalStatus, NewGoal};
 use crate::coordination_keys::GOALS;
 use crate::members::tests::{block_on, data_dir, keys, scratch};
 use crate::opened;
@@ -67,5 +69,39 @@ fn an_agent_does_not_take_a_goal_out_of_focus_with_proposed() {
         .unwrap();
     assert_eq!(goal.get::<&str>("status").unwrap(), Some("focus"));
     assert_eq!(goal.get::<&str>("rank").unwrap(), Some("i"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// RFC 0005: a goal's `tickets` is `null` for a reader that holds no repository space, in
+/// `list` and in `show` alike.
+#[test]
+fn tickets_is_none_without_a_repository_space() {
+    let base = scratch("goal-read-no-repository");
+    let data = data_dir(&base.join("data"));
+    let repo = base.join("repo");
+    block_on(init(&repo, &data, keys(&data))).unwrap();
+    let open = || block_on(opened::repository(&repo, &data, keys(&data))).unwrap();
+    let space = block_on(requests::create(&mut open(), Some("app")))
+        .unwrap()
+        .coordination;
+    let goal = block_on(add(
+        &open(),
+        NewGoal {
+            title: "Ship v2".to_owned(),
+            focus: Some(GoalPlace::Last),
+            ..NewGoal::default()
+        },
+    ))
+    .unwrap();
+    let alone = block_on(opened::space(space, Some(&repo), &data, keys(&data))).unwrap();
+
+    let listed = block_on(list(&alone, &GoalFilter::default())).unwrap();
+    let shown = block_on(show(&alone, &goal.key)).unwrap();
+
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].tickets, None);
+    assert_eq!(listed[0].position, Some(1));
+    assert_eq!(shown.goal.tickets, None);
+    assert_eq!(shown.tickets, None);
     let _ = fs::remove_dir_all(&base);
 }
