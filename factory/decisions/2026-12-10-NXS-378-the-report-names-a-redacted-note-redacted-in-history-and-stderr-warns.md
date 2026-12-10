@@ -1,0 +1,6 @@
+# 2026-12-10 · NXS-378 · The report names a redacted note `redacted_in_history`, and stderr warns
+
+- Decided by: coder on NXS-378; the name is proposed to pm, who decides it
+- Why: the report's `reports` array is where the move tells the team what it decides about, so the JSON gets a new entry kind there, `{ "kind": "redacted_in_history", "ticket": "<key>", "note": "<v1 note id>" }`, one per note a late redaction (NXS-187) withheld after it moved with its text, ordered with every other entry. The plain sentence goes to stderr as a `warning:` in every format, as `nxs decision add` warns: "the redacted note <note> of <ticket> is hidden from every read, but its text stays in the change history of every member and at the relay; rotate any secret it held". The run stores the entry in its report, so `--check` and a later run list it and warn again. A redaction the first run finds (NXS-182) writes no text into the space, so it gets neither.
+- Instead of: a top-level field such as `redacted_in_history: [...]` or a `notice` string beside `reports`, which would give the report a second place for what the team decides about; or warning only on the run that withheld the text, which a user who reads the report later would not see.
+- Topics: migration, privacy, report
