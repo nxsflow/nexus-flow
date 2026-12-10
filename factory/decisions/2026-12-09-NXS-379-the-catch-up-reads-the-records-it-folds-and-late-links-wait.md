@@ -1,0 +1,6 @@
+# 2026-12-09 · NXS-379 · The catch-up reads the records it folds, and late links wait for their ticket
+
+- Decided by: coder on NXS-379
+- Why: RFC 0008's "Catching up" folds "every op of the space's records". The catch-up's base is the replica's ops together with every record's op the replica does not hold, decoded from the record's `payload` with the store's decoder (`nexus_flow_store::migration::v1_op`, the one history reads values with, NXS-366), signature envelope and verdict taken from the record; all in v1's order (`lamport`, `site`, `op_id`). A record without a payload (withheld) stays out, as does one whose bytes do not decode or name another op than its `origin`. The full fold is that base with the late ops. A late op's link or parent to an item without a ticket waits, keyed by that item, for a new item's ticket and a moved one's alike; the late op whose change creates that item's ticket also writes, in the same change, one ticket change per waiting item, as the replay does.
+- Instead of: a second decoder in the migrate crate; folding the decoded records alone, which drops the replica's copy of an op whose record was withheld; writing waiting links in a change of their own after the catch-up, which leaves them without a late op's record.
+- Topics: migration

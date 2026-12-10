@@ -188,7 +188,7 @@ fn present_fragments(root: &Path, head: &str) -> Result<Vec<(String, Kind)>> {
     Ok(found)
 }
 
-fn is_fragment(path: &str) -> bool {
+pub(crate) fn is_fragment(path: &str) -> bool {
     path.strip_prefix("changes/")
         .is_some_and(|name| !name.contains('/') && name.ends_with(".md") && name != "README.md")
 }
@@ -272,7 +272,7 @@ fn nearest_tag(root: &Path, pattern: &str, head: &str) -> Result<Option<String>>
 }
 
 /// The fragment paths added between `from` and `to`; a rename is not an addition.
-fn added_paths(root: &Path, from: &str, to: &str) -> Result<Vec<String>> {
+pub(crate) fn added_paths(root: &Path, from: &str, to: &str) -> Result<Vec<String>> {
     let out = git(
         root,
         &[
@@ -295,7 +295,7 @@ fn added_paths(root: &Path, from: &str, to: &str) -> Result<Vec<String>> {
 }
 
 /// The highest `N` among the tags `v<target>-<stage>.N`, or 0.
-fn highest_number(root: &Path, stage: Stage, target: &Version) -> Result<u64> {
+pub(crate) fn highest_number(root: &Path, stage: Stage, target: &Version) -> Result<u64> {
     let pattern = format!("v{target}-{}.*", stage.name());
     let tags = git(root, &["tag", "--list", &pattern])?;
     Ok(tags
@@ -312,7 +312,7 @@ fn highest_number(root: &Path, stage: Stage, target: &Version) -> Result<u64> {
 }
 
 /// Run git in `root` and return its stdout; a failure is an error with git's message.
-fn git(root: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String> {
     let out = Command::new("git")
         .current_dir(root)
         .args(args)
