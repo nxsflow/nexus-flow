@@ -264,6 +264,27 @@ fn pm_that_removed_its_session_ends_and_its_ad_hoc_space_is_gone() {
     );
 }
 
+/// What a database that `drop` has not stopped syncing yet leaves behind, as under load
+/// (NXS-431): pm's removal is still being pushed through its first handle while `end` opens the
+/// second, which counts the removal as unconfirmed after the relay confirmed it (NXS-320). Its
+/// leave makes the relay answer `not_member`, and the wait still opens the database again.
+#[test]
+fn a_session_ends_while_another_handle_of_its_database_still_syncs_its_last_writes() {
+    let f = Factory::new("session-end-other-handle");
+    let coder = f.member(&f.coder);
+    let pm = f.session(&f.pm);
+    block_on(members::remove(&pm, &coder)).unwrap();
+
+    let ended = block_on(end(f.session(&f.pm), Some(Duration::from_secs(10)))).unwrap();
+
+    drop(pm);
+    assert_eq!(ended.session, f.pm);
+    assert!(
+        !SessionFiles::of(&f.agents, &f.pm).folder.exists(),
+        "the database and keys were kept"
+    );
+}
+
 /// The id of the ad-hoc space `opened` holds where `member` is a member.
 fn coder_space(opened: &Opened, member: &str) -> Option<nocentraldb::SpaceId> {
     block_on(ad_hoc::held(opened))

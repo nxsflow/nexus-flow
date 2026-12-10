@@ -15,7 +15,8 @@
 //! command that returned while its push was answered, can count changes as unconfirmed that the
 //! relay confirmed, and no sync on that open corrects it (NoCentralDB's NXS-320). Until NXS-320 is
 //! fixed, the wait opens the database again once it is connected with nothing behind and the
-//! same changes unconfirmed for [`STUCK`] (NXS-317).
+//! same changes unconfirmed for [`STUCK`] (NXS-317), also while the relay has stopped a space the
+//! member left, as every space a session's member leaves before it ends (NXS-431).
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -34,7 +35,7 @@ use crate::opened::{repository_on, Opened};
 /// How often a wait looks at the SDK's reports.
 pub(crate) const POLL: Duration = Duration::from_millis(100);
 
-/// How long a wait lets a connected database with nothing behind keep the same changes
+/// How long a wait lets a connected, syncing database with nothing behind keep the same changes
 /// unconfirmed before it opens the database again: a push the relay answers takes milliseconds.
 /// A stop-gap for NXS-320, removed with its fix.
 const STUCK: Duration = Duration::from_secs(2);
@@ -346,7 +347,7 @@ impl Stuck {
     /// wait opens it again.
     fn reopen(&mut self, behind: Option<&Behind>) -> bool {
         let unconfirmed = match behind {
-            Some(b) if b.connection == "connected" && b.error.is_none() && b.spaces.is_empty() => {
+            Some(b) if b.connection == "connected" && syncing(&b.error) && b.spaces.is_empty() => {
                 b.unconfirmed
             }
             _ => 0,
@@ -363,6 +364,17 @@ impl Stuck {
             }
         }
     }
+}
+
+/// Whether a connection with the SDK's last error `error` still syncs: one with none, or one
+/// whose relay stopped a space this member left or was removed from (`not_member`,
+/// `removed_member`), as every space a session's member leaves before it ends is (NXS-431). Such
+/// a stop ends that space alone, and the connection goes on with the others.
+fn syncing(error: &Option<String>) -> bool {
+    matches!(
+        error.as_deref(),
+        None | Some("not_member") | Some("removed_member")
+    )
 }
 
 /// What is still behind or unconfirmed; `None` when nothing is.
