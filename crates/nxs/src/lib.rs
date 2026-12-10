@@ -122,6 +122,8 @@ enum Command {
     SignOut,
     /// Update nxs to the newest verified release on its channel, beta or stable, or check for one.
     SelfUpdate(cmd::self_update::SelfUpdateArgs),
+    /// Print the release notes of the installed version, or of the version given.
+    ReleaseNotes(cmd::release_notes::ReleaseNotesArgs),
 }
 
 /// Runs `nxs` with `args`, the program's name first, in the folder `dir`, with stdout not a
@@ -311,6 +313,7 @@ fn dispatch(
         Command::Prime => cmd::prime::run(dir, options).map(|r| (format.render(&r), 0)),
         Command::MergeGate(args) => cmd::merge_gate::run(dir, args, format),
         Command::Genesis(command) => return cmd::genesis::run(dir, command, format),
+        Command::ReleaseNotes(args) => return cmd::release_notes::run(args, format),
         Command::SelfUpdate(args) => cmd::self_update::run(args).map(|r| (format.render(&r), 0)),
         Command::Factory(command) => {
             cmd::factory::run(dir, command).map(|r| (format.render(&r), 0))
