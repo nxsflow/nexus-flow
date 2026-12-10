@@ -10,9 +10,10 @@
 //! every change the replay writes through it is signed by the migration member.
 //!
 //! [`Run::end`] waits until the relay has confirmed every change the member wrote and the device
-//! holds the run's records, removes the member, and stops the relay, which keeps nothing. No change
-//! leaves the machine: the device's usual relay is never reached, and the move's changes reach it
-//! when the device next syncs. Nothing records a sync in the device's settings.
+//! holds the run's records and the run's state as the member wrote it, removes the member, and
+//! stops the relay, which keeps nothing. No change leaves the machine: the device's usual relay is
+//! never reached, and the move's changes reach it when the device next syncs. Nothing records a
+//! sync in the device's settings.
 
 use std::fmt;
 use std::future::Future;
@@ -165,17 +166,23 @@ impl Run {
 struct Written {
     /// How many records of the run the member wrote.
     records: usize,
+    /// The run's state as the member wrote it last: the change that ends the run is one of its
+    /// own, which the device can hear of after the records.
+    state: Option<String>,
 }
 
 /// What the member, open as `writer`, wrote for the run `run`.
 async fn written(writer: &Opened, run: &str) -> Result<Written, RunError> {
     Ok(Written {
         records: replay::records(writer, run).await?.len(),
+        state: crate::migration::undo::run(writer, run)
+            .await?
+            .map(|r| r.state),
     })
 }
 
 /// Waits, at most `wait`, until the device has folded what the run's relay holds and holds what
-/// the member wrote for the run `run`.
+/// the member wrote for the run `run`: its records, and its state.
 async fn received(
     device: &mut Opened,
     run: &str,
@@ -186,8 +193,11 @@ async fn received(
     loop {
         let behind = sync::behind(device).await?;
         let held = replay::records(device, run).await?.len();
+        let state = crate::migration::undo::run(device, run)
+            .await?
+            .map(|r| r.state);
         match behind {
-            None if held == written.records => return Ok(()),
+            None if held == written.records && state == written.state => return Ok(()),
             Some(behind) if Instant::now() >= deadline => {
                 return Err(RunError::TimedOut(Some(behind)))
             }
