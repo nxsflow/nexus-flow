@@ -181,7 +181,8 @@ One `migrationRun` object per run records the run:
 | --- | --- | --- |
 | `workspace` | `nc.string()` | The v1 workspace's identity: its `sync.toml` stream id when it is bound to one, else its `replica_uuid`; `decisions:<repository space id>` for a run that moves decision files only (see "The decision files") |
 | `replica` | `nc.string()` | The `replica_uuid` and `prefix` of the replica the run read; empty for a run that moves decision files only |
-| `member` | `nc.string()` | The migration member's id |
+| `member` | `nc.string()` | The migration member it writes through now |
+| `members` | `nc.set(nc.string())` | Every migration member the run wrote through: the one that started it, and each one a run carried on or a catch-up added |
 | `startedAt`, `endedAt` | `nc.string()` | RFC 3339 |
 | `state` | `nc.oneOf(["replaying", "verifying", "complete", "verificationFailed", "undone"])` | Where it is |
 | `ops`, `last` | `nc.int()` | How many ops the run will replay, and the position of the last one written |
