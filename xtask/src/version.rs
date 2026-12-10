@@ -362,6 +362,25 @@ mod tests {
         .is_err());
     }
 
+    /// A beta tag of the workspace version is a release tag too (NXS-360): betas are tagged on
+    /// `release/X.Y`, whose manifests say the plain `X.Y.Z`.
+    #[test]
+    fn check_tag_mode_accepts_a_beta_of_the_workspace_version() {
+        let (_d, root) = scaffold("0.2.0");
+        let tag = |t: &str| CheckOpts {
+            tag: Some(t.into()),
+        };
+        check(&root, &tag("v0.2.0-beta.1")).unwrap();
+        check(&root, &tag("v0.2.0-beta.12")).unwrap();
+        let err = check(&root, &tag("v0.3.0-beta.1")).unwrap_err();
+        assert!(format!("{err:#}").contains("expected v0.2.0"), "{err:#}");
+        let err = check(&root, &tag("v0.2.0-alpha.1")).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("alpha"),
+            "an alpha is no release tag: {err:#}"
+        );
+    }
+
     /// Test helper: bump only the root workspace version (simulates drift vs Cargo.lock).
     fn set_root_version_only(root: &Path, v: &str) {
         let p = root.join("Cargo.toml");
