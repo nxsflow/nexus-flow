@@ -325,3 +325,36 @@ fn every_run_checks_the_release_public_key_is_well_formed() {
         );
     }
 }
+
+#[test]
+fn every_run_block_is_valid_bash() {
+    let wf = release();
+    let dir = std::env::temp_dir().join(format!("release-yml-bash-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut broken = Vec::new();
+    for (id, job) in wf["jobs"].as_mapping().unwrap() {
+        for (i, s) in steps(job).into_iter().enumerate() {
+            let run = text(&s["run"]);
+            if run.is_empty() {
+                continue;
+            }
+            let file = dir.join(format!("{}-{i}.sh", text(id)));
+            std::fs::write(&file, &run).unwrap();
+            let out = std::process::Command::new("bash")
+                .arg("-n")
+                .arg(&file)
+                .output()
+                .unwrap();
+            if !out.status.success() {
+                broken.push(format!(
+                    "{} step {i} ({}): {}",
+                    text(id),
+                    text(&s["name"]),
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(broken.is_empty(), "{broken:#?}");
+}
