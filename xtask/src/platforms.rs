@@ -176,13 +176,12 @@ pub fn check(root: &Path) -> Result<()> {
     let canon = load_canonical(root)?;
 
     // 1. The literal bash array in the publish script.
-    for script in [".github/scripts/publish-release.sh"] {
-        let body = read(root, script)?;
-        let arr = bash_array(&body, "PLATFORMS")
-            .ok_or_else(|| anyhow!("{script}: no `PLATFORMS=(…)` array found"))?;
-        if set_of(arr) != canon.keys {
-            bail!("{script}: PLATFORMS array disagrees with release/platforms");
-        }
+    let script = ".github/scripts/publish-release.sh";
+    let body = read(root, script)?;
+    let arr = bash_array(&body, "PLATFORMS")
+        .ok_or_else(|| anyhow!("{script}: no `PLATFORMS=(…)` array found"))?;
+    if set_of(arr) != canon.keys {
+        bail!("{script}: PLATFORMS array disagrees with release/platforms");
     }
 
     // 2. The workflows that build the archives: build matrix `platform:` values AND every
