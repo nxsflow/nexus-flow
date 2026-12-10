@@ -113,37 +113,6 @@ jobs:
           git fetch --no-tags origin "$BASE_REF"
           git fetch --no-tags origin main
 
-      # ONE-OFF DIAGNOSIS (NXS-359, for #438): what the runner's git says about the merge commit
-      # 6631518 that the old check flagged. Removed again before this PR merges.
-      - name: "Diagnosis: the parents of #438's merge commit on the runner"
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        run: |
-          exec 2>&1
-          echo "git: $(git --version)"
-          git fetch --no-tags origin carstenkoch/nxs-413-rework-releaseyml-and-installsh || true
-          for ref in origin/v2 origin/main HEAD 6631518 761dace; do
-            echo "ref $ref -> $(git rev-parse --verify --quiet "$ref^{commit}" || echo MISSING)"
-          done
-          echo "parents of 6631518 (object): $(git cat-file -p 6631518 | grep '^parent' | tr '\n' ' ')"
-          echo "parents of 6631518 (%P): $(git log -1 --format=%P 6631518)"
-          echo "parents of 6631518 (%P, no commit-graph): $(git -c core.commitGraph=false log -1 --format=%P 6631518)"
-          for c in f0b2e4e 20a3692 761dace; do
-            v2=no; git merge-base --is-ancestor "$c" origin/v2 && v2=yes
-            main=no; git merge-base --is-ancestor "$c" origin/main && main=yes
-            echo "$c: ancestor of origin/v2: $v2, of origin/main: $main, parents: $(git log -1 --format=%P "$c")"
-          done
-          echo "listing origin/v2..6631518 ^origin/main --no-merges: $(git log --no-merges --format=%h origin/v2..6631518 ^origin/main | wc -l) commits"
-          echo "the same without the commit-graph: $(git -c core.commitGraph=false log --no-merges --format=%h origin/v2..6631518 ^origin/main | wc -l) commits"
-          echo "listing with merges: $(git log --format=%h origin/v2..6631518 ^origin/main | wc -l) commits"
-          echo "first 20 of the listing:"
-          git log --no-merges --format='  %h %P %s' origin/v2..6631518 ^origin/main | head -20
-          echo "is shallow: $(git rev-parse --is-shallow-repository)"
-          echo "commit-graph files:"; ls -la .git/objects/info/ .git/objects/info/commit-graphs 2>&1 | sed 's/^/  /'
-          echo "replace refs: $(git replace -l | wc -l)"
-          echo "graph/replace/graft config:"; git config --list --show-origin | grep -iE 'graph|replace|shallow|graft' | sed 's/^/  /' || true
-          echo "--- end of diagnosis"
-
       - name: Every commit carries a Role trailer
         if: >-
           !cancelled() && github.event_name == 'pull_request'
