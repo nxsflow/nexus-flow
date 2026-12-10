@@ -8,7 +8,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use common::{json, nxs, options, scratch, stdout};
+use common::{json, options, scratch, stdout};
 use serde_json::Value;
 
 /// Two repositories of one group, run by the device of `data/`: `infra`, named `central-infra`,

@@ -27,7 +27,7 @@ use crate::Outcome;
 
 mod basic;
 mod link;
-mod record;
+pub(crate) mod record;
 mod status;
 mod watch;
 

@@ -68,6 +68,16 @@ impl From<Request> for Row {
     }
 }
 
+impl Row {
+    /// The request in one line: its key, title, status, and the repositories it goes between.
+    pub(crate) fn line(&self) -> String {
+        format!(
+            "{} · {} · {} · {} → {}",
+            self.key, self.title, self.status, self.from.name, self.to.name
+        )
+    }
+}
+
 /// One thread entry.
 #[derive(Debug, Serialize)]
 pub struct Entry {

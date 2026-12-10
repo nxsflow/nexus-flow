@@ -1,14 +1,16 @@
 //! A goal as `nxs goal show` prints it (RFC 0005, "Public surfaces this RFC brings", JSON
 //! output): the keys of a goal in `nxs goal list`, with `description` after the title, `tickets`
 //! as a list instead of a number, each ticket with RFC 0002's `id`, `key`, `title`, `status`,
-//! `ready`, `done` and `on_main`, and `requests`, which is `[]`. `nxs goal add` prints the goal
-//! it added so: no ticket serves it yet, so `tickets` is `[]`, or `null` without a repository
-//! space. Markdown names the tickets and the requests under headings of their own for `show`.
+//! `ready`, `done` and `on_main`, and `requests`, each as `nxs request list` prints one. `nxs goal
+//! add` prints the goal it added so: nothing serves it yet, so `tickets` is `[]`, or `null`
+//! without a repository space, and `requests` is `[]`. Markdown names the tickets and the
+//! requests under headings of their own for `show`.
 
 use nexus_flow_facade::{Goal, GoalDetail, GoalTicket};
 use serde::Serialize;
 
 use crate::cmd::pretty::fields;
+use crate::cmd::request::record::Row as RequestRow;
 use crate::output::{Render, Style};
 
 /// One goal, with its keys in the order RFC 0005 lists them.
@@ -29,7 +31,7 @@ pub struct Record {
     created_by: Option<String>,
     conflict: Option<bool>,
     tickets: Option<Vec<Ticket>>,
-    requests: Vec<serde_json::Value>,
+    requests: Vec<RequestRow>,
     /// The verb that wrote the goal; only the pretty view names it.
     #[serde(skip)]
     verb: Verb,
@@ -127,6 +129,7 @@ impl From<GoalDetail> for Record {
             tickets: detail
                 .tickets
                 .map(|tickets| tickets.into_iter().map(Ticket::from).collect()),
+            requests: detail.requests.into_iter().map(RequestRow::from).collect(),
             verb: Verb::Show,
             ..Record::from(detail.goal)
         }
@@ -141,7 +144,12 @@ impl Record {
             Some(tickets) if tickets.is_empty() => "None.\n".to_owned(),
             Some(tickets) => tickets.iter().map(|t| line(&t.line())).collect(),
         };
-        format!("\n## Tickets\n\n{tickets}\n## Requests\n\nNone.\n")
+        let requests: String = if self.requests.is_empty() {
+            "None.\n".to_owned()
+        } else {
+            self.requests.iter().map(|r| line(&r.line())).collect()
+        };
+        format!("\n## Tickets\n\n{tickets}\n## Requests\n\n{requests}")
     }
 }
 
