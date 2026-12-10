@@ -13,6 +13,7 @@ pub mod merge_gate_decide;
 pub mod migrate;
 pub mod pretty;
 pub mod prime;
+pub mod release_notes;
 pub mod repository;
 pub mod request;
 pub mod self_update;
