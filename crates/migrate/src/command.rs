@@ -292,7 +292,9 @@ async fn from_space(
         space: replay::space_id(device)?,
         run: Some(run.id.clone()),
         member: Some(run.member.clone()),
-        tag: build::tag(device, &run.id).await?,
+        tag: build::tag(device, &run.member)
+            .await
+            .map_err(CommandError::Member)?,
         counts: build::counts(device, run, &read.ops).await?,
         verified: run.state == "complete",
         reports: own,
