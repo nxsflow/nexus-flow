@@ -56,6 +56,12 @@
         }
       },
       "indexes": {
+        "byDecision": {
+          "equal": 1,
+          "fields": [{ "direction": "asc", "field": "decision" }],
+          "scope": "space",
+          "since": 14
+        },
         "byLabel": {
           "equal": 1,
           "fields": [
@@ -989,9 +995,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:99473dbbfa70b06d9acb573e76f0d791c552e869cacdfeae3f28f082f9b41bd9",
+    "hash": "sha256:5e10d250127fb3ed4f9bdcdde8d3efa3944409cb7a92140d63ffe60e289be9e0",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 13
+    "version": 14
   },
   "plugins": {}
 }

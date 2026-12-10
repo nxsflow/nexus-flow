@@ -94,6 +94,8 @@ export const decisions = {
           ...space,
         }),
         byTicket: nc.index(["ticket"], { equal: 1, ...space }),
+        // The subjects of one decision: `nxs decision show` and `list --full` read them by it.
+        byDecision: nc.index(["decision"], { equal: 1, ...space }),
       },
     },
   ),
