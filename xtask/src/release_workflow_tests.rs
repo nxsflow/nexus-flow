@@ -85,6 +85,11 @@ fn the_build_proves_the_binary_carries_the_release_key_and_version() {
     let (carries_at, _) = step_running(build, "grep -aqF \"$key\" \"$BIN\"")
         .expect("the built binary carries the release key");
     assert!(carries_at > build_at);
+    // The log names the key the binary carries: the throwaway one in a dry run.
+    let (_, carries) = step_running(build, "grep -aqF \"$key\" \"$BIN\"").unwrap();
+    let run = text(&carries["run"]);
+    assert!(run.contains("$NXF_MINISIGN_KEY_NAME"), "{run}");
+    assert!(!run.contains("the release public key\""), "{run}");
     let (_, version) = step_running(build, "[ \"$out\" = \"nxs $VERSION\" ]")
         .expect("the binary reports the release version");
     assert!(text(&version["if"]).contains("linux-x86_64"));
