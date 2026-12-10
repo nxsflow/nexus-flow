@@ -2,6 +2,11 @@
 //! "What the move reports"): prints the report as JSON, or as Markdown with `--md`; `--check`
 //! writes nothing; each command gives what its `Engine` counterpart returns; each refusal prints
 //! RFC 0008's code.
+//!
+//! NXS-378: a run that withholds the text of a note that moved with it, as a late redaction does,
+//! lists the note in `reports` as `redacted_in_history`, and says on stderr, in every format, that
+//! the text is hidden from every read but stays in the change history of every member and at the
+//! relay, and that a secret in it must be rotated.
 
 mod common;
 
@@ -9,8 +14,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{block_on, json, nxs, options, scratch, stdout};
-use nexus_flow_facade::migrate_testing::{set_surroundings, v1_workspace, Surroundings};
+use common::{block_on, json, nxs, options, scratch, stderr, stdout};
+use nexus_flow_facade::migrate_testing::{
+    late_redaction, set_surroundings, v1_workspace, Surroundings,
+};
 use nexus_flow_facade::{testing, Engine, MigrateOptions, MigrationReport};
 use serde_json::Value;
 
@@ -242,4 +249,48 @@ fn a_device_that_is_not_an_admin_is_refused_with_not_admin() {
     assert_eq!(kind(&repo.nxs(&["migrate", "--check"])), "not_admin");
     assert_eq!(kind(&repo.nxs(&["migrate"])), "not_admin");
     assert_eq!(files(&repo.repo().join(".nxs")), before, "nothing changed");
+}
+
+/// The warning `nxs migrate` prints on stderr for the note `note` of the ticket `ticket`.
+fn redaction_warning(ticket: &str, note: &str) -> String {
+    format!(
+        "warning: the redacted note {note} of {ticket} is hidden from every read, but its text \
+         stays in the change history of every member and at the relay; rotate any secret it held\n"
+    )
+}
+
+#[test]
+fn a_late_redaction_says_the_text_stays_in_the_change_history() {
+    let repo = Repo::new("migrate-late-redaction");
+    let moved = repo.nxs(&["migrate"]);
+    assert_eq!(moved.code, 0, "{}", stdout(&moved));
+    assert_eq!(stderr(&moved), "", "a first run writes no redacted text");
+    let note = late_redaction(&repo.repo());
+
+    let out = repo.nxs(&["migrate"]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let printed = json(&out);
+    assert_eq!(printed["state"], "caught_up");
+    let entries: Vec<&Value> = printed["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["kind"] == "redacted_in_history")
+        .collect();
+    assert_eq!(entries.len(), 1, "{printed}");
+    assert_eq!(entries[0]["note"], note.as_str());
+    let ticket = entries[0]["ticket"].as_str().unwrap().to_owned();
+    assert_eq!(stderr(&out), redaction_warning(&ticket, &note));
+
+    let md = repo.nxs(&["--md", "migrate", "--check"]);
+    assert_eq!(md.code, 0, "{}", stdout(&md));
+    assert!(
+        stdout(&md).contains(&format!(
+            "- `redacted_in_history`: ticket `{ticket}`, note `{note}`\n"
+        )),
+        "{}",
+        stdout(&md)
+    );
+    assert_eq!(stderr(&md), redaction_warning(&ticket, &note));
 }

@@ -88,6 +88,13 @@ pub enum Report {
         v1: Option<String>,
         v2: Option<String>,
     },
+    /// A note a late redaction withheld after it moved with its text: no read shows the text, but
+    /// it stays in the change history of every member and at the relay (NXS-378).
+    RedactedInHistory {
+        ticket: String,
+        /// The v1 id of the note.
+        note: String,
+    },
     ForgottenMemory {
         key: String,
         introduction: String,
@@ -181,6 +188,7 @@ impl Report {
             Report::OtherReplicas { .. } => &["site", "prefix", "last_op_at"],
             Report::Dropped { .. } => &["ticket", "what", "field", "value"],
             Report::LateConflict { .. } => &["ticket", "field", "v1", "v2"],
+            Report::RedactedInHistory { .. } => &["ticket", "note"],
             Report::ForgottenMemory { .. } => &["key", "introduction", "body", "forgotten_at"],
             Report::UnresolvedSupersedes { .. } => &["decision", "names"],
             Report::V1WorkspaceElsewhere { .. } => &["path"],

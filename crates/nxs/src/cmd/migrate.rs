@@ -5,6 +5,11 @@
 //! `Engine::migrate`, `Engine::migrate_check` and `Engine::migrate_undo`, and prints their report:
 //! JSON by default, Markdown with `--md` (RFC 0008, "What the move reports").
 //!
+//! A report that lists a note as `redacted_in_history` also prints a warning on stderr for it, in
+//! every format: the text is hidden from every read, but stays in the change history of every
+//! member and at the relay, so a secret it held must be rotated (RFC 0008, "Secrets and personal
+//! data"; NXS-378).
+//!
 //! Outside a repository it refuses with RFC 0008's `no_space`, where other commands print
 //! `no_workspace`.
 
@@ -19,7 +24,8 @@ use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
-use crate::output::Render;
+use crate::output::{Format, Render};
+use crate::Outcome;
 
 /// The flags of `nxs migrate`.
 #[derive(Debug, Args)]
@@ -40,8 +46,31 @@ pub struct MigrateArgs {
 #[serde(transparent)]
 pub struct Printed(MigrationReport);
 
-/// Runs `nxs migrate` in `dir`.
+/// Runs `nxs migrate` in `dir` and prints its report in `format`, with a warning on stderr for
+/// each note it lists as `redacted_in_history`.
 pub fn run(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    args: MigrateArgs,
+    format: Format,
+) -> Outcome {
+    match report(dir, options, args) {
+        Ok(printed) => Outcome {
+            stdout: format.render(&printed).into_bytes(),
+            stderr: printed
+                .warnings()
+                .iter()
+                .map(|w| format.warning(w))
+                .collect::<String>()
+                .into_bytes(),
+            code: 0,
+        },
+        Err(e) => e.outcome(format),
+    }
+}
+
+/// Runs `nxs migrate` in `dir` and returns its report.
+fn report(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: MigrateArgs,
@@ -59,6 +88,24 @@ pub fn run(
         block_on(engine.migrate(migrate))
     }?;
     Ok(Printed(report))
+}
+
+impl Printed {
+    /// The warnings of the report: one for each note it lists as `redacted_in_history`.
+    fn warnings(&self) -> Vec<String> {
+        self.0
+            .reports
+            .iter()
+            .filter_map(|r| match r {
+                MigrationReportEntry::RedactedInHistory { ticket, note } => Some(format!(
+                    "the redacted note {note} of {ticket} is hidden from every read, but its text \
+                     stays in the change history of every member and at the relay; rotate any \
+                     secret it held"
+                )),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// A folder outside any repository is RFC 0008's `no_space`.

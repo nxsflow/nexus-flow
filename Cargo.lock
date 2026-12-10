@@ -1624,6 +1624,7 @@ dependencies = [
  "nexus-flow-migrate",
  "nexus-flow-store",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "toml",
 ]

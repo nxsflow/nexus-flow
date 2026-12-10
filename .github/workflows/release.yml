@@ -4,17 +4,24 @@ name: release
 #
 #   - Tag push `v*`            → PROD  (https://nxsflow.com/nxs): 4-target build, minisign-signed,
 #                                GitHub **Pre-Release** (beta ring), publish to the prod bucket.
-#   - `workflow_dispatch`      → STAGING (https://staging.nxsflow.com/nxs): identical run against
-#                                the staging bucket, **NO GitHub release** — a pipeline rehearsal
-#                                for changes to the release tooling itself. On a FEATURE BRANCH
-#                                this needs TWO dispatches: `gh workflow run ci.yml --ref <branch>
-#                                -f full=true` first (a branch gets only `pull_request` runs and,
-#                                without the input, debug-only dispatches — neither of which the
-#                                `ci-green` gate below counts), then this one. Runbook: spec §10.1.
+#   - `workflow_dispatch`      → a DRY RUN by default (input `dry_run`, NXS-413): it builds v2's
+#                                `nxs` for the four targets, signs and self-verifies the archives,
+#                                and publishes NOTHING — no S3, no GitHub release, no npm — and
+#                                keeps no signed archive. It skips the `ci-green` gate (which
+#                                guards publishing) and darwin notarization. Any branch can run it.
+#   - `workflow_dispatch` with `dry_run: false` → STAGING (https://staging.nxsflow.com/nxs):
+#                                identical run against the staging bucket, **NO GitHub release** —
+#                                a pipeline rehearsal for changes to the release tooling itself. On
+#                                a FEATURE BRANCH this needs TWO dispatches: `gh workflow run ci.yml
+#                                --ref <branch> -f full=true` first (a branch gets only
+#                                `pull_request` runs and, without the input, debug-only dispatches —
+#                                neither of which the `ci-green` gate below counts), then this one.
+#                                Runbook: spec §10.1.
 #
 # build-once-promote: every artifact is built ONCE here (beta ring); promote.yml (85y.15)
-# later copies the very same bytes to stable. Validated bytes == shipped bytes — the in-
-# pipeline `nxf verify-signature` gate proves the signature before anything is uploaded.
+# later copies the very same bytes to stable. Validated bytes == shipped bytes — the in-pipeline
+# self-verify (`.github/scripts/self-verify.sh`: the archive's own `nxs` runs `nxs self-update` on
+# that archive) proves checksum and signature before anything is uploaded.
 #
 # ONE DELIVERY CHAIN (nxsflow.com migration, spec docs/specs/nxsflow-com-migration.md §6 step 9,
 # 6j6v.hy2f): artifacts go to the domain-less `nxs-<env>` origin, fronted by the
@@ -47,9 +54,14 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to publish (staging rehearsal). Empty ⇒ the workspace version."
+        description: "Version to build (dry run or staging rehearsal). Empty ⇒ the workspace version."
         required: false
         default: ""
+      dry_run:
+        description: "Build, sign and self-verify only: publish nothing (NXS-413)."
+        type: boolean
+        required: false
+        default: true
 
 # Least privilege at the top; the publish job elevates to what it needs (OIDC + release upload).
 permissions:
@@ -71,6 +83,11 @@ jobs:
       env: ${{ steps.m.outputs.env }}
       is_prod: ${{ steps.m.outputs.is_prod }}
       version: ${{ steps.m.outputs.version }}
+      dry_run: ${{ steps.m.outputs.dry_run }}
+      # A dry run's throwaway key pair (NXS-413): its public key is compiled into the dry run's
+      # binaries and its secret key signs the dry run's archives. Empty on every other run.
+      dry_pubkey: ${{ steps.throwaway.outputs.pubkey }}
+      dry_secret_key: ${{ steps.throwaway.outputs.secret_key }}
       channel: beta
     steps:
       - uses: actions/checkout@v5
@@ -79,12 +96,16 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "push" ]; then
             # Tag ref `v<version>` ⇒ prod. pr-checks.yml separately enforces tag == version.
-            version="${REF_NAME#v}"; target_env="prod"; is_prod="true"
+            # A tag push is never a dry run.
+            version="${REF_NAME#v}"; target_env="prod"; is_prod="true"; dry_run="false"
           else
+            # A dispatch is a dry run unless it says `dry_run: false` (NXS-413).
+            if [ "$INPUT_DRY_RUN" = "false" ]; then dry_run="false"; else dry_run="true"; fi
             version="$INPUT_VERSION"
             if [ -z "$version" ]; then
               # Default to the single workspace version (Cargo.toml [workspace.package]).
@@ -100,8 +121,49 @@ jobs:
             echo "env=$target_env"
             echo "is_prod=$is_prod"
             echo "version=$version"
+            echo "dry_run=$dry_run"
           } >> "$GITHUB_OUTPUT"
-          echo "Resolved: env=$target_env, version=$version"
+          echo "Resolved: env=$target_env, version=$version, dry run=$dry_run"
+
+      # Every run, a dry run too, proves the release key is configured: the repository variable
+      # holds a minisign public key (42 bytes: the `Ed` algorithm, an 8-byte key id, a 32-byte
+      # Ed25519 key). Only the public key is read here; no job but a real run's signing step reads
+      # the secret key.
+      - name: The release public key is set and well-formed
+        env:
+          RELEASE_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
+        run: |
+          set -euo pipefail
+          key="$(printf '%s\n' "$RELEASE_PUBKEY" | grep -v '^untrusted comment:' | tr -d '[:space:]')"
+          [ -n "$key" ] || { echo "::error::repository variable NXF_MINISIGN_PUBKEY is empty: an nxs built without it refuses every self-update"; exit 1; }
+          bytes="$(printf '%s' "$key" | base64 -d 2>/dev/null | wc -c | tr -d ' ')" \
+            || { echo "::error::NXF_MINISIGN_PUBKEY is not base64"; exit 1; }
+          [ "$bytes" = "42" ] && [ "$(printf '%s' "$key" | base64 -d | head -c 2)" = "Ed" ] \
+            || { echo "::error::NXF_MINISIGN_PUBKEY is not a minisign public key (expected 42 bytes starting with Ed, got $bytes)"; exit 1; }
+          echo "NXF_MINISIGN_PUBKEY is a minisign public key"
+
+      # A dry run never touches the release secret key (NXS-413). It makes a throwaway key pair,
+      # whose public key the build compiles into `nxs` and whose secret key signs the archives, so
+      # the self-verify still proves sign, compile-in and verify agree. The pair exists for this
+      # run only, and no published archive ever carries its public key.
+      - name: Install minisign (dry run)
+        if: steps.m.outputs.dry_run == 'true'
+        run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Make the dry run's throwaway key pair
+        id: throwaway
+        if: steps.m.outputs.dry_run == 'true'
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          minisign -G -W -p "$dir/throwaway.pub" -s "$dir/throwaway.key" >/dev/null
+          {
+            echo "pubkey=$(sed -n '2p' "$dir/throwaway.pub")"
+            echo "secret_key<<THROWAWAY_KEY_END"
+            cat "$dir/throwaway.key"
+            echo "THROWAWAY_KEY_END"
+          } >> "$GITHUB_OUTPUT"
+          echo "dry run: throwaway public key $(sed -n '2p' "$dir/throwaway.pub")"
 
   # Fail-closed release gate (nexus-flow-85y.29, re-cut by 6j6v.31rs). It LOOKS at the quality gate's
   # verdict for this exact commit; it does not re-run it.
@@ -130,7 +192,13 @@ jobs:
   # run — and, since 6j6v.ee3e, a branch dispatch without `-f full=true` — is a DIFFERENT, smaller
   # gate. The release profile catches a class that has shipped before (a side effect inside
   # `debug_assert!`, compiled out and silently no-op) and accepting a PR run would quietly drop it.
+  #
+  # A dry run (NXS-413) skips it: the gate guards signing for a release and publishing, and a dry
+  # run publishes nothing and notarizes nothing. `build` and `publish` accept a skipped gate in a
+  # dry run only, so every other run stays fail-closed.
   ci-green:
+    needs: [meta]
+    if: needs.meta.outputs.dry_run != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -177,15 +245,20 @@ jobs:
   # the single source of truth for the shipped platforms (nexus-flow-4sr). darwin builds
   # native/cross on macos-15; the two static musl targets cross-compile from ubuntu via
   # cargo-zigbuild (zig as the C toolchain — bundled rusqlite's sqlite3.c compiles cleanly for
-  # musl). The minisign pubkey
-  # is baked into `nxf` here (NXF_MINISIGN_PUBKEY) so the shipped binary can self-verify
-  # updates; build jobs DO NOT sign — the private key is exposed only to the single publish job.
+  # musl). v2's binary is the package `nxs` (NXS-194), built as alpha.yml builds it (NXS-413). The
+  # minisign pubkey is baked into `nxs` here (NXF_MINISIGN_PUBKEY) so the shipped binary can verify
+  # its updates; build jobs DO NOT sign — the private key is exposed only to the single publish job.
   # `needs: ci-green` makes the gate fail-closed — no green CI run for this commit ⇒ no build
   # (nexus-flow-85y.29, 6j6v.31rs). Deliberately in front of the BUILD, not only the publish: the
   # darwin legs sign with the Developer ID identity and submit to Apple's notary service, and neither
   # belongs to a tree whose quality gate has not passed.
   build:
     needs: [meta, ci-green]
+    # A green gate, or a skipped one in a dry run only.
+    if: >-
+      !cancelled() && needs.meta.result == 'success' &&
+      (needs.ci-green.result == 'success' ||
+       (needs.ci-green.result == 'skipped' && needs.meta.outputs.dry_run == 'true'))
     strategy:
       fail-fast: false
       matrix:
@@ -219,9 +292,7 @@ jobs:
       VERSION: ${{ needs.meta.outputs.version }}
       TARGET: ${{ matrix.target }}
       PLATFORM: ${{ matrix.platform }}
-      # Compiled into `nxf` so an installed binary verifies update signatures against it
-      # (spec §5.3). A bare base64 line OR a full minisign.pub both parse (signature.rs).
-      NXF_MINISIGN_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
+      BUILDER: ${{ matrix.builder }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -243,27 +314,74 @@ jobs:
           # it costs nothing and a re-run of the same tag could still use it.
           save-if: false
 
-      - name: Build (darwin, native/cross)
-        if: matrix.builder == 'cargo'
-        # Multicall (nexus-flow-5jz.7): ONE CLI binary, `nxs` (it serves nxf/nxm by argv[0]); the
-        # personas are symlinks created at install/update, never shipped or built separately.
+      # NXF_MINISIGN_PUBKEY is compiled into `nxs`, so an installed binary verifies update signatures
+      # against it (crates/nxs/src/self_update/verify.rs). A real run compiles in the release key, a
+      # dry run its throwaway key (NXS-413), chosen here rather than by an expression that could
+      # fall back to the other. Without a key, v2's `nxs self-update` refuses to update (NXS-355):
+      # fail before compiling anything.
+      - name: Choose the public key compiled into nxs
+        env:
+          DRY_RUN: ${{ needs.meta.outputs.dry_run }}
+          DRY_PUBKEY: ${{ needs.meta.outputs.dry_pubkey }}
+          RELEASE_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
         run: |
-          cargo build --release --target "$TARGET" \
-            --bin nxs
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then key="$DRY_PUBKEY"; which="the dry run's throwaway key"; else key="$RELEASE_PUBKEY"; which="the release key"; fi
+          [ -n "${key//[[:space:]]/}" ] \
+            || { echo "::error::no public key to compile in ($which is empty): an nxs built without one refuses every self-update"; exit 1; }
+          echo "NXF_MINISIGN_PUBKEY=$(printf '%s\n' "$key" | grep -v '^untrusted comment:' | tr -d '[:space:]')" >> "$GITHUB_ENV"
+          echo "NXF_MINISIGN_KEY_NAME=$which" >> "$GITHUB_ENV"
+          echo "compiling in $which"
 
-      - name: Install zig + cargo-zigbuild (musl)
+      # The version being released, into this checkout only; nothing here is committed (NXS-356).
+      - name: Write the release version
+        run: cargo xtask set-version "$VERSION" --no-lock
+
+      - name: Install zig (musl)
         if: matrix.builder == 'zigbuild'
         uses: mlugg/setup-zig@v1
         with:
           version: 0.13.0
 
-      - name: Build (linux musl, static, via zigbuild)
-        if: matrix.builder == 'zigbuild'
+      # v2's binary is the package `nxs` (NXS-194): this builds that package's bin target `nxs`, which
+      # cargo writes to target/<target>/release/nxs on every build. One binary: v2 ships no relay and
+      # no persona links (RFC 0008). No jq here: the darwin legs may run on the self-hosted Mac.
+      - name: Build v2's nxs
+        id: build
         run: |
           set -euo pipefail
-          cargo install --locked cargo-zigbuild
-          cargo zigbuild --release --target "$TARGET" \
-            --bin nxs
+          if [ "$BUILDER" = "zigbuild" ]; then
+            cargo install --locked cargo-zigbuild
+            build=(cargo zigbuild)
+          else
+            build=(cargo build)
+          fi
+          "${build[@]}" --release --target "$TARGET" -p nxs --bin nxs
+          bin="target/${TARGET}/release/nxs"
+          [ -f "$bin" ] || { echo "::error::cargo built no $bin"; exit 1; }
+          echo "bin=$bin" >> "$GITHUB_OUTPUT"
+          echo "built $bin"
+
+      # The key the binary carries is the one the publish job's self-verify checks every signature
+      # against.
+      - name: The binary carries the public key compiled in
+        env:
+          BIN: ${{ steps.build.outputs.bin }}
+        run: |
+          set -euo pipefail
+          key="$(printf '%s\n' "$NXF_MINISIGN_PUBKEY" | grep -v '^untrusted comment:' | tr -d '[:space:]')"
+          grep -aqF "$key" "$BIN" || { echo "::error::$BIN does not carry $NXF_MINISIGN_KEY_NAME"; exit 1; }
+          echo "$BIN carries $NXF_MINISIGN_KEY_NAME"
+
+      - name: The binary reports the release version
+        if: matrix.platform == 'linux-x86_64'
+        env:
+          BIN: ${{ steps.build.outputs.bin }}
+        run: |
+          set -euo pipefail
+          out="$("$BIN" --version)"
+          echo "$out"
+          [ "$out" = "nxs $VERSION" ] || { echo "::error::expected 'nxs $VERSION'"; exit 1; }
 
       # macOS first-install trust anchor (nexus-flow-85y.30, spec §5.3): codesign the two
       # darwin binaries with the Developer ID Application identity (hardened runtime +
@@ -276,9 +394,12 @@ jobs:
       # signing runs only when `vars.NXF_MACOS_SIGNING_ENABLED == 'true'`. When ON, every
       # required Apple secret MUST be present or the job fails (no silent unsigned release).
       # When OFF (contributors / pre-bootstrap), darwin builds proceed unsigned with a notice.
+      # A dry run (NXS-413) never notarizes: it skips the CI gate, and Apple's notary service only
+      # sees trees whose quality gate has passed.
       - name: Sign + notarize darwin binaries (Developer ID)
-        if: matrix.builder == 'cargo' && vars.NXF_MACOS_SIGNING_ENABLED == 'true'
+        if: matrix.builder == 'cargo' && vars.NXF_MACOS_SIGNING_ENABLED == 'true' && needs.meta.outputs.dry_run != 'true'
         env:
+          BIN: ${{ steps.build.outputs.bin }}
           APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APP_CERT_P12_BASE64 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_APP_CERT_PASSWORD }}
           APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
@@ -498,9 +619,8 @@ jobs:
           fi
           echo "Signing with identity $identity"
 
-          bindir="target/${TARGET}/release"
-          # Multicall (5jz.7): `nxs` is the only real Mach-O binary; v2 ships no relay (NXS-195).
-          # The nxf/nxm personas are symlinks (created at install/update), not signable artifacts.
+          bindir="$(dirname "$BIN")"
+          # v2's `nxs` is the only binary; v2 ships no relay (NXS-195) and no persona links.
           for bin in nxs; do
             # Hardened runtime (--options runtime) + secure timestamp are notarization
             # prerequisites; --force re-signs cleanly if a prior ad-hoc sig exists.
@@ -559,31 +679,26 @@ jobs:
           echo "darwin binaries signed (Developer ID) + notarized [Accepted] for $PLATFORM"
 
       - name: Notice — darwin binaries UNSIGNED (signing disabled)
-        if: matrix.builder == 'cargo' && vars.NXF_MACOS_SIGNING_ENABLED != 'true'
+        if: matrix.builder == 'cargo' && vars.NXF_MACOS_SIGNING_ENABLED != 'true' && needs.meta.outputs.dry_run != 'true'
         run: |
           echo "::warning::darwin ${PLATFORM} built UNSIGNED — set repo var NXF_MACOS_SIGNING_ENABLED=true and provision the Apple Developer ID secrets (nexus-flow-85y.30) to enable codesign + notarization."
 
-      # One tarball per platform. Multicall (nexus-flow-5jz.7): ship the one real binary, `nxs`
-      # (the whole CLI suite; nxf/nxm are symlinks install.sh + self-update create locally); v2
-      # ships no relay (NXS-195). LICENSE/README ride along when present — absence must not fail
-      # the rehearsal.
+      - name: Notice — dry run, darwin binaries not notarized
+        if: matrix.builder == 'cargo' && needs.meta.outputs.dry_run == 'true'
+        run: |
+          echo "::notice::dry run: darwin ${PLATFORM} built without Developer ID signing or notarization; nothing from this run is published."
+
+      # One tarball per platform, holding v2's binary as the member `nxs` (the name v2's self-update
+      # and install.sh extract) and nothing else of ours: no `nxf-relay`, no agent sidecar, no v1
+      # binary. LICENSE/README ride along when present. Entries are bare names (`nxs`, not
+      # `./nxs`): the self-verify and install.sh extract members by exact name.
       - name: Package tarball
+        env:
+          BIN: ${{ steps.build.outputs.bin }}
         run: |
           set -euo pipefail
-          bindir="target/${TARGET}/release"
           stage="$(mktemp -d)"
-          cp "${bindir}/nxs" "$stage/"
-          # One member, not two: the `nxc` agent sidecar is compiled into `nxs` itself
-          # (nexus-flow-6j6v.smsz, see the bundle step above), so there is no third file to ship,
-          # to place, or to forget. An update is one file replaced — which is the only shape that
-          # can carry a NEW delivery mechanism, because the update is always performed by the OLD
-          # version. This is also what the acceptance measures: an `nxs self-update` run by a
-          # pre-0.54 binary lands a tarball with no sidecar member, places nothing, and the binary
-          # that lands starts agents anyway.
-          #
-          # Tar an explicit member list so archive entries are bare names (`nxs`, not `./nxs`):
-          # the publish self-verify and install.sh extract members by exact name. A bash array
-          # keeps each member a separate argv entry (no word-splitting fragility).
+          cp "$BIN" "$stage/nxs"
           members=(nxs)
           for doc in LICENSE LICENSE-MIT LICENSE-APACHE README.md; do
             if [ -f "$doc" ]; then cp "$doc" "$stage/"; members+=("$doc"); fi
@@ -600,13 +715,20 @@ jobs:
           retention-days: 7
 
   # Single publish job (build-once-promote): collect all tarballs, sign each ONCE with the
-  # private key (the only job that touches it), self-verify with the freshly built nxf, then
+  # private key (the only job that touches it), self-verify with the freshly built nxs, then
   # publish to S3 via the OIDC release role. Prod additionally cuts the GitHub Pre-Release.
+  # A dry run (NXS-413) stops after the self-verify: no step that publishes runs, nothing is
+  # uploaded as an artifact, and the run's summary says that nothing was published.
   publish:
     # `ci-green` is listed explicitly (fail-closed gate, nexus-flow-85y.29): even though `build`
     # already transitively depends on it, naming it here makes the no-publish-on-red guarantee
     # verbatim in this job's needs.
     needs: [meta, build, ci-green]
+    # A green gate, or a skipped one in a dry run only; and every archive built.
+    if: >-
+      !cancelled() && needs.meta.result == 'success' && needs.build.result == 'success' &&
+      (needs.ci-green.result == 'success' ||
+       (needs.ci-green.result == 'skipped' && needs.meta.outputs.dry_run == 'true'))
     runs-on: ubuntu-latest
     permissions:
       contents: write # GitHub Pre-Release + asset upload (prod/tag path only)
@@ -655,6 +777,7 @@ jobs:
       # would never verify. The key is written to a tmpfile and the password piped on stdin
       # (minisign reads it from stdin when there is no TTY); neither is ever echoed.
       - name: Sign + checksum each artifact
+        if: needs.meta.outputs.dry_run != 'true'
         env:
           MINISIGN_KEY: ${{ secrets.NXF_MINISIGN_PRIVATE_KEY }}
           MINISIGN_PASSWORD: ${{ secrets.NXF_MINISIGN_KEY_PASSWORD }}
@@ -672,25 +795,88 @@ jobs:
           done
           ls -1 dist
 
-      # In-pipeline trust gate: the binary we just built (baked with NXF_MINISIGN_PUBKEY) must
-      # verify the signature we just produced. If the baked pubkey and the signing key ever
-      # disagree, this fails BEFORE anything ships. "Validated bytes == shipped bytes."
-      # Multicall (5jz.7): the tarball ships `nxs`; `verify-signature` is a flow-surface command,
-      # reached via the hidden `nxs flow …` route (byte-identical to the old standalone `nxf`).
-      - name: Verify signature with freshly built nxs
+      # A dry run signs with its throwaway secret key (NXS-413), never with the release key.
+      - name: Sign + checksum each artifact (dry run, throwaway key)
+        if: needs.meta.outputs.dry_run == 'true'
+        env:
+          MINISIGN_KEY: ${{ needs.meta.outputs.dry_secret_key }}
         run: |
           set -euo pipefail
-          mkdir -p _verify
-          tar -xzf "dist/nxf_${VERSION}_linux-x86_64.tar.gz" -C _verify nxs
-          ./_verify/nxs flow verify-signature \
-            --file "dist/nxf_${VERSION}_linux-x86_64.tar.gz" \
-            --signature "dist/nxf_${VERSION}_linux-x86_64.tar.gz.minisig"
+          : "${MINISIGN_KEY:?the throwaway secret key of this dry run is missing}"
+          keyfile="$(mktemp)"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s\n' "$MINISIGN_KEY" > "$keyfile"
+          for tar in dist/nxf_${VERSION}_*.tar.gz; do
+            shasum -a 256 "$tar" | awk -v f="$(basename "$tar")" '{print $1"  "f}' > "$tar.sha256"
+            minisign -S -H -s "$keyfile" -m "$tar" -x "$tar.minisig" </dev/null
+          done
+          ls -1 dist
+
+      # The key the signatures are checked against: the one the build compiled into `nxs`.
+      - name: Choose the public key the signatures are checked against
+        env:
+          DRY_RUN: ${{ needs.meta.outputs.dry_run }}
+          DRY_PUBKEY: ${{ needs.meta.outputs.dry_pubkey }}
+          RELEASE_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then key="$DRY_PUBKEY"; else key="$RELEASE_PUBKEY"; fi
+          [ -n "${key//[[:space:]]/}" ] || { echo "::error::no public key to verify against"; exit 1; }
+          echo "NXF_MINISIGN_PUBKEY=$(printf '%s\n' "$key" | grep -v '^untrusted comment:' | tr -d '[:space:]')" >> "$GITHUB_ENV"
+
+      # In-pipeline trust gate (NXS-413): the `nxs` inside the linux-x86_64 archive updates a copy
+      # of itself from that archive through its own `nxs self-update`, against a /updater served on
+      # 127.0.0.1 — the path every installed nxs takes. It checks the sha256 and verifies the
+      # signature under the key compiled into the binary, so a signing key that does not match the
+      # baked-in pubkey fails HERE, before anything ships. "Validated bytes == shipped bytes."
+      # Then every other archive against its checksum and the same key.
+      - name: Self-verify with the freshly built nxs
+        env:
+          ARTIFACT_DIR: dist
+          PLATFORM: linux-x86_64
+        run: |
+          set -euo pipefail
+          ./.github/scripts/self-verify.sh
+          key="$(printf '%s\n' "$NXF_MINISIGN_PUBKEY" | grep -v '^untrusted comment:' | tr -d '[:space:]')"
+          for p in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64; do
+            archive="nxf_${VERSION}_${p}.tar.gz"
+            (cd dist && shasum -a 256 -c "$archive.sha256")
+            minisign -V -P "$key" -m "dist/$archive" -x "dist/$archive.minisig"
+          done
+
+      # A dry run ends here: it built, signed and verified, and publishes nothing. The signed
+      # archives stay on this runner, which GitHub discards with the job.
+      - name: Dry run — nothing was published
+        if: needs.meta.outputs.dry_run == 'true'
+        run: |
+          set -euo pipefail
+          msg="Dry run of nexus-flow ${VERSION}: built v2's nxs for four targets, signed the archives with a throwaway key made for this run (never the release key) and self-verified them. Nothing was published: no S3 upload, no GitHub release, no npm package, and no signed archive kept."
+          echo "::notice::$msg"
+          {
+            echo "## Dry run: nothing was published"
+            echo
+            echo "$msg"
+            echo
+            ls -1 dist | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The release body is the curated notes file of the version (NXS-359): release-notes/X.Y.Z.md
+      # serves every beta of X.Y.Z and its stable. A missing file stops the release here, before
+      # anything is published.
+      - name: Require the curated release notes
+        if: needs.meta.outputs.dry_run != 'true'
+        run: |
+          set -euo pipefail
+          notes="release-notes/${VERSION%%-*}.md"
+          [ -s "$notes" ] || { echo "::error::$notes is missing or empty: draft it with cargo xtask draft-notes and curate it before the release"; exit 1; }
+          echo "release body: $notes"
 
       # === Delivery chain (nxs-<env>, fronted by the landing distribution under `/nxs`) ===
       # `DOMAIN` is log context only: the manifest stores RELATIVE `path` keys and the updater
       # Lambda renders the public URL from its own PUBLIC_BASE_URL.
       - name: Resolve target (env → nxs release role / bucket / base URL)
         id: tgt
+        if: needs.meta.outputs.dry_run != 'true'
         env:
           STAGING_ACCOUNT: ${{ secrets.NXS_STAGING_ACCOUNT_ID }}
           PROD_ACCOUNT: ${{ secrets.NXS_PROD_ACCOUNT_ID }}
@@ -712,12 +898,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Configure AWS credentials (OIDC nxs release role)
+        if: needs.meta.outputs.dry_run != 'true'
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ steps.tgt.outputs.role }}
           aws-region: eu-central-1
 
       - name: Publish to S3
+        if: needs.meta.outputs.dry_run != 'true'
         env:
           ARTIFACT_BUCKET: ${{ steps.tgt.outputs.bucket }}
           DOMAIN: ${{ steps.tgt.outputs.domain }}
@@ -730,6 +918,7 @@ jobs:
       # and — since it runs BEFORE the Pre-Release below — the gate that stops GitHub from
       # announcing a version the updater cannot serve.
       - name: Verify sidecars in S3
+        if: needs.meta.outputs.dry_run != 'true'
         env:
           ARTIFACT_BUCKET: ${{ steps.tgt.outputs.bucket }}
         run: |
@@ -744,22 +933,20 @@ jobs:
           done
           echo "All 4 tarballs + .sha256 + .minisig present in s3://.../download/${CHANNEL}/${VERSION}/"
 
-      # PROD only: GitHub Pre-Release (beta ring) with the changelog body + all assets attached.
-      # GitHub is the showcase; AWS is the delivery. Unreachable today (prod lock above).
-      - uses: dtolnay/rust-toolchain@1.99.1
-        if: needs.meta.outputs.is_prod == 'true'
+      # PROD only: GitHub Pre-Release (beta ring) with the curated notes as its body + all assets
+      # attached. GitHub is the showcase; AWS is the delivery.
       - name: Create GitHub Pre-Release (beta ring)
-        if: needs.meta.outputs.is_prod == 'true'
+        if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          body="$(cargo xtask changelog show "$VERSION" beta en 2>/dev/null || echo 'Beta-ring build.')"
+          NOTES_FILE="release-notes/${VERSION%%-*}.md"
           gh release create "$TAG" \
             --prerelease \
             --title "nexus-flow $TAG" \
-            --notes "$body" \
+            --notes-file "$NOTES_FILE" \
             dist/nxf_${VERSION}_*.tar.gz \
             dist/nxf_${VERSION}_*.tar.gz.sha256 \
             dist/nxf_${VERSION}_*.tar.gz.minisig
@@ -778,7 +965,7 @@ jobs:
     needs: [meta, publish]
     # ONLY the real prod-tag beta release. The workflow_dispatch rehearsal (is_prod=false) publishes
     # to the staging *bucket* but must NOT push its (possibly wrong-state) build to the staging landing.
-    if: needs.meta.outputs.is_prod == 'true'
+    if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: write # dispatch publish-content.yml (staging refresh)

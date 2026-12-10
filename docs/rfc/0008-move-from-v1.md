@@ -274,9 +274,15 @@ The folder stays in git, untouched. From the move on, the factory records decisi
 
 v1's only way to take text back is to redact a note. A redacted note's body is not written into the space: the note is created deleted, with an empty body, and its migration records keep the op's metadata and signature but no `payload` (`outcome` `withheld`). The v1 data on disk stays the only copy of the text, so nothing is lost, and a text someone took back, perhaps because it held personal data (GENESIS.md, "What it must never do"), is not copied into every member's log, where NoCentralDB could not erase it (RFC 0003, "Personal data and erasure"; R13). A deleted item is different: deleting was not a redaction in v1, so its fields move and the ticket is deleted after them.
 
-**A late redaction.** A redaction can reach the space as a late op (see "Several devices"), after its note moved with its text. The catch-up's change of the redaction then empties the note's body and deletes it, and withholds the record of the note's `note_add`: its `outcome` becomes `withheld` and its `payload` is cleared, so the text is readable in no record of the space. This is the one write the store accepts to an existing record (see "The migration records"; decided by the owner, NXS-377).
+**A late redaction.** A redaction can reach the space as a late op (see "Several devices"), after its note moved with its text. The catch-up's change of the redaction then empties the note's body and deletes it, and withholds the record of the note's `note_add`: its `outcome` becomes `withheld` and its `payload` is cleared, so no read of the space and none of its records shows the text. The change that moved the note still holds it (see "Secrets and personal data"). This is the one write the store accepts to an existing record (see "The migration records"; decided by the owner, NXS-377).
 
 *Not taken:* keeping the records strictly append-only with a new record that marks the earlier one withheld, which leaves the text readable in the earlier record's `payload`; and deleting the earlier record and writing a withheld one in its place, which leaves a gap in the audit and is a write to the record too.
+
+### Secrets and personal data
+
+A redaction hides a text from every read; it does not erase a text the space already holds. The space keeps a signed, immutable change history, so the text of a note that moved before a late redaction stays in the change history of every member and at the relay. The run reports each such note as `redacted_in_history`, and `nxs migrate` says on standard error, in every format, that the text is hidden from every read but stays in the change history of every member and at the relay, and that a secret it held must be rotated (decided by the owner, NXS-378). A redaction the first run finds writes no text into the space (see "Redacted notes"), so the run reports nothing for it.
+
+*Not taken:* copying the space into a new one without the text, which every member would have to rejoin (NXS-416).
 
 ### Several devices
 
@@ -363,6 +369,7 @@ A `.nxs` line in `.gitignore` does not count.
     { "kind": "other_replicas", "site": 3, "prefix": "k2p9", "last_op_at": "…" },
     { "kind": "dropped", "ticket": "mg.17", "what": "custom_field", "field": "…", "value": "…" },
     { "kind": "late_conflict", "ticket": "mg.4", "field": "title", "v1": "…", "v2": "…" },
+    { "kind": "redacted_in_history", "ticket": "mg.4", "note": "…" },
     { "kind": "forgotten_memory", "key": "…", "introduction": "…", "body": "…", "forgotten_at": "…" },
     { "kind": "unresolved_supersedes", "decision": "…", "names": "…" },
     { "kind": "v1_workspace_elsewhere", "path": "…" },
@@ -380,6 +387,7 @@ A `.nxs` line in `.gitignore` does not count.
 - `second_working_copy`: `<repository root>-v2/`, when it exists and is not clean (RFC 0006).
 - `other_replicas`: the other sites in the log (see "Several devices").
 - `dropped`: every ticket that held a custom field, with `what` `custom_field` and its last value as a string, or a list field, with `what` `list_field` and its last list value as an array of strings; each empty when it was cleared (see "Workspaces the move refuses").
+- `redacted_in_history`: every note a late redaction hid after it moved with its text, with its ticket's key and its v1 note id (see "Secrets and personal data").
 - `forgotten_memory`: every memory forgotten at the time of the move, which becomes no decision, with its key, last introduction and body, and when it was forgotten (see "Memories").
 - `v1_workspace_elsewhere`: every v1 workspace in `~/.nexusflow/workspaces.toml` and the default MCP workspace that has not moved, so a team finds the workspaces it has not run the move for.
 - `changed_after_move`: only with `state` `undone`, every deleted ticket that a member other than the migration member changed, with its v2 key, its v1 id and the ids of those members (see "Rolling back").
@@ -477,3 +485,4 @@ None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers 
 - 2026-12-08: the owner's answer to NXS-377 (a late redaction withholds the record of its note, the one write the store accepts to an existing migration record) written into the text.
 - 2026-12-09: the owner's answers to NXS-391 (a stopped run from another replica is refused with `run_elsewhere`), NXS-392 (a decision file RFC 0003 would not take stops the move with `decision_file_invalid`) and NXS-393 (a move of decision files without a v1 workspace) written into the text.
 - 2026-12-09: the owner's answer to NXS-394 (`changed_after_move` in the report of `--undo`, and the report printed beside a `verification_failed` refusal) written into the text.
+- 2026-12-10: the owner's answer to NXS-378 (a late redaction hides the text from every read, but the text stays in the change history; the report and a warning say so) written into the text.

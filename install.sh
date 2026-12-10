@@ -1,13 +1,14 @@
 #!/bin/sh
-# install.sh — install the nexus-flow suite without sudo. Multicall (nexus-flow-5jz.7): ONE real
-# binary `nxs` is installed; `nxf`, `nxm`, and `nxc` are symlinks to it (each routes by argv[0]).
+# install.sh — install nexus-flow's one binary, `nxs`, without sudo. v2 ships `nxs` alone (RFC 0008):
+# no `nxf`, `nxm` or `nxc` link is created. A v1 install's links are left where they are; they point
+# at `nxs`, which answers each of them as retired and names its `nxs` counterpart.
 #
 #   curl -fsSL https://nxsflow.com/nxs/install.sh | sh
 #
 # Spec: docs/specs/release-management.md §7.1 (nexus-flow-85y.16). This script is published
 # versionless as an S3 object behind its own short-TTL CloudFront behavior (NOT served by the
 # updater Lambda) — see §6.1 / publish-release.sh. It resolves the newest tarball for the host
-# via `/latest` (302 → CloudFront), verifies it, and drops the binaries into ~/.local/bin.
+# via `/latest` (302 → CloudFront), verifies it, and drops `nxs` into ~/.local/bin.
 #
 # Verification (see §5.3):
 #   - sha256 is MANDATORY and always runs — a mismatch aborts before anything is installed. It
@@ -38,7 +39,7 @@
 #                            instead of failing closed (authenticity NOT verified — see above)
 
 # Embedded minisign public key (PUBLIC — safe to ship in a world-readable script). The same
-# key is compiled into `nxf` for self-update (release.yml bakes `vars.NXF_MINISIGN_PUBKEY`).
+# key is compiled into `nxs` for self-update (release.yml bakes `vars.NXF_MINISIGN_PUBKEY`).
 # Empty ⇒ the minisign step is skipped and sha256 is the sole gate. Rotation = update this line.
 EMBEDDED_MINISIGN_PUBKEY="RWRnRFdblE2/DEmkBWpMPqXYele5JoNtQubF+N1Ryp7msJgq7HKn2Ola"
 
@@ -216,7 +217,7 @@ capable_openssl() {
 # base64 of: 2-byte algorithm + 8-byte key id + 32-byte Ed25519 key; a `.minisig` line 2 is
 # base64 of: 2-byte algorithm + 8-byte key id + 64-byte signature. We SPKI-wrap the raw key so
 # openssl can load it, then verify pure Ed25519 over the file's BLAKE2b-512 digest (the message
-# minisign `-H` signs). Mirrors `nxf`'s prehashed-only posture: a legacy (un-prehashed, `Ed`)
+# minisign `-H` signs). Mirrors `nxs self-update`'s prehashed-only posture: a legacy (un-prehashed, `Ed`)
 # signature is refused rather than verified on a different path. Any failure aborts (no downgrade).
 verify_minisign_openssl() {
   _vmo_tar="$1"
@@ -251,7 +252,7 @@ verify_minisign_openssl() {
     || die "minisign signature is not valid base64 (refusing to install)"
   [ "$(wc -c <"$_vmo_wd/sig.raw" | tr -d ' ')" = "74" ] \
     || die "minisign signature has an unexpected length (refusing to install)"
-  # Algorithm bytes: "ED" = prehashed (what release.yml produces and `nxf` requires). Anything
+  # Algorithm bytes: "ED" = prehashed (what release.yml produces and `nxs self-update` requires). Anything
   # else (e.g. legacy "Ed") is refused here rather than verified on a different code path.
   _vmo_alg="$(dd if="$_vmo_wd/sig.raw" bs=1 count=2 2>/dev/null)"
   [ "$_vmo_alg" = "ED" ] \
@@ -349,72 +350,17 @@ verify_minisign() {
 }
 
 # install_one <name> <extract-dir>: place one binary into NXF_INSTALL_DIR atomically
-# (write a temp sibling, chmod, rename) so a concurrent `nxf` is never a half-written file.
+# (write a temp sibling, chmod, rename) so a concurrent `nxs` is never a half-written file.
 install_one() {
   [ -f "$2/$1" ] || die "$1 not found in the downloaded tarball"
   _io_tmp="$NXF_INSTALL_DIR/.$1.tmp.$$"
   # The temp sibling lives outside the scratch dir's trap; clean it up on any failed step so a
-  # crashed install never strands a `.nxf.tmp.<pid>` next to the real binary.
+  # crashed install never strands a `.nxs.tmp.<pid>` next to the real binary.
   if cp "$2/$1" "$_io_tmp" && chmod 755 "$_io_tmp" && mv -f "$_io_tmp" "$NXF_INSTALL_DIR/$1"; then
     log "installed $NXF_INSTALL_DIR/$1"
   else
     rm -f "$_io_tmp"
     die "failed to install $1 into $NXF_INSTALL_DIR"
-  fi
-}
-
-# link_persona <name>: point NXF_INSTALL_DIR/<name> at the real `nxs` binary as a RELATIVE symlink
-# (multicall, nexus-flow-5jz.7 — typing `nxf`/`nxm` runs `nxs`, which routes by argv[0]). Atomic:
-# create a temp sibling link, then rename over any prior file/link. `nxs` must already be installed.
-link_persona() {
-  _lp_tmp="$NXF_INSTALL_DIR/.$1.tmp.$$"
-  rm -f "$_lp_tmp"
-  if ln -s nxs "$_lp_tmp" && mv -f "$_lp_tmp" "$NXF_INSTALL_DIR/$1"; then
-    log "linked $NXF_INSTALL_DIR/$1 -> nxs"
-  else
-    rm -f "$_lp_tmp"
-    die "failed to link $1 -> nxs in $NXF_INSTALL_DIR"
-  fi
-}
-
-# sync_sidecar <extract-dir>: make the `nxc` agent sidecar beside the binary agree with what the
-# release being installed actually carries (nexus-flow-6j6v.smsz).
-#
-# THE NORMAL PATH PLACES NOTHING. Since 0.54.0 the sidecar is compiled INTO `nxs`, so no release
-# carries it as a tarball member and there is no second file to install — which is the whole point:
-# the code that places a second file always lives in the version being installed, so the update
-# that INTRODUCES it is performed by the previous version, which knows nothing about it. What this
-# does instead is REMOVE a file left behind by <=0.53.0: a bundle belonging to a version that is no
-# longer installed, i.e. exactly the binary/sidecar drift 6j6v.5vct described. The running `nxs`
-# prefers its own embedded copy either way, so the removal reclaims 1.4 MB and ends the pairing
-# question rather than changing which sidecar runs.
-#
-# The placing half stays for ONE case: `NXF_VERSION` can pin a release from 0.52.0/0.53.0, whose
-# binary has no embedded sidecar and can only find one beside itself. Placing it is the same atomic
-# temp+rename `install_one` uses, but mode 644 — it is a Node module `nxs` hands to `node`, not a
-# program on the PATH.
-sync_sidecar() {
-  _is_name="nxc-agent-sidecar.mjs"
-  if [ ! -f "$1/$_is_name" ]; then
-    if [ -e "$NXF_INSTALL_DIR/$_is_name" ]; then
-      # Housekeeping, so a failure is SAID rather than fatal — the install itself succeeded, and the
-      # leftover is inert either way (`nxs` prefers its own embedded copy). Said out loud all the
-      # same, matching `selfupdate.rs`'s warning on the same step: a removal that quietly does
-      # nothing is how 1.4 MB of superseded code sits next to a binary for a year unnoticed.
-      if rm -f "$NXF_INSTALL_DIR/$_is_name"; then
-        log "removed stale $NXF_INSTALL_DIR/$_is_name (this nxs carries its own)"
-      else
-        log "note: could not remove the superseded $NXF_INSTALL_DIR/$_is_name — it is inert (the sidecar is built into nxs now), so this is housekeeping, not a failure"
-      fi
-    fi
-    return 0
-  fi
-  _is_tmp="$NXF_INSTALL_DIR/.$_is_name.tmp.$$"
-  if cp "$1/$_is_name" "$_is_tmp" && chmod 644 "$_is_tmp" && mv -f "$_is_tmp" "$NXF_INSTALL_DIR/$_is_name"; then
-    log "installed $NXF_INSTALL_DIR/$_is_name"
-  else
-    rm -f "$_is_tmp"
-    die "failed to install $_is_name into $NXF_INSTALL_DIR"
   fi
 }
 
@@ -485,36 +431,16 @@ main() {
 
   mkdir -p "$NXF_INSTALL_DIR"
 
-  # Extract ONLY the binaries we install, by exact member name — naming the members defeats any
-  # `../`/absolute-path entry a tampered tarball might carry (defense-in-depth behind sha256 +
-  # minisign; the archive ships bare names, see release.yml packaging).
-  #
-  # Multicall (nexus-flow-5jz.7): the tarball ships ONE real binary, `nxs`, which contains the whole
-  # suite and serves the `nxf`/`nxm`/`nxc` surfaces by argv[0]. Install `nxs`, then create
-  # `nxf`/`nxm`/`nxc` as symlinks to it — so typing them keeps working with no extra copy on disk.
-  # Every persona must be linked here (must match crates/nxs/build.rs + PERSONA_LINKS in
-  # selfupdate.rs); a missing one breaks that install path — `nxc` was missing, so `nxs init` for
-  # chat failed to spawn `nxc agent-manifest` (6j6v.kew6).
+  # Extract ONLY `nxs`, by its exact member name: naming the member defeats any `../`/absolute-path
+  # entry a tampered tarball might carry (defense-in-depth behind sha256 + minisign; the archive
+  # ships bare names, see release.yml packaging). Any other member, such as a v1 archive's
+  # `nxf-relay` or agent sidecar, is not extracted.
   tar -xzf "$tarball" -C "$work" nxs
   install_one nxs "$work"
-  link_persona nxf
-  link_persona nxm
-  link_persona nxc
-  # The `nxc` agent sidecar. Since 6j6v.smsz it is compiled into `nxs` and NO current release
-  # carries it as a member; 0.52.0/0.53.0 do, and `NXF_VERSION` can still pin one. `tar -x
-  # <missing-member>` is an error — so ASK whether the archive carries it, and leave the extraction
-  # itself hard. `2>/dev/null || true` on the extract would have reported a full disk, an unwritable
-  # scratch dir, or a truncated member as a property of the release, right after sha256 + minisign
-  # passed: the one place where a discrepancy is actually interesting.
-  if tar -tzf "$tarball" nxc-agent-sidecar.mjs >/dev/null 2>&1; then
-    tar -xzf "$tarball" -C "$work" nxc-agent-sidecar.mjs \
-      || die "failed to extract nxc-agent-sidecar.mjs from the verified tarball"
-  fi
-  sync_sidecar "$work"
 
   check_path
   log ""
-  log "nexus-flow suite installed (nxf, nxm, nxc, nxs). Run: nxs init"
+  log "nexus-flow installed (nxs). Run: nxs init"
 }
 
 # Library mode (NXF_INSTALL_SH_LIB=1): define the functions but do not run, so the test

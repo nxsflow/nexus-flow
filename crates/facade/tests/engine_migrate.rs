@@ -3,6 +3,10 @@
 //! `Engine::migrate_check` reports what the move would do and writes nothing, and
 //! `Engine::migrate_undo` rolls the move back and reports it undone. `MigrateOptions` holds
 //! `from`, a v1 workspace other than the repository's own.
+//!
+//! NXS-378: a run that withholds the text of a note that moved with it, as a late redaction does,
+//! reports the note as `redacted_in_history`: reads no longer show the text, but it stays in the
+//! change history.
 
 mod common;
 
@@ -11,7 +15,7 @@ use std::process::Command;
 
 use common::{block_on, options, scratch};
 use nexus_flow_facade::{Engine, MigrateOptions, MigrationReportState, Options};
-use nexus_flow_migrate::testing::v1_workspace;
+use nexus_flow_migrate::testing::{late_redaction, v1_workspace};
 use nexus_flow_store::space::init;
 
 fn git(dir: &Path, args: &[&str]) {
@@ -141,4 +145,50 @@ fn from_names_a_workspace_outside_the_repository() {
         elsewhere.display().to_string()
     );
     assert!(elsewhere.join("migrated.toml").is_file());
+}
+
+#[test]
+fn a_late_redaction_of_a_moved_note_is_reported_as_redacted_in_history() {
+    let (repo, options) = repository("engine-migrate-late-redaction");
+    let moved = block_on(engine(&repo, &options).migrate(MigrateOptions::default())).unwrap();
+    assert_eq!(
+        reported(&moved, "redacted_in_history"),
+        Vec::<serde_json::Value>::new(),
+        "a first run withholds the text before it is written, and reports nothing"
+    );
+    let note = late_redaction(&repo);
+
+    let caught = block_on(engine(&repo, &options).migrate(MigrateOptions::default())).unwrap();
+
+    assert_eq!(caught.state, MigrationReportState::CaughtUp);
+    let tag = caught.tag.clone().unwrap();
+    let entries = reported(&caught, "redacted_in_history");
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["note"], note.as_str());
+    assert!(
+        entries[0]["ticket"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{tag}.")),
+        "the entry names the note's ticket by its key: {entries:?}"
+    );
+
+    let checked =
+        block_on(engine(&repo, &options).migrate_check(MigrateOptions::default())).unwrap();
+    assert_eq!(
+        reported(&checked, "redacted_in_history"),
+        entries,
+        "the run's stored report keeps it"
+    );
+}
+
+/// The entries of `reports` of kind `kind`, as JSON prints them.
+fn reported(report: &nexus_flow_facade::MigrationReport, kind: &str) -> Vec<serde_json::Value> {
+    serde_json::to_value(report).unwrap()["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["kind"] == kind)
+        .cloned()
+        .collect()
 }
