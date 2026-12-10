@@ -242,6 +242,59 @@ mod tests {
         run(dir.path(), "base", "work", &["main".to_string()]).unwrap();
     }
 
+    /// The runner's git listed a merge commit under `--no-merges` with one parent in `%P`
+    /// (#438, run 48447736496), so git's view of the history is not taken for the commit. Here a
+    /// graft gives git that same view of a merge whose object has two parents; the merge is still
+    /// skipped, because the check counts the `parent` lines of the object itself.
+    #[test]
+    fn run_skips_a_merge_commit_that_git_lists_with_one_parent() {
+        let dir = repo_with(&["NEX-37: with role\n\nRole: coder on NEX-37"]);
+        git(dir.path(), &["checkout", "-q", "-b", "side", "base"]);
+        git(
+            dir.path(),
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "side\n\nRole: coder on NEX-37",
+            ],
+        );
+        git(dir.path(), &["checkout", "-q", "work"]);
+        git(
+            dir.path(),
+            &["merge", "-q", "--no-ff", "-m", "Merge side", "side"],
+        );
+        git(dir.path(), &["replace", "--graft", "HEAD", "HEAD^1"]);
+        run(dir.path(), "base", "work", &[]).unwrap();
+    }
+
+    /// A commit with one parent and no trailer still fails, even when git's view gives it two:
+    /// the skip goes by the object, so no view of the history can waive the trailer.
+    #[test]
+    fn run_still_fails_a_single_parent_commit_that_git_lists_as_a_merge() {
+        let dir = repo_with(&["NEX-37: without role"]);
+        git(dir.path(), &["branch", "other", "base"]);
+        git(dir.path(), &["checkout", "-q", "other"]);
+        git(
+            dir.path(),
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "other\n\nRole: coder on NEX-37",
+            ],
+        );
+        git(dir.path(), &["checkout", "-q", "work"]);
+        git(
+            dir.path(),
+            &["replace", "--graft", "work", "work^1", "other"],
+        );
+        let err = run(dir.path(), "base", "work", &[]).unwrap_err();
+        assert!(err.to_string().contains("1 commit(s)"), "{err}");
+    }
+
     #[test]
     fn run_exempts_commits_authored_before_the_rule_landed_on_the_base() {
         let dir = repo_with(&[]);
