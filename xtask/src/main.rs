@@ -93,6 +93,23 @@ enum Command {
     /// skeleton for its first beta, the changes since the beta before for a later one, and the
     /// fixed bugs of the stable with `--stable` (NXS-359).
     DraftNotes(draft_notes::Args),
+    /// Cut `release/X.Y` (NXS-360): create it at the notes PR's merge commit for `X.Y.0`, or set
+    /// a patch version on its head, in a worktree of its own, and print the next steps.
+    Cut {
+        /// The version, `X.Y.Z`.
+        version: String,
+        /// Where a new `release/X.Y` starts (default `HEAD`); for a patch, the branch head.
+        #[arg(long)]
+        from: Option<String>,
+        /// Push the branch to the remote.
+        #[arg(long)]
+        push: bool,
+        #[arg(long, default_value = "origin")]
+        remote: String,
+        /// The `Role:` trailer of the version commit.
+        #[arg(long, default_value = "pm")]
+        role: String,
+    },
     /// Whether a pushed beta or stable tag may be published (NXS-360): its shape and version,
     /// that it is on `release/X.Y`, and for a stable a beta before it, the branch head, only notes
     /// and fragments changed since that beta, no fragment left, and the notes file. `release.yml`
@@ -397,6 +414,37 @@ fn main() -> Result<()> {
             }
         }
         Command::DraftNotes(args) => draft_notes::run(&root, &args)?,
+        Command::Cut {
+            version,
+            from,
+            push,
+            remote,
+            role,
+        } => {
+            let opts = cut::Opts {
+                version,
+                from,
+                push,
+                remote,
+                role,
+            };
+            let done = cut::cut(&root, &opts).map_err(|e| anyhow::anyhow!("cut: {e:#}"))?;
+            println!(
+                "cut: {} {} at {}",
+                done.branch,
+                if done.created { "created" } else { "used" },
+                &done.start[..12]
+            );
+            if done.committed {
+                println!(
+                    "cut: committed \"Set the version to {} on {}\"",
+                    opts.version, done.branch
+                );
+            } else {
+                println!("cut: the manifests already say {}, no commit", opts.version);
+            }
+            println!("{}", done.next_steps);
+        }
         Command::VerifyTag {
             tag,
             commit,

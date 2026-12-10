@@ -100,7 +100,9 @@ fn a_first_cut_writes_the_version_when_main_says_another() {
         Some(repo.git(&["rev-parse", "release/0.700"]).trim()),
         "--push pushes the branch"
     );
-    assert!(done.next_steps.contains("release/0.700 is pushed to origin"));
+    assert!(done
+        .next_steps
+        .contains("release/0.700 is pushed to origin"));
 }
 
 #[test]
@@ -108,11 +110,17 @@ fn c3_a_first_cut_refuses_a_branch_that_exists() {
     let (repo, _origin) = notes_merged();
     repo.git(&["branch", "release/0.700"]);
     let msg = err(&repo, &opts("0.700.0", None, false));
-    assert!(msg.contains("release/0.700 already exists locally"), "{msg}");
+    assert!(
+        msg.contains("release/0.700 already exists locally"),
+        "{msg}"
+    );
     repo.git(&["push", "-q", "origin", "release/0.700"]);
     repo.git(&["branch", "-D", "release/0.700"]);
     let msg = err(&repo, &opts("0.700.0", None, false));
-    assert!(msg.contains("release/0.700 already exists on origin"), "{msg}");
+    assert!(
+        msg.contains("release/0.700 already exists on origin"),
+        "{msg}"
+    );
 }
 
 #[test]
@@ -167,14 +175,22 @@ fn a_failed_first_cut_takes_its_branch_back() {
     // A fragment the schema refuses stops the version bump on the new branch.
     repo.write("changes/broken.md", "no frontmatter\n");
     repo.commit("a broken fragment");
-    repo.write("Cargo.toml", &repo.read("Cargo.toml").replace("0.700.0", "0.699.0"));
+    repo.write(
+        "Cargo.toml",
+        &repo.read("Cargo.toml").replace("0.700.0", "0.699.0"),
+    );
     repo.commit("main says 0.699.0");
     let msg = err(&repo, &opts("0.700.0", None, false));
     assert!(msg.contains("broken.md"), "{msg}");
     assert!(
-        repo.try_git(&["rev-parse", "--verify", "--quiet", "refs/heads/release/0.700"])
-            .1
-            .is_empty(),
+        repo.try_git(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "refs/heads/release/0.700"
+        ])
+        .1
+        .is_empty(),
         "the branch it created is gone"
     );
     assert_eq!(repo.git(&["worktree", "list"]).lines().count(), 1);

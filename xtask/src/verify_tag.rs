@@ -66,7 +66,7 @@ pub fn verify(root: &Path, opts: &Opts) -> Result<Verified> {
         .with_context(|| format!("--commit {} is not a commit", opts.commit))?;
 
     // V2
-    let workspace = workspace_version(root, &commit).with_context(|| format!("{tag}"))?;
+    let workspace = workspace_version(root, &commit).with_context(|| tag.clone())?;
     if workspace != version {
         bail!(
             "{tag}: version {version} is not the workspace version {workspace} in Cargo.toml at {}",

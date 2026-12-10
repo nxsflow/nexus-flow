@@ -28,6 +28,15 @@ impl Repo {
             dir: tempfile::tempdir().unwrap(),
         };
         repo.git(&["init", "-q", "-b", "main"]);
+        // The commands under test run git without `-c`, so the identity is the repository's.
+        for (key, value) in [
+            ("user.name", "t"),
+            ("user.email", "t@example.com"),
+            ("commit.gpgsign", "false"),
+            ("tag.gpgsign", "false"),
+        ] {
+            repo.git(&["config", key, value]);
+        }
         repo.write(
             "Cargo.toml",
             &format!(
@@ -142,8 +151,16 @@ impl Repo {
 
     /// The commit `branch` points at on `origin`, or `None`.
     pub fn on_origin(&self, branch: &str) -> Option<String> {
-        let out = self.git(&["ls-remote", "--heads", "origin", &format!("refs/heads/{branch}")]);
-        out.split('\t').next().filter(|s| !s.is_empty()).map(str::to_owned)
+        let out = self.git(&[
+            "ls-remote",
+            "--heads",
+            "origin",
+            &format!("refs/heads/{branch}"),
+        ]);
+        out.split('\t')
+            .next()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
     }
 
     /// Point `refs/remotes/origin/<branch>` at `commit`, as a fetch would.
