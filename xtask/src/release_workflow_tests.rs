@@ -58,22 +58,16 @@ fn the_build_compiles_v2s_nxs_package_for_every_target() {
             "linux-aarch64"
         ]
     );
-    let (at, step) = step_running(build, "-p nxs").expect("the build compiles the package nxs");
+    let (at, step) =
+        step_running(build, "-p nxs --bin nxs").expect("the build compiles the package nxs");
     let run = text(&step["run"]);
-    assert!(run.contains("--message-format=json"), "{run}");
     assert!(
-        run.contains(".target.name == \"nxs\""),
-        "the binary is found by its bin target's name: {run}"
+        run.contains("bin=\"target/${TARGET}/release/nxs\""),
+        "the binary is the one this build wrote: {run}"
     );
     let (set_at, _) = step_running(build, "cargo xtask set-version \"$VERSION\" --no-lock")
         .expect("the build writes the release version into its checkout");
     assert!(set_at < at, "the version is written before the build");
-    for s in steps(build) {
-        assert!(
-            !text(&s["run"]).contains("--bin nxs"),
-            "no build by bin name alone: {s:?}"
-        );
-    }
 }
 
 #[test]
@@ -114,10 +108,11 @@ fn the_self_verify_is_v2s_own_self_update() {
             "v1's verify-signature is gone: {s:?}"
         );
     }
-    for gated in ["aws-actions/configure-aws-credentials"] {
-        let (gated_at, _) = step_using(publish, gated).unwrap();
-        assert!(at < gated_at, "the self-verify runs before {gated}");
-    }
+    let (aws_at, _) = step_using(publish, "aws-actions/configure-aws-credentials").unwrap();
+    assert!(
+        at < aws_at,
+        "the self-verify runs before any credential for publishing"
+    );
 }
 
 #[test]
