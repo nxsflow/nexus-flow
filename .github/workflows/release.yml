@@ -800,7 +800,7 @@ jobs:
           MINISIGN_KEY: ${{ needs.meta.outputs.dry_secret_key }}
         run: |
           set -euo pipefail
-          : "${MINISIGN_KEY:?the dry run's throwaway secret key is missing}"
+          : "${MINISIGN_KEY:?the throwaway secret key of this dry run is missing}"
           keyfile="$(mktemp)"
           trap 'rm -f "$keyfile"' EXIT
           printf '%s\n' "$MINISIGN_KEY" > "$keyfile"
