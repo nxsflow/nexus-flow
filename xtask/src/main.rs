@@ -9,6 +9,7 @@ mod changes;
 mod channels;
 #[cfg(test)]
 mod ci_workflow_tests;
+mod commit_back;
 mod commit_roles;
 mod cut;
 mod decisions;
