@@ -1,0 +1,4 @@
+active_modules = ["flow", "memory"]
+
+[flow]
+plugin = "issue-tracker"
