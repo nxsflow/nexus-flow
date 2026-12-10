@@ -2,16 +2,20 @@
 //! `nxs` package for every target and proves the binary carries the release key and version; the
 //! publish job's self-verify is v2's own `nxs self-update` (`.github/scripts/self-verify.sh`); a
 //! `workflow_dispatch` with `dry_run` builds, signs and verifies, and publishes nothing; and the
-//! GitHub release body is the curated `release-notes/X.Y.Z.md` (NXS-359).
+//! GitHub release body is the curated `release-notes/X.Y.Z.md` (NXS-359). The install smoke runs
+//! v2's `nxs` on the two channels there are, beta and stable (NXS-355).
 
 use std::path::Path;
 
 use serde_yaml::Value;
 
+fn read(file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(file);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"))
+}
+
 fn release() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/release.yml");
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-    serde_yaml::from_str(&text).unwrap()
+    serde_yaml::from_str(&read(".github/workflows/release.yml")).unwrap()
 }
 
 fn text(v: &Value) -> String {
@@ -200,5 +204,36 @@ fn the_release_body_is_the_curated_notes_file() {
     assert!(
         check_at < s3_at && check_at < at,
         "a missing notes file stops the release before anything is published"
+    );
+}
+
+#[test]
+fn the_install_smoke_runs_v2s_nxs_on_beta_and_stable() {
+    let wf: Value =
+        serde_yaml::from_str(&read(".github/workflows/install-update-smoke.yml")).unwrap();
+    let channel = &wf["on"]["workflow_dispatch"]["inputs"]["channel"];
+    assert_eq!(text(&channel["type"]), "choice", "{channel:?}");
+    let options: Vec<String> = channel["options"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .map(text)
+        .collect();
+    assert_eq!(options, ["beta", "stable"]);
+    assert!(!text(&channel["description"]).contains("alpha"));
+
+    let smoke = read("tests/smoke-install-update.sh");
+    assert!(
+        !smoke.contains("alpha"),
+        "the smoke offers no alpha channel"
+    );
+    assert!(
+        !smoke.contains("$INSTALL_DIR/nxf"),
+        "the smoke runs nxs, not v1's nxf link"
+    );
+    assert!(smoke.contains("\"$NXS_BIN\" --version"));
+    assert!(
+        smoke.contains("beta | stable) ;;"),
+        "the smoke refuses any other channel"
     );
 }
