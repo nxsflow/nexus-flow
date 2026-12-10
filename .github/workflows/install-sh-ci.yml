@@ -28,6 +28,10 @@ name: install-sh-ci
 # And `.github/scripts/proven-tree.sh` (NXS-410), which decides whether a push run of ci.yml may
 # skip every job because a green, full pull_request run already tested its tree: the same stakes.
 #
+# And `.github/scripts/self-verify.sh` (NXS-413), release.yml's in-pipeline trust gate: the archive's
+# own `nxs` updates a copy of itself from the just-signed archive. A gate that passes a wrong key or
+# checksum would let release.yml publish bytes no install can verify, so it gets the same treatment.
+#
 # And `.github/scripts/model-lock.sh` (NEX-91), CI's model lock step, for shellcheck only: its
 # harness needs the real `ncdb` and Node 24, so ci.yml's lint job runs it after installing both.
 on:
@@ -46,6 +50,8 @@ on:
       - ".github/scripts/docs-only.sh"
       - "tests/proven-tree.test.sh"
       - ".github/scripts/proven-tree.sh"
+      - "tests/self-verify.test.sh"
+      - ".github/scripts/self-verify.sh"
       - "tests/model-lock.test.sh"
       - ".github/scripts/model-lock.sh"
       - ".github/workflows/ci.yml"
@@ -64,6 +70,8 @@ on:
       - ".github/scripts/docs-only.sh"
       - "tests/proven-tree.test.sh"
       - ".github/scripts/proven-tree.sh"
+      - "tests/self-verify.test.sh"
+      - ".github/scripts/self-verify.sh"
       - "tests/model-lock.test.sh"
       - ".github/scripts/model-lock.sh"
       - ".github/workflows/ci.yml"
@@ -102,10 +110,11 @@ jobs:
           shellcheck .github/scripts/docs-only.sh tests/docs-only.test.sh
           shellcheck .github/scripts/proven-tree.sh tests/proven-tree.test.sh
           shellcheck .github/scripts/model-lock.sh tests/model-lock.test.sh
+          shellcheck .github/scripts/self-verify.sh tests/self-verify.test.sh
 
       # The embedded minisign pubkey IS the authenticity anchor — a typo or a missed rotation
       # would ship an installer whose signature gate can never pass (silent downgrade to
-      # sha256-only). Assert the literal equals the repo variable release.yml bakes into `nxf`.
+      # sha256-only). Assert the literal equals the repo variable release.yml bakes into `nxs`.
       # (vars is empty on fork PRs, which can't read it — warn+skip there; enforced on main.)
       - name: Embedded minisign pubkey matches the repo variable
         env:
@@ -142,3 +151,7 @@ jobs:
       # The proof that a push's tree was already tested (NXS-410), against a stubbed `gh`.
       - name: Test the proven-tree rule (hermetic harness)
         run: tests/proven-tree.test.sh
+
+      # release.yml's self-verify (NXS-413), with a stub `nxs` and a throwaway key. Seconds.
+      - name: Test the release self-verify (hermetic harness)
+        run: tests/self-verify.test.sh
