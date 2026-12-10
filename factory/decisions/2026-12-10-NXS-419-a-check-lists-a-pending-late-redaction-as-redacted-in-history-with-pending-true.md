@@ -1,0 +1,6 @@
+# 2026-12-10 · NXS-419 · A check lists a pending late redaction as `redacted_in_history` with `pending: true`
+
+- Decided by: pm on NXS-419, as coder on NXS-419 proposed
+- Why: before a catch-up, `nxs migrate --check` folds the late redactions as the catch-up would, without writing, and lists each note one would withhold after it moved with its text as the catch-up's own entry, with `"pending": true` added: `{ "kind": "redacted_in_history", "ticket": "<key>", "note": "<v1 note id>", "pending": true }`. The key is left out when it is `false`, so the catch-up's entry and the run's stored report keep NXS-378's shape. `nxs migrate --check` warns on stderr for each, in every format: "the pending redaction of note <note> of <ticket> will hide it from every read, but its text stays in the change history of every member and at the relay; rotate any secret it held". On the seam, `MigrationReportEntry::RedactedInHistory` gains `pending: bool`.
+- Instead of: a second kind such as `pending_redaction_in_history`, which would give the report two kinds for one thing; or no warning on the check, which would let a user who checks first learn about the text only after the run.
+- Topics: migration, privacy, report
