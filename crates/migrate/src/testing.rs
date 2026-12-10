@@ -1,6 +1,7 @@
 //! A v1 workspace for the tests of the crates above the migrate crate (the seam's and `nxs`'s),
 //! which link neither SQLite nor v1's crates: `.nxs/` as v1 at schema 9 leaves it, with a small
-//! log of two items, an edge, a label, a note, a closed item and two memories. Never enabled in a
+//! log of two items, an edge, a label, a note, a closed item and two memories, and a redaction of
+//! that note that reaches the workspace after it moved ([`late_redaction`]). Never enabled in a
 //! build that ships.
 
 use std::path::{Path, PathBuf};
@@ -88,6 +89,75 @@ fn workspace(root: &Path, replica: &str, sync: Option<&str>, ops: &[Op]) -> Path
     }
     let conn = Connection::open(nxs.join("db.sqlite")).expect("open db.sqlite");
     conn.execute_batch(SCHEMA_9).expect("schema");
+    insert(&conn, ops);
+    conn.pragma_update(None, "user_version", 9)
+        .expect("user_version");
+    conn.pragma_update(None, "application_id", 4)
+        .expect("application_id");
+    drop(conn);
+    nxs
+}
+
+/// Adds to the moved workspace in `root/.nxs/` a redaction of [`log`]'s note, written by a second
+/// replica after the move, and takes the marker off, as a second device holds it before its own
+/// run: the run then catches the redaction up. Returns the v1 id of the note.
+pub fn late_redaction(root: &Path) -> String {
+    let nxs = root.join(".nxs");
+    crate::marker::undo(&nxs).expect("take the marker off");
+    let conn = Connection::open(nxs.join("db.sqlite")).expect("open db.sqlite");
+    let seen = flow_ops(&conn);
+    let note = seen
+        .iter()
+        .find(|op| op.op_type == "note_add")
+        .expect("the log holds a note")
+        .op_id
+        .clone();
+    let mut replica = Store::open_in_memory(3);
+    replica.apply(&seen);
+    replica.set_wall_clock("2025-03-01T00:00:00Z");
+    replica.redact_note(&note, "bo");
+    let late: Vec<Op> = replica
+        .export()
+        .into_iter()
+        .filter(|op| op.site == 3)
+        .collect();
+    insert(&conn, &late);
+    note
+}
+
+/// The flow ops of v1's `ops` table.
+fn flow_ops(conn: &Connection) -> Vec<Op> {
+    let mut rows = conn
+        .prepare(
+            "SELECT op_id, lamport, site, domain, target_kind, target_id, field, op_type, value,
+                 author, wall_clock, key_id, sig
+             FROM ops WHERE domain = 'task' ORDER BY lamport, site, op_id",
+        )
+        .expect("prepare");
+    rows.query_map([], |row| {
+        Ok(Op {
+            op_id: row.get(0)?,
+            lamport: row.get(1)?,
+            site: row.get(2)?,
+            domain: row.get(3)?,
+            target_kind: row.get(4)?,
+            target_id: row.get(5)?,
+            field: row.get(6)?,
+            op_type: row.get(7)?,
+            value: row.get(8)?,
+            author: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
+            wall_clock: row.get::<_, Option<String>>(10)?.unwrap_or_default(),
+            key_id: row.get(11)?,
+            sig: row.get(12)?,
+        })
+    })
+    .expect("query")
+    .collect::<Result<_, _>>()
+    .expect("read ops")
+}
+
+/// Inserts `ops` into v1's `ops` table.
+fn insert(conn: &Connection, ops: &[Op]) {
     for op in ops {
         conn.execute(
             "INSERT INTO ops(op_id, lamport, site, domain, target_kind, target_id, field, op_type,
@@ -112,10 +182,4 @@ fn workspace(root: &Path, replica: &str, sync: Option<&str>, ops: &[Op]) -> Path
         )
         .expect("insert op");
     }
-    conn.pragma_update(None, "user_version", 9)
-        .expect("user_version");
-    conn.pragma_update(None, "application_id", 4)
-        .expect("application_id");
-    drop(conn);
-    nxs
 }
