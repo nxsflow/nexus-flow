@@ -12,6 +12,7 @@
 use nocentraldb::{MemberId, Object, ObjectId, Space, Value};
 
 use super::order::{self, InFocus};
+use super::read::{count, serving};
 use super::{Goal, GoalError, GoalStatus, NewGoal};
 use crate::coordination_keys::{self, GOALS};
 use crate::id::SpaceId;
@@ -133,7 +134,8 @@ pub(super) async fn me(space: &Space) -> Result<(MemberId, MemberKind), GoalErro
         })
 }
 
-/// The goal `id` of the coordination space `space`, with its place among `in_focus`.
+/// The goal `id` of the coordination space `space`, with its place among `in_focus` and the
+/// number of this repository's tickets that serve it.
 pub(super) async fn read(
     opened: &Opened,
     space: &SpaceId,
@@ -148,7 +150,10 @@ pub(super) async fn read(
         })?;
     let mut goal = goal_of(&object)?;
     goal.position = order::position(in_focus, id);
-    goal.tickets = repository_held(opened).then_some(0);
+    if repository_held(opened) {
+        let target = nocentraldb::Reference::new(space.0, id);
+        goal.tickets = Some(count(serving(opened, target).await?.len()));
+    }
     Ok(goal)
 }
 

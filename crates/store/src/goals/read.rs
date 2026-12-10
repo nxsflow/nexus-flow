@@ -115,11 +115,14 @@ pub async fn show(opened: &Opened, text: &str) -> Result<GoalDetail, GoalError> 
 }
 
 /// The tickets of this repository that serve the goal `target`.
-async fn serving(opened: &Opened, target: Target) -> Result<Vec<nocentraldb::ObjectId>, GoalError> {
+pub(super) async fn serving(
+    opened: &Opened,
+    target: Target,
+) -> Result<Vec<nocentraldb::ObjectId>, GoalError> {
     tickets::serving(opened, target).await.map_err(from_ticket)
 }
 
-fn count(n: usize) -> u32 {
+pub(super) fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 

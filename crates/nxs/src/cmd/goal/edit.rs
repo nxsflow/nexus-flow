@@ -80,5 +80,7 @@ pub fn run(
     };
     let engine = crate::run_as::engine(dir, options)?;
     let goal = block_on(engine.goal_edit(&args.goal, edit))?;
-    Ok(Record::from(goal).by(Verb::Edit))
+    // Printed as `nxs goal show` prints it, with the tickets that serve the goal.
+    let shown = block_on(engine.goal(&goal.id))?;
+    Ok(Record::from(shown).by(Verb::Edit))
 }
