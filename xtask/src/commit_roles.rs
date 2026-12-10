@@ -28,14 +28,19 @@ const RECORD: char = '\u{1e}';
 /// The commits in `log` (the output of `git log` with [`LOG_FORMAT`]) that carry no `Role:`
 /// trailer with a value, as `<short sha> <subject>`, in the order git listed them. A commit
 /// authored before `landed` (Unix seconds), the moment the rule landed, is left out, and so is a
-/// merge commit (more than one parent), even when `git log --no-merges` listed it.
-pub fn missing_role(log: &str, landed: Option<i64>) -> Vec<String> {
+/// merge commit (more than one parent). `object_parents` gives a commit's parent count from the
+/// commit object itself; where it gives none, the `%P` field of the log counts.
+pub fn missing_role(
+    log: &str,
+    landed: Option<i64>,
+    object_parents: impl Fn(&str) -> Option<usize>,
+) -> Vec<String> {
     log.split(RECORD)
         .filter_map(|record| {
             let mut fields = record.trim_start_matches('\n').splitn(5, FIELD);
             let sha = fields.next().filter(|sha| !sha.is_empty())?;
-            let parents = fields.next().unwrap_or_default();
-            if parents.split_whitespace().count() > 1 {
+            let listed = fields.next().unwrap_or_default().split_whitespace().count();
+            if object_parents(sha).unwrap_or(listed) > 1 {
                 return None;
             }
             let authored = fields.next().and_then(|time| time.parse::<i64>().ok());
@@ -82,17 +87,35 @@ fn landed_on(root: &Path, base: &str) -> Result<Option<i64>> {
     Ok(times.lines().filter_map(|time| time.parse().ok()).min())
 }
 
+/// The number of `parent` lines in the commit object `sha`, read with `git cat-file -p`, which
+/// takes the object itself: no commit-graph file and no replace ref changes it. `None` when git
+/// cannot read the object.
+fn object_parents(root: &Path, sha: &str) -> Option<usize> {
+    let output = Command::new("git")
+        .current_dir(root)
+        .args(["--no-replace-objects", "-c", "core.commitGraph=false"])
+        .args(["cat-file", "-p", sha])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let header = text.split("\n\n").next().unwrap_or_default();
+    Some(header.lines().filter(|l| l.starts_with("parent ")).count())
+}
+
 /// Check every non-merge commit in `<base>..<head>` of the repository at `root` that no ref in
-/// `exclude` reaches and that was authored after the rule landed on `base`.
+/// `exclude` reaches and that was authored after the rule landed on `base`. Git lists every commit
+/// of the range, merges included; whether one is a merge is read from its commit object
+/// ([`object_parents`]), because the runner's git once listed a merge with one parent (#438).
 pub fn run(root: &Path, base: &str, head: &str, exclude: &[String]) -> Result<()> {
-    let mut args = vec![
-        "--no-merges".to_string(),
-        format!("--format={LOG_FORMAT}"),
-        format!("{base}..{head}"),
-    ];
+    let mut args = vec![format!("--format={LOG_FORMAT}"), format!("{base}..{head}")];
     args.extend(exclude.iter().map(|excluded| format!("^{excluded}")));
     let log = git_log(root, &args)?;
-    let missing = missing_role(&log, landed_on(root, base)?);
+    let missing = missing_role(&log, landed_on(root, base)?, |sha| {
+        object_parents(root, sha)
+    });
     if missing.is_empty() {
         println!("commit roles: every commit in {base}..{head} names its role");
         return Ok(());
@@ -132,7 +155,7 @@ mod tests {
             + "\n"
             + &record_with_parents("def5678", "786f0a5", "NEX-37: forgot the trailer", "");
         assert_eq!(
-            missing_role(&log, None),
+            missing_role(&log, None, |_| None),
             vec!["def5678 NEX-37: forgot the trailer"]
         );
     }
@@ -140,7 +163,7 @@ mod tests {
     #[test]
     fn a_commit_with_a_role_trailer_passes() {
         let log = record("abc1234", "NEX-37: check roles", "coder on NEX-37");
-        assert!(missing_role(&log, None).is_empty());
+        assert!(missing_role(&log, None, |_| None).is_empty());
     }
 
     #[test]
@@ -149,7 +172,7 @@ mod tests {
             + "\n"
             + &record("def5678", "NEX-37: forgot the trailer", "");
         assert_eq!(
-            missing_role(&log, None),
+            missing_role(&log, None, |_| None),
             vec!["def5678 NEX-37: forgot the trailer"]
         );
     }
@@ -157,7 +180,10 @@ mod tests {
     #[test]
     fn a_role_trailer_without_a_value_does_not_count() {
         let log = record("def5678", "NEX-37: empty role", "  \n");
-        assert_eq!(missing_role(&log, None), vec!["def5678 NEX-37: empty role"]);
+        assert_eq!(
+            missing_role(&log, None, |_| None),
+            vec!["def5678 NEX-37: empty role"]
+        );
     }
 
     #[test]
@@ -166,7 +192,7 @@ mod tests {
             + "\n"
             + &record_at("def5678", 300, "NEX-9: after the rule", "");
         assert_eq!(
-            missing_role(&log, Some(200)),
+            missing_role(&log, Some(200), |_| None),
             vec!["def5678 NEX-9: after the rule"]
         );
     }
