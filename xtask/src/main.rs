@@ -24,6 +24,8 @@ mod platforms;
 mod promotion_check;
 mod release_index;
 #[cfg(test)]
+mod release_ring_tests;
+#[cfg(test)]
 mod release_test_repo;
 #[cfg(test)]
 mod release_trigger_tests;
