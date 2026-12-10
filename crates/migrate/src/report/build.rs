@@ -165,7 +165,7 @@ pub(crate) async fn counts(
     }
     let tickets = space::run_tickets(opened, &run.id).await?;
     counts.tickets = tickets.len() as i64;
-    let members = space::members_of(opened, &run.member).await?;
+    let members = &run.members;
     let written = decisions::list_full(opened, &DecisionFilter::default())
         .await?
         .into_iter()

@@ -21,8 +21,11 @@ export const migration = {
       workspace: nc.string(),
       // The `replica_uuid` and `prefix` of the replica the run read.
       replica: nc.string(),
-      // The migration member's id.
+      // The id of the migration member the run writes through now.
       member: nc.string(),
+      // Every migration member the run wrote through: the one that started it, and each one a
+      // run carried on or a catch-up added (NXS-380).
+      members: nc.set(nc.string()),
       // RFC 3339.
       startedAt: nc.string(),
       endedAt: nc.string(),

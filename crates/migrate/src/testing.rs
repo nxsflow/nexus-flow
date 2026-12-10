@@ -42,21 +42,54 @@ pub fn log() -> Vec<Op> {
     ops
 }
 
+/// The log of [`other_v1_workspace`]: one item and one memory, none of them [`log`]'s.
+pub fn other_log() -> Vec<Op> {
+    let mut flow = Store::open_in_memory(1);
+    flow.set_wall_clock("2025-03-01T00:00:00Z");
+    flow.create_item("k2p9.aaaa", "chore", "Rotate the keys", "cy");
+    let mut memory = MemoryStore::open_in_memory(1);
+    memory.set_wall_clock("2025-03-02T00:00:00Z");
+    memory.remember("deploy", "Deploys run on Tuesdays.", "cy");
+    let mut ops = flow.export();
+    ops.extend(memory.export());
+    ops
+}
+
 /// Writes a v1 `issue-tracker` workspace bound to the stream `nxsflow-test` into `root/.nxs/`,
 /// holding [`log`], and returns the `.nxs/` folder.
 pub fn v1_workspace(root: &Path) -> PathBuf {
+    workspace(
+        root,
+        "site_id = 1\nprefix = \"6j6v\"\nreplica_uuid = \"0b5d6c1e-replica\"\n",
+        Some("stream_id = \"nxsflow-test\"\n"),
+        &log(),
+    )
+}
+
+/// Writes a second v1 `issue-tracker` workspace into `root/.nxs/`, bound to no stream and with a
+/// replica of its own, holding [`other_log`], as a workspace outside a repository that moves with
+/// `--from` (RFC 0008, "Workspaces outside a repository"), and returns the `.nxs/` folder.
+pub fn other_v1_workspace(root: &Path) -> PathBuf {
+    workspace(
+        root,
+        "site_id = 1\nprefix = \"k2p9\"\nreplica_uuid = \"other-replica\"\n",
+        None,
+        &other_log(),
+    )
+}
+
+fn workspace(root: &Path, replica: &str, sync: Option<&str>, ops: &[Op]) -> PathBuf {
     let nxs = root.join(".nxs");
     std::fs::create_dir_all(&nxs).expect("create .nxs/");
     let write = |file: &str, text: &str| std::fs::write(nxs.join(file), text).expect("write");
-    write(
-        "replica.toml",
-        "site_id = 1\nprefix = \"6j6v\"\nreplica_uuid = \"0b5d6c1e-replica\"\n",
-    );
+    write("replica.toml", replica);
     write("config.toml", "[flow]\nplugin = \"issue-tracker\"\n");
-    write("sync.toml", "stream_id = \"nxsflow-test\"\n");
+    if let Some(sync) = sync {
+        write("sync.toml", sync);
+    }
     let conn = Connection::open(nxs.join("db.sqlite")).expect("open db.sqlite");
     conn.execute_batch(SCHEMA_9).expect("schema");
-    insert(&conn, &log());
+    insert(&conn, ops);
     conn.pragma_update(None, "user_version", 9)
         .expect("user_version");
     conn.pragma_update(None, "application_id", 4)
