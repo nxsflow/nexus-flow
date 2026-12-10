@@ -82,7 +82,8 @@ pub fn set(root: &Path, new_version: &str) -> Result<()> {
 }
 
 /// `version check`: workspace version is plain SemVer, and every inheriting crate's
-/// `Cargo.lock` entry equals it. In tag mode additionally enforce `tag == v<version>`.
+/// `Cargo.lock` entry equals it. In tag mode additionally enforce that the tag is `v<version>` or
+/// `v<version>-beta.N`.
 pub fn check(root: &Path, opts: &CheckOpts) -> Result<()> {
     let version = workspace_version(root)?;
     parse_plain_semver(&version)
@@ -106,10 +107,16 @@ pub fn check(root: &Path, opts: &CheckOpts) -> Result<()> {
         let tag_version = tag
             .strip_prefix('v')
             .with_context(|| format!("release tag {tag:?} is malformed (expected v<version>)"))?;
-        parse_plain_semver(tag_version)
-            .with_context(|| format!("release tag {tag:?} is not v<plain-SemVer>"))?;
-        if tag != &expected {
-            bail!("tag {tag} does not match workspace version (expected {expected})");
+        // A beta of the workspace version is a release tag too (NXS-360); an alpha is not.
+        let parsed = crate::release_version::Version::parse(tag_version)
+            .with_context(|| format!("release tag {tag:?} is not vX.Y.Z or vX.Y.Z-beta.N"))?;
+        if let crate::release_version::Stage::Alpha(_) = parsed.stage {
+            bail!("tag {tag} is an alpha tag, not a beta or stable release tag");
+        }
+        if format!("v{}", parsed.plain()) != expected {
+            bail!(
+                "tag {tag} does not match workspace version (expected {expected} or a beta of it)"
+            );
         }
     }
     Ok(())
