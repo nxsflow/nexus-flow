@@ -126,6 +126,19 @@ enum Command {
         #[arg(long, default_value = "pm")]
         role: String,
     },
+    /// The promotion conditions of a stable `X.Y.Z` (NXS-360), as a Markdown table: the soak of
+    /// its latest beta, no open regression, the same product code since that beta, the audit, the
+    /// notes approved. Fails when a mechanical condition fails. `PROMOTION_CHECK_GH` and
+    /// `PROMOTION_CHECK_AUDIT` name commands run instead of gh and `cargo deny check advisories`.
+    PromotionCheck {
+        /// The version, `X.Y.Z`.
+        version: String,
+        /// Now, `YYYY-MM-DDTHH:MM:SSZ` (default: the clock).
+        #[arg(long)]
+        now: Option<String>,
+        #[arg(long, default_value = "origin")]
+        remote: String,
+    },
     /// Whether a pushed beta or stable tag may be published (NXS-360): its shape and version,
     /// that it is on `release/X.Y`, and for a stable a beta before it, the branch head, only notes
     /// and fragments changed since that beta, no fragment left, and the notes file. `release.yml`
@@ -468,6 +481,31 @@ fn main() -> Result<()> {
                 println!("cut: the manifests already say {}, no commit", opts.version);
             }
             println!("{}", done.next_steps);
+        }
+        Command::PromotionCheck {
+            version,
+            now,
+            remote,
+        } => {
+            let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+            let mut overrides: Vec<String> = ["PROMOTION_CHECK_GH", "PROMOTION_CHECK_AUDIT"]
+                .into_iter()
+                .filter(|n| env(n).is_some())
+                .map(str::to_owned)
+                .collect();
+            if now.is_some() {
+                overrides.push("--now".to_owned());
+            }
+            let opts = promotion_check::Opts {
+                version,
+                now: now.unwrap_or_else(promotion_check::now_utc),
+                remote,
+                gh: env("PROMOTION_CHECK_GH").unwrap_or_else(|| "gh".to_owned()),
+                audit: env("PROMOTION_CHECK_AUDIT"),
+                overrides,
+            };
+            promotion_check::run(&root, &opts)
+                .map_err(|e| anyhow::anyhow!("promotion-check: {e:#}"))?;
         }
         Command::VerifyTag {
             tag,

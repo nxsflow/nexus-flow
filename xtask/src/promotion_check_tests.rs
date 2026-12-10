@@ -17,7 +17,10 @@ impl Case {
         let repo = Repo::new("0.700.0");
         let origin = repo.origin();
         repo.fragment("a-break", "breaking", "NXS-1");
-        repo.write("release-notes/0.700.0.md", "# 0.700.0\n\nNXS-1 changes the store.\n");
+        repo.write(
+            "release-notes/0.700.0.md",
+            "# 0.700.0\n\nNXS-1 changes the store.\n",
+        );
         repo.commit("the notes PR");
         repo.git(&["switch", "-q", "-c", "release/0.700"]);
         repo.tag("v0.700.0-beta.1");
@@ -72,7 +75,10 @@ fn row(report: &Report, n: usize) -> (String, String) {
         .find(|l| l.starts_with(&format!("| {n} |")))
         .unwrap_or_else(|| panic!("no row {n}:\n{}", report.table));
     let cells: Vec<&str> = line.split(" | ").collect();
-    (cells[2].to_owned(), cells[3].trim_end_matches(" |").to_owned())
+    (
+        cells[2].to_owned(),
+        cells[3].trim_end_matches(" |").to_owned(),
+    )
 }
 
 #[test]
@@ -80,10 +86,7 @@ fn a_ripe_release_passes_every_mechanical_condition() {
     let case = Case::new();
     let report = case.check(&case.opts("2026-12-12T12:00:00Z"));
     let t = &report.table;
-    assert!(
-        t.contains("| # | Condition | Result | Evidence |"),
-        "{t}"
-    );
+    assert!(t.contains("| # | Condition | Result | Evidence |"), "{t}");
     let names: Vec<String> = t
         .lines()
         .filter(|l| l.starts_with("| ") && !l.starts_with("| #") && !l.starts_with("| ---"))
@@ -123,14 +126,20 @@ fn c1_the_soak_is_seven_days_of_a_published_beta() {
     let report = case.check(&case.opts("2026-12-18T12:00:00Z"));
     let (soak, evidence) = row(&report, 1);
     assert_eq!(soak, "FAIL");
-    assert!(evidence.contains("only 2d 0h ago (7d needed)"), "{evidence}");
+    assert!(
+        evidence.contains("only 2d 0h ago (7d needed)"),
+        "{evidence}"
+    );
     assert_eq!(report.failed, [1]);
 
     let mut opts = case.opts("");
     opts.gh = case.stub("gh-none", "release not found", 1);
     let (soak, evidence) = row(&case.check(&opts), 1);
     assert_eq!(soak, "FAIL");
-    assert!(evidence.contains("no GitHub release for v0.700.0-beta.1"), "{evidence}");
+    assert!(
+        evidence.contains("no GitHub release for v0.700.0-beta.1"),
+        "{evidence}"
+    );
 
     opts.gh = case.stub("gh-draft", "{\"publishedAt\":null}", 0);
     let (_, evidence) = row(&case.check(&opts), 1);
@@ -150,7 +159,10 @@ fn c1_without_a_beta_tag_nothing_soaked() {
     let report = case.check(&case.opts("2026-12-01T00:00:00Z"));
     let (soak, evidence) = row(&report, 1);
     assert_eq!(soak, "FAIL");
-    assert!(evidence.contains("no beta tag v0.700.0-beta.N"), "{evidence}");
+    assert!(
+        evidence.contains("no beta tag v0.700.0-beta.N"),
+        "{evidence}"
+    );
     assert_eq!(row(&report, 3).0, "FAIL");
 }
 
@@ -171,7 +183,9 @@ fn c3_the_product_code_is_the_beta_s() {
     let (same, evidence) = row(&report, 3);
     assert_eq!(same, "FAIL");
     assert!(
-        evidence.contains("since v0.700.0-beta.1 outside release-notes/ and changes/: crates/a/src/lib.rs"),
+        evidence.contains(
+            "since v0.700.0-beta.1 outside release-notes/ and changes/: crates/a/src/lib.rs"
+        ),
         "{evidence}"
     );
     assert_eq!(report.failed, [3]);
@@ -202,7 +216,9 @@ fn c5_every_breaking_change_is_in_the_notes() {
     let (notes, evidence) = row(&report, 5);
     assert_eq!(notes, "FAIL");
     assert!(
-        evidence.contains("changes/a-break.md (breaking): none of NXS-1 is in release-notes/0.700.0.md"),
+        evidence.contains(
+            "changes/a-break.md (breaking): none of NXS-1 is in release-notes/0.700.0.md"
+        ),
         "NXS-10 does not mention NXS-1: {evidence}"
     );
     assert_eq!(report.failed, [5]);
@@ -236,4 +252,14 @@ fn timestamps_are_read_as_utc() {
     assert_eq!(unix_seconds("2024-02-29T00:00:01Z"), Some(1_709_164_801));
     assert_eq!(unix_seconds("2026-12-20"), None);
     assert_eq!(unix_seconds("2026-13-01T00:00:00Z"), None);
+}
+
+#[test]
+fn now_is_written_as_it_is_read() {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let read = unix_seconds(&now_utc()).expect("now_utc writes YYYY-MM-DDTHH:MM:SSZ");
+    assert!((read - secs).abs() <= 2, "{read} vs {secs}");
 }
