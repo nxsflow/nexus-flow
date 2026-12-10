@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Was this push's tree already proven by a green, full pull_request run of ci.yml? (NXS-410)
 #
-# A merge into `v2` or `main` lands a commit whose tree is very often the tree the merged pull
+# A merge into `main` lands a commit whose tree is very often the tree the merged pull
 # request's last CI run tested: that run checked out the merge ref, the merge of the PR's head into
 # the current base, and the squash commit of an up-to-date PR has that same tree. Running the full
 # gate again on it, the hosted macOS lane included, re-answered a question already answered (25 % of
@@ -30,7 +30,7 @@
 # pull request, and every failure to ask GitHub. The step itself never fails on such a case; a
 # missing $GITHUB_OUTPUT (a broken workflow, not a verdict) is the one error.
 #
-# Only pushes to `v2` and `main` may be proven. A maintenance line (`release/<major>.<minor>`) runs
+# Only pushes to `main` may be proven. A maintenance line (`release/<major>.<minor>`) runs
 # in full: its push run is the release's own record, and its PRs are not trains.
 #
 # Bash 3.2 compatible, like docs-only.sh.
@@ -58,7 +58,7 @@ prove() {
     echo "full run: only a push may be proven (event '$event')"; return 1
   fi
   case "$ref" in
-    refs/heads/v2|refs/heads/main) ;;
+    refs/heads/main) ;;
     *) echo "full run: a push to $ref always runs in full"; return 1 ;;
   esac
   if [ -z "$sha" ] || [ -z "$repo" ]; then
