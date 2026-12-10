@@ -21,6 +21,7 @@ mod macos_tests;
 mod metadata;
 mod next_version;
 mod platforms;
+mod promotion_check;
 mod release_index;
 #[cfg(test)]
 mod release_test_repo;
