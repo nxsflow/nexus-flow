@@ -237,3 +237,88 @@ fn the_install_smoke_runs_v2s_nxs_on_beta_and_stable() {
         "the smoke refuses any other channel"
     );
 }
+
+fn env_text(v: &Value) -> String {
+    serde_yaml::to_string(&v["env"]).unwrap_or_default()
+}
+
+const RELEASE_SECRETS: &[&str] = &[
+    "secrets.NXF_MINISIGN_PRIVATE_KEY",
+    "secrets.NXF_MINISIGN_KEY_PASSWORD",
+];
+
+#[test]
+fn a_dry_run_signs_with_a_throwaway_key_and_never_reads_the_release_key() {
+    let wf = release();
+    let jobs = &wf["jobs"];
+    let meta = &jobs["meta"];
+    let (_, make) = step_running(meta, "minisign -G -W").expect("meta makes a throwaway key pair");
+    assert_eq!(text(&make["if"]), "steps.m.outputs.dry_run == 'true'");
+    for out in ["dry_pubkey", "dry_secret_key"] {
+        assert!(
+            text(&meta["outputs"][out]).contains("steps."),
+            "meta hands on {out}"
+        );
+    }
+    // The release secret key is read only by a step that never runs in a dry run.
+    for (id, job) in jobs.as_mapping().unwrap() {
+        for s in steps(job) {
+            let env = env_text(&s);
+            if RELEASE_SECRETS.iter().any(|k| env.contains(k)) {
+                assert!(text(&s["if"]).contains(NOT_DRY), "{}: {s:?}", text(id));
+            }
+        }
+    }
+    let publish = &jobs["publish"];
+    let dry_sign = steps(publish)
+        .into_iter()
+        .find(|s| {
+            text(&s["run"]).contains("minisign -S -H")
+                && env_text(s).contains("needs.meta.outputs.dry_secret_key")
+        })
+        .expect("a dry run signs with the throwaway secret key");
+    assert_eq!(
+        text(&dry_sign["if"]),
+        "needs.meta.outputs.dry_run == 'true'"
+    );
+    // The key compiled into nxs and the key the signatures are verified with are the throwaway
+    // one in a dry run and the release key otherwise, chosen in a step, never by a fallback.
+    for job in ["build", "publish"] {
+        assert!(
+            !env_text(&jobs[job]).contains("NXF_MINISIGN_PUBKEY"),
+            "{job} sets no key for every step at once"
+        );
+        let (_, choose) = step_running(&jobs[job], "NXF_MINISIGN_PUBKEY=")
+            .unwrap_or_else(|| panic!("{job} chooses the public key"));
+        let env = env_text(&choose);
+        assert!(
+            env.contains("needs.meta.outputs.dry_pubkey")
+                && env.contains("vars.NXF_MINISIGN_PUBKEY"),
+            "{job}: {env}"
+        );
+        assert!(text(&choose["run"]).contains("GITHUB_ENV"));
+    }
+    let (choose_at, _) = step_running(&jobs["build"], "NXF_MINISIGN_PUBKEY=").unwrap();
+    let (build_at, _) = step_running(&jobs["build"], "-p nxs --bin nxs").unwrap();
+    assert!(choose_at < build_at);
+}
+
+#[test]
+fn every_run_checks_the_release_public_key_is_well_formed() {
+    let wf = release();
+    let meta = &wf["jobs"]["meta"];
+    let (_, check) =
+        step_running(meta, "base64 -d").expect("meta checks NXF_MINISIGN_PUBKEY's shape");
+    assert!(env_text(&check).contains("vars.NXF_MINISIGN_PUBKEY"));
+    assert!(text(&check["if"]).is_empty(), "it runs in a dry run too");
+    assert!(
+        text(&check["run"]).contains("42"),
+        "a minisign public key is 42 bytes"
+    );
+    for s in steps(meta) {
+        assert!(
+            !env_text(&s).contains("secrets."),
+            "meta reads no secret: {s:?}"
+        );
+    }
+}
