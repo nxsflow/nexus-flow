@@ -5,11 +5,15 @@
 //! NXS-389: a run begun, or carried on, returns only once the device holds the run as its member
 //! wrote it, so a run that stops at any point after it returns is one the device holds on disk,
 //! and the next run carries it on.
+//!
+//! NXS-425: a run ends only once the device holds the run's state as its member wrote it, not
+//! only the run's records: the device can hear of the records before it hears of the change that
+//! ends the run.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{begin, carry_on, pause, settle, Begin, CarryOn};
+use super::{begin, carry_on, pause, received, settle, written, Begin, CarryOn, RunError, WAIT};
 use crate::members::tests::{block_on, data_dir, keys, scratch};
 use crate::migration::replay;
 use crate::opened::{self, Opened};
@@ -142,4 +146,35 @@ fn a_run_carried_on_returns_only_once_the_device_holds_its_new_member() {
         .find(|r| r.id == id)
         .map(|r| r.member);
     assert_eq!(held, Some(member), "the device holds the run's new member");
+}
+
+#[test]
+fn the_device_holds_the_run_only_once_it_holds_the_runs_state() {
+    let base = scratch("migration-run-state-held");
+    let data = data_dir(&base.join("data"));
+    let repo = base.join("repo");
+    block_on(init(&repo, &data, keys(&data))).unwrap();
+    let mut run = block_on(begin(&repo, &data, keys(&data), begin_run("run-1"))).unwrap();
+    let id = run.run().to_owned();
+
+    // The member ends the run while the relay has not heard of it: the device holds every record
+    // of the run, has folded all the relay holds, and still holds the run as replaying.
+    pause(&run.writer);
+    block_on(replay::set_state(run.writer(), &id, "complete")).unwrap();
+    let written = block_on(written(run.writer(), &id)).unwrap();
+    let waited = block_on(received(&mut run.device, &id, &written, WATCH));
+    assert!(
+        matches!(waited, Err(RunError::TimedOut(_))),
+        "the device does not hold the run before it holds its state: {waited:?}"
+    );
+    assert_eq!(state(&run.device, &id).as_deref(), Some("replaying"));
+
+    block_on(run.writer.db().sync().resume());
+    block_on(settle(&mut run.writer)).unwrap();
+    block_on(received(&mut run.device, &id, &written, WAIT)).unwrap();
+    assert_eq!(
+        state(&run.device, &id).as_deref(),
+        Some("complete"),
+        "the device holds the run once it holds the state the member wrote"
+    );
 }
