@@ -329,6 +329,7 @@ jobs:
           [ -n "${key//[[:space:]]/}" ] \
             || { echo "::error::no public key to compile in ($which is empty): an nxs built without one refuses every self-update"; exit 1; }
           echo "NXF_MINISIGN_PUBKEY=$(printf '%s\n' "$key" | grep -v '^untrusted comment:' | tr -d '[:space:]')" >> "$GITHUB_ENV"
+          echo "NXF_MINISIGN_KEY_NAME=$which" >> "$GITHUB_ENV"
           echo "compiling in $which"
 
       # The version being released, into this checkout only; nothing here is committed (NXS-356).
@@ -362,14 +363,14 @@ jobs:
 
       # The key the binary carries is the one the publish job's self-verify checks every signature
       # against.
-      - name: The binary carries the release public key
+      - name: The binary carries the public key compiled in
         env:
           BIN: ${{ steps.build.outputs.bin }}
         run: |
           set -euo pipefail
           key="$(printf '%s\n' "$NXF_MINISIGN_PUBKEY" | grep -v '^untrusted comment:' | tr -d '[:space:]')"
-          grep -aqF "$key" "$BIN" || { echo "::error::$BIN does not carry NXF_MINISIGN_PUBKEY"; exit 1; }
-          echo "$BIN carries the release public key"
+          grep -aqF "$key" "$BIN" || { echo "::error::$BIN does not carry $NXF_MINISIGN_KEY_NAME"; exit 1; }
+          echo "$BIN carries $NXF_MINISIGN_KEY_NAME"
 
       - name: The binary reports the release version
         if: matrix.platform == 'linux-x86_64'
