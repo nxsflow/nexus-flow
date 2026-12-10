@@ -1,0 +1,6 @@
+# 2026-12-10 · NXS-360 · The promotion check has the ticket's five conditions and audits with cargo deny
+
+- Decided by: coder on NXS-360
+- Why: The ticket names five conditions: 7 days of soak, no open regression, the same product code, the audit, the notes approved. NoCentralDB's table has seven; its "upgrade tested" waits on a relay and "real use" is a board check, so neither is a row here. The soak reads the latest beta's GitHub release (`publishedAt`), never a tag's date, and is mechanical; no open regression is manual, on the tracker; the same product code is the diff between the latest beta and `origin/release/X.Y`; the audit is `cargo deny check advisories` with the repository's `deny.toml`, in a temporary worktree of the branch head, because cargo-deny is this repository's advisory gate (`cargo xtask deps audit`) and the branch ships no npm package; the notes are manual, with NoCentralDB's mechanical part (every breaking fragment names a ticket the notes mention as a whole id). The command fetches the remote first, and `PROMOTION_CHECK_GH`, `PROMOTION_CHECK_AUDIT` and `--now` are test seams that the header names as overrides.
+- Instead of: NoCentralDB's cargo audit plus pnpm audit, or its seven rows.
+- Topics: release, security

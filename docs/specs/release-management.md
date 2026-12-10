@@ -10,8 +10,8 @@
 > updater are owned by **`nxsflow-landing-page`** (`cyb7.rhb5`/`cyb7.qe0q`); `site/` had already
 > gone with the nxsflow.com migration (`6j6v.0a6p`).
 >
-> **What this repo still owns is the RELEASE, not the delivery:** `release.yml`, `promote.yml`,
-> `publish-content.yml` and the two publish/promote scripts. They address the far side purely by
+> **What this repo still owns is the RELEASE, not the delivery:** `release.yml`,
+> `publish-content.yml` and the publish script. They address the far side purely by
 > convention — a role named `nxs-<env>-release` and a bucket named `nxs-<env>-artifacts-<account>`,
 > both built at run time from `secrets.NXS_<ENV>_ACCOUNT_ID` — which is why the account move
 > reached them without a single edit, and why they survived the teardown untouched.
@@ -507,37 +507,50 @@ build."), plus a note about the install command and the promotion mechanism. All
 are additionally attached to the GitHub release (`gh release upload`) — GitHub is the
 showcase, AWS the delivery.
 
-### 5.5 Promotion (`promote.yml` + `promote-release.sh`, 1:1 adaptation)
+### 5.5 Beta and stable from `release/X.Y` (NXS-360)
 
-Trigger: the GitHub event `release: released` (the pre-release is flipped to "latest" — the
-only way the event can fire, because tag builds are always pre-releases). The defensive
-guard on `prerelease == false && draft == false` remains.
+Since NXS-350 (F3) a beta and a stable come only from a release branch `release/X.Y`, as at
+NoCentralDB; `main` keeps producing alphas (`alpha.yml`). There is no promotion copy any more:
+`promote.yml` and `promote-release.sh` are gone, and a stable is built and published from its own
+tag, because its binary reports `X.Y.Z` where its last beta's reports `X.Y.Z-beta.N`. The rules
+below keep its product code exactly that beta's.
 
-Flow (identical to the reference, only n platforms instead of 2-into-1):
-
-1. `head-object` guards: **all** platform tarballs **and** `.minisig` sidecars must exist in
-   the beta ring (distinguish 404 vs. 403!).
-2. Server-side copy `download/beta/<v>/…` → `download/stable/<v>/…` (bytes & signatures
-   unchanged).
-3. Aggregate stable notes: `prev-stable` from the **committed feed** (not from the
-   S3 manifest — the reference learned that it can come back empty),
-   `aggregate <prev> <v>`. The output is a **curated draft, not final copy**: `unreleased`-flagged
-   items are already filtered out mechanically (§4.2); the promoter then strikes any remaining
-   intra-window introduce-then-fix churn — **prefer** flagging it `unreleased` over hand-editing,
-   since flags survive a re-promote while hand-edits to the rendered `notes.{en,de}` do not —
-   condenses multiple beta refinements of one feature into a single stable line, and phrases for a
-   stable audience before publishing.
-4. Rewrite `manifests/stable.json`, promote the feed + publish to S3.
-5. Carry the regenerated feed to its line **through a pull request** (6j6v.exga): the commit goes
-   to its own branch `release-notes/promote-v<v>`, and `promote.yml` opens a PR against the line
-   (`main`, or `release/x.Y` for a backport), labelled `skip-changelog`. `main` carries a ruleset
-   with no bypass ("every change through a pull request"), so the old direct push was rejected and,
-   being best-effort, left main's feed silently without the stable entry. Failing to open the PR now
-   fails the job; the promotion itself has landed by then. **Owner step:** a PR opened by a workflow
-   starts no workflows, so its required checks run only after the owner closes and re-opens it; then
-   the owner merges. That merge is a human push touching `release-notes.json`, and it fires
-   `publish-content.yml`, which refreshes the public changelog. The job summary prints the three
-   commands.
+1. **The cut.** After the owner approved a beta and the notes PR merged into `main`, pm runs
+   `cargo xtask cut X.Y.0 --from <merge commit of the notes PR> --push`. It creates `release/X.Y`
+   there (a branch that exists locally or on `origin` is refused) and sets the manifests to `X.Y.0`
+   in a worktree of its own, committing only when they change. A patch `X.Y.Z` (`Z > 0`) is cut on
+   the head of the existing branch, which must equal `origin`'s. The cut prints the next steps: the
+   PR on `main` that raises it to `X.(Y+1).0` (`cargo xtask version set`, label `skip-changes`), so
+   the alphas on `main` sort above the line, and the beta tag.
+2. **The tags.** pm sets `vX.Y.Z-beta.N` on the branch after the owner's approval; the owner sets
+   `vX.Y.Z` after confirming the stable notes. Both are admins-only tags (NXS-423).
+3. **The tag check.** `release.yml`'s `meta` job runs `cargo xtask verify-tag --tag <tag> --commit
+   <sha>` before anything is built, with NoCentralDB's eight rules: the tag is `vX.Y.Z` or
+   `vX.Y.Z-beta.N` (V1); `X.Y.Z` is the workspace version at the commit (V2); the commit is on
+   `origin/release/X.Y` (V3); a stable has a beta (V4), sits at the branch head (V5), has only
+   `release-notes/` and `changes/` changed since its last beta (V6) and no fragment left in
+   `changes/` (V7); and `release-notes/X.Y.Z.md` exists (V8). Its answer decides the channel.
+   `pr-checks`' version check takes a beta tag of the workspace version as well as `vX.Y.Z`.
+4. **Publishing.** A beta goes to the S3 channel `beta` (`download/beta/X.Y.Z-beta.N/`,
+   `manifests/beta.json`) and becomes a GitHub prerelease; a stable goes to `stable`
+   (`download/stable/X.Y.Z/`, `manifests/stable.json`) and becomes the latest GitHub release. The
+   body of both is `release-notes/X.Y.Z.md` (NXS-359). `publish-release.sh` refuses any other
+   channel. A beta refreshes the staging content, a stable the public content.
+5. **The commit back.** After either, the job `commit-back` runs `cargo xtask commit-back --tag
+   <tag> --date <day>` in a checkout of `main`: the entry of the tag in `release-notes/index.json`,
+   and for a stable `release-notes/X.Y.Z.md` as tagged and the removal of the fragments the stable
+   shipped (those deleted on the branch since its merge base with `main`, and only where `main`'s
+   copy has the content that shipped). `main` takes every change through a pull request, so the
+   job pushes `release-notes/commit-back-<tag>` and opens a PR with the label `skip-changes`.
+   **Owner step:** a PR opened by a workflow starts no workflows; close and re-open it, wait for
+   the checks, merge. The job summary prints the commands. When the job fails, run the same command
+   by hand in a fresh checkout of `main` and open the PR yourself.
+6. **The promotion check.** Before pm proposes a stable, `cargo xtask promotion-check X.Y.Z` prints
+   the conditions table: (1) the latest beta's GitHub release is at least 7 days old; (2) no open
+   regression, on the tracker (manual); (3) the product code on `origin/release/X.Y` is the latest
+   beta's; (4) `cargo deny check advisories` is clean on the branch head; (5) the notes are
+   approved (manual), and every breaking fragment's ticket is in the notes. A mechanical condition
+   that fails makes it fail. pm pastes the table into the proposal to the owner.
 
 ### 5.6 Container image for `nxf-relay` — **specified, deliberately not built yet**
 
@@ -728,8 +741,7 @@ prerendered, EN + `/de`, no router — the reasons documented there hold unchang
 | `version-check.yml` | PR, main, `release/<major>.<minor>`, tags `v*` | `cargo xtask version check` — consistency + tag match, fail-closed (per line too) |
 | `changelog-check.yml` | PR (+`labeled`/`unlabeled`) | fragment requirement, waived by itself when nothing the PR touches ships, opt-out `skip-changelog`; plus the explicit `facade:` verdict when the diff touches a consumed surface (§4.2, `6j6v.gmjd`) |
 | `facade-semver.yml` | PR, main, `release/<major>.<minor>`, tags `v*` | `cargo xtask facade semver-check` — public-API SemVer gate over all three consumed surfaces, `nexus-flow-facade`/`nexus-chat`/`nexus-memory` (patch never breaks); fail-closed on a patch bump, report-only on a feature PR / minor; runs per line (§4.3) |
-| `release.yml` | tag `v*` (prod) / dispatch (staging) | **`ci-green` gate** → matrix build, sign, GitHub pre-release, S3 publish, beta manifest, GHCR image. The gate DEMANDS a green `ci.yml` run for the tagged commit (`push`/`workflow_dispatch` only — a `pull_request` run skips the release profile) and never tests the tree itself; no green run ⇒ red release. It replaced a `test` job that re-ran `cargo test --all` and `cargo test --all --release` on a commit CI had just tested — 21m28 of a 31m52 release on v0.51.0 (6j6v.31rs). Script: `.github/scripts/require-green-ci.sh`, hermetically tested by `tests/require-green-ci.test.sh`. |
-| `promote.yml` | `release: released` | beta→stable: S3 copy, stable manifest, notes aggregate, feed PR (owner re-opens + merges), image retag; **line-aware** — promotes from `main` or, for a backport, the release's `release/x.Y` line |
+| `release.yml` | tag `vX.Y.Z-beta.N` / `vX.Y.Z` (prod), not alpha tags / dispatch (dry run or staging) | **`verify-tag`** (§5.5) → **`ci-green` gate** → matrix build, sign, S3 publish to the tag's channel, GitHub prerelease (beta) or latest release (stable), `commit-back` PR to `main`. The gate DEMANDS a green `ci.yml` run for the tagged commit (`push`/`workflow_dispatch` only — a `pull_request` run skips the release profile) and never tests the tree itself; no green run ⇒ red release. It replaced a `test` job that re-ran `cargo test --all` and `cargo test --all --release` on a commit CI had just tested — 21m28 of a 31m52 release on v0.51.0 (6j6v.31rs). Script: `.github/scripts/require-green-ci.sh`, hermetically tested by `tests/require-green-ci.test.sh`. |
 
 **SIX ROWS USED TO STAND HERE AND THE FILES ARE GONE.** `staging-gate.yml`, `infra-staging.yml`,
 `infra-staging-release.yml`, `infra-prod.yml` and `infra-ci.yml` were deleted with the infra
@@ -756,30 +768,27 @@ This table was never exhaustive and is less so now; `.github/workflows/` is the 
 
 ## 10. Release runbook (short version)
 
-1. `cargo xtask version set <v>` → bump + fragments→feed; commit
-   (`chore(release): v<v>`), PR to `main`, `version-check` green, merge.
-2. **Wait for CI on the merge commit to go green**, then
-   `git tag -a v<v> -m "v<v>" && git push origin v<v>` → `release.yml`: matrix build,
-   GitHub pre-release (beta ring), S3 `download/beta/<v>/`, `manifests/beta.json`.
-
-   The wait is new and it is the whole point of 6j6v.31rs: `release.yml` no longer runs the test
-   suite a second time, it READS the verdict of the `ci.yml` run for that exact commit. Tagging the
-   instant the merge lands does not skip anything — the `ci-green` job simply waits for that run
-   instead, and the release takes just as long as it used to. Tagging once CI is green is what
-   turns the gate into a few seconds. Either way it is fail-closed: no green run for the commit,
-   red release, never a fallback test run.
+1. **Notes.** `cargo xtask draft-notes X.Y.Z` drafts `release-notes/X.Y.Z.md`; pm curates it in a
+   PR to `main`, and the owner approves the beta.
+2. **Cut and beta.** `cargo xtask cut X.Y.0 --from <merge commit of the notes PR> --push`, then the
+   raise of `main` and `git tag vX.Y.0-beta.1 release/X.Y && git push origin vX.Y.0-beta.1`
+   (§5.5). **Wait for CI on the branch head to go green** first: `release.yml` reads the verdict of
+   the `ci.yml` run for that exact commit (the `ci-green` gate, 6j6v.31rs) and never tests the tree
+   itself, so a tag pushed earlier only waits; no green run ⇒ red release. A fix on the line goes
+   to `release/X.Y` in a PR, then the next `vX.Y.Z-beta.N`.
 3. **Dogfood on beta**: `nxs self-update --channel beta` (we use nexus-flow ourselves —
-   the engine eats its own tail, vision §Phases).
-4. **Promote**: open the GitHub release, deselect "Set as pre-release", set "Set as latest"
-   → `promote.yml` copies the same bytes to stable and opens the feed PR. **Then** close and re-open
-   that PR (its checks do not start otherwise), wait for them, and merge it (§5.5 step 5).
+   the engine eats its own tail, vision §Phases). Merge the `commit-back` PR of each beta.
+4. **Stable.** `cargo xtask promotion-check X.Y.Z`; pm proposes the stable with its table. The
+   final notes PR on `release/X.Y` removes the fragments and curates the notes
+   (`cargo xtask draft-notes X.Y.Z --stable`); the owner confirms them and tags `vX.Y.Z` on the
+   branch head. Merge its `commit-back` PR.
 5. **Broken?** `enabled:false` into the affected channel manifest (kill switch, immediate), fix
    forward as `<v+1>`; stable simply skips the broken version.
 
 For a **security backport to a previous minor line** (not fix-forward on the current line), follow
 the backport runbook, `docs/specs/maintenance-and-backports.md` (§4.5 policy: N-2, grace ~6 weeks)
-— `release/x.Y` branch → patch tag `x.Y.z+1` → beta→stable on the line, with the same gates per
-line.
+— `cargo xtask cut x.Y.z+1` on the `release/x.Y` branch → its beta and stable tags on the line,
+with the same gates per line.
 
 ### 10.1 Rehearsing a change to the release chain itself (two dispatches)
 

@@ -26,10 +26,10 @@ name: pr-checks
 #     version equals the last tag (axis "none") and it only reports; it fails closed on the
 #     version-bump PR and on the `v*` tag, where the bump axis is known. It also runs on a push to
 #     `main` or a maintenance line: the contract holds PER LINE.
-#   - version check, on a `v*` tag only: the tag equals `v<workspace version>`, and every crate that
-#     inherits the workspace version has it in Cargo.lock. `release.yml` builds betas and stables
-#     from such a tag with the version Cargo.toml carries, so this still guards what a release from
-#     main ships. The pull-request half of version-check (the same consistency on every PR) is
+#   - version check, on a `v*` tag only: the tag is `v<workspace version>` or a beta of it,
+#     `v<workspace version>-beta.N` (NXS-360), and every crate that inherits the workspace version
+#     has it in Cargo.lock. `release.yml` builds betas and stables from such a tag on `release/X.Y`,
+#     after `cargo xtask verify-tag` has held it to the same version and more. The pull-request half of version-check (the same consistency on every PR) is
 #     retired with v1's release process: `version set` writes manifest and lock together, NXS-350's
 #     `changes` replaces the changelog it fed, and an alpha writes its version from its own tag.
 #
