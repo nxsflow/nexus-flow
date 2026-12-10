@@ -4,10 +4,12 @@
 //! epics and unresolved dependencies runs in memory ([`crate::derived::focus`]). A reader without
 //! a copy of the coordination space gets no focus at all, `null`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nocentraldb::{Object, ObjectId, Reference as Target, Value};
 
+use super::create::repository;
+use super::keys::TICKETS;
 use super::refs::{REFERENCES, SERVES};
 use super::summary::{derive, links, text};
 use super::{Focus, FocusGoal, TicketError};
@@ -94,6 +96,27 @@ pub(super) async fn serves(
         }
         if let Some(ticket) = reference.get::<ObjectId>("ticket")? {
             tickets.push(ticket);
+        }
+    }
+    Ok(tickets)
+}
+
+/// The tickets of the repository space of `opened` that serve the goal `target`, each once, and
+/// none that is deleted or archived: the tickets `list` gives for the goal (RFC 0005, "Reading
+/// \"the tickets that serve this goal\"").
+pub(crate) async fn serving(opened: &Opened, target: Target) -> Result<Vec<ObjectId>, TicketError> {
+    let (space, _) = repository(opened)?;
+    let mut seen = HashSet::new();
+    let mut tickets = Vec::new();
+    for id in serves(opened, &space, target).await? {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(object) = opened.get(&space, TICKETS, id).await? else {
+            continue;
+        };
+        if !object.deleted() && text(&object, "archivedAt")?.is_none() {
+            tickets.push(id);
         }
     }
     Ok(tickets)

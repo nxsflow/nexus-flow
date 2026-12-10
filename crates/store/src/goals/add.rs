@@ -148,18 +148,16 @@ pub(super) async fn read(
         })?;
     let mut goal = goal_of(&object)?;
     goal.position = order::position(in_focus, id);
-    goal.tickets = tickets(opened);
+    goal.tickets = repository_held(opened).then_some(0);
     Ok(goal)
 }
 
-/// The number of this repository's tickets that serve a goal just added: none, with a repository
-/// space held, and unknown without one.
-fn tickets(opened: &Opened) -> Option<u32> {
+/// Whether the database holds a repository space, whose tickets may serve a goal.
+pub(super) fn repository_held(opened: &Opened) -> bool {
     opened
         .spaces()
         .iter()
         .any(|(id, space)| space.is_some() && opened.kind(id) == Some(SpaceKind::Repository))
-        .then_some(0)
 }
 
 /// A goal as its object holds it; a goal without a status reads as `later`.

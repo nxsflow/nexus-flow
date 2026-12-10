@@ -1,13 +1,15 @@
 //! Goals in the coordination space (RFC 0005): `add` writes a goal with a key minted for it,
 //! `later`, `focus` at a place in the order, or `proposed` for an agent; `status` changes a
 //! goal's status and `edit` its text or its place in the order, each writing that goal alone;
-//! `rank` computes the ranks of the goals in focus; `refs` resolves a goal a ticket serves.
+//! `list` and `show` read the goals and the tickets that serve them; `rank` computes the ranks of
+//! the goals in focus; `refs` resolves a goal a ticket serves.
 
 mod add;
 mod edit;
 mod error;
 mod order;
 pub mod rank;
+mod read;
 pub(crate) mod refs;
 mod status;
 #[cfg(test)]
@@ -17,5 +19,9 @@ mod types;
 pub use add::add;
 pub use edit::edit;
 pub use error::GoalError;
+pub use read::{list, show};
 pub use status::{person_rule, status};
-pub use types::{Goal, GoalEdit, GoalPlace, GoalStatus, NewGoal, NotAGoalStatus, StatusChange};
+pub use types::{
+    Goal, GoalDetail, GoalEdit, GoalFilter, GoalPlace, GoalStatus, GoalTicket, NewGoal,
+    NotAGoalStatus, StatusChange,
+};
