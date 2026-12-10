@@ -21,6 +21,8 @@ mod next_version;
 mod platforms;
 mod release_index;
 #[cfg(test)]
+mod release_test_repo;
+#[cfg(test)]
 mod release_trigger_tests;
 mod release_version;
 #[cfg(test)]
@@ -34,6 +36,7 @@ mod sdk_boundary;
 mod sdk_pin;
 mod set_version;
 mod truth;
+mod verify_tag;
 mod version;
 
 use std::path::PathBuf;
