@@ -8,6 +8,7 @@ mod init;
 pub mod install;
 pub mod merge_gate;
 mod migrate;
+pub mod release_notes;
 mod requests;
 mod status;
 mod tickets;
