@@ -17,6 +17,10 @@ The curated release notes of nexus-flow, in English (NXS-350, NXS-359).
 
 An alpha has no file here: its notes are the raw fragments (`cargo xtask next-version --notes`).
 
+`nxs` embeds every `X.Y.Z.md` here when it is built, and `nxs release-notes [VERSION]` prints them
+(NXS-415): the installed version's notes without an argument, `--md` for the file as is, `--json`
+for `{version, ring, markdown}`.
+
 ## Drafting
 
 `cargo xtask draft-notes X.Y.Z` drafts the file from the fragments under `changes/`; a person
