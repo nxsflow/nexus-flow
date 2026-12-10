@@ -113,6 +113,25 @@ jobs:
           git fetch --no-tags origin "$BASE_REF"
           git fetch --no-tags origin main
 
+      # ONE-OFF DIAGNOSIS (NXS-359, for #438): what the runner's git says about the merge commit
+      # 6631518 that the old check flagged. Removed again before this PR merges.
+      - name: "Diagnosis: the parents of #438's merge commit on the runner"
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          set -x
+          git --version
+          git fetch --no-tags origin carstenkoch/nxs-413-rework-releaseyml-and-installsh || true
+          git cat-file -p 6631518 | grep '^parent' || true
+          git log -1 --format='%P' 6631518 || true
+          git -c core.commitGraph=false log -1 --format='%P' 6631518 || true
+          git log --no-merges --format='%h %P %s' "origin/v2..6631518" ^origin/main || true
+          git -c core.commitGraph=false log --no-merges --format='%h %P %s' "origin/v2..6631518" ^origin/main || true
+          ls -la .git/objects/info/ .git/objects/info/commit-graphs 2>/dev/null || true
+          cat .git/shallow 2>/dev/null || echo "no .git/shallow"
+          git replace -l || true
+          git config --list --show-origin | grep -iE 'graph|replace|shallow|graft' || true
+
       - name: Every commit carries a Role trailer
         if: >-
           !cancelled() && github.event_name == 'pull_request'
