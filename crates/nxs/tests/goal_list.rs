@@ -269,3 +269,20 @@ fn the_same_local_copy_prints_the_same_bytes_as_the_golden_files() {
     assert_eq!(stdout(&show), golden("goal-show.json", &fills));
     assert_eq!(stdout(&show_md), golden("goal-show.md", &fills));
 }
+
+#[test]
+fn status_and_edit_print_the_goal_with_its_tickets_as_show_does() {
+    let repo = Repo::new("goal-status-edit-tickets");
+    let goal = repo.goal("Ship v2", &[]);
+    repo.ticket("Serves it", &goal);
+
+    let status = repo.ok(&["goal", "status", &goal, "focus", "--comment", "Now"]);
+    let after_status = repo.ok(&["goal", "show", &goal]);
+    let edited = repo.ok(&["goal", "edit", &goal, "--title", "Ship v2 soon"]);
+    let after_edit = repo.ok(&["goal", "show", &goal]);
+
+    assert_eq!(status["tickets"].as_array().map(Vec::len), Some(1));
+    assert_eq!(status, after_status);
+    assert_eq!(edited["tickets"].as_array().map(Vec::len), Some(1));
+    assert_eq!(edited, after_edit);
+}

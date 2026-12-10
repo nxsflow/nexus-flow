@@ -250,3 +250,32 @@ fn show_of_a_goal_the_space_does_not_hold_is_goal_not_found() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn goal_status_and_goal_edit_count_the_tickets_that_serve_the_goal() {
+    let repo = Repo::new("engine-goal-status-tickets");
+    let goal = repo.add("Ship v2", None);
+    repo.ticket("Serves it", &[&goal]);
+    let engine = repo.engine();
+
+    let set = block_on(engine.goal_status(
+        &goal,
+        StatusChange {
+            status: GoalStatus::Focus,
+            place: None,
+            comment: None,
+        },
+    ))
+    .unwrap();
+    let edited = block_on(engine.goal_edit(
+        &goal,
+        nexus_flow_facade::GoalEdit {
+            title: Some("Ship v2 soon".to_owned()),
+            ..Default::default()
+        },
+    ))
+    .unwrap();
+
+    assert_eq!(set.tickets, Some(1));
+    assert_eq!(edited.tickets, Some(1));
+}
