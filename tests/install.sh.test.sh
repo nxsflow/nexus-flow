@@ -4,8 +4,8 @@
 # Two layers, no network and no AWS:
 #   A. platform_for — the pure uname→platform mapping, sourced in library mode.
 #   B. a full pinned install against a LOCAL static file server (python3 http.server), with a
-#      throwaway minisign key, covering: happy path, idempotency, no nxf-relay, and the
-#      two fail-closed gates (sha256 mismatch, bad minisign signature).
+#      throwaway minisign key, covering: happy path (v2's `nxs` alone), idempotency, no
+#      nxf-relay, and the two fail-closed gates (sha256 mismatch, bad minisign signature).
 #
 # The `/latest` 302 path is deliberately NOT mocked here — it is verified for real against the
 # live staging domain (see the PR / ticket notes). This harness stays hermetic so it can gate CI.
@@ -23,8 +23,10 @@ bad()  { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; }
 check(){ if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected [$3], got [$2])"; fi; }
 assert_file(){   if [ -x "$1" ]; then ok "$2"; else bad "$2"; fi; }
 refute_file(){   if [ ! -e "$1" ]; then ok "$2"; else bad "$2"; fi; }
-# A persona is a symlink whose target is exactly `nxs` (multicall, nexus-flow-5jz.7).
-assert_persona_link(){ if [ -L "$1" ] && [ "$(readlink "$1")" = "nxs" ] && [ -x "$1" ]; then ok "$2"; else bad "$2"; fi; }
+# v1's entry point left by a v1 install: a symlink whose target is exactly `nxs`, which v2's `nxs`
+# answers as retired (RFC 0008, "The installed base").
+assert_v1_link(){ if [ -L "$1" ] && [ "$(readlink "$1")" = "nxs" ] && [ -x "$1" ]; then ok "$2"; else bad "$2"; fi; }
+refute_any(){ if [ ! -e "$1" ] && [ ! -L "$1" ]; then ok "$2"; else bad "$2"; fi; }
 
 # --- Layer A: pure platform_for ---------------------------------------------------------------
 #
@@ -95,21 +97,18 @@ SRVROOT="$WORK/srv"
 DLDIR="$SRVROOT/download/$CHANNEL/$VERSION"
 mkdir -p "$DLDIR"
 
-# A tarball with bare-name entries for v1's TWO real binaries — `nxs` + `nxf-relay` (v1's
-# release.yml packaging under multicall, nexus-flow-5jz.7); install.sh takes `nxs` alone from it. `nxf`/`nxm` are NOT shipped: install.sh
-# creates them as symlinks to `nxs`. The fake `nxs` echoes its argv[0] so a persona-link invocation
-# is observable (`nxf` → runs `nxs`, prints `nxf`).
+# A tarball with bare-name entries for `nxs` and the two members v1's archives also carried,
+# `nxf-relay` and the `nxc` agent sidecar: install.sh takes v2's `nxs` alone from it (NXS-413).
+# The fake `nxs` echoes its argv[0], so a v1 link left in the install folder is observable
+# (`nxf` → runs `nxs`, prints `nxf`).
 STAGE="$WORK/stage"
 mkdir -p "$STAGE"
 # The `$(basename "$0")` is written LITERALLY into the fake nxs so it evaluates at runtime (a
-# persona link invocation reports its own name) — the single quotes are deliberate.
+# v1 link invocation reports its own name) — the single quotes are deliberate.
 # shellcheck disable=SC2016
 printf '#!/bin/sh\necho "nxs-fake argv0=$(basename "$0")"\n' > "$STAGE/nxs"
 printf '#!/bin/sh\necho nxf-relay-fake\n'                    > "$STAGE/nxf-relay"
 chmod +x "$STAGE/nxs" "$STAGE/nxf-relay"
-# The bundled `nxc` agent sidecar (nexus-flow-6j6v.81v5) — a THIRD tarball member, and the first
-# one that is data rather than a program: `nxs` hands it to `node`, and finds it by looking beside
-# its own binary, which is why installing it into the same dir is the contract and not a detail.
 printf '// nxc-agent-sidecar-fake\n' > "$STAGE/nxc-agent-sidecar.mjs"
 TARBALL="nxf_${VERSION}_${PLATFORM}.tar.gz"
 tar -czf "$DLDIR/$TARBALL" -C "$STAGE" nxs nxf-relay nxc-agent-sidecar.mjs
@@ -161,29 +160,33 @@ run_install() { # extra env...  → runs install.sh pinned at our local server
       sh "$INSTALL_SH"
 }
 
-# B1 happy path (multicall): the ONE real `nxs` binary installed + executable; `nxf`/`nxm` are
-# symlinks to it; nxf-relay NOT. The persona link runs nxs and reports its own argv[0].
+# B1 happy path: v2's one binary `nxs` is installed and executable, and nothing else: no `nxf`,
+# `nxm` or `nxc` link (v2 ships `nxs` only, RFC 0008), no nxf-relay, no agent sidecar. The closing
+# line names `nxs` alone.
 rm -rf "$BIN"
-if run_install >/dev/null 2>&1; then
-  assert_file "$BIN/nxs" "B1 nxs installed + executable (the one real binary)"
-  assert_persona_link "$BIN/nxf" "B1 nxf is a symlink -> nxs"
-  assert_persona_link "$BIN/nxm" "B1 nxm is a symlink -> nxs"
-  check "B1 nxf persona routes by argv0" "$("$BIN/nxf")" "nxs-fake argv0=nxf"
+if b1_out="$(run_install 2>&1)"; then
+  assert_file "$BIN/nxs" "B1 nxs installed + executable (the one binary)"
+  for name in nxf nxm nxc; do
+    refute_any "$BIN/$name" "B1 no $name link is created"
+  done
   refute_file "$BIN/nxf-relay" "B1 nxf-relay absent"
-  # The sidecar (6j6v.81v5): present beside the binary — where `nxs` looks for it, so that
-  # `nxc send --to <persona>` works with no NXC_SIDECAR in the environment — and NOT executable,
-  # because it is a Node module and `~/.local/bin` is on the PATH.
-  if [ -f "$BIN/nxc-agent-sidecar.mjs" ] && [ ! -x "$BIN/nxc-agent-sidecar.mjs" ]; then
-    ok "B1 nxc-agent-sidecar.mjs installed beside nxs as data (644, not executable)"
-  else
-    bad "B1 nxc-agent-sidecar.mjs missing or executable"
-  fi
+  refute_file "$BIN/nxc-agent-sidecar.mjs" "B1 no nxc agent sidecar is installed"
+  # The scratch paths contain `nxf-…`, so read only the link lines and the closing line.
+  b1_said="$(printf '%s\n' "$b1_out" | grep -E -- '-> nxs|Run: nxs init' || true)"
+  case "$b1_said" in
+    *"Run: nxs init"*) ;;
+    *) bad "B1 the installer's closing line is missing (got [$b1_out])" ;;
+  esac
+  case "$b1_said" in
+    *nxf*|*nxm*|*nxc*) bad "B1 the installer links or names a v1 entry point (got [$b1_said])" ;;
+    *) ok "B1 the installer links and names no v1 entry point" ;;
+  esac
 else
   bad "B1 install failed unexpectedly"
 fi
 
-# B2 idempotency: a second run over an existing install succeeds and keeps the nxf persona link.
-if run_install >/dev/null 2>&1 && [ -x "$BIN/nxf" ] && [ -L "$BIN/nxf" ]; then ok "B2 idempotent re-run"; else bad "B2 re-run failed"; fi
+# B2 idempotency: a second run over an existing install succeeds and installs nxs again.
+if run_install >/dev/null 2>&1 && [ -x "$BIN/nxs" ] && [ ! -e "$BIN/nxf" ]; then ok "B2 idempotent re-run"; else bad "B2 re-run failed"; fi
 
 # B2b an alpha channel is refused before anything is fetched or written, and the refusal names the
 # two channels there are (NXS-355).
@@ -208,9 +211,11 @@ else
   bad "B3 install with NXF_INSTALL_RELAY=1 set failed"
 fi
 
-# B3b nxs-only tarball (multicall): a tarball with `nxs` alone installs nxs + the persona links
-# fine. Swap in an nxs-only
-# tarball, then restore the full one.
+# B3b nxs-only tarball, over a v1 install: the archive release.yml builds holds `nxs` alone. v1's
+# `nxf`/`nxm`/`nxc` links in the install folder are left as they are: they point at `nxs`, which is
+# v2's now and answers each of them as retired, naming its `nxs` counterpart (RFC 0008). A stale v1
+# agent sidecar is left too: v2's `nxs` never reads it. Swap in an nxs-only tarball, then restore
+# the full one.
 rm -rf "$BIN"
 cp "$DLDIR/$TARBALL" "$WORK/full.tar.gz"
 cp "$DLDIR/$TARBALL.sha256" "$WORK/full.sha256"
@@ -218,22 +223,20 @@ cp "$DLDIR/$TARBALL.sha256" "$WORK/full.sha256"
 tar -czf "$DLDIR/$TARBALL" -C "$STAGE" nxs
 printf '%s  %s\n' "$(sha_of "$DLDIR/$TARBALL")" "$TARBALL" > "$DLDIR/$TARBALL.sha256"
 [ "$HAVE_MINISIGN" = "1" ] && minisign -S -H -s "$WORK/test.key" -m "$DLDIR/$TARBALL" -x "$DLDIR/$TARBALL.minisig" >/dev/null 2>&1
-# A leftover from a 0.52.0/0.53.0 install, so this case also covers the clearing half below.
+# What a v1 install left behind.
 mkdir -p "$BIN"
+printf '#!/bin/sh\necho v1-nxs\n' > "$BIN/nxs"
+chmod +x "$BIN/nxs"
+for name in nxf nxm nxc; do ln -s nxs "$BIN/$name"; done
 printf '// the 0.53.0 bundle\n' > "$BIN/nxc-agent-sidecar.mjs"
 if run_install >/dev/null 2>&1; then
-  assert_file "$BIN/nxs" "B3b nxs-only release installs nxs"
-  assert_persona_link "$BIN/nxf" "B3b nxf persona still linked without a relay in the tarball"
+  check "B3b the nxs-only release replaces v1's nxs" "$("$BIN/nxs")" "nxs-fake argv0=nxs"
+  for name in nxf nxm nxc; do
+    assert_v1_link "$BIN/$name" "B3b v1's $name link is left pointing at nxs"
+  done
+  check "B3b v1's nxf link now starts v2's nxs" "$("$BIN/nxf")" "nxs-fake argv0=nxf"
   refute_file "$BIN/nxf-relay" "B3b no relay installed from an nxs-only tarball"
-  # Same tolerance for the sidecar (6j6v.81v5): a release cut before it shipped has no such member,
-  # and `NXF_VERSION`-pinning to one of those is legal. `tar -x <missing-member>` is an error, so
-  # the install would abort on the LAST step if it were not extracted tolerantly.
-  #
-  # AND the clearing half (6j6v.smsz/6j6v.5vct): since the sidecar is compiled into `nxs`, no
-  # current release carries the member either — so this same assertion now also pins that a copy
-  # left beside the binary by <=0.53.0 is REMOVED rather than left to age there. It was seeded
-  # above, so a `refute_file` that passed by never creating one would not pass here.
-  refute_file "$BIN/nxc-agent-sidecar.mjs" "B3b no sidecar installed when the tarball lacks it, and a stale one is cleared"
+  check "B3b a stale v1 sidecar is left untouched" "$(cat "$BIN/nxc-agent-sidecar.mjs")" "// the 0.53.0 bundle"
 else
   bad "B3b nxs-only install failed"
 fi
@@ -334,7 +337,7 @@ if env NXF_BASE_URL="$NXS_BASE" \
        NXF_INSTALL_DIR="$BIN" NXF_MINISIGN_PUBKEY="${TEST_PUBKEY}" NXF_INSECURE="$INSECURE" \
        sh "$INSTALL_SH" >/dev/null 2>&1; then
   assert_file "$BIN/nxs" "B8 install from a path-bearing base (…/nxs) installs nxs"
-  assert_persona_link "$BIN/nxf" "B8 nxf persona linked under a path-bearing base"
+  refute_any "$BIN/nxf" "B8 no nxf link under a path-bearing base"
 else
   bad "B8 install from a path-bearing base (…/nxs) failed"
 fi

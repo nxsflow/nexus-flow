@@ -1,0 +1,6 @@
+# 2026-12-10 · NXS-413 · The release's self-verify is the archive's nxs running nxs self-update against a local /updater
+
+- Decided by: coder on NXS-413
+- Why: v1's self-verify called `nxs flow verify-signature`, which v2's `nxs` does not have. `.github/scripts/self-verify.sh` takes the `nxs` out of the just-signed linux-x86_64 archive and has a copy of it update itself from that archive through `nxs self-update`, with `NXF_BASE_URL` pointing at a /updater served on 127.0.0.1. That is the path every installed `nxs` takes: it checks the sha256, verifies the signature under its compiled-in key, extracts `nxs` and replaces itself. The /updater answer offers the archive under a version one major above the binary's, because `self-update` takes only a strictly newer one; that number exists only in the check. The other three archives are then checked with `sha256sum -c` and `minisign -V` against the same key. The script's harness, `tests/self-verify.test.sh`, uses a stub `nxs` with a throwaway key and runs in install-sh-ci.
+- Instead of: a verify command added to v2's public CLI for the pipeline, or only alpha.yml's check (key bytes in the binary, then `minisign -V`), which never runs v2's verification code.
+- Topics: release, self-update

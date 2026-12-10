@@ -24,6 +24,8 @@ mod release_index;
 mod release_trigger_tests;
 mod release_version;
 #[cfg(test)]
+mod release_workflow_tests;
+#[cfg(test)]
 mod retired_crates_tests;
 mod rfc_index;
 mod runners;
