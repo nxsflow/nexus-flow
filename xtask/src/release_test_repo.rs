@@ -127,6 +127,25 @@ impl Repo {
         self.git(&["tag", tag]);
     }
 
+    /// A bare repository added as the remote `origin`; keep it alive as long as the repo.
+    pub fn origin(&self) -> tempfile::TempDir {
+        let bare = tempfile::tempdir().unwrap();
+        let out = Command::new("git")
+            .args(["init", "-q", "--bare"])
+            .arg(bare.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        self.git(&["remote", "add", "origin", bare.path().to_str().unwrap()]);
+        bare
+    }
+
+    /// The commit `branch` points at on `origin`, or `None`.
+    pub fn on_origin(&self, branch: &str) -> Option<String> {
+        let out = self.git(&["ls-remote", "--heads", "origin", &format!("refs/heads/{branch}")]);
+        out.split('\t').next().filter(|s| !s.is_empty()).map(str::to_owned)
+    }
+
     /// Point `refs/remotes/origin/<branch>` at `commit`, as a fetch would.
     pub fn remote_branch(&self, branch: &str, commit: &str) {
         self.git(&[
