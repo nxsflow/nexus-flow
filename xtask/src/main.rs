@@ -364,20 +364,6 @@ enum ChangelogCmd {
         channel: String,
         lang: String,
     },
-    /// Render the stable aggregate of beta items in `(prev, version]` for `lang`.
-    Aggregate {
-        prev: String,
-        version: String,
-        lang: String,
-    },
-    /// Print the most recent stable version below `version` (empty if none).
-    PrevStable { version: String },
-    /// Lift `version` into the stable ring as an aggregate since the previous stable.
-    Promote { version: String },
-    /// Fail-closed guard (tnce): assert the beta ring has a feed entry for `version`. promote.yml's
-    /// pre-flight, run before any GitHub/AWS/feed mutation so a missing entry fails early, never
-    /// half-way. Read-only.
-    AssertBeta { version: String },
     /// Render the consolidated migration guide for a major version in `lang` (markdown).
     MigrationGuide { major: u64, lang: String },
     /// Re-derive every entry's stored `notes` from its own `items`, and report which entries were
@@ -644,27 +630,6 @@ fn run_changelog(root: &std::path::Path, cmd: ChangelogCmd) -> Result<()> {
                 Lang::parse(&lang)?,
             )?;
             println!("{out}");
-        }
-        ChangelogCmd::Aggregate {
-            prev,
-            version,
-            lang,
-        } => {
-            let out = changelog::aggregate(root, &prev, &version, Lang::parse(&lang)?)?;
-            println!("{out}");
-        }
-        ChangelogCmd::PrevStable { version } => {
-            if let Some(prev) = changelog::prev_stable(root, &version)? {
-                println!("{prev}");
-            }
-        }
-        ChangelogCmd::Promote { version } => {
-            changelog::promote(root, &version)?;
-            println!("promoted {version} to stable");
-        }
-        ChangelogCmd::AssertBeta { version } => {
-            changelog::assert_beta_entry(root, &version)?;
-            println!("beta feed entry present for {version}");
         }
         ChangelogCmd::Rerender { check } => {
             let drifted = changelog::rerender(root, check)?;

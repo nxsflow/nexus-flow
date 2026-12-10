@@ -1016,6 +1016,14 @@ VOCABULARY=(
   'nxs_service::'
   'run-engine-determinism'
   'layering check'
+  # ---- THE PROMOTION FLIP, NXS-360 ---------------------------------------------------------------
+  # A stable is published from its own tag on `release/X.Y`; nothing flips a prerelease and copies
+  # its bytes any more. The workflow, its copy script, its harness and gate, and the v1 feed
+  # commands only it called went together.
+  'promote\.yml'
+  'promote-release'
+  'promote-ci'
+  'changelog (promote|assert-beta|aggregate|prev-stable)'
 )
 
 # ---- THE EXCLUSIONS, each with the reason it is not a defect ----------------------------------
