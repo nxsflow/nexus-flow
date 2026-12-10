@@ -6,13 +6,15 @@
 //!
 //! The fold decides, as in the replay: the catch-up folds every op the space's records hold alone
 //! (the base, what the move wrote), ops another replica moved included ([`base`]), and those
-//! together with the late ops (the full fold), in v1's order. What differs between the two, a field, the parent, a link, a label or the
-//! deletion of an item, is written by the last late op that changed it in the full fold, and only
-//! when the space still holds the value the move wrote. Where v2 has changed it since, v2's value
-//! stays, the op's record is `lateConflict`, and the catch-up reports both values as a
-//! [`Mismatch`] of kind [`KIND_LATE_CONFLICT`]. An item that only late ops hold gets its ticket in
-//! the change of its first late op, with its state in the full fold. A link or parent to an item
-//! that has no ticket yet waits until the change that creates that ticket ([`waiting`]).
+//! together with the late ops (the full fold), in v1's order. What differs between the two, a
+//! field, the parent, a link, a label or the deletion of an item, is written by the last late op
+//! that changed it in the full fold, and only when the space still holds what the move wrote of
+//! the base: everything but a link or parent to an item that has no ticket, which the space
+//! cannot hold. Where v2 has changed it since, v2's value stays, the op's record is
+//! `lateConflict`, and the catch-up reports both values as a [`Mismatch`] of kind
+//! [`KIND_LATE_CONFLICT`]. An item that only late ops hold gets its ticket in the change of its
+//! first late op, with its state in the full fold. A link or parent to an item that has no ticket
+//! yet waits until the change that creates that ticket ([`waiting`]).
 //!
 //! A late note is written as the replay writes one. A late redaction of a note that moved with its
 //! text withholds that note: the change empties its body, deletes it, and withholds its
@@ -166,6 +168,20 @@ fn of_ticket(ticket: &MovedTicket) -> Aspects {
     out
 }
 
+/// What the space can hold of `aspects`: a ticket links only to a ticket, so a link or parent to
+/// an item `has` does not name is left out, as the move left it out.
+fn held(aspects: &Aspects, has: &impl Fn(&str) -> bool) -> Aspects {
+    aspects
+        .iter()
+        .filter(|(aspect, value)| match aspect {
+            Aspect::Link(_, id) => has(id),
+            Aspect::Parent => has(value),
+            _ => true,
+        })
+        .map(|(aspect, value)| (aspect.clone(), value.clone()))
+        .collect()
+}
+
 /// The aspects that differ between `a` and `b`.
 fn differing(a: &Aspects, b: &Aspects) -> Vec<Aspect> {
     let mut out: Vec<Aspect> = a
@@ -265,13 +281,14 @@ pub async fn catch_up(
                         let was = of_state(base.state(item).as_ref());
                         let is = of_state(state.as_ref());
                         let holds = of_ticket(ticket);
+                        let could_hold = held(&was, &has);
                         let mut change = TicketChange::new(item, author, at);
                         let mut changed = false;
                         for aspect in differing(&was, &is) {
                             if owner.get(&(item.clone(), aspect.clone())) != Some(&i) {
                                 continue;
                             }
-                            if holds.get(&aspect) != was.get(&aspect) {
+                            if holds.get(&aspect) != could_hold.get(&aspect) {
                                 conflicts.push(Mismatch::new(
                                     KIND_LATE_CONFLICT,
                                     item,
