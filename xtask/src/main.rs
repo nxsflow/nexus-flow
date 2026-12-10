@@ -124,12 +124,12 @@ enum Command {
     /// `Role: <role>` trailer naming the session role that made it. Merge commits, commits an
     /// excluded ref reaches, and commits authored before the rule landed on the base are left out.
     CommitRoles {
-        /// The base branch, e.g. `origin/v2`. Its commits are not checked.
+        /// The base branch, e.g. `origin/main`. Its commits are not checked.
         base: String,
         /// The tip of the pull request.
         #[arg(long, default_value = "HEAD")]
         head: String,
-        /// Leave out the commits this ref reaches, e.g. `origin/main`. Repeatable.
+        /// Leave out the commits this ref reaches, e.g. `origin/release/0.225`. Repeatable.
         #[arg(long)]
         exclude: Vec<String>,
     },
@@ -272,7 +272,7 @@ enum ChangesCmd {
     /// PR gate: every fragment follows the schema, and a PR that touches what ships adds a new
     /// fragment unless it carries the `skip-changes` label.
     Check {
-        /// Base ref to diff against (e.g. `origin/v2`).
+        /// Base ref to diff against (e.g. `origin/main`).
         base: String,
         /// The PR's labels, comma-separated.
         #[arg(long, default_value = "")]
@@ -646,18 +646,20 @@ mod tests {
         assert!(Cli::try_parse_from(["xtask", "next-version", "--notes", "--json"]).is_err());
     }
 
-    /// `pr-checks.yml` calls `cargo xtask commit-roles <base> --head <sha> --exclude <ref>`
-    /// (NEX-37).
+    /// `pr-checks.yml` calls `cargo xtask commit-roles <base> --head <sha>` (NEX-37); `--exclude`
+    /// is repeatable.
     #[test]
     fn commit_roles_takes_a_base_and_a_head() {
         let cli = Cli::try_parse_from([
             "xtask",
             "commit-roles",
-            "origin/v2",
+            "origin/main",
             "--head",
             "abc",
             "--exclude",
-            "origin/main",
+            "origin/release/0.225",
+            "--exclude",
+            "origin/release/0.224",
         ])
         .unwrap();
         match cli.command {
@@ -666,8 +668,11 @@ mod tests {
                 head,
                 exclude,
             } => {
-                assert_eq!((base.as_str(), head.as_str()), ("origin/v2", "abc"));
-                assert_eq!(exclude, vec!["origin/main"]);
+                assert_eq!((base.as_str(), head.as_str()), ("origin/main", "abc"));
+                assert_eq!(
+                    exclude,
+                    vec!["origin/release/0.225", "origin/release/0.224"]
+                );
             }
             other => panic!("parsed as {other:?}"),
         }

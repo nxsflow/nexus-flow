@@ -4,8 +4,8 @@
 # That script decides, at the start of every heavy CI job, whether the change is DOCS-ONLY, and the
 # job then skips its builds and tests. Every wrong "yes" is a gate that silently did not run, so
 # every way the script can answer is asserted here, the "no"s above all: an outside path, a rename
-# out of code, a push to `main` or a maintenance line, `full=true`, an unknown event, an empty
-# change, a base commit git cannot fetch.
+# out of code, any push, `full=true`, an unknown event, an empty change, a base commit git cannot
+# fetch.
 #
 # Hermetic: the "GitHub remote" is a bare repository on disk, reached over `file://` so that the
 # shallow fetches the script makes behave as they do against github.com. No network, no token.
@@ -15,10 +15,12 @@
 #
 #   M1  the allowlist without trailing slashes          → the near-miss prefixes passed     2 red
 #   M2  `git diff` without --no-renames                 → the rename into docs/rfc/ passed  1 red
-#   M3  a push to any ref may be docs-only              → main and the maintenance line     2 red
+#   M3  a push compared with its `before`               → every docs-only push case         4 red
 #   M4  full=true ignored                               → both full=true cases              2 red
-#   M5  an empty change counted as docs-only            → the empty list, the v2 dispatch   2 red
-#   M6  a dispatch on main/release/ may be docs-only    → both dispatch cases               2 red
+#   M5  an empty change counted as docs-only            → the empty list, the same-tip      2 red
+#                                                           dispatch
+#   M6  a dispatch on main/release/ may be docs-only    → the maintenance-line dispatch     1 red
+#       (a dispatch on main compares main with itself, an empty change, which M6 leaves full)
 #   M8  a pull request compared with itself, not ^1     → every pull-request case           3 red
 #
 # One perturbation that did NOT go red, and why that is fine: dropping `pipefail` (M7). A `git diff`
@@ -269,6 +271,11 @@ expect_decision "a dispatch on a maintenance line runs in full" false
 checkout_shallow "$MAIN_CODE"
 EVENT=workflow_dispatch REF=refs/heads/main SHA="$MAIN_CODE" decide
 expect_decision "a dispatch on main itself runs in full" false
+
+git -C "$SEED" push -q origin "$MAIN_CODE:refs/heads/dispatch-same"
+checkout_shallow "$MAIN_CODE"
+EVENT=workflow_dispatch REF=refs/heads/dispatch-same SHA="$MAIN_CODE" decide
+expect_decision "a dispatch on a branch at main's tip (nothing changed) runs in full" false
 
 echo "decide: anything else"
 checkout_shallow "$MAIN_DOCS"

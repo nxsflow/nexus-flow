@@ -6,8 +6,8 @@
 //! Three kinds of commit are left out, because no session can give them the trailer:
 //! - merge commits: bringing a branch up to date makes one that no session wrote, and the squash
 //!   merge drops it anyway;
-//! - commits reachable from an excluded ref, such as `origin/main`, which keeps shipping v1
-//!   without the factory's rules and merges into v2 every week;
+//! - commits reachable from an excluded ref (`--exclude`), such as a line the base branch takes in
+//!   without the factory's rules;
 //! - commits authored before the rule landed on the base branch, the moment the commit that
 //!   added [`RULE_FILE`] was committed there, so that a PR started earlier is not rewritten.
 
@@ -291,7 +291,13 @@ mod tests {
             "{cond}"
         );
         assert!(cond.contains("== 'main'"), "PRs against main: {cond}");
-        assert!(!text.contains("'v2'"), "the retired v2 branch is gone: {text}");
-        assert!(!text.contains("--exclude origin/main"), "main is the base: {text}");
+        assert!(
+            !text.contains("'v2'"),
+            "the retired v2 branch is gone: {text}"
+        );
+        assert!(
+            !text.contains("--exclude origin/main"),
+            "main is the base: {text}"
+        );
     }
 }
