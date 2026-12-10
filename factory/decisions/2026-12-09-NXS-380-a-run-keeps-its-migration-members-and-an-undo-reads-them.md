@@ -1,0 +1,7 @@
+# 2026-12-09 · NXS-380 · A run keeps its migration members, and an undo reads them
+
+- Decided by: pm, as a two-way door, since nobody has moved a workspace in production
+- Why: a tag is free again once a run's member is removed, so a later run in the same space (`--from`, a run of decision files only, a new run after an undo) can take it, and the tag rule made one run's undo supersede the other's decisions and its report count them. `migrationRun.members` (`nc.set(nc.string())`, so two devices catching up at once both stay) holds every migration member the run wrote through: `start_run` writes the first, and `set_member`, which a run carried on and a catch-up call, adds each new one. An undo supersedes the decisions in force whose `author` is one of them, and the report counts the decisions they wrote. A run written before the field reads as its `member` alone, with no tag fallback. Who changed a deleted ticket still counts every member whose role record says `migration` as the move
+- Instead of: a link from each migration record to the decision it wrote, which needs a record of its own for each memory's decision and a third `source`; the migration member's role record naming its run, which changes RFC 0001's frame record for one role; never reusing a migration member's tag, which changes RFC 0002's tag reuse
+- Topics: migration
+- Supersedes: 2026-12-08-NXS-188-an-undo-finds-the-runs-decisions-and-others-changes-by-writer.md

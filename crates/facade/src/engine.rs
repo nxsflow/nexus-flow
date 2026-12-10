@@ -62,6 +62,7 @@ use std::time::Duration;
 
 use crate::genesis;
 use crate::install::factory::{install, Defaults, InstallError, Report};
+use crate::release_notes;
 use nexus_flow_merge_gate::decide::InputError;
 use nexus_flow_merge_gate::rules::GitError;
 use nexus_flow_migrate::command::CommandError as MigrateError;
@@ -616,6 +617,22 @@ impl Engine {
     pub fn factory_install(repository: &Path, update: bool) -> Result<Report, Error> {
         let root = RepoRoot::find(repository).map_err(Error::Root)?;
         install(root.path(), &Defaults::embedded(), update).map_err(Error::Install)
+    }
+
+    /// The release notes of `version`, or of the installed version without one, from the notes
+    /// embedded in this build (NXS-415). It touches no file and opens no database.
+    pub fn release_notes(
+        version: Option<&str>,
+    ) -> Result<release_notes::ReleaseNotes, release_notes::ReleaseNotesError> {
+        Self::release_notes_in(&release_notes::Notes::embedded(), version)
+    }
+
+    /// [`Engine::release_notes`], from `notes` instead of the embedded ones.
+    pub fn release_notes_in(
+        notes: &release_notes::Notes,
+        version: Option<&str>,
+    ) -> Result<release_notes::ReleaseNotes, release_notes::ReleaseNotesError> {
+        release_notes::lookup(notes, version.unwrap_or(release_notes::INSTALLED))
     }
 
     /// Writes `factory/GENESIS.md` from the template for the repository at or above
