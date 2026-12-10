@@ -1,6 +1,7 @@
 ---
 type: feature
 tickets: [NXS-415]
+facade: changed
 ---
 `nxs release-notes [VERSION]` prints the release notes of the installed version, or of the version you name, from the notes built into `nxs`.
 
