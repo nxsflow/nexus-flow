@@ -24,11 +24,7 @@ on:
     # The same set of refs is spelled twice more for dispatches (6j6v.ee3e): in the `concurrency`
     # expression (never cancel there) and in the `lint` job's `full` output (always full there,
     # with `run-name` repeating it for the title). Change one, look at the others.
-    #
-    # `v2` is the software factory's base branch until it merges into main (factory/CONFIG.md), so a
-    # merge into it gets the same full push run main gets. Only the push trigger names it: a dispatch
-    # on `v2` stays a debug run unless `-f full=true`, like any other branch.
-    branches: [main, v2, "release/[0-9]+.[0-9]+"]
+    branches: [main, "release/[0-9]+.[0-9]+"]
   # MERGE TRAINS (NXS-318). Lanes keep their PRs as drafts; pm stacks them (GitHub stacks), marks
   # them ready bottom to top, and the owner merges the top, which takes the whole stack in. So a
   # `pull_request` run does work only when one of these holds, and is skipped otherwise:
@@ -137,7 +133,7 @@ jobs:
   #
   # It is also where the run decides whether it does work at all on a `pull_request` (its `if:`, the
   # merge train of NXS-318, see `on:`), and whether it is a FULL gate (output `full`): every push
-  # (to `main`, `v2` or a `release/<major>.<minor>` line), a dispatch on `main` or such a line, a
+  # (to `main` or a `release/<major>.<minor>` line), a dispatch on `main` or such a line, a
   # dispatch with `-f full=true`, and a `pull_request` run for a PR that is not a draft and is
   # outside any stack or the top of one. Every release-profile step and the hosted macOS lane run
   # only then; a draft's `ci` run and a default branch dispatch are debug-only. The same condition
@@ -184,7 +180,7 @@ jobs:
 
       # ---- A PUSH ON A PROVEN TREE DOES NO WORK (NXS-410) ---------------------------------------
       #
-      # A merge into `v2` or `main` usually lands a tree the merged pull request's last CI run
+      # A merge into `main` usually lands a tree the merged pull request's last CI run
       # already tested: that run checked out the merge ref, and the squash commit of an up-to-date PR
       # has the same tree. The full gate on the push re-answered that question, the hosted macOS
       # lane included, for a quarter of the repository's CI minutes (NXS-409). So a push asks first:
@@ -242,7 +238,6 @@ jobs:
         shell: bash
         env:
           NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
-          NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "the job macOS tests (hosted), skipped at job level"
 
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -278,11 +273,11 @@ jobs:
       # Then the check: the committed lock is what a rebuild writes, model.ts is an additive change of
       # the lock on the base, and the lock keeps the base lock's model id and a model version no lower
       # than its own (NEX-223). The base is the PR's base branch (HEAD is the merge commit), or for a
-      # PR in a stack the branch the whole stack targets (NXS-318), the previous tip on a push, `v2`
-      # on a dispatch. A dispatch on a branch behind v2's model fails as if it removed
-      # v2's newer fields; merging v2 in answers it. Then the script's harness, with the same ncdb.
+      # PR in a stack the branch the whole stack targets (NXS-318), the previous tip on a push, `main`
+      # on a dispatch. A dispatch on a branch behind main's model fails as if it removed
+      # main's newer fields; merging main in answers it. Then the script's harness, with the same ncdb.
       #
-      # Only where model/ exists: `main` and its maintenance lines have none, and run none of this.
+      # Only where model/ exists: a maintenance line of v1 has none, and runs none of this.
       - name: Model lock - the pin
         id: ncdb
         if: steps.proof.outputs.proven != 'true' && hashFiles('model/model.lock.json') != ''
@@ -316,7 +311,7 @@ jobs:
           case "$GITHUB_EVENT_NAME" in
             pull_request) ref="$BASE_REF" ;;
             push) ref="$BEFORE" ;;
-            *) ref=v2 ;;
+            *) ref=main ;;
           esac
           if [ -z "$ref" ] || [ "$ref" = 0000000000000000000000000000000000000000 ]; then
             echo "::notice::no earlier commit to check the model against; the rebuild still runs"
@@ -391,7 +386,6 @@ jobs:
         shell: bash
         env:
           NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
-          NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "the xtask drift gates and cargo test --all"
 
       # ---- room for both profiles AND the cache save (nxf 6j6v.z5ae) ------------------------
@@ -500,7 +494,7 @@ jobs:
       # STAGGERED, NOT DROPPED (6j6v.6e0e). This one step is the most expensive thing in CI — a
       # second full optimizing compile of the workspace, measured at 288–393s, ~54% of the machine
       # time of an entire run (release steps across all three jobs: 427s of 793s, mean of 6 PR runs).
-      # It runs on every push to a `release/<major>.<minor>` line, on every push to `main` and `v2`
+      # It runs on every push to a `release/<major>.<minor>` line, on every push to `main`
       # that is not proven (NXS-410), on the merge gate of a pull request (a non-draft PR outside a
       # stack or at the top of one, NXS-318), and on demand via a FULL `workflow_dispatch` (`-f
       # full=true`, 6j6v.ee3e) — but not on a draft's `ci` run and not on a default branch dispatch. The `lint` job's `full` output
@@ -591,7 +585,6 @@ jobs:
         shell: bash
         env:
           NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
-          NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "clippy on nxs for macOS"
 
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -657,8 +650,8 @@ jobs:
   # ── SCOPE ────────────────────────────────────────────────────────────────────────────────────
   #
   # Named packages, not `--all`. No package holds a macOS-gated test today: v1's `nxs` and
-  # `nexus-chat` left `v2` in NXS-194, v1's background service in NXS-195, and the run crates in
-  # NXS-354. The drift gate in `quality-gates` keeps the list honest: adding such a test to a
+  # `nexus-chat` left the workspace in NXS-194, v1's background service in NXS-195, and the run
+  # crates in NXS-354. The drift gate in `quality-gates` keeps the list honest: adding such a test to a
   # package missing here fails there by name, on ubuntu, for free. `nxs` and `nexus-flow-store` are
   # here by hand, and the gate cannot see them: their macOS code sits in `src/` while their tests
   # carry no `cfg(macos)`, so running their suites on macOS is what exercises it. Everything else

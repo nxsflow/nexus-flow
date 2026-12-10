@@ -6,8 +6,8 @@
 //! Three kinds of commit are left out, because no session can give them the trailer:
 //! - merge commits: bringing a branch up to date makes one that no session wrote, and the squash
 //!   merge drops it anyway;
-//! - commits reachable from an excluded ref, such as `origin/main`, which keeps shipping v1
-//!   without the factory's rules and merges into v2 every week;
+//! - commits reachable from an excluded ref (`--exclude`), such as a line the base branch takes in
+//!   without the factory's rules;
 //! - commits authored before the rule landed on the base branch, the moment the commit that
 //!   added [`RULE_FILE`] was committed there, so that a PR started earlier is not rewritten.
 
@@ -270,9 +270,10 @@ mod tests {
         assert!(err.to_string().starts_with("1 commit(s)"), "{err}");
     }
 
-    /// The workflow checks only PRs against v2, and leaves out what comes from main.
+    /// The workflow checks the PRs against main, the factory's base branch since v2 was retired
+    /// (NXS-424). Commits already on main are the base's, so nothing else is left out.
     #[test]
-    fn the_workflow_runs_on_v2_and_excludes_main() {
+    fn the_workflow_runs_on_prs_against_main() {
         let text = std::fs::read_to_string("../.github/workflows/pr-checks.yml").unwrap();
         let yaml: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
         let steps = yaml["jobs"]["pr-checks"]["steps"].as_sequence().unwrap();
@@ -289,8 +290,14 @@ mod tests {
             cond.contains("github.event_name == 'pull_request'"),
             "{cond}"
         );
-        assert!(cond.contains("== 'v2'"), "only PRs against v2: {cond}");
-        assert!(text.contains("--exclude origin/main"), "{text}");
-        assert!(text.contains("git fetch --no-tags origin main"), "{text}");
+        assert!(cond.contains("== 'main'"), "PRs against main: {cond}");
+        assert!(
+            !text.contains("'v2'"),
+            "the retired v2 branch is gone: {text}"
+        );
+        assert!(
+            !text.contains("--exclude origin/main"),
+            "main is the base: {text}"
+        );
     }
 }

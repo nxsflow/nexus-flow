@@ -100,8 +100,8 @@ start="$(date +%s)"
 while :; do
   runs="$(runs_for_sha)"
 
-  # A green push run is full by construction: a push run on `main`, `v2` or a maintenance line runs
-  # both profiles, or, on `main` and `v2`, is skipped as proven (NXS-410) only when a green
+  # A green push run is full by construction: a push run on `main` or a maintenance line runs
+  # both profiles, or, on `main`, is skipped as proven (NXS-410) only when a green
   # pull_request run of `ci.yml` whose own `Tests (release)` and hosted macOS lane passed tested
   # the same tree (`.github/scripts/proven-tree.sh`). A green dispatch must prove it, run by run.
   green="$(printf '%s' "$runs" \
