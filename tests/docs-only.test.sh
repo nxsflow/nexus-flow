@@ -20,6 +20,7 @@
 #   M5  an empty change counted as docs-only            → the empty list, the v2 dispatch   2 red
 #   M6  a dispatch on main/release/ may be docs-only    → both dispatch cases               2 red
 #   M8  a pull request compared with itself, not ^1     → every pull-request case           3 red
+#   M9  --depth fetches into a full checkout (NXS-421)  → the full-checkout cases          3 red
 #
 # One perturbation that did NOT go red, and why that is fine: dropping `pipefail` (M7). A `git diff`
 # that fails prints no path, and no path is already a full run; pipefail is defence in depth.
@@ -241,7 +242,7 @@ expect_decision "a full checkout of a pull request that changes only allowlisted
 if [ "$(git -C "$REPO" rev-parse --is-shallow-repository)" = "false" ]; then
   ok "decide leaves a full checkout unshallow"
 else
-  bad "decide leaves a full checkout unshallow (shallow: $(cat "$REPO/.git/shallow" 2>/dev/null | tr '\n' ' '))"
+  bad "decide leaves a full checkout unshallow (shallow: $(tr '\n' ' ' < "$REPO/.git/shallow" 2>/dev/null))"
 fi
 if [ "$(git -C "$REPO" log -1 --format=%P "$HEAD_MERGE" | wc -w)" = 2 ]; then
   ok "the PR head, a merge commit, keeps both parents after decide"
