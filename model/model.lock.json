@@ -56,6 +56,12 @@
         }
       },
       "indexes": {
+        "byDecision": {
+          "equal": 1,
+          "fields": [{ "direction": "asc", "field": "decision" }],
+          "scope": "space",
+          "since": 14
+        },
         "byLabel": {
           "equal": 1,
           "fields": [
@@ -271,7 +277,7 @@
         "members": {
           "of": { "type": "ncdb/string" },
           "rule": 1,
-          "since": 14,
+          "since": 15,
           "type": "ncdb/set"
         },
         "ops": { "rule": 1, "since": 5, "type": "ncdb/int" },
@@ -995,9 +1001,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:664a466d68f41a51663059074d81f92f7526aecef05b828399f8f59f8e6a0109",
+    "hash": "sha256:f05402ec262e4876268782d390beb5a1be522d4005a6ea14396febd9fcbea091",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 14
+    "version": 15
   },
   "plugins": {}
 }
