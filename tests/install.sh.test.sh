@@ -337,7 +337,7 @@ if env NXF_BASE_URL="$NXS_BASE" \
        NXF_INSTALL_DIR="$BIN" NXF_MINISIGN_PUBKEY="${TEST_PUBKEY}" NXF_INSECURE="$INSECURE" \
        sh "$INSTALL_SH" >/dev/null 2>&1; then
   assert_file "$BIN/nxs" "B8 install from a path-bearing base (…/nxs) installs nxs"
-  assert_persona_link "$BIN/nxf" "B8 nxf persona linked under a path-bearing base"
+  refute_any "$BIN/nxf" "B8 no nxf link under a path-bearing base"
 else
   bad "B8 install from a path-bearing base (…/nxs) failed"
 fi
