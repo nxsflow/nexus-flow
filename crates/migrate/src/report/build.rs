@@ -6,9 +6,9 @@
 //! those its records link; the memories are the decisions its migration members wrote that are
 //! not decision files. A check counts the same from its fold of the ops, writing nothing.
 
-use std::collections::BTreeSet;
-
 use nexus_flow_store::decisions::{self, DecisionFilter};
+use nexus_flow_store::members::MemberError;
+use nexus_flow_store::migration::member;
 
 use crate::command::CommandError;
 use nexus_flow_store::migration::replay::{self, Outcome, ReplayError, StoredRun};
@@ -136,7 +136,7 @@ pub(crate) async fn counts(
     }
     let tickets = space::run_tickets(opened, &run.id).await?;
     counts.tickets = tickets.len() as i64;
-    let members = space::members_of(opened, &run.member).await?;
+    let members = &run.members;
     let written = decisions::list_full(opened, &DecisionFilter::default())
         .await?
         .into_iter()
@@ -146,12 +146,8 @@ pub(crate) async fn counts(
     Ok(counts)
 }
 
-/// The run's tag: the tag of the keys of the tickets it wrote; `None` when it wrote none.
-pub(crate) async fn tag(opened: &Opened, run: &str) -> Result<Option<String>, ReplayError> {
-    let tags: BTreeSet<String> = space::run_tickets(opened, run)
-        .await?
-        .into_iter()
-        .filter_map(|t| t.key.split_once('.').map(|(tag, _)| tag.to_owned()))
-        .collect();
-    Ok(tags.into_iter().next())
+/// The run's tag: the ticket tag of its migration member `member`, which every member of the run
+/// shares, from its `spaceMember` record, whether or not the run wrote a ticket.
+pub(crate) async fn tag(opened: &Opened, member: &str) -> Result<Option<String>, MemberError> {
+    member::tag(opened, member).await
 }
