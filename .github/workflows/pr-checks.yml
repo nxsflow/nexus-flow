@@ -5,12 +5,12 @@ name: pr-checks
 # its own on every PR event, for about a minute of work each (NXS-409). Now one runner checks out,
 # builds xtask once, and runs them in turn:
 #
-#   - commit-roles (NEX-37): every commit a PR against v2 brings names the session role that made
+#   - commit-roles (NEX-37): every commit a PR against main brings names the session role that made
 #     it, in a `Role:` trailer such as `Role: coder on NEX-37` (factory/FACTORY.md, "Rules for every
 #     coding agent"). Trailers survive the squash merge, the branch's author names do not. Only PRs
-#     against v2 (or a stack that targets it): main keeps shipping v1 without the factory's rules.
-#     Left out: commits already on the base branch, merge commits, commits that come from main (the
-#     weekly merge of main into v2), and commits authored before the rule landed on v2.
+#     against main (or a stack that targets it), the factory's base branch (NXS-424); a maintenance
+#     line takes backports without the factory's rules. Left out: commits already on the base
+#     branch, merge commits, and commits authored before the rule landed on the base branch.
 #   - changes (NXS-357): what it judges lives in xtask/src/changes.rs: the schema of every fragment
 #     under changes/ (xtask/src/fragments.rs), a NEW fragment on every PR that touches a path outside
 #     the allowlist (docs, factory, tests, CI and the repository's tooling and prose), the explicit
@@ -96,7 +96,6 @@ jobs:
         shell: bash
         env:
           NXF_FULL: ${{ github.event.pull_request.stack != null }}
-          NXF_PUSH_BEFORE: ${{ github.event.before }}
         run: bash .github/scripts/docs-only.sh decide "the facade SemVer check (cargo-semver-checks)"
 
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -104,23 +103,21 @@ jobs:
 
       # Every check below runs even when one before it went red (`!cancelled()`), so one run gives
       # every verdict. Event data flows through env, never interpolated into shell.
-      - name: Fetch the base branch and main
+      - name: Fetch the base branch
         if: github.event_name == 'pull_request'
         env:
           # A stack top judges the whole stack, against the branch the stack targets.
           BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
-        run: |
-          git fetch --no-tags origin "$BASE_REF"
-          git fetch --no-tags origin main
+        run: git fetch --no-tags origin "$BASE_REF"
 
       - name: Every commit carries a Role trailer
         if: >-
           !cancelled() && github.event_name == 'pull_request'
-          && (github.event.pull_request.stack.base.ref || github.base_ref) == 'v2'
+          && (github.event.pull_request.stack.base.ref || github.base_ref) == 'main'
         env:
           BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: cargo xtask commit-roles "origin/$BASE_REF" --head "$HEAD_SHA" --exclude origin/main
+        run: cargo xtask commit-roles "origin/$BASE_REF" --head "$HEAD_SHA"
 
       - name: Fragments follow the schema, and a product change adds one
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
