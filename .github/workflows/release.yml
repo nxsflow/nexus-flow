@@ -83,6 +83,10 @@ jobs:
       is_prod: ${{ steps.m.outputs.is_prod }}
       version: ${{ steps.m.outputs.version }}
       dry_run: ${{ steps.m.outputs.dry_run }}
+      # A dry run's throwaway key pair (NXS-413): its public key is compiled into the dry run's
+      # binaries and its secret key signs the dry run's archives. Empty on every other run.
+      dry_pubkey: ${{ steps.throwaway.outputs.pubkey }}
+      dry_secret_key: ${{ steps.throwaway.outputs.secret_key }}
       channel: beta
     steps:
       - uses: actions/checkout@v5
@@ -119,6 +123,46 @@ jobs:
             echo "dry_run=$dry_run"
           } >> "$GITHUB_OUTPUT"
           echo "Resolved: env=$target_env, version=$version, dry run=$dry_run"
+
+      # Every run, a dry run too, proves the release key is configured: the repository variable
+      # holds a minisign public key (42 bytes: the `Ed` algorithm, an 8-byte key id, a 32-byte
+      # Ed25519 key). Only the public key is read here; no job but a real run's signing step reads
+      # the secret key.
+      - name: The release public key is set and well-formed
+        env:
+          RELEASE_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
+        run: |
+          set -euo pipefail
+          key="$(printf '%s\n' "$RELEASE_PUBKEY" | grep -v '^untrusted comment:' | tr -d '[:space:]')"
+          [ -n "$key" ] || { echo "::error::repository variable NXF_MINISIGN_PUBKEY is empty: an nxs built without it refuses every self-update"; exit 1; }
+          bytes="$(printf '%s' "$key" | base64 -d 2>/dev/null | wc -c | tr -d ' ')" \
+            || { echo "::error::NXF_MINISIGN_PUBKEY is not base64"; exit 1; }
+          [ "$bytes" = "42" ] && [ "$(printf '%s' "$key" | base64 -d | head -c 2)" = "Ed" ] \
+            || { echo "::error::NXF_MINISIGN_PUBKEY is not a minisign public key (expected 42 bytes starting with Ed, got $bytes)"; exit 1; }
+          echo "NXF_MINISIGN_PUBKEY is a minisign public key"
+
+      # A dry run never touches the release secret key (NXS-413). It makes a throwaway key pair,
+      # whose public key the build compiles into `nxs` and whose secret key signs the archives, so
+      # the self-verify still proves sign, compile-in and verify agree. The pair exists for this
+      # run only, and no published archive ever carries its public key.
+      - name: Install minisign (dry run)
+        if: steps.m.outputs.dry_run == 'true'
+        run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Make the dry run's throwaway key pair
+        id: throwaway
+        if: steps.m.outputs.dry_run == 'true'
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          minisign -G -W -p "$dir/throwaway.pub" -s "$dir/throwaway.key" >/dev/null
+          {
+            echo "pubkey=$(sed -n '2p' "$dir/throwaway.pub")"
+            echo "secret_key<<THROWAWAY_KEY_END"
+            cat "$dir/throwaway.key"
+            echo "THROWAWAY_KEY_END"
+          } >> "$GITHUB_OUTPUT"
+          echo "dry run: throwaway public key $(sed -n '2p' "$dir/throwaway.pub")"
 
   # Fail-closed release gate (nexus-flow-85y.29, re-cut by 6j6v.31rs). It LOOKS at the quality gate's
   # verdict for this exact commit; it does not re-run it.
@@ -248,9 +292,6 @@ jobs:
       TARGET: ${{ matrix.target }}
       PLATFORM: ${{ matrix.platform }}
       BUILDER: ${{ matrix.builder }}
-      # Compiled into `nxs` so an installed binary verifies update signatures against it
-      # (crates/nxs/src/self_update/verify.rs). Required: see the check below.
-      NXF_MINISIGN_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -272,13 +313,23 @@ jobs:
           # it costs nothing and a re-run of the same tag could still use it.
           save-if: false
 
-      # Without the key, v2's `nxs self-update` refuses to update (NXS-355): a release built without
-      # it would strand everyone who installs it. Fail before compiling anything.
-      - name: Require the release public key
+      # NXF_MINISIGN_PUBKEY is compiled into `nxs`, so an installed binary verifies update signatures
+      # against it (crates/nxs/src/self_update/verify.rs). A real run compiles in the release key, a
+      # dry run its throwaway key (NXS-413), chosen here rather than by an expression that could
+      # fall back to the other. Without a key, v2's `nxs self-update` refuses to update (NXS-355):
+      # fail before compiling anything.
+      - name: Choose the public key compiled into nxs
+        env:
+          DRY_RUN: ${{ needs.meta.outputs.dry_run }}
+          DRY_PUBKEY: ${{ needs.meta.outputs.dry_pubkey }}
+          RELEASE_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
         run: |
           set -euo pipefail
-          [ -n "${NXF_MINISIGN_PUBKEY//[[:space:]]/}" ] \
-            || { echo "::error::repository variable NXF_MINISIGN_PUBKEY is empty: an nxs built without it refuses every self-update"; exit 1; }
+          if [ "$DRY_RUN" = "true" ]; then key="$DRY_PUBKEY"; which="the dry run's throwaway key"; else key="$RELEASE_PUBKEY"; which="the release key"; fi
+          [ -n "${key//[[:space:]]/}" ] \
+            || { echo "::error::no public key to compile in ($which is empty): an nxs built without one refuses every self-update"; exit 1; }
+          echo "NXF_MINISIGN_PUBKEY=$(printf '%s\n' "$key" | grep -v '^untrusted comment:' | tr -d '[:space:]')" >> "$GITHUB_ENV"
+          echo "compiling in $which"
 
       # The version being released, into this checkout only; nothing here is committed (NXS-356).
       - name: Write the release version
@@ -724,6 +775,7 @@ jobs:
       # would never verify. The key is written to a tmpfile and the password piped on stdin
       # (minisign reads it from stdin when there is no TTY); neither is ever echoed.
       - name: Sign + checksum each artifact
+        if: needs.meta.outputs.dry_run != 'true'
         env:
           MINISIGN_KEY: ${{ secrets.NXF_MINISIGN_PRIVATE_KEY }}
           MINISIGN_PASSWORD: ${{ secrets.NXF_MINISIGN_KEY_PASSWORD }}
@@ -741,6 +793,35 @@ jobs:
           done
           ls -1 dist
 
+      # A dry run signs with its throwaway secret key (NXS-413), never with the release key.
+      - name: Sign + checksum each artifact (dry run, throwaway key)
+        if: needs.meta.outputs.dry_run == 'true'
+        env:
+          MINISIGN_KEY: ${{ needs.meta.outputs.dry_secret_key }}
+        run: |
+          set -euo pipefail
+          : "${MINISIGN_KEY:?the dry run's throwaway secret key is missing}"
+          keyfile="$(mktemp)"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s\n' "$MINISIGN_KEY" > "$keyfile"
+          for tar in dist/nxf_${VERSION}_*.tar.gz; do
+            shasum -a 256 "$tar" | awk -v f="$(basename "$tar")" '{print $1"  "f}' > "$tar.sha256"
+            minisign -S -H -s "$keyfile" -m "$tar" -x "$tar.minisig" </dev/null
+          done
+          ls -1 dist
+
+      # The key the signatures are checked against: the one the build compiled into `nxs`.
+      - name: Choose the public key the signatures are checked against
+        env:
+          DRY_RUN: ${{ needs.meta.outputs.dry_run }}
+          DRY_PUBKEY: ${{ needs.meta.outputs.dry_pubkey }}
+          RELEASE_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then key="$DRY_PUBKEY"; else key="$RELEASE_PUBKEY"; fi
+          [ -n "${key//[[:space:]]/}" ] || { echo "::error::no public key to verify against"; exit 1; }
+          echo "NXF_MINISIGN_PUBKEY=$(printf '%s\n' "$key" | grep -v '^untrusted comment:' | tr -d '[:space:]')" >> "$GITHUB_ENV"
+
       # In-pipeline trust gate (NXS-413): the `nxs` inside the linux-x86_64 archive updates a copy
       # of itself from that archive through its own `nxs self-update`, against a /updater served on
       # 127.0.0.1 — the path every installed nxs takes. It checks the sha256 and verifies the
@@ -751,7 +832,6 @@ jobs:
         env:
           ARTIFACT_DIR: dist
           PLATFORM: linux-x86_64
-          NXF_MINISIGN_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
         run: |
           set -euo pipefail
           ./.github/scripts/self-verify.sh
@@ -768,7 +848,7 @@ jobs:
         if: needs.meta.outputs.dry_run == 'true'
         run: |
           set -euo pipefail
-          msg="Dry run of nexus-flow ${VERSION}: built v2's nxs for four targets, signed and self-verified the archives. Nothing was published: no S3 upload, no GitHub release, no npm package, and no signed archive kept."
+          msg="Dry run of nexus-flow ${VERSION}: built v2's nxs for four targets, signed the archives with a throwaway key made for this run (never the release key) and self-verified them. Nothing was published: no S3 upload, no GitHub release, no npm package, and no signed archive kept."
           echo "::notice::$msg"
           {
             echo "## Dry run: nothing was published"

@@ -78,8 +78,8 @@ fn the_build_compiles_v2s_nxs_package_for_every_target() {
 fn the_build_proves_the_binary_carries_the_release_key_and_version() {
     let wf = release();
     let build = &wf["jobs"]["build"];
-    let (key_at, _) = step_running(build, "NXF_MINISIGN_PUBKEY//[[:space:]]/")
-        .expect("an empty NXF_MINISIGN_PUBKEY fails the build");
+    let (key_at, _) = step_running(build, "${key//[[:space:]]/}")
+        .expect("an empty key to compile in fails the build");
     let (build_at, _) = step_running(build, "-p nxs").unwrap();
     assert!(key_at < build_at, "the key is required before compiling");
     let (carries_at, _) = step_running(build, "grep -aqF \"$key\" \"$BIN\"")
@@ -179,7 +179,10 @@ fn a_dry_run_publishes_nothing_and_says_so() {
     }
     let said = steps(publish)
         .into_iter()
-        .find(|s| text(&s["if"]).contains("needs.meta.outputs.dry_run == 'true'"))
+        .find(|s| {
+            text(&s["if"]).contains("needs.meta.outputs.dry_run == 'true'")
+                && text(&s["run"]).contains("GITHUB_STEP_SUMMARY")
+        })
         .expect("a dry run has a step of its own");
     let run = text(&said["run"]);
     assert!(run.contains("GITHUB_STEP_SUMMARY"), "{run}");
