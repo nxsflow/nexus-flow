@@ -96,6 +96,21 @@ fn migrate_reports_the_complete_run_with_its_counts() {
 }
 
 #[test]
+fn a_run_that_mints_no_ticket_reports_its_members_tag() {
+    let repo = Repo::new("cmd-no-ticket", &[]);
+
+    let report = migrate(&command(&repo)).unwrap();
+
+    assert_eq!(report.state, ReportState::Complete);
+    assert_eq!(report.counts.tickets, 0);
+    assert_eq!(
+        report.tag.as_deref().map(str::len),
+        Some(2),
+        "the migration member always holds a free ticket tag (RFC 0008, step 3)"
+    );
+}
+
+#[test]
 fn the_run_stores_its_report_and_a_second_migrate_reports_it_already_complete() {
     let repo = Repo::new("cmd-again", &log());
     let first = migrate(&command(&repo)).unwrap();

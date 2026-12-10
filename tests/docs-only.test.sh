@@ -22,6 +22,7 @@
 #   M6  a dispatch on main/release/ may be docs-only    → the maintenance-line dispatch     1 red
 #       (a dispatch on main compares main with itself, an empty change, which M6 leaves full)
 #   M8  a pull request compared with itself, not ^1     → every pull-request case           3 red
+#   M9  --depth fetches into a full checkout (NXS-421)  → the full-checkout cases          3 red
 #
 # One perturbation that did NOT go red, and why that is fine: dropping `pipefail` (M7). A `git diff`
 # that fails prints no path, and no path is already a full run; pipefail is defence in depth.
@@ -214,6 +215,47 @@ M="$(pr_merge pr-full docs/rfc/0004-d.md)"
 checkout_shallow "$M"
 EVENT=pull_request REF=refs/pull/10/merge SHA="$M" FULL=true decide
 expect_decision "full=true runs in full even on a docs-only change" false
+
+echo "decide: a full checkout stays whole (NXS-421)"
+# pr-checks checks out with fetch-depth: 0, and the commit-roles step after `decide` reads the
+# history. A `--depth` fetch into that full clone writes shallow boundaries at the merge ref's
+# parents, and git then sees the PR head as a commit without parents: on #438 the head was a merge
+# commit, so commit-roles listed it as a plain commit and failed it. Here the head is a merge too.
+git -C "$SEED" checkout -q -b pr-merge-head "$BASE"
+commit_files pr-merge-head docs/rfc/0009-m.md >/dev/null
+git -C "$SEED" checkout -q main
+MAIN_NEXT="$(commit_files main-next docs/research/next.md)"
+git -C "$SEED" push -q origin main
+git -C "$SEED" checkout -q pr-merge-head
+git -C "$SEED" merge -q --no-ff --no-edit main >/dev/null
+HEAD_MERGE="$(git -C "$SEED" rev-parse HEAD)"
+git -C "$SEED" checkout -q --detach "$MAIN_NEXT"
+git -C "$SEED" merge -q --no-ff --no-edit pr-merge-head >/dev/null
+M="$(git -C "$SEED" rev-parse HEAD)"
+git -C "$SEED" push -q origin "$M:refs/pull/pr-merge-head/merge" "pr-merge-head:pr-merge-head"
+git -C "$SEED" checkout -q main
+REPO="$WORK/checkout-full"
+rm -rf "$REPO"
+git clone -q --no-checkout "file://$ORIGIN" "$REPO"
+git -C "$REPO" fetch -q --no-tags origin "+refs/pull/pr-merge-head/merge:refs/remotes/pull/merge"
+git -C "$REPO" checkout -q --detach "$M"
+EVENT=pull_request REF=refs/pull/9/merge SHA="$M" decide
+expect_decision "a full checkout of a pull request that changes only allowlisted paths is docs-only" true
+if [ "$(git -C "$REPO" rev-parse --is-shallow-repository)" = "false" ]; then
+  ok "decide leaves a full checkout unshallow"
+else
+  bad "decide leaves a full checkout unshallow (shallow: $(tr '\n' ' ' < "$REPO/.git/shallow" 2>/dev/null))"
+fi
+if [ "$(git -C "$REPO" log -1 --format=%P "$HEAD_MERGE" | wc -w)" = 2 ]; then
+  ok "the PR head, a merge commit, keeps both parents after decide"
+else
+  bad "the PR head, a merge commit, keeps both parents after decide (got: $(git -C "$REPO" log -1 --format=%P "$HEAD_MERGE"))"
+fi
+if [ "$(git -C "$REPO" log -1 --format=%P "$MAIN_NEXT" | wc -w)" = 1 ]; then
+  ok "the base tip keeps its parent after decide"
+else
+  bad "the base tip keeps its parent after decide"
+fi
 
 echo "decide: push"
 # Every push runs in full (NXS-424): a release trusts the push run on `main` to be the full gate

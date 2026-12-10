@@ -69,6 +69,19 @@ classify() {
 
 # ---- decide -----------------------------------------------------------------------------------
 
+# `git fetch` of <what> from origin, with --depth=<depth> only where the checkout is already shallow
+# (actions/checkout's default, depth 1). Into a full checkout (fetch-depth: 0) a --depth fetch writes
+# shallow boundaries, and git then sees those commits without parents: on #438 the PR head, a merge
+# commit, lost its parents for every later step of the job, and commit-roles failed it (NXS-421).
+fetch_commits() { # <depth> <what…>
+  local depth="$1"; shift
+  if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+    git fetch -q --no-tags --depth="$depth" origin "$@"
+  else
+    git fetch -q --no-tags origin "$@"
+  fi
+}
+
 # Prints the commit to compare HEAD with, fetching it first; returns 1 (with the reason on stdout)
 # when this run may not take the docs-only path or the base cannot be had.
 base_commit() {
@@ -82,7 +95,7 @@ base_commit() {
   case "$event" in
     pull_request)
       # The merge commit and its parents; the checkout fetched the commit alone.
-      git fetch -q --no-tags --depth=2 origin "$sha" >&2 || { echo "full run: could not fetch $sha with its parents"; return 1; }
+      fetch_commits 2 "$sha" >&2 || { echo "full run: could not fetch $sha with its parents"; return 1; }
       git rev-parse -q --verify "$sha^1^{commit}" || { echo "full run: $sha has no first parent"; return 1; }
       ;;
     push)
@@ -92,7 +105,7 @@ base_commit() {
       case "$ref" in
         refs/heads/main|refs/heads/release/*) echo "full run: a dispatch on $ref always runs in full"; return 1 ;;
       esac
-      git fetch -q --no-tags --depth=1 origin "refs/heads/$BASE_BRANCH" >&2 || { echo "full run: could not fetch $BASE_BRANCH"; return 1; }
+      fetch_commits 1 "refs/heads/$BASE_BRANCH" >&2 || { echo "full run: could not fetch $BASE_BRANCH"; return 1; }
       git rev-parse -q --verify "FETCH_HEAD^{commit}" || { echo "full run: $BASE_BRANCH did not resolve"; return 1; }
       ;;
     *)
