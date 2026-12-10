@@ -1,0 +1,6 @@
+# 2026-12-10 · NXS-413 · A release.yml dispatch is a dry run by default, and a dry run skips the CI gate and notarization
+
+- Decided by: coder on NXS-413, with pm
+- Why: the build has to be provable from a branch without publishing anything. `workflow_dispatch` takes a boolean `dry_run`, true by default, and only `dry_run: false` is the staging rehearsal that existed before. A dry run builds v2's `nxs` for the four targets, signs the archives with the release key and self-verifies them. It runs no step that publishes (S3, GitHub release, npm, the staging content refresh), uploads no signed archive, and says in the run summary that nothing was published. It skips the `ci-green` gate, because the gate guards publishing and a branch has no full CI run, and therefore skips darwin notarization, because Apple's notary service sees only trees whose gate passed. `build` and `publish` accept a skipped gate only in a dry run, so a tag push stays fail-closed.
+- Instead of: keeping a dispatch as a staging publish that needs a full CI run on the branch first, or signing a dry run with a throwaway key, which would not prove that the release key and the key compiled into `nxs` agree.
+- Topics: release, ci
