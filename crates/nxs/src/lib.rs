@@ -315,9 +315,7 @@ fn dispatch(
         Command::Factory(command) => {
             cmd::factory::run(dir, command).map(|r| (format.render(&r), 0))
         }
-        Command::Migrate(args) => {
-            cmd::migrate::run(dir, options, args).map(|r| (format.render(&r), 0))
-        }
+        Command::Migrate(args) => return cmd::migrate::run(dir, options, args, format),
         Command::Repository(command) => {
             cmd::repository::run(dir, options, command).map(|r| (format.render(&r), 0))
         }

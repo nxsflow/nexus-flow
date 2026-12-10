@@ -90,7 +90,8 @@ pub struct Migrated {
     /// change since the move, each with the late op's value as `v1` and the space's as `v2`.
     pub late_conflicts: Vec<Mismatch>,
     /// What the run reports of its own: the dropped fields, the forgotten memories, the
-    /// unresolved `Supersedes:` names and the late conflicts (RFC 0008, "What the move reports").
+    /// unresolved `Supersedes:` names, the late conflicts and the notes a late redaction withheld
+    /// (RFC 0008, "What the move reports").
     pub reports: Vec<Report>,
 }
 
@@ -347,10 +348,11 @@ impl Migration {
                 };
                 let run = store_run::carry_on(&input.repo, &input.data, input.keys.clone(), carry)
                     .await?;
-                let late_conflicts =
-                    catch_up::catch_up(run.writer(), run.run(), &ops, &late).await?;
-                let reports =
-                    build::late_conflicts(run.writer(), run.run(), &late_conflicts).await?;
+                let caught = catch_up::catch_up(run.writer(), run.run(), &ops, &late).await?;
+                let mut reports =
+                    build::late_conflicts(run.writer(), run.run(), &caught.conflicts).await?;
+                reports.extend(build::redacted(run.writer(), run.run(), &caught.redacted).await?);
+                let late_conflicts = caught.conflicts;
                 run.end().await?;
                 return Ok(Started::Done(Migrated {
                     state: State::CaughtUp,

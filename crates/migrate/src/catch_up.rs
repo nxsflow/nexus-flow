@@ -15,8 +15,9 @@
 //!
 //! A late note is written as the replay writes one. A late redaction of a note that moved with its
 //! text withholds that note: the change empties its body, deletes it, and withholds its
-//! `note_add`'s record. A late memory op, or an op the model has no field for, is kept in its
-//! record alone, `dropped`.
+//! `note_add`'s record, and the catch-up returns the note: reads no longer show its text, but the
+//! change that moved it keeps it in the change history (NXS-378). A late memory op, or an op the
+//! model has no field for, is kept in its record alone, `dropped`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -35,6 +36,25 @@ use crate::verify::Mismatch;
 
 /// The kind of a late conflict, as RFC 0008's report names it.
 pub const KIND_LATE_CONFLICT: &str = "late_conflict";
+
+/// What a catch-up found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CaughtUp {
+    /// The late conflicts, ordered by item and field.
+    pub conflicts: Vec<Mismatch>,
+    /// The notes whose text it withheld after they moved with it, ordered by item and note.
+    pub redacted: Vec<RedactedNote>,
+}
+
+/// A note a late redaction withheld after it moved with its text: no read shows the text, but the
+/// change that moved the note keeps it in the change history.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RedactedNote {
+    /// The v1 id of the note's item.
+    pub item: String,
+    /// The v1 id of the note.
+    pub note: String,
+}
 
 /// One thing about an item that an op can change.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -157,13 +177,13 @@ fn differing(a: &Aspects, b: &Aspects) -> Vec<Aspect> {
 
 /// Catches up the late ops of `ops` (the replica's flow and memory ops, in v1's order), those
 /// whose op id `late` names, into the run `run`, writing through `writer`. Returns the late
-/// conflicts, ordered by item and field.
+/// conflicts and the notes whose text it withheld.
 pub async fn catch_up(
     writer: &Opened,
     run: &str,
     ops: &[V1Op],
     late: &[String],
-) -> Result<Vec<Mismatch>, FlowError> {
+) -> Result<CaughtUp, FlowError> {
     let late: HashSet<&str> = late.iter().map(String::as_str).collect();
     let is_late = |op: &V1Op| late.contains(op.op_id.as_str());
     let mut base = Fold::new();
@@ -197,6 +217,7 @@ pub async fn catch_up(
         .unwrap_or_default();
     let mut notes = Notes::new(ops);
     let mut conflicts = Vec::new();
+    let mut redacted = Vec::new();
     for (i, op) in ops.iter().enumerate() {
         if !is_late(op) {
             if op.domain == "task" && op.target_kind == "note" {
@@ -275,6 +296,10 @@ pub async fn catch_up(
                 let note = notes.replay(op, |item| moved.contains(item));
                 if notes::is_redaction(op) {
                     withhold = moved_with_text(ops, &op.target_id, &is_late);
+                    redacted.extend(withhold.iter().map(|n| RedactedNote {
+                        item: n.v1_id.clone(),
+                        note: n.note.clone(),
+                    }));
                 }
                 let ticket = note.item.clone().filter(|i| moved.contains(i));
                 Replayed {
@@ -299,7 +324,12 @@ pub async fn catch_up(
         position += 1;
     }
     conflicts.sort();
-    Ok(conflicts)
+    redacted.sort();
+    redacted.dedup();
+    Ok(CaughtUp {
+        conflicts,
+        redacted,
+    })
 }
 
 /// Adds `aspect`, as `full` holds it, to `change`; `base` is what the move wrote. Returns whether

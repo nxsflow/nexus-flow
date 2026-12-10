@@ -6,16 +6,17 @@
 //! those its records link; the memories are the decisions its migration members wrote that are
 //! not decision files. A check counts the same from its fold of the ops, writing nothing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nexus_flow_store::decisions::{self, DecisionFilter};
 
 use crate::command::CommandError;
-use nexus_flow_store::migration::replay::{self, Outcome, ReplayError, StoredRun};
+use nexus_flow_store::migration::replay::{self, MovedTicket, Outcome, ReplayError, StoredRun};
 use nexus_flow_store::migration::undo as space;
 use nexus_flow_store::opened::Opened;
 
 use super::{Counts, Report};
+use crate::catch_up::RedactedNote;
 use crate::decision_files::UnresolvedSupersedes;
 use crate::replay::dropped::{DroppedField, DroppedValue};
 use crate::replay::memories::ForgottenMemory;
@@ -66,19 +67,47 @@ pub(crate) async fn late_conflicts(
     if conflicts.is_empty() {
         return Ok(Vec::new());
     }
-    let resumed = replay::resume(opened, run).await?;
-    let keys = replay::moved(opened, &resumed.tickets).await?;
+    let keys = keys(opened, run).await?;
     Ok(conflicts
         .iter()
         .map(|c| Report::LateConflict {
-            ticket: keys
-                .get(&c.item)
-                .map_or_else(|| c.item.clone(), |t| t.key.clone()),
+            ticket: key(&keys, &c.item),
             field: c.field.clone(),
             v1: c.v1.clone(),
             v2: c.v2.clone(),
         })
         .collect())
+}
+
+/// The notes a late redaction withheld in the run `run`, each naming its ticket by key.
+pub(crate) async fn redacted(
+    opened: &Opened,
+    run: &str,
+    notes: &[RedactedNote],
+) -> Result<Vec<Report>, ReplayError> {
+    if notes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let keys = keys(opened, run).await?;
+    Ok(notes
+        .iter()
+        .map(|n| Report::RedactedInHistory {
+            ticket: key(&keys, &n.item),
+            note: n.note.clone(),
+        })
+        .collect())
+}
+
+/// The tickets the run `run` wrote, by v1 item id.
+async fn keys(opened: &Opened, run: &str) -> Result<BTreeMap<String, MovedTicket>, ReplayError> {
+    let resumed = replay::resume(opened, run).await?;
+    replay::moved(opened, &resumed.tickets).await
+}
+
+/// The key of the ticket of the v1 item `item`, or the v1 id when it has none.
+fn key(keys: &BTreeMap<String, MovedTicket>, item: &str) -> String {
+    keys.get(item)
+        .map_or_else(|| item.to_owned(), |t| t.key.clone())
 }
 
 /// How many of `ops`, every op of the log, are chat's.
