@@ -2,7 +2,7 @@
 
 Status: Decided (2026-11-20)
 
-This RFC designs where the `genesis` module keeps a team's product description, its GENESIS, and how nexus-flow installs the template and the guide it ships beside it. It follows `factory/GENESIS.md`, "What we build" (the `genesis` row: the product, what we build, for whom, principles, no-gos, trade-offs and what goes back to the owner, stored in git, shipped with a template, a guide and `nxs genesis create`) and the no-go "Never overwrite a team's own GENESIS … on install or upgrade". It says where a GENESIS lives and which copy is the truth, how a change to it reaches the owner, how an agent reads it, how the rules on what comes back to the owner are kept so the merge gate can find them, and how `nxs genesis create` installs the template and the guide without ever writing over a team's own text. Once it is decided, a coding ticket can build `nxs genesis create` and its library counterpart.
+This RFC designs where the `genesis` module keeps a team's product description, its GENESIS, and how nexus-flow installs the template and the guide it ships beside it. It follows `factory/GENESIS.md`, "What we build" (the `genesis` row: the product, what we build, for whom, principles, no-gos, trade-offs and what goes back to the owner, stored in git, shipped with a template, a guide and `nxs genesis create`) and the no-go "Never overwrite a team's own GENESIS … on install or upgrade". It says where a GENESIS lives and which copy is the truth, how a change to it reaches the owner, how an agent reads it, how the rules on what comes back to the owner are kept so the merge gate can find them, how `nxs genesis create` installs the template and the guide without ever writing over a team's own text, and how a copy of the base branch's GENESIS reaches the repository space, so manufakt.io can show it. Now that it is decided, a coding ticket can build `nxs genesis create`, the copy and their library counterparts.
 
 ## What it solves
 
@@ -15,10 +15,11 @@ The owner and the agents need from the genesis storage:
 - **Reads that never wait for the network** (principle 3).
 - **Rules on what comes back to the owner that a script can find**, so the merge gate checks every one of them and can tell when one is missing (GENESIS.md, "The merge gate": "The rules in a team's GENESIS on what comes back to the owner are checked the same way").
 - **A template that never overwrites a team's own text**, on install and on every upgrade of nexus-flow.
+- **A GENESIS that manufakt.io can show** beside the repository's tickets and decisions, read like them from the repository space, with no checkout and no GitHub, and saying which commit it shows.
 
-The owner decided the main choice before this RFC was written, and the text below carries it: a team's GENESIS stays a file in git, and the file is the truth; `nxs` reads it from the working tree, and NoCentralDB holds nothing of it for now (NEX-14; decision of 2026-11-15, "A team's GENESIS and factory files stay in git, and the files are the truth"). The owner decided the two choices this RFC left open on 2026-11-20: the rules on what comes back to the owner are the list after a marker comment (NEX-70), and `nxs genesis create` installs the guide as a shipped default under RFC 0006's rules (NEX-71).
+The owner decided the main choice before this RFC was written, and the text below carries it: a team's GENESIS stays a file in git, and the file is the truth; `nxs` reads it from the working tree (NEX-14; decision of 2026-11-15, "A team's GENESIS and factory files stay in git, and the files are the truth"). The owner decided the two choices this RFC left open on 2026-11-20: the rules on what comes back to the owner are the list after a marker comment (NEX-70), and `nxs genesis create` installs the guide as a shipped default under RFC 0006's rules (NEX-71). On 2026-12-10 the owner decided that nexus-flow writes a copy of the GENESIS into the repository space, so manufakt.io can show it, and that the file in git stays the truth (NXS-426), the mirror NEX-14 had foreseen for when manufakt.io needs to read it.
 
-Out of scope, each elsewhere: the text of the template and the guide, which are default templates the owner decides in their own ticket (GENESIS.md, "What has to come back through me"); the merge gate's rules, their JSON schema and the script that decides, and how that script reads the rules this RFC keeps (RFC 0010, the merge gate, NEX-72); the factory's files, `nxs factory install` and the rules for shipped defaults, which this RFC applies to the guide (RFC 0006); and the frame of spaces, members and `nexus-flow.toml` (RFC 0001). A mirror of GENESIS into the repository space, which NEX-14 left open for when manufakt.io or a coordination space needs to read it, is not part of v2: no v2 reader needs it yet, and a later RFC can add it without changing which copy is the truth.
+Out of scope, each elsewhere: the text of the template and the guide, which are default templates the owner decides in their own ticket (GENESIS.md, "What has to come back through me"); the merge gate's rules, their JSON schema and the script that decides, and how that script reads the rules this RFC keeps (RFC 0010, the merge gate, NEX-72); the factory's files, `nxs factory install` and the rules for shipped defaults, which this RFC applies to the guide (RFC 0006); the frame of spaces, members and `nexus-flow.toml` (RFC 0001); and how manufakt.io lays out the view that shows the copy, which is manufakt.io's own. A copy in the coordination space, for a group's view across repositories, is not designed here: manufakt.io is a member of every repository space of the group (RFC 0001, "Roles in a space"), so it reads each repository's copy where it is.
 
 This RFC builds on RFC 0001 ("Creating and finding a space", for the repository's root and `nexus-flow.toml`) and on RFC 0006 ("Which copy is the truth", "Installing the shipped defaults"), and cites NoCentralDB's RFCs as "NoCentralDB RFC", by number and section.
 
@@ -42,10 +43,11 @@ factory/
 
 ### Which copy is the truth
 
-The file in git is the truth (NEX-14). nexus-flow keeps no copy of it in NoCentralDB, no cache of it anywhere, and declares no collection for it. Two kinds of reader use two copies, as for the factory's files (RFC 0006, "Which copy is the truth"):
+The file in git is the truth (NEX-14). nexus-flow keeps one copy of it in NoCentralDB, for readers that have no checkout: it is written only from the base branch in git, never edited, and nothing in nexus-flow writes it back into git (NXS-426; see "The copy in the repository space"). nexus-flow keeps no other copy and no cache of it. Three kinds of reader use three copies, the first two as for the factory's files (RFC 0006, "Which copy is the truth"):
 
 - **A session reads its working tree.** An agent reads `factory/GENESIS.md` as it is checked out where the session runs, local changes included. A branch can therefore draft a change to GENESIS and work under it before it merges, and a session on an old branch works under the GENESIS of that branch.
 - **What judges a pull request reads the base branch.** Whatever checks a pull request against the rules in GENESIS reads `factory/GENESIS.md` from the commit the base branch points at (`[git] base` in `nexus-flow.toml`, RFC 0001), never from the pull request's head. A pull request that loosens a rule on what comes back to the owner is judged by the rule it would replace.
+- **A reader without a checkout reads the copy in the repository space.** manufakt.io reads the newest copy through the seam, as it reads tickets and decisions, and learns from it which commit of the base branch it shows. Nothing that decides anything reads the copy: no session works under it, and the merge gate reads the base branch in git.
 
 ### How a change reaches the owner
 
@@ -61,7 +63,69 @@ An agent may propose a change to GENESIS, preferably after the owner decided it 
 
 An agent reads `factory/GENESIS.md` from the working tree with its own file tools, as it reads code. `nxs` has no command that prints it: a file read is already local, deterministic and needs no network (principle 3), and the module starts with `nxs genesis create` alone (NEX-33). A session's instructions, such as a repository's `AGENTS.md` and the role files, name the path.
 
+An agent never reads the copy in the repository space: its working tree holds the file, which may be newer than the copy and is the one its branch works under.
+
 *Not taken:* `nxs genesis show` (it would print the same bytes a file read returns, and one more command is one more surface the owner decides); and reading GENESIS out of NoCentralDB (NEX-14).
+
+### The copy in the repository space
+
+manufakt.io shows a repository's tickets, decisions, goals and GENESIS (NXS-426). It has no checkout: it opens the repository space by id and reads its own member database through the seam, with no read on a server (RFC 0001, "The library seam"; RFC 0007, "What manufakt.io reads"). So nexus-flow writes a copy of the base branch's GENESIS into the repository space, and manufakt.io reads it there like everything else it shows. A view that reads GitHub was not taken: it would give manufakt.io a second source beside the space, and a GitHub dependency for one view (NXS-426).
+
+**What is copied.** The bytes of `factory/GENESIS.md` as the base branch's newest commit that changed the file left them. The base branch is `[git] base` in `nexus-flow.toml` (RFC 0001), read from the local git as the last `git fetch` brought it, and never fetched, as "on main" is (RFC 0001, "Derived state"): the remote-tracking branches `refs/remotes/*/<base>`, and the local branch `refs/heads/<base>` only when the repository has no remote-tracking branch of that name. A commit on a local base branch that was never pushed is therefore never copied as the base branch's GENESIS. The commit is found through the file's history (`git log -1` over those branches, limited to `factory/GENESIS.md`), so a commit that leaves GENESIS alone writes no new copy, and two members that read the same base branch find the same commit and copy the same bytes. The working tree and the index are never read for the copy.
+
+**The collection.** `genesisCopy`, in the repository space only; the storage crate refuses it in any other space with `not_a_repository_space` (RFC 0001, "The model"). One object is one copy, and it is never written again:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `text` | `nc.string()` | The file's content: its bytes as UTF-8 text, unchanged (line endings included) |
+| `sha256` | `nc.string()` | The SHA-256 of those bytes, 64 lowercase hex digits |
+| `commit` | `nc.string()` | The full object id of the base branch's newest commit that changed the file |
+| `committedAt` | `nc.string()` | That commit's committer date, in UTC, `YYYY-MM-DDTHH:MM:SSZ` |
+| `subject` | `nc.string()` | That commit's title, as git's `%s` writes it, such as `NXS-426: … (#452)` |
+| `base` | `nc.string()` | The base branch it was read from, such as `main` |
+| `copiedAt` | `nc.string()` | When the copy was written, in UTC, `YYYY-MM-DDTHH:MM:SSZ`, by the writer's clock |
+| `author` | `nc.string()` | The member id of the writing member: RFC 0001's author stop-gap |
+
+One index, `genesisCopy.byCommittedAt` (`committedAt` descending, then `commit` descending, `scope: "space"`), serves every read. A file that is not valid UTF-8 is not copied: the write fails with `validation` and names the file.
+
+**A new object per copy.** NoCentralDB merges concurrent writes to one object field by field (NoCentralDB RFC 0004, "Basic values"), so two members that wrote two versions of one object at once could leave the text of one commit beside the commit id of the other. A new object per copy keeps every copy whole, and keeps the earlier versions readable (principle 4). It costs one object each time GENESIS changes on the base branch, which happens only through a pull request the owner reviews. Two members that copy the same commit at once write two objects with the same content, and a reader gets the same answer from either. *Not taken:* one object, rewritten with each change (the mixing above, and an old version is gone).
+
+**Which copy a reader gets.** The newest: the first copy through `byCommittedAt`, the one copied from the most recent change. It tells the reader how current it is through `commit`, `committedAt` and `subject`: it is GENESIS as that commit left it. It cannot say whether the base branch changed GENESIS since: it is as fresh as the last `git fetch` and the last sync of the member that wrote it, and the last sync of the reader.
+
+**When it is written.** `nxs genesis copy` writes it, and so does every `nxs sync` before it waits for the relay, for every member with a checkout of the repository, its sessions included (see "Open questions", 1). The write compares with the member's local copy of the space and never waits for the network. It writes nothing when that is not needed:
+
+| The newest copy in the local copy of the space | State | What is written |
+| --- | --- | --- |
+| None, or one from a change older than the one found | `copied` | A new copy |
+| One with the same `commit` | `current` | Nothing |
+| One from a change newer than the one found: this member's git is behind | `behind` | Nothing |
+| Any, while the base branch is missing from the local git or has no `factory/GENESIS.md` | `missing` | Nothing |
+
+"Older" and "newer" compare `committedAt`, then `commit`. A member whose local copy has not synced the newest copy yet may write a copy another member already wrote; that is the harmless duplicate above.
+
+**Who writes it.** NoCentralDB grants rights per space, not per collection (NoCentralDB RFC 0008), so every writer of the repository space can write a copy, as it can write a ticket or a decision (RFC 0001, "Roles in a space"). nexus-flow writes one only from git, in `Engine::genesis_copy`, and the seam has no write that takes a text. manufakt.io has no checkout, so it never writes one. Every member of the repository space reads the copies.
+
+**Output.** `nxs genesis copy` prints, as JSON by default and as Markdown with `--md`:
+
+```json
+{
+  "state": "copied",
+  "copy": {
+    "commit": "0f3c…",
+    "committed_at": "2026-12-10T14:02:11Z",
+    "subject": "NXS-426: RFC 0004 designs a copy of GENESIS in the repository space (#452)",
+    "base": "main",
+    "sha256": "9a1e…",
+    "copied_at": "2026-12-10T14:05:40Z",
+    "author": "…"
+  }
+}
+```
+
+`state` is one of the four above. `copy` is the copy written for `copied`, and otherwise the newest copy in the local copy of the space, or `null` when it holds none; the report leaves out the text. `nxs sync` prints the same report under a `genesis` key. A copy that fails, such as a file that is not UTF-8 or a machine without git, does not fail the sync: `genesis` is then `null`, and the reason goes to standard error.
+
+*Not taken:* `nxs genesis copy` alone, which someone has to remember after every merge that changes GENESIS, and a workflow on the base branch that writes the copy (it would need a member key in CI, a secret the workflows do not hold today); both are options in "Open questions", 1.
+
 
 ### The rules on what comes back to the owner
 
@@ -135,18 +199,23 @@ The write never replaces anything: it creates the file only if the path is free 
 
 GENESIS.md reserves these for the owner:
 
-- **Command:** `nxs genesis create [--update]` (`--update` for the guide only), which `nxs init` also runs, without `--update`.
-- **JSON output** of `nxs genesis create`: `files` (each with `path`, `state`: `written`, `team` or `tracked` for GENESIS, one of RFC 0006's states for the guide, and `found` where a case variant was found), `codeowners` (`file`, `uncovered`, or `null`).
-- **Library seam:** `Engine::genesis_create(repository: &Path, update: bool)`, the counterpart of the command, returning the same report (the decision on CLI and library parity stays in force). It is an associated function that takes the repository and opens no NoCentralDB database, as the command opens none (see "Decisions").
-- **Stored formats:** `factory/GENESIS.md` as the fixed path of a team's GENESIS; the mark `<!-- nexus-flow: owner-rules -->` and the rule that reads the list directly after it; `factory/genesis-guide.md` as the guide's path; `templates/genesis/shipped.toml` in RFC 0006's format.
+- **Commands:** `nxs genesis create [--update]` (`--update` for the guide only), which `nxs init` also runs, without `--update`; `nxs genesis copy`, which `nxs sync` also runs.
+- **JSON output** of `nxs genesis create`: `files` (each with `path`, `state`: `written`, `team` or `tracked` for GENESIS, one of RFC 0006's states for the guide, and `found` where a case variant was found), `codeowners` (`file`, `uncovered`, or `null`). Of `nxs genesis copy`: `state` (`copied`, `current`, `behind`, `missing`) and `copy` (`commit`, `committed_at`, `subject`, `base`, `sha256`, `copied_at`, `author`, or `null`); the same report under `genesis` in `nxs sync`'s JSON, `null` when the copy failed.
+- **Library seam** (the decision on CLI and library parity stays in force):
+  - `Engine::genesis_create(repository: &Path, update: bool)`, the counterpart of `nxs genesis create`, returning the same report. It is an associated function that takes the repository and opens no NoCentralDB database, as the command opens none (see "Decisions").
+  - `Engine::genesis_copy(&self) -> GenesisCopied`, the counterpart of `nxs genesis copy`, on an engine opened on a repository (`Engine::open`); on an engine without a checkout (`Engine::open_space` with no `git`) it fails with `no_workspace`. `Engine::sync` runs it as `nxs sync` does.
+  - `Engine::genesis(&self) -> Option<GenesisCopy>`, the newest copy in the local copy of the repository space, its text included, or `None` when there is none. It reads the local copy only, works on an engine opened by `Engine::open_space` without a checkout, and is what manufakt.io calls. `GenesisCopy` carries the fields of the collection in snake case. A view redraws when a copy arrives through `Engine::subscribe` (RFC 0001).
+- **Stored formats:** `factory/GENESIS.md` as the fixed path of a team's GENESIS; the mark `<!-- nexus-flow: owner-rules -->` and the rule that reads the list directly after it; `factory/genesis-guide.md` as the guide's path; `templates/genesis/shipped.toml` in RFC 0006's format; the collection `genesisCopy` and its index `byCommittedAt`, in `model/genesis.ts`.
 
 ### What nexus-flow needs from NoCentralDB
 
-Nothing. GENESIS stays in git (NEX-14), so this RFC adds no collection to the model and no requirement on NoCentralDB.
+Nothing new. The copy is one collection of strings with one index in a space, which NoCentralDB offers (NoCentralDB RFC 0005). A GENESIS is larger than one sync message (this repository's is about 36 KB); NoCentralDB carries a change too large for one message through the relay's upload URL, so nexus-flow sets no size limit of its own.
 
 ### What the build must prove
 
 The coding ticket that builds `nxs genesis create` proves the no-overwrite guarantee with tests at the seam (`Engine::genesis_create`), each of which must fail if the guarantee is broken: an existing `factory/GENESIS.md` with arbitrary bytes, the template's included, is unchanged after `create`, after `create --update`, after `nxs factory install --update` and after `nxs init`; a guide the team changed is unchanged after `create --update`; a GENESIS deleted from the working tree but tracked in `HEAD`, or only on the base branch, is reported `tracked`, nothing is written, and the exit is non-zero; a dangling symbolic link at the path is not followed; a `factory/genesis.md` on a case-sensitive file system blocks the write; and `nxs init` run twice leaves the file as the first run, or the team, left it.
+
+The coding ticket that builds the copy proves it at the seam (`Engine::genesis_copy`, `Engine::genesis`), each test failing if its rule is broken: the copy holds the bytes of the base branch's remote-tracking branch, not of the working tree, the index or a local base-branch commit that was never pushed; a commit on the base branch that leaves GENESIS alone gives `current` and writes nothing; a newer change gives `copied`, and `Engine::genesis` then returns it, with its commit, date and subject; a member whose git is behind the newest copy gives `behind` and writes nothing; a base branch without the file gives `missing`; an engine opened by `Engine::open_space` without a checkout reads the copy and cannot write one; a copy written into a coordination space is refused with `not_a_repository_space`; and `nxs sync` writes the copy, and still syncs when the copy fails.
 
 ## What it does not do
 
@@ -156,7 +225,10 @@ The coding ticket that builds `nxs genesis create` proves the no-overwrite guara
 - **A lost mark sends every pull request to the owner.** If an edit removes or doubles the mark, the merge gate cannot read the rules and must reserve every pull request for the owner until the mark is restored. That is safe, and it is noisy.
 - **It does not bring a newer template to a team.** A GENESIS, once created, never changes through nexus-flow; the team reads the release notes and changes its file itself.
 - **It does not protect a GENESIS that git does not know.** A file that was never committed, then deleted, is gone from the working tree and from git alike, so `create` writes the template there; nothing of the team's is in git to overwrite.
-- **It does not give manufakt.io the GENESIS.** A caller with no checkout cannot read it until a later RFC adds a mirror (NEX-14).
+- **The copy can lag behind the base branch.** It is written by a member with a checkout, from the base branch as its last `git fetch` brought it, and reaches manufakt.io with that member's next sync. Until a member with a fresh base branch runs `nxs sync` or `nxs genesis copy`, manufakt.io shows the GENESIS of the commit the copy names, and says which one.
+- **A copy is only as trustworthy as its writer.** Every writer of the repository space can write a copy, and one that bypasses nexus-flow with NoCentralDB's SDK can write any text under any commit id, as it could write any ticket or decision. The copy names its writer and its commit, and a reader with the repository's git can compare `sha256` with the file at that commit; manufakt.io, without git, cannot.
+- **A GENESIS deleted from the base branch keeps its last copy.** The copy reports `missing` and writes nothing, so manufakt.io goes on showing the last copied version. Deleting GENESIS is a pull request the owner reviews.
+- **No change to the copy reaches git.** The copy cannot be edited through nexus-flow, and nothing reads it back into the file.
 - **A team that changes its base branch changes which rules judge a pull request.** The rules are read from whatever `[git] base` names.
 
 ## Migration
@@ -165,9 +237,13 @@ Nothing to migrate. v1 has no genesis module and stores no product description. 
 
 To have the merge gate check its rules, such a repository adds the mark before its list of rules on what comes back to the owner, in a pull request the owner reviews. Until it does, the gate reads no rules from it and reserves every pull request for the owner (see "The rules on what comes back to the owner").
 
+The copy needs no migration either: a repository space holds no copy until the first `nxs sync` or `nxs genesis copy` of a version that has the collection writes one, and `Engine::genesis` returns `None` until then.
+
 ## Open questions
 
-None. The owner answered them on 2026-11-20 (NEX-70, NEX-71), and the answers are written into the text above.
+The owner answered the questions of the first version on 2026-11-20 (NEX-70, NEX-71), and the answers are written into the text above. The copy (NXS-426) leaves one:
+
+1. **When is the copy written?** (a) `nxs genesis copy`, and every `nxs sync` of a member with a checkout, sessions included, so the copy follows the base branch without anyone remembering a step; `nxs sync`'s JSON gains `genesis`. (b) Only `nxs genesis copy`, which pm runs after each merge that changes GENESIS; `nxs sync` is unchanged, and the copy lags whenever the step is forgotten. (c) A workflow on pushes to the base branch, which runs `nxs genesis copy`; it needs a member of the repository space with its key as a CI secret, and a change to the workflows, which comes back to the owner. Recommendation: (a), which the text above describes.
 
 ## Decisions
 
@@ -175,9 +251,12 @@ None. The owner answered them on 2026-11-20 (NEX-70, NEX-71), and the answers ar
 
 - **`Engine::genesis_create` takes the repository and opens no database** ("Public surfaces this RFC brings"). Decided by the owner on 2026-11-25 (NEX-232), with RFC 0010. Why: the command opens no NoCentralDB database and touches only files and the local git, so a method on an open `Engine` would need a key store and a member database the command never uses; an associated function with the command's own inputs keeps CLI and library giving the same report, as `Engine::sync_status` does (NEX-102). *Not taken:* a free function outside `Engine`; a method on an open `Engine`, as first written.
 
+- **nexus-flow writes a copy of GENESIS into the repository space** ("Which copy is the truth", "The copy in the repository space"). Decided by the owner on 2026-12-10 (NXS-426). The file in git stays the truth; the copy is written only from the base branch and never flows back. Why: the owner wants to see a repository's GENESIS in manufakt.io beside its tickets and decisions, and manufakt.io reads what the seam serves from the space, with no checkout. This replaces "NoCentralDB holds nothing of it for now", which NEX-14 had decided with such a mirror foreseen. *Not taken:* manufakt.io reading `factory/GENESIS.md` from GitHub, which would give it a second source beside the space and a GitHub dependency for one view.
+
 ## History
 
 - 2026-11-17: published as a draft in #163.
 - 2026-11-20: decided by the owner (NEX-70, NEX-71), in #163.
 - 2026-11-20: the list of rules narrowed to the one directly after the mark, from RFC 0010 (see "Decisions"), in #173 (NEX-83).
 - 2026-11-25: the owner's answer to NEX-232 (`Engine::genesis_create` takes the repository and opens no database) written into the text.
+- 2026-12-10: a copy of the base branch's GENESIS in the repository space, for manufakt.io (see "Decisions"), with `nxs genesis copy` and `Engine::genesis`, in #PR (NXS-426).
