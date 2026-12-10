@@ -2,6 +2,7 @@
 type: fix
 tickets: [NXS-380]
 introduced: cycle
+facade: none
 ---
 `nxs migrate --undo` supersedes only the decisions its own run wrote, and a run's report counts
 only the memories it moved.
