@@ -259,4 +259,4 @@ The owner answered the questions of the first version on 2026-11-20 (NEX-70, NEX
 - 2026-11-20: decided by the owner (NEX-70, NEX-71), in #163.
 - 2026-11-20: the list of rules narrowed to the one directly after the mark, from RFC 0010 (see "Decisions"), in #173 (NEX-83).
 - 2026-11-25: the owner's answer to NEX-232 (`Engine::genesis_create` takes the repository and opens no database) written into the text.
-- 2026-12-10: a copy of the base branch's GENESIS in the repository space, for manufakt.io (see "Decisions"), with `nxs genesis copy` and `Engine::genesis`, in #PR (NXS-426).
+- 2026-12-10: a copy of the base branch's GENESIS in the repository space, for manufakt.io (see "Decisions"), with `nxs genesis copy` and `Engine::genesis`, in #452 (NXS-426).
