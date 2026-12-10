@@ -8,7 +8,9 @@
 //! A report that lists a note as `redacted_in_history` also prints a warning on stderr for it, in
 //! every format: the text is hidden from every read, but stays in the change history of every
 //! member and at the relay, so a secret it held must be rotated (RFC 0008, "Secrets and personal
-//! data"; NXS-378).
+//! data"; NXS-378). A `--check` before a catch-up lists the late redactions the catch-up would
+//! write as `pending`, and warns that each will hide its note but leave its text in the change
+//! history (NXS-419).
 //!
 //! Outside a repository it refuses with RFC 0008's `no_space`, where other commands print
 //! `no_workspace`.
@@ -91,16 +93,30 @@ fn report(
 }
 
 impl Printed {
-    /// The warnings of the report: one for each note it lists as `redacted_in_history`.
+    /// The warnings of the report: one for each note it lists as `redacted_in_history`, pending
+    /// or not.
     fn warnings(&self) -> Vec<String> {
         self.0
             .reports
             .iter()
             .filter_map(|r| match r {
-                MigrationReportEntry::RedactedInHistory { ticket, note } => Some(format!(
+                MigrationReportEntry::RedactedInHistory {
+                    ticket,
+                    note,
+                    pending: false,
+                } => Some(format!(
                     "the redacted note {note} of {ticket} is hidden from every read, but its text \
                      stays in the change history of every member and at the relay; rotate any \
                      secret it held"
+                )),
+                MigrationReportEntry::RedactedInHistory {
+                    ticket,
+                    note,
+                    pending: true,
+                } => Some(format!(
+                    "the pending redaction of note {note} of {ticket} will hide it from every \
+                     read, but its text stays in the change history of every member and at the \
+                     relay; rotate any secret it held"
                 )),
                 _ => None,
             })

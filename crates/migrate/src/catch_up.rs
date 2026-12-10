@@ -25,7 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use nexus_flow_store::migration::replay::{
-    self, Field, MovedTicket, NoteChange, Outcome, Replayed, TicketChange,
+    self, Field, MovedTicket, NoteChange, Outcome, ReplayError, Replayed, TicketChange,
 };
 use nexus_flow_store::opened::Opened;
 
@@ -332,10 +332,7 @@ pub async fn catch_up(
                 let note = notes.replay(op, |item| moved.contains(item));
                 if notes::is_redaction(op) {
                     withhold = moved_with_text(ops, &op.target_id, &is_late);
-                    redacted.extend(withhold.iter().map(|n| RedactedNote {
-                        item: n.v1_id.clone(),
-                        note: n.note.clone(),
-                    }));
+                    redacted.extend(withhold.iter().map(RedactedNote::of));
                 }
                 let ticket = note.item.clone().filter(|i| moved.contains(i));
                 Replayed {
@@ -366,6 +363,41 @@ pub async fn catch_up(
         conflicts,
         redacted,
     })
+}
+
+/// The notes a catch-up of the late ops of `ops` into the run `run` would withhold, read through
+/// `opened` without writing: those a late redaction hits after they moved with their text, as
+/// [`catch_up`] returns them, ordered by item and note (NXS-419).
+pub async fn pending_redactions(
+    opened: &Opened,
+    run: &str,
+    ops: &[V1Op],
+    late: &[String],
+) -> Result<Vec<RedactedNote>, ReplayError> {
+    let records = replay::records(opened, run).await?;
+    let ops = &base::with_records(ops, &records);
+    let late: HashSet<&str> = late.iter().map(String::as_str).collect();
+    let is_late = |op: &V1Op| late.contains(op.op_id.as_str());
+    let mut redacted: Vec<RedactedNote> = ops
+        .iter()
+        .filter(|op| is_late(op) && op.domain == "task" && op.target_kind == "note")
+        .filter(|op| notes::is_redaction(op))
+        .flat_map(|op| moved_with_text(ops, &op.target_id, &is_late))
+        .map(|n| RedactedNote::of(&n))
+        .collect();
+    redacted.sort();
+    redacted.dedup();
+    Ok(redacted)
+}
+
+impl RedactedNote {
+    /// The note `withheld`, a change that withholds a note.
+    fn of(withheld: &NoteChange) -> RedactedNote {
+        RedactedNote {
+            item: withheld.v1_id.clone(),
+            note: withheld.note.clone(),
+        }
+    }
 }
 
 /// The changes that write what waited for the ticket of `created`, which the change of the same
