@@ -8,16 +8,18 @@
 //! `migration`. The writer fields stand in until NoCentralDB says who signed a change (R6).
 //! [`delete_ticket`] deletes a ticket with its notes, work links and references as one change.
 //! [`run`] reads a run by its object id, as the marker names it. [`members_of`] names the
-//! migration members of a run: its member, and every migration member whose role record carries
-//! the same tag, as a run carried on gives its new member the tag of the one that stopped. The
-//! records are not touched: they are write-once.
+//! migration members of a run as the run keeps them (NXS-380): the one that started it and each
+//! one a run carried on or a catch-up added. A tag says nothing here, since a later run's member
+//! can take a tag a finished run freed. The records are not touched: they are write-once.
 
 use std::collections::BTreeSet;
 
 use nocentraldb::{Object, ObjectId, Value};
 
 use super::member::ROLE;
-use super::replay::{repository, ReplayError, StoredRun, BY_RUN, NOTES, RECORDS, RUNS};
+use super::replay::{
+    repository, run_members, ReplayError, StoredRun, BY_RUN, NOTES, RECORDS, RUNS,
+};
 use crate::id::SpaceId;
 use crate::opened::Opened;
 use crate::tickets::keys::TICKETS;
@@ -63,6 +65,7 @@ pub async fn run(opened: &Opened, id: &str) -> Result<Option<StoredRun>, ReplayE
         workspace: text("workspace")?,
         replica: text("replica")?,
         member: text("member")?,
+        members: run_members(&object)?,
         started_at: text("startedAt")?,
         state: text("state")?,
         ops: object.get::<i64>("ops")?.unwrap_or_default(),
@@ -71,20 +74,13 @@ pub async fn run(opened: &Opened, id: &str) -> Result<Option<StoredRun>, ReplayE
     }))
 }
 
-/// The migration members of the run whose member is `member`.
-pub async fn members_of(opened: &Opened, member: &str) -> Result<BTreeSet<String>, ReplayError> {
-    let migration = migration_members(opened).await?;
-    let tag = migration
-        .iter()
-        .find(|(id, _)| id == member)
-        .and_then(|(_, tag)| tag.clone());
-    let mut members: BTreeSet<String> = migration
-        .into_iter()
-        .filter(|(_, t)| tag.is_some() && *t == tag)
-        .map(|(id, _)| id)
-        .collect();
-    members.insert(member.to_owned());
-    Ok(members)
+/// The migration members of the run whose object id is `run`, as the run keeps them; none when
+/// the space holds no such run.
+pub async fn members_of(opened: &Opened, run: &str) -> Result<BTreeSet<String>, ReplayError> {
+    Ok(self::run(opened, run)
+        .await?
+        .map(|run| run.members)
+        .unwrap_or_default())
 }
 
 /// Every ticket a record of the run `run` links, each once, in the order of the records.
@@ -93,11 +89,7 @@ pub async fn run_tickets(opened: &Opened, run: &str) -> Result<Vec<RunTicket>, R
     let run: ObjectId = run.parse().map_err(|_| ReplayError::UnknownItem {
         v1_id: run.to_owned(),
     })?;
-    let movers: BTreeSet<String> = migration_members(opened)
-        .await?
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect();
+    let movers = migration_members(opened).await?;
     let mut seen = BTreeSet::new();
     let mut tickets = Vec::new();
     for record in opened
@@ -160,10 +152,10 @@ pub async fn delete_ticket(opened: &Opened, id: &str) -> Result<(), ReplayError>
     Ok(())
 }
 
-/// Every migration member of the space with its tag, removed ones included.
-async fn migration_members(opened: &Opened) -> Result<Vec<(String, Option<String>)>, ReplayError> {
+/// Every migration member of the space, removed ones included.
+async fn migration_members(opened: &Opened) -> Result<BTreeSet<String>, ReplayError> {
     let space = repository(opened)?;
-    let mut found = Vec::new();
+    let mut found = BTreeSet::new();
     for record in opened
         .find(&space, RECORDS_OF_MEMBERS, BY_TAG, Vec::new())
         .await?
@@ -172,8 +164,7 @@ async fn migration_members(opened: &Opened) -> Result<Vec<(String, Option<String
             continue;
         }
         if let Some(member) = record.get::<&str>("member")? {
-            let tag = record.get::<&str>("tag")?.map(str::to_owned);
-            found.push((member.to_owned(), tag));
+            found.insert(member.to_owned());
         }
     }
     Ok(found)
