@@ -276,8 +276,8 @@ Write CSV exports as UTF-8 with a byte-order mark. Without it, Excel on Windows 
 `nxs` is the one binary; `nxf`, `nxm` and `nxc` are symlinks to it that dispatch by the name they
 were called under, so there is one artifact to install, verify and update (`nxs self-update`). All
 three write to the same local database through one change-log: the ticket, the rule that came out of
-it and the conversation about it are one record. `nxs prime` prints what a session starts with, and
-`nxs mcp` serves the board and the memory to MCP hosts. Every tool carries its own offline guides:
+it and the conversation about it are one record. `nxs prime` prints what a session starts with.
+Every tool carries its own offline guides:
 `nxs guide`. The design is in [`docs/specs/nxs-platform-foundation.md`](docs/specs/nxs-platform-foundation.md)
 and the product visions under [`docs/vision/`](docs/vision/).
 

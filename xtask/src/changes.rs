@@ -174,17 +174,15 @@ fn enforce_explicit_facade_verdict(
 /// repository's own tooling and prose. A PR that touches only these needs no fragment.
 ///
 /// **The boundary is what ships, not the file type.** `crates/*/docs/guide/**` is compiled into
-/// the binary and published, `docs/architecture/**` carries the diagrams those pages embed, and
-/// `npm/mcp`'s README is in the published package. So this is an ALLOWLIST: every crate's `src/`,
-/// the guide trees, `npm/`, `content/`, `install.sh`, `release/`, the
-/// manifests, `LICENSE` and the feed need a fragment or the label. A new top-level directory is
-/// red until someone decides what it is, and a new workflow that can publish is red until it is
-/// named in [`SHIPS_THOUGH_BELOW_AN_EXEMPT_DIR`] (a test holds that).
+/// the binary and published, and `docs/architecture/**` carries the diagrams those pages embed.
+/// So this is an ALLOWLIST: every crate's `src/`, the guide trees, `content/`, `install.sh`,
+/// `release/`, the manifests, `LICENSE` and the feed need a fragment or the label. A new
+/// top-level directory is red until someone decides what it is, and a new workflow that can
+/// publish is red until it is named in [`SHIPS_THOUGH_BELOW_AN_EXEMPT_DIR`] (a test holds that).
 ///
-/// **Exempt means "not what a user gets", not "safe to run".** `npm/mcp/test/**` runs inside the
-/// `publish-npm` job and `content/test/**` inside `publish-content`, both with an OIDC token;
-/// review looks at such a PR, and fork PRs wait for a maintainer's approval before any workflow
-/// runs.
+/// **Exempt means "not what a user gets", not "safe to run".** `content/test/**` runs inside the
+/// `publish-content` job, with an OIDC token; review looks at such a PR, and fork PRs wait for a
+/// maintainer's approval before any workflow runs.
 ///
 /// A `/`-terminated entry covers everything below that directory; any other entry is one file.
 /// Entries under `crates/` would be unreachable — that tree is decided by the one shape in
@@ -200,8 +198,7 @@ const NO_PRODUCT_IMPACT: &[&str] = &[
     "tests/",
     // CI. What can build, sign or publish is carved out below, by name.
     ".github/workflows/",
-    // Tests of the npm shim and the content assembler; neither is published.
-    "npm/mcp/test/",
+    // Tests of the content assembler; they are not published.
     "content/test/",
     // Sample code, never shipped.
     "examples/",
