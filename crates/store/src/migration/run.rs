@@ -150,25 +150,50 @@ impl Run {
             relay,
         } = self;
         settle(&mut writer).await?;
-        let written = replay::records(&writer, &run).await?.len();
+        let written = written(&writer, &run).await?;
         drop(writer);
-        let deadline = Instant::now() + WAIT;
-        loop {
-            let behind = sync::behind(&mut device).await?;
-            let held = replay::records(&device, &run).await?.len();
-            match behind {
-                None if held == written => break,
-                Some(behind) if Instant::now() >= deadline => {
-                    return Err(RunError::TimedOut(Some(behind)))
-                }
-                _ if Instant::now() >= deadline => return Err(RunError::TimedOut(None)),
-                _ => thread::sleep(sync::POLL),
-            }
-        }
+        received(&mut device, &run, &written, WAIT).await?;
         let removed = member::remove(&device, &member).await;
         drop(device);
         drop(relay);
         Ok(removed?)
+    }
+}
+
+/// What the migration member wrote for a run, which the device holds once it holds as much.
+#[derive(Debug)]
+struct Written {
+    /// How many records of the run the member wrote.
+    records: usize,
+}
+
+/// What the member, open as `writer`, wrote for the run `run`.
+async fn written(writer: &Opened, run: &str) -> Result<Written, RunError> {
+    Ok(Written {
+        records: replay::records(writer, run).await?.len(),
+    })
+}
+
+/// Waits, at most `wait`, until the device has folded what the run's relay holds and holds what
+/// the member wrote for the run `run`.
+async fn received(
+    device: &mut Opened,
+    run: &str,
+    written: &Written,
+    wait: Duration,
+) -> Result<(), RunError> {
+    let deadline = Instant::now() + wait;
+    loop {
+        let behind = sync::behind(device).await?;
+        let held = replay::records(device, run).await?.len();
+        match behind {
+            None if held == written.records => return Ok(()),
+            Some(behind) if Instant::now() >= deadline => {
+                return Err(RunError::TimedOut(Some(behind)))
+            }
+            _ if Instant::now() >= deadline => return Err(RunError::TimedOut(None)),
+            _ => thread::sleep(sync::POLL),
+        }
     }
 }
 
