@@ -21,7 +21,9 @@ struct Group {
 
 impl Group {
     fn new(test: &str) -> Group {
-        let group = Group { base: scratch(test) };
+        let group = Group {
+            base: scratch(test),
+        };
         for folder in ["infra", "app"] {
             fs::create_dir_all(group.base.join(folder)).unwrap();
             block_on(init_with(&group.base.join(folder), group.options())).unwrap();

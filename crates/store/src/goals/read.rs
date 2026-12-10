@@ -11,6 +11,9 @@
 //! reference to it, each once, none deleted or archived: `nxs ticket list --goal` lists the same
 //! ones. `list` gives their number and `show` the tickets themselves, in key order; both give
 //! `None` when the database holds no repository space.
+//!
+//! **The requests.** `show` gives the requests that serve the goal through RFC 0009's `byGoal`
+//! index, of every status, each with its status, in the order of `nxs request list`.
 
 use std::cmp::Ordering;
 
@@ -21,6 +24,7 @@ use super::order::{self, BY_STATUS};
 use super::{Goal, GoalDetail, GoalError, GoalFilter, GoalStatus, GoalTicket};
 use crate::coordination_keys::GOALS;
 use crate::opened::Opened;
+use crate::requests;
 use crate::tickets::{self, keys, TicketError, TicketQuery};
 
 /// The statuses a list gives without a filter, and those `all` adds.
@@ -111,7 +115,16 @@ pub async fn show(opened: &Opened, text: &str) -> Result<GoalDetail, GoalError> 
         None
     };
     goal.tickets = tickets.as_ref().map(|t| count(t.len()));
-    Ok(GoalDetail { goal, tickets })
+    let requests = requests::serving_goal(opened, id)
+        .await
+        .map_err(|e| GoalError::Database {
+            message: e.to_string(),
+        })?;
+    Ok(GoalDetail {
+        goal,
+        tickets,
+        requests,
+    })
 }
 
 /// The tickets of this repository that serve the goal `target`.

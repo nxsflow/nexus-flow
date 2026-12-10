@@ -64,6 +64,7 @@ pub(crate) fn origin_name(root: &std::path::Path) -> Option<String> {
 }
 pub use error::RequestError;
 pub use link::{link_request, unlink_request};
+pub(crate) use read::serving_goal;
 pub use read::{list_requests, show_request};
 pub use repositories::{list, named};
 pub use side::own_repository;

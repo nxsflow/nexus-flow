@@ -184,11 +184,15 @@ pub struct GoalTicket {
     pub on_main: Option<bool>,
 }
 
-/// A goal as `nxs goal show` prints it: the goal, and this repository's tickets that serve it.
+/// A goal as `nxs goal show` prints it: the goal, this repository's tickets that serve it, and
+/// the requests that serve it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalDetail {
     /// The goal; its `tickets` is the number of `tickets`.
     pub goal: Goal,
     /// The tickets that serve it, in key order; `None` without a repository space.
     pub tickets: Option<Vec<GoalTicket>>,
+    /// The requests of the coordination space that serve it, of every status, as
+    /// `nxs request list` gives them and in its order, seen from the checkout's repository.
+    pub requests: Vec<crate::requests::Request>,
 }
