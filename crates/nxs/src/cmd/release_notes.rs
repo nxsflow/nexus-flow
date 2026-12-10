@@ -2,7 +2,8 @@
 //! [`Engine::release_notes`]. Without a version it prints the installed version's notes.
 
 use clap::Args;
-use nexus_flow_facade::release_notes::{Notes, ReleaseNotes};
+use nexus_flow_facade::release_notes::{Notes, ReleaseNotes, ReleaseNotesError, Ring};
+use nexus_flow_facade::Engine;
 use serde::Serialize;
 
 use crate::error::{CliError, Kind};
@@ -24,7 +25,20 @@ pub struct Record(ReleaseNotes);
 
 impl Render for Record {
     fn markdown(&self) -> String {
-        String::new()
+        self.0.markdown.clone()
+    }
+
+    fn pretty(&self, style: &Style) -> String {
+        let ring = match self.0.ring {
+            Ring::Beta => "beta",
+            Ring::Stable => "stable",
+        };
+        format!(
+            "{} {}\n\n{}",
+            style.title(&format!("nexus-flow {}", self.0.version)),
+            style.dim(&format!("({ring})")),
+            self.0.markdown
+        )
     }
 }
 
@@ -34,16 +48,29 @@ pub fn run(args: ReleaseNotesArgs, format: Format) -> Outcome {
 }
 
 /// [`run`], against `notes`.
-fn run_in(_notes: &Notes, args: ReleaseNotesArgs, format: Format) -> Outcome {
-    CliError {
-        kind: Kind::NotFound,
-        msg: format!("not built yet: {:?}", args.version),
+fn run_in(notes: &Notes, args: ReleaseNotesArgs, format: Format) -> Outcome {
+    match Engine::release_notes_in(notes, args.version.as_deref()) {
+        Ok(found) => Outcome {
+            stdout: format.render(&Record(found)).into_bytes(),
+            stderr: Vec::new(),
+            code: 0,
+        },
+        Err(e) => CliError::from(e).outcome(format),
     }
-    .outcome(format)
 }
 
-#[allow(dead_code)]
-fn unused(_: &Style) {}
+impl From<ReleaseNotesError> for CliError {
+    fn from(e: ReleaseNotesError) -> Self {
+        let kind = match e {
+            ReleaseNotesError::Alpha { .. } | ReleaseNotesError::NotFound { .. } => Kind::NotFound,
+            ReleaseNotesError::NotAVersion { .. } => Kind::Validation,
+        };
+        CliError {
+            kind,
+            msg: e.to_string(),
+        }
+    }
+}
 
 #[cfg(test)]
 #[path = "release_notes_tests.rs"]
