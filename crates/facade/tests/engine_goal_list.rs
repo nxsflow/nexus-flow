@@ -199,11 +199,12 @@ fn tickets_counts_the_repositorys_tickets_that_serve_each_goal() {
 
     let listed = repo.goals(GoalFilter::default());
 
-    let counts: Vec<(&str, Option<u32>)> = listed
-        .iter()
-        .map(|g| (g.key.as_str(), g.tickets))
-        .collect();
-    assert_eq!(counts, [(served.as_str(), Some(2)), (alone.as_str(), Some(0))]);
+    let counts: Vec<(&str, Option<u32>)> =
+        listed.iter().map(|g| (g.key.as_str(), g.tickets)).collect();
+    assert_eq!(
+        counts,
+        [(served.as_str(), Some(2)), (alone.as_str(), Some(0))]
+    );
 }
 
 #[test]
