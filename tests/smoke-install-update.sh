@@ -6,7 +6,7 @@
 #
 #   1. `curl -fsSL <base>/install.sh | sh` from the live origin,
 #   2. the mandatory signature verification actually fires (fail-closed), and
-#   3. the binary runs — `nxf --version` equals the channel head — and
+#   3. the binary runs — `nxs --version` equals the channel head — and
 #   4. `nxs self-update` (the canonical, suite-wide verb) either lifts a deliberately-older install to the published stand
 #      (no downgrade, signature-verified) or, on a head install, reports up-to-date.
 #
@@ -17,7 +17,8 @@
 # Configuration (all via env):
 #   NXF_SMOKE_BASE_URL        origin to install from (default https://staging.nxsflow.com/nxs — the
 #                             staging /nxs chain; set https://nxsflow.com/nxs for a prod check).
-#   NXF_SMOKE_CHANNEL         promotion ring: stable | beta | alpha (default beta — the staging ring).
+#   NXF_SMOKE_CHANNEL         channel: beta | stable, the two `nxs self-update` knows (default beta —
+#                             the staging ring).
 #   NXF_SMOKE_UPDATE_FROM     an older version to install first, then self-update FROM. Empty
 #                             (default) installs the channel head and asserts `self-update
 #                             --check` is up-to-date; set it in a staging rehearsal where a newer
@@ -35,6 +36,13 @@ BASE_URL="${BASE_URL%/}" # tolerate a trailing slash
 CHANNEL="${NXF_SMOKE_CHANNEL:-beta}"
 UPDATE_FROM="${NXF_SMOKE_UPDATE_FROM:-}"
 EXPECT_VERIFIER="${NXF_SMOKE_EXPECT_VERIFIER:-any}"
+case "$CHANNEL" in
+  beta | stable) ;;
+  *)
+    printf 'SMOKE FAIL: unknown channel %s: nexus-flow publishes beta and stable\n' "$CHANNEL" >&2
+    exit 1
+    ;;
+esac
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 # Canonicalize the arch the same way install.sh's platform_for does, so our /latest probe and
@@ -56,9 +64,7 @@ fail() {
 SMOKE_HOME="$(mktemp -d "${TMPDIR:-/tmp}/nxf-smoke.XXXXXX")"
 trap 'rm -rf "$SMOKE_HOME"' EXIT INT TERM
 INSTALL_DIR="$SMOKE_HOME/bin"
-NXF_BIN="$INSTALL_DIR/nxf"
-# The real suite binary; `nxf`/`nxm` are symlinks to it (multicall). Self-update is canonically
-# driven through `nxs` (nexus-flow-gel), so the smoke exercises that path end to end.
+# v2's one binary: install.sh installs `nxs` alone (NXS-413).
 NXS_BIN="$INSTALL_DIR/nxs"
 
 # Resolve the channel head version from /latest: the 302 target's tarball path carries the
@@ -75,12 +81,12 @@ resolve_head_version() {
 }
 
 installed_version() {
-  "$NXF_BIN" --version | awk '{print $NF}'
+  "$NXS_BIN" --version | awk '{print $NF}'
 }
 
 # Install from the live origin, capturing the log so we can assert the verifier path. `pin` is an
 # exact version, or empty for the channel head. Runs in a subshell with a sandboxed HOME *and*
-# XDG dirs so self-update's persisted config/cache never touches the caller's real home — nxf
+# XDG dirs so self-update's persisted config/cache never touches the caller's real home — nxs
 # resolves XDG_CONFIG_HOME/XDG_CACHE_HOME ahead of HOME, so sandboxing HOME alone would leak.
 run_install() {
   local pin="$1" log="$SMOKE_HOME/install.log"
@@ -119,7 +125,7 @@ run_install() {
 
 # The canonical `nxs self-update` in a sandboxed HOME + XDG dirs (it persists channel/machine_id
 # under the config dir, and the suite resolves XDG ahead of HOME — sandbox both so a manual run
-# can't leak into ~). Swaps the whole suite (the single `nxs` binary + the `nxf`/`nxm` links).
+# can't leak into ~). Replaces the one binary, `nxs`.
 # NXF_BASE_URL is pinned to the SAME origin we installed from: without it self-update would fall
 # back to the binary's compiled-in DEFAULT_BASE_URL and silently probe a DIFFERENT chain than the
 # one under test (invisible only while base == the default; the /nxs retarget exposed it).
@@ -151,7 +157,7 @@ else
   run_install ""
   got="$(installed_version)"
   [ "$got" = "$HEAD" ] || fail "installed --version ${got} != channel head ${HEAD}"
-  say "binary runs: nxf ${got}"
+  say "binary runs: nxs ${got}"
   say "self-update --check: expect up-to-date on the freshly-installed head"
   out="$(self_update --check --channel "$CHANNEL" --json 2>&1)" \
     || { printf '%s\n' "$out" >&2; fail "self-update --check failed"; }

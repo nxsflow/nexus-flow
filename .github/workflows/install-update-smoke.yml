@@ -4,9 +4,9 @@ name: install-update-smoke
 #
 # The hermetic harness (tests/install.sh.test.sh, run by install-sh-ci.yml) exercises install.sh
 # against a local static server with a throwaway key — it can never reach the real origin. This
-# job closes that gap: on a clean macOS/Linux runner it installs `nxf` from the PUBLISHED channel
+# job closes that gap: on a clean macOS/Linux runner it installs `nxs` from the PUBLISHED channel
 # via `curl …/install.sh | sh`, proves the signature verification fires, runs the binary
-# (`nxf --version` == the channel head), and drives the canonical `nxs self-update`. It automates the
+# (`nxs --version` == the channel head), and drives the canonical `nxs self-update`. It automates the
 # previously-manual release verification step (lhg) and is usable as a v0.1.0 verification run.
 #
 # Target: the new staging /nxs chain (https://staging.nxsflow.com/nxs) by default — staging previews
@@ -33,7 +33,9 @@ on:
         required: false
         default: https://staging.nxsflow.com/nxs
       channel:
-        description: Promotion ring (stable | beta | alpha) — staging serves beta, prod serves stable
+        description: Channel (beta or stable, the two nxs self-update knows) — staging serves beta, prod serves stable
+        type: choice
+        options: [beta, stable]
         required: false
         default: beta
       update_from:
