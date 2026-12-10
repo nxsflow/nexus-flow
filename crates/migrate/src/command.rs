@@ -26,6 +26,7 @@ use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::repo_root::{RepoRoot, RootError};
 use nexus_flow_store::space::{DeviceKeys, InitError};
 
+use crate::catch_up;
 use crate::decision_files::{self, DecisionFilesError};
 use crate::marker;
 use crate::replay::flow::{FlowError, FlowReplay};
@@ -380,6 +381,10 @@ pub async fn check(command: &Command, device: &Opened) -> Result<MigrationReport
         Plan::CatchUp(run, late) => {
             let mut report = stored(device, &run, &read, &target.shown).await?;
             report.counts.late = late.len() as i64;
+            let pending = catch_up::pending_redactions(device, &run.id, &ops, &late).await?;
+            report
+                .reports
+                .extend(build::redacted(device, &run.id, &pending, true).await?);
             report
         }
         Plan::Failed(run) => {

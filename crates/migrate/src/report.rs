@@ -94,6 +94,10 @@ pub enum Report {
         ticket: String,
         /// The v1 id of the note.
         note: String,
+        /// Whether a catch-up has yet to withhold the note: `--check` lists the late redactions a
+        /// catch-up would write as pending (NXS-419). JSON leaves it out when it is `false`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pending: bool,
     },
     ForgottenMemory {
         key: String,
@@ -188,6 +192,7 @@ impl Report {
             Report::OtherReplicas { .. } => &["site", "prefix", "last_op_at"],
             Report::Dropped { .. } => &["ticket", "what", "field", "value"],
             Report::LateConflict { .. } => &["ticket", "field", "v1", "v2"],
+            Report::RedactedInHistory { pending: true, .. } => &["ticket", "note", "pending"],
             Report::RedactedInHistory { .. } => &["ticket", "note"],
             Report::ForgottenMemory { .. } => &["key", "introduction", "body", "forgotten_at"],
             Report::UnresolvedSupersedes { .. } => &["decision", "names"],

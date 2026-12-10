@@ -351,7 +351,9 @@ impl Migration {
                 let caught = catch_up::catch_up(run.writer(), run.run(), &ops, &late).await?;
                 let mut reports =
                     build::late_conflicts(run.writer(), run.run(), &caught.conflicts).await?;
-                reports.extend(build::redacted(run.writer(), run.run(), &caught.redacted).await?);
+                reports.extend(
+                    build::redacted(run.writer(), run.run(), &caught.redacted, false).await?,
+                );
                 let late_conflicts = caught.conflicts;
                 run.end().await?;
                 return Ok(Started::Done(Migrated {

@@ -97,7 +97,7 @@ impl Printed {
             .reports
             .iter()
             .filter_map(|r| match r {
-                MigrationReportEntry::RedactedInHistory { ticket, note } => Some(format!(
+                MigrationReportEntry::RedactedInHistory { ticket, note, .. } => Some(format!(
                     "the redacted note {note} of {ticket} is hidden from every read, but its text \
                      stays in the change history of every member and at the relay; rotate any \
                      secret it held"
