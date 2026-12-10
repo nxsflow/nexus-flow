@@ -11,7 +11,8 @@
 //! Every supersession is read once through `byDate`, whatever the filters, so "superseded by",
 //! "in force" and `supersedes` are computed over every decision. A decision's topics are read
 //! through `decisionsTopic.byDecision`, in alphabetical order, since the store keeps no order
-//! among them; its subjects through `byLabel` for each label of its `tickets`, in their order.
+//! among them; its subjects through `decisionsSubject.byDecision`, those its `tickets` names
+//! first, in their order, then the rest by label.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -271,51 +272,58 @@ impl<'a> Reader<'a> {
         Ok(topics.into_iter().collect())
     }
 
-    /// The subjects of the decision `object`, one per label of its `tickets` in their order, a
-    /// range expanded; a subject that links a ticket of the space names it.
+    /// Every subject of the decision `object`, read through `byDecision`: first those its
+    /// `tickets` names, in their order, a range expanded, then the rest by label (NXS-306). A
+    /// subject that links a ticket of the space names it.
     async fn subjects(
         &self,
         object: &Object,
         tickets: &str,
     ) -> Result<Vec<Subject>, DecisionError> {
-        let mut labels: Vec<String> = Vec::new();
+        let mut named: Vec<String> = Vec::new();
         if tickets != "no ticket" {
             for label in tickets.split(',').map(str::trim) {
                 for id in expand(label).unwrap_or_else(|_| vec![label.to_owned()]) {
-                    if !labels.contains(&id) {
-                        labels.push(id);
+                    if !named.contains(&id) {
+                        named.push(id);
                     }
                 }
             }
         }
-        let mut subjects = Vec::new();
-        for label in labels {
-            let equal = vec![Value::from(label.as_str())];
-            for subject in self
-                .opened
-                .find(&self.space, SUBJECT, "byLabel", equal)
-                .await?
-            {
-                if subject.get::<ObjectId>("decision")? != Some(object.id()) {
-                    continue;
-                }
-                let ticket = subject.get::<ObjectId>("ticket")?;
-                let status = match ticket {
-                    None => None,
-                    Some(id) => Some(match self.opened.get(&self.space, TICKET, id).await? {
-                        Some(t) if !t.deleted() => "ok",
-                        _ => "missing",
-                    }),
-                };
-                subjects.push(Subject {
-                    label: label.clone(),
-                    kind: SubjectKind::Ticket,
-                    space: None,
-                    object: ticket.map(|id| id.to_string()),
-                    status: status.map(str::to_owned),
-                });
-                break;
+        let mut found: Vec<(String, Option<ObjectId>)> = Vec::new();
+        for subject in self
+            .opened
+            .find(
+                &self.space,
+                SUBJECT,
+                "byDecision",
+                vec![Value::from(object.id())],
+            )
+            .await?
+        {
+            let label = text(&subject, "label")?;
+            if found.iter().all(|(seen, _)| *seen != label) {
+                found.push((label, subject.get::<ObjectId>("ticket")?));
             }
+        }
+        let place = |label: &str| named.iter().position(|n| n == label).unwrap_or(named.len());
+        found.sort_by(|a, b| (place(&a.0), &a.0).cmp(&(place(&b.0), &b.0)));
+        let mut subjects = Vec::with_capacity(found.len());
+        for (label, ticket) in found {
+            let status = match ticket {
+                None => None,
+                Some(id) => Some(match self.opened.get(&self.space, TICKET, id).await? {
+                    Some(t) if !t.deleted() => "ok",
+                    _ => "missing",
+                }),
+            };
+            subjects.push(Subject {
+                label,
+                kind: SubjectKind::Ticket,
+                space: None,
+                object: ticket.map(|id| id.to_string()),
+                status: status.map(str::to_owned),
+            });
         }
         Ok(subjects)
     }

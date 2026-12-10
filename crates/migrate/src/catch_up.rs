@@ -4,14 +4,15 @@
 //! into the space's run, one change per late op with its record, in v1's order, as a migration
 //! member of the run's own.
 //!
-//! The fold decides, as in the replay: the catch-up folds the replica's ops with records alone
-//! (the base, what the move wrote), and all of its ops, late ones included (the full fold), in
-//! v1's order. What differs between the two, a field, the parent, a link, a label or the
+//! The fold decides, as in the replay: the catch-up folds every op the space's records hold alone
+//! (the base, what the move wrote), ops another replica moved included ([`base`]), and those
+//! together with the late ops (the full fold), in v1's order. What differs between the two, a field, the parent, a link, a label or the
 //! deletion of an item, is written by the last late op that changed it in the full fold, and only
 //! when the space still holds the value the move wrote. Where v2 has changed it since, v2's value
 //! stays, the op's record is `lateConflict`, and the catch-up reports both values as a
 //! [`Mismatch`] of kind [`KIND_LATE_CONFLICT`]. An item that only late ops hold gets its ticket in
-//! the change of its first late op, with its state in the full fold.
+//! the change of its first late op, with its state in the full fold. A link or parent to an item
+//! that has no ticket yet waits until the change that creates that ticket ([`waiting`]).
 //!
 //! A late note is written as the replay writes one. A late redaction of a note that moved with its
 //! text withholds that note: the change empties its body, deletes it, and withholds its
@@ -33,6 +34,9 @@ use crate::replay::notes::{self, Notes};
 use crate::replay::record::record;
 use crate::v1_reader::V1Op;
 use crate::verify::Mismatch;
+
+mod base;
+mod waiting;
 
 /// The kind of a late conflict, as RFC 0008's report names it.
 pub const KIND_LATE_CONFLICT: &str = "late_conflict";
@@ -184,6 +188,8 @@ pub async fn catch_up(
     ops: &[V1Op],
     late: &[String],
 ) -> Result<CaughtUp, FlowError> {
+    let records = replay::records(writer, run).await?;
+    let ops = &base::with_records(ops, &records);
     let late: HashSet<&str> = late.iter().map(String::as_str).collect();
     let is_late = |op: &V1Op| late.contains(op.op_id.as_str());
     let mut base = Fold::new();
@@ -209,13 +215,13 @@ pub async fn catch_up(
 
     let mut moved = replay::resume(writer, run).await?.tickets;
     let space = replay::moved(writer, &moved).await?;
-    let mut position = replay::records(writer, run)
-        .await?
+    let mut position = records
         .iter()
         .map(|r| r.position + 1)
         .max()
         .unwrap_or_default();
     let mut notes = Notes::new(ops);
+    let mut waiting = waiting::Waiting::default();
     let mut conflicts = Vec::new();
     let mut redacted = Vec::new();
     for (i, op) in ops.iter().enumerate() {
@@ -242,6 +248,16 @@ pub async fn catch_up(
                             let (writable, _) = flow::restrict(&state, has);
                             let empty = ItemState::default();
                             changes.push(flow::diff(item, &empty, &writable, true, author, at));
+                            waiting.wait_all(item, &state, &has);
+                            changes.extend(waited(
+                                &mut waiting,
+                                item,
+                                &full,
+                                &base,
+                                &has,
+                                author,
+                                at,
+                            ));
                             note_changes = notes.waiting_for(item);
                             outcome = Outcome::Applied;
                         }
@@ -264,6 +280,9 @@ pub async fn catch_up(
                                     holds.get(&aspect).cloned(),
                                 ));
                                 outcome = Outcome::LateConflict;
+                                continue;
+                            }
+                            if waiting.wait(item, &aspect, state.as_ref(), &has) {
                                 continue;
                             }
                             changed |= apply(
@@ -330,6 +349,33 @@ pub async fn catch_up(
         conflicts,
         redacted,
     })
+}
+
+/// The changes that write what waited for the ticket of `created`, which the change of the same
+/// late op creates: one per waiting item, each aspect as `full` holds it.
+fn waited(
+    waiting: &mut waiting::Waiting,
+    created: &str,
+    full: &Fold,
+    base: &Fold,
+    has: &impl Fn(&str) -> bool,
+    author: &str,
+    at: &str,
+) -> Vec<TicketChange> {
+    let mut changes: BTreeMap<String, TicketChange> = BTreeMap::new();
+    for (item, aspect) in waiting.take(created) {
+        let change = changes
+            .entry(item.clone())
+            .or_insert_with(|| TicketChange::new(&item, author, at));
+        apply(
+            change,
+            &aspect,
+            full.state(&item).as_ref(),
+            base.state(&item).as_ref(),
+            has,
+        );
+    }
+    changes.into_values().collect()
 }
 
 /// Adds `aspect`, as `full` holds it, to `change`; `base` is what the move wrote. Returns whether
