@@ -5,7 +5,7 @@
 //! the ops with (RFC 0008, "How the ops are replayed"); the reader still reads v1's data by its
 //! format. NXS-183: it links `nexus-memory` too, whose reducer the replay folds the memory ops with.
 //! NXS-186: it links `nxs-foundation`, whose `signing::verify` checks the records' signatures when
-//! a run is verified. NXS-380: its tests name the store again, with its `test-support` feature.
+//! a run is verified.
 
 use std::path::Path;
 
@@ -19,10 +19,8 @@ const WORKSPACE_DEPS: &[&str] = &[
 /// The v1 crates the crate itself may link: flow's and memory's reducers, for the replay's fold,
 /// and v1's foundation, for its signature check.
 const V1_FOLD: &[&str] = &["nexus-flow-core", "nexus-memory", "nxs-foundation"];
-/// The workspace crates the tests name as dev-dependencies: only the store again, with its
-/// `test-support` feature, for helpers such as `hold_every_tag_but` (NXS-380). No crate beyond
-/// [`WORKSPACE_DEPS`].
-const WORKSPACE_DEV_DEPS: &[&str] = &["nexus-flow-store"];
+/// The workspace crates the tests may link besides [`WORKSPACE_DEPS`]: none.
+const WORKSPACE_DEV_DEPS: &[&str] = &[];
 /// v1's crates left on the base branch once the rest left at the cut-over (NXS-194, NXS-195,
 /// NXS-354). The move reads v1's data by its format, never through them, and folds and checks it
 /// with [`V1_FOLD`] alone.
