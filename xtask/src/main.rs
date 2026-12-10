@@ -20,6 +20,8 @@ mod next_version;
 mod platforms;
 mod release_version;
 #[cfg(test)]
+mod release_workflow_tests;
+#[cfg(test)]
 mod retired_crates_tests;
 mod rfc_index;
 mod runners;
