@@ -20,6 +20,8 @@ mod metadata;
 mod next_version;
 mod platforms;
 mod release_index;
+#[cfg(test)]
+mod release_trigger_tests;
 mod release_version;
 #[cfg(test)]
 mod release_workflow_tests;

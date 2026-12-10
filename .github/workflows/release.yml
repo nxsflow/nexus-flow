@@ -49,7 +49,8 @@ name: release
 # releases publish to the prod chain today.
 on:
   push:
-    tags: ["v*"]
+    # Alpha tags belong to alpha.yml, which publishes them itself (NXS-423).
+    tags: ["v*", "!v*-alpha.*"]
   workflow_dispatch:
     inputs:
       version:

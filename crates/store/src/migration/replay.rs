@@ -35,6 +35,7 @@ mod withhold;
 
 pub use notes::{moved_notes, MovedNote, NoteChange};
 pub use resume::{notes_by_ticket, resume, Resumed, ShownNote};
+pub(crate) use runs::members as run_members;
 pub use runs::{end_run, runs, set_member, set_report, set_state, StoredRun};
 pub use withhold::{note_by_id, note_ids};
 
@@ -301,6 +302,7 @@ pub async fn start_run(opened: &Opened, start: RunStart) -> Result<String, Repla
                     ("workspace", Value::from(start.workspace.as_str())),
                     ("replica", Value::from(start.replica.as_str())),
                     ("member", Value::from(start.member.as_str())),
+                    ("members", Value::add([start.member.as_str()])),
                     ("startedAt", Value::from(start.started_at.as_str())),
                     ("state", Value::from("replaying")),
                     ("ops", Value::from(start.ops)),

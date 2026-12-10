@@ -141,6 +141,12 @@ pub async fn create_tagged(
     }
 }
 
+/// The ticket tag of the migration member `member`, from its `spaceMember` record, which stays
+/// once the member is removed; `None` when no record of it holds one.
+pub async fn tag(device: &Opened, member: &str) -> Result<Option<String>, MemberError> {
+    members::tag_of(device, member).await
+}
+
 /// Removes the migration member `member` from the repository space and deletes its folder.
 pub async fn remove(device: &Opened, member: &MigrationMember) -> Result<(), MigrationMemberError> {
     let folder = folder(device.data(), &member.run)?;
