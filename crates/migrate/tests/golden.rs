@@ -29,7 +29,8 @@ struct Golden {
 
 impl Golden {
     fn new(name: &'static str) -> Golden {
-        let scratch = std::env::temp_dir().join(format!("nxs-golden-{name}-{}", std::process::id()));
+        let scratch =
+            std::env::temp_dir().join(format!("nxs-golden-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
         let repo = scratch.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -84,9 +85,14 @@ impl Golden {
             std::fs::write(&path, text).unwrap();
             return;
         }
-        let expected = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert_eq!(text, expected, "{} differs from the golden file", path.display());
+        let expected =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert_eq!(
+            text,
+            expected,
+            "{} differs from the golden file",
+            path.display()
+        );
     }
 }
 
