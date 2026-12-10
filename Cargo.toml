@@ -1,19 +1,36 @@
 [workspace]
 resolver = "2"
-members = ["crates/foundation", "crates/core", "crates/facade", "crates/cli", "crates/memory", "crates/chat", "crates/nxs", "crates/nxs-init", "crates/nxs-ui", "crates/guide", "crates/sync", "crates/service", "crates/server", "crates/fold-ddb", "crates/plugin-probe", "crates/test-support", "crates/run-contracts", "crates/run-engine", "crates/run-store-sqlite", "crates/run-session-claude", "crates/run-host", "xtask"]
-# The Tauri example links the engine as a real embedding host. It is kept OUT of the workspace so
-# `cargo test`/CI never build Tauri + WebKit; it builds standalone from its own dir. Being out of
-# the workspace is also how it silently rotted for seven weeks (a facade signature moved under
-# it), so `.github/workflows/example-check.yml` runs `cargo check` on it by itself.
-# See examples/tauri-board/README.md.
-exclude = ["examples/tauri-board/src-tauri"]
+members = ["crates/foundation", "crates/core", "crates/memory", "crates/test-support", "crates/store", "crates/facade", "crates/nxs", "crates/merge-gate", "crates/migrate", "xtask"]
 
 # Single source of truth for the shipped version. Product crates inherit it via
-# `version.workspace = true`; `nxf --version` reports it through CARGO_PKG_VERSION
-# (clap). The release tag `v<version>` is the truth and CI enforces tag == version
-# fail-closed. See docs/specs/release-management.md §4.1.
+# `version.workspace = true`; the binaries report it through CARGO_PKG_VERSION (clap).
+# It is only ever the plain `X.Y.Z`: CI writes the full version from the tag
+# (`X.Y.Z-alpha.N`, `X.Y.Z-beta.N` or `X.Y.Z`) into its build checkout with
+# `cargo xtask set-version`, and `cargo xtask next-version` computes the next alpha (NXS-356).
 [workspace.package]
-version = "0.225.0"
+version = "0.700.0"
+
+# NoCentralDB's Rust SDK (RFC 0001, "The dependency on NoCentralDB"; the owner's answer in
+# NEX-211): from crates.io at one exact version. The pin moves deliberately, one pull request per
+# move that carries nothing else, and waits for the owner. Only `crates/store` depends on it.
+# `cargo test -p xtask sdk_pin` fails on any other form of this entry.
+[workspace.dependencies]
+nocentraldb = "=0.4.0-beta.2"
+# NoCentralDB's relay server, from the same tag as the SDK (NXS-277), for its in-process relay
+# (`ncdb_relay_server::local::TestRelay`): the move runs one on loopback for each run (NXS-301), and
+# the store's tests sync two members through it (NXS-228).
+ncdb-relay-server = "=0.4.0-beta.2"
+
+# What the v2 crates after NEX-212 build with, declared once here so that those tickets touch neither
+# this file nor the lockfile: NEX-97 (nxs: clap, serde, serde_json), NEX-169 (merge-gate:
+# pulldown-cmark) and NEX-177 (migrate: rusqlite, serde, toml). The versions are the ones v1's crates
+# already resolve, so the lockfile gains no second copy; pulldown-cmark is new to the workspace.
+clap = { version = "4", features = ["derive"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
 
 # Trim the debug build cache (nexus-flow-k1i). `target/debug` had grown to ~24 GB of `.o`/DWARF
 # in `deps/` because the default `debug = true` emits FULL debug info — and on macOS

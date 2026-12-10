@@ -1,0 +1,35 @@
+[package]
+name = "nexus-flow-migrate"
+version.workspace = true
+edition = "2021"
+description = "The move of a v1 workspace into NoCentralDB (RFC 0008)"
+publish = false
+
+# What NEX-177 reads a v1 workspace with: `.nxs/db.sqlite` through SQLite, never v1's `Store::open`,
+# and `replica.toml`, `config.toml` and `sync.toml` through TOML. Declared here so that the lockfile
+# settles in NEX-212 and not in the ticket after it.
+[dependencies]
+rusqlite.workspace = true
+serde.workspace = true
+# The run's report, `migrationRun.report`, which a second run reads back (RFC 0008, "Verifying"; NXS-186).
+serde_json.workspace = true
+toml.workspace = true
+# v1's flow reducer, which the replay folds the ops with one at a time (RFC 0008, "How the ops are
+# replayed": "with v1's own reducers"), in an in-memory v1 store; the reader above still reads v1's
+# data by its format (NXS-181).
+nexus-flow-core = { path = "../core" }
+# v1's memory reducer, which the replay folds the memory ops with, as it folds the flow ops with
+# flow's (RFC 0008, "Memories"; NXS-183).
+nexus-memory = { path = "../memory" }
+# The store, which alone writes into NoCentralDB: the replay writes each op through its move write path.
+nexus-flow-store = { path = "../store" }
+# v1's foundation, whose `signing::verify` checks a migration record's payload against the op's
+# signature when the run is verified (RFC 0008, "Verifying"; NXS-186). The tests use its
+# `assess_open` too, to check that v1 refuses a workspace the move has marked (NEX-180). The crate
+# still reads v1's data by its format, which `tests/skeleton.rs` checks.
+nxs-foundation = { path = "../foundation" }
+
+# A v1 workspace for the tests of the crates above this one (`testing`), which link neither SQLite
+# nor v1's crates; never enabled in a build that ships.
+[features]
+test-support = []

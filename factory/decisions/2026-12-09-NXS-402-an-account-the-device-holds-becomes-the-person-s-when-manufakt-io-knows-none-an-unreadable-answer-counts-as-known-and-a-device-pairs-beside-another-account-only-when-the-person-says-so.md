@@ -1,0 +1,6 @@
+# 2026-12-09 · NXS-402 · An account the device holds becomes the person's when manufakt.io knows none, an unreadable answer counts as known, and a device pairs beside another account only when the person says so
+
+- Decided by: pm (NXS-402: points 2 and 3 as nexflowit-app does it; points 1 and 4, option (b))
+- Why: when manufakt.io's backend knows no identity for the person, the account `nxs` already holds is the first device's account and becomes the person's; its first admission records the identity. When the backend's answer cannot be read, `nxs` creates no account, so a backend that was down never leads to a second account. When the backend knows another account and the device holds its own (signed in late, or two first devices at once, which the later one learns from `refused`), `nxs sign-in` reports `pair` and `left_behind`, `nxs device join` refuses with `conflict`, and only `--leave-account` pairs beside it into `device-<n>/`, leaving the old database untouched: nothing leaves the person's sight without their choice. Written into RFC 0001 by NXS-405.
+- Instead of: creating a fresh account beside the one the device holds; treating an unreadable answer as unknown; pairing beside the old account without asking, as nexflowit-app does; copying the old account's spaces into the person's account.
+- Topics: sync, relay, accounts, pairing, manufakt-io, cli

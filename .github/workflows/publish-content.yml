@@ -23,23 +23,11 @@ on:
   push:
     branches: [main]
     paths:
+      # The docs are read from content/docs-blocks alone while v2 has no guide tree (NXS-412).
+      # Each guide tree a block in BUILDING_BLOCKS reads, and each source a DOCS_ASSETS entry
+      # copies, gets a line here; `publish trigger covers every published source` in
+      # content/test/docs.test.mjs keeps this list and those two in step.
       - "content/**"
-      # One guide tree per building block since 6j6v.9e3r — a topic added under ANY of
-      # them changes the published docs, so all FOUR gate this workflow. The umbrella's tree
-      # arrived with 6j6v.0fvt and was missed here: an edit to an `nxs` guide page alone
-      # published nothing, silently, because a paths filter that does not match is not an
-      # error (6j6v.jepw follow-up). `publish_trigger_covers_every_published_source` in
-      # content/test/docs.test.mjs is what keeps this list and BUILDING_BLOCKS in step now.
-      - "crates/nxs/docs/guide/**"
-      # The umbrella crate carries a SECOND tree: the develop group (6j6v.jepw). One entry per
-      # `include_dir!`, not one per crate — the parity test derives this list from BUILDING_BLOCKS.
-      - "crates/nxs/docs/develop/**"
-      - "crates/cli/docs/guide/**"
-      - "crates/memory/docs/guide/**"
-      - "crates/chat/docs/guide/**"
-      # The binary assets a page embeds are published from here too (DOCS_ASSETS), so a
-      # re-exported diagram must trigger the same way a re-worded page does.
-      - "docs/architecture/**"
       - "release-notes.json"
       - ".github/workflows/publish-content.yml"
   workflow_dispatch:

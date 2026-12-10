@@ -1,0 +1,142 @@
+//! `nxs` on manufakt.io (RFC 0001, "Sync"; NXS-403): signing in through the system browser with
+//! PKCE ([`broker`]), the backend's three calls ([`backend`]), the tokens of a signed-in device
+//! ([`tokens`]), and the relay function `nxs` passes to `Engine::with_relay` ([`relay`]).
+//!
+//! What touches the machine, the stages' values, the system browser and the platform's key
+//! store, sits behind [`Host`], so a test runs `nxs` against a fake broker and backend with
+//! [`crate::run_hosted`]; `main.rs` runs it with [`SystemHost`].
+
+use std::fmt;
+use std::io;
+use std::sync::Arc;
+
+pub mod backend;
+pub mod broker;
+mod keystore;
+mod pkce;
+pub mod relay;
+pub mod tokens;
+
+/// The values of one manufakt.io stage (RFC 0001, "Sync", the table of stages).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stage {
+    /// `prod` or `staging`.
+    pub name: String,
+    /// central-infra's broker, the issuer whose discovery document names its endpoints.
+    pub issuer: String,
+    /// The public client `nxs` signs in as; it has no secret.
+    pub client_id: String,
+    /// The backend's API, sent as `resource` to the authorization and the token endpoint.
+    pub resource: String,
+    /// The backend's JSON-RPC endpoint.
+    pub backend: String,
+    /// The relay, without a path; the relay function adds `?access_token=` to it.
+    pub relay: String,
+}
+
+impl Stage {
+    /// The stage `name` as RFC 0001 gives it; `None` for a stage nxs does not know.
+    pub fn named(name: &str) -> Option<Stage> {
+        let (issuer, app, relay) = match name {
+            "prod" => ("id.nxsflow.com", "app.manufakt.io", "sync.manufakt.io"),
+            "staging" => (
+                "id.staging.nxsflow.com",
+                "app.staging.manufakt.io",
+                "sync.staging.manufakt.io",
+            ),
+            _ => return None,
+        };
+        Some(Stage {
+            name: name.to_owned(),
+            issuer: format!("https://{issuer}"),
+            client_id: "manufaktio-desktop".to_owned(),
+            resource: format!("https://{app}/api"),
+            backend: format!("https://{app}/aws-blocks/api"),
+            relay: format!("wss://{relay}/"),
+        })
+    }
+}
+
+/// The platform's key store could not be reached, or refused access.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyStoreError(pub String);
+
+impl fmt::Display for KeyStoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the platform's key store, where nxs keeps the sign-in's refresh token, cannot be reached: {}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for KeyStoreError {}
+
+/// What `nxs` needs of the machine to sign in to manufakt.io and renew its relay token.
+pub trait Host: Send + Sync {
+    /// The stage `name`; `None` for a stage nxs does not know.
+    fn stage(&self, name: &str) -> Option<Stage>;
+    /// Opens `url` in the system browser.
+    fn open_browser(&self, url: &str) -> io::Result<()>;
+    /// The refresh token of the sign-in to `stage`, from the key store; `None` when there is none.
+    fn refresh_token(&self, stage: &str) -> Result<Option<String>, KeyStoreError>;
+    /// Keeps `token` as the refresh token of the sign-in to `stage`, in the key store.
+    fn keep_refresh_token(&self, stage: &str, token: &str) -> Result<(), KeyStoreError>;
+    /// Removes the refresh token of the sign-in to `stage` from the key store.
+    fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError>;
+}
+
+/// The machine `nxs` runs on: RFC 0001's stages, the system browser, and the platform's key store
+/// (service `nexus-flow`, account `manufaktio-<stage>`).
+pub struct SystemHost;
+
+impl SystemHost {
+    /// The system host, shared.
+    pub fn shared() -> Arc<dyn Host> {
+        Arc::new(SystemHost)
+    }
+}
+
+impl Host for SystemHost {
+    fn stage(&self, name: &str) -> Option<Stage> {
+        Stage::named(name)
+    }
+
+    fn open_browser(&self, url: &str) -> io::Result<()> {
+        let mut command = if cfg!(target_os = "macos") {
+            std::process::Command::new("open")
+        } else if cfg!(windows) {
+            let mut c = std::process::Command::new("rundll32");
+            c.arg("url.dll,FileProtocolHandler");
+            c
+        } else {
+            std::process::Command::new("xdg-open")
+        };
+        command
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+    }
+
+    fn refresh_token(&self, stage: &str) -> Result<Option<String>, KeyStoreError> {
+        keystore::get(stage)
+    }
+
+    fn keep_refresh_token(&self, stage: &str, token: &str) -> Result<(), KeyStoreError> {
+        keystore::set(stage, token)
+    }
+
+    fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError> {
+        keystore::delete(stage)
+    }
+}
+
+/// The body of `response` as JSON of type `T`, or why it is not.
+fn json<T: serde::de::DeserializeOwned>(response: ureq::Response) -> Result<T, String> {
+    let text = response.into_string().map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}

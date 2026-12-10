@@ -51,11 +51,6 @@ steps:
       your own — from this pass or an earlier one handed back to you — are not this finding; only
       a commit you did not make is.
 
-      The agent sidecar: `agent-sidecar/node_modules/` and `agent-sidecar/dist/` are not tracked,
-      so a fresh clone has neither. If your work touches `agent-sidecar/` and `node_modules/` is
-      missing there, you are the one who runs `npm ci && npm run build` in `agent-sidecar/` — once,
-      before its tests; later sessions find it present. If your work does not touch the sidecar,
-      nobody runs it: a plain `cargo build` builds without the bundle.
   # Its own step because it WRITES (build artefacts) while the reviewers after it only read —
   # and a red suite goes back before three reviewer sessions are spent on it.
   - id: verify

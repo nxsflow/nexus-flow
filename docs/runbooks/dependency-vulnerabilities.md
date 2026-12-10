@@ -23,9 +23,14 @@ It runs every check below, even after one has failed, and is red when any of the
 | Check | What it refuses |
 |---|---|
 | `cargo deny check` (config: `deny.toml`) | A RustSec advisory (vulnerability, unsound, unmaintained) or a yanked version, against any crate a shipped artifact links, under every feature. Dev-dependencies are excluded: they build tests, not artifacts. Also: a license outside the allow-list, `openssl-sys` in the graph, a crate from an unknown registry or git source. |
-| deny.toml exceptions (`cargo xtask deps exceptions` on its own) | An ignore entry in `deny.toml` whose reason does not start with `expires YYYY-MM-DD:`, names no board item, or whose date has passed. |
-| npm audit `agent-sidecar` (`cargo xtask deps npm-audit agent-sidecar` on its own) | Any `npm audit --omit=dev` advisory against the sidecar's production dependencies that `agent-sidecar/npm-audit.toml` does not record, or an invalid or expired entry there. An audit that could not reach the registry is red too. |
-| npm audit `npm/mcp` | The `@nexus-flow/mcp` runner shim gaining a runtime dependency without a lockfile to audit. Today it has none. |
+| deny.toml exceptions (`cargo xtask deps exceptions` on its own) | An ignore entry in `deny.toml` whose reason does not start with `expires YYYY-MM-DD:`, names no board item, or whose date has passed. Also a `deny.toml` that does not set `unmaintained = "all"` and `unsound = "all"` under `[advisories]`: cargo-deny's own default for both checks only the workspace's direct dependencies. |
+| npm audit `npm/mcp` (`cargo xtask deps npm-audit npm/mcp` on its own) | The `@nexus-flow/mcp` runner shim gaining a runtime dependency without a lockfile to audit, or, once it has one, any `npm audit --omit=dev` advisory against it that `npm/mcp/npm-audit.toml` does not record, or an invalid or expired entry there. An audit that could not reach the registry is red too. Today it has no runtime dependency. |
+
+Both workflows install one exact cargo-deny version (`tool: cargo-deny@<x.y.z>`), and a test in
+`xtask/src/deps.rs` keeps it that way. A new cargo-deny release can change what the gate checks:
+0.22.0 narrowed the `unmaintained` default to direct dependencies, which hid five recorded
+advisories and one unrecorded one from 2026-11-24 until NEX-266. Moving the pin is a change of its
+own: read the release's changelog for a changed default before you move it.
 
 Out of scope, with the reason: `content/` (the website's content provider, never shipped to a
 user) and the npm dev-dependencies (esbuild builds the bundle but is not in it).
@@ -108,7 +113,7 @@ ignore = [
 ```
 
 ```toml
-# agent-sidecar/npm-audit.toml (create it when the first npm exception is needed)
+# npm/mcp/npm-audit.toml (create it when the first npm exception is needed)
 ignore = [
     { id = "GHSA-xxxx-xxxx-xxxx", reason = "expires 2026-12-31: <why> (6j6v.xxxx)" },
 ]
@@ -119,8 +124,11 @@ ignore = [
   date, without anybody touching the tree, so the decision gets taken again rather than
   forgotten. Pick the date by severity: no further out than the response time for critical and
   high, the next regular release for medium, at most three months for low.
-- The reason **names the board item** that carries the decision (`6j6v.xxxx`). The item holds
-  the reading of whether we are exposed, and the follow-up that removes the exception.
+- The reason **names the board item** that carries the decision, standing alone: a Linear ticket
+  id such as `NEX-214` (uppercase team key, a dash, digits), which is where v2's tickets live
+  until they move into v2 (RFC 0002), or a v1 board id such as `6j6v.xxxx`. The item holds the
+  reading of whether we are exposed, and the follow-up that removes the exception. An advisory
+  id such as `RUSTSEC-2024-0449` or `CVE-2024-1234` is not taken for a ticket id.
 - One entry per advisory, never a pattern, never a whole crate.
 - A bare id without a reason is refused, and so is any entry without an expiry or a board item.
 - An exception whose advisory no longer fires is reported. For npm, `deps npm-audit` warns; for
@@ -158,3 +166,36 @@ session report on 6j6v.2dn0.
 
 Recorded on 2026-11-18, when RUSTSEC-2026-0543 turned `dependency-audit` red: no safe upgrade
 exists, and rmcp 3.11.0 still requires chrono.
+
+Recorded on 2026-11-21 by NEX-88, when the NoCentralDB SDK brought in zbus 5:
+
+| Advisory | Crate | Kind | Expires | Item |
+|---|---|---|---|---|
+| RUSTSEC-2026-0370 | zvariant 5.15.1, via nocentraldb (zbus-secret-service-keyring-store → secret-service → zbus 5.19) (nxs) | unmaintained | 2027-02-21 | NEX-214 |
+| RUSTSEC-2026-0371 | zbus_names 4.3.5, via the same path (nxs) | unmaintained | 2027-02-21 | NEX-214 |
+| RUSTSEC-2026-0372 | zvariant_derive 5.15.1, via the same path (nxs) | unmaintained | 2027-02-21 | NEX-214 |
+
+The three crates were merged into zbus 6, and reach us only through nocentraldb's Linux keyring
+store, which pins zbus 5; no safe upgrade exists. NEX-214 drops all three at the pin move that
+takes NoCentralDB's zbus 6 keystore.
+
+Recorded on 2026-11-30 by NXS-277, when the NoCentralDB pin moved to 0.2.0-beta.2:
+
+| Advisory | Crate | Kind | Expires | Item |
+|---|---|---|---|---|
+| RUSTSEC-2026-0215 | smallstr 0.3.1, via nocentraldb (ncdb-core → yrs 0.28.2) (nxs) | unmaintained | 2027-02-28 | NXS-293 |
+
+No fixed version exists, and only NoCentralDB or yrs can drop it. The same pin move took
+ed25519-dalek and curve25519-dalek 4.1.3 out of the graph, so the exception for RUSTSEC-2026-0620
+(NEX-264) is gone.
+
+Recorded on 2026-12-07 by NXS-349:
+
+| Advisory | Crate | Kind | Expires | Item |
+|---|---|---|---|---|
+| RUSTSEC-2026-0649 | serde_json 1.0.154 | exposure reading on NXS-349; dropped at the NoCentralDB pin move | 2026-12-21 | NXS-349 |
+| RUSTSEC-2026-0650 | serde_json 1.0.154 | exposure reading on NXS-349; dropped at the NoCentralDB pin move | 2026-12-21 | NXS-349 |
+
+Found on 2026-11-29 by NEX-266, once `unsound = "all"` was restored: RUSTSEC-2026-0486 (unsound,
+rustix 1.1.4's xattr functions, via xattr → tar → nexus-flow-cli). Fixed in the same change by
+moving rustix to 1.1.6; no exception was recorded.

@@ -126,7 +126,7 @@ pub fn workspace_version(root: &Path) -> Result<String> {
 
 /// Names of workspace members whose `[package] version` is `version.workspace = true`
 /// (i.e. they inherit the workspace version, so their `Cargo.lock` entry must match it).
-fn inheriting_member_names(root: &Path) -> Result<Vec<String>> {
+pub(crate) fn inheriting_member_names(root: &Path) -> Result<Vec<String>> {
     let root_doc = read_doc(&root.join("Cargo.toml"))?;
     let members = root_doc["workspace"]["members"]
         .as_array()
@@ -169,7 +169,7 @@ fn lock_versions(root: &Path) -> Result<std::collections::BTreeMap<String, Strin
     Ok(map)
 }
 
-fn read_doc(path: &Path) -> Result<toml_edit::DocumentMut> {
+pub(crate) fn read_doc(path: &Path) -> Result<toml_edit::DocumentMut> {
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     text.parse()
         .with_context(|| format!("parsing {}", path.display()))

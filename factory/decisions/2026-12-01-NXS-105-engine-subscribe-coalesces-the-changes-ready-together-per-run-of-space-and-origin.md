@@ -1,0 +1,6 @@
+# 2026-12-01 · NXS-105 · Engine::subscribe coalesces the changes ready together, per run of space and origin
+
+- Decided by: coder on NXS-105
+- Why: NoCentralDB's change feed (`Db::changes().subscribe()`) yields one change per collection a fold touched, and a `Change { space, origin }` names neither, so the store takes every change the feed has ready before it yields and drops one equal to the last queued: one fold, or a burst of folds a view has not read yet, gives one change, and a change of another space or origin keeps its place in order. The stream covers the whole local database, as RFC 0001 says, and a caller that shows one space filters by `space`. The store reaches the feed's `Stream` trait through futures-core, which the SDK does not re-export, and `Subscription` has an inherent `next()`, so the seam and its embedders need no futures crate.
+- Instead of: a debounce on a timer, which delays every change and needs a runtime the seam does not have; coalescing by space alone, which would hide a remote change behind a local one; filtering to the engine's open spaces, which a caller does by `space` itself and which no test here could tell apart from the whole database.
+- Topics: seam, sync, nocentraldb, v2

@@ -1,0 +1,177 @@
+//! `nxs factory install [--update]` (RFC 0006, "Installing the shipped defaults"): installs the
+//! factory's shipped defaults through the seam's `Engine::factory_install`, and prints each
+//! shipped file's state and the factory's paths no CODEOWNERS rule covers. It opens no database,
+//! so it needs no key store (NXS-300).
+
+use std::path::Path;
+
+use clap::{Args, Subcommand};
+use nexus_flow_facade::install::factory::Report;
+use nexus_flow_facade::Engine;
+use serde::Serialize;
+
+use crate::cmd::init::checklist::{self, Row};
+use crate::error::CliError;
+use crate::output::{Render, Style};
+
+/// The subcommands of `nxs factory`.
+#[derive(Debug, Subcommand)]
+pub enum FactoryCommand {
+    /// Write the factory's shipped defaults that are missing under factory/, and report CODEOWNERS gaps.
+    Install(InstallArgs),
+}
+
+/// The flags of `nxs factory install`.
+#[derive(Debug, Args)]
+pub struct InstallArgs {
+    /// Also replace a file that is still an earlier shipped default with the current one.
+    #[arg(long)]
+    update: bool,
+}
+
+/// What `nxs factory install` prints (RFC 0006, "Public surfaces this RFC brings").
+#[derive(Debug, Serialize)]
+pub struct Install {
+    /// Each shipped file, ordered by path bytewise.
+    files: Vec<File>,
+    /// The CODEOWNERS file and the paths it leaves uncovered; `null` without one.
+    codeowners: Option<Codeowners>,
+}
+
+#[derive(Debug, Serialize)]
+struct File {
+    path: String,
+    state: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+struct Codeowners {
+    file: String,
+    uncovered: Vec<String>,
+}
+
+/// Runs `nxs factory <command>` in `dir`.
+pub fn run(dir: &Path, command: FactoryCommand) -> Result<Install, CliError> {
+    let FactoryCommand::Install(args) = command;
+    Ok(Engine::factory_install(dir, args.update)?.into())
+}
+
+impl From<Report> for Install {
+    fn from(report: Report) -> Self {
+        Install::from(&report)
+    }
+}
+
+impl From<&Report> for Install {
+    fn from(report: &Report) -> Self {
+        Install {
+            files: report
+                .files
+                .iter()
+                .map(|f| File {
+                    path: f.path.clone(),
+                    state: f.state.as_str(),
+                })
+                .collect(),
+            codeowners: report.codeowners.as_ref().map(|c| Codeowners {
+                file: c.file.clone(),
+                uncovered: c.uncovered.clone(),
+            }),
+        }
+    }
+}
+
+impl Install {
+    /// The factory's line of `nxs init`'s checklist: the files written, and committing them.
+    pub fn row(&self) -> Row {
+        let written = self
+            .files
+            .iter()
+            .filter(|f| matches!(f.state, "written" | "updated"))
+            .map(|f| f.path.clone())
+            .collect();
+        checklist::written("factory", written, "commit factory/")
+    }
+
+    /// The CODEOWNERS file and the factory's paths it leaves uncovered; `None` without one.
+    pub fn codeowners(&self) -> Option<(&str, &[String])> {
+        self.codeowners
+            .as_ref()
+            .map(|c| (c.file.as_str(), c.uncovered.as_slice()))
+    }
+
+    /// The report in one Markdown line, as `nxs init --md` prints it: the files written, and
+    /// the factory's paths no CODEOWNERS rule covers.
+    pub fn summary(&self) -> String {
+        let written = list(
+            self.files
+                .iter()
+                .filter(|f| f.state == "written")
+                .map(|f| &f.path),
+        );
+        let mut line = match written {
+            Some(written) => format!("- `nxs factory install` wrote {written}; commit them"),
+            None => "- `nxs factory install` wrote nothing".to_owned(),
+        };
+        match &self.codeowners {
+            None => line.push_str(
+                "; there is no CODEOWNERS file, so no code owner reviews a change to the factory's files",
+            ),
+            Some(c) => match list(c.uncovered.iter()) {
+                None => line.push_str(&format!(
+                    "; `{}` gives each of the factory's files a code owner",
+                    c.file
+                )),
+                Some(uncovered) => line.push_str(&format!(
+                    "; `{}` gives no code owner to {uncovered}",
+                    c.file
+                )),
+            },
+        }
+        line.push('\n');
+        line
+    }
+}
+
+/// `paths` in backticks, joined by commas; `None` when there are none.
+pub fn list<'a>(paths: impl Iterator<Item = &'a String>) -> Option<String> {
+    let paths: Vec<_> = paths.map(|p| format!("`{p}`")).collect();
+    (!paths.is_empty()).then(|| paths.join(", "))
+}
+
+impl Render for Install {
+    fn markdown(&self) -> String {
+        let mut out: String = self
+            .files
+            .iter()
+            .map(|f| format!("- `{}`: {}\n", f.path, f.state))
+            .collect();
+        match &self.codeowners {
+            None => out.push_str(
+                "\nNo CODEOWNERS file: no code owner reviews a change to the factory's files.\n",
+            ),
+            Some(c) if c.uncovered.is_empty() => out.push_str(&format!(
+                "\n`{}` gives every file above a code owner.\n",
+                c.file
+            )),
+            Some(c) => {
+                out.push_str(&format!("\n`{}` gives no code owner to:\n\n", c.file));
+                for path in &c.uncovered {
+                    out.push_str(&format!("- `{path}`\n"));
+                }
+            }
+        }
+        out
+    }
+
+    /// The factory's lines of `nxs init`'s checklist (NXS-332, card B7).
+    fn pretty(&self, style: &Style) -> String {
+        let codeowners = self
+            .codeowners()
+            .map(|(file, paths)| (file, paths.to_vec()));
+        checklist::print(
+            &[self.row(), checklist::codeowners(codeowners, "factory/")],
+            style,
+        )
+    }
+}

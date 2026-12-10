@@ -1,0 +1,242 @@
+//! `nxs member add <invitation> --role <role> [--ticket <ref>] [--tag <tag>] [--fingerprint
+//! <fingerprint>]`, `nxs member remove <member>`, `nxs member retag <member> <tag>`, `nxs member
+//! pair <request>` and `nxs member list` (RFC 0001, "Members", "The role record", "Adding another
+//! developer's device", "Starting pm", "Public surfaces this RFC brings"; RFC 0002, "Ticket ids"),
+//! through the seam's `Engine::member_add`, `member_remove`, `member_retag`, `member_pair` and
+//! `members`.
+//!
+//! `list` prints every current member of the repository space, in member-id order, as an object
+//! with `member`, `kind`, `role`, `ticket`, `parent`, `tag`, `tag_shared`, `account` and
+//! `account_identity`; `add`, `remove` and `retag` print the member they changed as the same
+//! object. `account_identity` is the 64 hex digits a relay's allowlist admits the account by, on
+//! the members of this device's own account, and `null` on another's (NXS-294). A ticket is written
+//! `<space id>/<object id>`. `pair` pairs a pm session into this device's account as an agent and
+//! prints `response`, which pm completes its pairing with; pm joins no space by it.
+
+use std::path::Path;
+
+use clap::{Args, Subcommand};
+use nexus_flow_facade::{DataDirError, Engine, Member, Options};
+use serde::Serialize;
+
+use crate::block_on::block_on;
+use crate::error::CliError;
+use crate::output::{Render, Style};
+
+mod pretty;
+
+/// The verbs of `nxs member`.
+#[derive(Debug, Subcommand)]
+pub enum MemberCommand {
+    /// Add a member from its invitation, with its role record.
+    Add(AddArgs),
+    /// Remove a member, by its id, from the repository's spaces.
+    Remove(RemoveArgs),
+    /// Give a member, by its id, a new ticket tag; keys already written keep theirs.
+    Retag(RetagArgs),
+    /// Pair a pm session into this device's account as an agent, and print the response.
+    Pair(PairArgs),
+    /// List the repository space's members with their role records.
+    List,
+}
+
+/// The arguments of `nxs member add`.
+#[derive(Debug, Args)]
+pub struct AddArgs {
+    /// The invitation the new member printed (`ncdb-invite-…`).
+    invitation: String,
+    /// The member's role: owner, developer, app, migration, or a session's role (pm, coder, …),
+    /// which names its file factory/roles/<role>.md.
+    #[arg(long)]
+    role: String,
+    /// The ticket a session was started on, as <space id>/<object id>.
+    #[arg(long, value_name = "ref")]
+    ticket: Option<String>,
+    /// The member's ticket tag, a letter then a letter or a digit; a free one when left out.
+    #[arg(long)]
+    tag: Option<String>,
+    /// The fingerprint of the invitation's account, which you compared with the other developer
+    /// by a second channel; needed to add a member of an account this device does not know.
+    #[arg(long)]
+    fingerprint: Option<String>,
+}
+
+/// The arguments of `nxs member remove`.
+#[derive(Debug, Args)]
+pub struct RemoveArgs {
+    /// The member's id, 64 hex digits, as `nxs member list` prints it.
+    member: String,
+}
+
+/// The arguments of `nxs member retag`.
+#[derive(Debug, Args)]
+pub struct RetagArgs {
+    /// The member's id, 64 hex digits, as `nxs member list` prints it.
+    member: String,
+    /// The new tag, a letter then a letter or a digit.
+    tag: String,
+}
+
+/// The arguments of `nxs member pair`.
+#[derive(Debug, Args)]
+pub struct PairArgs {
+    /// The pairing request pm's session printed (`ncdb-invite-…`).
+    request: String,
+}
+
+/// A member as `nxs member` prints it.
+#[derive(Debug, Serialize)]
+pub struct Row {
+    member: String,
+    kind: &'static str,
+    role: Option<String>,
+    ticket: Option<String>,
+    parent: Option<String>,
+    tag: Option<String>,
+    tag_shared: bool,
+    account: String,
+    account_identity: Option<String>,
+    /// The key of the member's ticket, such as `NXS-323`, when this repository's space holds it;
+    /// only the pretty view shows it.
+    #[serde(skip)]
+    ticket_key: Option<String>,
+}
+
+/// A member `add`, `remove` or `retag` changed, and which of them changed it.
+#[derive(Debug, Serialize)]
+pub struct Changed {
+    #[serde(flatten)]
+    row: Row,
+    #[serde(skip)]
+    verb: Verb,
+}
+
+/// The verb that changed a member.
+#[derive(Debug, Clone, Copy)]
+enum Verb {
+    Add,
+    Remove,
+    Retag,
+}
+
+impl Verb {
+    fn with(self, row: Row) -> Changed {
+        Changed { row, verb: self }
+    }
+}
+
+/// What `nxs member` prints: one member for `add`, `remove` and `retag`, every member for
+/// `list`, and the response for `pair`.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Printed {
+    One(Changed),
+    All(Vec<Row>),
+    Paired { response: String },
+}
+
+/// Runs `nxs member <verb>` in `dir`.
+pub fn run(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    command: MemberCommand,
+) -> Result<Printed, CliError> {
+    let engine = crate::run_as::engine(dir, options)?;
+    Ok(match command {
+        MemberCommand::Add(args) => Printed::One(
+            Verb::Add.with(
+                block_on(engine.member_add(
+                    &args.invitation,
+                    &args.role,
+                    args.ticket.as_deref(),
+                    args.tag.as_deref(),
+                    args.fingerprint.as_deref(),
+                ))?
+                .into(),
+            ),
+        ),
+        MemberCommand::Remove(args) => {
+            Printed::One(Verb::Remove.with(block_on(engine.member_remove(&args.member))?.into()))
+        }
+        MemberCommand::Retag(args) => Printed::One(
+            Verb::Retag.with(block_on(engine.member_retag(&args.member, &args.tag))?.into()),
+        ),
+        MemberCommand::Pair(args) => Printed::Paired {
+            response: block_on(engine.member_pair(&args.request))?,
+        },
+        MemberCommand::List => Printed::All(
+            block_on(engine.members())?
+                .into_iter()
+                .map(|member| Row::from(member).keyed(&engine))
+                .collect(),
+        ),
+    })
+}
+
+impl Row {
+    /// The row with the key of its ticket, when the repository's space holds the ticket.
+    fn keyed(mut self, engine: &Engine) -> Row {
+        let object = self.ticket.as_deref().and_then(|t| t.rsplit('/').next());
+        self.ticket_key = object
+            .and_then(|object| block_on(engine.ticket(object)).ok())
+            .map(|ticket| ticket.key);
+        self
+    }
+}
+
+impl From<Member> for Row {
+    fn from(member: Member) -> Self {
+        Row {
+            member: member.member,
+            kind: member.kind.as_str(),
+            role: member.role,
+            ticket: member.ticket.map(|t| t.to_string()),
+            parent: member.parent,
+            tag: member.tag,
+            tag_shared: member.tag_shared,
+            account: member.account,
+            account_identity: member.account_identity,
+            ticket_key: None,
+        }
+    }
+}
+
+impl Render for Printed {
+    fn markdown(&self) -> String {
+        let rows = match self {
+            Printed::One(changed) => std::slice::from_ref(&changed.row),
+            Printed::All(rows) => rows.as_slice(),
+            Printed::Paired { response } => {
+                return format!(
+                    "- response `{response}`\n\nHand the response to pm, which completes its pairing with `nxs session complete-pairing`.\n"
+                )
+            }
+        };
+        let mut text = String::from(
+            "| member | kind | role | ticket | parent | tag | tag_shared | account | account_identity |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+        );
+        for row in rows {
+            let cell = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
+            text.push_str(&format!(
+                "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                row.member,
+                row.kind,
+                cell(&row.role),
+                cell(&row.ticket),
+                cell(&row.parent),
+                cell(&row.tag),
+                row.tag_shared,
+                row.account,
+                cell(&row.account_identity)
+            ));
+        }
+        text
+    }
+
+    fn pretty(&self, style: &Style) -> String {
+        pretty::printed(self, style)
+    }
+}
+
+#[cfg(test)]
+mod tests;

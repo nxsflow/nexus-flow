@@ -1,0 +1,440 @@
+name: alpha
+
+# An alpha on every merge to `main` that ships something (NXS-358; the owner's decisions under
+# NXS-350: "An alpha is a GitHub prerelease with the binaries only", "0.700 starts as an alpha").
+#
+#   - `workflow_run` of CI, completed GREEN on a `push` to `main` → a GitHub prerelease
+#     `vX.Y.Z-alpha.N` with the four archives, their `.sha256` and their minisign `.minisig`.
+#   - `workflow_dispatch` → a DRY RUN on the dispatched ref: everything a real alpha does except the
+#     tag and the release; the archives and the notes are uploaded as the run's artifacts instead.
+#
+# What an alpha is NOT: it is on no update channel. Nothing goes to S3 and nothing to npm, so
+# `nxs self-update` and install.sh never serve one (release/channels lists stable and beta only).
+# Betas and stables stay with release.yml and promote.yml.
+#
+# The steps, one job each:
+#
+#   1. `meta` guards that the commit is still the head of `main` (a newer merge's alpha carries
+#      these fragments too, so an older one is skipped, not queued), asks `cargo xtask next-version`
+#      for the tag and renders the raw notes: every fragment since the previous alpha. An alpha
+#      whose fragments are all `internal`, or that has none, is skipped (NXS-356).
+#   2. `build` writes the version from the tag into the build checkout (`cargo xtask set-version
+#      --no-lock`, never committed) and builds v2's binary for the four platforms of
+#      release/platforms. The archive holds v2's binary under the name `nxs` and nothing else: no
+#      `nxf-relay` (v2 ships no relay) and no v1 binary. `NXF_MINISIGN_PUBKEY` is compiled in and
+#      required, or the shipped `nxs` would refuse every `self-update` (NXS-355).
+#   3. `publish` signs and checksums each archive, verifies each signature against the key the
+#      binaries carry, and creates tag and prerelease in one `gh release create --target <sha>`.
+#
+# `workflow_run` fires only from the workflow file on the default branch, so this workflow does
+# nothing until v2 is on `main` (NXS-362). The tag it creates is made with GITHUB_TOKEN, which
+# starts no other workflow: release.yml and pr-checks.yml, which take `v*` tags, never see an alpha
+# tag.
+#
+# Every job runs on a GitHub-hosted runner, the two darwin legs included: this workflow hangs off
+# CI, which a pull request starts, so `cargo xtask runners check` counts it as reachable from one
+# and keeps it off the org's self-hosted Mac.
+#
+# Security hygiene, as in release.yml: event data reaches a shell only through `env:`, never
+# through `${{ }}` inside a `run:` block.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One alpha at a time, in merge order: a run waits for the one before it, so its `next-version`
+# sees the tag that one created.
+concurrency:
+  group: alpha
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Darwin codesign + notarization of an alpha: the one switch, read by the darwin sign step below
+  # and nowhere else. Off, as the owner decided (NXS-395, "Alphas are not notarized"): the darwin
+  # archives ship unsigned by Apple, still sha256'd and minisign-signed like every archive.
+  # `"true"` turns it on, fail-closed on the Apple secrets.
+  ALPHA_DARWIN_SIGNING: "false"
+
+jobs:
+  meta:
+    # A real alpha only from a GREEN CI run of a PUSH to `main`: a pull request's CI run never
+    # starts one, whatever its branch is called.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.next.outputs.go }}
+      sha: ${{ steps.commit.outputs.sha }}
+      dry_run: ${{ steps.commit.outputs.dry_run }}
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - name: Resolve the commit
+        id: commit
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            sha="$RUN_SHA"; dry_run="false"
+          else
+            sha="$DISPATCH_SHA"; dry_run="true"
+          fi
+          printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::not a commit: '$sha'"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$dry_run" >> "$GITHUB_OUTPUT"
+          echo "commit $sha (dry run: $dry_run)"
+
+      # The whole history and every tag: next-version reads the previous alpha and the highest N.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.commit.outputs.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      # A newer merge has already moved `main`: its own CI run starts its own alpha, which carries
+      # this commit's fragments as well, so this one is skipped rather than published out of order.
+      - name: Guard that the commit is still the head of main
+        id: guard
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+          DRY_RUN: ${{ steps.commit.outputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "head=true" >> "$GITHUB_OUTPUT"
+            echo "dry run: no guard on the head of main"
+            exit 0
+          fi
+          head="$(git ls-remote origin refs/heads/main | cut -f1)"
+          [ -n "$head" ] || { echo "::error::could not read the head of main"; exit 1; }
+          if [ "$head" = "$SHA" ]; then
+            echo "head=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "head=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::no alpha: $SHA is no longer the head of main ($head is); its alpha carries these fragments"
+          fi
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+        if: steps.guard.outputs.head == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.guard.outputs.head == 'true'
+
+      - name: Compute the next alpha
+        id: next
+        if: steps.guard.outputs.head == 'true'
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          cargo xtask next-version --json --head "$SHA" > next.json
+          cat next.json
+          if [ "$(jq -r '.skip' next.json)" = "true" ]; then
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::no alpha: $(jq -r '.reason' next.json)"
+            exit 0
+          fi
+          version="$(jq -r '.version' next.json)"
+          tag="$(jq -r '.tag' next.json)"
+          printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$' \
+            || { echo "::error::next-version gave '$version', not X.Y.Z-alpha.N"; exit 1; }
+          [ "$tag" = "v$version" ] || { echo "::error::tag '$tag' is not v$version"; exit 1; }
+          {
+            echo "go=true"
+            echo "version=$version"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Render the raw notes
+        if: steps.next.outputs.go == 'true'
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cargo xtask next-version --notes --head "$SHA" > notes.md
+          { echo "# nexus-flow $TAG"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        if: steps.next.outputs.go == 'true'
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # The four platforms of release/platforms; `cargo xtask platforms check` holds this matrix and the
+  # `for p in …` loop in `publish` to that file. Darwin builds natively on GitHub's macos-15; the two
+  # static musl targets cross-compile from ubuntu through cargo-zigbuild, as in release.yml.
+  build:
+    needs: [meta]
+    if: needs.meta.outputs.go == 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-15
+            platform: darwin-aarch64
+            builder: cargo
+          - target: x86_64-apple-darwin
+            os: macos-15
+            platform: darwin-x86_64
+            builder: cargo
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            platform: linux-x86_64
+            builder: zigbuild
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            platform: linux-aarch64
+            builder: zigbuild
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      BUILDER: ${{ matrix.builder }}
+      # Compiled into `nxs` so the shipped binary verifies the signature of every update
+      # (crates/nxs/src/self_update/verify.rs). Required: see the check below.
+      NXF_MINISIGN_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      # Without the key, v2's `nxs self-update` refuses to update (NXS-355): an alpha built without
+      # it would strand everyone who installs it. Fail before compiling anything.
+      - name: Require the release public key
+        run: |
+          set -euo pipefail
+          [ -n "${NXF_MINISIGN_PUBKEY//[[:space:]]/}" ] \
+            || { echo "::error::repository variable NXF_MINISIGN_PUBKEY is empty: an nxs built without it refuses every self-update"; exit 1; }
+
+      # The version from the tag, into this checkout only; nothing here is committed (NXS-356).
+      - name: Write the version from the tag
+        run: cargo xtask set-version "$VERSION" --no-lock
+
+      - name: Install zig (musl)
+        if: matrix.builder == 'zigbuild'
+        uses: mlugg/setup-zig@v1
+        with:
+          version: 0.13.0
+
+      # v2's binary is the package `nxs` (NXS-194). The binary is found through cargo's own build
+      # messages, by its bin target's name, so a stale binary of another name can never be picked
+      # up.
+      - name: Build v2's nxs
+        id: build
+        run: |
+          set -euo pipefail
+          if [ "$BUILDER" = "zigbuild" ]; then
+            cargo install --locked cargo-zigbuild
+            build=(cargo zigbuild)
+          else
+            build=(cargo build)
+          fi
+          "${build[@]}" --release --target "$TARGET" -p nxs \
+            --message-format=json-render-diagnostics > build.jsonl
+          bin="$(jq -r 'select(.reason == "compiler-artifact" and .executable != null
+                          and (.target.kind | index("bin")) and .target.name == "nxs")
+                        | .executable' build.jsonl | tail -n1)"
+          [ -n "$bin" ] && [ -f "$bin" ] || { echo "::error::cargo reported no nxs binary"; exit 1; }
+          echo "bin=$bin" >> "$GITHUB_OUTPUT"
+          echo "built $bin"
+
+      # The key the binary carries is the one `publish` verifies every signature against.
+      - name: The binary carries the release public key
+        env:
+          BIN: ${{ steps.build.outputs.bin }}
+        run: |
+          set -euo pipefail
+          key="$(printf '%s\n' "$NXF_MINISIGN_PUBKEY" | grep -v '^untrusted comment:' | tr -d '[:space:]')"
+          grep -aqF "$key" "$BIN" || { echo "::error::$BIN does not carry NXF_MINISIGN_PUBKEY"; exit 1; }
+          echo "$BIN carries the release public key"
+
+      - name: The binary reports the alpha's version
+        if: matrix.platform == 'linux-x86_64'
+        env:
+          BIN: ${{ steps.build.outputs.bin }}
+        run: |
+          set -euo pipefail
+          out="$("$BIN" --version)"
+          echo "$out"
+          [ "$out" = "nxs $VERSION" ] || { echo "::error::expected 'nxs $VERSION'"; exit 1; }
+
+      # Off by the switch at the top, as the owner decided (NXS-395). When on, every Apple secret is required: no silently
+      # unsigned darwin alpha. A GitHub-hosted runner is ephemeral, so the keychain is made, used and
+      # dropped with the machine; release.yml's reconciler for the shared self-hosted Mac is not needed.
+      - name: Sign + notarize the darwin binary (Developer ID)
+        if: matrix.builder == 'cargo' && env.ALPHA_DARWIN_SIGNING == 'true'
+        env:
+          BIN: ${{ steps.build.outputs.bin }}
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APP_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_APP_CERT_PASSWORD }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          : "${APPLE_CERT_P12_BASE64:?APPLE_DEVELOPER_ID_APP_CERT_P12_BASE64 secret is required when ALPHA_DARWIN_SIGNING is true}"
+          : "${APPLE_CERT_PASSWORD:?APPLE_DEVELOPER_ID_APP_CERT_PASSWORD secret is required}"
+          : "${APPLE_NOTARY_KEY_P8_BASE64:?APPLE_NOTARY_KEY_P8_BASE64 secret is required}"
+          : "${APPLE_NOTARY_KEY_ID:?APPLE_NOTARY_KEY_ID secret is required}"
+          : "${APPLE_NOTARY_ISSUER_ID:?APPLE_NOTARY_ISSUER_ID secret is required}"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          keychain="$work/alpha-signing.keychain-db"
+          keychain_pw="$(openssl rand -base64 24)"
+          echo "::add-mask::$keychain_pw"
+          printf '%s' "$APPLE_CERT_P12_BASE64" | base64 --decode > "$work/cert.p12"
+          printf '%s' "$APPLE_NOTARY_KEY_P8_BASE64" | base64 --decode > "$work/AuthKey.p8"
+          security create-keychain -p "$keychain_pw" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_pw" "$keychain"
+          security import "$work/cert.p12" -k "$keychain" -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pw" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/{print $2; exit}')"
+          [ -n "$identity" ] || { echo "::error::no 'Developer ID Application' identity in the imported certificate"; exit 1; }
+          codesign --force --timestamp --options runtime --sign "$identity" "$BIN"
+          codesign --verify --strict --verbose=2 "$BIN"
+          mkdir "$work/notarize"
+          cp "$BIN" "$work/notarize/nxs"
+          ditto -c -k --keepParent "$work/notarize" "$work/notarize.zip"
+          set +e
+          xcrun notarytool submit "$work/notarize.zip" \
+            --key "$work/AuthKey.p8" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID" \
+            --wait --timeout 30m --output-format json > "$work/notary.json"
+          set -e
+          cat "$work/notary.json"
+          status="$(jq -r '.status // empty' "$work/notary.json")"
+          [ "$status" = "Accepted" ] || { echo "::error::notarization verdict '${status:-unknown}', expected Accepted"; exit 1; }
+          echo "darwin $PLATFORM signed (Developer ID) and notarized"
+
+      - name: Package the archive
+        env:
+          BIN: ${{ steps.build.outputs.bin }}
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          # The member is named exactly `nxs`: v2's self-update extracts it by that name.
+          cp "$BIN" "$stage/nxs"
+          members=(nxs)
+          for doc in LICENSE LICENSE-MIT LICENSE-APACHE README.md; do
+            if [ -f "$doc" ]; then cp "$doc" "$stage/"; members+=("$doc"); fi
+          done
+          archive="nxf_${VERSION}_${PLATFORM}.tar.gz"
+          tar -czf "$archive" -C "$stage" "${members[@]}"
+          echo "built $archive:"; tar -tzf "$archive"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: archive-${{ matrix.platform }}
+          path: nxf_${{ needs.meta.outputs.version }}_${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [meta, build]
+    if: needs.meta.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the tag and the prerelease, in one call
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      TAG: ${{ needs.meta.outputs.tag }}
+      SHA: ${{ needs.meta.outputs.sha }}
+      DRY_RUN: ${{ needs.meta.outputs.dry_run }}
+      NXF_MINISIGN_PUBKEY: ${{ vars.NXF_MINISIGN_PUBKEY }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: notes
+          path: .
+
+      - name: Install minisign
+        run: sudo apt-get update && sudo apt-get install -y minisign
+
+      # `-H` (prehashed): v2's self-update verifies prehashed signatures only. The private key goes
+      # to a temporary file that is removed on any exit, and its password is piped on stdin.
+      - name: Sign + checksum each archive
+        env:
+          MINISIGN_KEY: ${{ secrets.NXF_MINISIGN_PRIVATE_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.NXF_MINISIGN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${MINISIGN_KEY:?secret NXF_MINISIGN_PRIVATE_KEY is required}"
+          keyfile="$(mktemp)"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$MINISIGN_KEY" > "$keyfile"
+          for p in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64; do
+            archive="dist/nxf_${VERSION}_${p}.tar.gz"
+            [ -f "$archive" ] || { echo "::error::missing $archive"; exit 1; }
+            (cd dist && sha256sum "${archive#dist/}" > "${archive#dist/}.sha256")
+            printf '%s' "$MINISIGN_PASSWORD" | minisign -S -H -s "$keyfile" -m "$archive" -x "$archive.minisig"
+          done
+          ls -l dist
+
+      # Every archive against its checksum, and every signature against the public key the binaries
+      # carry (the `build` job proved each one carries it): a signing key that does not match the
+      # compiled-in key fails here, before anything is published.
+      - name: Verify every checksum and signature
+        run: |
+          set -euo pipefail
+          key="$(printf '%s\n' "$NXF_MINISIGN_PUBKEY" | grep -v '^untrusted comment:' | tr -d '[:space:]')"
+          for p in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64; do
+            archive="nxf_${VERSION}_${p}.tar.gz"
+            (cd dist && sha256sum -c "$archive.sha256")
+            minisign -V -P "$key" -m "dist/$archive" -x "dist/$archive.minisig"
+          done
+
+      - name: Publish the prerelease
+        if: needs.meta.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            --target "$SHA" \
+            --prerelease \
+            --latest=false \
+            --title "nexus-flow $TAG" \
+            --notes-file notes.md \
+            dist/nxf_"${VERSION}"_*.tar.gz \
+            dist/nxf_"${VERSION}"_*.tar.gz.sha256 \
+            dist/nxf_"${VERSION}"_*.tar.gz.minisig
+
+      - name: Keep the dry run's archives and notes
+        if: needs.meta.outputs.dry_run == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: alpha-dry-run
+          path: |
+            dist/
+            notes.md
+          if-no-files-found: error
+          retention-days: 7

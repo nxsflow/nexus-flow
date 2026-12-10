@@ -2,16 +2,33 @@
 //! `.cargo/config.toml`). Houses the version + changelog tooling so the core workflow
 //! stays single-toolchain (Rust only). Spec §4.
 
+mod alpha_notes;
 mod cache;
 mod changelog;
+mod changes;
 mod channels;
+#[cfg(test)]
+mod ci_workflow_tests;
+mod commit_roles;
+mod decisions;
 mod deps;
-mod docs;
+mod draft_notes;
 mod facade;
-mod layering;
+mod fragments;
 mod macos_tests;
+mod metadata;
+mod next_version;
 mod platforms;
+mod release_index;
+mod release_version;
+#[cfg(test)]
+mod retired_crates_tests;
+mod rfc_index;
 mod runners;
+mod sdk_boundary;
+#[cfg(test)]
+mod sdk_pin;
+mod set_version;
 mod truth;
 mod version;
 
@@ -35,19 +52,51 @@ enum Command {
     /// Version source-of-truth tooling (workspace version + Cargo.lock).
     #[command(subcommand)]
     Version(VersionCmd),
-    /// Changelog fragments + release-notes.json feed.
+    /// Write a full version (`X.Y.Z`, `X.Y.Z-alpha.N`, `X.Y.Z-beta.N`) into the build checkout:
+    /// `[workspace.package]` and the workspace members in `Cargo.lock`, without cargo or the
+    /// network. CI runs it with the version from the tag; nothing it writes is committed.
+    SetVersion {
+        version: String,
+        /// Leave `Cargo.lock` as it is.
+        #[arg(long)]
+        no_lock: bool,
+    },
+    /// Print the next alpha (or beta) tag of a commit, from its fragments, its workspace version,
+    /// the last release in the release index, and the tags; or `skip: <reason>`.
+    NextVersion {
+        /// The next beta instead of the next alpha.
+        #[arg(long)]
+        beta: bool,
+        /// Print the whole answer as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Print the raw notes of the alpha, every fragment since the previous alpha, as Markdown
+        /// (NXS-358). Refused when the alpha is skipped.
+        #[arg(long, conflicts_with_all = ["beta", "json"])]
+        notes: bool,
+        /// The commit to compute for; every file is read as it stands there.
+        #[arg(long, default_value = "HEAD")]
+        head: String,
+        /// The release index, as it stands at the head.
+        #[arg(long, default_value = "release-notes/index.json")]
+        index: String,
+    },
+    /// Draft the curated notes of a version, `release-notes/X.Y.Z.md`, from its fragments: the
+    /// skeleton for its first beta, the changes since the beta before for a later one, and the
+    /// fixed bugs of the stable with `--stable` (NXS-359).
+    DraftNotes(draft_notes::Args),
+    /// The release-notes.json feed.
     #[command(subcommand)]
     Changelog(ChangelogCmd),
+    /// Change fragments under `changes/`: their schema and the `changes` PR check (NXS-357).
+    #[command(subcommand)]
+    Changes(ChangesCmd),
     /// Shipped-platform tooling (single source of truth for the 4 platform keys).
     #[command(subcommand)]
     Platforms(PlatformsCmd),
     /// Promotion-channel tooling (single source of truth for the stable|beta|alpha ring).
     #[command(subcommand)]
     Channels(ChannelsCmd),
-    /// Living-documentation pipeline: generate the command reference from the clap tree,
-    /// or check the committed artifacts for drift (fail-closed CI gate). Epic E7.
-    #[command(subcommand)]
-    Docs(DocsCmd),
     /// Facade-contract tooling: the cargo-semver-checks gate on crates/facade (nexus-flow-aye.14).
     #[command(subcommand)]
     Facade(FacadeCmd),
@@ -67,17 +116,69 @@ enum Command {
     /// with its exceptions (nexus-flow-6j6v.2dn0; docs/runbooks/dependency-vulnerabilities.md).
     #[command(subcommand)]
     Deps(DepsCmd),
-    /// The nxc rebuild's layering gate: which crates may import which, the allowed external
-    /// dependencies, the size budget, no inline tests, and the engine's purity
-    /// (nexus-flow-6j6v.k8cw).
-    #[command(subcommand)]
-    Layering(LayeringCmd),
+    /// The SDK boundary (NEX-89, RFC 0001): only the storage crate `nexus-flow-store` may depend on
+    /// NoCentralDB's SDK, in any dependency kind.
+    #[command(subcommand, name = "sdk-boundary")]
+    SdkBoundary(SdkBoundaryCmd),
+    /// The commit-role gate (NEX-37): fail when a commit in `<base>..<head>` carries no
+    /// `Role: <role>` trailer naming the session role that made it. Merge commits, commits an
+    /// excluded ref reaches, and commits authored before the rule landed on the base are left out.
+    CommitRoles {
+        /// The base branch, e.g. `origin/v2`. Its commits are not checked.
+        base: String,
+        /// The tip of the pull request.
+        #[arg(long, default_value = "HEAD")]
+        head: String,
+        /// Leave out the commits this ref reaches, e.g. `origin/main`. Repeatable.
+        #[arg(long)]
+        exclude: Vec<String>,
+    },
+    /// The software factory's decision log in `factory/decisions/` (`factory/FACTORY.md`): print it
+    /// in full, as an index or filtered, or check every file (`--check`, CI gate, fail-closed).
+    Decisions {
+        /// One line per decision: date, ticket, title, and what superseded it.
+        #[arg(long)]
+        index: bool,
+        /// Leave out superseded decisions.
+        #[arg(long)]
+        current: bool,
+        /// Only decisions about this ticket, e.g. `NEX-22`.
+        #[arg(long)]
+        ticket: Option<String>,
+        /// Only decisions with this topic, e.g. `tracker`.
+        #[arg(long)]
+        topic: Option<String>,
+        /// Only decisions made on or after this date (`YYYY-MM-DD`).
+        #[arg(long)]
+        since: Option<String>,
+        /// Check every file in the folder (the gate) and print nothing else.
+        #[arg(long)]
+        check: bool,
+        /// Read another folder (for tests).
+        #[arg(long, default_value = "factory/decisions")]
+        dir: PathBuf,
+    },
+    /// The index of the RFCs in `docs/rfc/` (NEX-85): number, title and status of each, read from
+    /// the RFC files. No table is stored, so nothing can go stale.
+    #[command(name = "rfc-index")]
+    RfcIndex {
+        /// Print a Markdown table instead of one line per RFC.
+        #[arg(long)]
+        md: bool,
+        /// Check the RFC files and print nothing else: fail when two share a number, or a heading
+        /// or `Status:` line is wrong (CI gate).
+        #[arg(long, conflicts_with = "md")]
+        check: bool,
+        /// Read another folder (for tests).
+        #[arg(long, default_value = "docs/rfc")]
+        dir: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Debug)]
-enum LayeringCmd {
-    /// Assert the dependency edges and sources of the `nexus-run-*` crates obey the layering rules
-    /// (CI gate, fail-closed).
+enum SdkBoundaryCmd {
+    /// Fail when a workspace crate other than `nexus-flow-store` lists the SDK (CI gate,
+    /// fail-closed).
     Check,
 }
 
@@ -143,17 +244,6 @@ enum ChannelsCmd {
 }
 
 #[derive(Subcommand, Debug)]
-enum DocsCmd {
-    /// Generate the command reference (Markdown + man-pages + JSON) into docs/generated/.
-    Gen,
-    /// Assert docs/generated/ matches the clap tree (CI gate, fail-closed on drift).
-    Check,
-    /// Assert every non-hidden command has a reference entry + golden example under both
-    /// plugins (CI gate, fail-closed). Epic E7 / nexus-flow-4oa.2.
-    Coverage,
-}
-
-#[derive(Subcommand, Debug)]
 enum FacadeCmd {
     /// Diff the public API of crates/facade against the baseline release tag and fail-closed on a
     /// patch bump that breaks it (cargo-semver-checks; nexus-flow-aye.14). Report-only when the
@@ -165,8 +255,8 @@ enum FacadeCmd {
 
 #[derive(Subcommand, Debug)]
 enum VersionCmd {
-    /// Bump the workspace version + Cargo.lock atomically (rejects non-plain-SemVer), then
-    /// fold any `changes/*.md` fragments into the beta ring of the feed.
+    /// Bump the workspace version + Cargo.lock atomically (rejects non-plain-SemVer), after
+    /// checking the `changes/*.md` fragments; it no longer folds them into the feed.
     Set { version: String },
     /// Verify version files agree; in CI tag mode enforce `tag == v<version>`.
     Check {
@@ -178,13 +268,22 @@ enum VersionCmd {
 }
 
 #[derive(Subcommand, Debug)]
-enum ChangelogCmd {
-    /// PR gate: require a well-formed `changes/*.md` fragment (EN+DE) vs `base`, unless every
-    /// path the PR touches is one that never ships.
+enum ChangesCmd {
+    /// PR gate: every fragment follows the schema, and a PR that touches what ships adds a new
+    /// fragment unless it carries the `skip-changes` label.
     Check {
-        /// Base ref to diff against (e.g. `origin/main`).
+        /// Base ref to diff against (e.g. `origin/v2`).
         base: String,
+        /// The PR's labels, comma-separated.
+        #[arg(long, default_value = "")]
+        labels: String,
     },
+    /// Check every fragment in `changes/` against the schema.
+    Validate,
+}
+
+#[derive(Subcommand, Debug)]
+enum ChangelogCmd {
     /// Render the notes for a version from the feed (inherits from the more-stable ring).
     Show {
         version: String,
@@ -228,36 +327,65 @@ fn main() -> Result<()> {
     let root = workspace_root();
     match cli.command {
         Command::Version(VersionCmd::Set { version }) => {
-            // Validate fragments BEFORE mutating any manifest, so a malformed fragment can't
-            // leave the version half-bumped on disk. `set` then bumps, and `consume` folds the
-            // (now known-good) fragments into the feed — bump and notes move together. §4.2.
-            changelog::validate_fragments(&root)?;
-            // Fail-closed MAJOR-bump gate (≥1.0.0 only, inactive in 0.x): a real major bump
-            // must carry at least one migration note. Checked before mutation so a missing
-            // note can never leave the version half-bumped. §4.2.
-            changelog::enforce_major_bump_migration(&root, &version)?;
-            // Fail-closed facade-axis gate (nexus-flow-aye.15): a PATCH bump may not carry a
-            // `facade: breaking` fragment — a facade break belongs on the minor (break) axis
-            // (§4.3/§4.4). The changelog-side mirror of the cargo-semver-checks gate (aye.14),
-            // checked before mutation. §4.2.
-            changelog::enforce_facade_breaking_axis(&root, &version)?;
+            // Check the fragments BEFORE mutating any manifest, so a malformed fragment or a
+            // facade break on a patch bump can't leave the version half-bumped on disk. The
+            // fragments stay in changes/: the release notes are drafted from them (NXS-359), and
+            // nothing folds them into release-notes.json any more (NXS-357).
+            changes::before_version_set(&root, &version)?;
             version::set(&root, &version)?;
-            changelog::consume(&root, &version, &changelog::today())?;
-            // A version bump changes the version stamp embedded in docs/generated (commands.json
-            // + the man-pages), so regenerate the reference in the same step. Otherwise the
-            // committed docs would be stale and the `docs check` drift gate would fail RED on the
-            // release PR. Wired here in the dispatch (not inside version::set) so the version.rs
-            // unit tests that call version::set directly stay unaffected.
-            docs::gen(&root)?;
             println!("version set to {version}");
-            println!("reference docs regenerated into docs/generated");
         }
         Command::Version(VersionCmd::Check { tag }) => {
             let tag = tag.or_else(env_release_tag);
             version::check(&root, &version::CheckOpts { tag })?;
             println!("version check ok");
         }
+        Command::SetVersion { version, no_lock } => {
+            set_version::set(&root, &version, !no_lock)?;
+            println!("version set to {version}");
+        }
+        Command::NextVersion {
+            beta,
+            json,
+            notes,
+            head,
+            index,
+        } => {
+            let stage = if beta {
+                next_version::Stage::Beta
+            } else {
+                next_version::Stage::Alpha
+            };
+            let opts = next_version::Opts { stage, head, index };
+            if notes {
+                print!("{}", next_version::notes(&root, &opts)?);
+                return Ok(());
+            }
+            let answer = next_version::compute(&root, &opts)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else if let Some(tag) = &answer.tag {
+                println!("{tag}");
+            } else {
+                println!("skip: {}", answer.reason.as_deref().unwrap_or_default());
+            }
+        }
+        Command::DraftNotes(args) => draft_notes::run(&root, &args)?,
         Command::Changelog(cmd) => run_changelog(&root, cmd)?,
+        Command::Changes(ChangesCmd::Check { base, labels }) => {
+            let labels: Vec<String> = labels
+                .split(',')
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect();
+            changes::check(&root, &base, &labels)?;
+            println!("changes check ok");
+        }
+        Command::Changes(ChangesCmd::Validate) => {
+            let n = changes::validate(&root)?;
+            println!("changes: {n} fragment(s) follow the schema");
+        }
         Command::Platforms(PlatformsCmd::Check) => {
             platforms::check(&root)?;
             println!("platforms check ok");
@@ -265,18 +393,6 @@ fn main() -> Result<()> {
         Command::Channels(ChannelsCmd::Check) => {
             channels::check(&root)?;
             println!("channels check ok");
-        }
-        Command::Docs(DocsCmd::Gen) => {
-            docs::gen(&root)?;
-            println!("docs generated into docs/generated");
-        }
-        Command::Docs(DocsCmd::Check) => {
-            docs::check(&root)?;
-            println!("docs check ok");
-        }
-        Command::Docs(DocsCmd::Coverage) => {
-            docs::coverage(&root)?;
-            println!("docs coverage ok");
         }
         Command::Facade(FacadeCmd::SemverCheck) => {
             facade::semver_check(&root)?;
@@ -293,9 +409,45 @@ fn main() -> Result<()> {
             let inventory = macos_tests::check(&root)?;
             println!("macos-tests check ok — {inventory}");
         }
-        Command::Layering(LayeringCmd::Check) => {
-            layering::run(&root)?;
-            println!("layering check: the nexus-run-* crates keep their edges and their budget");
+        Command::Decisions {
+            index,
+            current,
+            ticket,
+            topic,
+            since,
+            check,
+            dir,
+        } => {
+            let filter = decisions::Filter {
+                index,
+                current,
+                ticket,
+                topic,
+                since,
+            };
+            decisions::run(&root.join(dir), &filter, check)?;
+        }
+        Command::RfcIndex { md, check, dir } => {
+            if check {
+                rfc_index::check(&root.join(dir))?;
+                println!(
+                    "rfc-index check: every RFC file has its own number and a well-formed heading"
+                );
+            } else {
+                print!("{}", rfc_index::index(&root.join(dir), md)?);
+            }
+        }
+        Command::CommitRoles {
+            base,
+            head,
+            exclude,
+        } => commit_roles::run(&root, &base, &head, &exclude)?,
+        Command::SdkBoundary(SdkBoundaryCmd::Check) => {
+            sdk_boundary::run(&root)?;
+            println!(
+                "sdk-boundary check: only {} depends on the SDK",
+                sdk_boundary::STORE
+            );
         }
         Command::Deps(DepsCmd::Audit) => {
             println!("{}", deps::audit(&root)?);
@@ -320,10 +472,6 @@ fn main() -> Result<()> {
 fn run_changelog(root: &std::path::Path, cmd: ChangelogCmd) -> Result<()> {
     use changelog::{Channel, Lang};
     match cmd {
-        ChangelogCmd::Check { base } => {
-            changelog::check(root, &base)?;
-            println!("changelog check ok");
-        }
         ChangelogCmd::Show {
             version,
             channel,
@@ -422,5 +570,106 @@ mod tests {
         std::env::remove_var("GITHUB_REF_TYPE");
         std::env::remove_var("GITHUB_REF_NAME");
         assert_eq!(env_release_tag(), None);
+    }
+
+    /// The alpha workflow (NXS-358) calls `cargo xtask set-version <v>` in its build checkout
+    /// and `cargo xtask next-version --json` for the alpha (NXS-356).
+    #[test]
+    fn set_version_and_next_version_take_their_arguments() {
+        let cli =
+            Cli::try_parse_from(["xtask", "set-version", "0.700.0-alpha.1", "--no-lock"]).unwrap();
+        match cli.command {
+            Command::SetVersion { version, no_lock } => {
+                assert_eq!((version.as_str(), no_lock), ("0.700.0-alpha.1", true));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from(["xtask", "next-version"]).unwrap();
+        match cli.command {
+            Command::NextVersion {
+                beta,
+                json,
+                head,
+                index,
+                ..
+            } => {
+                assert!(!beta && !json);
+                assert_eq!(
+                    (head.as_str(), index.as_str()),
+                    ("HEAD", "release-notes/index.json")
+                );
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "xtask",
+            "next-version",
+            "--beta",
+            "--json",
+            "--head",
+            "abc",
+            "--index",
+            "i.json",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::NextVersion {
+                beta,
+                json,
+                head,
+                index,
+                ..
+            } => {
+                assert!(beta && json);
+                assert_eq!((head.as_str(), index.as_str()), ("abc", "i.json"));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    /// The alpha workflow (NXS-358) calls `cargo xtask next-version --notes` for the body of the
+    /// prerelease; the notes are an alpha's alone and are not JSON.
+    #[test]
+    fn next_version_takes_notes_and_refuses_it_with_beta_or_json() {
+        let cli =
+            Cli::try_parse_from(["xtask", "next-version", "--notes", "--head", "abc"]).unwrap();
+        match cli.command {
+            Command::NextVersion { notes, head, .. } => {
+                assert!(notes);
+                assert_eq!(head, "abc");
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["xtask", "next-version", "--notes", "--beta"]).is_err());
+        assert!(Cli::try_parse_from(["xtask", "next-version", "--notes", "--json"]).is_err());
+    }
+
+    /// `pr-checks.yml` calls `cargo xtask commit-roles <base> --head <sha> --exclude <ref>`
+    /// (NEX-37).
+    #[test]
+    fn commit_roles_takes_a_base_and_a_head() {
+        let cli = Cli::try_parse_from([
+            "xtask",
+            "commit-roles",
+            "origin/v2",
+            "--head",
+            "abc",
+            "--exclude",
+            "origin/main",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::CommitRoles {
+                base,
+                head,
+                exclude,
+            } => {
+                assert_eq!((base.as_str(), head.as_str()), ("origin/v2", "abc"));
+                assert_eq!(exclude, vec!["origin/main"]);
+            }
+            other => panic!("parsed as {other:?}"),
+        }
     }
 }

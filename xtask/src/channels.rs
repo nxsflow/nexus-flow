@@ -1,12 +1,12 @@
 //! `cargo xtask channels check` (nexus-flow-85y.27): enforce a single source of truth for the
 //! three promotion-ring channels.
 //!
-//! `release/channels` is canonical. The ring (`stable|beta|alpha`) was duplicated across the CLI
-//! self-update module, the clap `--channel` arg parser and install.sh's `NXF_CHANNEL` doc comment
-//! — each independently maintained. This check reads the canonical file and asserts every copy
-//! agrees: `selfupdate.rs`'s `const CHANNELS = [...]` array, the clap `value_parser = [...]` for
-//! `--channel`, and install.sh's `(stable|beta|alpha)` doc token alternation must each equal the
-//! canonical set. Drift fails CI fail-closed, naming every disagreeing consumer.
+//! `release/channels` is canonical. The channels (`stable|beta`; NXS-350 took `alpha` off every
+//! update channel) are written down twice besides: in `nxs self-update`'s list and in install.sh's
+//! `NXF_CHANNEL` doc comment. This check reads the canonical file and asserts both copies agree:
+//! `crates/nxs/src/self_update/channel.rs`'s `const CHANNELS = [...]` array, which `--channel`
+//! parses against, and install.sh's `(stable|beta)` doc token alternation must each equal the
+//! canonical list. Drift fails CI fail-closed, naming every disagreeing consumer (NXS-355).
 //!
 //! A FIFTH CONSUMER USED TO BE CHECKED HERE AND IS NOT ANY MORE (nexus-flow-6j6v.sgfr): the
 //! updater Lambda's `download/(stable|beta|alpha)/…` path regex, read out of
@@ -192,29 +192,14 @@ fn assert_consumer_matches(
 fn extract_consumers(root: &Path) -> Result<Vec<(&'static str, &'static str, Vec<String>)>> {
     let mut out = Vec::new();
 
-    // 1. The CLI self-update module's `CHANNELS` array.
-    let selfupdate = read(root, "crates/cli/src/selfupdate.rs")?;
-    let cli_channels = bracketed_string_list(&selfupdate, "CHANNELS")
-        .ok_or_else(|| anyhow!("crates/cli/src/selfupdate.rs: no `CHANNELS = [..]` array found"))?;
-    out.push((
-        "crates/cli/src/selfupdate.rs",
-        "CHANNELS array",
-        cli_channels,
-    ));
+    // 1. `nxs self-update`'s `CHANNELS` array, which its `--channel` parses against (NXS-355).
+    let updater_rs = "crates/nxs/src/self_update/channel.rs";
+    let updater = read(root, updater_rs)?;
+    let updater_channels = bracketed_string_list(&updater, "CHANNELS")
+        .ok_or_else(|| anyhow!("{updater_rs}: no `CHANNELS = [..]` array found"))?;
+    out.push((updater_rs, "CHANNELS array", updater_channels));
 
-    // 2. The clap `--channel` value_parser list. Lives in lib.rs since the cli lib/bin split
-    //    (nexus-flow-4oa.1) moved the parser definition out of main.rs.
-    let lib_rs = read(root, "crates/cli/src/lib.rs")?;
-    let value_parser = bracketed_string_list(&lib_rs, "value_parser").ok_or_else(|| {
-        anyhow!("crates/cli/src/lib.rs: no `value_parser = [..]` list for --channel found")
-    })?;
-    out.push((
-        "crates/cli/src/lib.rs",
-        "--channel value_parser",
-        value_parser,
-    ));
-
-    // 3. install.sh's `(stable|beta|alpha)` doc token — anchored to `NXF_CHANNEL` so an unrelated
+    // 2. install.sh's `(stable|beta|alpha)` doc token — anchored to `NXF_CHANNEL` so an unrelated
     //    earlier alternation can't be mistaken for it.
     let install_sh = read(root, "install.sh")?;
     let install_alt = pipe_alternation(&install_sh, "NXF_CHANNEL")
@@ -276,12 +261,11 @@ mod tests {
             format!("# canon\n{}\n", channels.join("\n")),
         );
         w(
-            "crates/cli/src/selfupdate.rs",
-            format!("const CHANNELS: [&str; {}] = [{quoted}];\n", channels.len()),
-        );
-        w(
-            "crates/cli/src/lib.rs",
-            format!("        #[arg(long, value_parser = [{quoted}])]\n"),
+            "crates/nxs/src/self_update/channel.rs",
+            format!(
+                "pub const CHANNELS: [&str; {}] = [{quoted}];\n",
+                channels.len()
+            ),
         );
         w("install.sh", format!("#   NXF_CHANNEL  ring ({alt})\n"));
         // The npx shim: only the DEFAULT_CHANNEL (the canonical most-stable, i.e. channels[0]).
@@ -296,11 +280,8 @@ mod tests {
     fn drift_one_consumer(root: &Path, rel: &str) {
         let w = |body: String| std::fs::write(root.join(rel), body).unwrap();
         match rel {
-            "crates/cli/src/selfupdate.rs" => {
-                w("const CHANNELS: [&str; 2] = [\"stable\", \"beta\"];\n".to_string())
-            }
-            "crates/cli/src/lib.rs" => {
-                w("        #[arg(long, value_parser = [\"stable\", \"beta\"])]\n".to_string())
+            "crates/nxs/src/self_update/channel.rs" => {
+                w("pub const CHANNELS: [&str; 2] = [\"stable\", \"beta\"];\n".to_string())
             }
             "install.sh" => w("#   NXF_CHANNEL  ring (stable|beta)\n".to_string()),
             other => panic!("unknown consumer {other}"),
@@ -330,13 +311,9 @@ mod tests {
         }
 
         // Each consumer INDEPENDENTLY: perturb exactly one, leave the rest canonical, and assert
-        // the check fails AND names that specific consumer. This gives install.sh and the
-        // value_parser their own drift coverage instead of riding on selfupdate.rs.
-        for consumer in [
-            "crates/cli/src/selfupdate.rs",
-            "crates/cli/src/lib.rs",
-            "install.sh",
-        ] {
+        // the check fails AND names that specific consumer, so install.sh has drift coverage of
+        // its own instead of riding on the updater's list.
+        for consumer in ["crates/nxs/src/self_update/channel.rs", "install.sh"] {
             let dir = tempfile::tempdir().unwrap();
             write_fixture(dir.path(), &three);
             check(dir.path()).expect("consistent fixture passes before perturbation");
@@ -361,8 +338,8 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             write_fixture(dir.path(), &three);
             std::fs::write(
-                dir.path().join("crates/cli/src/selfupdate.rs"),
-                "const CHANNELS: [&str; 3] = [\"beta\", \"stable\", \"alpha\"];\n",
+                dir.path().join("crates/nxs/src/self_update/channel.rs"),
+                "pub const CHANNELS: [&str; 3] = [\"beta\", \"stable\", \"alpha\"];\n",
             )
             .unwrap();
             assert!(
@@ -377,8 +354,8 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             write_fixture(dir.path(), &three);
             std::fs::write(
-                dir.path().join("crates/cli/src/selfupdate.rs"),
-                "const CHANNELS: [&str; 3] = [\"stable\", \"stable\", \"beta\"];\n",
+                dir.path().join("crates/nxs/src/self_update/channel.rs"),
+                "pub const CHANNELS: [&str; 3] = [\"stable\", \"stable\", \"beta\"];\n",
             )
             .unwrap();
             assert!(
@@ -421,9 +398,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_fixture(dir.path(), &three);
         std::fs::write(
-            dir.path().join("crates/cli/src/selfupdate.rs"),
+            dir.path().join("crates/nxs/src/self_update/channel.rs"),
             "// CHANNELS used to be [\"stable\", \"beta\", \"alpha\"] in the old layout.\n\
-             const CHANNELS: [&str; 2] = [\"stable\", \"beta\"];\n",
+             pub const CHANNELS: [&str; 2] = [\"stable\", \"beta\"];\n",
         )
         .unwrap();
         assert!(
@@ -434,11 +411,16 @@ mod tests {
 
     #[test]
     fn every_consumer_agrees_with_the_canonical_list() {
-        // The live single-source assertion: selfupdate.rs's CHANNELS, the clap --channel
-        // value_parser and install.sh's NXF_CHANNEL doc token all match release/channels. If this
-        // fails, a channel was added/renamed without updating every consumer — exactly what
+        // The live single-source assertion: nxs self-update's CHANNELS and install.sh's NXF_CHANNEL
+        // doc token both match release/channels, and so does neither name an alpha (NXS-355). If
+        // this fails, a channel was added/renamed without updating every consumer — exactly what
         // 85y.27 prevents.
         check(&repo_root()).expect("all consumers agree with release/channels");
+        assert_eq!(
+            load_canonical(&repo_root()).unwrap(),
+            ["stable", "beta"],
+            "the update and install channels are beta and stable, no alpha (NXS-350)"
+        );
     }
 
     #[test]

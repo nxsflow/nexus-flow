@@ -1,0 +1,2 @@
+- `nexus-flow.toml` already names the coordination space `<coordination>`; nothing was written
+- this repository is `app` in it, its space `<repository>`

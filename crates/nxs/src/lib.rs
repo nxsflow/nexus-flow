@@ -1,54 +1,377 @@
-//! nxs — the platform umbrella over the composing suite (flow/memory/chat) on the ONE shared
-//! `.nxs/` substrate (spec `docs/specs/nxs-platform-foundation.md` §6).
+//! v2's `nxs` on the library seam (RFC 0001, "Reading and writing", "Public surfaces this RFC
+//! brings"): [`run`] parses a command line, runs it through the seam and returns what the process
+//! prints and its exit code, so that a test runs `nxs` in its own process with the options it
+//! names. `main.rs` calls it with the environment's options.
 //!
-//! `nxs` owns the project-/platform-wide concerns that are no module's job: it assembles the
-//! shared agent file from each active module's manifest and wires the **single** SessionStart
-//! hook → `nxs prime` (§6.2), fans `prime` out over the active modules (§6.3), and carries the
-//! foundation-only verbs `migrate`/`doctor`/`status`. It hardcodes NO product vocabulary nor even
-//! the roster: every module SELF-REGISTERS a [`nxs_init::ModuleInit`] descriptor at compile time
-//! (5jz.1), and `nxs` LINKS the modules (main.rs `use … as _`) to collect it. `prime`/
-//! `agent-manifest` still reach the modules by shelling out to their binaries (TB-5); only the
-//! init PATH composes them as a library.
+//! Output is JSON when stdout is not a terminal or with `--json`, Markdown with `--md`, and the
+//! pretty format for a person when stdout is a terminal (`output`, NXS-330); an error is v1's
+//! error object, or its pretty layout on stderr (`error`). A command that succeeds with a
+//! warning, such as `nxs decision add` writing a handle taken already, prints it on stderr:
+//! `warning: <text>`, or a yellow `! <text>` in the pretty format.
 //!
-//! - [`registry`]/[`assembler`]/[`spawn`]: re-exported from [`nxs_init`] — the roster the umbrella
-//!   reads ([`nxs_init::roster`]), the agent-file assembler (§6.2), the hardened shell-out (TB-5).
-//! - [`guide`]: the suite-wide reading of the three building blocks' own guides (6j6v.9e3r) —
-//!   the same shell-out shape as `prime`, over a surface that needs no workspace and no clock.
-//! - [`migrate`]/[`doctor`]: the foundation-only verbs over the shared substrate.
-//! - [`advertise`]: the cross-sell of not-yet-active modules the umbrella init renders.
-//! - [`cli`]: the `nxs` command tree + verb bodies.
+//! A command that runs until it is stopped, such as `nxs request watch`, writes its lines as they
+//! come to the writer [`run_to`] takes; `main.rs` passes the process's stdout. [`run`] and its
+//! siblings collect those lines into the outcome's stdout, ahead of what the command prints at
+//! its end.
 
-// The platform glue moved to `nxs-init` (so the modules can depend on it without a cycle back
-// through `nxs`); re-export under the historical paths so the verb bodies + tests read unchanged.
-pub use nxs_init::{advertise, assembler, module as registry, spawn};
+use std::ffi::OsString;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::Arc;
 
-/// What `nxs init` does about the background service (nxf 6j6v.npf9): put the new workspace on
-/// the list the service attends, and offer to install the service itself.
-pub mod background_service;
-pub mod cli;
-pub mod doctor;
-pub mod error;
-/// The suite-wide guide fan-out (6j6v.9e3r): `nxs guide` over the three building blocks' own
-/// guides, modelled on [`prime`].
-pub mod guide;
-pub mod init;
-pub mod machines;
-/// The MCP seam (E9 #76u): `nxs mcp serve` exposes the active modules' read ops as MCP tools over
-/// stdio. Feature-gated — the lean build links no rmcp/tokio.
-#[cfg(feature = "mcp")]
-pub mod mcp;
-pub mod migrate;
-pub mod migrate_beads;
-pub mod peers;
-pub mod prime;
-pub mod secure_sessions;
-pub mod selfheal;
-pub mod setup;
-pub mod sigpipe;
-pub mod sync;
-/// The multi-workspace registry (`~/.nexusflow/workspaces.toml`, E9 0jq8). Ungated — unlike `mcp`,
-/// which reads it too — because the sync daemon (8kvr) iterates it in the lean build as well and
-/// must not pull in rmcp/tokio to do so.
-pub mod workspaces;
+use clap::{Parser, Subcommand};
+use nexus_flow_facade::{DataDirError, Options};
 
-pub use cli::{command, run};
+mod block_on;
+mod cmd;
+mod error;
+pub mod manufaktio;
+mod output;
+mod retired;
+mod run_as;
+pub mod self_update;
+mod terminal;
+mod v1_notice;
+
+pub use output::Style;
+pub use terminal::Terminal;
+
+use error::CliError;
+use output::Format;
+
+/// What a run of `nxs` prints, and its exit code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub code: i32,
+}
+
+#[derive(Parser)]
+#[command(name = "nxs", version, about = "nexus-flow v2")]
+struct Cli {
+    /// Print Markdown, in a terminal too.
+    #[arg(long, global = true, conflicts_with = "json")]
+    md: bool,
+    /// Print JSON, in a terminal too.
+    #[arg(long, global = true)]
+    json: bool,
+    /// Show the fields the terminal view hides: object ids, account fields, file lists.
+    #[arg(short, long, global = true)]
+    verbose: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print this device's account identity; with --md alone, for a relay's allowlist.
+    #[command(subcommand)]
+    Account(cmd::account::AccountCommand),
+    /// Write a decision with its topics, tickets and the decisions it supersedes.
+    #[command(subcommand)]
+    Decision(cmd::decision::DecisionCommand),
+    /// Join a new device to the developer's account, or pair one from a device of it.
+    #[command(subcommand)]
+    Device(cmd::device::DeviceCommand),
+    /// Create the repository space and nexus-flow.toml, or name the space the file holds.
+    Init,
+    /// Add, remove and list the members of the repository's spaces, with their role records.
+    #[command(subcommand)]
+    Member(cmd::member::MemberCommand),
+    /// List the repositories of the coordination space.
+    #[command(subcommand)]
+    Repository(cmd::repository::RepositoryCommand),
+    /// Ask another repository of the group for work, list and show requests, and comment on one.
+    #[command(subcommand)]
+    Request(cmd::request::RequestCommand),
+    /// Create, join or leave the repository's coordination space.
+    #[command(subcommand)]
+    Space(cmd::space::SpaceCommand),
+    /// Start a role session's member, or end the session NXS_SESSION names.
+    #[command(subcommand)]
+    Session(cmd::session::SessionCommand),
+    /// Sync the member's database with its relay, report its sync state, or set its relay:
+    /// the session's NXS_SESSION names, otherwise this device's.
+    Sync(cmd::sync::SyncArgs),
+    /// Move this repository's v1 workspace into its space, check what the move would do, or undo
+    /// it on this replica.
+    Migrate(cmd::migrate::MigrateArgs),
+    /// Install the factory's shipped defaults under factory/.
+    #[command(subcommand)]
+    Factory(cmd::factory::FactoryCommand),
+    /// Print what a session reads before it starts: the index of the decisions in force.
+    Prime,
+    /// Read the merge gate's rules from the base commit, or decide who merges a pull request.
+    MergeGate(cmd::merge_gate::MergeGateArgs),
+    /// Add a goal to the coordination space, change its status, or edit it.
+    #[command(subcommand)]
+    Goal(cmd::goal::GoalCommand),
+    /// Gather the facts of the repository's status note from the local copy.
+    #[command(subcommand)]
+    Status(cmd::status::StatusCommand),
+    /// Create a ticket, change one, link work to one, add a note to one, or show one.
+    #[command(subcommand)]
+    Ticket(cmd::ticket::TicketCommand),
+    /// Write the repository's GENESIS from the template, only where none exists.
+    #[command(subcommand)]
+    Genesis(cmd::genesis::GenesisCommand),
+    /// Sign this device in to manufakt.io through the system browser, for its relay.
+    SignIn(cmd::sign_in::SignInArgs),
+    /// Sign this device out of manufakt.io; its account and database stay as they are.
+    SignOut,
+    /// Update nxs to the newest verified release on its channel, beta or stable, or check for one.
+    SelfUpdate(cmd::self_update::SelfUpdateArgs),
+    /// Print the release notes of the installed version, or of the version given.
+    ReleaseNotes(cmd::release_notes::ReleaseNotesArgs),
+}
+
+/// Runs `nxs` with `args`, the program's name first, in the folder `dir`, with stdout not a
+/// terminal. `options` gives the data directory and the device's keys; it is called only by a
+/// command that opens the database. A command that reads stdin, such as `nxs ticket create -`,
+/// reads the process's, which is locked only while it reads, so no other command waits on it.
+pub fn run<I, T>(
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    run_in(Terminal::NONE, args, dir, options)
+}
+
+/// [`run`], printing to `terminal`.
+pub fn run_in<I, T>(
+    terminal: Terminal,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let host = manufaktio::SystemHost::shared();
+    collected(|out| {
+        run_on(
+            host,
+            terminal,
+            args,
+            dir,
+            options,
+            &mut std::io::stdin(),
+            out,
+        )
+    })
+}
+
+/// [`run`], with `host` as the machine `nxs sign-in` and the relay function on manufakt.io use:
+/// the stages, the system browser and the key store (NXS-403).
+pub fn run_hosted<I, T>(
+    host: Arc<dyn manufaktio::Host>,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    collected(|out| {
+        run_on(
+            host,
+            Terminal::NONE,
+            args,
+            dir,
+            options,
+            &mut std::io::stdin(),
+            out,
+        )
+    })
+}
+
+/// [`run_in`], writing the lines of a command that runs until it is stopped to `out` as they
+/// come, instead of into the outcome.
+pub fn run_to<I, T>(
+    terminal: Terminal,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    out: &mut dyn Write,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let host = manufaktio::SystemHost::shared();
+    run_on(
+        host,
+        terminal,
+        args,
+        dir,
+        options,
+        &mut std::io::stdin(),
+        out,
+    )
+}
+
+/// [`run`], with `stdin` as what a command reads from stdin.
+pub fn run_with_stdin<I, T>(
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    stdin: &mut dyn Read,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let host = manufaktio::SystemHost::shared();
+    collected(|out| run_on(host, Terminal::NONE, args, dir, options, stdin, out))
+}
+
+/// Runs `run` with a writer for the lines of a command that runs until it is stopped, and puts
+/// those lines ahead of the outcome's stdout.
+fn collected(run: impl FnOnce(&mut dyn Write) -> Outcome) -> Outcome {
+    let mut lines = Vec::new();
+    let mut outcome = run(&mut lines);
+    lines.append(&mut outcome.stdout);
+    outcome.stdout = lines;
+    outcome
+}
+
+/// [`run_to`], with `stdin` as what a command reads from stdin.
+fn run_on<I, T>(
+    host: Arc<dyn manufaktio::Host>,
+    terminal: Terminal,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    if let Some(e) = args.first().and_then(|argv0| retired::check(argv0)) {
+        return e.outcome(requested(&args, terminal));
+    }
+    let cli = match Cli::try_parse_from(&args) {
+        Ok(cli) => cli,
+        Err(e) => return parse_error(e, &args, terminal),
+    };
+    let format = choose(cli.md, cli.json, cli.verbose, terminal);
+    let mut outcome = dispatch(host, cli.command, dir, options, format, stdin, out);
+    if let Some(notice) = v1_notice::check(dir) {
+        outcome.stderr.extend_from_slice(notice.as_bytes());
+    }
+    outcome
+}
+
+/// Runs a parsed command and returns what it prints, before any notice is added.
+fn dispatch(
+    host: Arc<dyn manufaktio::Host>,
+    command: Command,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    format: Format,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+) -> Outcome {
+    let result = match command {
+        Command::Ticket(command) => return cmd::ticket::run(dir, options, command, format, stdin),
+        Command::Goal(command) => return cmd::goal::run(dir, options, command, format, stdin),
+        Command::Request(command) => {
+            return cmd::request::run(dir, options, command, format, stdin, out)
+        }
+        Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
+        Command::Status(command) => return cmd::status::run(dir, options, command, format, stdin),
+        Command::Init => return cmd::init::run(dir, options, format),
+        Command::Account(command) => {
+            cmd::account::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
+        Command::Member(command) => {
+            cmd::member::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
+        Command::Device(command) => {
+            cmd::device::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
+        Command::Session(command) => {
+            cmd::session::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
+        Command::Sync(args) => {
+            cmd::sync::run(dir, host, options, args).map(|r| (format.render(&r), 0))
+        }
+        Command::SignIn(args) => {
+            cmd::sign_in::run(dir, host, options, args).map(|r| (format.render(&r), 0))
+        }
+        Command::SignOut => cmd::sign_out::run(dir, host, options).map(|r| (format.render(&r), 0)),
+        Command::Prime => cmd::prime::run(dir, options).map(|r| (format.render(&r), 0)),
+        Command::MergeGate(args) => cmd::merge_gate::run(dir, args, format),
+        Command::Genesis(command) => return cmd::genesis::run(dir, command, format),
+        Command::ReleaseNotes(args) => return cmd::release_notes::run(args, format),
+        Command::SelfUpdate(args) => cmd::self_update::run(args).map(|r| (format.render(&r), 0)),
+        Command::Factory(command) => {
+            cmd::factory::run(dir, command).map(|r| (format.render(&r), 0))
+        }
+        Command::Migrate(args) => {
+            cmd::migrate::run(dir, options, args).map(|r| (format.render(&r), 0))
+        }
+        Command::Repository(command) => {
+            cmd::repository::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
+        Command::Space(command) => {
+            cmd::space::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
+    };
+    match result {
+        Ok((stdout, code)) => Outcome {
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+            code,
+        },
+        Err(e) => e.outcome(format),
+    }
+}
+
+/// Help and the version are printed as clap writes them; any other parse error is a usage
+/// error, printed as every other error is.
+fn parse_error(e: clap::Error, args: &[OsString], terminal: Terminal) -> Outcome {
+    use clap::error::ErrorKind;
+    if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
+        return Outcome {
+            stdout: e.render().to_string().into_bytes(),
+            stderr: Vec::new(),
+            code: 0,
+        };
+    }
+    CliError::usage(&e).outcome(requested(args, terminal))
+}
+
+/// The format `nxs` prints in: Markdown with `--md`, JSON with `--json`, and otherwise the pretty
+/// format when stdout is a terminal and JSON when it is not. Nothing else decides.
+fn choose(md: bool, json: bool, verbose: bool, terminal: Terminal) -> Format {
+    if md {
+        Format::Md
+    } else if json || !terminal.stdout {
+        Format::Json
+    } else {
+        Format::Pretty(Style::new(terminal, verbose))
+    }
+}
+
+/// The format of an error printed before the command line is parsed, chosen as [`choose`] does
+/// from the arguments as they are written.
+fn requested(args: &[OsString], terminal: Terminal) -> Format {
+    let given = |flags: &[&str]| args.iter().skip(1).any(|a| flags.iter().any(|f| a == f));
+    choose(
+        given(&["--md"]),
+        given(&["--json"]),
+        given(&["-v", "--verbose"]),
+        terminal,
+    )
+}

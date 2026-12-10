@@ -7,9 +7,8 @@
 # .github/workflows/dependency-audit.yml, because an advisory arrives without a code change.
 
 [graph]
-# Every feature, because the shipped artifacts are built with different ones: the `nxs` binary,
-# and `nxf-relay` with `postgres` (and `dynamodb` for the hosted relay). A crate that ships under
-# one feature set is shipped.
+# Every feature, because a crate that ships under any feature set the `nxs` binary is built with is
+# shipped.
 all-features = true
 # Dev-dependencies never reach a user: they build tests, not artifacts. Leaving them out is what
 # makes a red here mean "a SHIPPED dependency has an advisory" — the bar the runbook sets.
@@ -17,9 +16,14 @@ exclude-dev = true
 
 [advisories]
 version = 2
-# Every advisory kind refuses — vulnerability, unsound, unmaintained (version 2 defaults) — and
-# a yanked crate too. An advisory is fixed or recorded below, never silenced in bulk.
+# Every advisory kind refuses — vulnerability, unsound, unmaintained — and a yanked crate too, for
+# every crate a shipped artifact links. An advisory is fixed or recorded below, never silenced in
+# bulk. cargo-deny's own default for `unmaintained` and `unsound` checks only the workspace's
+# direct dependencies, so both are set to `all` here; `cargo xtask deps exceptions` refuses this
+# file without them (NEX-266).
 yanked = "deny"
+unmaintained = "all"
+unsound = "all"
 # Each exception starts its reason with `expires YYYY-MM-DD:` and names the board item that
 # carries the decision. cargo-deny takes only `id` and `reason` here and knows no expiry, so
 # `cargo xtask deps exceptions` enforces both, in the same job — red on the day after the date.
@@ -30,16 +34,27 @@ ignore = [
     # unmaintained, not a vulnerability, no safe upgrade: reaches nxs only through rmcp (and
     # rmcp's schemars); rmcp 3.11.0 still requires chrono. Dropping it is 6j6v.n2wj.
     { id = "RUSTSEC-2026-0543", reason = "expires 2027-02-28: chrono 0.4.45 is unmaintained; no exploitable defect reported; reaches nxs only via rmcp/schemars, followed up in 6j6v.n2wj" },
+    # unmaintained, not a vulnerability, no safe upgrade: the three crates were merged into zbus 6,
+    # and reach nxs only through nocentraldb's Linux keyring store, which pins zbus 5. Each goes
+    # at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214); decided by pm on NEX-88.
+    { id = "RUSTSEC-2026-0370", reason = "expires 2027-02-21: zvariant 5.x is unmaintained (merged into zbus 6); no exploitable defect reported; reaches nxs only via nocentraldb's Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), dropped at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214)" },
+    { id = "RUSTSEC-2026-0371", reason = "expires 2027-02-21: zbus_names 4.x (4.3.5) is unmaintained (merged into zbus 6); no exploitable defect reported; reaches nxs only via nocentraldb's Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), dropped at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214)" },
+    { id = "RUSTSEC-2026-0372", reason = "expires 2027-02-21: zvariant_derive 5.x is unmaintained (merged into zbus 6); no exploitable defect reported; reaches nxs only via nocentraldb's Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), dropped at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214)" },
+    # unmaintained, not a vulnerability, no fixed version: reaches nxs only through nocentraldb,
+    # whose CRDT dependency yrs 0.28 uses it. Dropping it is a request to NoCentralDB (NXS-293).
+    { id = "RUSTSEC-2026-0215", reason = "expires 2027-02-28: smallstr 0.3.1 is unmaintained; no exploitable defect reported; reaches nxs only via nocentraldb (ncdb-core → yrs 0.28.2), dropped when NoCentralDB's graph no longer carries it (NXS-293)" },
 ]
 
 [licenses]
 version = 2
 # What the shipped graph carries today, all permissive or file-level weak copyleft (MPL-2.0:
-# option-ext, used unmodified). A new license is a decision, not a drive-by: it fails here.
+# option-ext, used unmodified; BlueOak-1.0.0: minicbor, through the NoCentralDB SDK, decided by
+# the owner in NEX-213). A new license is a decision, not a drive-by: it fails here.
 allow = [
     "0BSD",
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
+    "BlueOak-1.0.0",
     "BSD-1-Clause",
     "BSD-2-Clause",
     "BSD-3-Clause",

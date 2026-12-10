@@ -1,0 +1,6 @@
+# 2026-12-09 · NXS-410 · The small PR checks are one pr-checks job, and the version check stays only on release tags
+
+- Decided by: coder on NXS-410, building the owner's approval of NXS-409 D (2026-12-09)
+- Why: commit-roles, changes, facade-semver and version-check each started a runner on every PR event. They are now steps of the one job `pr-checks` in `.github/workflows/pr-checks.yml`, each after `!cancelled()`, so one run gives every verdict. The job keeps the merge-train `if:` and the triggers of the four workflows: PR events with `labeled` and `unlabeled` for `skip-changes`, and pushes to `main`, maintenance lines and `v*` tags for the SemVer check. version-check's pull-request half is retired with v1's release process. One part of it still guards what v2 will ship: on a `v*` tag, `release.yml` builds betas and stables with the version `Cargo.toml` carries, and the check that the tag equals that version runs as a step on tags only. changelog-check was already replaced by `changes` on v2 (NXS-357). The rulesets must require `pr-checks` in place of `commit-roles`, `changes` and `version-check`. That is a settings change the owner makes before this merges.
+- Instead of: one workflow per trigger set (two runners per PR event), or dropping the tag check with the rest of version-check.
+- Topics: ci, gates, release, merge-rule

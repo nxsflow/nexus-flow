@@ -28,10 +28,9 @@
 #   - No sudo: installs under $HOME by default; idempotent (re-running upgrades in place).
 #
 # Configuration (all via env, no flags — the script is piped to `sh`):
-#   NXF_CHANNEL=stable        promotion ring to pull from (stable|beta|alpha)
+#   NXF_CHANNEL=stable        channel to install from (stable|beta), the two `nxs self-update` knows
 #   NXF_VERSION=0.2.0         pin an exact version (bypasses /latest, hits download/<ch>/<v>/…)
 #   NXF_INSTALL_DIR=~/.local/bin   target directory (created if absent; never needs sudo)
-#   NXF_INSTALL_RELAY=1       also install the `nxf-relay` binary
 #   NXF_BASE_URL=https://nxsflow.com/nxs   public origin (point at staging to rehearse)
 #   NXF_PLATFORM=linux-x86_64 override host detection (escape hatch / testing)
 #   NXF_MINISIGN_PUBKEY=…     override the embedded minisign public key
@@ -431,10 +430,23 @@ check_path() {
   esac
 }
 
+# channel_for <NXF_CHANNEL value> → prints the channel to install from and returns 0, or returns 1
+# for a channel nexus-flow does not publish. Unset or empty is `stable`. There are two channels,
+# `beta` and `stable`, the same two `nxs self-update` knows (NXS-355): an alpha is a GitHub
+# prerelease only, on no download channel (NXS-350), so the installer never asks for one.
+channel_for() {
+  case "$1" in
+    "" | stable) printf 'stable\n' ;;
+    beta) printf 'beta\n' ;;
+    *) return 1 ;;
+  esac
+}
+
 main() {
   set -eu
 
-  channel="${NXF_CHANNEL:-stable}"
+  channel="$(channel_for "${NXF_CHANNEL:-}")" \
+    || die "unknown channel '${NXF_CHANNEL:-}': install from beta or stable (NXF_CHANNEL=beta or NXF_CHANNEL=stable)"
   install_dir="${NXF_INSTALL_DIR:-$HOME/.local/bin}"
   base_url="${NXF_BASE_URL:-https://nxsflow.com/nxs}"
   base_url="${base_url%/}" # tolerate a trailing slash
@@ -475,7 +487,7 @@ main() {
 
   # Extract ONLY the binaries we install, by exact member name — naming the members defeats any
   # `../`/absolute-path entry a tampered tarball might carry (defense-in-depth behind sha256 +
-  # minisign; the archive ships bare names `nxs`/`nxf-relay`, see release.yml packaging).
+  # minisign; the archive ships bare names, see release.yml packaging).
   #
   # Multicall (nexus-flow-5jz.7): the tarball ships ONE real binary, `nxs`, which contains the whole
   # suite and serves the `nxf`/`nxm`/`nxc` surfaces by argv[0]. Install `nxs`, then create
@@ -499,10 +511,6 @@ main() {
       || die "failed to extract nxc-agent-sidecar.mjs from the verified tarball"
   fi
   sync_sidecar "$work"
-  if [ "${NXF_INSTALL_RELAY:-0}" = "1" ]; then
-    tar -xzf "$tarball" -C "$work" nxf-relay
-    install_one nxf-relay "$work"
-  fi
 
   check_path
   log ""

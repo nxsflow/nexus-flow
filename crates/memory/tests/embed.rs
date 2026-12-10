@@ -8,7 +8,6 @@
 //! live. The deeper proof that the handle's writes are byte-identical to the CLI's lives in the
 //! #3rx.3 differential; this file is the vertical "it embeds and it reacts" acceptance.
 
-use assert_cmd::Command;
 use nexus_memory::engine::Engine;
 use nexus_memory::facade::Classification;
 use nexus_memory::model::Scope;
@@ -34,15 +33,6 @@ fn intro(line: &str) -> Classification {
     }
 }
 const ACTOR: &str = "alice";
-
-/// An `nxm` invocation with `now`/`actor` pinned, so the external seam is deterministic.
-fn nxm(dir: &Path) -> Command {
-    let mut c = nxs_test_support::cargo_bin("nxm");
-    c.current_dir(dir)
-        .env("NXM_ACTOR", ACTOR)
-        .env("NXM_NOW", NOW);
-    c
-}
 
 /// Block until the watcher delivers the next change (the app's re-render cue), then coalesce any
 /// further queued events so a later wait observes the NEXT distinct external write.
@@ -449,12 +439,10 @@ fn an_unknown_key_is_not_found_through_the_handle() {
 }
 
 #[test]
-fn external_nxm_writes_appear_live_through_the_handle() {
+fn another_handles_writes_appear_live_through_the_handle() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path();
-
-    // The agent seam initializes the workspace (real external process).
-    nxm(dir).arg("init").assert().success();
+    nexus_memory::workspace::setup(dir, &nexus_memory::workspace::memory_config()).unwrap();
 
     // The app opens ONE long-lived handle and subscribes — held for the whole test, never reopened.
     let engine = Engine::open_with_poll_interval(None, dir, FAST).unwrap();
@@ -464,18 +452,20 @@ fn external_nxm_writes_appear_live_through_the_handle() {
         "no memories at start"
     );
 
-    // 1) External `nxm remember` → live on the same handle, no reopen.
-    nxm(dir)
-        .args([
-            "remember",
+    // A second handle on the same workspace is the other writer (v1's `nxm` binary was, until it
+    // left with v1's `nxs`, NXS-194).
+    let other = Engine::open(None, dir).unwrap();
+
+    // 1) The other handle's `remember` → live on the first handle, no reopen.
+    other
+        .remember(
+            NOW,
+            ACTOR,
+            Some("race"),
             "always run tests with -race",
-            "--key",
-            "race",
-            "--introduction",
-            "in one line",
-        ])
-        .assert()
-        .success();
+            &intro("in one line"),
+        )
+        .unwrap();
     await_change(&rx);
     let keys: Vec<String> = engine
         .memories(&MemoryQuery::default())
@@ -485,19 +475,19 @@ fn external_nxm_writes_appear_live_through_the_handle() {
         .collect();
     assert!(
         keys.contains(&"race".to_string()),
-        "the externally-remembered fact is visible live: {keys:?}"
+        "the other handle's memory is visible live: {keys:?}"
     );
     assert_eq!(
         engine.recall("race").unwrap().body.as_deref(),
         Some("always run tests with -race")
     );
 
-    // 2) External `nxm forget` → the memory drops out of the handle's reads, observed live.
-    nxm(dir).args(["forget", "race"]).assert().success();
+    // 2) The other handle's `forget` → the memory drops out of the first handle's reads, live.
+    other.forget(NOW, ACTOR, "race").unwrap();
     await_change(&rx);
     assert!(
         engine.recall("race").is_err(),
-        "the external forget is visible live on the same handle"
+        "the other handle's forget is visible live on the first"
     );
     assert!(engine.memories(&MemoryQuery::default()).unwrap().is_empty());
 }

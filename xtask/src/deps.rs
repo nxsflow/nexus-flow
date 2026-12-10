@@ -5,7 +5,8 @@
 //! accepted for now is an `[advisories] ignore` entry in `deny.toml`. cargo-deny takes exactly two
 //! keys there, `id` and `reason`, so it has no notion of an exception running OUT: an ignore entry
 //! written today silences that advisory for good. `deps exceptions` is the missing half. Every
-//! entry must carry its expiry and its board item at the head of its reason —
+//! entry must carry its expiry at the head of its reason and name its board item, a Linear ticket
+//! id (`NEX-214`) or a v1 board id (`6j6v.xxxx`) —
 //!
 //! ```toml
 //! { id = "RUSTSEC-2024-0449", reason = "expires 2027-01-31: <why it is accepted> (6j6v.xxxx)" }
@@ -103,8 +104,8 @@ pub fn problems(exceptions: &[Exception], today: &str) -> Vec<String> {
         }
         if !names_a_board_item(&e.reason) {
             out.push(format!(
-                "{}: the reason names no board item (`<prefix>.<suffix>`, e.g. 6j6v.2dn0) that \
-                 carries the decision",
+                "{}: the reason names no board item (`NEX-214` or `<prefix>.<suffix>`, e.g. \
+                 6j6v.2dn0) that carries the decision",
                 e.id
             ));
         }
@@ -137,10 +138,17 @@ fn expiry(reason: &str) -> Option<&str> {
     (1..=days_in_month).contains(&day).then_some(date)
 }
 
-/// Whether `text` holds a board id: four lowercase alphanumerics, a dot, four more, standing alone.
-/// This restates the board's `<prefix>.<suffix>` id shape (both four characters today); if the id
-/// format changes, this matcher and its test change with it.
+/// Whether `text` holds a board id, standing alone: either v1's board id, four lowercase
+/// alphanumerics, a dot and four more (`6j6v.2dn0`), or a Linear ticket id, uppercase letters, a
+/// dash and digits (`NEX-214`), which is where v2's tickets live until they move into v2
+/// (RFC 0002). This restates both id shapes; if either changes, this matcher and its tests change
+/// with it.
 fn names_a_board_item(text: &str) -> bool {
+    names_a_v1_board_id(text) || names_a_linear_ticket_id(text)
+}
+
+/// `<prefix>.<suffix>`, both four lowercase alphanumerics, standing alone.
+fn names_a_v1_board_id(text: &str) -> bool {
     let b = text.as_bytes();
     let id_char = |c: u8| c.is_ascii_digit() || c.is_ascii_lowercase();
     (4..b.len().saturating_sub(4)).any(|dot| {
@@ -149,6 +157,35 @@ fn names_a_board_item(text: &str) -> bool {
             && b[dot + 1..dot + 5].iter().all(|&c| id_char(c))
             && (dot == 4 || !b[dot - 5].is_ascii_alphanumeric())
             && b.get(dot + 5).is_none_or(|c| !c.is_ascii_alphanumeric())
+    })
+}
+
+/// `<UPPER>-<digits>`, at least one of each, standing alone. A dash on either side does not
+/// count as standing alone, so an advisory id such as `RUSTSEC-2024-0449` or `CVE-2024-1234` is
+/// not taken for a ticket.
+fn names_a_linear_ticket_id(text: &str) -> bool {
+    let b = text.as_bytes();
+    (1..b.len()).any(|dash| {
+        if b[dash] != b'-' {
+            return false;
+        }
+        let team = b[..dash]
+            .iter()
+            .rev()
+            .take_while(|c| c.is_ascii_uppercase())
+            .count();
+        let number = b[dash + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        team > 0
+            && number > 0
+            && (dash - team)
+                .checked_sub(1)
+                .and_then(|before| b.get(before))
+                .is_none_or(|&c| !c.is_ascii_alphanumeric() && c != b'-')
+            && b.get(dash + 1 + number)
+                .is_none_or(|&c| !c.is_ascii_alphanumeric() && c != b'-')
     })
 }
 
@@ -226,7 +263,36 @@ pub fn check_exceptions_at(root: &Path, today: &str) -> Result<usize> {
     let exceptions = parse_exceptions(&text, &["advisories", "ignore"])
         .with_context(|| format!("in {}", path.display()))?;
     refuse_problems(&path, &exceptions, today)?;
+    refuse_narrowed_scopes(&path, &text)?;
     Ok(exceptions.len())
+}
+
+/// The `[advisories]` keys whose cargo-deny default reaches only the workspace's direct
+/// dependencies (`unsound` since 0.19, `unmaintained` since 0.22.0). The gate refuses an advisory
+/// against any shipped crate, so deny.toml must set each to `all` itself.
+const ADVISORY_SCOPES: [&str; 2] = ["unmaintained", "unsound"];
+
+fn refuse_narrowed_scopes(path: &Path, text: &str) -> Result<()> {
+    let doc: toml_edit::DocumentMut = text.parse().context("not valid TOML")?;
+    let narrowed: Vec<String> = ADVISORY_SCOPES
+        .iter()
+        .filter(|key| {
+            doc.get("advisories")
+                .and_then(|a| a.get(key))
+                .and_then(|v| v.as_str())
+                != Some("all")
+        })
+        .map(|key| format!("`{key} = \"all\"`"))
+        .collect();
+    if narrowed.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "{}: [advisories] must set {}; cargo-deny's default checks only the workspace's direct \
+         dependencies (docs/runbooks/dependency-vulnerabilities.md)",
+        path.display(),
+        narrowed.join(" and ")
+    )
 }
 
 /// `cargo xtask deps npm-audit <dir>`: the production dependencies of one npm package.
@@ -325,9 +391,9 @@ pub fn npm_audit_with(
     Ok(summary)
 }
 
-/// The npm packages that ship, and so are audited: the agent sidecar, whose bundle is compiled
-/// into every `nxs`, and the `@nexus-flow/mcp` runner shim.
-pub const SHIPPED_NPM_PACKAGES: &[&str] = &["agent-sidecar", "npm/mcp"];
+/// The npm packages that ship, and so are audited: the `@nexus-flow/mcp` runner shim. The agent
+/// sidecar left with the run crates (NXS-354).
+pub const SHIPPED_NPM_PACKAGES: &[&str] = &["npm/mcp"];
 
 /// The outcome of every check, in order: `Ok` with each line when all passed, `Err` naming every
 /// check that failed. Every check has run by then — one red never hides the next.
@@ -486,7 +552,38 @@ ignore = [
         assert!(got[0].contains("board item"), "{got:?}");
     }
 
-    /// Trimmed from a real `npm audit --omit=dev --json` run on agent-sidecar before 2dn0 fixed
+    #[test]
+    fn a_ticket_id_at_either_end_of_the_text_stands_alone() {
+        assert!(names_a_board_item("NEX-214"));
+        assert!(names_a_board_item("NEX-214 carries it"));
+        assert!(names_a_board_item("carried by NEX-214"));
+        assert!(!names_a_board_item("-214"));
+    }
+
+    #[test]
+    fn a_linear_ticket_id_names_the_board_item_and_a_malformed_one_does_not() {
+        for reason in [
+            "expires 2027-01-31: accepted for now (NEX-214)",
+            "expires 2027-01-31: NEX-214 carries it",
+        ] {
+            let got = problems(&[ex("RUSTSEC-2024-0449", reason)], "2026-10-24");
+            assert!(got.is_empty(), "reason {reason:?} must pass: {got:?}");
+        }
+        for reason in [
+            "expires 2027-01-31: accepted for now (NEX-)",
+            "expires 2027-01-31: accepted for now (nex-214)",
+            "expires 2027-01-31: accepted for now (xNEX-214)",
+            "expires 2027-01-31: accepted for now (NEX-214a)",
+            "expires 2027-01-31: same as RUSTSEC-2024-0449",
+            "expires 2027-01-31: same as CVE-2024-1234",
+        ] {
+            let got = problems(&[ex("RUSTSEC-2024-0449", reason)], "2026-10-24");
+            assert_eq!(got.len(), 1, "reason {reason:?} must be refused: {got:?}");
+            assert!(got[0].contains("board item"), "{got:?}");
+        }
+    }
+
+    /// Trimmed from a real `npm audit --omit=dev --json` run on v1's agent sidecar before 2dn0 fixed
     /// it: a package with its own advisory, and one whose `via` only points at another package.
     const AUDIT: &str = r#"{
   "auditReportVersion": 2,
@@ -565,7 +662,7 @@ ignore = [
     fn the_verdict_passes_only_when_every_check_passed_and_says_what_each_found() {
         let all_green = verdict(vec![
             ("cargo deny check".into(), Ok("advisories ok".into())),
-            ("agent-sidecar".into(), Ok("npm audit clean".into())),
+            ("npm/mcp".into(), Ok("npm audit clean".into())),
         ])
         .unwrap();
         assert!(
@@ -573,7 +670,7 @@ ignore = [
             "{all_green}"
         );
         assert!(
-            all_green.contains("agent-sidecar: npm audit clean"),
+            all_green.contains("npm/mcp: npm audit clean"),
             "{all_green}"
         );
     }
@@ -586,7 +683,7 @@ ignore = [
                 Err(anyhow::anyhow!("advisories FAILED")),
             ),
             ("deny.toml exceptions".into(), Ok("1 recorded".into())),
-            ("agent-sidecar".into(), Err(anyhow::anyhow!("2 advisories"))),
+            ("npm/mcp".into(), Err(anyhow::anyhow!("2 advisories"))),
         ])
         .unwrap_err()
         .to_string();
@@ -596,7 +693,7 @@ ignore = [
             "{err}"
         );
         assert!(
-            err.contains("agent-sidecar") && err.contains("2 advisories"),
+            err.contains("npm/mcp") && err.contains("2 advisories"),
             "{err}"
         );
     }
@@ -702,18 +799,95 @@ ignore = [
         );
     }
 
+    /// A deny.toml with both scopes at `all` and one ignore entry.
     fn deny_toml(entry: &str) -> tempfile::TempDir {
+        deny_toml_with("unmaintained = \"all\"\nunsound = \"all\"\n", entry)
+    }
+
+    /// A deny.toml whose `[advisories]` table carries `scopes` and one ignore entry.
+    fn deny_toml_with(scopes: &str, entry: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let text = format!("[advisories]\nversion = 2\nignore = [\n    {entry},\n]\n");
+        let text = format!("[advisories]\nversion = 2\n{scopes}ignore = [\n    {entry},\n]\n");
         std::fs::write(dir.path().join("deny.toml"), text).unwrap();
         dir
     }
 
+    const ENTRY: &str =
+        r#"{ id = "RUSTSEC-2024-0449", reason = "expires 2027-01-31: x (6j6v.abcd)" }"#;
+
+    #[test]
+    fn deny_toml_that_leaves_a_scope_to_cargo_denys_default_is_refused() {
+        // cargo-deny 0.22.0 moved the `unmaintained` default from `all` to `workspace`, and 0.19
+        // gave `unsound` the same default; either hides an advisory on a transitive crate.
+        for scopes in [
+            "",
+            "unmaintained = \"all\"\n",
+            "unsound = \"all\"\n",
+            "unmaintained = \"workspace\"\nunsound = \"all\"\n",
+            "unmaintained = \"all\"\nunsound = \"transitive\"\n",
+        ] {
+            let dir = deny_toml_with(scopes, ENTRY);
+            let err = check_exceptions_at(dir.path(), "2026-11-29")
+                .expect_err(&format!("accepted with {scopes:?}"))
+                .to_string();
+            assert!(
+                err.contains("deny.toml") && err.contains("= \"all\""),
+                "{scopes:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn deny_toml_with_both_scopes_at_all_is_accepted() {
+        let dir = deny_toml(ENTRY);
+        assert_eq!(check_exceptions_at(dir.path(), "2026-11-29").unwrap(), 1);
+    }
+
+    #[test]
+    fn the_repositorys_deny_toml_sets_both_scopes_to_all() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        check_exceptions_at(root, "2026-11-29").unwrap();
+    }
+
+    #[test]
+    fn every_workflow_that_installs_cargo_deny_pins_one_exact_version() {
+        // An unpinned install takes whatever cargo-deny released last, and a release can change
+        // what the gate checks without a change in this repository (it did on 2026-11-24).
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut pins = Vec::new();
+        for workflow in [
+            ".github/workflows/ci.yml",
+            ".github/workflows/dependency-audit.yml",
+        ] {
+            let text = std::fs::read_to_string(root.join(workflow)).unwrap();
+            let tools: Vec<&str> = text
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix("tool: "))
+                .filter(|t| t.starts_with("cargo-deny"))
+                .collect();
+            assert_eq!(tools.len(), 1, "{workflow}: {tools:?}");
+            let version = tools[0]
+                .strip_prefix("cargo-deny@")
+                .unwrap_or_else(|| panic!("{workflow}: `{}` names no version", tools[0]));
+            let parts: Vec<&str> = version.split('.').collect();
+            assert!(
+                parts.len() == 3
+                    && parts
+                        .iter()
+                        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())),
+                "{workflow}: `{version}` is not an exact version"
+            );
+            pins.push(version.to_owned());
+        }
+        assert!(
+            pins.windows(2).all(|w| w[0] == w[1]),
+            "the workflows pin different versions: {pins:?}"
+        );
+    }
+
     #[test]
     fn deny_toml_exceptions_pass_while_valid_and_fail_once_expired() {
-        let dir = deny_toml(
-            r#"{ id = "RUSTSEC-2024-0449", reason = "expires 2027-01-31: x (6j6v.abcd)" }"#,
-        );
+        let dir = deny_toml(ENTRY);
         assert_eq!(check_exceptions_at(dir.path(), "2027-01-31").unwrap(), 1);
         let err = check_exceptions_at(dir.path(), "2027-02-01")
             .unwrap_err()

@@ -1,0 +1,263 @@
+//! Listing tickets (RFC 0002, "Commands, JSON and the seam", `list` and the lanes; "Indexes"):
+//! the tickets of the repository space the lane holds ([`lanes`]), every unarchived one for
+//! `list`, archived ones included when the query asks for the tickets that mention one, as v1's
+//! `mention by` listed them, narrowed by the filters of a [`TicketQuery`], each as [`summary`] gives it at the
+//! query's `now`, in the order the query's sort names, cut into pages ([`pages`]). `next`'s
+//! tiers are computed over the whole lane before the filters narrow it, so a filter removes
+//! tickets and never re-ranks the rest, as in v1. `next` alone leaves out the children of a
+//! blocked epic, as v1's rule 07a does (the owner, NEX-258); the epic itself is in `blocked`.
+//! Each ticket carries its `focus` and `focus_goal` ([`focus`]); `focus` keeps the tickets in
+//! focus, in the order of their goals, and `goal` the tickets that serve one goal, read through
+//! `byTarget` (RFC 0005, "Ranking").
+//!
+//! The tickets are read through `byUpdatedAt`, which fixes nothing and so holds every ticket of
+//! the space, and the lanes are taken in memory: `byStatus`, `byType` and `byClosedAt` select the
+//! unarchived tickets by `archivedAt` unset, which the Rust SDK at 0.1.0-beta.1 cannot ask for
+//! (NEX-233). The filters are walks over what was read, as the label filter stays until
+//! NoCentralDB indexes sets (R14).
+
+use std::collections::HashSet;
+
+use nocentraldb::{Object, ObjectId};
+
+use super::check::TYPES;
+use super::create::{me, repository};
+use super::focus;
+use super::keys::{self, TICKETS};
+use super::lanes::{self, Lane, Row};
+use super::pages::{self, Cut};
+use super::show::BY_UPDATED_AT;
+use super::summary::{links, strings, summary, text};
+use super::time;
+use super::{NextPage, Ticket, TicketError, TicketQuery};
+use crate::derived::on_main::Main;
+use crate::goals::refs as goals;
+use crate::members::{self, OWNER};
+use crate::opened::Opened;
+
+/// The status the owner's queue holds, as v1's `--status open` reads it (the owner, NEX-256).
+const OPEN: &str = "open";
+
+/// The type of a question to the owner.
+const QUESTION: &str = "question";
+
+/// The statuses a ticket has.
+const STATUSES: [&str; 3] = ["open", "in_progress", "closed"];
+
+/// The tickets of the repository space of `opened` that `query` asks for.
+pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, TicketError> {
+    let lane = Lane::parse(query.lane.as_deref())?;
+    let sort = lane.sort(query.sort.as_deref())?;
+    check(&query)?;
+    let now = match &query.now {
+        Some(now) => instant("now", now)?,
+        None => time::now_seconds(),
+    };
+    let since = query
+        .since
+        .as_deref()
+        .map(|since| instant("since", since))
+        .transpose()?;
+    let (space, held) = repository(opened)?;
+    let within = match &query.within {
+        Some(text) => Some(keys::resolve(opened, &space, text).await?),
+        None => None,
+    };
+    let mentioning = match &query.mentioning {
+        Some(text) => Some(keys::resolve(opened, &space, text).await?),
+        None => None,
+    };
+    let main = Main::of(opened);
+    let members = members::list(opened).await?;
+    let owners: Vec<String> = members
+        .iter()
+        .filter(|m| m.role.as_deref() == Some(OWNER))
+        .map(|m| format!("account:{}", m.account))
+        .collect();
+    let objects: Vec<Object> = opened
+        .find(&space, TICKETS, BY_UPDATED_AT, Vec::new())
+        .await?
+        .into_iter()
+        .filter(|object| !object.deleted())
+        .collect();
+    let every: Vec<&Object> = objects.iter().collect();
+    let mut focuses = focus::read(opened, &space, &every, &main).await?;
+    if query.focus && focuses.is_none() {
+        goals::held(opened)?;
+    }
+    let serving = match &query.goal {
+        Some(text) => {
+            let goal = goals::named(opened, text).await?;
+            Some(focus::serves(opened, &space, goal).await?)
+        }
+        None => None,
+    };
+    let mut all = Vec::new();
+    for object in &objects {
+        let cites = match mentioning {
+            Some(cited) => links(object, "mentions")?.contains(&cited),
+            None => true,
+        };
+        let mut read = summary(opened, &space, object, &main, &members, now).await?;
+        if let Some((focus, goal)) = focuses.as_mut().and_then(|f| f.remove(&object.id())) {
+            read.ticket.derived.focus = Some(focus);
+            read.ticket.derived.focus_goal = goal;
+        }
+        let in_focus = !query.focus || read.ticket.derived.focus_goal.is_some();
+        let serves = serving
+            .as_ref()
+            .is_none_or(|tickets| tickets.contains(&object.id()));
+        let passes = cites && in_focus && serves && passes(object, &query, within, &owners)?;
+        let row = Row {
+            ticket: read.ticket,
+            actionable: read.actionable,
+        };
+        all.push((row, passes));
+    }
+    let blocked: HashSet<&str> = all
+        .iter()
+        .filter(|(row, _)| row.ticket.derived.blocked == Some(true))
+        .map(|(row, _)| row.ticket.key.as_str())
+        .collect();
+    // The tickets that mention one are every ticket, archived ones included, as v1's
+    // `mention by` listed them.
+    let every = lane == Lane::List && mentioning.is_some();
+    let holds = |row: &Row| {
+        (every || lane.holds(row, since))
+            && (lane != Lane::Next
+                || row
+                    .ticket
+                    .parent
+                    .as_deref()
+                    .is_none_or(|parent| !blocked.contains(parent)))
+    };
+    let listed: HashSet<&str> = all
+        .iter()
+        .filter(|(row, passes)| *passes && holds(row))
+        .map(|(row, _)| row.ticket.id.as_str())
+        .collect();
+    let mut items: Vec<Ticket> = if lane == Lane::Next && sort == "rank" {
+        let tickets: Vec<&Ticket> = all.iter().map(|(row, _)| &row.ticket).collect();
+        let candidates = all
+            .iter()
+            .filter(|(row, _)| holds(row))
+            .map(|(row, _)| row.ticket.clone())
+            .collect();
+        lanes::tiered(candidates, &tickets)
+    } else {
+        let mut items: Vec<Ticket> = all
+            .iter()
+            .filter(|(row, _)| listed.contains(row.ticket.id.as_str()))
+            .map(|(row, _)| row.ticket.clone())
+            .collect();
+        lanes::order(sort, &mut items);
+        items
+    };
+    items.retain(|t| listed.contains(t.id.as_str()));
+    if query.focus {
+        items.sort_by_key(|t| t.derived.focus_goal.as_ref().map(|g| g.position));
+    }
+    let cache = match me(held).await {
+        Ok(me) => opened.data().derived(&me.to_string()).ok(),
+        Err(_) => None,
+    }
+    .map(|dir| dir.join("pages"));
+    let fingerprint = format!(
+        "list lane={:?} status={:?} types={:?} in={:?} mentioning={:?} label={:?} assignee={:?} owner={} focus={} goal={:?} sort={sort:?} since={:?}",
+        query.lane,
+        query.status,
+        query.types,
+        within.map(|id| id.to_string()),
+        mentioning.map(|id| id.to_string()),
+        query.label,
+        query.assignee,
+        query.owner,
+        query.focus,
+        query.goal,
+        query.since,
+    );
+    let cut = Cut {
+        limit: query.limit,
+        paginate: query.paginate,
+        token: query.token.as_deref(),
+    };
+    Ok(pages::cut(cache, &fingerprint, items, cut))
+}
+
+/// The lane `next` (RFC 0002, "Derived state"), with the filters, order and page of `query`.
+pub async fn next(opened: &Opened, query: TicketQuery) -> Result<NextPage, TicketError> {
+    list(
+        opened,
+        TicketQuery {
+            lane: Some("next".to_owned()),
+            ..query
+        },
+    )
+    .await
+}
+
+/// The time `text` as seconds after the epoch; refused, as the `field` it is, when it is no RFC
+/// 3339 time.
+fn instant(field: &'static str, text: &str) -> Result<i64, TicketError> {
+    time::seconds(text).ok_or_else(|| TicketError::NotATime {
+        field,
+        text: text.to_owned(),
+    })
+}
+
+/// Refuses a status or a type that is none of the model's, a token without `paginate`, and
+/// `paginate` without a limit of at least 1.
+fn check(query: &TicketQuery) -> Result<(), TicketError> {
+    if let Some(status) = query
+        .status
+        .as_ref()
+        .filter(|s| !STATUSES.contains(&s.as_str()))
+    {
+        return Err(TicketError::NotAStatus {
+            text: status.clone(),
+        });
+    }
+    if let Some(kind) = query.types.iter().find(|t| !TYPES.contains(&t.as_str())) {
+        return Err(TicketError::NotAType { text: kind.clone() });
+    }
+    if query.token.is_some() && !query.paginate {
+        return Err(TicketError::Paging {
+            message: "a page token needs --paginate",
+        });
+    }
+    if query.paginate && query.limit.unwrap_or(0) == 0 {
+        return Err(TicketError::Paging {
+            message: "--paginate needs a --limit of at least 1",
+        });
+    }
+    Ok(())
+}
+
+/// Whether the stored ticket `object` passes every filter of `query`, with `within` the epic
+/// `--in` names and `owners` the identities of the owner's accounts.
+fn passes(
+    object: &Object,
+    query: &TicketQuery,
+    within: Option<ObjectId>,
+    owners: &[String],
+) -> Result<bool, TicketError> {
+    let status = text(object, "status")?.unwrap_or_default();
+    let kind = text(object, "type")?.unwrap_or_default();
+    let assignee = text(object, "assignee")?;
+    let owners = !query.owner
+        || (status == OPEN
+            && (kind == QUESTION || assignee.as_ref().is_some_and(|a| owners.contains(a))));
+    let label = match &query.label {
+        Some(label) => strings(object, "labels")?.contains(label),
+        None => true,
+    };
+    Ok(owners
+        && label
+        && query.status.as_ref().is_none_or(|s| *s == status)
+        && (query.types.is_empty() || query.types.contains(&kind))
+        && within.is_none_or(|epic| object.get::<ObjectId>("parent").ok().flatten() == Some(epic))
+        && query
+            .assignee
+            .as_ref()
+            .is_none_or(|a| assignee.as_ref() == Some(a)))
+}

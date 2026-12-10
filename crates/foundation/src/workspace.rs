@@ -615,8 +615,7 @@ mod tests {
     }
 
     /// `INVOKED_PERSONA` is process-global, so a test that writes it must serialize against every
-    /// other test in this binary that reads it and put it back afterwards — the same reason
-    /// `crates/chat/tests/worker.rs` guards the env with `ENV_LOCK`. Restoring happens in `Drop`
+    /// other test in this binary that reads it and put it back afterwards. Restoring happens in `Drop`
     /// rather than after the call, so a failing assertion cannot leave the global stuck for every
     /// later test (PR #326 review, Code Quality #1). A poisoned mutex is recovered, not
     /// propagated, so one failure does not cascade.

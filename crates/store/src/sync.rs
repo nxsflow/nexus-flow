@@ -1,0 +1,510 @@
+//! Sync (RFC 0001, "Sync"): a member's database syncs while it is open, through the relay the
+//! member's own settings name: the device's in `device.toml`, a session's in its folder's
+//! `member.toml` (NXS-230). The SDK has no one-shot sync call, so [`wait`] waits on an open
+//! database until nothing is behind or unconfirmed, [`sync`] opens one and waits, and [`status`]
+//! and [`status_as`] read the local database without the network. Keeping a database open keeps
+//! it syncing.
+//!
+//! The SDK reports no time of the last sync, so nxs records it in the member's settings whenever
+//! it finds nothing behind or unconfirmed (NEX-102).
+//!
+//! The wait polls the SDK's reports on the calling thread: the SDK syncs on a thread of its own,
+//! and nxs brings no async runtime.
+//!
+//! A database opened while another handle of the same files syncs, such as the database of a
+//! command that returned while its push was answered, can count changes as unconfirmed that the
+//! relay confirmed, and no sync on that open corrects it (NoCentralDB's NXS-320). Until NXS-320 is
+//! fixed, the wait opens the database again once it is connected with nothing behind and the
+//! same changes unconfirmed for [`STUCK`] (NXS-317).
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use nocentraldb::{Connection, SpaceModel};
+
+use crate::data_dir::DataDir;
+use crate::device::{DeviceSettings, Manufaktio, RelayUrl, SettingsError, SignIn};
+use crate::id::{SessionId, SpaceId};
+use crate::member_select::{RunAs, SessionFiles};
+use crate::open::{DeviceKeys, InitError, Network};
+use crate::opened::{repository_on, Opened};
+
+/// How often a wait looks at the SDK's reports.
+pub(crate) const POLL: Duration = Duration::from_millis(100);
+
+/// How long a wait lets a connected database with nothing behind keep the same changes
+/// unconfirmed before it opens the database again: a push the relay answers takes milliseconds.
+/// A stop-gap for NXS-320, removed with its fix.
+const STUCK: Duration = Duration::from_secs(2);
+
+/// What `nxs sync --status` reports (RFC 0001, "Public surfaces this RFC brings").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncStatus {
+    /// The member's id, as 64 hex digits; `None` while the database holds none of the
+    /// repository's spaces.
+    pub member: Option<String>,
+    /// The relay the database syncs through; `None` in island mode.
+    pub relay: Option<RelayUrl>,
+    /// Whether the device's sign-in to manufakt.io holds, from what the last renewal of its relay
+    /// token recorded; `None` on a member that does not sync through manufakt.io's relay.
+    pub sign_in: Option<SignIn>,
+    /// This member's changes no relay has confirmed yet.
+    pub unconfirmed: u64,
+    /// When a sync last found nothing behind or unconfirmed, in seconds since the Unix epoch.
+    pub synced_at: Option<u64>,
+    /// The spaces whose changes the relay refused, such as a space a relay that does not allow
+    /// its creator refused with `not_allowed`; empty when the relay refused nothing.
+    pub refused: Vec<SpaceRefused>,
+}
+
+/// Changes of one space that the relay refused, by the relay's code. They stay on this device
+/// and reach no other member (RFC 0001, "Creating and finding a space").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceRefused {
+    pub space: SpaceId,
+    /// The relay's code for the space's first refused change, such as `not_allowed`; never the
+    /// relay's own text.
+    pub code: String,
+    /// How many of this member's changes in the space the relay refused.
+    pub changes: u64,
+}
+
+/// What a sync that timed out still waited for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Behind {
+    /// The relay connection: `connected`, `connecting`, `offline`, `paused` or `none`.
+    pub connection: &'static str,
+    /// The SDK's last sync error, by its code; never content.
+    pub error: Option<String>,
+    /// This member's changes the relay has not confirmed.
+    pub unconfirmed: u64,
+    /// Each of the repository's spaces that is not synced yet.
+    pub spaces: Vec<SpaceBehind>,
+}
+
+/// One space that is not synced yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceBehind {
+    pub space: SpaceId,
+    /// Whether the database holds any of it.
+    pub held: bool,
+    /// Whether a pull reached the relay's head since the database opened.
+    pub initial_sync_complete: bool,
+    /// How many relay positions the member heard of but has not folded.
+    pub behind: u64,
+}
+
+impl fmt::Display for Behind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the relay connection is {}", self.connection)?;
+        if let Some(error) = &self.error {
+            write!(f, " ({error})")?;
+        }
+        write!(f, "; {} unconfirmed", self.unconfirmed)?;
+        for space in &self.spaces {
+            write!(f, "; space {}: ", space.space)?;
+            if !space.held {
+                f.write_str("not held yet")?;
+            } else if !space.initial_sync_complete {
+                write!(f, "initial sync not complete, {} behind", space.behind)?;
+            } else {
+                write!(f, "{} behind", space.behind)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Why sync did not finish.
+#[derive(Debug)]
+pub enum SyncError {
+    /// The repository, its settings or the database could not be opened.
+    Open(InitError),
+    /// No relay is set: the database is in island mode and has nothing to sync with.
+    NoRelay,
+    /// The timeout passed while something was still behind or unconfirmed.
+    TimedOut(Behind),
+    /// The relay refused changes of these spaces: they stay on this device.
+    Refused(Vec<SpaceRefused>),
+    /// The token-gated relay's function answered that the person must sign in again, so the
+    /// member's changes cannot reach the relay (RFC 0001, "When the sign-in lapses").
+    SignInRequired,
+}
+
+impl fmt::Display for SyncError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SyncError::Open(e) => e.fmt(f),
+            SyncError::NoRelay => f.write_str(
+                "no relay is set, so the space stays on this device in island mode; nxs sync --relay <url> sets one",
+            ),
+            SyncError::TimedOut(behind) => write!(f, "sync timed out: {behind}"),
+            SyncError::SignInRequired => f.write_str(
+                "the sign-in to the relay's backend is gone, so no relay token can be had: run nxs sign-in again",
+            ),
+            SyncError::Refused(refused) => {
+                f.write_str("the relay refused changes, which stay on this device and reach no other member")?;
+                for space in refused {
+                    write!(
+                        f,
+                        "; space {}: {} refused, first with {}",
+                        space.space, space.changes, space.code
+                    )?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl std::error::Error for SyncError {}
+
+impl From<InitError> for SyncError {
+    fn from(e: InitError) -> Self {
+        SyncError::Open(e)
+    }
+}
+
+impl From<SettingsError> for SyncError {
+    fn from(e: SettingsError) -> Self {
+        SyncError::Open(InitError::Settings(e))
+    }
+}
+
+/// Sets the relay the device's database syncs through, in its settings in `data`; the time of
+/// the last sync is kept.
+pub fn set_relay(data: &DataDir, relay: &RelayUrl) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read(data)?;
+    settings.relay = Some(relay.clone());
+    settings.write(data)
+}
+
+/// Records the device's sign-in to manufakt.io at `stage` in its settings in `data`; the time of
+/// the last sync is kept, and no renewal has run yet. The device's relay becomes the stage's,
+/// which only a token-gated relay function reaches (`crate::token_relay`), so the fixed relay is
+/// cleared: a plain open of the database then connects to no relay without a token.
+pub fn set_manufaktio(data: &DataDir, stage: &str) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read(data)?;
+    settings.relay = None;
+    settings.manufaktio = Some(Manufaktio {
+        stage: stage.to_owned(),
+        sign_in: None,
+    });
+    settings.write(data)
+}
+
+/// Removes the device's sign-in to manufakt.io from its settings in `data`, as `nxs sign-out`
+/// does; the relay and the time of the last sync are kept.
+pub fn clear_manufaktio(data: &DataDir) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read(data)?;
+    settings.manufaktio = None;
+    settings.write(data)
+}
+
+/// Records what a renewal of the device's relay token found, when the device is signed in to
+/// manufakt.io; a device that is not keeps its settings as they are. Written only when it changes.
+pub fn record_sign_in(data: &DataDir, sign_in: SignIn) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read(data)?;
+    match &mut settings.manufaktio {
+        Some(m) if m.sign_in != Some(sign_in) => m.sign_in = Some(sign_in),
+        _ => return Ok(()),
+    }
+    settings.write(data)
+}
+
+/// Sets the relay the running session `session`'s member syncs through, in its settings in the
+/// session's folder; the time of its last sync is kept. A session that is not running is refused,
+/// and nothing is written.
+pub fn set_session_relay(
+    data: &DataDir,
+    session: &SessionId,
+    relay: &RelayUrl,
+) -> Result<(), InitError> {
+    let files = SessionFiles::of(data, session);
+    if !files.running() {
+        return Err(InitError::NoSession {
+            session: session.clone(),
+            folder: files.folder,
+        });
+    }
+    let mut settings = DeviceSettings::read_file(&files.settings)?;
+    settings.relay = Some(relay.clone());
+    Ok(settings.write_file(&files.settings)?)
+}
+
+/// The sync state of the device's database for the repository at or above `dir`, from the local
+/// database alone: it is opened off the network.
+pub async fn status(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<SyncStatus, SyncError> {
+    status_as(dir, data, RunAs::Device(keys)).await
+}
+
+/// [`status`] of the database of the member `run_as` names: the device's or a running session's.
+pub async fn status_as(dir: &Path, data: &DataDir, run_as: RunAs) -> Result<SyncStatus, SyncError> {
+    let opened = repository_on(dir, data, run_as, Network::Offline).await?;
+    report(&opened).await
+}
+
+/// Opens the device's database for the repository at or above `dir` and [`wait`]s on it.
+pub async fn sync(
+    dir: &Path,
+    data: &DataDir,
+    keys: DeviceKeys,
+    timeout: Option<Duration>,
+) -> Result<SyncStatus, SyncError> {
+    if DeviceSettings::read(data)?.relay.is_none() {
+        return Err(SyncError::NoRelay);
+    }
+    let mut opened = repository_on(dir, data, RunAs::Device(keys), Network::Relay).await?;
+    wait(&mut opened, timeout).await
+}
+
+/// Waits until nothing in `opened` is behind or unconfirmed, records the time, and reports the
+/// sync state. With `timeout`, a wait that outlasts it ends in [`SyncError::TimedOut`] with what
+/// is still behind. When the relay refused changes of a space, such as a relay that does not
+/// allow the space's creator, the wait ends in [`SyncError::Refused`] once nothing else is behind,
+/// and no sync is recorded: those changes never leave this device. A database opened without a
+/// relay, in island mode, has nothing to wait for, and it ends in [`SyncError::NoRelay`].
+pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<SyncStatus, SyncError> {
+    if opened.relay().is_none() && opened.token().is_none() {
+        return Err(SyncError::NoRelay);
+    }
+    let deadline = timeout.map(|t| Instant::now() + t);
+    let mut stuck = Stuck::default();
+    loop {
+        if opened.token().is_some_and(|t| t.sign_in_required()) {
+            return Err(SyncError::SignInRequired);
+        }
+        let behind = behind(opened).await?;
+        if stuck.reopen(behind.as_ref()) && opened.reopen().await? {
+            stuck = Stuck::default();
+            continue;
+        }
+        match behind {
+            None => {
+                let refused = refused(opened);
+                if !refused.is_empty() {
+                    return Err(SyncError::Refused(refused));
+                }
+                record(&settings_file(opened))?;
+                return report(opened).await;
+            }
+            Some(behind) if deadline.is_some_and(|d| Instant::now() >= d) => {
+                return Err(SyncError::TimedOut(behind))
+            }
+            Some(_) => thread::sleep(POLL),
+        }
+    }
+}
+
+/// Waits until the relay has confirmed every change of `opened`'s member, whatever its spaces
+/// are behind: what `nxs session end` waits for before it deletes the database (RFC 0001,
+/// "Ending a session's member"). With `timeout`, a wait that outlasts it ends in
+/// [`SyncError::TimedOut`] with what is still unconfirmed. A database opened without a relay ends
+/// in [`SyncError::NoRelay`].
+pub(crate) async fn confirm(
+    opened: &mut Opened,
+    timeout: Option<Duration>,
+) -> Result<(), SyncError> {
+    if opened.relay().is_none() && opened.token().is_none() {
+        return Err(SyncError::NoRelay);
+    }
+    let deadline = timeout.map(|t| Instant::now() + t);
+    let mut stuck = Stuck::default();
+    loop {
+        let sync = opened.db().sync().current();
+        if sync.unconfirmed == 0 {
+            return Ok(());
+        }
+        let behind = Behind {
+            connection: connection(sync.connection),
+            error: sync.error,
+            unconfirmed: sync.unconfirmed,
+            spaces: Vec::new(),
+        };
+        if stuck.reopen(Some(&behind)) && opened.reopen().await? {
+            stuck = Stuck::default();
+            continue;
+        }
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Err(SyncError::TimedOut(behind));
+        }
+        thread::sleep(POLL);
+    }
+}
+
+/// Since when a wait has seen a connected database with nothing behind keep the same number of
+/// changes unconfirmed (NXS-320).
+#[derive(Default)]
+struct Stuck {
+    since: Option<(Instant, u64)>,
+}
+
+impl Stuck {
+    /// Records what the wait sees now; whether the database has been stuck for [`STUCK`], so the
+    /// wait opens it again.
+    fn reopen(&mut self, behind: Option<&Behind>) -> bool {
+        let unconfirmed = match behind {
+            Some(b) if b.connection == "connected" && b.error.is_none() && b.spaces.is_empty() => {
+                b.unconfirmed
+            }
+            _ => 0,
+        };
+        if unconfirmed == 0 {
+            self.since = None;
+            return false;
+        }
+        match self.since {
+            Some((at, count)) if count == unconfirmed => at.elapsed() >= STUCK,
+            _ => {
+                self.since = Some((Instant::now(), unconfirmed));
+                false
+            }
+        }
+    }
+}
+
+/// What is still behind or unconfirmed; `None` when nothing is.
+pub(crate) async fn behind(opened: &mut Opened) -> Result<Option<Behind>, InitError> {
+    opened.refresh().await?;
+    let sync = opened.db().sync().current();
+    let mut spaces: Vec<SpaceBehind> = opened
+        .spaces()
+        .iter()
+        .map(|(id, space)| {
+            let status = space.as_ref().map(|space| space.status().current());
+            SpaceBehind {
+                space: *id,
+                held: space.is_some(),
+                initial_sync_complete: status.as_ref().is_some_and(|s| s.initial_sync_complete),
+                behind: status.map_or(0, |s| s.behind),
+            }
+        })
+        .filter(|s| !s.held || !s.initial_sync_complete || s.behind > 0)
+        .collect();
+    if opened.session().is_some() {
+        spaces.extend(beside(opened).await?);
+    }
+    let connected = sync.connection == Connection::Connected;
+    if connected && sync.unconfirmed == 0 && spaces.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Behind {
+        connection: connection(sync.connection),
+        error: sync.error,
+        unconfirmed: sync.unconfirmed,
+        spaces,
+    }))
+}
+
+/// The spaces of a session's database beside the open ones that are still behind: those it is
+/// joining, and those it holds whose first sync is not complete or that are behind. They are the
+/// spaces pm added the session to beside the repository space, its ad-hoc space (RFC 0001, "Roles
+/// in a space"), which `nexus-flow.toml` does not name, so a session's sync also brings its role
+/// record.
+async fn beside(opened: &Opened) -> Result<Vec<SpaceBehind>, InitError> {
+    let mut behind = Vec::new();
+    for info in opened.db().spaces().list().await? {
+        let id = SpaceId(info.id);
+        if opened.held(&id).is_some() || info.model == Some(SpaceModel::Another) {
+            continue;
+        }
+        let status = match info.joining {
+            true => None,
+            false => opened.copy(&id).await?.map(|s| s.status().current()),
+        };
+        let held = status.is_some();
+        let initial_sync_complete = status.as_ref().is_some_and(|s| s.initial_sync_complete);
+        let space_behind = status.map_or(0, |s| s.behind);
+        if !held || !initial_sync_complete || space_behind > 0 {
+            behind.push(SpaceBehind {
+                space: id,
+                held,
+                initial_sync_complete,
+                behind: space_behind,
+            });
+        }
+    }
+    Ok(behind)
+}
+
+/// The sync state of `opened`, with the settings of its member: the device's, or the session's
+/// own, never the device's for a session.
+pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
+    let settings = DeviceSettings::read_file(&settings_file(opened))?;
+    Ok(SyncStatus {
+        member: member(opened).await?,
+        relay: settings.relay.clone(),
+        sign_in: settings.sign_in(),
+        unconfirmed: opened.db().sync().current().unconfirmed,
+        synced_at: settings.synced_at,
+        refused: refused(opened),
+    })
+}
+
+/// The changes the relay refused, one entry per open space that has any. The code is that of the
+/// space's first refused change, the cause: once a relay refuses a space's genesis with
+/// `not_allowed`, it refuses every later change of the space with `unknown_space`.
+fn refused(opened: &Opened) -> Vec<SpaceRefused> {
+    opened
+        .spaces()
+        .iter()
+        .filter_map(|(id, space)| {
+            let refused = space.as_ref()?.status().current().refused;
+            let first = refused.first()?;
+            Some(SpaceRefused {
+                space: *id,
+                code: first.code.clone(),
+                changes: refused.len() as u64,
+            })
+        })
+        .collect()
+}
+
+/// The member's id, from the first open space the database holds.
+async fn member(opened: &Opened) -> Result<Option<String>, InitError> {
+    for space in opened
+        .spaces()
+        .iter()
+        .filter_map(|(_, space)| space.as_ref())
+    {
+        let members = space.members().list().await?;
+        if let Some(me) = members.iter().find(|m| m.is_self) {
+            return Ok(Some(me.id.to_string()));
+        }
+    }
+    Ok(None)
+}
+
+/// The settings file of the member whose database `opened` is.
+fn settings_file(opened: &Opened) -> PathBuf {
+    match opened.session() {
+        None => opened.data().settings(),
+        Some(session) => SessionFiles::of(opened.data(), session).settings,
+    }
+}
+
+/// Records now as the time of the last sync, in the settings `file`.
+fn record(file: &Path) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read_file(file)?;
+    settings.synced_at = Some(now());
+    settings.write_file(file)
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn connection(connection: Connection) -> &'static str {
+    match connection {
+        Connection::Connected => "connected",
+        Connection::Connecting => "connecting",
+        Connection::Offline => "offline",
+        Connection::Paused => "paused",
+        Connection::None => "none",
+        _ => "unknown",
+    }
+}

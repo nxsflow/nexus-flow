@@ -1,0 +1,257 @@
+//! Opening the device member's database (RFC 0001, "The local data on disk", "Reading and
+//! writing"): once the repository's root is found, the data directory is checked to lie outside
+//! it, and only then is anything created. The database lives under `device/` in the data
+//! directory and opens from the committed model lock.
+//!
+//! The device's database syncs, while it is open, through the relay the device's settings name,
+//! and works in island mode without one (RFC 0001, "Sync"). Opening never waits for sync; a
+//! caller that must not touch the network, such as `nxs sync --status`, opens it
+//! [`Network::Offline`]. A session's member syncs through the relay its own settings name, in its
+//! session's folder, never through the device's (NXS-230).
+
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use nocentraldb::{Db, ErrorCode, OpenOptions};
+
+use crate::config::ConfigError;
+use crate::data_dir::DataDir;
+use crate::device::{DeviceSettings, RelayUrl, SettingsError};
+use crate::id::{NotASpaceId, SessionId};
+use crate::member_select::{RunAs, SessionFiles};
+use crate::model;
+use crate::repo_root::{RepoRoot, RootError};
+use crate::token_relay::TokenRelay;
+
+/// Where the device member's keys live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceKeys {
+    /// The platform's key store: the Keychain, the Credential Manager or the Secret Service
+    /// (RFC 0001, "Members").
+    KeyStore,
+    /// A file, for a machine with no key store. Only the file's permissions protect it.
+    File(PathBuf),
+}
+
+impl DeviceKeys {
+    /// The keys of the device database at `database`. The key store keeps each database's keys
+    /// under its own path already; a key file holds one database's keys, so a database beside
+    /// `device/`, `device-<n>/`, keeps its own in the file named with `-<n>` after its stem
+    /// (`device.keys` becomes `device-2.keys`), and never reads the keys of the account it left.
+    pub(crate) fn of(&self, database: &Path) -> DeviceKeys {
+        let DeviceKeys::File(file) = self else {
+            return self.clone();
+        };
+        let beside = database
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("device"))
+            .filter(|n| !n.is_empty());
+        let (Some(n), Some(stem)) = (beside, file.file_stem().and_then(|s| s.to_str())) else {
+            return self.clone();
+        };
+        let name = match file.extension().and_then(|e| e.to_str()) {
+            Some(ext) => format!("{stem}{n}.{ext}"),
+            None => format!("{stem}{n}"),
+        };
+        DeviceKeys::File(file.with_file_name(name))
+    }
+}
+
+/// Why the device's database could not be opened, or the space not created.
+#[derive(Debug)]
+pub enum InitError {
+    /// The root could not be found, or the data directory lies inside it.
+    Root(RootError),
+    /// `nexus-flow.toml` could not be read or written.
+    Config(ConfigError),
+    /// The data directory could not be created.
+    DataDir { path: PathBuf, error: io::Error },
+    /// A space id in `nexus-flow.toml` is not one.
+    SpaceId { file: PathBuf, error: NotASpaceId },
+    /// The device's keys live in the platform's key store, and this machine has none that can
+    /// be reached (NEX-224). Its message names how a cloud session joins instead (NXS-288).
+    KeyStoreUnavailable,
+    /// The device's settings in the data directory could not be read.
+    Settings(SettingsError),
+    /// NoCentralDB refused to open the database or to create the space.
+    Database { message: String },
+    /// The session a command runs as is not running: its folder holds no database and keys.
+    NoSession { session: SessionId, folder: PathBuf },
+}
+
+/// Whether an open database may reach the relay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Network {
+    /// It syncs through the relay the member's own settings name, if any.
+    Relay,
+    /// It stays off the network, whatever the settings name.
+    Offline,
+}
+
+impl fmt::Display for InitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            InitError::Root(e) => e.fmt(f),
+            InitError::Config(e) => e.fmt(f),
+            InitError::DataDir { path, error } => write!(
+                f,
+                "cannot create the data directory {}: {error}",
+                path.display()
+            ),
+            InitError::SpaceId { file, error } => write!(f, "{}: {error}", file.display()),
+            InitError::KeyStoreUnavailable => f.write_str(
+                "this machine has no key store that nxs can reach, and nxs keeps the device's keys only there. \
+                 A container, such as a cloud session, is never a device and does not run nxs init: \
+                 run nxs init on your own device; in the session, run nxs session start --role pm --pairing; \
+                 on the device, nxs member pair <request>; in the session, nxs session complete-pairing <response>",
+            ),
+            InitError::Settings(e) => e.fmt(f),
+            InitError::Database { message } => {
+                write!(f, "the device's database: {message}")
+            }
+            InitError::NoSession { session, folder } => write!(
+                f,
+                "the session {session} is not running: {} holds no session database and keys; check NXS_SESSION or start the session with nxs session start",
+                folder.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for InitError {}
+
+impl From<RootError> for InitError {
+    fn from(e: RootError) -> Self {
+        InitError::Root(e)
+    }
+}
+
+impl From<ConfigError> for InitError {
+    fn from(e: ConfigError) -> Self {
+        InitError::Config(e)
+    }
+}
+
+impl From<SettingsError> for InitError {
+    fn from(e: SettingsError) -> Self {
+        InitError::Settings(e)
+    }
+}
+
+impl From<nocentraldb::Error> for InitError {
+    fn from(e: nocentraldb::Error) -> Self {
+        match e.code() {
+            ErrorCode::KeyStoreUnavailable => InitError::KeyStoreUnavailable,
+            _ => InitError::Database {
+                message: e.to_string(),
+            },
+        }
+    }
+}
+
+/// Opens the database of the member `run_as` names, for the repository at `root`, with the relay
+/// it syncs through. A data directory inside the root is refused before anything is created.
+pub(crate) async fn open_in(
+    root: &RepoRoot,
+    data: &DataDir,
+    run_as: RunAs,
+    network: Network,
+) -> Result<(Db, Option<RelayUrl>), InitError> {
+    root.check_data_dir(data)?;
+    open_member(data, run_as, network).await
+}
+
+/// Opens the device member's database in `data`, creating it on first open, syncing through
+/// `relay` when one is given and in island mode otherwise.
+pub(crate) async fn open_db(
+    data: &DataDir,
+    keys: DeviceKeys,
+    relay: Option<&RelayUrl>,
+) -> Result<Db, InitError> {
+    open_device(data, keys, relay, None).await
+}
+
+/// [`open_db`], syncing through `token` instead of `relay` when it is given (RFC 0001, "Sync",
+/// **A token-gated relay.**).
+pub(crate) async fn open_device(
+    data: &DataDir,
+    keys: DeviceKeys,
+    relay: Option<&RelayUrl>,
+    token: Option<&TokenRelay>,
+) -> Result<Db, InitError> {
+    data.open().map_err(|error| InitError::DataDir {
+        path: data.root().to_path_buf(),
+        error,
+    })?;
+    let database = data.device();
+    let options = match keys.of(&database) {
+        DeviceKeys::KeyStore => OpenOptions::new(model::LOCK).path(database),
+        DeviceKeys::File(file) => OpenOptions::new(model::LOCK).path(database).key_file(file),
+    };
+    let options = match (token, relay) {
+        (Some(token), _) => token.options(options),
+        (None, Some(relay)) => options.relay(relay.as_str()),
+        (None, None) => options,
+    };
+    Ok(Db::open(options).await?)
+}
+
+/// Opens the database of the member `run_as` names in `data`, with the relay it syncs through:
+/// with [`Network::Relay`], the one the member's own settings name, the device's `device.toml`
+/// or the session's `member.toml`; an offline open has none. A session that is not running is
+/// refused before anything is created, the data directory included.
+pub(crate) async fn open_member(
+    data: &DataDir,
+    run_as: RunAs,
+    network: Network,
+) -> Result<(Db, Option<RelayUrl>), InitError> {
+    open_member_through(data, run_as, network, None).await
+}
+
+/// [`open_member`], syncing through `token` instead of the relay the member's settings name when
+/// it is given.
+pub(crate) async fn open_member_through(
+    data: &DataDir,
+    run_as: RunAs,
+    network: Network,
+    token: Option<&TokenRelay>,
+) -> Result<(Db, Option<RelayUrl>), InitError> {
+    match run_as {
+        RunAs::Device(keys) => {
+            let relay = match network {
+                Network::Relay => DeviceSettings::read(data)?.relay,
+                Network::Offline => None,
+            };
+            let db = open_device(data, keys, relay.as_ref(), token).await?;
+            Ok((db, relay))
+        }
+        RunAs::Session(session) => {
+            let files = SessionFiles::of(data, &session);
+            if !files.running() {
+                return Err(InitError::NoSession {
+                    session,
+                    folder: files.folder,
+                });
+            }
+            let options = OpenOptions::new(model::LOCK);
+            let options = if files.is_agent() {
+                options.agent()
+            } else {
+                options.sub_agent()
+            };
+            let relay = match network {
+                Network::Relay => DeviceSettings::read_file(&files.settings)?.relay,
+                Network::Offline => None,
+            };
+            let options = options.path(files.database).key_file(files.keys);
+            let options = match (token, &relay) {
+                (Some(token), _) => token.options(options),
+                (None, Some(relay)) => options.relay(relay.as_str()),
+                (None, None) => options,
+            };
+            Ok((Db::open(options).await?, relay))
+        }
+    }
+}

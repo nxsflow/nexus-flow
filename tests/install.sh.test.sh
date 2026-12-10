@@ -4,7 +4,7 @@
 # Two layers, no network and no AWS:
 #   A. platform_for — the pure uname→platform mapping, sourced in library mode.
 #   B. a full pinned install against a LOCAL static file server (python3 http.server), with a
-#      throwaway minisign key, covering: happy path, idempotency, optional nxf-relay, and the
+#      throwaway minisign key, covering: happy path, idempotency, no nxf-relay, and the
 #      two fail-closed gates (sha256 mismatch, bad minisign signature).
 #
 # The `/latest` 302 path is deliberately NOT mocked here — it is verified for real against the
@@ -57,6 +57,23 @@ platform_case Linux  armv7l  ""
 platform_case FreeBSD x86_64 ""
 platform_case Windows x86_64 ""
 
+# The channels `nxs self-update` knows, and no other (NXS-355, decided in NXS-350): an alpha is a
+# GitHub prerelease with no update channel, so the installer never asks for one.
+channel_case() { # <NXF_CHANNEL value> <expected|"">
+  local got
+  if got="$(channel_for "$1" 2>/dev/null)"; then :; else got=""; fi
+  check "channel_for '$1'" "$got" "$2"
+}
+
+echo "A2. channel_for (beta and stable only)"
+channel_case ""        stable
+channel_case stable    stable
+channel_case beta      beta
+channel_case alpha     ""
+channel_case nightly   ""
+channel_case Beta      ""
+channel_case "beta "   ""
+
 # --- Layer B: pinned install against a local static server ------------------------------------
 echo "B. pinned install (local static server)"
 
@@ -78,8 +95,8 @@ SRVROOT="$WORK/srv"
 DLDIR="$SRVROOT/download/$CHANNEL/$VERSION"
 mkdir -p "$DLDIR"
 
-# A tarball with bare-name entries for the TWO real binaries — `nxs` + `nxf-relay` (matches
-# release.yml packaging under multicall, nexus-flow-5jz.7). `nxf`/`nxm` are NOT shipped: install.sh
+# A tarball with bare-name entries for v1's TWO real binaries — `nxs` + `nxf-relay` (v1's
+# release.yml packaging under multicall, nexus-flow-5jz.7); install.sh takes `nxs` alone from it. `nxf`/`nxm` are NOT shipped: install.sh
 # creates them as symlinks to `nxs`. The fake `nxs` echoes its argv[0] so a persona-link invocation
 # is observable (`nxf` → runs `nxs`, prints `nxf`).
 STAGE="$WORK/stage"
@@ -145,14 +162,14 @@ run_install() { # extra env...  → runs install.sh pinned at our local server
 }
 
 # B1 happy path (multicall): the ONE real `nxs` binary installed + executable; `nxf`/`nxm` are
-# symlinks to it; nxf-relay NOT by default. The persona link runs nxs and reports its own argv[0].
+# symlinks to it; nxf-relay NOT. The persona link runs nxs and reports its own argv[0].
 rm -rf "$BIN"
 if run_install >/dev/null 2>&1; then
   assert_file "$BIN/nxs" "B1 nxs installed + executable (the one real binary)"
   assert_persona_link "$BIN/nxf" "B1 nxf is a symlink -> nxs"
   assert_persona_link "$BIN/nxm" "B1 nxm is a symlink -> nxs"
   check "B1 nxf persona routes by argv0" "$("$BIN/nxf")" "nxs-fake argv0=nxf"
-  refute_file "$BIN/nxf-relay" "B1 nxf-relay absent without NXF_INSTALL_RELAY"
+  refute_file "$BIN/nxf-relay" "B1 nxf-relay absent"
   # The sidecar (6j6v.81v5): present beside the binary — where `nxs` looks for it, so that
   # `nxc send --to <persona>` works with no NXC_SIDECAR in the environment — and NOT executable,
   # because it is a Node module and `~/.local/bin` is on the PATH.
@@ -168,16 +185,31 @@ fi
 # B2 idempotency: a second run over an existing install succeeds and keeps the nxf persona link.
 if run_install >/dev/null 2>&1 && [ -x "$BIN/nxf" ] && [ -L "$BIN/nxf" ]; then ok "B2 idempotent re-run"; else bad "B2 re-run failed"; fi
 
-# B3 relay opt-in.
+# B2b an alpha channel is refused before anything is fetched or written, and the refusal names the
+# two channels there are (NXS-355).
 rm -rf "$BIN"
-if run_install NXF_INSTALL_RELAY=1 >/dev/null 2>&1 && [ -x "$BIN/nxf-relay" ]; then
-  ok "B3 NXF_INSTALL_RELAY=1 installs nxf-relay"
+if b2b_err="$(run_install NXF_CHANNEL=alpha 2>&1 1>/dev/null)"; then
+  bad "B2b NXF_CHANNEL=alpha should be refused"
 else
-  bad "B3 nxf-relay not installed under opt-in"
+  case "$b2b_err" in
+    *beta*stable*|*stable*beta*) ok "B2b NXF_CHANNEL=alpha is refused, naming beta and stable" ;;
+    *) bad "B2b refusal does not name the channels (got [$b2b_err])" ;;
+  esac
+fi
+refute_file "$BIN/nxs" "B2b nothing installed on a refused channel"
+
+# B3 no relay: v1's relay left with v1 (NXS-195), so NXF_INSTALL_RELAY is no option any more, and
+# a v1 archive that still carries `nxf-relay` installs nxs alone (NXS-354).
+rm -rf "$BIN"
+if run_install NXF_INSTALL_RELAY=1 >/dev/null 2>&1; then
+  assert_file "$BIN/nxs" "B3 nxs installed with NXF_INSTALL_RELAY=1 set"
+  refute_file "$BIN/nxf-relay" "B3 NXF_INSTALL_RELAY=1 installs no nxf-relay"
+else
+  bad "B3 install with NXF_INSTALL_RELAY=1 set failed"
 fi
 
-# B3b relay-less tarball (multicall): a tarball with `nxs` but no `nxf-relay` installs nxs + the
-# persona links fine — the relay is opt-in and its absence is never fatal. Swap in an nxs-only
+# B3b nxs-only tarball (multicall): a tarball with `nxs` alone installs nxs + the persona links
+# fine. Swap in an nxs-only
 # tarball, then restore the full one.
 rm -rf "$BIN"
 cp "$DLDIR/$TARBALL" "$WORK/full.tar.gz"
@@ -192,7 +224,7 @@ printf '// the 0.53.0 bundle\n' > "$BIN/nxc-agent-sidecar.mjs"
 if run_install >/dev/null 2>&1; then
   assert_file "$BIN/nxs" "B3b nxs-only release installs nxs"
   assert_persona_link "$BIN/nxf" "B3b nxf persona still linked without a relay in the tarball"
-  refute_file "$BIN/nxf-relay" "B3b no relay installed when the tarball lacks it (not requested)"
+  refute_file "$BIN/nxf-relay" "B3b no relay installed from an nxs-only tarball"
   # Same tolerance for the sidecar (6j6v.81v5): a release cut before it shipped has no such member,
   # and `NXF_VERSION`-pinning to one of those is legal. `tar -x <missing-member>` is an error, so
   # the install would abort on the LAST step if it were not extracted tolerantly.
@@ -203,7 +235,7 @@ if run_install >/dev/null 2>&1; then
   # above, so a `refute_file` that passed by never creating one would not pass here.
   refute_file "$BIN/nxc-agent-sidecar.mjs" "B3b no sidecar installed when the tarball lacks it, and a stale one is cleared"
 else
-  bad "B3b nxs-only install failed (a relay-less tarball must still install the CLI)"
+  bad "B3b nxs-only install failed"
 fi
 cp "$WORK/full.tar.gz" "$DLDIR/$TARBALL"
 cp "$WORK/full.sha256" "$DLDIR/$TARBALL.sha256"

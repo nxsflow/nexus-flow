@@ -1,0 +1,366 @@
+//! A role session's member (RFC 0001, "Starting a role session", "Ending a session's member",
+//! "The local data on disk").
+//!
+//! **Starting.** [`start`] creates the session's member as a sub-agent: its database in `db/` and
+//! its key file `member.keys` in a new folder `sessions/<session id>/` of the data directory
+//! (`crate::member_select::SessionFiles`), and returns its invitation, which holds its public
+//! keys and nothing secret. pm adds it from that invitation (`nxs member add`). The session id is
+//! drawn afresh, and the folder is claimed before the database is opened in it, so two sessions
+//! never share one. NoCentralDB beta.1 cannot say a sub-agent's member id before an admin adds
+//! it, so `member` is `None` until it can: a temporary stop-gap until RFC 0001's R16 (decided by
+//! the owner, NEX-259), which NEX-262 removes.
+//!
+//! **Ending.** [`end`] deletes the session's folder once nothing would be lost with it. A session
+//! with a relay setting of its own (`member.toml`, NXS-230) first leaves every space its member
+//! holds, the ad-hoc space pm gave it included, and waits on that relay until every write, its
+//! leaving included, is confirmed; a wait that times out refuses and keeps the folder, and a
+//! later `end` carries on. A member that is the last admin of a space it holds leaves none of
+//! them and is refused; an ad-hoc space `nxs member remove` deleted, which holds no marker and
+//! no member but this one, is no longer held (NXS-374). A session without a relay setting has nothing to send its writes
+//! through, so it is refused while it has unconfirmed writes or holds a space (NXS-310).
+
+use std::collections::hash_map::RandomState;
+use std::fmt;
+use std::fs;
+use std::hash::{BuildHasher, Hasher};
+use std::io;
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use nocentraldb::{Db, OpenOptions, Role, Space};
+
+use crate::data_dir::DataDir;
+use crate::id::{SessionId, SpaceId};
+use crate::member_select::SessionFiles;
+use crate::model;
+use crate::open::InitError;
+use crate::opened::Opened;
+use crate::repo_root::RepoRoot;
+use crate::space_marker::{self, Marked};
+use crate::sync::{self, SyncError};
+
+/// What `nxs session start` prints (RFC 0001, "Public surfaces this RFC brings").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    /// The session's id, the name of its folder, as `NXS_SESSION` names it.
+    pub session: SessionId,
+    /// The session member's id; `None` until NoCentralDB can say it (RFC 0001, R16; NEX-259).
+    pub member: Option<String>,
+    /// The member's invitation (`ncdb-invite-…`): its public keys, without a certificate.
+    pub invitation: String,
+}
+
+/// Why a session could not be started or ended.
+#[derive(Debug)]
+pub enum SessionError {
+    /// The repository, the data directory or the session's database could not be opened.
+    Open(InitError),
+    /// The database is the device's member's, not a session's.
+    NotASession,
+    /// Deleting the database would lose writes: `unconfirmed` changes no relay has confirmed,
+    /// or the removal of the member from the `spaces` spaces it holds, and no relay takes them.
+    Unconfirmed { unconfirmed: u64, spaces: usize },
+    /// The session's relay did not confirm its writes before the timeout: `unconfirmed` changes,
+    /// its leaving included, over a relay connection that is `connection`. Its database and keys
+    /// are kept.
+    NotConfirmed {
+        unconfirmed: u64,
+        connection: &'static str,
+    },
+    /// The session's member is the last admin of these spaces it holds, so it may not leave
+    /// them; it left none.
+    LastAdmin { spaces: Vec<SpaceId> },
+    /// The session is not waiting to be paired: it is a role session, or pm is paired already.
+    NotWaiting { session: SessionId },
+    /// The response is no pairing response, or not one for this session's member; nothing
+    /// changed, and the session still waits to be paired.
+    Pairing { message: String },
+    /// pm's session still waits to be paired, so it has no certified invitation to print yet.
+    Waiting { session: SessionId },
+}
+
+impl fmt::Display for SessionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SessionError::Open(e) => e.fmt(f),
+            SessionError::NotASession => f.write_str(
+                "nxs runs as the device's member, which is no session to end; set NXS_SESSION to the session's id",
+            ),
+            SessionError::Unconfirmed {
+                unconfirmed,
+                spaces,
+            } => write!(
+                f,
+                "the session's database was not deleted: {unconfirmed} unconfirmed, and still a member of {spaces} space(s), with no relay to send its writes and its removal through"
+            ),
+            SessionError::NotConfirmed {
+                unconfirmed,
+                connection,
+            } => write!(
+                f,
+                "the session's database and keys are kept: its relay did not confirm {unconfirmed} unconfirmed change(s) before the timeout, and the relay connection is {connection}; run nxs session end again once the relay is reachable"
+            ),
+            SessionError::LastAdmin { spaces } => {
+                f.write_str("the session's member left no space and its database and keys are kept: it is the last admin of ")?;
+                for (i, space) in spaces.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "space {space}")?;
+                }
+                f.write_str(", and a space keeps an admin")
+            }
+            SessionError::NotWaiting { session } => write!(
+                f,
+                "session {session} is not waiting to be paired: only a session nxs session start --role pm --pairing started is, until its pairing completes"
+            ),
+            SessionError::Pairing { message } => write!(
+                f,
+                "the pairing was not completed, and the session still waits to be paired: {message}"
+            ),
+            SessionError::Waiting { session } => write!(
+                f,
+                "session {session} still waits to be paired, so it has no invitation yet: run nxs session complete-pairing <response> first"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+impl From<InitError> for SessionError {
+    fn from(e: InitError) -> Self {
+        SessionError::Open(e)
+    }
+}
+
+/// Starts a role session for the repository at or above `dir`, in the data directory `data`,
+/// which must lie outside it: creates its member as a sub-agent and returns its invitation.
+pub async fn start(dir: &Path, data: &DataDir) -> Result<Started, SessionError> {
+    let (session, invitation) = open_new(dir, data, Kind::SubAgent).await?;
+    Ok(Started {
+        session,
+        member: None,
+        invitation,
+    })
+}
+
+/// The kind of member a new session's database is opened as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A role session, pm's sub-agent.
+    SubAgent,
+    /// pm, an agent waiting to be paired into the commissioner's account.
+    PairingAgent,
+}
+
+/// Claims a new session's folder for the repository at or above `dir` in `data`, opens its
+/// member's database there as `kind`, and returns the session and its member's invitation. pm's
+/// folder gets its mark before the database is opened, and a database that cannot be opened
+/// leaves no folder behind.
+async fn open_new(
+    dir: &Path,
+    data: &DataDir,
+    kind: Kind,
+) -> Result<(SessionId, String), SessionError> {
+    let root = RepoRoot::find(dir).map_err(InitError::from)?;
+    root.check_data_dir(data).map_err(InitError::from)?;
+    let (session, files) = claim(data)?;
+    let options = OpenOptions::new(model::LOCK);
+    let options = match kind {
+        Kind::SubAgent => options.sub_agent(),
+        Kind::PairingAgent => {
+            if let Err(error) = fs::write(&files.agent, b"") {
+                let _ = fs::remove_dir_all(&files.folder);
+                return Err(InitError::DataDir {
+                    path: files.agent,
+                    error,
+                }
+                .into());
+            }
+            options.pairing().agent()
+        }
+    };
+    let options = options.path(&files.database).key_file(&files.keys);
+    let db = match Db::open(options).await {
+        Ok(db) => db,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&files.folder);
+            return Err(InitError::from(e).into());
+        }
+    };
+    let invitation = db.invitation().await.to_string();
+    Ok((session, invitation))
+}
+
+/// A new session's id and files, with its folder created: an id whose folder exists already is
+/// drawn again.
+fn claim(data: &DataDir) -> Result<(SessionId, SessionFiles), InitError> {
+    let sessions = data.root().join("sessions");
+    let failed = |error: io::Error| InitError::DataDir {
+        path: sessions.clone(),
+        error,
+    };
+    fs::create_dir_all(&sessions).map_err(failed)?;
+    loop {
+        let session: SessionId = draw().parse().expect("hex digits are a plain name");
+        let files = SessionFiles::of(data, &session);
+        match fs::create_dir(&files.folder) {
+            Ok(()) => return Ok((session, files)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(failed(e)),
+        }
+    }
+}
+
+/// 16 lowercase hex digits from the process's randomly keyed hasher, over the time and the
+/// process id. A session id names a folder; it is no secret.
+fn draw() -> String {
+    let mut hasher = RandomState::new().build_hasher();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    hasher.write_u128(nanos);
+    hasher.write_u32(std::process::id());
+    format!("{:016x}", hasher.finish())
+}
+
+/// The invitation of the session whose member's database `opened` is, as `start` or
+/// [`complete_pairing`] returned it: it is derived from the member's keys and database, so it can
+/// be given again at any time. A role session's is its sub-agent invitation; pm's carries the
+/// account's certificate once paired, and pm still waiting to be paired has none yet. The
+/// device's member is no session.
+pub async fn invitation(opened: &Opened) -> Result<Started, SessionError> {
+    let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
+    let waiting = SessionFiles::of(opened.data(), &session).is_agent()
+        && opened.db().account().identity().is_none();
+    if waiting {
+        return Err(SessionError::Waiting { session });
+    }
+    let invitation = opened.db().invitation().await.to_string();
+    Ok(Started {
+        session,
+        member: None,
+        invitation,
+    })
+}
+
+/// What `nxs session end` prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    /// The session that ended.
+    pub session: SessionId,
+}
+
+/// Ends the session whose member's database `opened` is, and deletes its folder: its database
+/// and key file. A session with a relay setting of its own first leaves every space its member
+/// holds, and waits on that relay until its writes, its leaving included, are confirmed, for at
+/// most `timeout`; a wait that times out refuses, and the folder is kept. A session without one
+/// ends only while nothing would be lost. The device's member is no session to end.
+pub async fn end(mut opened: Opened, timeout: Option<Duration>) -> Result<Ended, SessionError> {
+    let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
+    let files = SessionFiles::of(opened.data(), &session);
+    if opened.relay().is_some() {
+        leave(&opened).await?;
+        sync::confirm(&mut opened, timeout)
+            .await
+            .map_err(|e| match e {
+                SyncError::TimedOut(behind) => SessionError::NotConfirmed {
+                    unconfirmed: behind.unconfirmed,
+                    connection: behind.connection,
+                },
+                SyncError::Open(e) => SessionError::Open(e),
+                e => unreachable!("a wait for confirmation ends in no {e:?}"),
+            })?;
+    }
+    finish(opened, &files.folder).await?;
+    Ok(Ended { session })
+}
+
+/// Leaves every space the member of `opened` holds. A member that is the last admin of one of
+/// them may not leave it, so it is refused before it leaves any, and nothing is written.
+async fn leave(opened: &Opened) -> Result<(), SessionError> {
+    let held = held(opened).await?;
+    let last: Vec<SpaceId> = held.iter().filter(|h| h.last_admin).map(|h| h.id).collect();
+    if !last.is_empty() {
+        return Err(SessionError::LastAdmin { spaces: last });
+    }
+    for h in held {
+        h.space.leave().await.map_err(InitError::from)?;
+    }
+    Ok(())
+}
+
+/// A space the member is a current member of.
+struct Held {
+    id: SpaceId,
+    space: Space,
+    /// Whether the member is its only admin.
+    last_admin: bool,
+}
+
+/// The spaces of nexus-flow's model the database holds a copy of and its member is still a
+/// member of: the open ones and those beside them, such as the session's ad-hoc space. A space
+/// it left is no longer one, nor is a space `nxs member remove` deleted: one that holds no
+/// marker and no member but this one (NXS-374).
+async fn held(opened: &Opened) -> Result<Vec<Held>, SessionError> {
+    let mut held = Vec::new();
+    for (id, space) in opened.copies().await.map_err(InitError::from)? {
+        let members = space.members().list().await.map_err(InitError::from)?;
+        let Some(me) = members.iter().find(|m| m.is_self) else {
+            continue;
+        };
+        if members.len() == 1 && deleted(opened, &space).await? {
+            continue;
+        }
+        let admins = members
+            .iter()
+            .filter(|m| m.role == Some(Role::Admin))
+            .count();
+        let last_admin = me.role == Some(Role::Admin) && admins == 1;
+        held.push(Held {
+            id,
+            space,
+            last_admin,
+        });
+    }
+    Ok(held)
+}
+
+/// Whether the space `space` holds no marker, as a space `nxs member remove` deleted holds none.
+async fn deleted(opened: &Opened, space: &Space) -> Result<bool, SessionError> {
+    let marked = space_marker::read_held(opened, space)
+        .await
+        .map_err(InitError::from)?;
+    Ok(marked == Marked::None)
+}
+
+/// Closes `opened` and deletes `folder`, which holds its database, unless something would be
+/// lost: a write no relay has confirmed, or a space the member holds, whose leaving would be one.
+/// Either refuses, and nothing is deleted.
+async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
+    let unconfirmed = opened.db().sync().current().unconfirmed;
+    let spaces = held(&opened).await?.len();
+    if unconfirmed > 0 || spaces > 0 {
+        return Err(SessionError::Unconfirmed {
+            unconfirmed,
+            spaces,
+        });
+    }
+    drop(opened);
+    fs::remove_dir_all(folder).map_err(|error| InitError::DataDir {
+        path: folder.to_path_buf(),
+        error,
+    })?;
+    Ok(())
+}
+
+mod pairing;
+
+pub use pairing::{complete_pairing, start_pairing, PairingStarted};
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod relay_tests;

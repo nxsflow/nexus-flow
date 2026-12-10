@@ -1,0 +1,33 @@
+[package]
+name = "nexus-flow-store"
+version.workspace = true
+edition = "2021"
+description = "nexus-flow's storage crate under the library seam: the only crate that depends on the NoCentralDB SDK (RFC 0001)"
+publish = false
+
+# The only crate of the workspace that depends on the SDK (RFC 0001, "The dependency on
+# NoCentralDB"): a change in NoCentralDB's API at a pin move touches this crate alone. The pin
+# itself is in the workspace Cargo.toml.
+[dependencies]
+nocentraldb.workspace = true
+# Reads and writes nexus-flow.toml (RFC 0001, "Creating and finding a space"), at the version the
+# workspace already declares.
+toml.workspace = true
+# The `Stream` trait the SDK's change feed (`Db::changes`) implements but does not re-export, to
+# poll it for `subscribe` (NXS-105), at the version the lockfile already resolves through the SDK.
+futures-core = "0.3"
+# The front matter of a role file, the `prime` block `nxs prime` reads (RFC 0003, NXS-344); the
+# version merge-gate and xtask also resolve.
+serde_yaml = "0.9"
+# NoCentralDB's in-process relay, which the move runs on loopback for each run (RFC 0008, "The
+# run's own relay"; NXS-301), and which `testing::relay` and the store's tests sync through (NXS-228).
+ncdb-relay-server.workspace = true
+# The day a status note reports on, counted in an IANA time zone (RFC 0007, "Writing a note";
+# NXS-154). The bundled tzdb makes the day depend on the binary, not on the machine, so a draft is
+# the same everywhere.
+jiff = { version = "=1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
+
+# The test helpers the crates above the store use for members nexus-flow cannot start yet
+# (`testing`); never enabled in a build that ships. The store's own tests have them without it.
+[features]
+test-support = []

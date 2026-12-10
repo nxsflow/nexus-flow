@@ -34,10 +34,11 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
-      # Prebuilt binary (no compile), the same route facade-semver.yml takes for its tool.
+      # Prebuilt binary (no compile), the same route pr-checks.yml takes for cargo-semver-checks.
+      # An exact version: a new cargo-deny release can change what the gate checks (NEX-266).
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny
+          tool: cargo-deny@0.22.2
       # npm audit reads the lockfile only; no `npm ci` is needed.
       - uses: actions/setup-node@v5
         with:

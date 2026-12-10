@@ -1,27 +1,569 @@
-//! The structured error envelope for `nxs`, re-exported from the foundation (the same closed
-//! `kind` + human `msg` shape every nxs consumer shares) plus the process-rendering [`emit`].
-//! Rendering an error to a process is presentation, so it stays CLI-side (mirrors `nxf`/`nxm`).
+//! Errors as v1 prints them (RFC 0001, "Reading and writing"; RFC 0002, "JSON"): the error object
+//! `{"error":{"kind":"<code>","msg":"<message>"}}` on stdout with exit code 1, where `kind` is a
+//! stable code an agent matches on and `msg` is for a person. With `--md`, `error: <msg>` goes to
+//! stderr instead, as v1's human output does; in the pretty format, three lines go to stderr:
+//! what failed, what to do, and the code (NXS-330). The codes are v1's, `no_key_store` (NEX-224) and
+//! `timeout` (NEX-102) and
+//! `refused` (NXS-228); the member commands use v1's `forbidden` and `not_found` (NEX-99), and
+//! `no_free_tag` from RFC 0002 (NEX-108), and `nxs ticket close` RFC 0002's `close_needs_work` and
+//! `close_needs_replacement` (NEX-113); a retired v1 entry point is `retired_entry_point`
+//! (RFC 0008, NEX-191); `nxs decision add` refuses with
+//! `validation`, or `not_found` for a decision to supersede that the local copy does not hold.
+//! The coordination commands refuse a second coordination space and a repository name another
+//! repository holds with `conflict`, and a name two records hold with RFC 0009's
+//! `repository_name_ambiguous`. `nxs goal add`, `status` and `edit` refuse with RFC 0005's
+//! `no_coordination_space`, `goal_not_found` and `goal_change_needs_a_person`, and
+//! `nxs ticket ref --serves` the first two and `goal_already_served`. The `nxs request` commands
+//! refuse a role session with `forbidden`, a request to a repository that left with `conflict`,
+//! a request the local copy does not hold with `not_found`, and a move `nxs`'s rule does not allow
+//! with RFC 0009's `request_transition_not_allowed`. `nxs device join`
+//! refuses a device that belongs to an account with `conflict`, and `nxs device pair` a pairing
+//! this member may not make with `forbidden`. A write into the wrong kind of space prints the
+//! store's code for the kind the write needs, `not_a_ticket_space`, `not_a_repository_space` or
+//! `not_a_coordination_space`, or `space_kind_unknown` for a space whose kind the store cannot
+//! read (decided by the owner, NXS-225); a refusal without a code is `validation`.
 
-pub use nxs_foundation::error::*;
+use nexus_flow_facade::merge_gate::GitError;
+use nexus_flow_facade::{
+    ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError, Error, GoalError,
+    InitError, JoinError, KeyError, MemberError, MigrateError, Problem, RequestError, RootError,
+    SessionError, StatusError, SyncError, TicketError, WrongSpace,
+};
 
-/// The exit code of a pass whose bearer token ran out mid-way (6j6v.2tn0) — `EX_TEMPFAIL` from
-/// `sysexits.h`, "a temporary failure; the user is invited to retry": what was moved under the old
-/// token is recorded, and the same command with a fresh one resumes there. Every other error is 1.
-pub const EXIT_TOKEN_EXPIRED: i32 = 75;
+use crate::output::Format;
+use crate::Outcome;
 
-/// Render `err` and return the process exit code. In `--json` mode the structured envelope
-/// `{"error":{"kind":..,"msg":..}}` goes to stdout; otherwise the human message goes to stderr.
-pub fn emit(err: &NxfError, json: bool) -> i32 {
-    if json {
-        let env = serde_json::json!({
-            "error": { "kind": err.kind.as_str(), "msg": err.msg }
-        });
-        println!("{env}");
-    } else {
-        eprintln!("error: {}", err.msg);
+/// The stable codes of the error object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// No `nexus-flow.toml` from the folder upward: run `nxs init`.
+    NoWorkspace,
+    /// A setting, a file or an argument is not one `nxs` accepts.
+    Validation,
+    /// What would be written is already there, and `nxs` does not overwrite it.
+    Conflict,
+    /// Reading or writing the disk or the database failed.
+    Io,
+    /// The machine has no key store, where `nxs` keeps the device's keys (NEX-224).
+    NoKeyStore,
+    /// `nxs sync --timeout` passed while something was still behind or unconfirmed (NEX-102).
+    Timeout,
+    /// The relay refused changes of a space, such as a relay that does not allow the space's
+    /// creator, so they stay on this device (NXS-228).
+    Refused,
+    /// The device must sign in to manufakt.io again before its relay takes its changes: run
+    /// `nxs sign-in` (RFC 0001, "When the sign-in lapses"; NXS-403).
+    SignInRequired,
+    /// This member may not do it, such as a member that is not an admin adding or removing one.
+    Forbidden,
+    /// What the command names does not exist, such as a member that is not one.
+    NotFound,
+    /// Every one of the 936 ticket tags is held, so `nxs member add` has none to give (RFC 0002).
+    NoFreeTag,
+    /// `nxs` was started as `nxf`, `nxm` or `nxc`, which v2 retires (RFC 0008, NEX-191).
+    RetiredEntryPoint,
+    /// More than one repository record holds the name (RFC 0009).
+    RepositoryNameAmbiguous,
+    /// No ticket of the space holds the key or object id (RFC 0002).
+    KeyNotFound,
+    /// More than one ticket holds the key; the message lists each (RFC 0002).
+    AmbiguousKey,
+    /// The space holds no tickets, such as a coordination space (RFC 0002).
+    NotATicketSpace,
+    /// The write needs a repository space, and the space is of another kind (RFC 0007; decided
+    /// by the owner, NXS-225).
+    NotARepositorySpace,
+    /// The write needs a coordination space, and the space is of another kind (decided by the
+    /// owner, NXS-225).
+    NotACoordinationSpace,
+    /// The store cannot read the kind of the space written into, so it takes no write (decided
+    /// by the owner, NXS-225).
+    SpaceKindUnknown,
+    /// The member holds a freed tag and its copy has not synced yet: run `nxs sync` (RFC 0002,
+    /// NEX-247).
+    NotSynced,
+    /// The writing member's record has no tag: run `nxs member retag` (RFC 0002, NEX-247).
+    NoTag,
+    /// A ticket closed as done has no work link (RFC 0002).
+    CloseNeedsWork,
+    /// `nexus-flow.toml` names no coordination space, where goals live (RFC 0005).
+    NoCoordinationSpace,
+    /// No goal of the coordination space has the key or object id (RFC 0005).
+    GoalNotFound,
+    /// The ticket already serves the goal (RFC 0005).
+    GoalAlreadyServed,
+    /// Only a person sets a goal's status other than proposed or moves it; this member is an
+    /// agent (RFC 0005).
+    GoalChangeNeedsAPerson,
+    /// A ticket closed as replaced names no ticket that carries the work on (RFC 0002).
+    CloseNeedsReplacement,
+    /// `nxs`'s rule has no row for the request's status and the transition, or the row is the
+    /// other side's; the message names both (RFC 0009).
+    RequestTransitionNotAllowed,
+    /// `nxs self-update` refused a release it could not trust: no public key in the binary, a
+    /// digest or signature that does not match, or a download from another origin (v1's code).
+    Verification,
+    /// A text of a status note holds a secret by a known pattern; the message names the field
+    /// and the pattern, never the match (RFC 0007).
+    SecretInNote,
+    /// Only a member with the role `pm`, `owner` or `developer` writes a status note (RFC 0007,
+    /// NEX-68).
+    StatusWriterNotAllowed,
+    /// A note's health differs from the computed one, and no `health_why` says why (RFC 0007).
+    HealthOverrideNeedsReason,
+    /// A refusal of `nxs migrate` with the code RFC 0008 gives it, such as `no_space`,
+    /// `not_admin` or `nothing_to_migrate`.
+    Migration(&'static str),
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::NoWorkspace => "no_workspace",
+            Kind::Validation => "validation",
+            Kind::Conflict => "conflict",
+            Kind::Io => "io",
+            Kind::NoKeyStore => "no_key_store",
+            Kind::Timeout => "timeout",
+            Kind::Refused => "refused",
+            Kind::SignInRequired => "sign_in_required",
+            Kind::Forbidden => "forbidden",
+            Kind::NotFound => "not_found",
+            Kind::NoFreeTag => "no_free_tag",
+            Kind::RetiredEntryPoint => "retired_entry_point",
+            Kind::RepositoryNameAmbiguous => "repository_name_ambiguous",
+            Kind::KeyNotFound => "key_not_found",
+            Kind::AmbiguousKey => "ambiguous_key",
+            Kind::NotATicketSpace => "not_a_ticket_space",
+            Kind::NotARepositorySpace => "not_a_repository_space",
+            Kind::NotACoordinationSpace => "not_a_coordination_space",
+            Kind::SpaceKindUnknown => "space_kind_unknown",
+            Kind::NotSynced => "not_synced",
+            Kind::NoTag => "no_tag",
+            Kind::CloseNeedsWork => "close_needs_work",
+            Kind::NoCoordinationSpace => "no_coordination_space",
+            Kind::GoalNotFound => "goal_not_found",
+            Kind::GoalAlreadyServed => "goal_already_served",
+            Kind::GoalChangeNeedsAPerson => "goal_change_needs_a_person",
+            Kind::CloseNeedsReplacement => "close_needs_replacement",
+            Kind::RequestTransitionNotAllowed => "request_transition_not_allowed",
+            Kind::Verification => "verification",
+            Kind::SecretInNote => "secret_in_note",
+            Kind::StatusWriterNotAllowed => "status_writer_not_allowed",
+            Kind::HealthOverrideNeedsReason => "health_override_needs_reason",
+            Kind::Migration(code) => code,
+        }
     }
-    match err.kind {
-        ErrorKind::TokenExpired => EXIT_TOKEN_EXPIRED,
-        _ => 1,
+}
+
+/// An error `nxs` prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliError {
+    pub kind: Kind,
+    pub msg: String,
+}
+
+impl CliError {
+    /// A command line clap could not parse: its first line, without clap's `error: `.
+    pub fn usage(e: &clap::Error) -> Self {
+        let text = e.render().to_string();
+        let line = text.lines().next().unwrap_or_default();
+        CliError {
+            kind: Kind::Validation,
+            msg: line.strip_prefix("error: ").unwrap_or(line).to_owned(),
+        }
+    }
+
+    /// What the process prints for this error in `format`, and its exit code.
+    pub fn outcome(&self, format: Format) -> Outcome {
+        match format {
+            Format::Json => {
+                let object = serde_json::json!({
+                    "error": { "kind": self.kind.as_str(), "msg": self.msg }
+                });
+                Outcome {
+                    stdout: format!("{object}\n").into_bytes(),
+                    stderr: Vec::new(),
+                    code: 1,
+                }
+            }
+            Format::Md => Outcome {
+                stdout: Vec::new(),
+                stderr: format!("error: {}\n", self.msg).into_bytes(),
+                code: 1,
+            },
+            Format::Pretty(style) => Outcome {
+                stdout: Vec::new(),
+                stderr: style.error(self.kind.as_str(), &self.msg).into_bytes(),
+                code: 1,
+            },
+        }
+    }
+}
+
+impl From<DataDirError> for CliError {
+    fn from(e: DataDirError) -> Self {
+        CliError {
+            kind: Kind::Validation,
+            msg: e.to_string(),
+        }
+    }
+}
+
+impl From<Error> for CliError {
+    fn from(e: Error) -> Self {
+        let msg = e.to_string();
+        let kind = match &e {
+            Error::DataDir(_) | Error::Session(_) => Kind::Validation,
+            Error::Open(open) => open_kind(open),
+            Error::Sync(SyncError::TimedOut(_)) => Kind::Timeout,
+            Error::Sync(SyncError::NoRelay) => Kind::Validation,
+            Error::Sync(SyncError::Refused(_)) => Kind::Refused,
+            Error::Sync(SyncError::SignInRequired) => Kind::SignInRequired,
+            Error::Sync(SyncError::Open(open)) => open_kind(open),
+            Error::Root(root) => root_kind(root),
+            Error::Install(_) => Kind::Io,
+            Error::Genesis(genesis) => crate::cmd::genesis::genesis_kind(genesis),
+            Error::Member(member) => member_kind(member),
+            Error::Decision(decision) => decision_kind(decision),
+            Error::Coordination(coordination) => coordination_kind(coordination),
+            Error::Git(GitError::NotACommit { .. }) => Kind::Validation,
+            Error::Git(GitError::Failed { .. }) => Kind::Io,
+            Error::Ticket(ticket) => ticket_kind(ticket),
+            Error::Goal(goal) => goal_kind(goal),
+            Error::Request(request) => request_kind(request),
+            Error::Status(status) => status_kind(status),
+            Error::MergeGateInput(_) => Kind::Validation,
+            Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
+            Error::DeviceJoin(join) => device_join_kind(join),
+            Error::Migrate(migrate) => migrate_kind(migrate),
+        };
+        CliError { kind, msg }
+    }
+}
+
+/// A refusal of `nxs migrate` prints RFC 0008's code; one whose code the owner has not decided
+/// yet is `validation`, and a database that could not be opened, read or written what it is
+/// elsewhere.
+fn migrate_kind(e: &MigrateError) -> Kind {
+    if let Some(code) = e.code() {
+        return Kind::Migration(code);
+    }
+    match e {
+        MigrateError::Open(open) => open_kind(open),
+        MigrateError::Replay(_) | MigrateError::Decision(_) => Kind::Io,
+        _ => Kind::Validation,
+    }
+}
+
+/// A draft's options or a note's fields that break a rule are `validation`, as a ticket's are;
+/// the refusals RFC 0007 names are their own kinds, a write into a coordination space is
+/// `not_a_repository_space`, a `corrects` that names no note is `not_found`, and a read that
+/// failed is what the module it read gives.
+fn status_kind(e: &StatusError) -> Kind {
+    match e {
+        StatusError::NotATime { .. }
+        | StatusError::NotADate { .. }
+        | StatusError::UnknownTimeZone { .. }
+        | StatusError::SinceNotBeforeUntil { .. }
+        | StatusError::Empty { .. }
+        | StatusError::NotOneLine { .. }
+        | StatusError::TooLong { .. }
+        | StatusError::UnknownTarget { .. }
+        | StatusError::NotAnHttpsUrl { .. }
+        | StatusError::CorrectsOtherDate { .. } => Kind::Validation,
+        StatusError::SecretInNote(_) => Kind::SecretInNote,
+        StatusError::WriterNotAllowed { .. } => Kind::StatusWriterNotAllowed,
+        StatusError::OverrideNeedsReason { .. } => Kind::HealthOverrideNeedsReason,
+        StatusError::UnknownNote { .. } => Kind::NotFound,
+        StatusError::WrongSpace(e) => wrong_space_kind(e),
+        StatusError::Write(_) => Kind::Io,
+        StatusError::Ticket(ticket) => ticket_kind(ticket),
+        StatusError::Decision(decision) => decision_kind(decision),
+        StatusError::Goal(goal) => goal_kind(goal),
+        StatusError::Database { .. } => Kind::Io,
+    }
+}
+
+fn session_kind(e: &SessionError) -> Kind {
+    match e {
+        SessionError::Open(open) => open_kind(open),
+        SessionError::NotASession => Kind::Validation,
+        // The session's database holds what would be lost with it: refused, as an overwrite is.
+        SessionError::Unconfirmed { .. } => Kind::Conflict,
+        // The relay did not confirm the session's writes in time, so the database is kept: the
+        // same refusal once the wait timed out (decision 2026-11-29-NEX-100, NXS-310).
+        SessionError::NotConfirmed { .. } => Kind::Conflict,
+        // The last admin of a space may not leave it: the space's state refuses it.
+        SessionError::LastAdmin { .. } => Kind::Conflict,
+        // A role session, or a pm paired already: the session's state refuses it.
+        SessionError::NotWaiting { .. } => Kind::Conflict,
+        // pm still waits to be paired: the session's state refuses it, as the reverse does.
+        SessionError::Waiting { .. } => Kind::Conflict,
+        SessionError::Pairing { .. } => Kind::Validation,
+    }
+}
+
+/// A device that belongs to an account already is `conflict`, as a pm paired already is: its
+/// state refuses it. A pairing this member may not make is `forbidden`, as for the member
+/// commands (NEX-99).
+fn device_join_kind(e: &DeviceJoinError) -> Kind {
+    match e {
+        DeviceJoinError::Open(open) => open_kind(open),
+        DeviceJoinError::InAccount { .. } => Kind::Conflict,
+        DeviceJoinError::NotAllowed { .. } => Kind::Forbidden,
+        DeviceJoinError::NotRequested
+        | DeviceJoinError::NotAnInvitation { .. }
+        | DeviceJoinError::Pairing { .. } => Kind::Validation,
+    }
+}
+
+fn open_kind(e: &InitError) -> Kind {
+    match e {
+        InitError::Root(root) => root_kind(root),
+        InitError::Config(config) => config_kind(config),
+        InitError::DataDir { .. } => Kind::Io,
+        InitError::SpaceId { .. } => Kind::Validation,
+        InitError::KeyStoreUnavailable => Kind::NoKeyStore,
+        InitError::Settings(_) => Kind::Validation,
+        InitError::Database { .. } => Kind::Io,
+        // NXS_SESSION names a session that is not running on this device: a setting nxs refuses.
+        InitError::NoSession { .. } => Kind::Validation,
+    }
+}
+
+fn root_kind(e: &RootError) -> Kind {
+    match e {
+        RootError::NotFound { .. } => Kind::NoWorkspace,
+        RootError::DataDirInside { .. } => Kind::Validation,
+    }
+}
+
+fn config_kind(e: &ConfigError) -> Kind {
+    match e.problem {
+        Problem::AlreadyNamesSpace { .. } | Problem::AlreadyExists => Kind::Conflict,
+        Problem::Io { .. } => Kind::Io,
+        _ => Kind::Validation,
+    }
+}
+
+/// A second coordination space is `conflict`: the file already names one, and nxs does not
+/// overwrite it (NEX-104).
+fn join_kind(e: &JoinError) -> Kind {
+    match e {
+        JoinError::Root(root) => root_kind(root),
+        JoinError::Config(config) => config_kind(config),
+        JoinError::OtherCoordination { .. } => Kind::Conflict,
+        JoinError::OwnSpace { .. }
+        | JoinError::CannotPlace { .. }
+        | JoinError::CannotRemove { .. } => Kind::Validation,
+    }
+}
+
+/// A name another repository holds is `conflict`, as a second coordination space is; a space the
+/// device does not hold yet is `validation`, as for the member commands (NEX-99).
+fn coordination_kind(e: &CoordinationError) -> Kind {
+    if let Some(refusal) = nexus_flow_facade::coordination_wrong_space(e) {
+        return wrong_space_kind(refusal);
+    }
+    match e {
+        CoordinationError::File(join) => join_kind(join),
+        CoordinationError::Open(open) => open_kind(open),
+        CoordinationError::NameTaken { .. } => Kind::Conflict,
+        CoordinationError::NotFound { .. } => Kind::NotFound,
+        CoordinationError::Ambiguous { .. } => Kind::RepositoryNameAmbiguous,
+        CoordinationError::Database { .. } => Kind::Io,
+        CoordinationError::Write(_)
+        | CoordinationError::NoCheckout
+        | CoordinationError::NotJoined
+        | CoordinationError::NotHeld { .. }
+        | CoordinationError::NoName
+        | CoordinationError::NotAName { .. } => Kind::Validation,
+    }
+}
+
+fn member_kind(e: &MemberError) -> Kind {
+    match e {
+        MemberError::NotAdmin { .. }
+        | MemberError::NotAllowed { .. }
+        | MemberError::UnknownAccount { .. }
+        | MemberError::FingerprintMismatch => Kind::Forbidden,
+        MemberError::AlreadyMember { .. } | MemberError::TagHeld { .. } => Kind::Conflict,
+        MemberError::NoFreeTag => Kind::NoFreeTag,
+        MemberError::NotFound { .. } => Kind::NotFound,
+        MemberError::Database { .. } => Kind::Io,
+        MemberError::NotAnInvitation { .. }
+        | MemberError::NotAMemberId { .. }
+        | MemberError::NotATicket { .. }
+        | MemberError::EmptyRole
+        | MemberError::NotARoleName { .. }
+        | MemberError::NoRoleFile { .. }
+        | MemberError::NoWorkingTree { .. }
+        | MemberError::NotATag { .. }
+        | MemberError::NotHeld { .. }
+        | MemberError::Invalid { .. } => Kind::Validation,
+        MemberError::WrongSpace(e) => wrong_space_kind(e),
+    }
+}
+
+fn ticket_kind(e: &TicketError) -> Kind {
+    match e {
+        TicketError::Key(KeyError::KeyNotFound { .. }) => Kind::KeyNotFound,
+        TicketError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
+        TicketError::NotATicketSpace { .. } => Kind::NotATicketSpace,
+        TicketError::WrongSpace(e) => wrong_space_kind(e),
+        TicketError::Goal(e) => goal_kind(e),
+        TicketError::GoalAlreadyServed { .. } => Kind::GoalAlreadyServed,
+        TicketError::NoteNotFound { .. } | TicketError::NoReference { .. } => Kind::NotFound,
+        TicketError::CloseNeedsWork { .. } => Kind::CloseNeedsWork,
+        TicketError::CloseNeedsReplacement { .. } => Kind::CloseNeedsReplacement,
+        TicketError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
+        TicketError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
+        TicketError::Key(KeyError::Database { .. }) | TicketError::Database { .. } => Kind::Io,
+        _ => Kind::Validation,
+    }
+}
+
+/// RFC 0005's codes; a key two goals hold is RFC 0002's `ambiguous_key`.
+fn goal_kind(e: &GoalError) -> Kind {
+    match e {
+        GoalError::NoCoordinationSpace => Kind::NoCoordinationSpace,
+        GoalError::GoalNotFound { .. } => Kind::GoalNotFound,
+        GoalError::GoalChangeNeedsAPerson { .. } => Kind::GoalChangeNeedsAPerson,
+        GoalError::WrongSpace(e) => wrong_space_kind(e),
+        GoalError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
+        GoalError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
+        GoalError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
+        GoalError::Key(KeyError::Database { .. }) | GoalError::Database { .. } => Kind::Io,
+        _ => Kind::Validation,
+    }
+}
+
+/// A repository that left refuses a new request by its record's state: `conflict`, as a pm paired
+/// already is refused. A role session may not run a request command: `forbidden` (NEX-99). A
+/// request or repository the copy does not hold is `not_found`, and a goal RFC 0005's
+/// `goal_not_found`. A move `nxs`'s rule does not allow is RFC 0009's
+/// `request_transition_not_allowed`, and one without its reason `validation`.
+fn request_kind(e: &RequestError) -> Kind {
+    match e {
+        RequestError::Repository(coordination) => coordination_kind(coordination),
+        RequestError::RepositoryLeft { .. } => Kind::Conflict,
+        RequestError::TransitionNotAllowed { .. } => Kind::RequestTransitionNotAllowed,
+        RequestError::RoleSession { .. } => Kind::Forbidden,
+        RequestError::RequestNotFound { .. } => Kind::NotFound,
+        RequestError::GoalNotFound { .. } => Kind::GoalNotFound,
+        RequestError::Ticket(ticket) => ticket_kind(ticket),
+        RequestError::NotLinked { .. } => Kind::NotFound,
+        RequestError::WrongSpace(e) => wrong_space_kind(e),
+        RequestError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
+        RequestError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
+        RequestError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
+        RequestError::Key(KeyError::KeyNotFound { .. }) => Kind::NotFound,
+        RequestError::Key(KeyError::Database { .. }) | RequestError::Database { .. } => Kind::Io,
+        RequestError::Key(KeyError::NotHeld { .. })
+        | RequestError::NotInGroup { .. }
+        | RequestError::Missing { .. }
+        | RequestError::TitleNotOneLine => Kind::Validation,
+    }
+}
+
+/// The store's code for a write into the wrong kind of space, one per kind the write needs
+/// (decided by the owner, NXS-225); `validation` for a refusal that carries none, such as a
+/// collection the model does not name.
+fn wrong_space_kind(e: &WrongSpace) -> Kind {
+    match e.code() {
+        Some("not_a_ticket_space") => Kind::NotATicketSpace,
+        Some("not_a_repository_space") => Kind::NotARepositorySpace,
+        Some("not_a_coordination_space") => Kind::NotACoordinationSpace,
+        Some("space_kind_unknown") => Kind::SpaceKindUnknown,
+        _ => Kind::Validation,
+    }
+}
+
+fn decision_kind(e: &DecisionError) -> Kind {
+    match e {
+        DecisionError::SupersedesUnknown { .. } | DecisionError::Unknown { .. } => Kind::NotFound,
+        DecisionError::Database { .. } => Kind::Io,
+        DecisionError::WrongSpace(e) => wrong_space_kind(e),
+        _ => Kind::Validation,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nexus_flow_facade::{
+        DecisionError, Error, GoalError, MemberError, RequestError, SpaceKind, TicketError,
+        WrongSpace,
+    };
+
+    use super::CliError;
+
+    fn refusal(space: Option<SpaceKind>, belongs_in: &[SpaceKind]) -> WrongSpace {
+        WrongSpace {
+            collection: "decisionsDecision".to_owned(),
+            space,
+            belongs_in: belongs_in.to_vec(),
+        }
+    }
+
+    fn printed(e: Error) -> &'static str {
+        CliError::from(e).kind.as_str()
+    }
+
+    #[test]
+    fn a_write_into_a_space_of_unknown_kind_prints_space_kind_unknown() {
+        let e = refusal(None, &[SpaceKind::Repository]);
+
+        assert_eq!(
+            printed(Error::Decision(DecisionError::WrongSpace(e.clone()))),
+            "space_kind_unknown"
+        );
+        assert_eq!(
+            printed(Error::Member(MemberError::WrongSpace(e))),
+            "space_kind_unknown"
+        );
+    }
+
+    #[test]
+    fn a_refusal_without_a_code_falls_back_to_validation() {
+        let e = refusal(Some(SpaceKind::Coordination), &[]);
+        assert_eq!(e.code(), None);
+
+        assert_eq!(
+            printed(Error::Decision(DecisionError::WrongSpace(e))),
+            "validation"
+        );
+    }
+
+    #[test]
+    fn a_wrong_kind_ticket_goal_or_request_write_prints_the_stores_code() {
+        let ticket = WrongSpace {
+            collection: "ticketsTicket".to_owned(),
+            space: Some(SpaceKind::Coordination),
+            belongs_in: vec![SpaceKind::Repository],
+        };
+        let goal = WrongSpace {
+            collection: "goalsGoal".to_owned(),
+            space: Some(SpaceKind::Repository),
+            belongs_in: vec![SpaceKind::Coordination],
+        };
+        let request = WrongSpace {
+            collection: "requestsRequest".to_owned(),
+            space: None,
+            belongs_in: vec![SpaceKind::Coordination],
+        };
+
+        assert_eq!(
+            printed(Error::Ticket(TicketError::WrongSpace(ticket))),
+            "not_a_ticket_space"
+        );
+        assert_eq!(
+            printed(Error::Goal(GoalError::WrongSpace(goal))),
+            "not_a_coordination_space"
+        );
+        assert_eq!(
+            printed(Error::Request(RequestError::WrongSpace(request))),
+            "space_kind_unknown"
+        );
     }
 }

@@ -115,8 +115,8 @@ impl Op {
     /// ([`key_id`](Op::key_id), [`sig`](Op::sig)) is not covered — a signature cannot cover itself,
     /// and pointing the key id at another key only makes the signature fail.
     ///
-    /// `nxs_sync::wire::WireOp::canonical_bytes` computes the same bytes for an op on the wire,
-    /// without this crate (the relay does not link it); a test there holds the two equal.
+    /// v1's sync layer computes the same bytes for an op on the wire without this crate; it left
+    /// `v2` with its test of the two (NXS-195).
     pub fn canonical_bytes(&self) -> Vec<u8> {
         fn field(out: &mut Vec<u8>, bytes: &[u8]) {
             out.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
