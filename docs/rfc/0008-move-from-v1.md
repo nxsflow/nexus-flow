@@ -280,7 +280,7 @@ v1's only way to take text back is to redact a note. A redacted note's body is n
 
 ### Secrets and personal data
 
-A redaction hides a text from every read; it does not erase a text the space already holds. The space keeps a signed, immutable change history, so the text of a note that moved before a late redaction stays in the change history of every member and at the relay. The run reports each such note as `redacted_in_history`, and `nxs migrate` says on standard error, in every format, that the text is hidden from every read but stays in the change history of every member and at the relay, and that a secret it held must be rotated (decided by the owner, NXS-378). A redaction the first run finds writes no text into the space (see "Redacted notes"), so the run reports nothing for it.
+A redaction hides a text from every read; it does not erase a text the space already holds. The space keeps a signed, immutable change history, so the text of a note that moved before a late redaction stays in the change history of every member and at the relay. The run reports each such note as `redacted_in_history`, and `nxs migrate` says on standard error, in every format, that the text is hidden from every read but stays in the change history of every member and at the relay, and that a secret it held must be rotated (decided by the owner, NXS-378). Before a catch-up, `nxs migrate --check` folds the late redactions as the catch-up would, without writing, lists each note the catch-up would hide as the same entry with `"pending": true`, and gives the same warning, so a user who checks first learns that the text stays in the history before the run, not after it (NXS-419). A redaction the first run finds writes no text into the space (see "Redacted notes"), so the run reports nothing for it.
 
 *Not taken:* copying the space into a new one without the text, which every member would have to rejoin (NXS-416).
 
@@ -387,7 +387,7 @@ A `.nxs` line in `.gitignore` does not count.
 - `second_working_copy`: `<repository root>-v2/`, when it exists and is not clean (RFC 0006).
 - `other_replicas`: the other sites in the log (see "Several devices").
 - `dropped`: every ticket that held a custom field, with `what` `custom_field` and its last value as a string, or a list field, with `what` `list_field` and its last list value as an array of strings; each empty when it was cleared (see "Workspaces the move refuses").
-- `redacted_in_history`: every note a late redaction hid after it moved with its text, with its ticket's key and its v1 note id (see "Secrets and personal data").
+- `redacted_in_history`: every note a late redaction hid after it moved with its text, with its ticket's key and its v1 note id (see "Secrets and personal data"). With `--check` before a catch-up, it also lists every note the catch-up would hide, with `"pending": true`; the key is present only when it is `true`, so a run's own entries keep their shape.
 - `forgotten_memory`: every memory forgotten at the time of the move, which becomes no decision, with its key, last introduction and body, and when it was forgotten (see "Memories").
 - `v1_workspace_elsewhere`: every v1 workspace in `~/.nexusflow/workspaces.toml` and the default MCP workspace that has not moved, so a team finds the workspaces it has not run the move for.
 - `changed_after_move`: only with `state` `undone`, every deleted ticket that a member other than the migration member changed, with its v2 key, its v1 id and the ids of those members (see "Rolling back").
@@ -472,6 +472,7 @@ This RFC is the migration. Each module RFC's "Migration" section gives the mappi
 
 None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers are written into the text above: how a done v1 item is found and is on main under "How the ops are replayed", how v1 binaries refuse to write under "The marker", forgotten memories under "Memories", and other plugins under "Workspaces the move refuses".
 - **v2 keeps the update channel where v1 keeps it** ("What v1 leaves on disk"). Decided by the owner on 2026-12-08 (NXS-364, question 1 (a)). Why: `nxs self-update` carries over from v1 (NXS-350), so a user's channel survives the move with no step in `nxs migrate`. *Not taken:* a new place under v2's own config, which `nxs migrate` would have to carry the channel to.
+- **A check lists a pending late redaction as `redacted_in_history` with `pending: true`** ("Secrets and personal data", "What the move reports"). Decided by pm on 2026-12-10 (NXS-419), as the ticket's coder proposed. Why: a user who runs `--check` before a catch-up should learn that a text stays in the change history before the run writes it, and one kind for one thing keeps the report simple; `MigrationReportEntry::RedactedInHistory` gains `pending: bool`. *Not taken:* a second kind such as `pending_redaction_in_history`, which gives the report two kinds for one thing; and no warning on the check.
 
 ## History
 
@@ -486,3 +487,4 @@ None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers 
 - 2026-12-09: the owner's answers to NXS-391 (a stopped run from another replica is refused with `run_elsewhere`), NXS-392 (a decision file RFC 0003 would not take stops the move with `decision_file_invalid`) and NXS-393 (a move of decision files without a v1 workspace) written into the text.
 - 2026-12-09: the owner's answer to NXS-394 (`changed_after_move` in the report of `--undo`, and the report printed beside a `verification_failed` refusal) written into the text.
 - 2026-12-10: the owner's answer to NXS-378 (a late redaction hides the text from every read, but the text stays in the change history; the report and a warning say so) written into the text.
+- 2026-12-10: NXS-419 (`--check` before a catch-up lists a pending late redaction as `redacted_in_history` with `pending: true`, and warns) written into the text.

@@ -216,18 +216,6 @@ pub fn check(root: &Path) -> Result<()> {
     for (consumer, what, found) in extract_consumers(root)? {
         assert_consumer_matches(consumer, what, &found, &canon)?;
     }
-    // The npx runner shim (npm/mcp) does not enumerate the ring — it accepts any NXF_CHANNEL and
-    // hardcodes only the DEFAULT_CHANNEL. Guard that default against the canonical most-stable ring
-    // (release/channels is most-stable-first), so a rename of the top channel can't leave the shim
-    // defaulting to a channel that no longer exists.
-    let shim = read(root, "npm/mcp/lib/constants.js")?;
-    let expected = format!("const DEFAULT_CHANNEL = '{}';", canon[0]);
-    if !shim.contains(&expected) {
-        bail!(
-            "npm/mcp/lib/constants.js: DEFAULT_CHANNEL must be the canonical most-stable channel '{}'",
-            canon[0]
-        );
-    }
     Ok(())
 }
 
@@ -268,11 +256,6 @@ mod tests {
             ),
         );
         w("install.sh", format!("#   NXF_CHANNEL  ring ({alt})\n"));
-        // The npx shim: only the DEFAULT_CHANNEL (the canonical most-stable, i.e. channels[0]).
-        w(
-            "npm/mcp/lib/constants.js",
-            format!("const DEFAULT_CHANNEL = '{}';\n", channels[0]),
-        );
     }
 
     /// Re-write a single consumer file in an otherwise-consistent fixture so it drops a channel

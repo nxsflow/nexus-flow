@@ -3,9 +3,9 @@ name: install-sh-ci
 # The shell gate. `install.sh` is the primary install path (`curl -fsSL …/install.sh | sh`, spec
 # §7.1, nexus-flow-85y.16) and carries a security-critical contract: sha256 verification is
 # mandatory, minisign is fail-closed when present. Every other language surface here has its own
-# gate — ci.yml the Rust crates (and the sidecar's JavaScript), content-ci.yml and npm-mcp-ci.yml
-# the rest of the JavaScript; without this job the SHELL would ship ungated, and a regression in
-# the verify path is exactly the kind of bug that must never reach a user.
+# gate — ci.yml the Rust crates and content-ci.yml the JavaScript; without this job the SHELL
+# would ship ungated, and a regression in the verify path is exactly the kind of bug that must
+# never reach a user.
 #
 # (Until 6j6v.sgfr this line named `infra-ci.yml` and "the TypeScript", accurate while `infra/`
 # was a TypeScript CDK app. Gate and language went together — the repo now ships no TypeScript at

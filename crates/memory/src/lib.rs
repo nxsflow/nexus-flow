@@ -13,8 +13,8 @@
 //! - [`fact_reducer`]: folds `fact` ops into `memories` (one keep-if-beats LWW register per key).
 //! - [`store`]: memory's store over the substrate — remember/recall/memories/forget + revive.
 //! - [`facade`]: the compute→render seam (E5m/#3rx.1) — each verb returns the canonical
-//!   [`MemoryRecord`](facade::MemoryRecord) as a value (`now`/`actor` explicit); the
-//!   in-process engine, and the MCP server all render over it. No new semantics over the store.
+//!   [`MemoryRecord`](facade::MemoryRecord) as a value (`now`/`actor` explicit); the CLI and the
+//!   in-process engine render over it. No new semantics over the store.
 //! - [`engine`]: the long-lived in-process handle (E5m/#3rx.2) an embedding app holds for its
 //!   lifetime — workspace + store behind the foundation handle, reads/writes over the facade.
 //! - [`watch`]: the consumer-facing change-notification re-export ([`Change`](watch::Change)).

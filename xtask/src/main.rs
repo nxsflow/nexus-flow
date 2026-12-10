@@ -3,6 +3,8 @@
 //! stays single-toolchain (Rust only). Spec §4.
 
 mod alpha_notes;
+#[cfg(test)]
+mod alpha_workflow_tests;
 mod cache;
 mod changelog;
 mod changes;

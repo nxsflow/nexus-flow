@@ -81,11 +81,13 @@ pub(crate) async fn late_conflicts(
         .collect())
 }
 
-/// The notes a late redaction withheld in the run `run`, each naming its ticket by key.
+/// The notes a late redaction withheld in the run `run`, or with `pending` would withhold, each
+/// naming its ticket by key.
 pub(crate) async fn redacted(
     opened: &Opened,
     run: &str,
     notes: &[RedactedNote],
+    pending: bool,
 ) -> Result<Vec<Report>, ReplayError> {
     if notes.is_empty() {
         return Ok(Vec::new());
@@ -96,6 +98,7 @@ pub(crate) async fn redacted(
         .map(|n| Report::RedactedInHistory {
             ticket: key(&keys, &n.item),
             note: n.note.clone(),
+            pending,
         })
         .collect())
 }

@@ -221,7 +221,6 @@ fn docs_factory_tests_and_ci_need_no_fragment() {
         &["xtask/src/runners.rs", "tests/install.sh.test.sh"],
         &["crates/core/tests/graph.rs"],
         &["README.md", "CONTRIBUTING.md", "AGENTS.md"],
-        &["npm/mcp/test/verify.test.js"],
         &["content/test/docs.test.mjs"],
         &["examples/tauri-board/src/main.rs"],
         &["CLAUDE.md", "NEXUS_MEMORY.md"],
@@ -242,6 +241,8 @@ fn what_ships_needs_a_fragment() {
         "docs/architecture/overview.svg",
         "docs/generated/commands.json",
         "npm/mcp/lib/verify.js",
+        // The npm package left with the MCP server (NXS-368); its tests are no exemption either.
+        "npm/mcp/test/verify.test.js",
         "install.sh",
         "Cargo.toml",
         "Cargo.lock",

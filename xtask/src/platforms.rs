@@ -2,13 +2,12 @@
 //! four shipped platform keys.
 //!
 //! `release/platforms` is canonical. The key set was duplicated across the installer, the
-//! publish script, the build matrices of the release and alpha workflows, and the npx
-//! runner shim — each
+//! publish script and the build matrices of the release and alpha workflows, each
 //! independently maintained. This check reads the canonical file and asserts every copy agrees:
 //! the literal-list consumers (bash `PLATFORMS=(…)` arrays, the workflow matrix + `for p in …`
-//! loops) must equal the set exactly; the componentwise consumers (install.sh's `platform_for`,
-//! the shim's `osFor`/`archFor`) must map every canonical os/arch token. Drift fails CI
-//! fail-closed.
+//! loops) must equal the set exactly; the componentwise consumer (install.sh's `platform_for`)
+//! must map every canonical os/arch token. Drift fails CI fail-closed. The npx runner shim of
+//! `@nexus-flow/mcp` was a consumer too, until the package left the repository (NXS-368).
 //!
 //! ONE CONSUMER USED TO BE CHECKED HERE AND IS NOT ANY MORE (nexus-flow-6j6v.sgfr): the updater
 //! Lambda's `normalizeOs`/`normalizeArch`, read out of `infra/lambda/updater/decide.ts`. That
@@ -190,7 +189,7 @@ pub fn check(root: &Path) -> Result<()> {
         check_workflow(&canon, workflow, &read(root, workflow)?)?;
     }
 
-    // 3. Componentwise consumers must map every canonical os/arch token.
+    // 3. The componentwise consumer must map every canonical os/arch token.
     let install_sh = read(root, "install.sh")?;
     for os in &canon.oses {
         if !install_sh.contains(&format!("_pf_os=\"{os}\"")) {
@@ -200,20 +199,6 @@ pub fn check(root: &Path) -> Result<()> {
     for arch in &canon.arches {
         if !install_sh.contains(&format!("_pf_arch=\"{arch}\"")) {
             bail!("install.sh: platform_for does not map the canonical arch '{arch}'");
-        }
-    }
-
-    // The npx runner shim (npm/mcp) maps the same os/arch tokens in lib/platform.js's osFor/archFor
-    // (mirrors install.sh's platform_for) — a componentwise consumer, guarded like the others.
-    let shim = read(root, "npm/mcp/lib/platform.js")?;
-    for os in &canon.oses {
-        if !shim.contains(&format!("return '{os}';")) {
-            bail!("npm/mcp/lib/platform.js: osFor does not map the canonical os '{os}'");
-        }
-    }
-    for arch in &canon.arches {
-        if !shim.contains(&format!("return '{arch}';")) {
-            bail!("npm/mcp/lib/platform.js: archFor does not map the canonical arch '{arch}'");
         }
     }
 
@@ -270,13 +255,6 @@ mod tests {
             .chain(arches.iter().map(|a| format!("    _pf_arch=\"{a}\"\n")))
             .collect();
         w("install.sh", format!("#!/bin/sh\n{install}"));
-        // The npx shim's componentwise consumer (osFor/archFor use single-quoted returns).
-        let shim: String = oses
-            .iter()
-            .map(|o| format!("      return '{o}';\n"))
-            .chain(arches.iter().map(|a| format!("      return '{a}';\n")))
-            .collect();
-        w("npm/mcp/lib/platform.js", shim);
     }
 
     #[test]
@@ -335,7 +313,7 @@ mod tests {
     #[test]
     fn every_consumer_agrees_with_the_canonical_list() {
         // The live single-source assertion: install.sh, the publish script, the release
-        // workflow matrix + loops, and the npx shim all match release/platforms. If this fails, a
+        // workflow matrix + loops all match release/platforms. If this fails, a
         // platform was added/renamed without updating every consumer — exactly what 4sr prevents.
         check(&repo_root()).expect("all consumers agree with release/platforms");
     }

@@ -182,6 +182,39 @@ fn a_late_redaction_of_a_moved_note_is_reported_as_redacted_in_history() {
     );
 }
 
+#[test]
+fn a_check_before_the_catch_up_lists_a_pending_late_redaction() {
+    let (repo, options) = repository("engine-migrate-pending-redaction");
+    block_on(engine(&repo, &options).migrate(MigrateOptions::default())).unwrap();
+    let note = late_redaction(&repo);
+
+    let checked =
+        block_on(engine(&repo, &options).migrate_check(MigrateOptions::default())).unwrap();
+
+    assert_eq!(checked.state, MigrationReportState::Checked);
+    assert_eq!(checked.counts.late, 1, "the redaction is a late op");
+    let tag = checked.tag.clone().unwrap();
+    let entries = reported(&checked, "redacted_in_history");
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["note"], note.as_str());
+    assert_eq!(entries[0]["pending"], true, "{entries:?}");
+    let ticket = entries[0]["ticket"].as_str().unwrap();
+    assert!(
+        ticket.starts_with(&format!("{tag}.")),
+        "the entry names the note's ticket by its key: {entries:?}"
+    );
+
+    let caught = block_on(engine(&repo, &options).migrate(MigrateOptions::default())).unwrap();
+    let done = reported(&caught, "redacted_in_history");
+    assert_eq!(done.len(), 1, "the check wrote nothing: {done:?}");
+    assert_eq!(done[0]["ticket"], ticket);
+    assert_eq!(
+        done[0].get("pending"),
+        None,
+        "the catch-up's entry is no longer pending: {done:?}"
+    );
+}
+
 /// The entries of `reports` of kind `kind`, as JSON prints them.
 fn reported(report: &nexus_flow_facade::MigrationReport, kind: &str) -> Vec<serde_json::Value> {
     serde_json::to_value(report).unwrap()["reports"]

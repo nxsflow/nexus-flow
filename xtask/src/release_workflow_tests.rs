@@ -159,9 +159,15 @@ fn a_dry_run_publishes_nothing_and_says_so() {
             "{job}: {cond}"
         );
     }
-    for job in ["publish-npm", "refresh-staging-content"] {
-        assert!(text(&jobs[job]["if"]).contains(NOT_DRY), "{job}");
-    }
+    assert!(
+        text(&jobs["refresh-staging-content"]["if"]).contains(NOT_DRY),
+        "refresh-staging-content"
+    );
+    // The npm package left with the MCP server (NXS-368): no job stages it any more.
+    assert!(
+        jobs["publish-npm"].is_null(),
+        "release.yml stages no npm package"
+    );
     let (_, notarize) = step_running(&jobs["build"], "xcrun notarytool submit").unwrap();
     assert!(text(&notarize["if"]).contains(NOT_DRY));
 

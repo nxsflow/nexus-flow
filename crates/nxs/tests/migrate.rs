@@ -294,3 +294,57 @@ fn a_late_redaction_says_the_text_stays_in_the_change_history() {
     );
     assert_eq!(stderr(&md), redaction_warning(&ticket, &note));
 }
+
+#[test]
+fn a_check_before_the_catch_up_warns_of_a_pending_late_redaction() {
+    let repo = Repo::new("migrate-pending-redaction");
+    let moved = repo.nxs(&["migrate"]);
+    assert_eq!(moved.code, 0, "{}", stdout(&moved));
+    let note = late_redaction(&repo.repo());
+
+    let out = repo.nxs(&["migrate", "--check"]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let printed = json(&out);
+    assert_eq!(printed["state"], "checked");
+    let entries: Vec<&Value> = printed["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["kind"] == "redacted_in_history")
+        .collect();
+    assert_eq!(entries.len(), 1, "{printed}");
+    assert_eq!(entries[0]["note"], note.as_str());
+    assert_eq!(entries[0]["pending"], true, "{printed}");
+    let ticket = entries[0]["ticket"].as_str().unwrap().to_owned();
+    assert_eq!(warnings(&out), pending_warning(&ticket, &note));
+
+    let md = repo.nxs(&["--md", "migrate", "--check"]);
+    assert_eq!(md.code, 0, "{}", stdout(&md));
+    assert!(
+        stdout(&md).contains(&format!(
+            "- `redacted_in_history`: ticket `{ticket}`, note `{note}`, pending `true`\n"
+        )),
+        "{}",
+        stdout(&md)
+    );
+    assert_eq!(warnings(&md), pending_warning(&ticket, &note));
+}
+
+/// The warning `nxs migrate --check` prints for a late redaction a catch-up has yet to write.
+fn pending_warning(ticket: &str, note: &str) -> String {
+    format!(
+        "warning: the pending redaction of note {note} of {ticket} will hide it from every read, \
+         but its text stays in the change history of every member and at the relay; rotate any \
+         secret it held\n"
+    )
+}
+
+/// The `warning:` lines `out` printed on stderr, without the notes beside them.
+fn warnings(out: &nxs::Outcome) -> String {
+    stderr(out)
+        .lines()
+        .filter(|l| l.starts_with("warning:"))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
