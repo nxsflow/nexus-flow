@@ -127,8 +127,9 @@ cargo xtask facade semver-check      # public-API SemVer gate on nexus-flow-faca
 cargo xtask facade baseline          # print the resolved baseline tag + bump axis
 ```
 
-`cargo xtask changelog` keeps v1's `release-notes.json` feed readable (`show`, `migration-guide`,
-`rerender`); nothing in the beta and stable path writes to it any more.
+v1's changelog up to 0.225.0 is frozen in `release-notes/v1.json`, which the website changelog
+lists below v2's releases (NXS-435); nothing writes it. The repository-root feed v1 wrote and the
+`cargo xtask changelog` command that read it are gone (NXS-436).
 
 - **Fragment:** `changes/<slug>.md`, in English, with a `type` (`breaking`, `feature`, `fix`,
   `deprecation`, `security`, `internal`), the `tickets` it belongs to, for a fix whether a release
@@ -477,9 +478,8 @@ The `.minisig` sidecars **must** sit next to the tarballs in S3 — the later pr
 reads them from there (lesson from the reference: without the sidecar, beta→stable cannot
 sign the stable manifest).
 
-GitHub release body = `cargo xtask changelog show <v> beta en` (fallback: "Beta-ring
-build."), plus a note about the install command and the promotion mechanism. All tarballs + sidecars
-are additionally attached to the GitHub release (`gh release upload`) — GitHub is the
+GitHub release body = the curated notes of the version, `release-notes/X.Y.Z.md` (NXS-359,
+§5.5), as the file stands. All tarballs + sidecars are additionally attached to the GitHub release (`gh release upload`) — GitHub is the
 showcase, AWS the delivery.
 
 ### 5.5 Beta and stable from `release/X.Y` (NXS-360)
@@ -609,17 +609,16 @@ with other products — §14 TB-10, revised):
 
 - **Artifacts bucket** `nxf-<env>-artifacts-<account>` — private (OAC), versioned,
   `RETAIN`; carries `download/…`, private `manifests/…` (no CloudFront behavior, only the
-  Lambda reads them), `release-notes.json`, `install.sh`.
+  Lambda reads them), `install.sh`.
 - **Site bucket** `nxf-<env>-site-<account>` — private (OAC), `DESTROY`; the content belongs to the
   site workflow (no placeholder seed — the reference learned that it clobbers the live page).
 - **CloudFront** with behaviors: default → site (+ directory-index function for clean
   `/de` URLs), `/download/*` → artifacts (long TTL, immutable keys),
-  `/release-notes.json` + `/install.sh` → artifacts (object TTL 300s),
+  `/install.sh` → artifacts (object TTL 300s),
   `/updater*` + `/latest*` → Lambda (CACHING_DISABLED, `ALL_VIEWER_EXCEPT_HOST_HEADER`).
 - **Route 53** A/AAAA alias to the delegated zone (apex of the subdomain zone).
 - **Roles** (OIDC, least privilege):
-  - `nxf-<env>-release` — write to `download/*`, `manifests/*`, `release-notes.json`,
-    `install.sh`; **plus Read+List on `download/*`** (promotion! — the documented
+  - `nxf-<env>-release` — write to `download/*`, `manifests/*`, `install.sh`; **plus Read+List on `download/*`** (promotion! — the documented
     IAM bug of the reference); CloudFront invalidation. Prod subjects: **only `refs/tags/*`**;
     staging additionally branches (dispatch rehearsal).
   - `nxf-<env>-site-deploy` — only the site bucket (sync needs get/put/delete/list) +
@@ -699,15 +698,15 @@ prerendered, EN + `/de`, no router — the reasons documented there hold unchang
   product vision (agent-native, offline-first, convergent — "gives every AI assistant a
   reliable memory"); feature section along the core pillars (data model,
   derivation layer, CLI, sync); terminal demo (`nxf prime` / `ready` / `next`) instead of
-  app screenshots; changelog section from `release-notes.json` (build-time import via a
-  `sync-release-notes` equivalent); "powered by nexus-flow" explanation with a reference to
+  app screenshots; changelog section from `release-notes/` (`index.json`, the `X.Y.Z.md` notes
+  and v1's frozen `v1.json`, NXS-435), published with the content by `publish-content.yml`; "powered by nexus-flow" explanation with a reference to
   manufakt.io / nexflow.it; GitHub link prominent.
 - **Brand** (§14 TB-11): nexus-flow is the **foundation** of the product family → parent-brand
   design: white background, lime accent `#B9FF66` used sparingly, graphite `#1C1C1C`, Merriweather for
   headings, Merriweather Sans for body, JetBrains Mono for terminal/code; tone: confident,
   clear, understated — no hype. Badge/logo rules from the brand guideline (F-highlight
   optional, clear space 1×).
-- **Deploy** as in the reference (`site.yml`): main push (path `site/**`, `release-notes.json`) →
+- **Deploy** as in the reference (`site.yml`): main push (path `site/**`, `release-notes/**`) →
   prod; staging via the gate label; `aws s3 sync` with immutable cache for `assets/`, 60s TTL for
   HTML; CloudFront invalidation; the staging build shows an env badge with the commit SHA.
 
