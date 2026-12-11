@@ -36,7 +36,8 @@ design, and components, and renders the suite story on the `nxsflow.com` homepag
   nothing regenerates or checks it now. NXS-414 regenerates it from v2's `nxs`.
 - Changelog entries: [`release-notes/`](../release-notes/README.md), the betas and stables in its
   `index.json` with the *New in this version* and *Fixed bugs* lines of each `X.Y.Z.md` (prod
-  embeds the stable ring, staging the beta ring, which holds the stables too; never an alpha).
+  embeds the stable ring, staging the beta ring, which holds the stables too; never an alpha),
+  followed by v1's history of the ring from `release-notes/v1.json`.
 - Docs: `lib/docs.mjs`'s `BUILDING_BLOCKS` is the one list that drives them. A block reads up to
   two trees: its guide tree (`crates/<crate>/docs/guide/{en,de}/*.md`, the topics its binary's
   `guide` command serves) and its web documents (below). v2 ships no guide yet: v1's guide trees left

@@ -107,11 +107,10 @@ export function buildContentManifest({
 
   const content = {};
   for (const locale of allLocales()) {
-    // The notes are English only (release-notes/README.md): every locale carries the same entries.
-    let entries = recentEntries(releases, { channel, limit });
+    let entries = recentEntries(releases, { channel, limit, locale });
     // Pre-first-stable: fall back to the beta ring so the changelog section is never empty.
     if (entries.length === 0 && fallbackChannel) {
-      entries = recentEntries(releases, { channel: fallbackChannel, limit });
+      entries = recentEntries(releases, { channel: fallbackChannel, limit, locale });
     }
     content[locale] = {
       meta: { ...STORY[locale].meta },
