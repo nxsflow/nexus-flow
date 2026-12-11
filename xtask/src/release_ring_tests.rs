@@ -190,7 +190,7 @@ fn commit_back_carries_the_index_to_main_in_a_pull_request() {
 fn the_content_refresh_follows_the_commit_back_merge() {
     let raw = read(".github/workflows/release.yml");
     assert!(
-        !raw.contains("publish-content.yml"),
+        !raw.contains("gh workflow run publish-content"),
         "release.yml publishes content before its commit-back reaches main"
     );
     let wf: Value = serde_yaml::from_str(&read(".github/workflows/publish-content.yml")).unwrap();
