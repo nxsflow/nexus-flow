@@ -12,7 +12,10 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use common::{json, nxs, options, scratch, stderr, stdout};
+use common::{block_on, json, nxs, options, scratch, stderr, stdout};
+use nexus_flow_facade::{
+    ElsewhereKind, Engine, ItemKind, NewItem, NewStatusNote, NewTarget, NoteTarget,
+};
 use serde_json::{json, Value};
 
 /// A device with a repository in `repo/`, its data directory in `data/`.
@@ -78,6 +81,11 @@ impl Device {
             || Ok(options(&data)),
             &mut text.as_bytes(),
         )
+    }
+
+    fn engine(&self) -> Engine {
+        let setup = options(&self.base.join("data"));
+        block_on(Engine::open_with(&self.base.join("repo"), setup)).unwrap()
     }
 }
 
@@ -183,4 +191,37 @@ fn a_key_no_held_space_resolves_is_not_found() {
         assert_eq!(out.code, 1, "{}", stdout(&out));
         assert_eq!(kind(&out), "not_found", "{}", stdout(&out));
     }
+}
+
+#[test]
+fn the_engine_resolves_a_key_as_the_command_does() {
+    let device = Device::new("status-write-elsewhere-engine");
+    let second = device.init("second");
+    let ticket = device.create_in("second", "Shipped there");
+
+    let written = block_on(device.engine().status_write(NewStatusNote {
+        date: "2026-12-08".to_owned(),
+        time_zone: "Europe/Berlin".to_owned(),
+        since: "2026-12-07T05:00:00Z".to_owned(),
+        until: "2026-12-08T05:00:00Z".to_owned(),
+        headline: "Elsewhere".to_owned(),
+        items: vec![NewItem {
+            kind: ItemKind::Changed,
+            text: "Shipped there".to_owned(),
+            target: Some(NewTarget::ElsewhereKey {
+                kind: ElsewhereKind::RemoteTicket,
+                key: text(&ticket["key"]).to_owned(),
+            }),
+        }],
+        ..NewStatusNote::default()
+    }))
+    .unwrap();
+
+    let Some(NoteTarget::Elsewhere(e)) = &written.note.items[0].target else {
+        panic!("{:?}", written.note.items);
+    };
+    assert_eq!(
+        (e.space.as_str(), e.id.as_str()),
+        (second.as_str(), text(&ticket["id"]))
+    );
 }
