@@ -35,7 +35,9 @@ design, and components, and renders the suite story on the `nxsflow.com` homepag
   the test that generated it and held it to the binary left v2 with v1's crates (NXS-194), so
   nothing regenerates or checks it now. NXS-414 regenerates it from v2's `nxs`.
 - Changelog entries: the repo-root `release-notes.json` (prod embeds the stable ring, staging the
-  beta ring), plus `feed: /nxs/release-notes.json`.
+  beta ring), plus `feed: /nxs/release-notes.json`. The file is frozen at 0.225.0: nothing has
+  written it since the fragments stopped folding into it (NXS-357). A release's notes are now
+  `release-notes/X.Y.Z.md`, listed in `release-notes/index.json` (NXS-359, NXS-360).
 - Docs: `lib/docs.mjs`'s `BUILDING_BLOCKS` is the one list that drives them. A block reads up to
   two trees: its guide tree (`crates/<crate>/docs/guide/{en,de}/*.md`, the topics its binary's
   `guide` command serves) and its web documents (below). v2 ships no guide yet: v1's guide trees left

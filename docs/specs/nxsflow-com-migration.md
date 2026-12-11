@@ -137,6 +137,11 @@ The landing owns shell, design, and components; this repo delivers **data**. The
 - **Changelog:** `release-notes.json` stays the single feed (release bodies,
   self-update notes, web changelog) — served at `/nxs/release-notes.json`; prod
   shows the stable ring, staging previews beta (as today).
+  **Today (NXS-357, NXS-359, NXS-360):** it is the feed no longer. A release's GitHub body is
+  its curated notes, `release-notes/X.Y.Z.md`, listed in `release-notes/index.json`; the
+  self-update manifest carries a fixed line ("Beta-ring build." or "Stable release."). The
+  repo-root `release-notes.json` is frozen at 0.225.0, and only the web changelog and the
+  `/nxs/release-notes.json` upload still read it.
 - **Legacy links:** during the deprecation window the **old** distribution 301s
   `nxf.nxsflow.com/docs*` → `nxsflow.com/open-source/docs` (CloudFront function on
   the old distribution). The window ends at teardown.
@@ -154,7 +159,7 @@ The landing owns shell, design, and components; this repo delivers **data**. The
 **`nexus-flow` (`infra/`) — DONE, AND SINCE DELETED (`6j6v.sgfr`).** Everything in this
 paragraph happened; the tree it happened in is gone, and the stack it describes now lives in
 `nxsflow-landing-page` in the nxsflowcom accounts. The `NXS_{STAGING,PROD}_ACCOUNT_ID` secrets
-survive and still drive `release.yml`/`promote.yml`/`publish-content.yml`; the
+survive and still drive `release.yml` and `publish-content.yml`; the
 `NXS_<ENV>_LANDING_DISTRIBUTION_ARN` secrets were the cross-account pin and went with the tree,
 since same-account delivery does not need one. The CDK app slims down to the domain-less shape and
 renames (A7): `NxsGitHubDeploy-<env>` (trust anchor, one-time manual bootstrap per
@@ -221,7 +226,7 @@ untouched until step 9.
    **Done 2026-08-08 (`6j6v.hy2f`).** `NxfDistribution-<env>`, `NxfCert-<env>`,
    `NxfGitHubDeploy-<env>` and the `DelegatedSubdomain[Cert]-nxf[-staging]-nxsflow-com` stacks
    are deleted in both coding-agent accounts, with the hosted zones, CloudFront distributions
-   and ACM certificates; `release.yml`/`promote.yml` publish to the `nxs` chain only; the
+   and ACM certificates; the release workflows publish to the `nxs` chain only; the
    `NXF_*` account/zone secrets are deleted. The 301 window was **not** delivered (see §4,
    "Legacy links"). Still open: account suspension (owner) and the retained
    `nxf-<env>-artifacts-*` buckets that go with it.
