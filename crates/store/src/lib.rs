@@ -14,6 +14,7 @@ mod derived;
 pub mod device;
 pub mod device_account;
 pub mod device_join;
+pub mod genesis_text;
 mod git;
 pub mod goals;
 pub mod id;

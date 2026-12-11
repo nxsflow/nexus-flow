@@ -8,6 +8,7 @@
 import { nc } from "@nocentraldb/sdk";
 
 import { decisions } from "./decisions.ts";
+import { genesis } from "./genesis.ts";
 import { goals } from "./goals.ts";
 import { migration } from "./migration.ts";
 import { requests } from "./requests.ts";
@@ -55,4 +56,5 @@ export const model = nc.model({
   ...requests,
   ...migration,
   ...status,
+  ...genesis,
 });

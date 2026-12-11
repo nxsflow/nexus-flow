@@ -25,9 +25,10 @@
 
 use nexus_flow_facade::merge_gate::GitError;
 use nexus_flow_facade::{
-    ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError, Error, GoalError,
-    InitError, JoinError, KeyError, MemberError, MigrateError, Problem, RequestError, RootError,
-    SessionError, StatusError, SyncError, TicketError, WrongSpace,
+    ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError, Error,
+    GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MigrateError,
+    Problem, RequestError, RootError, SessionError, StatusError, SyncError, TicketError,
+    WrongSpace,
 };
 
 use crate::output::Format;
@@ -233,6 +234,7 @@ impl From<Error> for CliError {
             Error::Goal(goal) => goal_kind(goal),
             Error::Request(request) => request_kind(request),
             Error::Status(status) => status_kind(status),
+            Error::GenesisText(genesis) => genesis_text_kind(genesis),
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
@@ -283,6 +285,19 @@ fn status_kind(e: &StatusError) -> Kind {
         StatusError::Decision(decision) => decision_kind(decision),
         StatusError::Goal(goal) => goal_kind(goal),
         StatusError::Database { .. } => Kind::Io,
+    }
+}
+
+/// GENESIS in the space (RFC 0004): a step without a checkout is `no_workspace`, a file that is
+/// not text `validation`, a space the device does not hold yet `not_synced`, a write into a space
+/// of another kind its wrong-space code, and git or the database failing `io`.
+fn genesis_text_kind(e: &GenesisTextError) -> Kind {
+    match e {
+        GenesisTextError::NoCheckout => Kind::NoWorkspace,
+        GenesisTextError::NotUtf8 { .. } => Kind::Validation,
+        GenesisTextError::NotHeld { .. } => Kind::NotSynced,
+        GenesisTextError::WrongSpace(e) => wrong_space_kind(e),
+        GenesisTextError::Git | GenesisTextError::Database { .. } => Kind::Io,
     }
 }
 

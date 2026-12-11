@@ -27,6 +27,8 @@ fn status(unconfirmed: u64, refused: Vec<Refused>) -> Status {
         unconfirmed,
         synced_at: Some("2026-12-05T11:57:00Z".to_owned()),
         refused,
+        genesis: None,
+        warning: None,
     }
 }
 
@@ -92,6 +94,8 @@ fn without_a_relay_it_is_an_island_dimmed() {
         unconfirmed: 0,
         synced_at: None,
         refused: Vec::new(),
+        genesis: None,
+        warning: None,
     };
 
     let screen = island.pretty(&style(false, false));

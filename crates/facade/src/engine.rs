@@ -72,6 +72,7 @@ use nexus_flow_store::decisions::{
 };
 use nexus_flow_store::device::{RelayUrl, SettingsError, SignIn};
 use nexus_flow_store::device_join::DeviceJoinError;
+use nexus_flow_store::genesis_text::{self, GenesisTextError};
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
@@ -142,6 +143,8 @@ pub enum Error {
     Request(RequestError),
     /// A status draft was refused, or could not be read.
     Status(StatusError),
+    /// GENESIS could not be read from the repository space or written into it.
+    GenesisText(GenesisTextError),
     /// A session could not be ended: the engine is the device's, or its member's writes would be
     /// lost.
     SessionEnd(SessionError),
@@ -176,6 +179,7 @@ impl fmt::Display for Error {
             Error::Goal(e) => e.fmt(f),
             Error::Request(e) => e.fmt(f),
             Error::Status(e) => e.fmt(f),
+            Error::GenesisText(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
@@ -270,6 +274,12 @@ impl From<GoalError> for Error {
 impl From<RequestError> for Error {
     fn from(e: RequestError) -> Self {
         Error::Request(e)
+    }
+}
+
+impl From<GenesisTextError> for Error {
+    fn from(e: GenesisTextError) -> Self {
+        Error::GenesisText(e)
     }
 }
 
@@ -587,8 +597,22 @@ impl Engine {
     /// Waits until nothing in the open spaces is behind or unconfirmed, and reports the sync
     /// state. With `timeout`, a wait that outlasts it fails with what is still behind. Without a
     /// relay it fails at once: there is nothing to sync with.
+    ///
+    /// On an engine with a checkout, once nothing is behind, it runs the step from git into the
+    /// space that `nxs genesis copy` runs (RFC 0004, "When it is written"), so it merges onto the
+    /// newest body it can see, and waits again for what the step wrote; the status carries the
+    /// step's report, or its error, which fails no sync.
     pub async fn sync(&mut self, timeout: Option<Duration>) -> Result<SyncStatus, Error> {
-        Ok(sync::wait(&mut self.opened, timeout).await?)
+        let mut status = sync::wait(&mut self.opened, timeout).await?;
+        if self.opened.checkout().is_none() {
+            return Ok(status);
+        }
+        let copied = genesis_text::copy(&self.opened).await;
+        if matches!(&copied, Ok(c) if c.space == genesis_text::GenesisSpace::Written) {
+            status = sync::wait(&mut self.opened, timeout).await?;
+        }
+        status.genesis = Some(copied);
+        Ok(status)
     }
 
     /// The sync state of the member a command runs as, for the repository at or above

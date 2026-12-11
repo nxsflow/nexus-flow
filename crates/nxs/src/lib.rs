@@ -304,7 +304,14 @@ fn dispatch(
             cmd::session::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
         Command::Sync(args) => {
-            cmd::sync::run(dir, host, options, args).map(|r| (format.render(&r), 0))
+            return match cmd::sync::run(dir, host, options, args) {
+                Ok(status) => Outcome {
+                    stdout: format.render(&status).into_bytes(),
+                    stderr: status.warnings(format),
+                    code: 0,
+                },
+                Err(e) => e.outcome(format),
+            }
         }
         Command::SignIn(args) => {
             cmd::sign_in::run(dir, host, options, args).map(|r| (format.render(&r), 0))
@@ -312,7 +319,7 @@ fn dispatch(
         Command::SignOut => cmd::sign_out::run(dir, host, options).map(|r| (format.render(&r), 0)),
         Command::Prime => cmd::prime::run(dir, options).map(|r| (format.render(&r), 0)),
         Command::MergeGate(args) => cmd::merge_gate::run(dir, args, format),
-        Command::Genesis(command) => return cmd::genesis::run(dir, command, format),
+        Command::Genesis(command) => return cmd::genesis::run(dir, options, command, format),
         Command::ReleaseNotes(args) => return cmd::release_notes::run(args, format),
         Command::SelfUpdate(args) => cmd::self_update::run(args).map(|r| (format.render(&r), 0)),
         Command::Factory(command) => {

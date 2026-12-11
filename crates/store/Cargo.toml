@@ -22,6 +22,12 @@ serde_yaml = "0.9"
 # NoCentralDB's in-process relay, which the move runs on loopback for each run (RFC 0008, "The
 # run's own relay"; NXS-301), and which `testing::relay` and the store's tests sync through (NXS-228).
 ncdb-relay-server.workspace = true
+# GENESIS's file read and rendered as NoCentralDB renders a rich-text field, to compare its blocks
+# with the body's (RFC 0004, "From git into the space"; NXS-426): the core's public first document
+# from Markdown and its Markdown reading, at the SDK's pin. Its blocks are split with the same
+# CommonMark reading, through the workspace's pulldown-cmark.
+ncdb-core.workspace = true
+pulldown-cmark.workspace = true
 # The day a status note reports on, counted in an IANA time zone (RFC 0007, "Writing a note";
 # NXS-154). The bundled tzdb makes the day depend on the binary, not on the machine, so a draft is
 # the same everywhere.
