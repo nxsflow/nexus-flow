@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::{block_on, json, nxs, options, scratch, stdout};
+use nexus_flow_facade::testing::genesis::edit_in_space_at;
 use nexus_flow_facade::testing::relay::Relay;
 
 const GENESIS: &str = "factory/GENESIS.md";
@@ -132,4 +133,38 @@ fn nxs_sync_writes_genesis_and_prints_the_step_under_genesis() {
     assert_eq!(status["unconfirmed"], 0, "{status}");
     let copied = json(&repo.nxs(&["genesis", "copy"]));
     assert_eq!(copied["space"], "current");
+}
+
+#[test]
+fn the_report_says_when_an_edit_from_the_space_was_written_into_the_working_tree() {
+    let repo = Repo::new("genesis-copy-file");
+    repo.nxs(&["genesis", "copy"]);
+    let setup = options(&repo.base.join("data"));
+    block_on(edit_in_space_at(
+        &repo.repo(),
+        &setup.data,
+        setup.keys.clone(),
+        "We build nxs.",
+        "We build nexus-flow.",
+    ));
+
+    let out = repo.nxs(&["genesis", "copy", "--md"]);
+
+    assert!(
+        stdout(&out)
+            .contains("- factory/GENESIS.md: edits from the space written into the working tree\n"),
+        "{}",
+        stdout(&out)
+    );
+    assert_eq!(
+        fs::read_to_string(repo.repo().join(GENESIS)).unwrap(),
+        "# GENESIS\n\nWe build nexus-flow.\n"
+    );
+    let again = repo.nxs(&["genesis", "copy"]);
+    let text = stdout(&again);
+    assert!(
+        in_order(&text, &["space", "file", "path", "genesis"]),
+        "{text}"
+    );
+    assert_eq!(json(&again)["file"], "current");
 }

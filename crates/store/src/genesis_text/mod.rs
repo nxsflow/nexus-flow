@@ -1,7 +1,8 @@
 //! GENESIS in the repository space (RFC 0004, "GENESIS in the repository space"; NXS-426): one
 //! `genesisText` object per repository space, whose body is rich text. [`copy`] writes the base
 //! branch's `factory/GENESIS.md` into it, the whole file once and from then on the smallest edits
-//! of the blocks each change touches; [`read`] gives it to a reader, manufakt.io among them, with
+//! of the blocks each change touches, and writes edits made in the space into the working tree's
+//! file; [`read`] gives it to a reader, manufakt.io among them, with
 //! or without a checkout.
 //!
 //! The file on the base branch stays the truth: [`copy`] reads it from the local git, never from
@@ -10,6 +11,7 @@
 mod blocks;
 mod copy;
 mod error;
+mod file;
 mod read;
 mod render;
 mod source;
@@ -78,10 +80,36 @@ impl GenesisSpace {
     }
 }
 
-/// What [`copy`] reports: what the step did, and GENESIS as the space holds it afterwards.
+/// What the step from the space into the local file did (RFC 0004, "Output", `file`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenesisFile {
+    /// Edits made in the space were written into the working tree's file.
+    Written,
+    /// The working tree holds every edit made in the space, or there is none.
+    Current,
+    /// The working tree changed a block the space changed too; nothing written into that block.
+    LocalChanges,
+    /// Nothing compared: this member's git is behind the body's `commit`, or there is no body.
+    Skipped,
+}
+
+impl GenesisFile {
+    /// The state's name, as JSON writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GenesisFile::Written => "written",
+            GenesisFile::Current => "current",
+            GenesisFile::LocalChanges => "local_changes",
+            GenesisFile::Skipped => "skipped",
+        }
+    }
+}
+
+/// What [`copy`] reports: what each step did, and GENESIS as the space holds it afterwards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Copied {
     pub space: GenesisSpace,
+    pub file: GenesisFile,
     /// `None` when the space holds no GENESIS.
     pub genesis: Option<Genesis>,
 }

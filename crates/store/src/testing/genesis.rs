@@ -57,3 +57,18 @@ pub async fn set_role(opened: &Opened, role: &str) {
         .await
         .expect("the role is written");
 }
+
+/// [`edit_in_space`], on the repository at or above `repository`, opened with the device's
+/// database in `data` and its `keys`: for the tests of the crates that cannot name an [`Opened`].
+pub async fn edit_in_space_at(
+    repository: &std::path::Path,
+    data: &crate::data_dir::DataDir,
+    keys: crate::open::DeviceKeys,
+    quote: &str,
+    replacement: &str,
+) {
+    let opened = crate::opened::repository(repository, data, keys)
+        .await
+        .expect("the repository opens");
+    edit_in_space(&opened, quote, replacement).await;
+}

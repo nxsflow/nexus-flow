@@ -1,6 +1,7 @@
 //! `nxs genesis copy` (RFC 0004, "GENESIS in the repository space", "Output"): runs the step from
 //! git into the space through `Engine::genesis_copy` and prints what it did, with the body's
-//! fields and without its text. `nxs sync` prints the same report under `genesis`.
+//! fields and without its text, and whether edits made in the space were written into the
+//! working tree's file. `nxs sync` prints the same report under `genesis`.
 
 use std::path::Path;
 
@@ -18,6 +19,7 @@ const PATH: &str = "factory/GENESIS.md";
 #[derive(Debug, Serialize)]
 pub struct Report {
     space: &'static str,
+    file: &'static str,
     path: &'static str,
     /// `null` when the space holds no GENESIS.
     genesis: Option<Fields>,
@@ -47,6 +49,7 @@ impl From<&GenesisCopied> for Report {
     fn from(copied: &GenesisCopied) -> Self {
         Report {
             space: copied.space.as_str(),
+            file: copied.file.as_str(),
             path: PATH,
             genesis: copied.genesis.as_ref().map(Fields::from),
         }
@@ -67,8 +70,18 @@ impl From<&Genesis> for Fields {
 }
 
 impl Render for Report {
+    /// One line for the space, and one more when edits from the space were written into the
+    /// working tree, so an agent is not surprised by a change it did not make (RFC 0004,
+    /// "Output").
     fn markdown(&self) -> String {
-        match &self.genesis {
+        let written = match self.file {
+            "written" => format!("- {PATH}: edits from the space written into the working tree\n"),
+            "local_changes" => format!(
+                "- {PATH}: the working tree changed a block the space changed too; that block was left as it is\n"
+            ),
+            _ => String::new(),
+        };
+        let space = match &self.genesis {
             Some(g) => format!(
                 "- {PATH} in the space: {}, from `{}` ({})\n",
                 self.space,
@@ -79,6 +92,7 @@ impl Render for Report {
                 "- {PATH} in the space: {}; the space holds no GENESIS\n",
                 self.space
             ),
-        }
+        };
+        space + &written
     }
 }

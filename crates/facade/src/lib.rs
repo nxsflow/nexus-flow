@@ -41,7 +41,7 @@ pub use nexus_flow_store::device_join::{
     DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining,
 };
 pub use nexus_flow_store::genesis_text::{
-    Copied as GenesisCopied, Genesis, GenesisSpace, GenesisTextError,
+    Copied as GenesisCopied, Genesis, GenesisFile, GenesisSpace, GenesisTextError,
 };
 pub use nexus_flow_store::goals::{
     Goal, GoalDetail, GoalEdit, GoalError, GoalFilter, GoalPlace, GoalStatus, GoalTicket, NewGoal,

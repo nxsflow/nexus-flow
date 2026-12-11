@@ -10,10 +10,20 @@
 //! is left alone too; any other region takes the new file's blocks, so a block edited in the space
 //! and changed differently on the base branch takes the base branch's form.
 
+use std::ops::Range;
+
 use pulldown_cmark::{Event, Options, Parser};
 
 /// The top-level blocks of `markdown`, each without the newlines around it.
 pub(crate) fn blocks(markdown: &str) -> Vec<String> {
+    ranges(markdown)
+        .into_iter()
+        .map(|r| markdown[r].to_owned())
+        .collect()
+}
+
+/// Where each top-level block of `markdown` stands in it, without the newlines around it.
+pub(crate) fn ranges(markdown: &str) -> Vec<Range<usize>> {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut out = Vec::new();
@@ -30,29 +40,34 @@ pub(crate) fn blocks(markdown: &str) -> Vec<String> {
             Event::End(_) => {
                 depth -= 1;
                 if depth == 0 {
-                    push(&mut out, &markdown[start..range.end]);
+                    push(&mut out, markdown, start..range.end);
                 }
             }
-            _ if depth == 0 => push(&mut out, &markdown[range]),
+            _ if depth == 0 => push(&mut out, markdown, range),
             _ => {}
         }
     }
     out
 }
 
-fn push(out: &mut Vec<String>, block: &str) {
-    let block = block.trim_matches('\n');
-    if !block.is_empty() {
-        out.push(block.to_owned());
+fn push(out: &mut Vec<Range<usize>>, markdown: &str, range: Range<usize>) {
+    let text = &markdown[range.clone()];
+    let start = range.start + (text.len() - text.trim_start_matches('\n').len());
+    let end = range.end - (text.len() - text.trim_end_matches('\n').len());
+    if start < end {
+        out.push(start..end);
     }
 }
 
-/// One region of the body to replace: the body's blocks `start..end` become `blocks`.
+/// One region of the body to replace: the body's blocks `start..end` become `blocks`. `clean`
+/// when the body still holds the region as the old side had it; otherwise the body changed it
+/// too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Hunk {
     pub(crate) start: usize,
     pub(crate) end: usize,
     pub(crate) blocks: Vec<String>,
+    pub(crate) clean: bool,
 }
 
 /// The regions of `body` the change from `old` to `new` rewrites, in document order.
@@ -88,6 +103,7 @@ pub(crate) fn merge(old: &[String], body: &[String], new: &[String]) -> Vec<Hunk
                 start: previous.2,
                 end: b,
                 blocks: new_region.to_vec(),
+                clean: body_region == old_region,
             });
         }
         previous = next;
@@ -203,6 +219,7 @@ mod tests {
             vec![Hunk {
                 start: 1,
                 end: 2,
+                clean: true,
                 blocks: v(&["B2"])
             }]
         );
@@ -226,6 +243,7 @@ mod tests {
             vec![Hunk {
                 start: 0,
                 end: 1,
+                clean: true,
                 blocks: v(&["A-git"])
             }]
         );
@@ -248,6 +266,7 @@ mod tests {
             vec![Hunk {
                 start: 1,
                 end: 2,
+                clean: false,
                 blocks: v(&["B-git"])
             }]
         );
