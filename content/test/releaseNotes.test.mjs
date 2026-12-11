@@ -159,3 +159,21 @@ test("assemble.mjs publishes the newest releases of release-notes/, per ring", (
     }
   }
 });
+
+test("no website or release publish step reads the repository-root release-notes.json", () => {
+  // Nothing writes it since NXS-357; a step that still read or uploaded it would publish a
+  // changelog frozen at 0.225.0 (NXS-435).
+  const readers = [
+    "content/assemble.mjs",
+    "content/lib/content.mjs",
+    "content/lib/releaseNotes.mjs",
+    "content/data/story.mjs",
+    ".github/scripts/publish-release.sh",
+    ".github/workflows/publish-content.yml",
+    ".github/workflows/content-ci.yml",
+  ];
+  for (const file of readers) {
+    const text = fs.readFileSync(path.join(repoRoot, file), "utf8");
+    assert.ok(!/(?<![\w/-])release-notes\.json/.test(text), `${file} still names release-notes.json`);
+  }
+});
