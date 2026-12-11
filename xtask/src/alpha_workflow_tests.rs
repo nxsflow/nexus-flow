@@ -5,43 +5,16 @@
 //! that `NXF_MINISIGN_PUBKEY` is set and well-formed, without reading the secret key. Only a real
 //! alpha signs with the release key.
 
-use std::path::Path;
-
 use serde_yaml::Value;
 
+use crate::workflow_test_helpers::{
+    env_text, run_blocks_bash_refuses, step_running, steps, text, workflow, DRY, NOT_DRY,
+    RELEASE_SECRETS,
+};
+
 fn alpha() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/alpha.yml");
-    let body = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-    serde_yaml::from_str(&body).unwrap()
+    workflow("alpha.yml")
 }
-
-fn text(v: &Value) -> String {
-    v.as_str().unwrap_or_default().to_string()
-}
-
-fn steps(job: &Value) -> Vec<Value> {
-    job["steps"].as_sequence().cloned().unwrap_or_default()
-}
-
-fn env_text(v: &Value) -> String {
-    serde_yaml::to_string(&v["env"]).unwrap_or_default()
-}
-
-/// The index and step of the first step of `job` whose `run` contains `needle`.
-fn step_running(job: &Value, needle: &str) -> Option<(usize, Value)> {
-    steps(job)
-        .into_iter()
-        .enumerate()
-        .find(|(_, s)| text(&s["run"]).contains(needle))
-}
-
-const NOT_DRY: &str = "needs.meta.outputs.dry_run != 'true'";
-const DRY: &str = "needs.meta.outputs.dry_run == 'true'";
-
-const RELEASE_SECRETS: &[&str] = &[
-    "secrets.NXF_MINISIGN_PRIVATE_KEY",
-    "secrets.NXF_MINISIGN_KEY_PASSWORD",
-];
 
 #[test]
 fn a_dry_run_makes_a_throwaway_key_pair_in_meta() {
@@ -195,34 +168,7 @@ fn every_run_checks_the_release_public_key_is_well_formed() {
 
 #[test]
 fn every_run_block_is_valid_bash() {
-    let wf = alpha();
-    let dir = std::env::temp_dir().join(format!("alpha-yml-bash-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut broken = Vec::new();
-    for (id, job) in wf["jobs"].as_mapping().unwrap() {
-        for (i, s) in steps(job).into_iter().enumerate() {
-            let run = text(&s["run"]);
-            if run.is_empty() {
-                continue;
-            }
-            let file = dir.join(format!("{}-{i}.sh", text(id)));
-            std::fs::write(&file, &run).unwrap();
-            let out = std::process::Command::new("bash")
-                .arg("-n")
-                .arg(&file)
-                .output()
-                .unwrap();
-            if !out.status.success() {
-                broken.push(format!(
-                    "{} step {i} ({}): {}",
-                    text(id),
-                    text(&s["name"]),
-                    String::from_utf8_lossy(&out.stderr)
-                ));
-            }
-        }
-    }
-    let _ = std::fs::remove_dir_all(&dir);
+    let broken = run_blocks_bash_refuses(&alpha());
     assert!(broken.is_empty(), "{broken:#?}");
 }
 

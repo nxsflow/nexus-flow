@@ -45,6 +45,8 @@ mod set_version;
 mod truth;
 mod verify_tag;
 mod version;
+#[cfg(test)]
+mod workflow_test_helpers;
 
 use std::path::PathBuf;
 
