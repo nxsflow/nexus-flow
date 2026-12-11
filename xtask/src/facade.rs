@@ -18,8 +18,8 @@
 //! **Trigger:** runs on PRs, `main`, and `v*` tags. On an ordinary feature PR the workspace
 //! version equals the last tag (axis `None`) → report-only; the fail-closed gate fires on the
 //! version-bump (release-prep) PR and on the tag, where the bump axis is known — i.e. it is
-//! coupled to the bump axis, the changelog-side mirror being
-//! `changelog::enforce_facade_breaking_axis` (nexus-flow-aye.15).
+//! coupled to the bump axis, the fragment-side mirror being `changes::before_version_set`, which
+//! refuses a `facade: breaking` fragment on a patch bump (nexus-flow-aye.15).
 //!
 //! **musl / no-network:** the baseline is a LOCAL git tag (`--baseline-rev`), so no network and
 //! no crates.io are needed at check time (`publish = false` / §14 TB-8); CI only needs network to
@@ -35,7 +35,7 @@ use crate::version::{semver_components, workspace_version};
 /// One consumed library surface: the cargo package the SemVer gate diffs, and the source directory
 /// a PR diff touches when it changes that surface. The two live together because they are two
 /// spellings of one fact — which code is a shipped library API — and the two gates that need them
-/// (`semver_check` here, `changelog::check`'s explicit-verdict rule) must never disagree about the
+/// (`semver_check` here, `changes::check`'s explicit-verdict rule) must never disagree about the
 /// membership of that set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConsumedSurface {

@@ -1,7 +1,7 @@
 //! What NXS-410 asks of the CI workflows, read from the files GitHub runs: a push run skips every
 //! job on a tree a green, full pull_request run already tested (A), the hosted macOS lane runs once
 //! per change (C), the small pull-request checks are one job (D), and a docs-only change skips the
-//! long jobs at job level (E).
+//! long jobs at job level (E). NXS-436 retires v1's root feed and the check that read it.
 
 use std::path::{Path, PathBuf};
 
@@ -210,11 +210,33 @@ fn the_small_pull_request_checks_are_one_job() {
     for command in [
         "cargo xtask commit-roles",
         "cargo xtask changes check",
-        "cargo xtask changelog rerender --check",
         "cargo xtask facade semver-check",
     ] {
         assert!(runs.contains(command), "pr-checks runs no `{command}`");
     }
+}
+
+/// NXS-436: v1's feed at the repository root and the xtask changelog that read it are gone, and
+/// no PR check reads it. v1's history stays readable in `release-notes/v1.json` (NXS-435).
+#[test]
+fn v1s_root_feed_and_its_xtask_changelog_are_retired() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for gone in ["release-notes.json", "xtask/src/changelog.rs"] {
+        assert!(!root.join(gone).exists(), "{gone} is retired");
+    }
+    assert!(
+        root.join("release-notes/v1.json").exists(),
+        "v1's history stays readable in release-notes/v1.json"
+    );
+    let wf = workflow("pr-checks.yml");
+    let runs: String = steps(&wf["jobs"]["pr-checks"])
+        .iter()
+        .map(|s| text(&s["run"]) + "\n")
+        .collect();
+    assert!(
+        !runs.contains("cargo xtask changelog"),
+        "pr-checks still runs v1's changelog"
+    );
 }
 
 #[test]

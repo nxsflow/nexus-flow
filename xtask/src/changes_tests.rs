@@ -258,7 +258,6 @@ fn what_ships_needs_a_fragment() {
         "xtask/src/fragments.rs",
         "xtask/src/facade.rs",
         "release/platforms",
-        "release-notes.json",
         ".cargo/config.toml",
     ] {
         let dir = pr_touching(&[shipping]);

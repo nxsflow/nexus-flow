@@ -6,7 +6,6 @@ mod alpha_notes;
 #[cfg(test)]
 mod alpha_workflow_tests;
 mod cache;
-mod changelog;
 mod changes;
 mod channels;
 #[cfg(test)]
@@ -167,9 +166,6 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// The release-notes.json feed.
-    #[command(subcommand)]
-    Changelog(ChangelogCmd),
     /// Change fragments under `changes/`: their schema and the `changes` PR check (NXS-357).
     #[command(subcommand)]
     Changes(ChangesCmd),
@@ -364,26 +360,6 @@ enum ChangesCmd {
     Validate,
 }
 
-#[derive(Subcommand, Debug)]
-enum ChangelogCmd {
-    /// Render the notes for a version from the feed (inherits from the more-stable ring).
-    Show {
-        version: String,
-        channel: String,
-        lang: String,
-    },
-    /// Render the consolidated migration guide for a major version in `lang` (markdown).
-    MigrationGuide { major: u64, lang: String },
-    /// Re-derive every entry's stored `notes` from its own `items`, and report which entries were
-    /// out of step. `notes` is what `show` — and so the GitHub release body — serves verbatim, so
-    /// an entry whose prose was corrected in `items` alone still ships the old text. `--check`
-    /// reports without writing.
-    Rerender {
-        #[arg(long)]
-        check: bool,
-    },
-}
-
 /// The workspace root is the current working directory: `cargo xtask` runs from the repo
 /// root, and CI checks out there too.
 fn workspace_root() -> PathBuf {
@@ -397,8 +373,7 @@ fn main() -> Result<()> {
         Command::Version(VersionCmd::Set { version }) => {
             // Check the fragments BEFORE mutating any manifest, so a malformed fragment or a
             // facade break on a patch bump can't leave the version half-bumped on disk. The
-            // fragments stay in changes/: the release notes are drafted from them (NXS-359), and
-            // nothing folds them into release-notes.json any more (NXS-357).
+            // fragments stay in changes/: the release notes are drafted from them (NXS-359).
             changes::before_version_set(&root, &version)?;
             version::set(&root, &version)?;
             println!("version set to {version}");
@@ -531,7 +506,6 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Command::Changelog(cmd) => run_changelog(&root, cmd)?,
         Command::Changes(ChangesCmd::Check { base, labels }) => {
             let labels: Vec<String> = labels
                 .split(',')
@@ -625,49 +599,6 @@ fn main() -> Result<()> {
             open_prs,
             keep_tag,
         }) => cache::run_sweep(&caches, &branches, &open_prs, keep_tag)?,
-    }
-    Ok(())
-}
-
-fn run_changelog(root: &std::path::Path, cmd: ChangelogCmd) -> Result<()> {
-    use changelog::{Channel, Lang};
-    match cmd {
-        ChangelogCmd::Show {
-            version,
-            channel,
-            lang,
-        } => {
-            let out = changelog::show(
-                root,
-                &version,
-                Channel::parse(&channel)?,
-                Lang::parse(&lang)?,
-            )?;
-            println!("{out}");
-        }
-        ChangelogCmd::Rerender { check } => {
-            let drifted = changelog::rerender(root, check)?;
-            if drifted.is_empty() {
-                println!("changelog rerender: every entry's notes match its items");
-            } else if check {
-                anyhow::bail!(
-                    "these feed entries' `notes` no longer render from their `items`: {}. \
-                     Run `cargo xtask changelog rerender` to re-derive them.",
-                    drifted.join(", ")
-                );
-            } else {
-                println!(
-                    "changelog rerender: re-derived {} entr{} ({})",
-                    drifted.len(),
-                    if drifted.len() == 1 { "y" } else { "ies" },
-                    drifted.join(", ")
-                );
-            }
-        }
-        ChangelogCmd::MigrationGuide { major, lang } => {
-            let out = changelog::migration_guide(root, major, Lang::parse(&lang)?)?;
-            println!("{out}");
-        }
     }
     Ok(())
 }
