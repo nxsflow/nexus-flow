@@ -25,9 +25,12 @@ use ncdb_relay_server::local::{Options, TestRelay};
 use nexus_flow_store::model::LOCK;
 use nocentraldb::{Connection, Db, OpenOptions};
 
-/// How many times D writes and E opens. Under NoCentralDB 0.4.0-beta.2 every round stalled; under
-/// 0.5.0-beta.1 only some do, and three rounds often had none (NXS-438).
-const ROUNDS: usize = 10;
+/// How many times D writes and E opens, at most: the test stops at the first round that stalls.
+/// Under NoCentralDB 0.4.0-beta.2 every round stalled. Under 0.5.0-beta.1 only some do (NXS-438):
+/// with three rounds, 5 of 15 local runs had none stall, so one round misses with probability
+/// about (5/15)^(1/3) = 0.69, and 20 rounds all miss with probability about 0.69^20 = 0.0006,
+/// under 0.1% of runs. Later rounds stall more often than early ones, so that is an upper bound.
+const ROUNDS: usize = 20;
 
 #[test]
 fn a_database_opened_while_another_handle_syncs_keeps_counting_confirmed_changes() {
@@ -57,10 +60,11 @@ fn a_database_opened_while_another_handle_syncs_keeps_counting_confirmed_changes
         });
         if !synced {
             stalled.push((round, e.sync().current()));
+            break;
         }
     }
-    // Some rounds stall, which rounds varies from run to run; one is enough to pin it, and
-    // NXS-320's fix makes none stall.
+    // Which round stalls first varies from run to run; one is enough to pin it, and NXS-320's
+    // fix makes none stall.
     assert!(!stalled.is_empty(), "no round stalled: NXS-320 is fixed");
     assert!(stalled.iter().all(|(_, status)| {
         status.connection == Connection::Connected && status.unconfirmed > 0
