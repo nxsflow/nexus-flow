@@ -8,7 +8,7 @@ use std::path::Path;
 use clap::{Args, Subcommand};
 use nexus_flow_facade::genesis::{FileReport, GenesisError, Report, PATH};
 use nexus_flow_facade::install::codeowners;
-use nexus_flow_facade::{Engine, Problem, RootError};
+use nexus_flow_facade::{DataDirError, Engine, Options, Problem, RootError};
 use serde::Serialize;
 
 use crate::cmd::factory::list;
@@ -22,6 +22,8 @@ use crate::Outcome;
 pub enum GenesisCommand {
     /// Write factory/GENESIS.md from the template where none exists; never overwrite one.
     Create(CreateArgs),
+    /// Write the base branch's factory/GENESIS.md into the repository space, as changes.
+    Copy,
 }
 
 /// The flags of `nxs genesis create`.
@@ -56,9 +58,26 @@ struct File {
     found: Option<String>,
 }
 
-/// Runs `nxs genesis <command>` in `dir`, printed in `format`.
-pub fn run(dir: &Path, command: GenesisCommand, format: Format) -> Outcome {
-    let GenesisCommand::Create(args) = command;
+/// Runs `nxs genesis <command>` in `dir`, printed in `format`. Only `copy` opens the database.
+pub fn run(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    command: GenesisCommand,
+    format: Format,
+) -> Outcome {
+    let args = match command {
+        GenesisCommand::Create(args) => args,
+        GenesisCommand::Copy => {
+            return match crate::cmd::genesis_copy::run(dir, options) {
+                Ok(report) => Outcome {
+                    stdout: format.render(&report).into_bytes(),
+                    stderr: Vec::new(),
+                    code: 0,
+                },
+                Err(e) => e.outcome(format),
+            }
+        }
+    };
     let report = match Engine::genesis_create(dir, args.update) {
         Ok(report) => report,
         Err(e) => return CliError::from(e).outcome(format),

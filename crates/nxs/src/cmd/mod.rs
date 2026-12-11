@@ -5,6 +5,7 @@ pub mod decision;
 pub mod device;
 pub mod factory;
 pub mod genesis;
+pub mod genesis_copy;
 pub mod goal;
 pub mod init;
 pub mod member;

@@ -20,10 +20,11 @@ use nexus_flow_facade::{
 use serde::Serialize;
 
 use crate::block_on::block_on;
+use crate::cmd::genesis_copy;
 use crate::error::{CliError, Kind};
 use crate::manufaktio::relay::RelayToken;
 use crate::manufaktio::{Host, Stage};
-use crate::output::{Render, Style};
+use crate::output::{Format, Render, Style};
 
 mod pretty;
 
@@ -69,6 +70,23 @@ pub struct Status {
     /// The spaces whose changes the relay refused, such as a space whose creator the relay does
     /// not allow; empty when it refused nothing (NXS-228).
     refused: Vec<Refused>,
+    /// The step from git into the space (RFC 0004, "Output"): absent when the step did not run,
+    /// `null` when it failed, which `warning` then says on stderr.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    genesis: Option<Option<genesis_copy::Report>>,
+    #[serde(skip)]
+    warning: Option<String>,
+}
+
+impl Status {
+    /// The warning a failed step from git into the space prints on stderr, in `format`.
+    pub fn warnings(&self, format: Format) -> Vec<u8> {
+        self.warning
+            .iter()
+            .map(|w| format.warning(w))
+            .collect::<String>()
+            .into_bytes()
+    }
 }
 
 /// One space whose changes the relay refused.
@@ -219,6 +237,14 @@ impl From<SyncStatus> for Status {
                     changes: r.changes,
                 })
                 .collect(),
+            genesis: status
+                .genesis
+                .as_ref()
+                .map(|step| step.as_ref().ok().map(genesis_copy::Report::from)),
+            warning: match &status.genesis {
+                Some(Err(e)) => Some(format!("GENESIS was not written into the space: {e}")),
+                _ => None,
+            },
         }
     }
 }
@@ -254,6 +280,7 @@ impl Render for Status {
             .chain([unconfirmed, synced])
             .chain(refused)
             .map(|line| format!("- {line}\n"))
+            .chain(self.genesis.iter().flatten().map(Render::markdown))
             .collect()
     }
 

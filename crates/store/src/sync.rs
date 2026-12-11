@@ -27,6 +27,7 @@ use nocentraldb::{Connection, SpaceModel};
 
 use crate::data_dir::DataDir;
 use crate::device::{DeviceSettings, Manufaktio, RelayUrl, SettingsError, SignIn};
+use crate::genesis_text::{Copied, GenesisTextError};
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::{RunAs, SessionFiles};
 use crate::open::{DeviceKeys, InitError, Network};
@@ -58,6 +59,10 @@ pub struct SyncStatus {
     /// The spaces whose changes the relay refused, such as a space a relay that does not allow
     /// its creator refused with `not_allowed`; empty when the relay refused nothing.
     pub refused: Vec<SpaceRefused>,
+    /// What the step from git into the space did, which a sync runs after it pulled (RFC 0004,
+    /// "When it is written"): `None` when it did not run, such as for a status read from the local
+    /// database alone, and an error when it failed, which fails no sync.
+    pub genesis: Option<Result<Copied, GenesisTextError>>,
 }
 
 /// Changes of one space that the relay refused, by the relay's code. They stay on this device
@@ -452,6 +457,7 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
         unconfirmed: opened.db().sync().current().unconfirmed,
         synced_at: settings.synced_at,
         refused: refused(opened),
+        genesis: None,
     })
 }
 

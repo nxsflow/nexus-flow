@@ -72,7 +72,7 @@ use nexus_flow_store::decisions::{
 };
 use nexus_flow_store::device::{RelayUrl, SettingsError, SignIn};
 use nexus_flow_store::device_join::DeviceJoinError;
-use nexus_flow_store::genesis_text::GenesisTextError;
+use nexus_flow_store::genesis_text::{self, GenesisTextError};
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
@@ -597,8 +597,22 @@ impl Engine {
     /// Waits until nothing in the open spaces is behind or unconfirmed, and reports the sync
     /// state. With `timeout`, a wait that outlasts it fails with what is still behind. Without a
     /// relay it fails at once: there is nothing to sync with.
+    ///
+    /// On an engine with a checkout, once nothing is behind, it runs the step from git into the
+    /// space that `nxs genesis copy` runs (RFC 0004, "When it is written"), so it merges onto the
+    /// newest body it can see, and waits again for what the step wrote; the status carries the
+    /// step's report, or its error, which fails no sync.
     pub async fn sync(&mut self, timeout: Option<Duration>) -> Result<SyncStatus, Error> {
-        Ok(sync::wait(&mut self.opened, timeout).await?)
+        let mut status = sync::wait(&mut self.opened, timeout).await?;
+        if self.opened.checkout().is_none() {
+            return Ok(status);
+        }
+        let copied = genesis_text::copy(&self.opened).await;
+        if matches!(&copied, Ok(c) if c.space == genesis_text::GenesisSpace::Written) {
+            status = sync::wait(&mut self.opened, timeout).await?;
+        }
+        status.genesis = Some(copied);
+        Ok(status)
     }
 
     /// The sync state of the member a command runs as, for the repository at or above
