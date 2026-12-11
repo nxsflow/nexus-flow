@@ -31,7 +31,10 @@ The branch exists already: the cut of the line's first beta created it. **Its na
 load-bearing: exactly `release/<major>.<minor>`, digits only.** `ci.yml` and `pr-checks.yml`
 trigger on `release/[0-9]+.[0-9]+`, and `verify-tag` holds every beta and stable tag to
 `origin/release/X.Y` (V3), so a typo (`release/v0.700`, `release/0.700.0`) is a branch the gates
-ignore and a tag the release refuses.
+ignore and a tag the release refuses. The ruleset "release branches" protects every `release/*`
+like `main` (NXS-433): no deletion, no force-push, every change through a pull request with the
+code owners' review, and the required checks, which are not enforced when the cut creates the
+branch.
 
 Every push to a line runs the same gates as `main`, both test profiles included: the `(release)`
 test steps are skipped on the pull-request event only (6j6v.6e0e). That push run is what the
@@ -44,9 +47,10 @@ For each active line `X.Y` (current first, then the previous ones):
 1. **Land the fix on `main`** first: a normal PR with a fragment of type `security`, and
    `facade:` if it touches a consumed surface (`changes/README.md`). `main` is always fixed
    forward.
-2. **Set the patch version on the line.** `cargo xtask cut X.Y.Z+1 --push` sets the workspace
-   version on the head of `release/X.Y`, which must equal `origin`'s, in a worktree of its own, and
-   pushes it. `main` needs no raise for a patch.
+2. **Set the patch version on the line.** `cargo xtask cut X.Y.Z+1` sets the workspace version on
+   the head of `release/X.Y`, which must equal `origin`'s, in a worktree of its own. `release/*`
+   takes every change through a pull request (NXS-433), so the version commit goes to the line in
+   a PR, as `docs/runbooks/release.md` shows. `main` needs no raise for a patch.
 3. **Carry the fix to the line.** Branch off `release/X.Y`, cherry-pick the fix with its fragment
    (`git cherry-pick -x <sha>`), resolve any drift, and open a PR **targeting `release/X.Y`**. The
    line's gates run on the PR. A backport is a patch, so the facade must not break: the

@@ -10,7 +10,7 @@ design behind it is `docs/specs/release-management.md` §5.5; the decisions are 
 | ------ | ------------------ | ------------- | ----------------------------------------------- | --------------------------------------------------------------------------------- |
 | alpha  | `vX.Y.Z-alpha.N`   | `main`        | `alpha.yml`, after each merge that ships        | a GitHub prerelease with the archives; no S3 channel, so `nxs self-update` never offers it |
 | beta   | `vX.Y.Z-beta.N`    | `release/X.Y` | pm, after the owner approved the beta's package | S3 channel `beta` and a GitHub prerelease                                         |
-| stable | `vX.Y.Z`           | `release/X.Y` | the owner, after confirming the stable's notes  | S3 channel `stable` and the latest GitHub release                                 |
+| stable | `vX.Y.Z`           | `release/X.Y` | the owner (admins only), after confirming the stable's notes | S3 channel `stable` and the latest GitHub release                                 |
 
 `main` keeps producing alphas. A minor line `X.Y` is stabilised on its branch `release/X.Y`, so a
 stable holds exactly the product code of its last beta. Every beta and stable is built from its
@@ -48,6 +48,9 @@ The notes of a version are one file, `release-notes/X.Y.Z.md`, from its first be
 
    `release.yml` reads the verdict of the `ci.yml` run for the tagged commit and never tests the
    tree itself (the `ci-green` gate), so a tag pushed before that run is green fails the release.
+   Only the team `release-agents`, the agent account pm runs as, can create a beta tag, and nobody
+   can move or delete one (NXS-433): a beta that fails is followed by the next number, never
+   re-tagged.
 9. **pm watches the run** (below) and reports the result on the package's ticket.
 10. **The owner merges the commit-back PR** (below).
 11. **Dogfood.** `nxs self-update --channel beta`.
@@ -63,13 +66,26 @@ The notes of a version are one file, `release-notes/X.Y.Z.md`, from its first be
 - **The package, the approval and the tag** follow steps 3 to 10 above, without a cut and without
   the raise of `main`; the dry run runs on `release/X.Y`.
 
-A PR against `release/X.Y` waits for the owner like a PR against `main`; only the notes PR of an
-approved beta is pm's to merge.
+`release/*` is protected like `main` (NXS-433): every change reaches it through a pull request
+with the same required checks, and a PR against `release/X.Y` waits for the owner like a PR against
+`main`; only the notes PR of an approved beta is pm's to merge. The cut creates the branch itself,
+since the required checks are not enforced when a branch is created.
 
 ## A patch line, `X.Y.Z` with `Z > 0`
 
-`cargo xtask cut X.Y.Z --push` sets the version on the head of the existing `release/X.Y`, which
-must equal `origin`'s; `main` needs no raise. Its betas and its stable then follow this runbook. A
+`cargo xtask cut X.Y.Z` sets the version on the head of the existing `release/X.Y`, which must
+equal `origin`'s, in a commit on the local branch; `main` needs no raise. `release/*` takes every
+change through a pull request, like `main` (NXS-433), so pm pushes that commit to a branch of its
+own and opens a PR against `release/X.Y`, which changes `Cargo.toml` and `Cargo.lock`, so the owner
+merges it:
+
+```bash
+cargo xtask cut X.Y.Z
+git push origin release/X.Y:refs/heads/set-version-X.Y.Z
+# open the PR set-version-X.Y.Z → release/X.Y; once it is merged, reset the local branch:
+git fetch origin && git branch -f release/X.Y origin/release/X.Y
+```
+ Its betas and its stable then follow this runbook. A
 security backport to an older line is `docs/specs/maintenance-and-backports.md`.
 
 ## The stable, `X.Y.Z`

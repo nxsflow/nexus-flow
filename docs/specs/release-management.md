@@ -119,7 +119,7 @@ cargo xtask next-version [--beta]    # the next alpha (or beta) tag of a commit,
 cargo xtask changes check origin/main    # PR gate: a new fragment when the PR ships something,
                                          # the schema of every fragment, the `facade:` verdict
 cargo xtask draft-notes X.Y.Z [--stable] # draft release-notes/X.Y.Z.md from the fragments
-cargo xtask cut X.Y.Z [--from <sha>] [--push]   # create release/X.Y, or set a patch version on it
+cargo xtask cut X.Y.Z [--from <sha>] [--push]   # create release/X.Y, or set a patch version for it
 cargo xtask verify-tag --tag <tag> --commit <sha>   # may this beta or stable tag be published?
 cargo xtask promotion-check X.Y.Z    # the promotion conditions of a stable, as a Markdown table
 cargo xtask commit-back --tag <tag> --date <day>    # what a published beta or stable writes to main
@@ -167,7 +167,9 @@ cargo xtask facade baseline          # print the resolved baseline tag + bump ax
 - **Release = a tag on the release branch.** A beta or stable tag sits on `release/X.Y`, and
   `verify-tag` (§5.5) holds it to its branch, its version and, for a stable, its last beta's
   product code — fail-closed, before the build runs. `main` carries `X.(Y+1).0` once `X.Y` is cut,
-  so its alphas sort above the line. Beta and stable tags are admins-only (NXS-423).
+  so its alphas sort above the line. Only the team `release-agents` (the agent account pm runs as)
+  creates a beta tag, and nobody moves or deletes one; stable tags are admins only. `release/*` is
+  protected like `main` (NXS-423, NXS-433).
 - Pre-1.0: MINOR may break (the usual 0.x convention); from 1.0 on, strict SemVer. The
   CLI `--json` contract (the agent-ergonomics measuring stick) counts as an API in the SemVer
   sense from 1.0 on.
@@ -492,11 +494,14 @@ below keep its product code exactly that beta's.
    `cargo xtask cut X.Y.0 --from <merge commit of the notes PR> --push`. It creates `release/X.Y`
    there (a branch that exists locally or on `origin` is refused) and sets the manifests to `X.Y.0`
    in a worktree of its own, committing only when they change. A patch `X.Y.Z` (`Z > 0`) is cut on
-   the head of the existing branch, which must equal `origin`'s. The cut prints the next steps: the
+   the head of the existing branch, which must equal `origin`'s; `release/*` takes every change
+   through a pull request (NXS-433), so its version commit goes to the branch in a PR rather than
+   with `--push`. The cut prints the next steps: the
    PR on `main` that raises it to `X.(Y+1).0` (`cargo xtask version set`, label `skip-changes`), so
    the alphas on `main` sort above the line, and the beta tag.
 2. **The tags.** pm sets `vX.Y.Z-beta.N` on the branch after the owner's approval; the owner sets
-   `vX.Y.Z` after confirming the stable notes. Both are admins-only tags (NXS-423).
+   `vX.Y.Z` after confirming the stable notes. Only the team `release-agents` creates a beta tag,
+   and no one moves or deletes one; a stable tag is admins only (NXS-423, NXS-433).
 3. **The tag check.** `release.yml`'s `meta` job runs `cargo xtask verify-tag --tag <tag> --commit
    <sha>` before anything is built, with NoCentralDB's eight rules: the tag is `vX.Y.Z` or
    `vX.Y.Z-beta.N` (V1); `X.Y.Z` is the workspace version at the commit (V2); the commit is on
@@ -886,7 +891,8 @@ this be documented. Here is every decision made:
 - **Windows slice** (P6): self-replace semantics, code signing, `zip` instead of `tar.gz`.
 - **Updater Lambda hardening**: Function URL to CloudFront-only (OAC + `AWS_IAM`) — the same
   open item as in the reference, the same risk assessment (only public metadata).
-- **Branch protection/required checks**: closed. The rulesets on `main` require the checks
-  `lint`, `quality-gates` and `pr-checks`, among others (`factory/CONFIG.md`, merge rule).
+- **Branch protection/required checks**: closed. The rulesets on `main` and on `release/*`
+  (NXS-433) require a pull request and the checks `lint`, `quality-gates` and `pr-checks`, among
+  others (`factory/CONFIG.md`, merge rule).
 - **Telemetry of the rollout control**: deliberately none (no phone-home except the explicit
   update check); if ever desired, a separate decision with opt-in.
