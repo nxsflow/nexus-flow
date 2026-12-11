@@ -749,6 +749,16 @@ test("a block with no guide tree publishes its web documents alone (NXS-412)", (
   assert.equal(files.find((f) => f.path === "docs/en/nxs-getting-started.md").markdown, "coming soon\n");
 });
 
+test("both content workflows trigger on release-notes/, the changelog's source (NXS-435)", () => {
+  // The commit-back PR of a beta or stable writes release-notes/index.json, and a stable's
+  // release-notes/X.Y.Z.md, on main (NXS-360): its merge is what puts the release into the changelog.
+  for (const workflow of ["publish-content.yml", "content-ci.yml"]) {
+    const patterns = publishTriggerPaths(workflow);
+    assert.ok(patterns.includes("release-notes/**"), `${workflow} does not trigger on release-notes/**`);
+    assert.ok(!patterns.includes("release-notes.json"), `${workflow} still triggers on release-notes.json`);
+  }
+});
+
 test("neither content workflow triggers on a path the repository no longer has (NXS-412)", () => {
   // A trigger on a removed tree is dead weight that reads as if the tree still published.
   for (const workflow of ["publish-content.yml", "content-ci.yml"]) {
