@@ -292,3 +292,51 @@ fn publish_self_verifies_the_archives_as_release_yml_does() {
         assert!(checkout_at < download_at);
     }
 }
+
+/// NXS-429: alphas are not notarized (owner, NXS-395), but if `ALPHA_DARWIN_SIGNING` is ever
+/// switched on, a dry run still never reaches Apple. Every step that submits to Apple's notary
+/// service or reads an Apple secret runs only in a real alpha, behind the switch; a dry run with the
+/// switch on says in a notice that it skipped the darwin signing and notarization.
+#[test]
+fn a_dry_run_never_reaches_apple_even_with_darwin_signing_on() {
+    let wf = alpha();
+    let build = &wf["jobs"]["build"];
+    let mut apple = 0;
+    for s in steps(build) {
+        let reaches_apple = text(&s["run"]).contains("notarytool")
+            || text(&s["run"]).contains("codesign")
+            || env_text(&s).contains("secrets.APPLE_");
+        if reaches_apple {
+            apple += 1;
+            let cond = text(&s["if"]);
+            assert!(
+                cond.contains(NOT_DRY) && cond.contains("env.ALPHA_DARWIN_SIGNING == 'true'"),
+                "{}: {cond}",
+                text(&s["name"])
+            );
+        }
+    }
+    assert_eq!(apple, 1, "one step signs and notarizes the darwin binary");
+    let notice = steps(build)
+        .into_iter()
+        .find(|s| {
+            let cond = text(&s["if"]);
+            cond.contains(DRY) && cond.contains("env.ALPHA_DARWIN_SIGNING == 'true'")
+        })
+        .expect("a dry run with the switch on says it skipped Apple");
+    let run = text(&notice["run"]);
+    assert!(
+        run.contains("::notice::") && run.contains("not notarized"),
+        "{run}"
+    );
+    assert!(!run.contains("notarytool") && !env_text(&notice).contains("secrets."));
+    for s in steps(&wf["jobs"]["meta"])
+        .into_iter()
+        .chain(steps(&wf["jobs"]["publish"]))
+    {
+        assert!(
+            !text(&s["run"]).contains("notarytool") && !env_text(&s).contains("secrets.APPLE_"),
+            "only build reaches Apple: {s:?}"
+        );
+    }
+}
