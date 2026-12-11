@@ -252,7 +252,7 @@ pub fn has_runtime_dependencies(package_json: &str) -> Result<bool> {
 
 /// `cargo xtask deps exceptions`: the ignore entries of `deny.toml`. Returns how many there are.
 pub fn check_exceptions(root: &Path) -> Result<usize> {
-    check_exceptions_at(root, &crate::changelog::system_today())
+    check_exceptions_at(root, &system_today())
 }
 
 /// [`check_exceptions`] on a given `today` (`YYYY-MM-DD`).
@@ -297,7 +297,7 @@ fn refuse_narrowed_scopes(path: &Path, text: &str) -> Result<()> {
 
 /// `cargo xtask deps npm-audit <dir>`: the production dependencies of one npm package.
 pub fn npm_audit(dir: &Path) -> Result<String> {
-    npm_audit_with(dir, &crate::changelog::system_today(), run_npm_audit)
+    npm_audit_with(dir, &system_today(), run_npm_audit)
 }
 
 /// `npm audit --omit=dev --json` in `dir`, returning the report's text. npm exits non-zero
@@ -456,6 +456,33 @@ fn refuse_problems(path: &Path, exceptions: &[Exception], today: &str) -> Result
         found.len(),
         found.join("\n  ")
     )
+}
+
+/// Today's date as `YYYY-MM-DD` (UTC) from the system clock, with NO override. For a gate whose
+/// verdict depends on the date — `deps exceptions` refuses an expired exception — an environment
+/// variable that moves the date would be a switch that silences the gate (6j6v.2dn0).
+fn system_today() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (y, m, d) = civil_from_days((secs / 86_400) as i64);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Days-since-Unix-epoch → civil `(year, month, day)` (Howard Hinnant's algorithm). Keeps
+/// date formatting dependency-free and deterministic.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32; // [1, 12]
+    (y + i64::from(m <= 2), m, d)
 }
 
 #[cfg(test)]

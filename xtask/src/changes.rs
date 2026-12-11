@@ -176,7 +176,7 @@ fn enforce_explicit_facade_verdict(
 /// **The boundary is what ships, not the file type.** `crates/*/docs/guide/**` is compiled into
 /// the binary and published, and `docs/architecture/**` carries the diagrams those pages embed.
 /// So this is an ALLOWLIST: every crate's `src/`, the guide trees, `content/`, `install.sh`,
-/// `release/`, the manifests, `LICENSE` and the feed need a fragment or the label. A new
+/// `release/`, the manifests and `LICENSE` need a fragment or the label. A new
 /// top-level directory is red until someone decides what it is, and a new workflow that can
 /// publish is red until it is named in [`SHIPS_THOUGH_BELOW_AN_EXEMPT_DIR`] (a test holds that).
 ///

@@ -16,8 +16,7 @@ name: pr-checks
 #     the allowlist (docs, factory, tests, CI and the repository's tooling and prose), the explicit
 #     `facade:` verdict when the PR touches a consumed library surface, and the `skip-changes` label
 #     that waives the new fragment (never the schema). The labels reach xtask from the event payload
-#     through env; the labeled/unlabeled triggers make a label toggle re-evaluate the check. And
-#     every entry's stored `notes` in release-notes.json must still render from its own `items`.
+#     through env; the labeled/unlabeled triggers make a label toggle re-evaluate the check.
 #   - facade-semver (spec §4.3/§4.4, nexus-flow-aye.14): diff the public Rust API of the CONSUMED
 #     LIBRARY SURFACE (`facade::CONSUMED_SURFACES`: v2's seam `nexus-flow-facade`, NXS-194) against
 #     the baseline release tag, and fail on a PATCH bump that breaks it. The baseline is the last
@@ -125,11 +124,6 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.stack.base.ref || github.base_ref }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: cargo xtask changes check "origin/$BASE_REF" --labels "$LABELS"
-
-      # It checks the committed feed, not the PR's fragments, so no label opts out of it.
-      - name: Feed notes still render from their items
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        run: cargo xtask changelog rerender --check
 
       # Prebuilt binary (no compile): cargo-semver-checks generates the rustdoc JSON it needs
       # itself, so the toolchain above suffices.
