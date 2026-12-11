@@ -288,3 +288,38 @@ fn a_dry_run_never_reaches_apple_even_with_darwin_signing_on() {
         );
     }
 }
+
+/// NXS-429: a dry run goes on where a real alpha would be skipped, so it always reaches the build,
+/// the signing and the self-verify. `meta` asks `next-version` for the dry run's alpha with
+/// `--dry-run`, for the answer and the notes, and says in a notice when a real alpha of the commit
+/// would be skipped. A real alpha never passes `--dry-run`, so its skip stands.
+#[test]
+fn a_dry_run_goes_on_where_a_real_alpha_would_be_skipped() {
+    let wf = alpha();
+    let meta = &wf["jobs"]["meta"];
+    let (_, next) = step_running(meta, "cargo xtask next-version --json").unwrap();
+    assert!(
+        env_text(&next).contains("steps.commit.outputs.dry_run"),
+        "the step knows whether it is a dry run: {next:?}"
+    );
+    let run = text(&next["run"]);
+    assert!(
+        run.contains("if [ \"$DRY_RUN\" = \"true\" ]; then dry=(--dry-run); else dry=(); fi"),
+        "only a dry run passes --dry-run: {run}"
+    );
+    assert!(
+        run.contains("cargo xtask next-version --json --head \"$SHA\" \"${dry[@]}\""),
+        "{run}"
+    );
+    assert!(
+        run.contains(".real_alpha_skip // empty") && run.contains("::notice::dry run:"),
+        "a dry run says when a real alpha would be skipped: {run}"
+    );
+    let (_, notes) = step_running(meta, "cargo xtask next-version --notes").unwrap();
+    assert!(env_text(&notes).contains("steps.commit.outputs.dry_run"));
+    let run = text(&notes["run"]);
+    assert!(
+        run.contains("cargo xtask next-version --notes --head \"$SHA\" \"${dry[@]}\""),
+        "the dry run's notes are rendered from whatever fragments there are: {run}"
+    );
+}

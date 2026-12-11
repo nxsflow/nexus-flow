@@ -775,6 +775,29 @@ mod tests {
         assert!(Cli::try_parse_from(["xtask", "next-version", "--notes", "--json"]).is_err());
     }
 
+    /// alpha.yml's dry run (NXS-429) asks for the alpha it builds with `--dry-run`, for the answer
+    /// and the notes; a beta has no dry run of its own here.
+    #[test]
+    fn next_version_takes_dry_run_for_an_alpha_only() {
+        for args in [
+            &["xtask", "next-version", "--json", "--dry-run"][..],
+            &["xtask", "next-version", "--notes", "--dry-run"][..],
+        ] {
+            match Cli::try_parse_from(args).unwrap().command {
+                Command::NextVersion { dry_run, .. } => assert!(dry_run, "{args:?}"),
+                other => panic!("parsed as {other:?}"),
+            }
+        }
+        match Cli::try_parse_from(["xtask", "next-version"])
+            .unwrap()
+            .command
+        {
+            Command::NextVersion { dry_run, .. } => assert!(!dry_run),
+            other => panic!("parsed as {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["xtask", "next-version", "--beta", "--dry-run"]).is_err());
+    }
+
     /// `pr-checks.yml` calls `cargo xtask commit-roles <base> --head <sha>` (NEX-37); `--exclude`
     /// is repeatable.
     #[test]
