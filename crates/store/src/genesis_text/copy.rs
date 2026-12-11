@@ -8,20 +8,44 @@
 use nocentraldb::{Object, RichText, RichTextEdit, Space, Value};
 
 use super::blocks::{blocks, edits, merge, Edit};
+use super::file;
 use super::read::{first, genesis, repository};
 use super::render::render;
 use super::source::{utc, Change, Source};
 use super::writer::is_writer;
-use super::{Copied, GenesisSpace, GenesisTextError, COLLECTION};
+use super::{Copied, GenesisFile, GenesisSpace, GenesisTextError, COLLECTION};
+use crate::opened::Checkout;
 use crate::opened::Opened;
 
 /// Writes the base branch's GENESIS into the repository space of `opened`, as far as this member
-/// writes it, and reports what it did with GENESIS as the space then holds it.
+/// writes it, then the edits made in the space into the working tree's file, and reports what
+/// each step did with GENESIS as the space then holds it.
 pub async fn copy(opened: &Opened) -> Result<Copied, GenesisTextError> {
     let checkout = opened
         .checkout()
         .ok_or(GenesisTextError::NoCheckout)?
         .clone();
+    let (space, object) = to_space(opened, &checkout).await?;
+    let genesis = object.as_ref().map(genesis).transpose()?;
+    let file = match (&genesis, space) {
+        (None, _) | (_, GenesisSpace::Behind) => GenesisFile::Skipped,
+        (Some(held), _) => match Source::open(&checkout.path, &checkout.base) {
+            Some(source) => file::write(&checkout.path, &source, &held.commit, &held.markdown),
+            None => GenesisFile::Skipped,
+        },
+    };
+    Ok(Copied {
+        space,
+        file,
+        genesis,
+    })
+}
+
+/// The step from git into the space: what it did, and the space's GENESIS object afterwards.
+async fn to_space(
+    opened: &Opened,
+    checkout: &Checkout,
+) -> Result<(GenesisSpace, Option<Object>), GenesisTextError> {
     let Some((space_id, space)) = repository(opened)? else {
         let space = opened.spaces().first().map(|(id, _)| *id);
         return Err(GenesisTextError::NotHeld {
@@ -29,11 +53,8 @@ pub async fn copy(opened: &Opened) -> Result<Copied, GenesisTextError> {
         });
     };
     let existing = first(opened, &space_id).await?;
-    let report = |state, object: Option<&Object>| -> Result<Copied, GenesisTextError> {
-        Ok(Copied {
-            space: state,
-            genesis: object.map(genesis).transpose()?,
-        })
+    let report = |state, object: Option<&Object>| -> Result<_, GenesisTextError> {
+        Ok((state, object.cloned()))
     };
     if !is_writer(opened, space).await? {
         return report(GenesisSpace::NotWriter, existing.as_ref());
