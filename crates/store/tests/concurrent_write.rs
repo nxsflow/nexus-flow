@@ -1,10 +1,9 @@
 //! NXS-406: a write waits for another open of the same database instead of failing. Two `nxs`
 //! processes of one device open its database side by side, such as `nxs request watch`, which
 //! keeps it open and syncing, and an `nxs request comment` in a second terminal. NoCentralDB's
-//! write transactions are deferred: one that has read when the other connection commits gets
-//! "database is locked" from SQLite at once, whatever the busy timeout. The store's write path
-//! takes that refusal as "try again" and writes the change once the other connection is done.
-
+//! write transactions take SQLite's write lock before they read (NOC-892), so a write waits for
+//! the other open's write in the busy timeout instead of failing with "database is locked"
+//! (NXS-438).
 mod common;
 
 use std::sync::atomic::{AtomicBool, Ordering};

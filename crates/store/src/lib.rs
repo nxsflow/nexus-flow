@@ -18,7 +18,6 @@ pub mod genesis_text;
 mod git;
 pub mod goals;
 pub mod id;
-mod locked;
 pub mod member_select;
 pub mod members;
 pub mod migration;
