@@ -411,4 +411,4 @@ None. The owner answered them on 2026-11-20 (NEX-65 to NEX-69), and the answers 
 - 2026-11-20: the readers of a line about a request or a goal corrected to RFC 0009's final design (see "Decisions"), in #173 (NEX-83).
 - 2026-12-08: `done_in_period` counts a close after `since` and no later than `until`, so two notes never count the same close (NXS-152).
 - 2026-12-08: the details NXS-154 and NXS-155 settled (`--now`, the zone database, a line's text and order, decisions by day, ignored input keys, `same_day`) written into "Writing a note".
-- 2026-12-11: a line's `elsewhere` target given by its key alone, as NXS-373 built it in #457, with its refusals `ambiguous_key` and `not_found`, written into "Writing a note" (NXS-432).
+- 2026-12-11: a line's `elsewhere` target given by its key alone, as NXS-373 built it in #457, with its refusals `ambiguous_key` and `not_found`, written into "Writing a note", in #460 (NXS-432).
