@@ -513,16 +513,20 @@ below keep its product code exactly that beta's.
    `manifests/beta.json`) and becomes a GitHub prerelease; a stable goes to `stable`
    (`download/stable/X.Y.Z/`, `manifests/stable.json`) and becomes the latest GitHub release. The
    body of both is `release-notes/X.Y.Z.md` (NXS-359). `publish-release.sh` refuses any other
-   channel. A beta refreshes the staging content, a stable the public content.
+   channel.
 5. **The commit back.** After either, the job `commit-back` runs `cargo xtask commit-back --tag
    <tag> --date <day>` in a checkout of `main`: the entry of the tag in `release-notes/index.json`,
-   and for a stable `release-notes/X.Y.Z.md` as tagged and the removal of the fragments the stable
-   shipped (those deleted on the branch since its merge base with `main`, and only where `main`'s
+   `release-notes/X.Y.Z.md` as tagged (a beta writes it only when `main`'s copy differs, since a
+   patch version's notes live only on `release/X.Y` until its stable), and for a stable the
+   removal of the fragments the stable shipped (those deleted on the branch since its merge base with `main`, and only where `main`'s
    copy has the content that shipped). `main` takes every change through a pull request, so the
    job pushes `release-notes/commit-back-<tag>` and opens a PR with the label `skip-changes`.
    **Owner step:** a PR opened by a workflow starts no workflows; close and re-open it, wait for
    the checks, merge. The job summary prints the commands. When the job fails, run the same command
-   by hand in a fresh checkout of `main` and open the PR yourself.
+   by hand in a fresh checkout of `main` and open the PR yourself. The merge is a push to `main`
+   touching `release-notes/`, and `publish-content.yml` then publishes the website content on
+   staging (the beta ring) and prod (the stable ring); `release.yml` publishes none, since `main`
+   holds the release only once this PR is merged (NXS-437).
 6. **The promotion check.** Before pm proposes a stable, `cargo xtask promotion-check X.Y.Z` prints
    the conditions table: (1) the latest beta's GitHub release is at least 7 days old; (2) no open
    regression, on the tracker (manual); (3) the product code on `origin/release/X.Y` is the latest

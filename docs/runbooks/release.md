@@ -132,11 +132,16 @@ security backport to an older line is `docs/specs/maintenance-and-backports.md`.
 4. **`publish`** uploads to the tag's S3 channel (`download/<channel>/<version>/`,
    `manifests/<channel>.json`), then creates the GitHub release: a prerelease for a beta, the
    latest release for a stable, with `release-notes/X.Y.Z.md` as its body.
-5. **The content refresh:** a beta refreshes the staging content, a stable the public content.
-6. **`commit-back`** runs `cargo xtask commit-back --tag <tag> --date <day>` in a checkout of
-   `main`: the tag's entry in `release-notes/index.json`, and for a stable its notes as tagged and
-   the removal of the fragments it shipped. It pushes `release-notes/commit-back-<tag>` and opens a
-   PR against `main` with the label `skip-changes`.
+5. **`commit-back`** runs `cargo xtask commit-back --tag <tag> --date <day>` in a checkout of
+   `main`: the tag's entry in `release-notes/index.json`, `release-notes/X.Y.Z.md` as tagged (a
+   beta writes it only when `main`'s copy differs), and for a stable the removal of the fragments
+   it shipped. It pushes `release-notes/commit-back-<tag>` and opens a PR against `main` with the
+   label `skip-changes`.
+
+`release.yml` publishes no website content: the changelog is assembled from `release-notes/` on
+`main`, which holds the release only once its commit-back PR is merged. That merge is a push to
+`main` touching `release-notes/`, and `publish-content.yml` then publishes staging (the beta ring)
+and prod (the stable ring) (NXS-437).
 
 Watching the run means following it to the end (`gh run watch`), and checking the GitHub release,
 the channel (`nxs self-update --channel <channel> --check`) and the commit-back PR. When a job
@@ -154,6 +159,9 @@ gh pr close <number> && gh pr reopen <number>
 gh pr checks <number> --watch
 gh pr merge <number> --squash --delete-branch
 ```
+
+The merge publishes the website changelog on staging and prod; until then the website does not
+list the release.
 
 pm hands the PR to the coordinator as a merge card once the run is green. When the `commit-back`
 job fails, pm runs the same command by hand in a fresh checkout of `main` and opens the PR itself.
