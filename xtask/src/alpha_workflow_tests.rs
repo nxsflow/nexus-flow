@@ -3,7 +3,9 @@
 //! pair for the run; the build compiles its public key into the dry run's `nxs`, and `publish`
 //! signs with its secret key and verifies against it. Every run, the dry run included, checks
 //! that `NXF_MINISIGN_PUBKEY` is set and well-formed, without reading the secret key. Only a real
-//! alpha signs with the release key.
+//! alpha signs with the release key. And what NXS-429 asks: `publish` self-verifies the archives
+//! with release.yml's script, and a dry run never reaches Apple, even with `ALPHA_DARWIN_SIGNING`
+//! on.
 
 use serde_yaml::Value;
 
