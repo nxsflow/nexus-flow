@@ -29,8 +29,10 @@ name: alpha
 #      or the shipped `nxs` would refuse every `self-update` (NXS-355): `NXF_MINISIGN_PUBKEY` in a
 #      real alpha, the throwaway key in a dry run.
 #   3. `publish` signs and checksums each archive (with the release key in a real alpha only),
-#      verifies each signature against the key the binaries carry, and creates tag and prerelease
-#      in one `gh release create --target <sha>`.
+#      self-verifies them as release.yml does (`.github/scripts/self-verify.sh`: the archive's own
+#      `nxs` runs `nxs self-update` on that archive, NXS-429), checks every other signature against
+#      the key the binaries carry, and creates tag and prerelease in one
+#      `gh release create --target <sha>`.
 #
 # `workflow_run` fires only from the workflow file on the default branch, so this workflow does
 # nothing until v2 is on `main` (NXS-362). The tag it creates is made with GITHUB_TOKEN, which
@@ -424,6 +426,11 @@ jobs:
       SHA: ${{ needs.meta.outputs.sha }}
       DRY_RUN: ${{ needs.meta.outputs.dry_run }}
     steps:
+      # The self-verify script is in the repository. The checkout comes first: a checkout into a
+      # workspace that already holds the downloaded archives would wipe them.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
       - uses: actions/download-artifact@v7
         with:
           pattern: archive-*
@@ -491,12 +498,19 @@ jobs:
           [ -n "${key//[[:space:]]/}" ] || { echo "::error::no public key to verify against"; exit 1; }
           echo "NXF_MINISIGN_PUBKEY=$(printf '%s\n' "$key" | grep -v '^untrusted comment:' | tr -d '[:space:]')" >> "$GITHUB_ENV"
 
-      # Every archive against its checksum, and every signature against the public key the binaries
-      # carry (the `build` job proved each one carries it): a signing key that does not match the
-      # compiled-in key fails here, before anything is published.
-      - name: Verify every checksum and signature
+      # The release's in-pipeline trust gate (NXS-413), so an alpha is checked as a beta or stable
+      # is (NXS-429): the `nxs` inside the linux-x86_64 archive updates a copy of itself from that
+      # archive through its own `nxs self-update`, against a /updater served on 127.0.0.1. It checks
+      # the sha256 and verifies the signature under the key compiled into the binary, so a signing
+      # key that does not match it fails here, before anything is published. Then every archive
+      # against its checksum and the same key (the `build` job proved each binary carries it).
+      - name: Self-verify with the freshly built nxs
+        env:
+          ARTIFACT_DIR: dist
+          PLATFORM: linux-x86_64
         run: |
           set -euo pipefail
+          ./.github/scripts/self-verify.sh
           key="$(printf '%s\n' "$NXF_MINISIGN_PUBKEY" | grep -v '^untrusted comment:' | tr -d '[:space:]')"
           for p in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64; do
             archive="nxf_${VERSION}_${p}.tar.gz"

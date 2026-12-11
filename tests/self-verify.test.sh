@@ -12,7 +12,8 @@
 # together.
 #
 # Cases: S1 a good archive passes; S2 a signature by another key, S3 a wrong checksum, S4 a binary
-# that reports another version, S5 an archive without `nxs` and S6 a missing .minisig each fail.
+# that reports another version, S5 an archive without `nxs` and S6 a missing .minisig each fail;
+# S7 an alpha archive passes, as alpha.yml runs the script too (NXS-429).
 #
 # Run: tests/self-verify.test.sh   (needs bash, python3, tar, jq, curl, minisign, sha256sum)
 set -euo pipefail
@@ -135,6 +136,20 @@ expect_fail "S5 an archive without nxs fails" "has no member nxs"
 pack "$WORK/test.key" nxs LICENSE
 rm -f "$DIST/$ARCHIVE.minisig"
 expect_fail "S6 a missing .minisig fails" "missing"
+
+# S7 an alpha (alpha.yml, NXS-429): the offered X+1.0.0 is newer than X.Y.Z-alpha.N too.
+ALPHA="0.700.0-alpha.3"
+write_stub "$WORK/stage/nxs" "$ALPHA"
+ARCHIVE="nxf_${ALPHA}_${PLATFORM}.tar.gz"
+pack "$WORK/test.key" nxs LICENSE
+if out="$(env VERSION="$ALPHA" ARTIFACT_DIR="$DIST" PLATFORM="$PLATFORM" bash "$SCRIPT" 2>&1)"; then
+  case "$out" in
+    *"self-verify: v2's nxs verified $ARCHIVE"*) ok "S7 an alpha archive passes the self-verify" ;;
+    *) bad "S7 passed without its closing line (got [$out])" ;;
+  esac
+else
+  bad "S7 an alpha archive failed (got [$out])"
+fi
 
 echo
 echo "self-verify tests: $PASS passed, $FAIL failed"
