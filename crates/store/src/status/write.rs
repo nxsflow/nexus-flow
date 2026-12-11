@@ -14,13 +14,13 @@ use std::collections::BTreeSet;
 
 use nocentraldb::{MemberId, ObjectId, Reference, Value};
 
-use super::check;
 use super::draft::{health_of, DraftGoal, BY_DATE, NOTES};
 use super::health::{Health, HealthBasis, Period, Verdict};
 use super::note::{
     NewStatusNote, NewTarget, NoteItem, NoteRef, NoteTarget, StatusNote, WrittenNote,
 };
 use super::StatusError;
+use super::{check, elsewhere};
 use crate::decisions::{self, DecisionError, DecisionKey};
 use crate::id::SpaceId;
 use crate::members::record;
@@ -48,7 +48,7 @@ pub async fn write(opened: &Opened, new: NewStatusNote) -> Result<WrittenNote, S
         Some(id) => Some(corrected(opened, &space, id, &new.date).await?),
         None => None,
     };
-    let items = targets(opened, &new).await?;
+    let items = targets(opened, &space, &new).await?;
     let same_day = same_day(opened, &space, &new.date, corrects.as_ref()).await?;
     let span = Period {
         since: since.clone(),
@@ -203,8 +203,12 @@ async fn same_day(
 }
 
 /// The lines of `new`, each with its place within its kind and its target resolved in the local
-/// copy, by kind and then position.
-async fn targets(opened: &Opened, new: &NewStatusNote) -> Result<Vec<NoteItem>, StatusError> {
+/// copy, a target by key in the spaces it holds other than `own`, by kind and then position.
+async fn targets(
+    opened: &Opened,
+    own: &SpaceId,
+    new: &NewStatusNote,
+) -> Result<Vec<NoteItem>, StatusError> {
     let mut items = Vec::new();
     for (i, item) in new.items.iter().enumerate() {
         let unknown = |text: &str| StatusError::UnknownTarget {
@@ -244,6 +248,11 @@ async fn targets(opened: &Opened, new: &NewStatusNote) -> Result<Vec<NoteItem>, 
                 label: check::pr_label(url).unwrap_or_else(|| url.clone()),
             }),
             Some(NewTarget::Elsewhere(e)) => Some(NoteTarget::Elsewhere(e.clone())),
+            Some(NewTarget::ElsewhereKey { kind, key }) => {
+                let field = format!("items[{i}].target");
+                let found = elsewhere::resolve(opened, own, *kind, key, field).await?;
+                Some(NoteTarget::Elsewhere(found))
+            }
         };
         let position = new.items[..i]
             .iter()

@@ -711,9 +711,7 @@ prerendered, EN + `/de`, no router — the reasons documented there hold unchang
 | Workflow | Trigger | Function |
 |---|---|---|
 | `ci.yml` *(exists)* | PR, main, `release/<major>.<minor>`, dispatch | fmt, clippy `-D warnings`, tests debug **and** release + postgres-parity (the per-line derivation-parity gate, §4.5). The three `(release)` test steps are **staggered** (6j6v.6e0e): push/dispatch only, not on the PR event — they were ~54% of a run's machine time, and everything that ships is tagged off `main`/`release/**`, where they always run. Superseded **PR** runs are cancelled by a `concurrency` group; a push run on `main`/a maintenance line never is. The push filter is `release/[0-9]+.[0-9]+`, NOT `release/**` (6j6v.31rs): the wide glob also caught the `release/v<X.Y.Z>` preparation branches, so every version-bump PR ran this whole workflow twice on one tree (~20m37 of runner time on the PR event, ~44m57 on the branch push, measured on 61b33407). The macOS platform gate runs on the org's own Mac via `NXF_MACOS_RUNS_ON` — except for a FORK pull request, which stays GitHub-hosted. |
-| `version-check.yml` | PR, main, `release/<major>.<minor>`, tags `v*` | `cargo xtask version check` — consistency + tag match, fail-closed (per line too) |
-| `changelog-check.yml` | PR (+`labeled`/`unlabeled`) | fragment requirement, waived by itself when nothing the PR touches ships, opt-out `skip-changelog`; plus the explicit `facade:` verdict when the diff touches a consumed surface (§4.2, `6j6v.gmjd`) |
-| `facade-semver.yml` | PR, main, `release/<major>.<minor>`, tags `v*` | `cargo xtask facade semver-check` — public-API SemVer gate over all three consumed surfaces, `nexus-flow-facade`/`nexus-chat`/`nexus-memory` (patch never breaks); fail-closed on a patch bump, report-only on a feature PR / minor; runs per line (§4.3) |
+| `pr-checks.yml` | PR (+`labeled`/`unlabeled`), main, `release/<major>.<minor>`, tags `v*` | One job, the small checks of a PR (NXS-410): `commit-roles` (every commit of a PR against `main` carries a `Role:` trailer); `changes` (`cargo xtask changes check`: the schema of every fragment, a new fragment when the PR touches a path outside `NO_PRODUCT_IMPACT`, opt-out label `skip-changes`, and the explicit `facade:` verdict when the diff touches a consumed surface); `facade-semver` (`cargo xtask facade semver-check` over `nexus-flow-facade`, fail-closed on a patch bump, report-only otherwise, per line, §4.3); and on a `v*` tag only the version check (`cargo xtask version check`: the tag is `v<workspace version>` or a beta of it). The rulesets require the check `pr-checks`. |
 | `release.yml` | tag `vX.Y.Z-beta.N` / `vX.Y.Z` (prod), not alpha tags / dispatch (dry run or staging) | **`verify-tag`** (§5.5) → **`ci-green` gate** → matrix build, sign, S3 publish to the tag's channel, GitHub prerelease (beta) or latest release (stable), `commit-back` PR to `main`. The gate DEMANDS a green `ci.yml` run for the tagged commit (`push`/`workflow_dispatch` only — a `pull_request` run skips the release profile) and never tests the tree itself; no green run ⇒ red release. It replaced a `test` job that re-ran `cargo test --all` and `cargo test --all --release` on a commit CI had just tested — 21m28 of a 31m52 release on v0.51.0 (6j6v.31rs). Script: `.github/scripts/require-green-ci.sh`, hermetically tested by `tests/require-green-ci.test.sh`. |
 
 **SIX ROWS USED TO STAND HERE AND THE FILES ARE GONE.** `staging-gate.yml`, `infra-staging.yml`,
@@ -797,8 +795,9 @@ new installs/checks; already-affected users are healed by a higher fix release.
    assumes itself).
 4. Generate the minisign key pair; compile in the pubkey, store the private key + password as
    GitHub secrets + an offline backup (set the password via `printf` without a newline — a reference trap).
-5. Create the label `skip-changelog`. (`deploy-staging-infra` / `deploy-staging-site` were
-   the staging-gate leases and were deleted with it — `6j6v.sgfr`.)
+5. Create the label `skip-changes`: it waives the new fragment of the `changes` check (§9).
+   (`deploy-staging-infra` / `deploy-staging-site` were the staging-gate leases and were deleted
+   with it — `6j6v.sgfr`.)
 6. **macOS Developer ID signing + notarization.** Requires an active
    Apple Developer membership.
    a. **Developer ID Application certificate (.p12):** generate a CSR in Keychain Access
@@ -887,8 +886,7 @@ this be documented. Here is every decision made:
 - **Windows slice** (P6): self-replace semantics, code signing, `zip` instead of `tar.gz`.
 - **Updater Lambda hardening**: Function URL to CloudFront-only (OAC + `AWS_IAM`) — the same
   open item as in the reference, the same risk assessment (only public metadata).
-- **Branch protection/required checks**: on the org's Free plan only advisory (reference
-  `2dm`); make required when switching to a public repo (`version-check`, `changelog-check`,
-  `ci`).
+- **Branch protection/required checks**: closed. The rulesets on `main` require the checks
+  `lint`, `quality-gates` and `pr-checks`, among others (`factory/CONFIG.md`, merge rule).
 - **Telemetry of the rollout control**: deliberately none (no phone-home except the explicit
   update check); if ever desired, a separate decision with opt-in.

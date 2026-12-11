@@ -5,8 +5,10 @@
 //! the input, so what is stored is the store's. A line's place within its kind is its order in
 //! `items`; its `position` is ignored. A target is named by `kind` and `id`, or by its `label`
 //! (a ticket's key, a decision's handle), `url` for a pull request, and `space`, `id` and
-//! `label` for a request, a goal or another repository's ticket. `corrects` is a note's object
-//! id, or `{ "id" }` as a note prints it. When the local copy holds another note of the day that
+//! `label` for a request, a goal or another repository's ticket, or, without a `space`, by its
+//! key as `id`, `handle` or `label`, which `nxs` resolves in the other spaces the member holds
+//! and labels with the key and title. `corrects` is a note's object id, or `{ "id" }` as a note
+//! prints it. When the local copy holds another note of the day that
 //! no note corrects, stderr warns, and the note is written all the same.
 
 use std::io::Read;
@@ -200,7 +202,12 @@ impl InputTarget {
                     id,
                     label,
                 })),
-                _ => Err(missing("its space, id and label")),
+                (None, id, label) => id
+                    .or(t.handle)
+                    .or(label)
+                    .map(|key| NewTarget::ElsewhereKey { kind, key })
+                    .ok_or_else(|| missing("its space, id and label, or a key")),
+                _ => Err(missing("its space, id and label, or a key")),
             }
         };
         match self.kind.as_str() {
