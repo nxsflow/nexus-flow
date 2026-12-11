@@ -48,6 +48,9 @@ pub enum NewTarget {
     Pr(String),
     /// An object in another space: a request, a goal or another repository's ticket.
     Elsewhere(Elsewhere),
+    /// An object in another space by its key, resolved against the spaces the member holds
+    /// other than the repository space.
+    ElsewhereKey { kind: ElsewhereKind, key: String },
 }
 
 /// An object in another space, by the space's id and the object's id.

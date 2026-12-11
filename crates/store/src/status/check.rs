@@ -63,6 +63,7 @@ pub(super) fn note(new: &NewStatusNote) -> Result<Span, StatusError> {
                     });
                 }
             }
+            Some(NewTarget::ElsewhereKey { key, .. }) => line(&format!("items[{i}].key"), key)?,
             Some(NewTarget::Ticket(_) | NewTarget::Decision(_)) | None => {}
         }
     }
@@ -124,9 +125,12 @@ fn no_secret(new: &NewStatusNote) -> Result<(), StatusError> {
         secrets::check(&format!("items[{i}].text"), &item.text)?;
         let label = match &item.target {
             Some(NewTarget::Elsewhere(e)) => Some(e.label.as_str()),
-            Some(NewTarget::Ticket(t) | NewTarget::Decision(t) | NewTarget::Pr(t)) => {
-                Some(t.as_str())
-            }
+            Some(
+                NewTarget::Ticket(t)
+                | NewTarget::Decision(t)
+                | NewTarget::Pr(t)
+                | NewTarget::ElsewhereKey { key: t, .. },
+            ) => Some(t.as_str()),
             None => None,
         };
         if let Some(label) = label {

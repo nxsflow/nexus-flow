@@ -47,6 +47,16 @@ pub enum StatusError {
     TooLong { field: String, limit: usize },
     /// A line's target names nothing this note can point at.
     UnknownTarget { field: String, text: String },
+    /// No space the member holds, other than the repository space, holds an object of a line's
+    /// kind with the key given for its `elsewhere` target.
+    KeyNotFound { field: String, key: String },
+    /// Two or more objects of a line's kind hold the key given for its `elsewhere` target, in
+    /// one space or in several; `targets` lists each as `<space id>/<object id>`.
+    AmbiguousKey {
+        field: String,
+        key: String,
+        targets: Vec<String>,
+    },
     /// A pull request is not an `https` URL.
     NotAnHttpsUrl { field: String, text: String },
     /// `corrects` names no note of this space.
@@ -82,6 +92,8 @@ impl StatusError {
             StatusError::NotOneLine { .. } => "not_one_line",
             StatusError::TooLong { .. } => "too_long",
             StatusError::UnknownTarget { .. } => "unknown_target",
+            StatusError::KeyNotFound { .. } => "not_found",
+            StatusError::AmbiguousKey { .. } => "ambiguous_key",
             StatusError::NotAnHttpsUrl { .. } => "not_an_https_url",
             StatusError::UnknownNote { .. } => "unknown_note",
             StatusError::CorrectsOtherDate { .. } => "corrects_other_date",
@@ -132,6 +144,20 @@ impl fmt::Display for StatusError {
             StatusError::UnknownTarget { field, text } => {
                 write!(f, "{field} names nothing a note can point at: {text}")
             }
+            StatusError::KeyNotFound { field, key } => write!(
+                f,
+                "{field} names the key {key}, which no space this member holds resolves"
+            ),
+            StatusError::AmbiguousKey {
+                field,
+                key,
+                targets,
+            } => write!(
+                f,
+                "ambiguous_key: {field} names the key {key}, which more than one object holds: \
+                 {}; name one by its space and id",
+                targets.join(", ")
+            ),
             StatusError::NotAnHttpsUrl { field, text } => {
                 write!(f, "{field} is not an https URL: {text}")
             }

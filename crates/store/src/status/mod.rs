@@ -7,6 +7,7 @@ pub const WRITE_ONCE: &[&str] = &["statusNote", "statusItem", "statusGoal"];
 
 mod check;
 pub mod draft;
+mod elsewhere;
 mod error;
 pub mod health;
 pub mod lines;
