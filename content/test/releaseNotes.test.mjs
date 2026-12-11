@@ -10,15 +10,17 @@ import {
   loadReleases,
   recentEntries,
   RELEASE_NOTES_DIR,
+  V1_ARCHIVE,
 } from "../lib/releaseNotes.mjs";
 
 const here = path.dirname(url.fileURLToPath(import.meta.url));
 const repoRoot = path.join(here, "..", "..");
 
-/** A `release-notes/` directory with the given index entries and `X.Y.Z.md` files. */
-function fixture(releases, notes = {}) {
+/** A `release-notes/` directory with the given index entries, `X.Y.Z.md` files and v1 archive. */
+function fixture(releases, notes = {}, archive = { channels: { beta: [], stable: [] } }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-notes-"));
   fs.writeFileSync(path.join(dir, "index.json"), JSON.stringify({ releases }, null, 2));
+  fs.writeFileSync(path.join(dir, V1_ARCHIVE), JSON.stringify(archive, null, 2));
   for (const [version, text] of Object.entries(notes)) {
     fs.writeFileSync(path.join(dir, `${version}.md`), text);
   }
@@ -119,6 +121,7 @@ test("recentEntries caps the ring at the limit", () => {
 
 test("a malformed index fails the assembly instead of publishing an empty changelog", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-notes-"));
+  fs.writeFileSync(path.join(dir, V1_ARCHIVE), JSON.stringify({ channels: { beta: [], stable: [] } }));
   assert.throws(() => loadReleases(dir), /index\.json/);
   fs.writeFileSync(path.join(dir, "index.json"), "{}");
   assert.throws(() => loadReleases(dir), /releases/);
@@ -151,9 +154,9 @@ test("assemble.mjs publishes the newest releases of release-notes/, per ring", (
       stdio: "pipe",
     });
     const content = JSON.parse(fs.readFileSync(path.join(out, "content.json"), "utf8"));
-    let expected = recentEntries(releases, { channel, limit: 5 });
-    if (expected.length === 0) expected = recentEntries(releases, { channel: "beta", limit: 5 });
     for (const locale of Object.keys(content.content)) {
+      let expected = recentEntries(releases, { channel, limit: 5, locale });
+      if (expected.length === 0) expected = recentEntries(releases, { channel: "beta", limit: 5, locale });
       const section = content.content[locale].sections.find((s) => s.type === "changelog");
       assert.deepEqual(section.entries, expected, `${channel}/${locale}`);
     }
@@ -175,5 +178,60 @@ test("no website or release publish step reads the repository-root release-notes
   for (const file of readers) {
     const text = fs.readFileSync(path.join(repoRoot, file), "utf8");
     assert.ok(!/(?<![\w/-])release-notes\.json/.test(text), `${file} still names release-notes.json`);
+  }
+});
+
+const V1 = {
+  channels: {
+    beta: [
+      { version: "0.225.0", date: "2026-12-07", items: [{ type: "fixed", en: "v1 fix", de: "v1-Fix" }] },
+      { version: "0.224.0", date: "2026-12-01", items: [{ type: "added", en: "v1 beta" }] },
+    ],
+    stable: [
+      { version: "0.225.0", date: "2026-12-07", items: [{ type: "fixed", en: "v1 fix", de: "v1-Fix" }] },
+      { version: "0.205.0", date: "2026-11-01", items: [] },
+    ],
+  },
+};
+
+test("v1's frozen history follows v2's releases, ring by ring as v1 published it", () => {
+  const releases = loadReleases(fixture(RELEASES, { "0.700.0": NOTES_0_700 }, V1));
+  assert.deepEqual(
+    changelogEntries(releases, { channel: "stable" }).map((e) => e.version),
+    ["0.700.0", "0.225.0", "0.205.0"],
+  );
+  assert.deepEqual(
+    changelogEntries(releases, { channel: "beta" }).map((e) => e.version),
+    ["0.701.0-beta.1", "0.700.0", "0.700.0-beta.2", "0.700.0-beta.1", "0.225.0", "0.224.0"],
+  );
+});
+
+test("v1's entries are localized, falling back to English", () => {
+  const releases = loadReleases(fixture([], {}, V1));
+  const de = changelogEntries(releases, { channel: "beta", locale: "de" });
+  assert.deepEqual(de[0], { version: "0.225.0", date: "2026-12-07", items: [{ type: "fixed", text: "v1-Fix" }] });
+  assert.deepEqual(de[1].items, [{ type: "added", text: "v1 beta" }]);
+  assert.equal(changelogEntries(releases, { channel: "beta", locale: "en" })[0].items[0].text, "v1 fix");
+});
+
+test("a missing v1 archive fails the assembly instead of dropping the history", () => {
+  const dir = fixture([]);
+  fs.rmSync(path.join(dir, V1_ARCHIVE));
+  assert.throws(() => loadReleases(dir), new RegExp(V1_ARCHIVE.replace(".", "\\.")));
+});
+
+test("the assembled stable changelog keeps v1's 0.225.0", () => {
+  // The website must not lose v1's history when it switches to release-notes/ (NXS-435).
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "assemble-"));
+  execFileSync(process.execPath, [path.join(here, "..", "assemble.mjs"), "--out", out, "--channel", "stable"], {
+    stdio: "pipe",
+  });
+  const content = JSON.parse(fs.readFileSync(path.join(out, "content.json"), "utf8"));
+  for (const locale of Object.keys(content.content)) {
+    const section = content.content[locale].sections.find((s) => s.type === "changelog");
+    assert.ok(
+      section.entries.some((e) => e.version === "0.225.0" && e.items.length > 0),
+      `0.225.0 is missing from the ${locale} stable changelog`,
+    );
   }
 });
