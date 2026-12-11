@@ -1,0 +1,6 @@
+# 2026-12-11 · NXS-433 · Beta tags are created only by the release-agents team, and release branches are protected like main
+
+- Decided by: Carsten (2026-12-11, on NXS-433: "Ich stimme den Empfehlungen zu"; he applied the rulesets himself)
+- Why: NXS-350 has pm set the beta tag, but the tag ruleset "release tags: admins only" refused it, and nothing protected `release/X.Y`. Now `v*-beta.*` leaves that ruleset; the tag ruleset "beta tags: only release-agents create" restricts creating a beta tag, with the team `release-agents` (the agent account) as its only bypass; "beta tags: no update or delete" forbids moving or deleting one, with no bypass. Stable tags stay admins only. The branch ruleset "release branches" holds `refs/heads/release/*` to main's rules: no deletion, no force-push, a PR with code-owner review, and the checks quality-gates, lint and pr-checks, which are not enforced when the branch is created, so `cargo xtask cut --push` can create it.
+- Instead of: the owner setting beta tags himself, which would change NXS-350; or a beta-tag ruleset without a creation rule, which would let every Write member, coders included, create a beta tag.
+- Topics: release, rulesets, tags, github
