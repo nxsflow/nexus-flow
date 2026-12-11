@@ -225,3 +225,70 @@ fn every_run_block_is_valid_bash() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(broken.is_empty(), "{broken:#?}");
 }
+
+/// NXS-429: an alpha is checked the way a beta or stable is. `publish` runs release.yml's
+/// self-verify (`.github/scripts/self-verify.sh`, NXS-413): the archive's own `nxs` updates a copy
+/// of itself from that archive through `nxs self-update`, after the archives are signed and before
+/// anything leaves the job. The other archives are checked against their checksum and the same key.
+#[test]
+fn publish_self_verifies_the_archives_as_release_yml_does() {
+    let wf = alpha();
+    let publish = &wf["jobs"]["publish"];
+    let (verify_at, verify) = step_running(publish, "./.github/scripts/self-verify.sh")
+        .expect("publish runs the self-verify script");
+    let env = env_text(&verify);
+    assert!(
+        env.contains("ARTIFACT_DIR: dist") && env.contains("PLATFORM: linux-x86_64"),
+        "the script reads the downloaded linux-x86_64 archive: {env}"
+    );
+    assert!(text(&verify["if"]).is_empty(), "it runs in a dry run too");
+    let run = text(&verify["run"]);
+    assert!(
+        run.contains("for p in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64")
+            && run.contains("sha256sum -c")
+            && run.contains("minisign -V -P \"$key\""),
+        "every archive against its checksum and the compiled-in key: {run}"
+    );
+    for (sign_at, _) in steps(publish)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, s)| text(&s["run"]).contains("minisign -S -H"))
+    {
+        assert!(
+            sign_at < verify_at,
+            "the self-verify checks the signatures just made"
+        );
+    }
+    let (choose_at, _) = step_running(publish, "NXF_MINISIGN_PUBKEY=").unwrap();
+    assert!(choose_at < verify_at);
+    let (release_at, _) = step_running(publish, "gh release create").unwrap();
+    assert!(
+        verify_at < release_at,
+        "nothing is published before the self-verify"
+    );
+    let (kept_at, _) = steps(publish)
+        .into_iter()
+        .enumerate()
+        .find(|(_, s)| text(&s["uses"]).starts_with("actions/upload-artifact"))
+        .expect("a dry run keeps its archives");
+    assert!(verify_at < kept_at);
+
+    // The script is in the repository: publish checks out the alpha's commit before it downloads
+    // the archives, which a checkout into a non-empty workspace would wipe.
+    let (checkout_at, checkout) = steps(publish)
+        .into_iter()
+        .enumerate()
+        .find(|(_, s)| text(&s["uses"]).starts_with("actions/checkout"))
+        .expect("publish checks out the repository for the script");
+    assert_eq!(
+        text(&checkout["with"]["ref"]),
+        "${{ needs.meta.outputs.sha }}"
+    );
+    for (download_at, _) in steps(publish)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, s)| text(&s["uses"]).starts_with("actions/download-artifact"))
+    {
+        assert!(checkout_at < download_at);
+    }
+}
