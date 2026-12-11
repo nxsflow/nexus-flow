@@ -54,7 +54,7 @@ fn role_record(opened: &Opened, space: &SpaceId, role: &str, key: Option<&str>) 
         match existing {
             Some(record) => w.update("spaceMember", record, values),
             None => {
-                let member = ("member", Value::from(me.clone()));
+                let member = ("member", Value::from(me));
                 w.create("spaceMember", std::iter::once(member).chain(values))
                     .map(drop)
             }
