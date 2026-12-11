@@ -12,7 +12,7 @@ name: alpha
 #
 # What an alpha is NOT: it is on no update channel. Nothing goes to S3 and nothing to npm, so
 # `nxs self-update` and install.sh never serve one (release/channels lists stable and beta only).
-# Betas and stables stay with release.yml and promote.yml.
+# Betas and stables stay with release.yml, from their tags on release/X.Y (NXS-360).
 #
 # The steps, one job each:
 #

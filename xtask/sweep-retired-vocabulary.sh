@@ -185,8 +185,8 @@ VOCABULARY=(
   'NxsGitHubDeploy'
   # The cross-account pin and the E2E wiring: repo secrets/vars that address nothing after the
   # teardown. Anchored on the distinguishing tail rather than the `NXS_` prefix, which
-  # `NXS_STAGING_ACCOUNT_ID` and `NXS_PROD_ACCOUNT_ID` share — and those two STAY (release.yml,
-  # promote.yml and publish-content.yml build role and bucket names out of them at run time).
+  # `NXS_STAGING_ACCOUNT_ID` and `NXS_PROD_ACCOUNT_ID` share — and those two STAY (release.yml
+  # and publish-content.yml build role and bucket names out of them at run time).
   'LANDING_DISTRIBUTION_ARN'
   'NXS_E2E_'
   'NXS_STAGING_PUBLIC_URL'
@@ -1016,6 +1016,14 @@ VOCABULARY=(
   'nxs_service::'
   'run-engine-determinism'
   'layering check'
+  # ---- THE PROMOTION FLIP, NXS-360 ---------------------------------------------------------------
+  # A stable is published from its own tag on `release/X.Y`; nothing flips a prerelease and copies
+  # its bytes any more. The workflow, its copy script, its harness and gate, and the v1 feed
+  # commands only it called went together.
+  'promote\.yml'
+  'promote-release'
+  'promote-ci'
+  'changelog (promote|assert-beta|aggregate|prev-stable)'
 )
 
 # ---- THE EXCLUSIONS, each with the reason it is not a defect ----------------------------------

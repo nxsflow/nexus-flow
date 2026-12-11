@@ -11,7 +11,9 @@ mod changes;
 mod channels;
 #[cfg(test)]
 mod ci_workflow_tests;
+mod commit_back;
 mod commit_roles;
+mod cut;
 mod decisions;
 mod deps;
 mod draft_notes;
@@ -21,7 +23,12 @@ mod macos_tests;
 mod metadata;
 mod next_version;
 mod platforms;
+mod promotion_check;
 mod release_index;
+#[cfg(test)]
+mod release_ring_tests;
+#[cfg(test)]
+mod release_test_repo;
 #[cfg(test)]
 mod release_trigger_tests;
 mod release_version;
@@ -36,6 +43,7 @@ mod sdk_boundary;
 mod sdk_pin;
 mod set_version;
 mod truth;
+mod verify_tag;
 mod version;
 
 use std::path::PathBuf;
@@ -91,6 +99,68 @@ enum Command {
     /// skeleton for its first beta, the changes since the beta before for a later one, and the
     /// fixed bugs of the stable with `--stable` (NXS-359).
     DraftNotes(draft_notes::Args),
+    /// Write back to a checkout of `main` what a published beta or stable changes there
+    /// (NXS-360): its entry in `release-notes/index.json`, and for a stable its notes as tagged and
+    /// the removal of the fragments it shipped. Stages what it wrote and commits nothing.
+    CommitBack {
+        /// The published tag, `vX.Y.Z-beta.N` or `vX.Y.Z`.
+        #[arg(long)]
+        tag: String,
+        /// The day it was published, `YYYY-MM-DD`.
+        #[arg(long)]
+        date: String,
+        /// The branch the checkout stands on, `<remote>/<branch>`.
+        #[arg(long, default_value = "origin/main")]
+        main: String,
+    },
+    /// Cut `release/X.Y` (NXS-360): create it at the notes PR's merge commit for `X.Y.0`, or set
+    /// a patch version on its head, in a worktree of its own, and print the next steps.
+    Cut {
+        /// The version, `X.Y.Z`.
+        version: String,
+        /// Where a new `release/X.Y` starts (default `HEAD`); for a patch, the branch head.
+        #[arg(long)]
+        from: Option<String>,
+        /// Push the branch to the remote.
+        #[arg(long)]
+        push: bool,
+        #[arg(long, default_value = "origin")]
+        remote: String,
+        /// The `Role:` trailer of the version commit.
+        #[arg(long, default_value = "pm")]
+        role: String,
+    },
+    /// The promotion conditions of a stable `X.Y.Z` (NXS-360), as a Markdown table: the soak of
+    /// its latest beta, no open regression, the same product code since that beta, the audit, the
+    /// notes approved. Fails when a mechanical condition fails. `PROMOTION_CHECK_GH` and
+    /// `PROMOTION_CHECK_AUDIT` name commands run instead of gh and `cargo deny check advisories`.
+    PromotionCheck {
+        /// The version, `X.Y.Z`.
+        version: String,
+        /// Now, `YYYY-MM-DDTHH:MM:SSZ` (default: the clock).
+        #[arg(long)]
+        now: Option<String>,
+        #[arg(long, default_value = "origin")]
+        remote: String,
+    },
+    /// Whether a pushed beta or stable tag may be published (NXS-360): its shape and version,
+    /// that it is on `release/X.Y`, and for a stable a beta before it, the branch head, only notes
+    /// and fragments changed since that beta, no fragment left, and the notes file. `release.yml`
+    /// runs it before it builds anything.
+    VerifyTag {
+        /// The pushed tag, `vX.Y.Z` or `vX.Y.Z-beta.N`.
+        #[arg(long)]
+        tag: String,
+        /// The tagged commit.
+        #[arg(long)]
+        commit: String,
+        /// The remote whose `release/X.Y` is read as `<remote>/release/X.Y`.
+        #[arg(long, default_value = "origin")]
+        remote: String,
+        /// Print `{stage, version, last_beta}` as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// The release-notes.json feed.
     #[command(subcommand)]
     Changelog(ChangelogCmd),
@@ -296,20 +366,6 @@ enum ChangelogCmd {
         channel: String,
         lang: String,
     },
-    /// Render the stable aggregate of beta items in `(prev, version]` for `lang`.
-    Aggregate {
-        prev: String,
-        version: String,
-        lang: String,
-    },
-    /// Print the most recent stable version below `version` (empty if none).
-    PrevStable { version: String },
-    /// Lift `version` into the stable ring as an aggregate since the previous stable.
-    Promote { version: String },
-    /// Fail-closed guard (tnce): assert the beta ring has a feed entry for `version`. promote.yml's
-    /// pre-flight, run before any GitHub/AWS/feed mutation so a missing entry fails early, never
-    /// half-way. Read-only.
-    AssertBeta { version: String },
     /// Render the consolidated migration guide for a major version in `lang` (markdown).
     MigrationGuide { major: u64, lang: String },
     /// Re-derive every entry's stored `notes` from its own `items`, and report which entries were
@@ -377,6 +433,92 @@ fn main() -> Result<()> {
             }
         }
         Command::DraftNotes(args) => draft_notes::run(&root, &args)?,
+        Command::CommitBack { tag, date, main } => {
+            let opts = commit_back::Opts { tag, date, main };
+            let did = commit_back::commit_back(&root, &opts)
+                .map_err(|e| anyhow::anyhow!("commit-back: {e:#}"))?;
+            for line in did {
+                println!("commit-back: {line}");
+            }
+        }
+        Command::Cut {
+            version,
+            from,
+            push,
+            remote,
+            role,
+        } => {
+            let opts = cut::Opts {
+                version,
+                from,
+                push,
+                remote,
+                role,
+            };
+            let done = cut::cut(&root, &opts).map_err(|e| anyhow::anyhow!("cut: {e:#}"))?;
+            println!(
+                "cut: {} {} at {}",
+                done.branch,
+                if done.created { "created" } else { "used" },
+                &done.start[..12]
+            );
+            if done.committed {
+                println!(
+                    "cut: committed \"Set the version to {} on {}\"",
+                    opts.version, done.branch
+                );
+            } else {
+                println!("cut: the manifests already say {}, no commit", opts.version);
+            }
+            println!("{}", done.next_steps);
+        }
+        Command::PromotionCheck {
+            version,
+            now,
+            remote,
+        } => {
+            let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+            let mut overrides: Vec<String> = ["PROMOTION_CHECK_GH", "PROMOTION_CHECK_AUDIT"]
+                .into_iter()
+                .filter(|n| env(n).is_some())
+                .map(str::to_owned)
+                .collect();
+            if now.is_some() {
+                overrides.push("--now".to_owned());
+            }
+            let opts = promotion_check::Opts {
+                version,
+                now: now.unwrap_or_else(promotion_check::now_utc),
+                remote,
+                gh: env("PROMOTION_CHECK_GH").unwrap_or_else(|| "gh".to_owned()),
+                audit: env("PROMOTION_CHECK_AUDIT"),
+                overrides,
+            };
+            promotion_check::run(&root, &opts)
+                .map_err(|e| anyhow::anyhow!("promotion-check: {e:#}"))?;
+        }
+        Command::VerifyTag {
+            tag,
+            commit,
+            remote,
+            json,
+        } => {
+            let opts = verify_tag::Opts {
+                tag: tag.clone(),
+                commit,
+                remote,
+            };
+            let ok = verify_tag::verify(&root, &opts)
+                .map_err(|e| anyhow::anyhow!("verify-tag: {e:#}"))?;
+            if json {
+                println!("{}", serde_json::to_string(&ok)?);
+            } else {
+                println!(
+                    "verify-tag: {tag} may be published ({} of {})",
+                    ok.stage, ok.version
+                );
+            }
+        }
         Command::Changelog(cmd) => run_changelog(&root, cmd)?,
         Command::Changes(ChangesCmd::Check { base, labels }) => {
             let labels: Vec<String> = labels
@@ -490,27 +632,6 @@ fn run_changelog(root: &std::path::Path, cmd: ChangelogCmd) -> Result<()> {
                 Lang::parse(&lang)?,
             )?;
             println!("{out}");
-        }
-        ChangelogCmd::Aggregate {
-            prev,
-            version,
-            lang,
-        } => {
-            let out = changelog::aggregate(root, &prev, &version, Lang::parse(&lang)?)?;
-            println!("{out}");
-        }
-        ChangelogCmd::PrevStable { version } => {
-            if let Some(prev) = changelog::prev_stable(root, &version)? {
-                println!("{prev}");
-            }
-        }
-        ChangelogCmd::Promote { version } => {
-            changelog::promote(root, &version)?;
-            println!("promoted {version} to stable");
-        }
-        ChangelogCmd::AssertBeta { version } => {
-            changelog::assert_beta_entry(root, &version)?;
-            println!("beta feed entry present for {version}");
         }
         ChangelogCmd::Rerender { check } => {
             let drifted = changelog::rerender(root, check)?;

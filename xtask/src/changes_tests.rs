@@ -249,7 +249,6 @@ fn what_ships_needs_a_fragment() {
         "LICENSE",
         "content/data/x.json",
         ".github/workflows/release.yml",
-        ".github/workflows/promote.yml",
         ".github/workflows/publish-content.yml",
         ".github/scripts/publish-release.sh",
         ".github/scripts/require-green-ci.sh",

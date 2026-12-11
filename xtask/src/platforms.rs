@@ -2,7 +2,7 @@
 //! four shipped platform keys.
 //!
 //! `release/platforms` is canonical. The key set was duplicated across the installer, the
-//! publish/promote scripts and the build matrices of the release and alpha workflows, each
+//! publish script and the build matrices of the release and alpha workflows, each
 //! independently maintained. This check reads the canonical file and asserts every copy agrees:
 //! the literal-list consumers (bash `PLATFORMS=(…)` arrays, the workflow matrix + `for p in …`
 //! loops) must equal the set exactly; the componentwise consumer (install.sh's `platform_for`)
@@ -174,17 +174,13 @@ fn check_workflow(canon: &Canonical, workflow: &str, body: &str) -> Result<()> {
 pub fn check(root: &Path) -> Result<()> {
     let canon = load_canonical(root)?;
 
-    // 1. Literal bash arrays in the publish/promote scripts.
-    for script in [
-        ".github/scripts/publish-release.sh",
-        ".github/scripts/promote-release.sh",
-    ] {
-        let body = read(root, script)?;
-        let arr = bash_array(&body, "PLATFORMS")
-            .ok_or_else(|| anyhow!("{script}: no `PLATFORMS=(…)` array found"))?;
-        if set_of(arr) != canon.keys {
-            bail!("{script}: PLATFORMS array disagrees with release/platforms");
-        }
+    // 1. The literal bash array in the publish script.
+    let script = ".github/scripts/publish-release.sh";
+    let body = read(root, script)?;
+    let arr = bash_array(&body, "PLATFORMS")
+        .ok_or_else(|| anyhow!("{script}: no `PLATFORMS=(…)` array found"))?;
+    if set_of(arr) != canon.keys {
+        bail!("{script}: PLATFORMS array disagrees with release/platforms");
     }
 
     // 2. The workflows that build the archives: build matrix `platform:` values AND every
@@ -235,10 +231,6 @@ mod tests {
         );
         w(
             ".github/scripts/publish-release.sh",
-            format!("#!/bin/sh\nPLATFORMS=({arr})\n"),
-        );
-        w(
-            ".github/scripts/promote-release.sh",
             format!("#!/bin/sh\nPLATFORMS=({arr})\n"),
         );
         let matrix: String = keys
@@ -320,7 +312,7 @@ mod tests {
 
     #[test]
     fn every_consumer_agrees_with_the_canonical_list() {
-        // The live single-source assertion: install.sh, the publish/promote scripts, the release
+        // The live single-source assertion: install.sh, the publish script, the release
         // workflow matrix + loops all match release/platforms. If this fails, a
         // platform was added/renamed without updating every consumer — exactly what 4sr prevents.
         check(&repo_root()).expect("all consumers agree with release/platforms");

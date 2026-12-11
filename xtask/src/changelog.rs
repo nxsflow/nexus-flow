@@ -3,36 +3,9 @@
 //!
 //! Since NXS-357 the PR fragments under `changes/*.md` are English only and belong to
 //! [`crate::changes`] and [`crate::fragments`]; `version set` no longer folds them into this
-//! feed. What stays here is the feed (show, aggregate, promote, rerender, the migration guide)
-//! and the curated stable rollups under `changes/stable/<version>/`, which keep the bilingual
-//! format described below.
-//!
-//! Fragment format:
-//! ```text
-//! ---
-//! type: added            # added | changed | fixed | removed
-//! ---
-//! [en]
-//! English, user-facing.
-//! [de]
-//! Deutsch, nutzerseitig.
-//! ```
-//! Both languages are mandatory; malformed fragments are rejected loudly.
-//!
-//! A fragment MAY additionally carry an OPTIONAL migration note describing what happens
-//! AUTOMATICALLY vs MANUALLY on upgrade, via `[migration.en]` / `[migration.de]` markers after
-//! the body sections:
-//! ```text
-//! [migration.en]
-//! What's automatic / what's manual, EN.
-//! [migration.de]
-//! Automatik / Handarbeit, DE.
-//! ```
-//! The migration block is optional, but if EITHER language marker is present BOTH must be
-//! present and non-empty — a half-translated migration note is rejected loudly. On a real
-//! major bump (new major ≥ 1 and increased vs the current workspace version) at least one
-//! fragment in the release window MUST carry a migration note; in 0.x no migration note is
-//! required (0.x may break freely). See `requires_migration_note`.
+//! feed, and since NXS-360 no workflow promotes an entry in it: a stable is published from its own
+//! tag and its notes are `release-notes/X.Y.Z.md`. What stays here is v1's feed as it stands
+//! (show, rerender, the migration guide), which the content site and v1's binaries still read.
 //!
 //! Feed shape (`release-notes.json`, repo root):
 //! ```json
@@ -42,12 +15,11 @@
 //!     "notes": { "en": "### Added\n- ...", "de": "### Neu\n- ..." }
 //! } ], "stable": [] } }
 //! ```
-//! Beta carries incremental entries; stable aggregates since the last stable; a channel with
-//! no entry inherits from the more-stable ring. EN headings Added/Changed/Fixed/Removed, DE
+//! A channel with no entry inherits from the more-stable ring. EN headings Added/Changed/Fixed/Removed, DE
 //! Neu/Geändert/Behoben/Entfernt (TB-12).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -77,16 +49,6 @@ const TYPE_ORDER: [ChangeType; 4] = [
 ];
 
 impl ChangeType {
-    fn parse(s: &str) -> Result<Self> {
-        Ok(match s.trim() {
-            "added" => ChangeType::Added,
-            "changed" => ChangeType::Changed,
-            "fixed" => ChangeType::Fixed,
-            "removed" => ChangeType::Removed,
-            other => bail!("invalid change type {other:?} (expected added|changed|fixed|removed)"),
-        })
-    }
-
     fn heading(self, lang: Lang) -> &'static str {
         match (self, lang) {
             (ChangeType::Added, Lang::En) => "Added",
@@ -126,15 +88,6 @@ pub enum FacadeImpact {
 }
 
 impl FacadeImpact {
-    fn parse(s: &str) -> Result<Self> {
-        Ok(match s.trim() {
-            "none" => FacadeImpact::Unaffected,
-            "changed" => FacadeImpact::Changed,
-            "breaking" => FacadeImpact::Breaking,
-            other => bail!("invalid facade impact {other:?} (expected none|changed|breaking)"),
-        })
-    }
-
     /// The language-neutral, grep-able label rendered in the dedicated feed section.
     fn label(self) -> &'static str {
         match self {
@@ -217,12 +170,9 @@ pub struct Item {
     /// omitted from output when `false`, so existing `release-notes.json` round-trips unchanged.
     #[serde(default, skip_serializing_if = "is_false")]
     pub security: bool,
-    /// Whether this change is beta-only churn to omit from the STABLE aggregate (decision 8a2c):
-    /// a fix/revert of something that was itself introduced and resolved between two stable
-    /// promotes, so a stable user never saw it. The beta ring keeps it (append-only truth); only
-    /// [`aggregate_items`] drops it. Defaults to `false` (absent in old feeds) and is omitted from
-    /// output when `false`, so existing `release-notes.json` round-trips unchanged. Deserializable
-    /// so the promoter can set it retroactively on a beta item in `release-notes.json`.
+    /// Whether this change was beta-only churn that v1's stable aggregate omitted (decision 8a2c).
+    /// Defaults to `false` (absent in old feeds) and is omitted from output when `false`, so
+    /// existing `release-notes.json` round-trips unchanged.
     #[serde(default, skip_serializing_if = "is_false")]
     pub unreleased: bool,
 }
@@ -257,176 +207,6 @@ pub struct Channels {
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 pub struct Feed {
     pub channels: Channels,
-}
-
-/// A parsed fragment (frontmatter type + both language bodies + optional migration note).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Fragment {
-    pub change_type: ChangeType,
-    pub en: String,
-    pub de: String,
-    /// Optional migration note: `Some` iff the fragment carried a well-formed
-    /// `[migration.en]` + `[migration.de]` pair.
-    pub migration: Option<Migration>,
-    /// Optional `facade:` frontmatter flag (nexus-flow-aye.15): `changed` | `breaking`.
-    pub facade: Option<FacadeImpact>,
-    /// `security:` frontmatter flag (nexus-flow-aye.15); defaults to `false` when absent.
-    pub security: bool,
-    /// `unreleased:` frontmatter flag (decision 8a2c); defaults to `false`. Beta-only churn the
-    /// stable aggregate omits (see [`Item::unreleased`]).
-    pub unreleased: bool,
-}
-
-// ---------------------------------------------------------------------------------------
-// Fragment parsing
-// ---------------------------------------------------------------------------------------
-
-/// Parse a single fragment file's text. Both `[en]` and `[de]` sections are mandatory and
-/// non-empty; a missing frontmatter, unknown type, or missing language is a loud error.
-pub fn parse_fragment(text: &str) -> Result<Fragment> {
-    let mut lines = text.lines().peekable();
-
-    // Skip leading blank lines, then require the opening `---`.
-    while lines.peek().is_some_and(|l| l.trim().is_empty()) {
-        lines.next();
-    }
-    match lines.next() {
-        Some(l) if l.trim() == "---" => {}
-        _ => bail!("fragment missing frontmatter (must start with a `---` line)"),
-    }
-
-    // Frontmatter: `key: value` lines until the closing `---`. `type` is mandatory; `facade`
-    // and `security` (nexus-flow-aye.15) are optional flags.
-    let mut change_type = None;
-    let mut facade = None;
-    let mut security = false;
-    let mut unreleased = false;
-    loop {
-        let line = lines
-            .next()
-            .context("fragment frontmatter not closed with `---`")?;
-        if line.trim() == "---" {
-            break;
-        }
-        if let Some((key, value)) = line.split_once(':') {
-            match key.trim() {
-                "type" => change_type = Some(ChangeType::parse(value)?),
-                "facade" => facade = Some(FacadeImpact::parse(value)?),
-                "security" => security = parse_bool_flag(value)?,
-                "unreleased" => unreleased = parse_bool_flag(value)?,
-                _ => {} // unknown frontmatter keys are ignored (forward-compatible)
-            }
-        }
-    }
-    let change_type = change_type.context("fragment frontmatter missing `type:`")?;
-
-    // Body: `[en]` / `[de]` section markers (either order), both mandatory and non-empty.
-    // Optional `[migration.en]` / `[migration.de]` markers follow; if either is present both
-    // must be present and non-empty.
-    enum Sec {
-        None,
-        En,
-        De,
-        MigEn,
-        MigDe,
-    }
-    let mut sec = Sec::None;
-    let (mut en, mut de) = (Vec::new(), Vec::new());
-    let (mut mig_en, mut mig_de) = (Vec::new(), Vec::new());
-    let (mut seen_en, mut seen_de) = (false, false);
-    let (mut seen_mig_en, mut seen_mig_de) = (false, false);
-    for line in lines {
-        match line.trim() {
-            "[en]" => {
-                sec = Sec::En;
-                seen_en = true;
-            }
-            "[de]" => {
-                sec = Sec::De;
-                seen_de = true;
-            }
-            "[migration.en]" => {
-                sec = Sec::MigEn;
-                seen_mig_en = true;
-            }
-            "[migration.de]" => {
-                sec = Sec::MigDe;
-                seen_mig_de = true;
-            }
-            _ => match sec {
-                Sec::En => en.push(line),
-                Sec::De => de.push(line),
-                Sec::MigEn => mig_en.push(line),
-                Sec::MigDe => mig_de.push(line),
-                Sec::None => {} // stray text between frontmatter and first marker is ignored
-            },
-        }
-    }
-    if !seen_en {
-        bail!("fragment missing the mandatory `[en]` section");
-    }
-    if !seen_de {
-        bail!("fragment missing the mandatory `[de]` section");
-    }
-    let en = en.join("\n").trim().to_string();
-    let de = de.join("\n").trim().to_string();
-    if en.is_empty() {
-        bail!("fragment `[en]` section is empty");
-    }
-    if de.is_empty() {
-        bail!("fragment `[de]` section is empty");
-    }
-
-    // Optional migration block: both languages or neither, each non-empty.
-    let migration = parse_migration(seen_mig_en, seen_mig_de, &mig_en, &mig_de)?;
-
-    Ok(Fragment {
-        change_type,
-        en,
-        de,
-        migration,
-        facade,
-        security,
-        unreleased,
-    })
-}
-
-/// Parse a strict boolean frontmatter flag (`true` | `false`). Loud on anything else, so a
-/// typo (`security: yes`) fails the gate instead of silently reading as `false`.
-fn parse_bool_flag(value: &str) -> Result<bool> {
-    Ok(match value.trim() {
-        "true" => true,
-        "false" => false,
-        other => bail!("invalid boolean flag {other:?} (expected true|false)"),
-    })
-}
-
-/// Fold the optional migration markers into `Some(Migration)` / `None`, enforcing the
-/// both-or-neither + non-empty invariant. Loud on a half-present or empty migration block.
-fn parse_migration(
-    seen_en: bool,
-    seen_de: bool,
-    en_lines: &[&str],
-    de_lines: &[&str],
-) -> Result<Option<Migration>> {
-    if !seen_en && !seen_de {
-        return Ok(None);
-    }
-    if seen_en && !seen_de {
-        bail!("fragment has `[migration.en]` but is missing `[migration.de]` (both required)");
-    }
-    if seen_de && !seen_en {
-        bail!("fragment has `[migration.de]` but is missing `[migration.en]` (both required)");
-    }
-    let en = en_lines.join("\n").trim().to_string();
-    let de = de_lines.join("\n").trim().to_string();
-    if en.is_empty() {
-        bail!("fragment `[migration.en]` section is empty");
-    }
-    if de.is_empty() {
-        bail!("fragment `[migration.de]` section is empty");
-    }
-    Ok(Some(Migration { en, de }))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -494,30 +274,15 @@ fn render_facade_section(items: &[Item], lang: Lang) -> Option<String> {
     Some(block)
 }
 
-fn build_entry(version: &str, date: &str, items: Vec<Item>) -> Entry {
-    let notes = Notes {
-        en: render_notes(&items, Lang::En),
-        de: render_notes(&items, Lang::De),
-    };
-    Entry {
-        version: version.to_owned(),
-        date: date.to_owned(),
-        items,
-        notes,
-    }
-}
-
 /// Recompute every entry's stored `notes` from its own `items`, restoring the derivation
-/// [`build_entry`] establishes. Returns the entries that did not match, newest ring first, as
+/// [`render_notes`] defines. Returns the entries that did not match, newest ring first, as
 /// `"<channel> <version>"`.
 ///
 /// WHY THIS EXISTS: `notes` is derived from `items` but **stored**, and nothing recomputes it on
 /// read — `show` (and through it the GitHub release body in `release.yml`) serves the stored copy
-/// verbatim, while `aggregate` and the website's inline entries read `items`. Correcting an item's
-/// prose therefore fixes the promotion path and leaves the per-version path shipping the old text.
-/// This is the reproducible repair for that, and the opposite of the hand-edit
-/// `docs/specs/release-management.md` §5.5 warns about: it *re-derives* the rendered copy instead
-/// of typing over it, so a later re-promote reproduces the same result from the same `items`.
+/// verbatim, while the website's inline entries read `items`. Correcting an item's prose therefore
+/// fixes the website and leaves the per-version path shipping the old text. This is the
+/// reproducible repair for that: it *re-derives* the rendered copy instead of typing over it.
 ///
 /// With `check_only`, nothing is written — the returned list is the finding.
 pub fn rerender(root: &Path, check_only: bool) -> Result<Vec<String>> {
@@ -547,7 +312,7 @@ pub fn rerender(root: &Path, check_only: bool) -> Result<Vec<String>> {
 /// Load `release-notes.json`, or `Feed::default()` if it does not exist yet. Every entry's
 /// version must be plain SemVer — the feed is the single source of truth and may be
 /// hand-edited, so a malformed version fails loudly here rather than behaving differently in
-/// each downstream code path (sort vs aggregate vs promote).
+/// each downstream code path (sort vs show vs rerender).
 fn load_feed(root: &Path) -> Result<Feed> {
     let path = root.join("release-notes.json");
     if !path.exists() {
@@ -579,17 +344,6 @@ fn save_feed(root: &Path, feed: &Feed) -> Result<()> {
     let mut json = serde_json::to_string_pretty(feed).context("serializing feed")?;
     json.push('\n');
     write_atomic(&path, &json)
-}
-
-/// Replace any same-version entry, insert, and keep the channel newest-first.
-fn upsert(channel: &mut Vec<Entry>, entry: Entry) {
-    channel.retain(|e| e.version != entry.version);
-    channel.push(entry);
-    channel.sort_by(|a, b| {
-        semver_key(&b.version)
-            .ok()
-            .cmp(&semver_key(&a.version).ok())
-    });
 }
 
 fn channel_list(feed: &Feed, channel: Channel) -> &Vec<Entry> {
@@ -630,22 +384,6 @@ pub fn show(root: &Path, version: &str, channel: Channel, lang: Lang) -> Result<
         }
     }
     bail!("no changelog entry for {version} in channel {channel:?} (nor any more-stable ring)")
-}
-
-/// `changelog aggregate <prev> <v> <lang>`: render the stable aggregate — all beta items
-/// strictly after `prev` and up to and including `v`, grouped and rendered for `lang`.
-pub fn aggregate(root: &Path, prev: &str, version: &str, lang: Lang) -> Result<String> {
-    // A curated rollup WINS, and it wins here as well as in `promote` so both paths say the same
-    // thing — `rerender`'s own doc records what it costs when they drift.
-    let curated = curated_stable_items(root, version)?;
-    if !curated.is_empty() {
-        return Ok(render_notes(&curated, lang));
-    }
-    let prev_key = semver_key(prev)?;
-    let ver_key = semver_key(version)?;
-    let feed = load_feed(root)?;
-    let items = aggregate_items(&feed, prev_key, ver_key)?;
-    Ok(render_notes(&items, lang))
 }
 
 /// `changelog migration-guide <major> <lang>`: fold every migration note for the given
@@ -691,171 +429,6 @@ pub fn migration_guide(root: &Path, major: u64, lang: Lang) -> Result<String> {
     Ok(blocks.join("\n\n"))
 }
 
-/// `changelog prev-stable <v>`: the most recent stable version strictly below `v`, if any.
-///
-/// **Line-correctness (nexus-flow-aye.18).** This is a GLOBAL `max{stable s : s < v}`, and that
-/// is exactly right for BOTH a current-line forward minor AND a maintenance-line backport — by
-/// SemVer total order, not by luck. For a backport `x.Y.z` the line predecessor is the answer:
-/// any higher line `x.Y'.*` (Y' > Y) has versions ≥ `x.(Y+1).0 > x.Y.z`, so it is never `< v`;
-/// the max below `v` is therefore always the highest `x.Y.*` below it. For a forward minor
-/// `x.(Y+1).0` the answer is the previous line `x.Y.*` — which is what the main "aggregate since
-/// the last stable" promotion needs. A `major.minor` filter would BREAK that forward-minor case
-/// (it would return `None` → aggregate from `0.0.0`), so the scope is deliberately global. The
-/// `..._with_interleaved_entries` test locks both directions.
-pub fn prev_stable(root: &Path, version: &str) -> Result<Option<String>> {
-    let key = semver_key(version)?;
-    let feed = load_feed(root)?;
-    let mut best: Option<(u64, u64, u64)> = None;
-    for entry in &feed.channels.stable {
-        let k = semver_key(&entry.version)?;
-        if k < key && best.is_none_or(|b| k > b) {
-            best = Some(k);
-        }
-    }
-    Ok(best.map(|(a, b, c)| format!("{a}.{b}.{c}")))
-}
-
-/// `changelog promote <v>`: lift `v` into the stable ring as an aggregate since the previous
-/// stable, reusing the beta entry's date.
-pub fn promote(root: &Path, version: &str) -> Result<()> {
-    let ver_key = semver_key(version)?;
-    let mut feed = load_feed(root)?;
-    let date = feed
-        .channels
-        .beta
-        .iter()
-        .find(|e| e.version == version)
-        .map(|e| e.date.clone())
-        .with_context(|| format!("no beta entry for {version} to promote"))?;
-
-    let prev_key = match prev_stable(root, version)? {
-        Some(p) => semver_key(&p)?,
-        None => (0, 0, 0),
-    };
-    let curated = curated_stable_items(root, version)?;
-    let items = if curated.is_empty() {
-        aggregate_items(&feed, prev_key, ver_key)?
-    } else {
-        curated
-    };
-    upsert(
-        &mut feed.channels.stable,
-        build_entry(version, &date, items),
-    );
-    save_feed(root, &feed)
-}
-
-/// `changes/*.md` parsed into `(path, item)` pairs (sorted, empty if the dir is absent).
-///
-/// `facade: none` is dropped here — this is the ONE place a fragment becomes a feed item, so the
-/// invariant "an [`Item`] never carries [`FacadeImpact::Unaffected`]" holds by construction. The
-/// value is a statement about the PR ("checked, no contract impact"), not about the release, and
-/// the feed's `facade` field is a contract a consumer already parses as `changed|breaking`:
-/// emitting a third value there would be exactly the kind of unannounced widening this gate
-/// exists to prevent (`6j6v.gmjd`).
-/// The CURATED stable rollup for `version`, if its author wrote one: every fragment in
-/// `changes/stable/<version>/`, in filename order. Empty when the directory does not exist.
-///
-/// # Why this exists (nexus-flow, promoting v0.63.0)
-///
-/// `docs/specs/release-management.md` §5.5 step 3 tells the promoter to condense the stable
-/// rollup — "multiple beta refinements of one feature into a single stable line", phrased for a
-/// stable audience. **There was no way to do that durably.** [`promote`] `upsert`s the stable
-/// entry from the mechanical union of beta items on every run, and `promote.yml` re-derives the
-/// manifest notes from [`aggregate`] besides — so a hand-curated entry was overwritten by the very
-/// promotion it was written for. The practice was specified and structurally impossible, which is
-/// why it had never been done: promoting 0.35.0 → 0.63.0 produced a 201 KiB mechanical union of 74
-/// fragments across 33 versions.
-///
-/// **A curated rollup is just the ITEMS the stable entry should have**, authored by hand instead of
-/// unioned. Same fragment format, same parser, same [`render_notes`] — so the rendered `notes` stay
-/// DERIVED from `items` and `changelog rerender --check` keeps holding that derivation. Nothing
-/// here is a second notes path; it is a different source for the same one.
-///
-/// It lives under `changes/` because that is where changelog copy lives, and in a SUBDIRECTORY
-/// because [`fragment_paths`] reads `changes/*.md` non-recursively — a curated rollup can never be
-/// mistaken for a pending fragment, and `version set` cannot consume it by accident.
-///
-/// Absent is the ordinary case: a release whose stable jump is one or two versions needs no
-/// curation, and the mechanical union is the honest answer for it.
-fn curated_stable_items(root: &Path, version: &str) -> Result<Vec<Item>> {
-    let dir = root.join("changes").join("stable").join(version);
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
-        .with_context(|| format!("reading {}", dir.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("md"))
-        .collect();
-    paths.sort();
-    let mut out = Vec::new();
-    for path in paths {
-        let text =
-            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-        let frag = parse_fragment(&text)
-            .with_context(|| format!("malformed curated rollup item {}", path.display()))?;
-        out.push(Item {
-            change_type: frag.change_type,
-            en: frag.en,
-            de: frag.de,
-            migration: frag.migration,
-            facade: frag.facade.filter(|f| *f != FacadeImpact::Unaffected),
-            security: frag.security,
-            // Meaningless on a curated item: the whole point of writing one is that the churn is
-            // already gone. Carried through rather than forced, so a author who flags one is not
-            // silently overridden.
-            unreleased: frag.unreleased,
-        });
-    }
-    Ok(out)
-}
-
-/// tnce (fail-fast guard): assert the beta ring carries an entry for `version`. `promote.yml` runs
-/// this as its FIRST real step — before the aggregate/promote step and before any AWS copy or feed
-/// commit — so if the invariant `consume` upholds ("every released version is in the feed") is ever
-/// violated, the promotion fails CLEANLY and early instead of half-way, never leaving GitHub-says-
-/// stable / S3-stable-empty. Read-only: it never mutates the feed.
-pub fn assert_beta_entry(root: &Path, version: &str) -> Result<()> {
-    parse_plain_semver(version)?;
-    let feed = load_feed(root)?;
-    if feed.channels.beta.iter().any(|e| e.version == version) {
-        return Ok(());
-    }
-    bail!(
-        "no beta feed entry for {version} in release-notes.json — refusing to promote. A released \
-         version must carry a beta entry; `cargo xtask version set {version}` writes one even with no \
-         changelog fragments. Add the entry (and re-run `version set`) before firing the promotion."
-    )
-}
-
-/// Beta items with key in `(prev_key, ver_key]`, oldest version first. With `prev_key` set to the
-/// line predecessor (from [`prev_stable`]) and `ver_key` the version being promoted, the upper
-/// bound `<= ver_key` excludes every higher-line beta (their versions are `> ver_key`) and the
-/// lower bound `> prev_key` excludes everything at/below the predecessor — so a maintenance-line
-/// backport aggregates ONLY its own line's window, by SemVer ordering (nexus-flow-aye.18).
-fn aggregate_items(
-    feed: &Feed,
-    prev_key: (u64, u64, u64),
-    ver_key: (u64, u64, u64),
-) -> Result<Vec<Item>> {
-    let mut entries: Vec<&Entry> = Vec::new();
-    for entry in &feed.channels.beta {
-        let k = semver_key(&entry.version)?;
-        if k > prev_key && k <= ver_key {
-            entries.push(entry);
-        }
-    }
-    entries.sort_by_key(|e| semver_key(&e.version).expect("validated above"));
-    // Stable = net-diff, not union (decision 8a2c): drop `unreleased`-flagged items — beta-only
-    // churn a stable user never saw. The beta ring keeps them (append-only truth); only this
-    // stable rollup omits them.
-    Ok(entries
-        .iter()
-        .flat_map(|e| e.items.iter().filter(|i| !i.unreleased).cloned())
-        .collect())
-}
-
 /// Today's date as `YYYY-MM-DD` (UTC) from the system clock, with NO override. For a gate whose
 /// verdict depends on the date — `deps exceptions` refuses an expired exception — an environment
 /// variable that moves the date would be a switch that silences the gate (6j6v.2dn0).
@@ -887,9 +460,6 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
 
-    const GOOD: &str =
-        "---\ntype: added\n---\n[en]\nAdded a thing.\n[de]\nEine Sache hinzugefügt.\n";
-
     fn write_feed(root: &Path, feed: &Feed) {
         fs::write(
             root.join("release-notes.json"),
@@ -898,17 +468,17 @@ mod tests {
         .unwrap();
     }
 
-    /// The feed item an old bilingual fragment stands for.
-    fn item_of(fragment: &str) -> Item {
-        let f = parse_fragment(fragment).unwrap();
-        Item {
-            change_type: f.change_type,
-            en: f.en,
-            de: f.de,
-            migration: f.migration,
-            facade: f.facade,
-            security: f.security,
-            unreleased: f.unreleased,
+    /// An entry whose `notes` are rendered from its `items`, as the feed stores them.
+    fn build_entry(version: &str, date: &str, items: Vec<Item>) -> Entry {
+        let notes = Notes {
+            en: render_notes(&items, Lang::En),
+            de: render_notes(&items, Lang::De),
+        };
+        Entry {
+            version: version.to_owned(),
+            date: date.to_owned(),
+            items,
+            notes,
         }
     }
 
@@ -941,176 +511,6 @@ mod tests {
             items,
             notes,
         }
-    }
-
-    // ---- fragment parsing ----
-
-    #[test]
-    fn parses_well_formed_fragment() {
-        let f = parse_fragment(GOOD).unwrap();
-        assert_eq!(f.change_type, ChangeType::Added);
-        assert_eq!(f.en, "Added a thing.");
-        assert_eq!(f.de, "Eine Sache hinzugefügt.");
-    }
-
-    #[test]
-    fn fragment_preserves_multiline_body() {
-        let txt =
-            "---\ntype: fixed\n---\n[en]\nLine one.\nLine two.\n[de]\nZeile eins.\nZeile zwei.\n";
-        let f = parse_fragment(txt).unwrap();
-        assert_eq!(f.en, "Line one.\nLine two.");
-        assert_eq!(f.de, "Zeile eins.\nZeile zwei.");
-    }
-
-    #[test]
-    fn rejects_missing_frontmatter() {
-        assert!(parse_fragment("[en]\nx\n[de]\ny\n").is_err());
-    }
-
-    #[test]
-    fn rejects_unknown_type() {
-        assert!(parse_fragment("---\ntype: bogus\n---\n[en]\nx\n[de]\ny\n").is_err());
-    }
-
-    #[test]
-    fn rejects_missing_german_section() {
-        assert!(parse_fragment("---\ntype: added\n---\n[en]\nx\n").is_err());
-    }
-
-    #[test]
-    fn rejects_empty_language_body() {
-        assert!(parse_fragment("---\ntype: added\n---\n[en]\n\n[de]\ny\n").is_err());
-    }
-
-    // ---- migration block parsing ----
-
-    const GOOD_MIG: &str = "---\ntype: changed\n---\n[en]\nChanged a thing.\n[de]\nEine Sache \
-        geändert.\n[migration.en]\nAuto: schema migrates. Manual: re-auth.\n[migration.de]\n\
-        Automatik: Schema migriert. Manuell: neu anmelden.\n";
-
-    #[test]
-    fn parses_fragment_with_migration() {
-        let f = parse_fragment(GOOD_MIG).unwrap();
-        assert_eq!(f.change_type, ChangeType::Changed);
-        let mig = f.migration.expect("migration present");
-        assert_eq!(mig.en, "Auto: schema migrates. Manual: re-auth.");
-        assert_eq!(mig.de, "Automatik: Schema migriert. Manuell: neu anmelden.");
-    }
-
-    #[test]
-    fn fragment_without_migration_yields_none() {
-        let f = parse_fragment(GOOD).unwrap();
-        assert!(f.migration.is_none());
-    }
-
-    #[test]
-    fn migration_preserves_multiline_body() {
-        let txt = "---\ntype: changed\n---\n[en]\nx\n[de]\ny\n[migration.en]\nLine one.\n\
-            Line two.\n[migration.de]\nZeile eins.\nZeile zwei.\n";
-        let mig = parse_fragment(txt).unwrap().migration.unwrap();
-        assert_eq!(mig.en, "Line one.\nLine two.");
-        assert_eq!(mig.de, "Zeile eins.\nZeile zwei.");
-    }
-
-    #[test]
-    fn rejects_migration_en_only() {
-        let txt = "---\ntype: changed\n---\n[en]\nx\n[de]\ny\n[migration.en]\nonly english\n";
-        assert!(parse_fragment(txt).is_err());
-    }
-
-    #[test]
-    fn rejects_migration_de_only() {
-        let txt = "---\ntype: changed\n---\n[en]\nx\n[de]\ny\n[migration.de]\nnur deutsch\n";
-        assert!(parse_fragment(txt).is_err());
-    }
-
-    #[test]
-    fn rejects_empty_migration_body() {
-        let txt =
-            "---\ntype: changed\n---\n[en]\nx\n[de]\ny\n[migration.en]\n\n[migration.de]\nde\n";
-        assert!(parse_fragment(txt).is_err());
-    }
-
-    // ---- facade / security flags (nexus-flow-aye.15) ----
-
-    #[test]
-    fn parses_facade_breaking_flag() {
-        let txt = "---\ntype: changed\nfacade: breaking\n---\n[en]\nx\n[de]\ny\n";
-        let f = parse_fragment(txt).unwrap();
-        assert_eq!(f.facade, Some(FacadeImpact::Breaking));
-        assert!(!f.security);
-    }
-
-    #[test]
-    fn parses_facade_changed_flag() {
-        let txt = "---\ntype: changed\nfacade: changed\n---\n[en]\nx\n[de]\ny\n";
-        let f = parse_fragment(txt).unwrap();
-        assert_eq!(f.facade, Some(FacadeImpact::Changed));
-    }
-
-    #[test]
-    fn parses_facade_none_as_a_checked_verdict() {
-        // `facade: none` is a VALUE, not the absence of one (6j6v.gmjd) — that distinction is the
-        // whole point: `Some(Unaffected)` means somebody looked, `None` means nobody said.
-        let txt = "---\ntype: changed\nfacade: none\n---\n[en]\nx\n[de]\ny\n";
-        let f = parse_fragment(txt).unwrap();
-        assert_eq!(f.facade, Some(FacadeImpact::Unaffected));
-    }
-
-    #[test]
-    fn parses_security_flag() {
-        let txt = "---\ntype: fixed\nsecurity: true\n---\n[en]\nx\n[de]\ny\n";
-        let f = parse_fragment(txt).unwrap();
-        assert!(f.security);
-        assert_eq!(f.facade, None);
-    }
-
-    #[test]
-    fn parses_facade_and_security_together() {
-        let txt = "---\ntype: changed\nfacade: breaking\nsecurity: true\n---\n[en]\nx\n[de]\ny\n";
-        let f = parse_fragment(txt).unwrap();
-        assert_eq!(f.facade, Some(FacadeImpact::Breaking));
-        assert!(f.security);
-    }
-
-    #[test]
-    fn fragment_without_flags_yields_none_and_not_security() {
-        let f = parse_fragment(GOOD).unwrap();
-        assert_eq!(f.facade, None);
-        assert!(!f.security);
-    }
-
-    #[test]
-    fn rejects_invalid_facade_value() {
-        let txt = "---\ntype: changed\nfacade: bogus\n---\n[en]\nx\n[de]\ny\n";
-        assert!(parse_fragment(txt).is_err());
-    }
-
-    #[test]
-    fn rejects_invalid_security_value() {
-        let txt = "---\ntype: fixed\nsecurity: yes\n---\n[en]\nx\n[de]\ny\n";
-        assert!(parse_fragment(txt).is_err());
-    }
-
-    #[test]
-    fn parses_unreleased_flag_and_defaults_off() {
-        // decision 8a2c: `unreleased: true` is a strict bool flag, default off when absent.
-        let f =
-            parse_fragment("---\ntype: fixed\nunreleased: true\n---\n[en]\nx\n[de]\ny\n").unwrap();
-        assert!(f.unreleased, "unreleased: true parses to true");
-        assert!(
-            !parse_fragment(GOOD).unwrap().unreleased,
-            "absent ⇒ default false"
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_unreleased_value() {
-        let txt = "---\ntype: fixed\nunreleased: maybe\n---\n[en]\nx\n[de]\ny\n";
-        assert!(
-            parse_fragment(txt).is_err(),
-            "a non-bool unreleased value is a loud error"
-        );
     }
 
     // ---- rendering ----
@@ -1194,7 +594,16 @@ mod tests {
     fn rerender_check_spots_notes_that_no_longer_match_their_items() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        seed_beta(root, "0.1.0", vec![item_of(GOOD)]);
+        let added = Item {
+            change_type: ChangeType::Added,
+            en: "Added a thing.".into(),
+            de: "Eine Sache hinzugefügt.".into(),
+            migration: None,
+            facade: None,
+            security: false,
+            unreleased: false,
+        };
+        seed_beta(root, "0.1.0", vec![added]);
 
         // A feed built by `build_entry` is consistent by construction.
         assert!(
@@ -1252,47 +661,6 @@ mod tests {
     }
 
     #[test]
-    fn assert_beta_entry_fails_closed_when_the_version_has_no_feed_entry() {
-        // tnce fail-fast guard: promote.yml runs this before any GitHub/AWS/feed mutation. A missing
-        // beta entry must error (never a silent pass that lets a half-promotion proceed).
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        // A feed exists, but only for a DIFFERENT version — the released one is absent.
-        seed_beta(root, "0.1.0", Vec::new());
-        let err = assert_beta_entry(root, "0.2.0").unwrap_err().to_string();
-        assert!(
-            err.contains("no beta feed entry for 0.2.0"),
-            "message: {err}"
-        );
-        // The version that IS in the feed passes.
-        assert_beta_entry(root, "0.1.0").expect("0.1.0 has an entry");
-    }
-
-    #[test]
-    fn promote_succeeds_on_a_zero_item_beta_entry() {
-        // tnce end-to-end (PR-review Test Quality #2): the fix's NAMED bug — "a no-fragment release
-        // must not half-promote". A no-fragment `consume` writes an EMPTY beta entry; `promote` must
-        // then lift it into stable WITHOUT the "no beta entry to promote" error that previously
-        // stranded promote.yml half-way. This exercises the promote SEAM, not just consume's write.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        seed_beta(root, "0.2.0", Vec::new()); // an empty beta entry
-        promote(root, "0.2.0")
-            .expect("promote lifts the zero-item entry into stable, no late failure");
-        let feed = load_feed(root).unwrap();
-        let st = feed
-            .channels
-            .stable
-            .iter()
-            .find(|e| e.version == "0.2.0")
-            .expect("0.2.0 is now in the stable ring");
-        assert!(
-            st.items.is_empty(),
-            "a zero-item beta promotes to a zero-item stable aggregate"
-        );
-    }
-
-    #[test]
     fn item_without_facade_omits_fields_in_json() {
         // A non-facade, non-security item must serialize without the facade/security keys, so an
         // existing release-notes.json shape is unchanged for ordinary items.
@@ -1332,7 +700,7 @@ mod tests {
     #[test]
     fn feed_predating_the_unreleased_field_round_trips_byte_identically() {
         // decision 8a2c: the field is purely additive. The committed `release-notes.json` predates
-        // it, and every `version set` / `promote` rewrites the WHOLE file — so "old entries are
+        // it, and every `rerender` rewrites the WHOLE file — so "old entries are
         // unaffected" only holds if load→save is a byte-for-byte identity: the field absent on the
         // way in, absent (not `false`) on the way out. A `contains` check would not state that;
         // equality against a frozen pre-feature sample does. The sample is written in `save_feed`'s
@@ -1482,7 +850,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         // A hand-edited feed with a channel suffix must fail loudly on load, so every code
-        // path (sort, aggregate, promote) sees the same strict policy.
+        // path (sort, show, rerender) sees the same strict policy.
         fs::write(
             root.join("release-notes.json"),
             r#"{"channels":{"alpha":[],"beta":[{"version":"0.2.0-rc1","date":"2026-01-01","items":[],"notes":{"en":"","de":""}}],"stable":[]}}"#,
@@ -1492,98 +860,6 @@ mod tests {
     }
 
     // ---- show / inheritance ----
-
-    // ---- the curated stable rollup (promoting v0.63.0) ----------------------------------------
-
-    /// A workspace whose beta ring carries one 0.2.0 entry with a MECHANICAL item — the union a
-    /// curated rollup has to replace. Built through `consume`, so the fixture is the real path.
-    fn seed_feed_with_beta(root: &Path) {
-        let mechanical =
-            "---\ntype: added\n---\n[en]\nA mechanical line.\n[de]\nEine mechanische Zeile.\n";
-        seed_beta(root, "0.2.0", vec![item_of(mechanical)]);
-    }
-
-    /// Write a curated rollup item for `version` into `changes/stable/<version>/`.
-    fn write_curated(root: &Path, version: &str, name: &str, body: &str) {
-        let dir = root.join("changes").join("stable").join(version);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(format!("{name}.md")), body).unwrap();
-    }
-
-    const CURATED: &str =
-        "---\ntype: added\n---\n[en]\nOne stable line.\n[de]\nEine stabile Zeile.\n";
-
-    #[test]
-    fn a_curated_rollup_replaces_the_mechanical_union_in_both_paths() {
-        // The whole point: `aggregate` feeds the MANIFEST and `promote` feeds the FEED, and before
-        // this they were two independent re-derivations from the beta ring. A rollup that won only
-        // one of them would ship a curated website and a mechanical `self-update`.
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        seed_feed_with_beta(root);
-        write_curated(root, "0.2.0", "01-one", CURATED);
-
-        let rendered = aggregate(root, "0.1.0", "0.2.0", Lang::En).unwrap();
-        assert!(rendered.contains("One stable line."), "{rendered}");
-        assert!(
-            !rendered.contains("mechanical"),
-            "the union must not survive beside it: {rendered}"
-        );
-
-        promote(root, "0.2.0").unwrap();
-        let feed = load_feed(root).unwrap();
-        let entry = feed
-            .channels
-            .stable
-            .iter()
-            .find(|e| e.version == "0.2.0")
-            .expect("promoted");
-        assert_eq!(entry.items.len(), 1, "the curated items ARE the entry's");
-        assert!(entry.notes.en.contains("One stable line."));
-        assert!(entry.notes.de.contains("Eine stabile Zeile."));
-    }
-
-    #[test]
-    fn a_curated_entry_still_satisfies_the_notes_derivation_gate() {
-        // `notes` stays DERIVED from `items` — that is why the rollup is authored as items and not
-        // as rendered copy. If this ever fails, `changelog rerender --check` would rewrite a
-        // curated release back into the mechanical union on the next CI run.
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        seed_feed_with_beta(root);
-        write_curated(root, "0.2.0", "01-one", CURATED);
-        promote(root, "0.2.0").unwrap();
-
-        assert!(
-            rerender(root, true).unwrap().is_empty(),
-            "a curated entry must not read as drift"
-        );
-    }
-
-    #[test]
-    fn no_curated_directory_means_the_mechanical_union_exactly_as_before() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        seed_feed_with_beta(root);
-
-        let rendered = aggregate(root, "0.1.0", "0.2.0", Lang::En).unwrap();
-        assert!(rendered.contains("mechanical"), "{rendered}");
-    }
-
-    #[test]
-    fn a_curated_rollup_is_never_mistaken_for_a_pending_fragment() {
-        // `changes/*.md` is read non-recursively, which is the whole reason the rollup lives in a
-        // subdirectory: `version set` must not consume it into the next beta entry.
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        fs::create_dir_all(root.join("changes")).unwrap();
-        write_curated(root, "0.2.0", "01-one", CURATED);
-
-        assert!(
-            crate::changes::fragment_paths(root).unwrap().is_empty(),
-            "the fragment scan must not see it"
-        );
-    }
 
     #[test]
     fn show_renders_channel_entry() {
@@ -1618,280 +894,6 @@ mod tests {
         let root = dir.path();
         write_feed(root, &Feed::default());
         assert!(show(root, "9.9.9", Channel::Beta, Lang::En).is_err());
-    }
-
-    // ---- prev-stable / aggregate / promote ----
-
-    #[test]
-    fn prev_stable_finds_latest_below() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let mut feed = Feed::default();
-        feed.channels
-            .stable
-            .push(entry("0.1.0", "2026-01-01", ChangeType::Added, "x", "x"));
-        feed.channels
-            .stable
-            .push(entry("0.3.0", "2026-03-01", ChangeType::Added, "y", "y"));
-        write_feed(root, &feed);
-        assert_eq!(prev_stable(root, "0.4.0").unwrap(), Some("0.3.0".into()));
-        assert_eq!(prev_stable(root, "0.2.0").unwrap(), Some("0.1.0".into()));
-        assert_eq!(prev_stable(root, "0.1.0").unwrap(), None);
-    }
-
-    #[test]
-    fn aggregate_collects_beta_in_range() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let mut feed = Feed::default();
-        feed.channels.beta.push(entry(
-            "0.2.0",
-            "2026-02-01",
-            ChangeType::Added,
-            "two",
-            "zwei",
-        ));
-        feed.channels.beta.push(entry(
-            "0.3.0",
-            "2026-03-01",
-            ChangeType::Fixed,
-            "three",
-            "drei",
-        ));
-        feed.channels.beta.push(entry(
-            "0.1.0",
-            "2026-01-01",
-            ChangeType::Added,
-            "one",
-            "eins",
-        ));
-        write_feed(root, &feed);
-        // since 0.1.0 up to 0.3.0 => includes 0.2.0 and 0.3.0, not 0.1.0.
-        let out = aggregate(root, "0.1.0", "0.3.0", Lang::En).unwrap();
-        assert_eq!(out, "### Added\n- two\n\n### Fixed\n- three");
-    }
-
-    #[test]
-    fn aggregate_omits_unreleased_items_but_the_beta_ring_keeps_them() {
-        // decision 8a2c, the PROMOTER-RETRO path: intra-window churn often only becomes apparent at
-        // promote time, so the flag is set straight on the beta `Item` in the feed — no fragment
-        // involved (they are deleted by `version set` long before). That must filter exactly like a
-        // fragment-authored flag: the STABLE rollup drops it (net-diff), the beta ring keeps the
-        // full append-only truth.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let mut feed = Feed::default();
-        let items = vec![
-            Item {
-                change_type: ChangeType::Added,
-                en: "real".into(),
-                de: "echt".into(),
-                migration: None,
-                facade: None,
-                security: false,
-                unreleased: false,
-            },
-            Item {
-                change_type: ChangeType::Fixed,
-                en: "beta-only churn".into(),
-                de: "nur beta".into(),
-                migration: None,
-                facade: None,
-                security: false,
-                unreleased: true,
-            },
-        ];
-        let notes = Notes {
-            en: render_notes(&items, Lang::En),
-            de: render_notes(&items, Lang::De),
-        };
-        feed.channels.beta.push(Entry {
-            version: "0.2.0".into(),
-            date: "2026-02-01".into(),
-            items,
-            notes,
-        });
-        write_feed(root, &feed);
-
-        // Stable aggregate keeps the real item, drops the `unreleased` one.
-        let out = aggregate(root, "0.1.0", "0.2.0", Lang::En).unwrap();
-        assert_eq!(
-            out, "### Added\n- real",
-            "unreleased item omitted from the stable aggregate"
-        );
-        assert!(!out.contains("beta-only churn"));
-        // The beta ring still carries both — read back off disk, not off the `feed` we just built,
-        // so this asserts the stored truth rather than restating the fixture.
-        let stored = load_feed(root).unwrap();
-        assert_eq!(
-            stored.channels.beta[0].items.len(),
-            2,
-            "the beta entry keeps both items"
-        );
-        assert!(
-            stored.channels.beta[0].items[1].unreleased,
-            "the retro flag survives the feed round-trip"
-        );
-    }
-
-    #[test]
-    fn backport_promotion_is_line_scoped_across_parallel_lines() {
-        // Maintenance-line release mechanics (nexus-flow-aye.18): two active lines coexist in the
-        // feed (0.6.x and the newer 0.7.x). Promoting a backport 0.6.3 must aggregate WITHIN the
-        // 0.6 line — its predecessor is 0.6.2 (not the globally-higher 0.7.1), and the aggregate
-        // must not pull 0.7.x items. This is the line-awareness promote.yml relies on.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let mut feed = Feed::default();
-        for (v, en) in [
-            ("0.6.2", "six-two"),
-            ("0.6.3", "six-three (backport)"),
-            ("0.7.0", "seven-zero"),
-            ("0.7.1", "seven-one"),
-        ] {
-            feed.channels
-                .beta
-                .push(entry(v, "2026-06-01", ChangeType::Fixed, en, en));
-        }
-        for v in ["0.6.2", "0.7.0", "0.7.1"] {
-            feed.channels
-                .stable
-                .push(entry(v, "2026-06-01", ChangeType::Fixed, v, v));
-        }
-        write_feed(root, &feed);
-
-        // The predecessor of the backport is the 0.6-line stable, not the higher 0.7.1.
-        assert_eq!(
-            prev_stable(root, "0.6.3").unwrap().as_deref(),
-            Some("0.6.2")
-        );
-
-        // Aggregate the backport against its line predecessor: only the 0.6.3 item, no 0.7.x.
-        let prev = prev_stable(root, "0.6.3").unwrap().unwrap();
-        let notes = aggregate(root, &prev, "0.6.3", Lang::En).unwrap();
-        assert!(notes.contains("six-three (backport)"), "got: {notes}");
-        assert!(
-            !notes.contains("seven"),
-            "leaked a newer-line item: {notes}"
-        );
-
-        // Promote the backport: a stable 0.6.3 appears, the existing 0.7.x stable entries survive.
-        promote(root, "0.6.3").unwrap();
-        let feed = load_feed(root).unwrap();
-        let stable: Vec<&str> = feed
-            .channels
-            .stable
-            .iter()
-            .map(|e| e.version.as_str())
-            .collect();
-        assert!(
-            stable.contains(&"0.6.3"),
-            "backport not promoted: {stable:?}"
-        );
-        assert!(
-            stable.contains(&"0.7.1"),
-            "newer line clobbered: {stable:?}"
-        );
-    }
-
-    #[test]
-    fn line_scoping_holds_with_interleaved_entries_and_a_gap() {
-        // Stronger than the happy path (PR review #114): stable entries from THREE lines
-        // interleaved in non-sorted insertion order, a multi-patch gap within the old line, and a
-        // second backport. prev_stable + aggregate must still pick the per-line predecessor and
-        // never reach across a line boundary — the SemVer-ordering invariant documented on
-        // prev_stable/aggregate_items, not merely "backports sort below the next minor".
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let mut feed = Feed::default();
-        // Deliberately out of order, across 0.6 / 0.7 / 0.8, with a gap in the 0.6 line.
-        for (v, en) in [
-            ("0.8.0", "eight-zero"),
-            ("0.6.1", "six-one"),
-            ("0.7.1", "seven-one"),
-            ("0.6.2", "six-two (backport)"),
-            ("0.6.0", "six-zero"),
-            ("0.7.0", "seven-zero"),
-        ] {
-            feed.channels
-                .beta
-                .push(entry(v, "2026-06-01", ChangeType::Fixed, en, en));
-        }
-        // Stable already carries 0.6.0/0.6.1 on the old line plus the newer lines — but NOT 0.6.2.
-        for v in ["0.6.0", "0.6.1", "0.7.0", "0.7.1", "0.8.0"] {
-            feed.channels
-                .stable
-                .push(entry(v, "2026-06-01", ChangeType::Fixed, v, v));
-        }
-        write_feed(root, &feed);
-
-        // Predecessor of the 0.6.2 backport is 0.6.1 — never 0.7.x/0.8.x, even though they are
-        // numerically higher and interleaved in the array.
-        assert_eq!(
-            prev_stable(root, "0.6.2").unwrap().as_deref(),
-            Some("0.6.1")
-        );
-        let prev = prev_stable(root, "0.6.2").unwrap().unwrap();
-        let notes = aggregate(root, &prev, "0.6.2", Lang::En).unwrap();
-        assert!(notes.contains("six-two (backport)"), "got: {notes}");
-        assert!(!notes.contains("seven"), "leaked a 0.7 item: {notes}");
-        assert!(!notes.contains("eight"), "leaked a 0.8 item: {notes}");
-
-        // And the forward-minor direction still spans lines: 0.8.0's predecessor is 0.7.1, so its
-        // stable aggregate is "everything since the last stable" (the cross-line semantics a
-        // major.minor filter would have broken).
-        assert_eq!(
-            prev_stable(root, "0.8.0").unwrap().as_deref(),
-            Some("0.7.1")
-        );
-    }
-
-    #[test]
-    fn promote_lifts_beta_into_stable_as_aggregate() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let mut feed = Feed::default();
-        feed.channels.stable.push(entry(
-            "0.1.0",
-            "2026-01-01",
-            ChangeType::Added,
-            "old",
-            "alt",
-        ));
-        feed.channels.beta.push(entry(
-            "0.2.0",
-            "2026-02-01",
-            ChangeType::Added,
-            "two",
-            "zwei",
-        ));
-        feed.channels.beta.push(entry(
-            "0.3.0",
-            "2026-03-01",
-            ChangeType::Fixed,
-            "three",
-            "drei",
-        ));
-        write_feed(root, &feed);
-
-        promote(root, "0.3.0").unwrap();
-
-        let feed = load_feed(root).unwrap();
-        // newest stable first
-        let s = &feed.channels.stable[0];
-        assert_eq!(s.version, "0.3.0");
-        assert_eq!(s.date, "2026-03-01");
-        // aggregates 0.2.0 + 0.3.0 (since prev stable 0.1.0)
-        assert_eq!(s.items.len(), 2);
-        assert_eq!(s.notes.en, "### Added\n- two\n\n### Fixed\n- three");
-    }
-
-    #[test]
-    fn promote_errors_without_beta_entry() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        write_feed(root, &Feed::default());
-        assert!(promote(root, "0.3.0").is_err());
     }
 
     // ---- today / env override ----

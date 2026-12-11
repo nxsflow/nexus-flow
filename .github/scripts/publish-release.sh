@@ -6,11 +6,14 @@
 #
 # Inputs (env):
 #   VERSION          plain SemVer X.Y.Z
-#   CHANNEL          promotion ring (beta on a fresh release; stable is promotion-only)
+#   CHANNEL          update channel: beta for a beta tag, stable for a stable tag (NXS-360)
 #   ARTIFACT_BUCKET  target S3 bucket (name embeds the account id ⇒ masked in CI logs)
 #   DOMAIN           public origin, for log context only
 #   ARTIFACT_DIR     dir holding nxf_<v>_<platform>.tar.gz{,.sha256,.minisig}  (default: dist)
 #   NOTES            human-readable manifest notes                            (default: Beta-ring build.)
+#
+# A beta and a stable are each built from their own tag and published here to their own channel
+# (NXS-360); there is no alpha channel (NXS-350) and no promotion copy any more.
 #
 # Writes (spec §5.4):
 #   s3://<bucket>/download/<channel>/<version>/nxf_<v>_<platform>.tar.gz  (+ .sha256, + .minisig)
@@ -18,8 +21,7 @@
 #   s3://<bucket>/release-notes.json   (max-age 300, best-effort — only if the feed exists)
 #   s3://<bucket>/install.sh           (max-age 300, best-effort — owned by 85y.16)
 #
-# The .minisig sidecars MUST land next to the tarballs: the beta→stable promotion (85y.15)
-# reads them from there to sign the stable manifest. The manifest `signature` field carries
+# The .minisig sidecars land next to the tarballs, and the manifest `signature` field carries
 # the FULL .minisig text so `nxs self-update` can verify without a second fetch.
 set -euo pipefail
 
@@ -29,6 +31,12 @@ set -euo pipefail
 : "${DOMAIN:?DOMAIN required}"
 ARTIFACT_DIR="${ARTIFACT_DIR:-dist}"
 NOTES="${NOTES:-Beta-ring build.}"
+
+# The two update channels there are (release/channels): an alpha is a GitHub prerelease only.
+case "$CHANNEL" in
+  beta | stable) ;;
+  *) echo "::error::channel '$CHANNEL' is neither beta nor stable"; exit 1 ;;
+esac
 
 # The four shipped platforms (spec §5.2). Manifest keys == tarball platform suffixes.
 # SINGLE SOURCE OF TRUTH: release/platforms; `cargo xtask platforms check` (CI) asserts this

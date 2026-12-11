@@ -2,8 +2,16 @@ name: release
 
 # Build → sign → publish the nexus-flow release artifacts (spec §5, nexus-flow-85y.13).
 #
-#   - Tag push `v*`            → PROD  (https://nxsflow.com/nxs): 4-target build, minisign-signed,
-#                                GitHub **Pre-Release** (beta ring), publish to the prod bucket.
+#   - Tag push `vX.Y.Z-beta.N` → PROD  (https://nxsflow.com/nxs), the BETA channel: 4-target
+#                                build, minisign-signed, a GitHub **prerelease**.
+#   - Tag push `vX.Y.Z`        → PROD, the STABLE channel: the same build, a GitHub release marked
+#                                **latest**. Betas and stables come only from `release/X.Y`
+#                                (NXS-350): `meta` runs `cargo xtask verify-tag` on the tagged
+#                                commit before anything is built (NXS-360), and a stable holds
+#                                exactly the product code of its last beta.
+#                                After either, `commit-back` opens the PR that carries the release
+#                                index entry (and, for a stable, the notes archive and the removal
+#                                of the shipped fragments) back to `main`.
 #   - `workflow_dispatch`      → a DRY RUN by default (input `dry_run`, NXS-413): it builds v2's
 #                                `nxs` for the four targets, signs and self-verifies the archives,
 #                                and publishes NOTHING — no S3, no GitHub release, no npm — and
@@ -18,17 +26,18 @@ name: release
 #                                neither of which the `ci-green` gate below counts), then this one.
 #                                Runbook: spec §10.1.
 #
-# build-once-promote: every artifact is built ONCE here (beta ring); promote.yml (85y.15)
-# later copies the very same bytes to stable. Validated bytes == shipped bytes — the in-pipeline
-# self-verify (`.github/scripts/self-verify.sh`: the archive's own `nxs` runs `nxs self-update` on
-# that archive) proves checksum and signature before anything is uploaded.
+# Every tag is built once, here, from the tagged commit: a stable is built from its own tag on
+# `release/X.Y`, because its binary reports `X.Y.Z` where its last beta's reports `X.Y.Z-beta.N`;
+# verify-tag holds the product code to that beta's. Validated bytes == shipped bytes — the
+# in-pipeline self-verify (`.github/scripts/self-verify.sh`: the archive's own `nxs` runs
+# `nxs self-update` on that archive) proves checksum and signature before anything is uploaded.
 #
 # ONE DELIVERY CHAIN (nxsflow.com migration, spec docs/specs/nxsflow-com-migration.md §6 step 9,
 # 6j6v.hy2f): artifacts go to the domain-less `nxs-<env>` origin, fronted by the
 # nxsflow-landing-page distribution under the `/nxs` machine namespace. The old `nxf-<env>` chain
 # (nxf[-staging].nxsflow.com) is GONE — its names no longer resolve and its stacks are deleted —
 # so the dual-publish window (6j6v.cpj4) that fed both is closed and this is a single publish
-# again. Publish happens BEFORE the GitHub Pre-Release is cut: with one chain there is no second
+# again. Publish happens BEFORE the GitHub release is cut: with one chain there is no second
 # copy to fall back on, so a release must never announce bytes that were not delivered.
 #
 # THE ORIGIN IS SAME-ACCOUNT SINCE THE DELIVERY MOVE and this workflow never had to be told:
@@ -76,7 +85,8 @@ env:
 
 jobs:
   # Resolve env (tag ⇒ prod, dispatch ⇒ staging), the version, and the channel — once, so the
-  # build matrix and the publish job agree on names. plain-SemVer guard is fail-closed here.
+  # build matrix and the publish job agree on names. A tag is held to verify-tag's rules here,
+  # before anything is built (NXS-360); a dispatch builds a plain X.Y.Z on the beta channel.
   meta:
     runs-on: ubuntu-latest
     outputs:
@@ -88,9 +98,14 @@ jobs:
       # binaries and its secret key signs the dry run's archives. Empty on every other run.
       dry_pubkey: ${{ steps.throwaway.outputs.pubkey }}
       dry_secret_key: ${{ steps.throwaway.outputs.secret_key }}
-      channel: beta
+      # `beta` for a beta tag and a dispatch, `stable` for a stable tag (NXS-360).
+      channel: ${{ steps.ring.outputs.channel }}
     steps:
+      # Full history, every branch and every tag: verify-tag reads the tagged commit, the
+      # remote-tracking `origin/release/X.Y` and the beta tags of the version.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - id: m
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -100,9 +115,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "push" ]; then
-            # Tag ref `v<version>` ⇒ prod. pr-checks.yml separately enforces tag == version.
-            # A tag push is never a dry run.
+            # Tag ref `vX.Y.Z-beta.N` or `vX.Y.Z` ⇒ prod; the version keeps its stage, so the
+            # binary reports it and the archives carry it (NXS-360). A tag push is never a dry run.
             version="${REF_NAME#v}"; target_env="prod"; is_prod="true"; dry_run="false"
+            if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$'; then
+              echo "::error::tag '$REF_NAME' is neither vX.Y.Z nor vX.Y.Z-beta.N"; exit 1
+            fi
           else
             # A dispatch is a dry run unless it says `dry_run: false` (NXS-413).
             if [ "$INPUT_DRY_RUN" = "false" ]; then dry_run="false"; else dry_run="true"; fi
@@ -112,10 +130,10 @@ jobs:
               version="$(sed -n 's/^version = "\([0-9][^"]*\)".*/\1/p' Cargo.toml | head -n1)"
             fi
             target_env="staging"; is_prod="false"
-          fi
-          # Plain SemVer only — suffixes are a channel concept, never part of the version (§4.3).
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::version '$version' is not plain SemVer X.Y.Z"; exit 1
+            # A dispatch builds a plain X.Y.Z.
+            if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::version '$version' is not plain SemVer X.Y.Z"; exit 1
+            fi
           fi
           {
             echo "env=$target_env"
@@ -124,6 +142,40 @@ jobs:
             echo "dry_run=$dry_run"
           } >> "$GITHUB_OUTPUT"
           echo "Resolved: env=$target_env, version=$version, dry run=$dry_run"
+
+      # The tag check (NXS-360): a beta or stable tag is published only from `release/X.Y`, with
+      # the workspace version and the notes file at the commit, and a stable only on the branch
+      # head after a beta, with nothing but notes and fragments changed since that beta and no
+      # fragment left (`cargo xtask verify-tag`, its eight rules). It decides the channel. The
+      # release branches are fetched once more by name, so the check never reads a stale one.
+      - uses: dtolnay/rust-toolchain@1.99.1
+        if: github.event_name == 'push'
+      - name: The tag may be published (verify-tag)
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags origin '+refs/heads/release/*:refs/remotes/origin/release/*'
+          cargo xtask verify-tag --tag "$TAG" --commit "$SHA" --json | tee "$RUNNER_TEMP/verify.json"
+      - name: The channel
+        id: ring
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          channel=beta
+          if [ "$EVENT_NAME" = "push" ]; then
+            stage="$(jq -r .stage "$RUNNER_TEMP/verify.json")"
+            case "$stage" in
+              beta) channel=beta ;;
+              release) channel=stable ;;
+              *) echo "::error::verify-tag answered stage '$stage'"; exit 1 ;;
+            esac
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "channel: $channel"
 
       # Every run, a dry run too, proves the release key is configured: the repository variable
       # holds a minisign public key (42 bytes: the `Ed` algorithm, an 8-byte key id, a 32-byte
@@ -714,9 +766,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Single publish job (build-once-promote): collect all tarballs, sign each ONCE with the
-  # private key (the only job that touches it), self-verify with the freshly built nxs, then
-  # publish to S3 via the OIDC release role. Prod additionally cuts the GitHub Pre-Release.
+  # Single publish job: collect all tarballs, sign each ONCE with the private key (the only job
+  # that touches it), self-verify with the freshly built nxs, then publish to the S3 channel of
+  # the tag via the OIDC release role. Prod additionally cuts the GitHub release: a prerelease for
+  # a beta, the latest release for a stable (NXS-360).
   # A dry run (NXS-413) stops after the self-verify: no step that publishes runs, nothing is
   # uploaded as an artifact, and the run's summary says that nothing was published.
   publish:
@@ -731,7 +784,7 @@ jobs:
        (needs.ci-green.result == 'skipped' && needs.meta.outputs.dry_run == 'true'))
     runs-on: ubuntu-latest
     permissions:
-      contents: write # GitHub Pre-Release + asset upload (prod/tag path only)
+      contents: write # GitHub release + asset upload (prod/tag path only)
       id-token: write # OIDC: assume nxs-<env>-release
     env:
       VERSION: ${{ needs.meta.outputs.version }}
@@ -910,12 +963,15 @@ jobs:
           ARTIFACT_BUCKET: ${{ steps.tgt.outputs.bucket }}
           DOMAIN: ${{ steps.tgt.outputs.domain }}
           ARTIFACT_DIR: dist
-          NOTES: "Beta-ring build."
-        run: ./.github/scripts/publish-release.sh
+        run: |
+          set -euo pipefail
+          if [ "$CHANNEL" = "stable" ]; then NOTES="Stable release."; else NOTES="Beta-ring build."; fi
+          export NOTES
+          ./.github/scripts/publish-release.sh
 
       # Confirm every tarball has BOTH sidecars in S3 (head-object, not `s3 ls`: a 403 must not
       # masquerade as a 404). This is the promotion precondition (.15 reads the .minisig here),
-      # and — since it runs BEFORE the Pre-Release below — the gate that stops GitHub from
+      # and — since it runs BEFORE the GitHub release below — the gate that stops GitHub from
       # announcing a version the updater cannot serve.
       - name: Verify sidecars in S3
         if: needs.meta.outputs.dry_run != 'true'
@@ -933,9 +989,11 @@ jobs:
           done
           echo "All 4 tarballs + .sha256 + .minisig present in s3://.../download/${CHANNEL}/${VERSION}/"
 
-      # PROD only: GitHub Pre-Release (beta ring) with the curated notes as its body + all assets
-      # attached. GitHub is the showcase; AWS is the delivery.
-      - name: Create GitHub Pre-Release (beta ring)
+      # PROD only: the GitHub release with the curated notes as its body + all assets attached. A
+      # beta is a prerelease; a stable is a full release marked latest, published from its own tag
+      # (NXS-360) — no workflow flips a prerelease any more. GitHub is the showcase; AWS is the
+      # delivery.
+      - name: Create the GitHub release (prerelease for a beta, latest for a stable)
         if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -943,40 +1001,130 @@ jobs:
         run: |
           set -euo pipefail
           NOTES_FILE="release-notes/${VERSION%%-*}.md"
+          if [ "$CHANNEL" = "stable" ]; then kind=(--latest); else kind=(--prerelease --latest=false); fi
           gh release create "$TAG" \
-            --prerelease \
+            "${kind[@]}" \
+            --verify-tag \
             --title "nexus-flow $TAG" \
             --notes-file "$NOTES_FILE" \
             dist/nxf_${VERSION}_*.tar.gz \
             dist/nxf_${VERSION}_*.tar.gz.sha256 \
             dist/nxf_${VERSION}_*.tar.gz.minisig
 
+  # The commit back to `main` after a published beta or stable (NXS-360), as NoCentralDB's
+  # commit-back: `cargo xtask commit-back` writes the entry of the tag into
+  # `release-notes/index.json` and, for a stable, `release-notes/X.Y.Z.md` as tagged and the removal
+  # of the fragments the stable shipped. `main` takes every change through a pull request (ruleset,
+  # no bypass), so this job pushes a branch of its own and opens the PR, as v1's promotion did for
+  # its feed; the owner chose that over a bypass token for a workflow (6j6v.exga). A PR opened
+  # with GITHUB_TOKEN starts no workflows, so its checks start when someone closes and re-opens it:
+  # the job summary says how. `needs: publish` makes it strictly post-publish: nothing that did not
+  # ship is indexed. A re-run regenerates the same branch.
+  commit-back:
+    needs: [meta, publish]
+    if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the commit-back branch (never main)
+      pull-requests: write # open the commit-back PR and label it
+    steps:
+      # Full history and tags: commit-back reads the tag, the notes at the tag and the fragments
+      # the release branch deleted since its merge base with main.
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Write the release back (index, and a stable's notes and shipped fragments)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cargo xtask commit-back --tag "$TAG" --date "$(date -u +%F)" | tee "$RUNNER_TEMP/commit-back.txt"
+      - name: Open the commit-back PR
+        env:
+          TAG: ${{ github.ref_name }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if git diff --cached --quiet; then
+            echo "commit-back: nothing to commit for $TAG"; exit 0
+          fi
+          if [ "$CHANNEL" = "stable" ]; then
+            subject="Release $TAG: index, notes archive and shipped fragments"
+          else
+            subject="Beta $TAG: index"
+          fi
+          branch="release-notes/commit-back-$TAG"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -q -m "$subject" -m "Role: release workflow"
+          # The branch is this job's own: a re-run regenerates the same commit-back.
+          git push --force origin "HEAD:refs/heads/${branch}"
+          pr="$(gh pr list --head "$branch" --base main --state open --json url --jq '.[0].url')"
+          if [ -z "$pr" ]; then
+            pr="$(gh pr create --base main --head "$branch" --label skip-changes \
+              --title "$subject" \
+              --body "What the published $TAG changes on main, written by release.yml's commit-back job (cargo xtask commit-back). Its checks do not start on their own for a PR opened by a workflow: close and re-open this PR, wait for the required checks, then merge.")"
+          fi
+          number="${pr##*/}"
+          echo "commit-back PR: $pr"
+          {
+            echo "## $TAG is published. Its commit back to main waits in a PR"
+            echo
+            echo "Merge $pr to record $TAG in release-notes/index.json on main."
+            echo "Its checks do not start by themselves (the PR was opened by a workflow). Start them by closing and re-opening it:"
+            echo
+            echo '```'
+            echo "gh pr close ${number} -R ${GITHUB_REPOSITORY} && gh pr reopen ${number} -R ${GITHUB_REPOSITORY}"
+            echo "gh pr checks ${number} -R ${GITHUB_REPOSITORY} --watch"
+            echo "gh pr merge ${number} -R ${GITHUB_REPOSITORY} --squash --delete-branch"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Refresh the STAGING federated content after a real beta release so the staging landing's
   # /open-source changelog reflects the new beta (nexus-flow-s8a, re-homed to the content provider
   # by 6j6v.0a6p). The provider embeds the ring per env: staging previews the BETA ring, prod shows
-  # stable — so re-publishing content to staging picks up the just-released beta from the committed
-  # release-notes.json. The public prod content only flips on stable promotion (promote.yml). Without
-  # this the staging landing stays frozen at the last content push and never reflects a new beta.
+  # stable — so re-publishing content to staging picks up the just-released beta. A stable refreshes
+  # the public content instead (`refresh-prod-content`, NXS-360). Without this the staging landing
+  # stays frozen at the last content push and never reflects a new beta.
   #
   # A separate, minimal job (not a step in `publish`) keeps `actions: write` scoped here and off the
   # signing job. `needs: publish` makes it strictly post-publish AND fail-closed: if the release did
   # not actually ship (e.g. the prod lock tripped publish), this never runs — no refresh on a non-release.
   refresh-staging-content:
     needs: [meta, publish]
-    # ONLY the real prod-tag beta release. The workflow_dispatch rehearsal (is_prod=false) publishes
+    # ONLY a real prod-tag beta release. The workflow_dispatch rehearsal (is_prod=false) publishes
     # to the staging *bucket* but must NOT push its (possibly wrong-state) build to the staging landing.
-    if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true'
+    if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true' && needs.meta.outputs.channel == 'beta'
     runs-on: ubuntu-latest
     permissions:
       actions: write # dispatch publish-content.yml (staging refresh)
     steps:
       # Explicit dispatch, not an `on: push` trigger: a GITHUB_TOKEN-driven event never fires
-      # publish-content.yml's push trigger (Actions recursion guard) — exactly how promote.yml drives
-      # the prod refresh. `--ref main` assembles from main (its committed release-notes.json is already
-      # current at this point); `-f env=staging` selects the staging bucket + the beta ring. GH_REPO
+      # publish-content.yml's push trigger (Actions recursion guard). `--ref main` assembles from
+      # main; `-f env=staging` selects the staging bucket + the beta ring. GH_REPO
       # lets `gh` resolve the workflow without a checkout (this job needs no repo content).
       - name: Refresh staging content (new beta release notes + docs)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: gh workflow run publish-content.yml --ref main -f env=staging
+
+  # Refresh the PUBLIC federated content after a stable release (NXS-360): prod shows the stable
+  # ring. The stable is published here, so this job dispatches publish-content.yml, as the beta's
+  # job does for staging. Strictly post-publish, never on a dry run or a beta.
+  refresh-prod-content:
+    needs: [meta, publish]
+    if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true' && needs.meta.outputs.channel == 'stable'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # dispatch publish-content.yml (prod refresh)
+    steps:
+      - name: Refresh prod content (new stable release + docs)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run publish-content.yml --ref main -f env=prod
