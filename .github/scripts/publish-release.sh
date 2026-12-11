@@ -18,7 +18,6 @@
 # Writes (spec §5.4):
 #   s3://<bucket>/download/<channel>/<version>/nxf_<v>_<platform>.tar.gz  (+ .sha256, + .minisig)
 #   s3://<bucket>/manifests/<channel>.json
-#   s3://<bucket>/release-notes.json   (max-age 300, best-effort — only if the feed exists)
 #   s3://<bucket>/install.sh           (max-age 300, best-effort — owned by 85y.16)
 #
 # The .minisig sidecars land next to the tarballs, and the manifest `signature` field carries
@@ -83,12 +82,9 @@ jq -n \
 aws s3 cp "$manifest" "s3://${ARTIFACT_BUCKET}/manifests/${CHANNEL}.json" --content-type application/json
 rm -f "$manifest"
 
-# 3. Feed + install script: short TTL so a promotion/update is visible fast. Best-effort —
-#    the feed only exists after a `version set`, and install.sh is owned by 85y.16.
-if [ -f release-notes.json ]; then
-  aws s3 cp release-notes.json "s3://${ARTIFACT_BUCKET}/release-notes.json" \
-    --content-type application/json --cache-control "max-age=300"
-fi
+# 3. Install script: short TTL so an update is visible fast. Best-effort — install.sh is owned
+#    by 85y.16. The website's changelog is published with the content (publish-content.yml), from
+#    release-notes/ (NXS-435).
 for cand in install.sh .github/scripts/install.sh; do
   if [ -f "$cand" ]; then
     aws s3 cp "$cand" "s3://${ARTIFACT_BUCKET}/install.sh" \

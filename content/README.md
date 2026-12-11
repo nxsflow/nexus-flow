@@ -34,10 +34,10 @@ design, and components, and renders the suite story on the `nxsflow.com` homepag
 - Terminal demo: [`data/terminal-demo.json`](data/terminal-demo.json) — real `nxf` output, frozen:
   the test that generated it and held it to the binary left the repository with v1's crates
   (NXS-194), so nothing regenerates or checks it now. NXS-414 regenerates it from v2's `nxs`.
-- Changelog entries: the repo-root `release-notes.json` (prod embeds the stable ring, staging the
-  beta ring), plus `feed: /nxs/release-notes.json`. The file is frozen at 0.225.0: nothing has
-  written it since the fragments stopped folding into it (NXS-357). A release's notes are now
-  `release-notes/X.Y.Z.md`, listed in `release-notes/index.json` (NXS-359, NXS-360).
+- Changelog entries: [`release-notes/`](../release-notes/README.md), the betas and stables in its
+  `index.json` with the *New in this version* and *Fixed bugs* lines of each `X.Y.Z.md` (prod
+  embeds the stable ring, staging the beta ring, which holds the stables too; never an alpha),
+  followed by v1's history of the ring from `release-notes/v1.json`.
 - Docs: `lib/docs.mjs`'s `BUILDING_BLOCKS` is the one list that drives them. A block reads up to
   two trees: its guide tree (`crates/<crate>/docs/guide/{en,de}/*.md`, the topics its binary's
   `guide` command serves) and its web documents (below). v2 ships no guide yet: v1's guide trees left

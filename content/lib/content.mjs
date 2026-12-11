@@ -1,9 +1,9 @@
 // Assemble the federated `content.json` for /open-source from the story copy + live inputs
-// (the drift-guarded terminal transcript and the release-notes feed). Pure: no fs, no network —
+// (the drift-guarded terminal transcript and the releases of release-notes/). Pure: no fs, no network —
 // so the fail-closed shape unit-tests in plain node. The wire shape is the landing's
 // content-contract v1 (validated against the published JSON schema in CI, fail-closed at source).
 
-import { STORY, PRODUCT, SLUG, LOCALES, RELEASE_FEED, REPO } from "../data/story.mjs";
+import { STORY, PRODUCT, SLUG, LOCALES, REPO } from "../data/story.mjs";
 import { recentEntries } from "./releaseNotes.mjs";
 
 /** All locales to emit content for: default ∪ required ∪ optional, de-duplicated, default first. */
@@ -69,7 +69,6 @@ function sectionsFor(locale, { transcript, entries }) {
       type: "changelog",
       kicker: s.changelog.kicker,
       title: s.changelog.title,
-      feed: RELEASE_FEED,
       entries,
     },
     {
@@ -93,12 +92,12 @@ function sectionsFor(locale, { transcript, entries }) {
 
 /**
  * Build the content manifest.
- * @param {{demo:any, releaseNotes:any, channel?:string, fallbackChannel?:string|null,
+ * @param {{demo:any, releases:any[], channel?:string, fallbackChannel?:string|null,
  *          limit?:number, docsRef?:string}} opts
  */
 export function buildContentManifest({
   demo,
-  releaseNotes,
+  releases,
   channel = "stable",
   fallbackChannel = "beta",
   limit = 5,
@@ -108,10 +107,10 @@ export function buildContentManifest({
 
   const content = {};
   for (const locale of allLocales()) {
-    let entries = recentEntries(releaseNotes, { channel, limit, locale });
+    let entries = recentEntries(releases, { channel, limit, locale });
     // Pre-first-stable: fall back to the beta ring so the changelog section is never empty.
     if (entries.length === 0 && fallbackChannel) {
-      entries = recentEntries(releaseNotes, { channel: fallbackChannel, limit, locale });
+      entries = recentEntries(releases, { channel: fallbackChannel, limit, locale });
     }
     content[locale] = {
       meta: { ...STORY[locale].meta },

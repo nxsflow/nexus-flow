@@ -17,6 +17,10 @@ The curated release notes of nexus-flow, in English (NXS-350, NXS-359).
 
 An alpha has no file here: its notes are the raw fragments (`cargo xtask next-version --notes`).
 
+- **`v1.json`**: v1's changelog, up to 0.225.0, frozen from the feed v1 wrote at the repository
+  root (`{"channels": {"beta": [...], "stable": [...]}}`, items with `type`, `en` and `de`). The
+  website changelog lists it below v2's releases (NXS-435). Nothing writes it.
+
 `nxs` embeds every `X.Y.Z.md` here when it is built, and `nxs release-notes [VERSION]` prints them
 (NXS-415): the installed version's notes without an argument, `--md` for the file as is, `--json`
 for `{version, ring, markdown}`.

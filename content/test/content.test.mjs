@@ -4,12 +4,11 @@ import { buildContentManifest, terminalTranscript } from "../lib/content.mjs";
 import { LOCALES } from "../data/story.mjs";
 
 const DEMO = { session: [{ cmd: "nxf next", out: "0001 ...\n" }, { cmd: "nxf blocked", out: "0003 ...\n" }] };
-const RN = {
-  channels: {
-    stable: [{ version: "0.27.0", date: "2026-07-14", items: [{ type: "added", en: "A", de: "A-de" }] }],
-    beta: [{ version: "0.28.0", date: "2026-07-20", items: [{ type: "added", en: "B", de: "B-de" }] }],
-  },
-};
+// Releases as lib/releaseNotes.mjs's loadReleases reads them from release-notes/.
+const RN = [
+  { version: "0.27.0", ring: "stable", date: "2026-07-14", notes: "## New in this version\n\n- A\n" },
+  { version: "0.28.0-beta.1", ring: "beta", date: "2026-07-20", notes: "## New in this version\n\n- B\n" },
+];
 
 test("terminalTranscript flattens {cmd,out} pairs into kind-tagged lines", () => {
   assert.deepEqual(terminalTranscript(DEMO), [
@@ -22,7 +21,7 @@ test("terminalTranscript flattens {cmd,out} pairs into kind-tagged lines", () =>
 });
 
 test("manifest carries the contract identity + every required locale", () => {
-  const m = buildContentManifest({ demo: DEMO, releaseNotes: RN });
+  const m = buildContentManifest({ demo: DEMO, releases: RN });
   assert.equal(m.contract, "1");
   assert.equal(m.product, "nxs");
   assert.equal(m.slug, "open-source");
@@ -35,7 +34,7 @@ test("manifest carries the contract identity + every required locale", () => {
 });
 
 test("sections appear in the fixed story order with the expected discriminants", () => {
-  const m = buildContentManifest({ demo: DEMO, releaseNotes: RN });
+  const m = buildContentManifest({ demo: DEMO, releases: RN });
   const types = m.content.en.sections.map((s) => s.type);
   // suite-breakdown sits directly after the hero: the hero's sub names the three tools,
   // the breakdown is what they are (landing spec 2026-07-30, 6j6v.bced).
@@ -51,7 +50,7 @@ test("sections appear in the fixed story order with the expected discriminants",
 });
 
 test("suite-breakdown names the three tools with their commands, in both locales", () => {
-  const m = buildContentManifest({ demo: DEMO, releaseNotes: RN });
+  const m = buildContentManifest({ demo: DEMO, releases: RN });
   for (const locale of ["en", "de"]) {
     const s = m.content[locale].sections.find((x) => x.type === "suite-breakdown");
     assert.ok(s, `${locale} carries the section`);
@@ -89,7 +88,7 @@ test("suite-breakdown names the three tools with their commands, in both locales
 });
 
 test("suite-breakdown copy is written per locale, not one language twice", () => {
-  const m = buildContentManifest({ demo: DEMO, releaseNotes: RN });
+  const m = buildContentManifest({ demo: DEMO, releases: RN });
   const en = m.content.en.sections.find((x) => x.type === "suite-breakdown");
   const de = m.content.de.sections.find((x) => x.type === "suite-breakdown");
   assert.notEqual(en.title, de.title);
@@ -102,7 +101,7 @@ test("suite-breakdown copy is written per locale, not one language twice", () =>
 });
 
 test("hero carries the install one-liner + repo; download-cta points at /nxs/latest", () => {
-  const m = buildContentManifest({ demo: DEMO, releaseNotes: RN });
+  const m = buildContentManifest({ demo: DEMO, releases: RN });
   const hero = m.content.en.sections.find((s) => s.type === "hero");
   assert.match(hero.install, /install\.sh \| sh$/);
   assert.equal(hero.repo.href, "https://github.com/nxsflow/nexus-flow");
@@ -110,27 +109,28 @@ test("hero carries the install one-liner + repo; download-cta points at /nxs/lat
   assert.equal(cta.endpoint, "/nxs/latest");
 });
 
-test("changelog carries the feed + inline entries, localized per section locale", () => {
-  const m = buildContentManifest({ demo: DEMO, releaseNotes: RN, channel: "stable" });
+test("changelog carries the inline entries, in English for every locale, and no feed", () => {
+  // The notes in release-notes/ are English only, and no feed of them is published (NXS-435).
+  const m = buildContentManifest({ demo: DEMO, releases: RN, channel: "stable" });
   const en = m.content.en.sections.find((s) => s.type === "changelog");
   const de = m.content.de.sections.find((s) => s.type === "changelog");
-  assert.equal(en.feed, "/nxs/release-notes.json");
-  assert.equal(en.entries[0].items[0].text, "A");
-  assert.equal(de.entries[0].items[0].text, "A-de");
+  assert.equal(en.feed, undefined);
+  assert.deepEqual(en.entries, [{ version: "0.27.0", date: "2026-07-14", items: [{ type: "added", text: "A" }] }]);
+  assert.deepEqual(de.entries, en.entries);
 });
 
 test("changelog falls back to the beta ring when the chosen ring is empty", () => {
-  const m = buildContentManifest({ demo: DEMO, releaseNotes: RN, channel: "stable", fallbackChannel: "beta" });
+  const m = buildContentManifest({ demo: DEMO, releases: RN, channel: "stable", fallbackChannel: "beta" });
   // stable has entries → no fallback needed
   assert.equal(m.content.en.sections.find((s) => s.type === "changelog").entries[0].version, "0.27.0");
   // stable empty → fall back to beta
-  const empty = { channels: { stable: [], beta: RN.channels.beta } };
-  const m2 = buildContentManifest({ demo: DEMO, releaseNotes: empty, channel: "stable", fallbackChannel: "beta" });
-  assert.equal(m2.content.en.sections.find((s) => s.type === "changelog").entries[0].version, "0.28.0");
+  const betasOnly = RN.filter((r) => r.ring === "beta");
+  const m2 = buildContentManifest({ demo: DEMO, releases: betasOnly, channel: "stable", fallbackChannel: "beta" });
+  assert.equal(m2.content.en.sections.find((s) => s.type === "changelog").entries[0].version, "0.28.0-beta.1");
 });
 
 test("docs ref is included only when provided", () => {
-  assert.equal(buildContentManifest({ demo: DEMO, releaseNotes: RN }).docs, undefined);
-  const m = buildContentManifest({ demo: DEMO, releaseNotes: RN, docsRef: "/nxs/docs.json" });
+  assert.equal(buildContentManifest({ demo: DEMO, releases: RN }).docs, undefined);
+  const m = buildContentManifest({ demo: DEMO, releases: RN, docsRef: "/nxs/docs.json" });
   assert.equal(m.docs, "/nxs/docs.json");
 });

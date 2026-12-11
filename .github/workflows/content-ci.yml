@@ -13,13 +13,13 @@ on:
     paths:
       # The docs are read from content/docs-blocks alone while v2 has no guide tree (NXS-412).
       - "content/**"
-      - "release-notes.json"
+      - "release-notes/**"
       - ".github/workflows/content-ci.yml"
   pull_request:
     paths:
       # The docs are read from content/docs-blocks alone while v2 has no guide tree (NXS-412).
       - "content/**"
-      - "release-notes.json"
+      - "release-notes/**"
       - ".github/workflows/content-ci.yml"
 
 # Least-privilege: read-only CI gate — checkout is all it needs.

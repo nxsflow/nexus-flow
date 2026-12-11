@@ -1049,6 +1049,7 @@ EXCLUDE=(
                         # leave a gate report that no longer says what was examined.
   'release-notes.json'  # shipped-version entries. Those releases really did carry those verbs;
                         # editing them would make the published history lie.
+  'release-notes/v1.json'  # the same entries, frozen for the website changelog (NXS-435).
   'target/'             # build output.
   'node_modules/'       # vendored dependencies; not our prose.
   'content/dist/'       # generated bundle; its source is `content/`, which IS swept.
