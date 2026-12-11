@@ -19,6 +19,7 @@ use crate::migration::replay;
 use crate::opened::{self, Opened};
 use crate::space::init;
 use crate::sync::POLL;
+use nocentraldb::Value;
 
 const WORKSPACE: &str = "stream-1";
 
@@ -178,3 +179,49 @@ fn the_device_holds_the_run_only_once_it_holds_the_runs_state() {
         "the device holds the run once it holds the state the member wrote"
     );
 }
+
+/// NXS-438: the device's database takes a write right after a run that synced is dropped. The
+/// write comes as `nxs migrate` makes it, in the same process, when the run is gone. Since
+/// NoCentralDB 0.5 a dropped database is closed before the drop returns (NOC-889), so no sync
+/// thread of the run's databases still holds the file.
+#[test]
+fn the_device_takes_a_write_right_after_a_syncing_run_is_dropped() {
+    let base = scratch("migration-run-dropped");
+    let data = data_dir(&base.join("data"));
+    let repo = base.join("repo");
+    let space = block_on(init(&repo, &data, keys(&data))).unwrap().space;
+    let space = space.parse().unwrap();
+
+    for n in 0..ROUNDS {
+        let run = block_on(begin(
+            &repo,
+            &data,
+            keys(&data),
+            begin_run(&format!("run-{n}")),
+        ));
+        let run = run.unwrap();
+        let id = run.run().to_owned();
+        block_on(replay::set_state(run.writer(), &id, "verifying")).unwrap();
+        drop(run);
+
+        let device = block_on(opened::repository(&repo, &data, keys(&data))).unwrap();
+        let written = block_on(device.write(&space, |w| {
+            w.create(
+                "ticketsTicket",
+                [
+                    ("key", Value::from(format!("after.{n}"))),
+                    ("type", Value::from("chore")),
+                ],
+            )
+            .map(drop)
+        }));
+        assert!(
+            written.is_ok(),
+            "round {n}: the write after the drop failed: {written:?}"
+        );
+    }
+}
+
+/// How many runs [`the_device_takes_a_write_right_after_a_syncing_run_is_dropped`] drops: a late
+/// write of a sync thread lands in a few milliseconds, so one round may miss it.
+const ROUNDS: usize = 10;
