@@ -25,8 +25,9 @@ use ncdb_relay_server::local::{Options, TestRelay};
 use nexus_flow_store::model::LOCK;
 use nocentraldb::{Connection, Db, OpenOptions};
 
-/// How many times D writes and E opens.
-const ROUNDS: usize = 3;
+/// How many times D writes and E opens. Under NoCentralDB 0.4.0-beta.2 every round stalled; under
+/// 0.5.0-beta.1 only some do, and three rounds often had none (NXS-438).
+const ROUNDS: usize = 10;
 
 #[test]
 fn a_database_opened_while_another_handle_syncs_keeps_counting_confirmed_changes() {
@@ -58,7 +59,8 @@ fn a_database_opened_while_another_handle_syncs_keeps_counting_confirmed_changes
             stalled.push((round, e.sync().current()));
         }
     }
-    // Today every round stalls, but one is enough to pin it; NXS-320's fix makes none stall.
+    // Some rounds stall, which rounds varies from run to run; one is enough to pin it, and
+    // NXS-320's fix makes none stall.
     assert!(!stalled.is_empty(), "no round stalled: NXS-320 is fixed");
     assert!(stalled.iter().all(|(_, status)| {
         status.connection == Connection::Connected && status.unconfirmed > 0
