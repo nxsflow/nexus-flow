@@ -11,8 +11,11 @@
 //! - **B1** It adds the entry of the tag to `release-notes/index.json`
 //!   ([`crate::release_index`]), keeping the entries in version order. The same entry already
 //!   there changes nothing; a different entry for the version is refused.
-//! - **B2** A stable also writes `release-notes/X.Y.Z.md` as it stands at the tag, and removes
-//!   the fragments it shipped: those deleted on the release branch between the merge base of the
+//! - **B2** It writes `release-notes/X.Y.Z.md` as it stands at the tag, so every entry of the
+//!   index has its notes on `main` (NXS-437): a patch version's notes live only on `release/X.Y`
+//!   until its stable, and a later beta's may have changed there. A beta writes the file only when
+//!   `main`'s copy differs; a tag without the file is refused. A stable also removes the fragments
+//!   it shipped: those deleted on the release branch between the merge base of the
 //!   tag and `<main>`, and the tag. A fragment on `main` is removed only when its content is the
 //!   content that shipped; one that differs (edited on `main`, or a reused name) is kept and named.
 //! - **B3** Before it returns, the index parses and every fragment left in `changes/` passes the
@@ -132,12 +135,17 @@ fn check_start(root: &Path, opts: &Opts) -> Result<Version> {
 /// B1, B2.
 fn write(root: &Path, opts: &Opts, version: &Version, did: &mut Vec<String>) -> Result<()> {
     did.push(index(root, opts, version)?);
-    if version.stage != Stage::Release {
-        return Ok(());
-    }
-    let notes = format!("release-notes/{version}.md");
+    let notes = format!("release-notes/{}.md", version.plain());
     let text = git(root, &["show", &format!("{}:{notes}", opts.tag)])
         .with_context(|| format!("{notes} does not exist at {}", opts.tag))?;
+    if version.stage != Stage::Release {
+        if std::fs::read_to_string(root.join(&notes)).ok().as_deref() != Some(text.as_str()) {
+            std::fs::write(root.join(&notes), text).with_context(|| format!("writing {notes}"))?;
+            git(root, &["add", "--", &notes])?;
+            did.push(format!("carried {notes} as it stands at {}", opts.tag));
+        }
+        return Ok(());
+    }
     std::fs::write(root.join(&notes), text).with_context(|| format!("writing {notes}"))?;
     git(root, &["add", "--", &notes])?;
     did.push(format!("archived {notes} as it stands at {}", opts.tag));

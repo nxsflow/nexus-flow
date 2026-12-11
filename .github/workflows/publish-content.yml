@@ -6,8 +6,12 @@ name: publish-content
 # owns shell/design and renders it (nxsflow.com migration, spec §4, 6j6v.0a6p).
 #
 # Triggers:
-#   - push to main touching content sources → PROD (nxs-prod content prefix) + `content-updated`
-#     dispatch to the landing (a content edit rebuilds the landing without a shell commit, §4.5).
+#   - push to main touching content sources → STAGING and PROD, one matrix leg each, + a
+#     `content-updated` dispatch to the landing from the prod leg (a content edit rebuilds the
+#     landing without a shell commit, §4.5). A release reaches the changelog this way: its entry
+#     and notes land on main when its commit-back PR is merged, and that merge's push publishes
+#     the beta ring on staging and the stable ring on prod (NXS-437). release.yml publishes no
+#     content itself: before the merge, main does not hold the release yet.
 #   - workflow_dispatch(env=staging|prod)   → manual publish / rehearsal (staging is the §6-step-3
 #     rehearsal environment).
 #
@@ -51,6 +55,12 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    strategy:
+      # A push publishes both envs; a dispatch the one it names. One env's failure does not cancel
+      # the other's upload.
+      fail-fast: false
+      matrix:
+        env: ${{ fromJSON(github.event_name == 'push' && '["staging","prod"]' || format('["{0}"]', inputs.env)) }}
     steps:
       - uses: actions/checkout@v5
 
@@ -59,11 +69,10 @@ jobs:
       - name: Resolve env
         id: ctx
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          DISPATCH_ENV: ${{ github.event.inputs.env }}
+          ENV: ${{ matrix.env }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "push" ]; then env=prod; else env="$DISPATCH_ENV"; fi
+          env="$ENV"
           case "$env" in
             prod)    channel=stable ;;
             staging) channel=beta ;;

@@ -10,8 +10,10 @@ name: release
 #                                commit before anything is built (NXS-360), and a stable holds
 #                                exactly the product code of its last beta.
 #                                After either, `commit-back` opens the PR that carries the release
-#                                index entry (and, for a stable, the notes archive and the removal
-#                                of the shipped fragments) back to `main`.
+#                                index entry and notes (and, for a stable, the removal of the
+#                                shipped fragments) back to `main`. Its merge publishes the website
+#                                content (publish-content.yml, NXS-437); this workflow publishes
+#                                none, since `main` does not hold the release before that merge.
 #   - `workflow_dispatch`      → a DRY RUN by default (input `dry_run`, NXS-413): it builds v2's
 #                                `nxs` for the four targets, signs and self-verifies the archives,
 #                                and publishes NOTHING — no S3, no GitHub release, no npm — and
@@ -1013,13 +1015,16 @@ jobs:
 
   # The commit back to `main` after a published beta or stable (NXS-360), as NoCentralDB's
   # commit-back: `cargo xtask commit-back` writes the entry of the tag into
-  # `release-notes/index.json` and, for a stable, `release-notes/X.Y.Z.md` as tagged and the removal
-  # of the fragments the stable shipped. `main` takes every change through a pull request (ruleset,
-  # no bypass), so this job pushes a branch of its own and opens the PR, as v1's promotion did for
-  # its feed; the owner chose that over a bypass token for a workflow (6j6v.exga). A PR opened
-  # with GITHUB_TOKEN starts no workflows, so its checks start when someone closes and re-opens it:
-  # the job summary says how. `needs: publish` makes it strictly post-publish: nothing that did not
-  # ship is indexed. A re-run regenerates the same branch.
+  # `release-notes/index.json`, `release-notes/X.Y.Z.md` as tagged (a patch version's notes live
+  # only on `release/X.Y` until its stable, NXS-437) and, for a stable, the removal of the
+  # fragments it shipped. `main` takes every change through a pull request (ruleset, no bypass),
+  # so this job pushes a branch of its own and opens the PR, as v1's promotion did for its feed;
+  # the owner chose that over a bypass token for a workflow (6j6v.exga). A PR opened with
+  # GITHUB_TOKEN starts no workflows, so its checks start when someone closes and re-opens it: the
+  # job summary says how. Its merge is a push to `main` that touches `release-notes/`, and that
+  # push publishes the website content on staging and prod (publish-content.yml). `needs: publish`
+  # makes it strictly post-publish: nothing that did not ship is indexed. A re-run regenerates the
+  # same branch.
   commit-back:
     needs: [meta, publish]
     if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true'
@@ -1035,7 +1040,7 @@ jobs:
           ref: main
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.99.1
-      - name: Write the release back (index, and a stable's notes and shipped fragments)
+      - name: Write the release back (index, notes, and a stable's shipped fragments)
         env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -1054,7 +1059,7 @@ jobs:
           if [ "$CHANNEL" = "stable" ]; then
             subject="Release $TAG: index, notes archive and shipped fragments"
           else
-            subject="Beta $TAG: index"
+            subject="Beta $TAG: index and notes"
           fi
           branch="release-notes/commit-back-$TAG"
           git config user.name "github-actions[bot]"
@@ -1074,7 +1079,7 @@ jobs:
           {
             echo "## $TAG is published. Its commit back to main waits in a PR"
             echo
-            echo "Merge $pr to record $TAG in release-notes/index.json on main."
+            echo "Merge $pr to record $TAG in release-notes/ on main. The merge publishes the website changelog on staging and prod."
             echo "Its checks do not start by themselves (the PR was opened by a workflow). Start them by closing and re-opening it:"
             echo
             echo '```'
@@ -1083,48 +1088,3 @@ jobs:
             echo "gh pr merge ${number} -R ${GITHUB_REPOSITORY} --squash --delete-branch"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-  # Refresh the STAGING federated content after a real beta release so the staging landing's
-  # /open-source changelog reflects the new beta (nexus-flow-s8a, re-homed to the content provider
-  # by 6j6v.0a6p). The provider embeds the ring per env: staging previews the BETA ring, prod shows
-  # stable — so re-publishing content to staging picks up the just-released beta. A stable refreshes
-  # the public content instead (`refresh-prod-content`, NXS-360). Without this the staging landing
-  # stays frozen at the last content push and never reflects a new beta.
-  #
-  # A separate, minimal job (not a step in `publish`) keeps `actions: write` scoped here and off the
-  # signing job. `needs: publish` makes it strictly post-publish AND fail-closed: if the release did
-  # not actually ship (e.g. the prod lock tripped publish), this never runs — no refresh on a non-release.
-  refresh-staging-content:
-    needs: [meta, publish]
-    # ONLY a real prod-tag beta release. The workflow_dispatch rehearsal (is_prod=false) publishes
-    # to the staging *bucket* but must NOT push its (possibly wrong-state) build to the staging landing.
-    if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true' && needs.meta.outputs.channel == 'beta'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write # dispatch publish-content.yml (staging refresh)
-    steps:
-      # Explicit dispatch, not an `on: push` trigger: a GITHUB_TOKEN-driven event never fires
-      # publish-content.yml's push trigger (Actions recursion guard). `--ref main` assembles from
-      # main; `-f env=staging` selects the staging bucket + the beta ring. GH_REPO
-      # lets `gh` resolve the workflow without a checkout (this job needs no repo content).
-      - name: Refresh staging content (new beta release notes + docs)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: gh workflow run publish-content.yml --ref main -f env=staging
-
-  # Refresh the PUBLIC federated content after a stable release (NXS-360): prod shows the stable
-  # ring. The stable is published here, so this job dispatches publish-content.yml, as the beta's
-  # job does for staging. Strictly post-publish, never on a dry run or a beta.
-  refresh-prod-content:
-    needs: [meta, publish]
-    if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true' && needs.meta.outputs.channel == 'stable'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write # dispatch publish-content.yml (prod refresh)
-    steps:
-      - name: Refresh prod content (new stable release + docs)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: gh workflow run publish-content.yml --ref main -f env=prod

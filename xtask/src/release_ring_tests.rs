@@ -1,9 +1,9 @@
 //! What NXS-360 asks of `release.yml`, read from the file GitHub runs: a beta or stable tag is held
 //! to `cargo xtask verify-tag` before anything is built; a beta tag publishes on the S3 channel
 //! `beta` as a GitHub prerelease, a stable tag on `stable` as the latest release; after either,
-//! `commit-back` carries the release index (and a stable's notes archive and shipped fragments)
-//! back to `main` in a pull request; and the content refresh follows the ring. `promote.yml`'s
-//! flip of a prerelease is gone.
+//! `commit-back` carries the release index and notes (and a stable's shipped fragments) back to
+//! `main` in a pull request; and the content refresh follows the merge of that pull request
+//! (NXS-437). `promote.yml`'s flip of a prerelease is gone.
 
 use std::path::Path;
 use std::process::Command;
@@ -183,26 +183,58 @@ fn commit_back_carries_the_index_to_main_in_a_pull_request() {
     let _ = back;
 }
 
+/// The website changelog is assembled from `release-notes/` on `main` (NXS-435), and a release
+/// reaches `main` only when its commit-back PR is merged (NXS-437). So the release run publishes
+/// no content, which would lack the new release, and the merge's push publishes both rings.
 #[test]
-fn the_content_refresh_follows_the_ring() {
-    let wf = release();
-    let jobs = &wf["jobs"];
-    let staging = &jobs["refresh-staging-content"];
-    let cond = text(&staging["if"]);
+fn the_content_refresh_follows_the_commit_back_merge() {
+    let raw = read(".github/workflows/release.yml");
     assert!(
-        cond.contains("needs.meta.outputs.channel == 'beta'"),
-        "a beta refreshes the staging preview: {cond}"
+        !raw.contains("gh workflow run publish-content"),
+        "release.yml publishes content before its commit-back reaches main"
     );
-    let (_, run) = step_running(staging, "gh workflow run publish-content.yml").unwrap();
-    assert!(text(&run["run"]).contains("-f env=staging"));
-    let prod = &jobs["refresh-prod-content"];
-    let cond = text(&prod["if"]);
+    let wf: Value = serde_yaml::from_str(&read(".github/workflows/publish-content.yml")).unwrap();
+    let push = &wf["on"]["push"];
+    let branches: Vec<String> = push["branches"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .map(text)
+        .collect();
+    assert_eq!(branches, ["main"]);
+    let paths: Vec<String> = push["paths"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .map(text)
+        .collect();
+    assert!(paths.iter().any(|p| p == "release-notes/**"), "{paths:?}");
+    let job = &wf["jobs"]["publish"];
+    let envs = text(&job["strategy"]["matrix"]["env"]);
     assert!(
-        cond.contains("needs.meta.outputs.channel == 'stable'") && cond.contains(NOT_DRY),
-        "a stable refreshes the public content: {cond}"
+        envs.contains("github.event_name == 'push'") && envs.contains(r#"'["staging","prod"]'"#),
+        "a push to main publishes staging and prod: {envs}"
     );
-    let (_, run) = step_running(prod, "gh workflow run publish-content.yml").unwrap();
-    assert!(text(&run["run"]).contains("-f env=prod"));
+    assert!(
+        envs.contains("inputs.env"),
+        "a dispatch publishes the env it names: {envs}"
+    );
+    assert_eq!(
+        job["strategy"]["fail-fast"],
+        Value::Bool(false),
+        "one env's failure does not cancel the other's publish"
+    );
+    let (_, resolve) = steps(job)
+        .into_iter()
+        .enumerate()
+        .find(|(_, s)| text(&s["name"]) == "Resolve env")
+        .unwrap();
+    assert_eq!(text(&resolve["env"]["ENV"]), "${{ matrix.env }}");
+    let run = text(&resolve["run"]);
+    assert!(
+        run.contains("prod)    channel=stable") && run.contains("staging) channel=beta"),
+        "prod shows the stable ring, staging previews the beta ring: {run}"
+    );
 }
 
 #[test]
