@@ -21,7 +21,8 @@ name: alpha
 #      head of `main` (a newer merge's alpha carries these fragments too, so an older one is
 #      skipped, not queued), asks `cargo xtask next-version` for the tag and renders the raw notes:
 #      every fragment since the previous alpha. An alpha whose fragments are all `internal`, or
-#      that has none, is skipped (NXS-356).
+#      that has none, is skipped (NXS-356); a dry run goes on all the same and says so in a notice
+#      (`next-version --dry-run`, NXS-429).
 #   2. `build` writes the version from the tag into the build checkout (`cargo xtask set-version
 #      --no-lock`, never committed) and builds v2's binary for the four platforms of
 #      release/platforms. The archive holds v2's binary under the name `nxs` and nothing else: no
@@ -185,15 +186,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: steps.guard.outputs.head == 'true'
 
+      # A dry run is never skipped (NXS-429): `--dry-run` computes the alpha it builds even where a
+      # real alpha of the commit would be skipped, so a dry run on any commit reaches the build, the
+      # signing and the self-verify. It says so in a notice. A real alpha's skip stands.
       - name: Compute the next alpha
         id: next
         if: steps.guard.outputs.head == 'true'
         env:
           SHA: ${{ steps.commit.outputs.sha }}
+          DRY_RUN: ${{ steps.commit.outputs.dry_run }}
         run: |
           set -euo pipefail
-          cargo xtask next-version --json --head "$SHA" > next.json
+          if [ "$DRY_RUN" = "true" ]; then dry=(--dry-run); else dry=(); fi
+          cargo xtask next-version --json --head "$SHA" "${dry[@]}" > next.json
           cat next.json
+          real_skip="$(jq -r '.real_alpha_skip // empty' next.json)"
+          if [ -n "$real_skip" ]; then
+            echo "::notice::dry run: a real alpha of this commit would be skipped ($real_skip); the dry run builds $(jq -r '.tag' next.json) all the same"
+          fi
           if [ "$(jq -r '.skip' next.json)" = "true" ]; then
             echo "go=false" >> "$GITHUB_OUTPUT"
             echo "::notice::no alpha: $(jq -r '.reason' next.json)"
@@ -215,9 +225,11 @@ jobs:
         env:
           SHA: ${{ steps.commit.outputs.sha }}
           TAG: ${{ steps.next.outputs.tag }}
+          DRY_RUN: ${{ steps.commit.outputs.dry_run }}
         run: |
           set -euo pipefail
-          cargo xtask next-version --notes --head "$SHA" > notes.md
+          if [ "$DRY_RUN" = "true" ]; then dry=(--dry-run); else dry=(); fi
+          cargo xtask next-version --notes --head "$SHA" "${dry[@]}" > notes.md
           { echo "# nexus-flow $TAG"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v6

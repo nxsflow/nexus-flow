@@ -90,6 +90,10 @@ enum Command {
         /// (NXS-358). Refused when the alpha is skipped.
         #[arg(long, conflicts_with_all = ["beta", "json"])]
         notes: bool,
+        /// The alpha a dry run of alpha.yml builds, and its notes (NXS-429): never skipped; where a
+        /// real alpha would be, the JSON answer says why in `real_alpha_skip`.
+        #[arg(long, conflicts_with = "beta")]
+        dry_run: bool,
         /// The commit to compute for; every file is read as it stands there.
         #[arg(long, default_value = "HEAD")]
         head: String,
@@ -412,6 +416,7 @@ fn main() -> Result<()> {
             beta,
             json,
             notes,
+            dry_run,
             head,
             index,
         } => {
@@ -420,7 +425,12 @@ fn main() -> Result<()> {
             } else {
                 next_version::Stage::Alpha
             };
-            let opts = next_version::Opts { stage, head, index };
+            let opts = next_version::Opts {
+                stage,
+                head,
+                index,
+                dry_run,
+            };
             if notes {
                 print!("{}", next_version::notes(&root, &opts)?);
                 return Ok(());

@@ -138,6 +138,7 @@ fn the_first_alpha_is_the_workspace_version_alpha_1_with_every_fragment() {
         Answer {
             skip: false,
             reason: None,
+            real_alpha_skip: None,
             target: Some("0.700.0".into()),
             n: Some(1),
             version: Some("0.700.0-alpha.1".into()),
@@ -344,6 +345,7 @@ fn the_notes_of_an_alpha_hold_its_fragments_as_they_stand_at_the_head() {
             stage: Stage::Alpha,
             head: head.trim().into(),
             index: "release-notes/index.json".into(),
+            dry_run: false,
         },
     )
     .unwrap();
