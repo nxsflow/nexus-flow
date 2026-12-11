@@ -9,7 +9,7 @@
 //   <out>/docs-assets.json             → read by the workflow, NOT uploaded
 //
 // Inputs are the canonical, in-repo sources — the CI-drift-guarded terminal transcript, the
-// release-notes feed, and the same guide markdown the CLIs serve — so the web surface can never
+// curated release notes in release-notes/, and the same guide markdown the CLIs serve — so the web surface can never
 // drift stale-but-green from the CLI. `buildDocs` reads each block's guide tree off the repo root,
 // and a SECOND source as well (6j6v.1pxs) — `content/docs-blocks/<block>/<locale>/` — for the pages
 // the website carries and the CLI does not; the slug of a page is `<block>-<topic>`, so the blocks
@@ -24,6 +24,7 @@ import path from "node:path";
 import url from "node:url";
 import { buildContentManifest } from "./lib/content.mjs";
 import { buildDocs, copyDocsAssets } from "./lib/docs.mjs";
+import { loadReleases, RELEASE_NOTES_DIR } from "./lib/releaseNotes.mjs";
 
 const here = path.dirname(url.fileURLToPath(import.meta.url));
 const repoRoot = path.join(here, "..");
@@ -38,7 +39,6 @@ const channel = arg("--channel", "stable");
 const basePath = arg("--base-path", "/nxs");
 
 const demoPath = path.join(here, "data", "terminal-demo.json");
-const releaseNotesPath = path.join(repoRoot, "release-notes.json");
 
 function readJson(p, what) {
   if (!fs.existsSync(p)) {
@@ -54,7 +54,14 @@ function readJson(p, what) {
 }
 
 const demo = readJson(demoPath, "terminal-demo.json");
-const releaseNotes = readJson(releaseNotesPath, "release-notes.json");
+// The changelog's betas and stables (NXS-435); fail-closed on a missing or malformed index.
+let releases;
+try {
+  releases = loadReleases(path.join(repoRoot, ...RELEASE_NOTES_DIR));
+} catch (e) {
+  console.error(`[assemble] release notes: ${e.message}`);
+  process.exit(1);
+}
 
 // docs.json + per-URL page objects (fail-closed on a missing guide / missing H1).
 let docs;
@@ -68,7 +75,7 @@ try {
 // content.json — references docs.json via the top-level `docs` feed.
 const content = buildContentManifest({
   demo,
-  releaseNotes,
+  releases,
   channel,
   docsRef: `${basePath}/docs.json`,
 });

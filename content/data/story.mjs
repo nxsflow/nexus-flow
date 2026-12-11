@@ -24,7 +24,6 @@ export const LOCALES = { default: "en", required: ["en", "de"], optional: [] };
 /** Machine endpoints (locale-free, §4.3) — display/link targets, never executed by the shell. */
 export const INSTALL_CMD = "curl -fsSL https://nxsflow.com/nxs/install.sh | sh";
 export const LATEST_ENDPOINT = "/nxs/latest";
-export const RELEASE_FEED = "/nxs/release-notes.json";
 export const REPO = { label: "nxsflow/nexus-flow", href: "https://github.com/nxsflow/nexus-flow" };
 
 /** Per-locale copy. The assembler reads `hero`, `terminalDemo` (chrome only — transcript is

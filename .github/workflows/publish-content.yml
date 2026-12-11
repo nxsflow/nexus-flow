@@ -28,7 +28,7 @@ on:
       # copies, gets a line here; `publish trigger covers every published source` in
       # content/test/docs.test.mjs keeps this list and those two in step.
       - "content/**"
-      - "release-notes.json"
+      - "release-notes/**"
       - ".github/workflows/publish-content.yml"
   workflow_dispatch:
     inputs:
