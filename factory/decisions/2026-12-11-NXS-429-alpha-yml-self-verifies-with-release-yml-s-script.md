@@ -1,0 +1,6 @@
+# 2026-12-11 · NXS-429 · alpha.yml self-verifies with release.yml's script, and an alpha dry run never reaches Apple
+
+- Decided by: coder on NXS-429
+- Why: an alpha is checked the way a beta or stable is. `publish` checks out the alpha's commit, before it downloads the archives, and runs `.github/scripts/self-verify.sh` on the linux-x86_64 archive: the archive's own `nxs` updates a copy of itself through `nxs self-update`, which verifies the sha256 and the signature under its compiled-in key. Then every archive is checked with `sha256sum -c` and `minisign -V` against the same key, as release.yml does. This replaces the plain `minisign -V` check that NXS-358 and NXS-420 kept while the script was not on the branch; their other rules stand. The darwin sign and notarize step runs only in a real alpha, so a dry run with `ALPHA_DARWIN_SIGNING` on gives a notice instead of reaching Apple, as release.yml's dry run does (NXS-413). Alphas stay unnotarized (NXS-395).
+- Instead of: keeping alpha.yml's own check (key bytes in the binary, then `minisign -V`), which never runs v2's verification code, or letting a dry run with the switch on sign and notarize, which would hand Apple a tree no CI gate passed.
+- Topics: release, alpha, ci, macos

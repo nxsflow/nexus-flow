@@ -3,45 +3,20 @@
 //! pair for the run; the build compiles its public key into the dry run's `nxs`, and `publish`
 //! signs with its secret key and verifies against it. Every run, the dry run included, checks
 //! that `NXF_MINISIGN_PUBKEY` is set and well-formed, without reading the secret key. Only a real
-//! alpha signs with the release key.
-
-use std::path::Path;
+//! alpha signs with the release key. And what NXS-429 asks: `publish` self-verifies the archives
+//! with release.yml's script, and a dry run never reaches Apple, even with `ALPHA_DARWIN_SIGNING`
+//! on.
 
 use serde_yaml::Value;
 
+use crate::workflow_test_helpers::{
+    env_text, run_blocks_bash_refuses, step_running, steps, text, workflow, DRY, NOT_DRY,
+    RELEASE_SECRETS,
+};
+
 fn alpha() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/alpha.yml");
-    let body = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-    serde_yaml::from_str(&body).unwrap()
+    workflow("alpha.yml")
 }
-
-fn text(v: &Value) -> String {
-    v.as_str().unwrap_or_default().to_string()
-}
-
-fn steps(job: &Value) -> Vec<Value> {
-    job["steps"].as_sequence().cloned().unwrap_or_default()
-}
-
-fn env_text(v: &Value) -> String {
-    serde_yaml::to_string(&v["env"]).unwrap_or_default()
-}
-
-/// The index and step of the first step of `job` whose `run` contains `needle`.
-fn step_running(job: &Value, needle: &str) -> Option<(usize, Value)> {
-    steps(job)
-        .into_iter()
-        .enumerate()
-        .find(|(_, s)| text(&s["run"]).contains(needle))
-}
-
-const NOT_DRY: &str = "needs.meta.outputs.dry_run != 'true'";
-const DRY: &str = "needs.meta.outputs.dry_run == 'true'";
-
-const RELEASE_SECRETS: &[&str] = &[
-    "secrets.NXF_MINISIGN_PRIVATE_KEY",
-    "secrets.NXF_MINISIGN_KEY_PASSWORD",
-];
 
 #[test]
 fn a_dry_run_makes_a_throwaway_key_pair_in_meta() {
@@ -195,33 +170,156 @@ fn every_run_checks_the_release_public_key_is_well_formed() {
 
 #[test]
 fn every_run_block_is_valid_bash() {
+    let broken = run_blocks_bash_refuses(&alpha());
+    assert!(broken.is_empty(), "{broken:#?}");
+}
+
+/// NXS-429: an alpha is checked the way a beta or stable is. `publish` runs release.yml's
+/// self-verify (`.github/scripts/self-verify.sh`, NXS-413): the archive's own `nxs` updates a copy
+/// of itself from that archive through `nxs self-update`, after the archives are signed and before
+/// anything leaves the job. The other archives are checked against their checksum and the same key.
+#[test]
+fn publish_self_verifies_the_archives_as_release_yml_does() {
     let wf = alpha();
-    let dir = std::env::temp_dir().join(format!("alpha-yml-bash-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut broken = Vec::new();
-    for (id, job) in wf["jobs"].as_mapping().unwrap() {
-        for (i, s) in steps(job).into_iter().enumerate() {
-            let run = text(&s["run"]);
-            if run.is_empty() {
-                continue;
-            }
-            let file = dir.join(format!("{}-{i}.sh", text(id)));
-            std::fs::write(&file, &run).unwrap();
-            let out = std::process::Command::new("bash")
-                .arg("-n")
-                .arg(&file)
-                .output()
-                .unwrap();
-            if !out.status.success() {
-                broken.push(format!(
-                    "{} step {i} ({}): {}",
-                    text(id),
-                    text(&s["name"]),
-                    String::from_utf8_lossy(&out.stderr)
-                ));
-            }
+    let publish = &wf["jobs"]["publish"];
+    let (verify_at, verify) = step_running(publish, "./.github/scripts/self-verify.sh")
+        .expect("publish runs the self-verify script");
+    let env = env_text(&verify);
+    assert!(
+        env.contains("ARTIFACT_DIR: dist") && env.contains("PLATFORM: linux-x86_64"),
+        "the script reads the downloaded linux-x86_64 archive: {env}"
+    );
+    assert!(text(&verify["if"]).is_empty(), "it runs in a dry run too");
+    let run = text(&verify["run"]);
+    assert!(
+        run.contains("for p in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64")
+            && run.contains("sha256sum -c")
+            && run.contains("minisign -V -P \"$key\""),
+        "every archive against its checksum and the compiled-in key: {run}"
+    );
+    for (sign_at, _) in steps(publish)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, s)| text(&s["run"]).contains("minisign -S -H"))
+    {
+        assert!(
+            sign_at < verify_at,
+            "the self-verify checks the signatures just made"
+        );
+    }
+    let (choose_at, _) = step_running(publish, "NXF_MINISIGN_PUBKEY=").unwrap();
+    assert!(choose_at < verify_at);
+    let (release_at, _) = step_running(publish, "gh release create").unwrap();
+    assert!(
+        verify_at < release_at,
+        "nothing is published before the self-verify"
+    );
+    let (kept_at, _) = steps(publish)
+        .into_iter()
+        .enumerate()
+        .find(|(_, s)| text(&s["uses"]).starts_with("actions/upload-artifact"))
+        .expect("a dry run keeps its archives");
+    assert!(verify_at < kept_at);
+
+    // The script is in the repository: publish checks out the alpha's commit before it downloads
+    // the archives, which a checkout into a non-empty workspace would wipe.
+    let (checkout_at, checkout) = steps(publish)
+        .into_iter()
+        .enumerate()
+        .find(|(_, s)| text(&s["uses"]).starts_with("actions/checkout"))
+        .expect("publish checks out the repository for the script");
+    assert_eq!(
+        text(&checkout["with"]["ref"]),
+        "${{ needs.meta.outputs.sha }}"
+    );
+    for (download_at, _) in steps(publish)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, s)| text(&s["uses"]).starts_with("actions/download-artifact"))
+    {
+        assert!(checkout_at < download_at);
+    }
+}
+
+/// NXS-429: alphas are not notarized (owner, NXS-395), but if `ALPHA_DARWIN_SIGNING` is ever
+/// switched on, a dry run still never reaches Apple. Every step that submits to Apple's notary
+/// service or reads an Apple secret runs only in a real alpha, behind the switch; a dry run with the
+/// switch on says in a notice that it skipped the darwin signing and notarization.
+#[test]
+fn a_dry_run_never_reaches_apple_even_with_darwin_signing_on() {
+    let wf = alpha();
+    let build = &wf["jobs"]["build"];
+    let mut apple = 0;
+    for s in steps(build) {
+        let reaches_apple = text(&s["run"]).contains("notarytool")
+            || text(&s["run"]).contains("codesign")
+            || env_text(&s).contains("secrets.APPLE_");
+        if reaches_apple {
+            apple += 1;
+            let cond = text(&s["if"]);
+            assert!(
+                cond.contains(NOT_DRY) && cond.contains("env.ALPHA_DARWIN_SIGNING == 'true'"),
+                "{}: {cond}",
+                text(&s["name"])
+            );
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(broken.is_empty(), "{broken:#?}");
+    assert_eq!(apple, 1, "one step signs and notarizes the darwin binary");
+    let notice = steps(build)
+        .into_iter()
+        .find(|s| {
+            let cond = text(&s["if"]);
+            cond.contains(DRY) && cond.contains("env.ALPHA_DARWIN_SIGNING == 'true'")
+        })
+        .expect("a dry run with the switch on says it skipped Apple");
+    let run = text(&notice["run"]);
+    assert!(
+        run.contains("::notice::") && run.contains("not notarized"),
+        "{run}"
+    );
+    assert!(!run.contains("notarytool") && !env_text(&notice).contains("secrets."));
+    for s in steps(&wf["jobs"]["meta"])
+        .into_iter()
+        .chain(steps(&wf["jobs"]["publish"]))
+    {
+        assert!(
+            !text(&s["run"]).contains("notarytool") && !env_text(&s).contains("secrets.APPLE_"),
+            "only build reaches Apple: {s:?}"
+        );
+    }
+}
+
+/// NXS-429: a dry run goes on where a real alpha would be skipped, so it always reaches the build,
+/// the signing and the self-verify. `meta` asks `next-version` for the dry run's alpha with
+/// `--dry-run`, for the answer and the notes, and says in a notice when a real alpha of the commit
+/// would be skipped. A real alpha never passes `--dry-run`, so its skip stands.
+#[test]
+fn a_dry_run_goes_on_where_a_real_alpha_would_be_skipped() {
+    let wf = alpha();
+    let meta = &wf["jobs"]["meta"];
+    let (_, next) = step_running(meta, "cargo xtask next-version --json").unwrap();
+    assert!(
+        env_text(&next).contains("steps.commit.outputs.dry_run"),
+        "the step knows whether it is a dry run: {next:?}"
+    );
+    let run = text(&next["run"]);
+    assert!(
+        run.contains("if [ \"$DRY_RUN\" = \"true\" ]; then dry=(--dry-run); else dry=(); fi"),
+        "only a dry run passes --dry-run: {run}"
+    );
+    assert!(
+        run.contains("cargo xtask next-version --json --head \"$SHA\" \"${dry[@]}\""),
+        "{run}"
+    );
+    assert!(
+        run.contains(".real_alpha_skip // empty") && run.contains("::notice::dry run:"),
+        "a dry run says when a real alpha would be skipped: {run}"
+    );
+    let (_, notes) = step_running(meta, "cargo xtask next-version --notes").unwrap();
+    assert!(env_text(&notes).contains("steps.commit.outputs.dry_run"));
+    let run = text(&notes["run"]);
+    assert!(
+        run.contains("cargo xtask next-version --notes --head \"$SHA\" \"${dry[@]}\""),
+        "the dry run's notes are rendered from whatever fragments there are: {run}"
+    );
 }

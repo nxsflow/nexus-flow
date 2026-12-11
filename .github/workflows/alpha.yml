@@ -21,7 +21,8 @@ name: alpha
 #      head of `main` (a newer merge's alpha carries these fragments too, so an older one is
 #      skipped, not queued), asks `cargo xtask next-version` for the tag and renders the raw notes:
 #      every fragment since the previous alpha. An alpha whose fragments are all `internal`, or
-#      that has none, is skipped (NXS-356).
+#      that has none, is skipped (NXS-356); a dry run goes on all the same and says so in a notice
+#      (`next-version --dry-run`, NXS-429).
 #   2. `build` writes the version from the tag into the build checkout (`cargo xtask set-version
 #      --no-lock`, never committed) and builds v2's binary for the four platforms of
 #      release/platforms. The archive holds v2's binary under the name `nxs` and nothing else: no
@@ -29,8 +30,10 @@ name: alpha
 #      or the shipped `nxs` would refuse every `self-update` (NXS-355): `NXF_MINISIGN_PUBKEY` in a
 #      real alpha, the throwaway key in a dry run.
 #   3. `publish` signs and checksums each archive (with the release key in a real alpha only),
-#      verifies each signature against the key the binaries carry, and creates tag and prerelease
-#      in one `gh release create --target <sha>`.
+#      self-verifies them as release.yml does (`.github/scripts/self-verify.sh`: the archive's own
+#      `nxs` runs `nxs self-update` on that archive, NXS-429), checks every other signature against
+#      the key the binaries carry, and creates tag and prerelease in one
+#      `gh release create --target <sha>`.
 #
 # `workflow_run` fires only from the workflow file on the default branch, so this workflow does
 # nothing until v2 is on `main` (NXS-362). The tag it creates is made with GITHUB_TOKEN, which
@@ -61,10 +64,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Darwin codesign + notarization of an alpha: the one switch, read by the darwin sign step below
-  # and nowhere else. Off, as the owner decided (NXS-395, "Alphas are not notarized"): the darwin
-  # archives ship unsigned by Apple, still sha256'd and minisign-signed like every archive.
-  # `"true"` turns it on, fail-closed on the Apple secrets.
+  # Darwin codesign + notarization of an alpha: the one switch, read only by the darwin sign step
+  # below and by the notice a dry run gives in its place. Off, as the owner decided (NXS-395,
+  # "Alphas are not notarized"): the darwin archives ship unsigned by Apple, still sha256'd and
+  # minisign-signed like every archive. `"true"` turns it on for a real alpha, fail-closed on the
+  # Apple secrets; a dry run never reaches Apple either way (NXS-429).
   ALPHA_DARWIN_SIGNING: "false"
 
 jobs:
@@ -182,15 +186,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: steps.guard.outputs.head == 'true'
 
+      # A dry run is never skipped (NXS-429): `--dry-run` computes the alpha it builds even where a
+      # real alpha of the commit would be skipped, so a dry run on any commit reaches the build, the
+      # signing and the self-verify. It says so in a notice. A real alpha's skip stands.
       - name: Compute the next alpha
         id: next
         if: steps.guard.outputs.head == 'true'
         env:
           SHA: ${{ steps.commit.outputs.sha }}
+          DRY_RUN: ${{ steps.commit.outputs.dry_run }}
         run: |
           set -euo pipefail
-          cargo xtask next-version --json --head "$SHA" > next.json
+          if [ "$DRY_RUN" = "true" ]; then dry=(--dry-run); else dry=(); fi
+          cargo xtask next-version --json --head "$SHA" "${dry[@]}" > next.json
           cat next.json
+          real_skip="$(jq -r '.real_alpha_skip // empty' next.json)"
+          if [ -n "$real_skip" ]; then
+            echo "::notice::dry run: a real alpha of this commit would be skipped ($real_skip); the dry run builds $(jq -r '.tag' next.json) all the same"
+          fi
           if [ "$(jq -r '.skip' next.json)" = "true" ]; then
             echo "go=false" >> "$GITHUB_OUTPUT"
             echo "::notice::no alpha: $(jq -r '.reason' next.json)"
@@ -212,9 +225,11 @@ jobs:
         env:
           SHA: ${{ steps.commit.outputs.sha }}
           TAG: ${{ steps.next.outputs.tag }}
+          DRY_RUN: ${{ steps.commit.outputs.dry_run }}
         run: |
           set -euo pipefail
-          cargo xtask next-version --notes --head "$SHA" > notes.md
+          if [ "$DRY_RUN" = "true" ]; then dry=(--dry-run); else dry=(); fi
+          cargo xtask next-version --notes --head "$SHA" "${dry[@]}" > notes.md
           { echo "# nexus-flow $TAG"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v6
@@ -340,11 +355,14 @@ jobs:
           echo "$out"
           [ "$out" = "nxs $VERSION" ] || { echo "::error::expected 'nxs $VERSION'"; exit 1; }
 
-      # Off by the switch at the top, as the owner decided (NXS-395). When on, every Apple secret is required: no silently
-      # unsigned darwin alpha. A GitHub-hosted runner is ephemeral, so the keychain is made, used and
-      # dropped with the machine; release.yml's reconciler for the shared self-hosted Mac is not needed.
+      # Off by the switch at the top, as the owner decided (NXS-395). When on, every Apple secret is
+      # required: no silently unsigned darwin alpha. A GitHub-hosted runner is ephemeral, so the
+      # keychain is made, used and dropped with the machine; release.yml's reconciler for the shared
+      # self-hosted Mac is not needed. A dry run never signs or notarizes, switch or not (NXS-429, as
+      # release.yml's dry run since NXS-413): it runs on any branch, on a tree no CI gate passed, and
+      # Apple's notary service only sees trees whose gate passed.
       - name: Sign + notarize the darwin binary (Developer ID)
-        if: matrix.builder == 'cargo' && env.ALPHA_DARWIN_SIGNING == 'true'
+        if: matrix.builder == 'cargo' && env.ALPHA_DARWIN_SIGNING == 'true' && needs.meta.outputs.dry_run != 'true'
         env:
           BIN: ${{ steps.build.outputs.bin }}
           APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APP_CERT_P12_BASE64 }}
@@ -389,6 +407,11 @@ jobs:
           [ "$status" = "Accepted" ] || { echo "::error::notarization verdict '${status:-unknown}', expected Accepted"; exit 1; }
           echo "darwin $PLATFORM signed (Developer ID) and notarized"
 
+      - name: Notice — dry run, darwin binary not notarized
+        if: matrix.builder == 'cargo' && env.ALPHA_DARWIN_SIGNING == 'true' && needs.meta.outputs.dry_run == 'true'
+        run: |
+          echo "::notice::dry run: darwin ${PLATFORM} built without Developer ID signing and not notarized, although ALPHA_DARWIN_SIGNING is on; a dry run never reaches Apple."
+
       - name: Package the archive
         env:
           BIN: ${{ steps.build.outputs.bin }}
@@ -424,6 +447,11 @@ jobs:
       SHA: ${{ needs.meta.outputs.sha }}
       DRY_RUN: ${{ needs.meta.outputs.dry_run }}
     steps:
+      # The self-verify script is in the repository. The checkout comes first: a checkout into a
+      # workspace that already holds the downloaded archives would wipe them.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
       - uses: actions/download-artifact@v7
         with:
           pattern: archive-*
@@ -491,12 +519,19 @@ jobs:
           [ -n "${key//[[:space:]]/}" ] || { echo "::error::no public key to verify against"; exit 1; }
           echo "NXF_MINISIGN_PUBKEY=$(printf '%s\n' "$key" | grep -v '^untrusted comment:' | tr -d '[:space:]')" >> "$GITHUB_ENV"
 
-      # Every archive against its checksum, and every signature against the public key the binaries
-      # carry (the `build` job proved each one carries it): a signing key that does not match the
-      # compiled-in key fails here, before anything is published.
-      - name: Verify every checksum and signature
+      # The release's in-pipeline trust gate (NXS-413), so an alpha is checked as a beta or stable
+      # is (NXS-429): the `nxs` inside the linux-x86_64 archive updates a copy of itself from that
+      # archive through its own `nxs self-update`, against a /updater served on 127.0.0.1. It checks
+      # the sha256 and verifies the signature under the key compiled into the binary, so a signing
+      # key that does not match it fails here, before anything is published. Then every archive
+      # against its checksum and the same key (the `build` job proved each binary carries it).
+      - name: Self-verify with the freshly built nxs
+        env:
+          ARTIFACT_DIR: dist
+          PLATFORM: linux-x86_64
         run: |
           set -euo pipefail
+          ./.github/scripts/self-verify.sh
           key="$(printf '%s\n' "$NXF_MINISIGN_PUBKEY" | grep -v '^untrusted comment:' | tr -d '[:space:]')"
           for p in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64; do
             archive="nxf_${VERSION}_${p}.tar.gz"

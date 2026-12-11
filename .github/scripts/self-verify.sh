@@ -15,7 +15,8 @@
 # bytes, checksum and signature it offers are the release's own.
 #
 # Inputs (env):
-#   VERSION       the release version, X.Y.Z or X.Y.Z-beta.N; the binary must report `nxs $VERSION`
+#   VERSION       the version, X.Y.Z, X.Y.Z-beta.N or X.Y.Z-alpha.N (alpha.yml runs it too, NXS-429);
+#                 the binary must report `nxs $VERSION`
 #   ARTIFACT_DIR  the folder holding nxf_<VERSION>_<PLATFORM>.tar.gz{,.sha256,.minisig} (default dist)
 #   PLATFORM      the archive this runner can execute (default linux-x86_64)
 #

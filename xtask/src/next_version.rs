@@ -46,15 +46,24 @@ pub struct Opts {
     pub head: String,
     /// The release index, relative to the repository root.
     pub index: String,
+    /// The alpha a dry run of alpha.yml builds (NXS-429): never skipped, so the dry run proves the
+    /// pipeline on any commit. Where a real alpha would be skipped, the answer says why in
+    /// `real_alpha_skip`.
+    pub dry_run: bool,
 }
 
 /// The answer, printed as JSON with `--json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Answer {
     /// `true` when no alpha follows; then only `reason`, `previous` and `fragments` are set.
+    /// A dry run is never skipped.
     pub skip: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// In a dry run, why a real alpha of the head would be skipped; the dry run's alpha follows
+    /// all the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub real_alpha_skip: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,19 +117,26 @@ pub fn compute(root: &Path, opts: &Opts) -> Result<Answer> {
     };
     let fragments: Vec<String> = added.iter().map(|(p, _)| p.clone()).collect();
 
+    let mut real_alpha_skip = None;
     if opts.stage == Stage::Alpha && added.iter().all(|(_, k)| *k == Kind::Internal) {
         let since = previous.as_deref().unwrap_or("the start of the history");
-        return Ok(Answer {
-            skip: true,
-            reason: Some(format!("no fragment other than internal since {since}")),
-            target: None,
-            n: None,
-            version: None,
-            tag: None,
-            previous,
-            last_release: last_release.map(|v| v.to_string()),
-            fragments,
-        });
+        let reason = format!("no fragment other than internal since {since}");
+        if opts.dry_run {
+            real_alpha_skip = Some(reason);
+        } else {
+            return Ok(Answer {
+                skip: true,
+                reason: Some(reason),
+                real_alpha_skip: None,
+                target: None,
+                n: None,
+                version: None,
+                tag: None,
+                previous,
+                last_release: last_release.map(|v| v.to_string()),
+                fragments,
+            });
+        }
     }
 
     let target = match last_release {
@@ -135,6 +151,7 @@ pub fn compute(root: &Path, opts: &Opts) -> Result<Answer> {
     Ok(Answer {
         skip: false,
         reason: None,
+        real_alpha_skip,
         target: Some(target.to_string()),
         n: Some(n),
         tag: Some(format!("v{version}")),
@@ -146,7 +163,8 @@ pub fn compute(root: &Path, opts: &Opts) -> Result<Answer> {
 }
 
 /// The raw notes of the next alpha of `opts.head` (NXS-358), from its fragments as they stand
-/// there. A beta's notes are curated, not raw, and a skipped alpha has none: both are errors.
+/// there. A beta's notes are curated, not raw, and a skipped alpha has none: both are errors. A
+/// dry run's alpha is never skipped, so it always has notes.
 pub fn notes(root: &Path, opts: &Opts) -> Result<String> {
     if opts.stage != Stage::Alpha {
         bail!("raw notes are only an alpha's: a beta's notes are curated");

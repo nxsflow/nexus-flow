@@ -45,6 +45,8 @@ mod set_version;
 mod truth;
 mod verify_tag;
 mod version;
+#[cfg(test)]
+mod workflow_test_helpers;
 
 use std::path::PathBuf;
 
@@ -88,6 +90,10 @@ enum Command {
         /// (NXS-358). Refused when the alpha is skipped.
         #[arg(long, conflicts_with_all = ["beta", "json"])]
         notes: bool,
+        /// The alpha a dry run of alpha.yml builds, and its notes (NXS-429): never skipped; where a
+        /// real alpha would be, the JSON answer says why in `real_alpha_skip`.
+        #[arg(long, conflicts_with = "beta")]
+        dry_run: bool,
         /// The commit to compute for; every file is read as it stands there.
         #[arg(long, default_value = "HEAD")]
         head: String,
@@ -410,6 +416,7 @@ fn main() -> Result<()> {
             beta,
             json,
             notes,
+            dry_run,
             head,
             index,
         } => {
@@ -418,7 +425,12 @@ fn main() -> Result<()> {
             } else {
                 next_version::Stage::Alpha
             };
-            let opts = next_version::Opts { stage, head, index };
+            let opts = next_version::Opts {
+                stage,
+                head,
+                index,
+                dry_run,
+            };
             if notes {
                 print!("{}", next_version::notes(&root, &opts)?);
                 return Ok(());
@@ -771,6 +783,29 @@ mod tests {
         }
         assert!(Cli::try_parse_from(["xtask", "next-version", "--notes", "--beta"]).is_err());
         assert!(Cli::try_parse_from(["xtask", "next-version", "--notes", "--json"]).is_err());
+    }
+
+    /// alpha.yml's dry run (NXS-429) asks for the alpha it builds with `--dry-run`, for the answer
+    /// and the notes; a beta has no dry run of its own here.
+    #[test]
+    fn next_version_takes_dry_run_for_an_alpha_only() {
+        for args in [
+            &["xtask", "next-version", "--json", "--dry-run"][..],
+            &["xtask", "next-version", "--notes", "--dry-run"][..],
+        ] {
+            match Cli::try_parse_from(args).unwrap().command {
+                Command::NextVersion { dry_run, .. } => assert!(dry_run, "{args:?}"),
+                other => panic!("parsed as {other:?}"),
+            }
+        }
+        match Cli::try_parse_from(["xtask", "next-version"])
+            .unwrap()
+            .command
+        {
+            Command::NextVersion { dry_run, .. } => assert!(!dry_run),
+            other => panic!("parsed as {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["xtask", "next-version", "--beta", "--dry-run"]).is_err());
     }
 
     /// `pr-checks.yml` calls `cargo xtask commit-roles <base> --head <sha>` (NEX-37); `--exclude`

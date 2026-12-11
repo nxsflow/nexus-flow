@@ -88,8 +88,20 @@ impl Repo {
                 stage: Stage::Alpha,
                 head: "HEAD".into(),
                 index: "release-notes/index.json".into(),
+                dry_run: false,
             },
         )
+    }
+
+    /// What a dry run of alpha.yml computes (NXS-429): the next alpha and its notes, never skipped.
+    fn dry_run(&self) -> (Result<Answer>, Result<String>) {
+        let opts = Opts {
+            stage: Stage::Alpha,
+            head: "HEAD".into(),
+            index: "release-notes/index.json".into(),
+            dry_run: true,
+        };
+        (compute(self.root(), &opts), notes(self.root(), &opts))
     }
 
     fn next_at(&self, stage: Stage, head: &str) -> Result<Answer> {
@@ -99,6 +111,7 @@ impl Repo {
                 stage,
                 head: head.into(),
                 index: "release-notes/index.json".into(),
+                dry_run: false,
             },
         )
     }
@@ -125,6 +138,7 @@ fn the_first_alpha_is_the_workspace_version_alpha_1_with_every_fragment() {
         Answer {
             skip: false,
             reason: None,
+            real_alpha_skip: None,
             target: Some("0.700.0".into()),
             n: Some(1),
             version: Some("0.700.0-alpha.1".into()),
@@ -331,6 +345,7 @@ fn the_notes_of_an_alpha_hold_its_fragments_as_they_stand_at_the_head() {
             stage: Stage::Alpha,
             head: head.trim().into(),
             index: "release-notes/index.json".into(),
+            dry_run: false,
         },
     )
     .unwrap();
@@ -369,9 +384,63 @@ fn a_beta_has_no_raw_notes() {
                 stage: Stage::Beta,
                 head: "HEAD".into(),
                 index: "release-notes/index.json".into(),
+                dry_run: false,
             },
         )
         .unwrap_err()
     );
     assert!(err.contains("only an alpha"), "{err}");
+}
+
+/// NXS-429: a dry run of alpha.yml builds, signs and self-verifies an alpha even where a real alpha
+/// of the head would be skipped, so it proves the pipeline on any commit. The answer says why a real
+/// alpha would be skipped, and the notes are rendered from whatever fragments there are.
+#[test]
+fn a_dry_run_is_never_skipped_and_says_why_a_real_alpha_would_be() {
+    let repo = Repo::new("0.700.0");
+    repo.fragment("one", "feature");
+    repo.commit("one");
+    repo.tag("v0.700.0-alpha.5");
+    repo.fragment("two", "internal");
+    repo.commit("two");
+    assert!(
+        repo.next(Stage::Alpha).unwrap().skip,
+        "a real alpha is skipped"
+    );
+
+    let (answer, notes) = repo.dry_run();
+    let answer = answer.unwrap();
+    assert!(!answer.skip, "{answer:?}");
+    assert_eq!(answer.version.as_deref(), Some("0.700.0-alpha.6"));
+    assert_eq!(answer.tag.as_deref(), Some("v0.700.0-alpha.6"));
+    let why = answer
+        .real_alpha_skip
+        .as_deref()
+        .expect("says why a real alpha is skipped");
+    assert!(
+        why.contains("no fragment other than internal since v0.700.0-alpha.5"),
+        "{why}"
+    );
+    let notes = notes.unwrap();
+    assert!(notes.contains("v0.700.0-alpha.5"), "{notes}");
+
+    // Where a real alpha follows, a dry run computes the same one and has no skip to report.
+    repo.fragment("three", "fix");
+    repo.commit("three");
+    let real = repo.next(Stage::Alpha).unwrap();
+    let (dry, _) = repo.dry_run();
+    let dry = dry.unwrap();
+    assert_eq!(dry.version, real.version);
+    assert_eq!(dry.real_alpha_skip, None);
+    assert_eq!(real.real_alpha_skip, None);
+}
+
+#[test]
+fn a_dry_run_of_a_history_without_fragments_builds_the_first_alpha() {
+    let repo = Repo::new("0.700.0");
+    let (answer, notes) = repo.dry_run();
+    let answer = answer.unwrap();
+    assert_eq!(answer.version.as_deref(), Some("0.700.0-alpha.1"));
+    assert!(answer.real_alpha_skip.is_some());
+    notes.unwrap();
 }
