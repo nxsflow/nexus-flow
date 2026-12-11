@@ -137,11 +137,11 @@ The landing owns shell, design, and components; this repo delivers **data**. The
 - **Changelog:** `release-notes.json` stays the single feed (release bodies,
   self-update notes, web changelog) — served at `/nxs/release-notes.json`; prod
   shows the stable ring, staging previews beta (as today).
-  **Today (NXS-357, NXS-359, NXS-360):** it is the feed no longer. A release's GitHub body is
-  its curated notes, `release-notes/X.Y.Z.md`, listed in `release-notes/index.json`; the
-  self-update manifest carries a fixed line ("Beta-ring build." or "Stable release."). The
-  repo-root `release-notes.json` is frozen at 0.225.0, and only the web changelog and the
-  `/nxs/release-notes.json` upload still read it.
+  **Today (NXS-357, NXS-359, NXS-360, NXS-435, NXS-436):** there is no such feed. A release's
+  GitHub body is its curated notes, `release-notes/X.Y.Z.md`, listed in
+  `release-notes/index.json`; the self-update manifest carries a fixed line ("Beta-ring build."
+  or "Stable release."). The web changelog reads `release-notes/`, and v1's history up to
+  0.225.0 is frozen in `release-notes/v1.json`. The repo-root `release-notes.json` is gone.
 - **Legacy links:** during the deprecation window the **old** distribution 301s
   `nxf.nxsflow.com/docs*` → `nxsflow.com/open-source/docs` (CloudFront function on
   the old distribution). The window ends at teardown.

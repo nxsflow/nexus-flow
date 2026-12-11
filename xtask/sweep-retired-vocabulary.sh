@@ -1033,6 +1033,15 @@ VOCABULARY=(
   'facade-semver\.yml'
   'skip-changelog'
   'origin/v2'
+  # ---- v1's ROOT FEED, NXS-436 -------------------------------------------------------------------
+  # The website reads `release-notes/` (NXS-435), and v1's history is frozen in
+  # `release-notes/v1.json`. The repository-root feed and the xtask changelog that was its last
+  # reader went together, with pr-checks' `rerender --check`. The guard keeps `release-notes/v1.json`
+  # and `/nxs/release-notes.json` out: neither is the root file.
+  '(^|[^/[:alnum:]_-])release-notes\.json'
+  'xtask changelog'
+  'changelog\.rs'
+  'changelog::'
 )
 
 # ---- THE EXCLUSIONS, each with the reason it is not a defect ----------------------------------
@@ -1047,9 +1056,9 @@ EXCLUDE=(
                         # verdict. `2026-07-13-beads-provenance-review.md` cites four `infra/`
                         # paths as evidence; the tree is gone, and editing the citation would
                         # leave a gate report that no longer says what was examined.
-  'release-notes.json'  # shipped-version entries. Those releases really did carry those verbs;
-                        # editing them would make the published history lie.
-  'release-notes/v1.json'  # the same entries, frozen for the website changelog (NXS-435).
+  'release-notes/v1.json'  # v1's shipped-version entries, frozen for the website changelog
+                        # (NXS-435). Those releases really did carry those verbs; editing them
+                        # would make the published history lie.
   'target/'             # build output.
   'node_modules/'       # vendored dependencies; not our prose.
   'content/dist/'       # generated bundle; its source is `content/`, which IS swept.
