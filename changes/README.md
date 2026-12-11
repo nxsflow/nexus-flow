@@ -25,8 +25,8 @@ fragment under `changes/` must parse on every PR.
 Check locally before you push (the check reads commits, so commit the fragment first):
 
 ```bash
-git fetch origin v2
-cargo xtask changes check origin/v2
+git fetch origin main
+cargo xtask changes check origin/main
 cargo xtask changes validate          # only the schema of every fragment
 ```
 
