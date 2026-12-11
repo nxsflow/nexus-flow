@@ -1024,6 +1024,15 @@ VOCABULARY=(
   'promote-release'
   'promote-ci'
   'changelog (promote|assert-beta|aggregate|prev-stable)'
+  # ---- v1's PR CHECKS AND THE `v2` BRANCH, NXS-410 and NXS-434 ----------------------------------
+  # The small PR checks run as one job, `pr-checks.yml` (NXS-410); the three workflows that ran them
+  # on their own went, and the `changes` check's label is `skip-changes`. The factory's base branch
+  # is `main`; `v2` is gone, so a command that names `origin/v2` no longer runs.
+  'version-check\.yml'
+  'changelog-check\.yml'
+  'facade-semver\.yml'
+  'skip-changelog'
+  'origin/v2'
 )
 
 # ---- THE EXCLUSIONS, each with the reason it is not a defect ----------------------------------
