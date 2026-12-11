@@ -142,6 +142,32 @@
       },
       "since": 3
     },
+    "genesisText": {
+      "fields": {
+        "author": { "rule": 1, "since": 16, "type": "ncdb/string" },
+        "base": { "rule": 1, "since": 16, "type": "ncdb/string" },
+        "body": {
+          "rule": 1,
+          "since": 16,
+          "type": "ncdb/richText",
+          "vocabulary": { "marks": [], "nodes": ["nexusFlowOwnerRules"] }
+        },
+        "commit": { "rule": 1, "since": 16, "type": "ncdb/string" },
+        "committedAt": { "rule": 1, "since": 16, "type": "ncdb/string" },
+        "copiedAt": { "rule": 1, "since": 16, "type": "ncdb/string" },
+        "createdAt": { "rule": 1, "since": 16, "type": "ncdb/string" },
+        "subject": { "rule": 1, "since": 16, "type": "ncdb/string" }
+      },
+      "indexes": {
+        "byCreatedAt": {
+          "equal": 0,
+          "fields": [{ "direction": "asc", "field": "createdAt" }],
+          "scope": "space",
+          "since": 16
+        }
+      },
+      "since": 16
+    },
     "goalsGoal": {
       "fields": {
         "createdAt": { "rule": 1, "since": 4, "type": "ncdb/string" },
@@ -1001,9 +1027,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:f05402ec262e4876268782d390beb5a1be522d4005a6ea14396febd9fcbea091",
+    "hash": "sha256:5078f530b5593d53f791d256ce8dcc020aed4ed582a6a35e72612eebbf559f65",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 15
+    "version": 16
   },
   "plugins": {}
 }

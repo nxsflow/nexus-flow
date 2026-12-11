@@ -23,11 +23,13 @@ pub enum Module {
     Status,
     /// RFC 0008: the move from v1.
     Migration,
+    /// RFC 0004: GENESIS in the repository space.
+    Genesis,
 }
 
 impl Module {
     /// Every module, in the order of the prefix table.
-    pub const ALL: [Module; 7] = [
+    pub const ALL: [Module; 8] = [
         Module::Space,
         Module::Tickets,
         Module::Decisions,
@@ -35,6 +37,7 @@ impl Module {
         Module::Requests,
         Module::Status,
         Module::Migration,
+        Module::Genesis,
     ];
 
     /// The prefix of the module's collection names: the module's name in lower case.
@@ -47,6 +50,7 @@ impl Module {
             Module::Requests => "requests",
             Module::Status => "status",
             Module::Migration => "migration",
+            Module::Genesis => "genesis",
         }
     }
 }
@@ -73,6 +77,7 @@ pub const COLLECTIONS: &[(&str, Module)] = &[
     ("statusNote", Module::Status),
     ("statusItem", Module::Status),
     ("statusGoal", Module::Status),
+    ("genesisText", Module::Genesis),
 ];
 
 /// Whether `name` is a collection name of `module`: it matches `^[a-z][A-Za-z0-9]{0,62}$`

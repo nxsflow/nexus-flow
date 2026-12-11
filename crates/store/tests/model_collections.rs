@@ -78,6 +78,7 @@ fn the_prefix_table_follows_rfc_0001() {
             (Module::Requests, "requests"),
             (Module::Status, "status"),
             (Module::Migration, "migration"),
+            (Module::Genesis, "genesis"),
         ]
     );
 }

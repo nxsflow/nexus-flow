@@ -2,8 +2,8 @@
 //! of space.**). nexus-flow's one model declares every collection of every module, so NoCentralDB
 //! would let any of them be written into any space; the store refuses a write of a collection
 //! into a space of a kind the table does not name for it. The module RFCs say which kind each
-//! collection belongs in: tickets, decisions, status notes and the move's runs and records in the
-//! repository space (RFC 0002, RFC 0003, RFC 0007, RFC 0008), goals and requests in the coordination space (RFC 0005, RFC 0009), and
+//! collection belongs in: tickets, decisions, status notes, the move's runs and records and GENESIS in
+//! the repository space (RFC 0002, RFC 0003, RFC 0007, RFC 0008, RFC 0004), goals and requests in the coordination space (RFC 0005, RFC 0009), and
 //! in an ad-hoc space only copies of requests and `spaceMember` records (RFC 0009, "Members and
 //! roles"). `spaceMember`, the frame's own, goes into each space nexus-flow uses, the ad-hoc space
 //! pm writes a session's record into too (decided by the owner, NXS-225). `spaceKind`, the marker
@@ -72,6 +72,7 @@ pub const KINDS: &[(&str, &[SpaceKind])] = &[
     ("statusNote", &[SpaceKind::Repository]),
     ("statusItem", &[SpaceKind::Repository]),
     ("statusGoal", &[SpaceKind::Repository]),
+    ("genesisText", &[SpaceKind::Repository]),
 ];
 
 /// Why a write was refused.
