@@ -52,7 +52,11 @@ impl Repo {
     }
 
     fn engine(&self) -> Engine {
-        block_on(Engine::open_with(&self.repo(), options(&self.base.join("data")))).unwrap()
+        block_on(Engine::open_with(
+            &self.repo(),
+            options(&self.base.join("data")),
+        ))
+        .unwrap()
     }
 
     /// The repository's spaces as the store opens them, for the test helpers.
@@ -95,7 +99,10 @@ fn an_edit_in_the_space_and_a_change_of_another_block_both_end_up_in_the_body() 
         "The owner decides.",
         "The owner decides, in tickets.",
     ));
-    repo.commit_genesis(&FIRST.replace("We build nxs.", "We build nexus-flow."), "Rename");
+    repo.commit_genesis(
+        &FIRST.replace("We build nxs.", "We build nexus-flow."),
+        "Rename",
+    );
 
     let copied = block_on(repo.engine().genesis_copy()).unwrap();
 
@@ -124,7 +131,13 @@ fn a_change_that_reached_the_base_branch_from_the_space_is_not_written_twice() {
 
     assert_eq!(copied.space, GenesisSpace::Current);
     let genesis = copied.genesis.unwrap();
-    assert_eq!(genesis.markdown.matches("Agents read locally and fast.").count(), 1);
+    assert_eq!(
+        genesis
+            .markdown
+            .matches("Agents read locally and fast.")
+            .count(),
+        1
+    );
     assert_eq!(genesis.subject, "Take the edit from the space");
 }
 

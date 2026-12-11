@@ -1660,8 +1660,10 @@ version = "0.700.0"
 dependencies = [
  "futures-core",
  "jiff",
+ "ncdb-core",
  "ncdb-relay-server",
  "nocentraldb",
+ "pulldown-cmark",
  "serde_yaml",
  "toml",
 ]

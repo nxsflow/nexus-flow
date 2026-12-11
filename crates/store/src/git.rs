@@ -175,7 +175,7 @@ impl Git {
 
 /// Runs git in `dir`, with messages in English, no prompt, no optional lock and no lazy fetch;
 /// `None` when git cannot be started.
-fn git(dir: &Path, args: &[&str]) -> Option<Output> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<Output> {
     Command::new("git")
         .arg("-C")
         .arg(dir)

@@ -36,7 +36,11 @@ fn create(space: &Space, created_at: &str, markdown: &str) -> ObjectId {
 #[test]
 fn a_genesis_text_holds_its_body_as_rich_text_and_its_fields() {
     let (_db, space) = open();
-    let id = create(&space, "2026-12-11T09:41:10Z", "# GENESIS\n\nWe build **nxs**.");
+    let id = create(
+        &space,
+        "2026-12-11T09:41:10Z",
+        "# GENESIS\n\nWe build **nxs**.",
+    );
     let read = block_on(space.get("genesisText", id)).unwrap().unwrap();
     let body: RichText = read.get("body").unwrap().expect("the body is written");
     assert_eq!(body.markdown(), "# GENESIS\n\nWe build **nxs**.");

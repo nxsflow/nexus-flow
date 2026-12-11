@@ -72,6 +72,7 @@ use nexus_flow_store::decisions::{
 };
 use nexus_flow_store::device::{RelayUrl, SettingsError, SignIn};
 use nexus_flow_store::device_join::DeviceJoinError;
+use nexus_flow_store::genesis_text::GenesisTextError;
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
@@ -142,6 +143,8 @@ pub enum Error {
     Request(RequestError),
     /// A status draft was refused, or could not be read.
     Status(StatusError),
+    /// GENESIS could not be read from the repository space or written into it.
+    GenesisText(GenesisTextError),
     /// A session could not be ended: the engine is the device's, or its member's writes would be
     /// lost.
     SessionEnd(SessionError),
@@ -176,6 +179,7 @@ impl fmt::Display for Error {
             Error::Goal(e) => e.fmt(f),
             Error::Request(e) => e.fmt(f),
             Error::Status(e) => e.fmt(f),
+            Error::GenesisText(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
@@ -270,6 +274,12 @@ impl From<GoalError> for Error {
 impl From<RequestError> for Error {
     fn from(e: RequestError) -> Self {
         Error::Request(e)
+    }
+}
+
+impl From<GenesisTextError> for Error {
+    fn from(e: GenesisTextError) -> Self {
+        Error::GenesisText(e)
     }
 }
 

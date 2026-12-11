@@ -61,7 +61,11 @@ impl Repo {
     }
 
     fn engine(&self) -> Engine {
-        block_on(Engine::open_with(&self.repo(), options(&self.base.join("data")))).unwrap()
+        block_on(Engine::open_with(
+            &self.repo(),
+            options(&self.base.join("data")),
+        ))
+        .unwrap()
     }
 }
 
@@ -80,7 +84,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
         .args(args)
         .output()
         .expect("git runs");
@@ -92,7 +101,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-const FIRST: &str = "# GENESIS\n\nWe build nxs.\n\n## Principles\n\n- Local reads.\n- Owner decides.\n";
+const FIRST: &str =
+    "# GENESIS\n\nWe build nxs.\n\n## Principles\n\n- Local reads.\n- Owner decides.\n";
 
 #[test]
 fn the_first_copy_writes_the_base_branch_file_into_the_space() {
@@ -106,7 +116,9 @@ fn the_first_copy_writes_the_base_branch_file_into_the_space() {
     let copied = block_on(engine.genesis_copy()).unwrap();
 
     assert_eq!(copied.space, GenesisSpace::Written);
-    let genesis = block_on(engine.genesis()).unwrap().expect("the space holds GENESIS");
+    let genesis = block_on(engine.genesis())
+        .unwrap()
+        .expect("the space holds GENESIS");
     assert_eq!(
         genesis.markdown,
         "# GENESIS\n\nWe build nxs.\n\n## Principles\n\n- Local reads.\n- Owner decides."

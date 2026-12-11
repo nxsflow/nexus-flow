@@ -3,6 +3,7 @@
 mod device;
 mod engine;
 pub mod genesis;
+mod genesis_text;
 mod goals;
 mod init;
 pub mod install;
@@ -38,6 +39,9 @@ pub use nexus_flow_store::device::{
 };
 pub use nexus_flow_store::device_join::{
     DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining,
+};
+pub use nexus_flow_store::genesis_text::{
+    Copied as GenesisCopied, Genesis, GenesisSpace, GenesisTextError,
 };
 pub use nexus_flow_store::goals::{
     Goal, GoalDetail, GoalEdit, GoalError, GoalFilter, GoalPlace, GoalStatus, GoalTicket, NewGoal,
