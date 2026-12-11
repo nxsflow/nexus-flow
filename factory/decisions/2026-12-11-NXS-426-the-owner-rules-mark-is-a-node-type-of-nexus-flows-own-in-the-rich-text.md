@@ -1,0 +1,6 @@
+# 2026-12-11 · NXS-426 · The owner-rules mark is a node type of nexus-flow's own in the rich text
+
+- Decided by: Carsten (2026-12-11, on NXS-426: "können wir dafür einen eigenen (prosemirror)-Datentypen einfügen? … beim Markdown-Rendern der HTML Block wieder eingefügt wird")
+- Why: NoCentralDB's rich text holds no HTML comment, and the merge gate reads the list directly after `<!-- nexus-flow: owner-rules -->` in factory/GENESIS.md, so the mark must survive a round trip through the space byte for byte. The body carries it as a `nexusFlowOwnerRules` block node, which the field's vocabulary declares; NoCentralDB renders it as the empty block tag `<nexusFlowOwnerRules></nexusFlowOwnerRules>`, which nexus-flow writes back into the file, and gives through `Engine::genesis`, as the exact mark line. Writing the node from Rust waits on NOC-902, NoCentralDB's request for declared empty block tags; until then a GENESIS with the mark is `unsupported`. RFC 0004, "The mark in the space".
+- Instead of: NoCentralDB keeping HTML comments as opaque blocks; the mark as a paragraph of plain text in the space; a mark that is not HTML, which changes RFC 0004's and RFC 0010's stored format.
+- Topics: genesis, nocentraldb, manufakt, merge-gate, storage
