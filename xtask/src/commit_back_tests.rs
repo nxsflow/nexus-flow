@@ -199,3 +199,76 @@ fn a_fragment_left_on_main_must_pass_the_schema() {
         "the tree is put back"
     );
 }
+
+/// A patch version's notes live on `release/X.Y` alone until its stable (NXS-437): its beta's
+/// commit-back carries the file to `main`, so the index entry it adds has its notes there.
+#[test]
+fn a_patch_beta_carries_its_notes_file_to_main() {
+    let repo = cut();
+    stable(&repo);
+    on_branch(&repo, || {
+        repo.write("release-notes/0.700.1.md", "# 0.700.1\n\nA fix.\n");
+        repo.commit("the 0.700.1 notes");
+        repo.tag("v0.700.1-beta.1");
+    });
+    assert!(!repo.exists("release-notes/0.700.1.md"));
+    let did = back(&repo, "v0.700.1-beta.1", "2026-12-22").unwrap();
+    assert_eq!(
+        did,
+        [
+            "indexed v0.700.1-beta.1",
+            "carried release-notes/0.700.1.md as it stands at v0.700.1-beta.1",
+        ]
+    );
+    assert_eq!(
+        repo.read("release-notes/0.700.1.md"),
+        "# 0.700.1\n\nA fix.\n"
+    );
+    let staged = repo.git(&["diff", "--cached", "--name-status"]);
+    assert!(staged.contains("A\trelease-notes/0.700.1.md"), "{staged}");
+    assert!(
+        repo.exists("changes/a-feature.md"),
+        "a beta removes no fragment"
+    );
+}
+
+/// A later beta of a version whose notes changed on the branch brings `main`'s copy up to the
+/// notes that beta published.
+#[test]
+fn a_later_beta_brings_mains_notes_up_to_its_tag() {
+    let repo = cut();
+    on_branch(&repo, || {
+        repo.tag("v0.700.0-beta.1");
+        repo.write("release-notes/0.700.0.md", "# 0.700.0\n\nBeta 2.\n");
+        repo.commit("notes for beta 2");
+        repo.tag("v0.700.0-beta.2");
+    });
+    let did = back(&repo, "v0.700.0-beta.2", "2026-12-18").unwrap();
+    assert_eq!(
+        did,
+        [
+            "indexed v0.700.0-beta.2",
+            "carried release-notes/0.700.0.md as it stands at v0.700.0-beta.2",
+        ]
+    );
+    assert_eq!(
+        repo.read("release-notes/0.700.0.md"),
+        "# 0.700.0\n\nBeta 2.\n"
+    );
+}
+
+#[test]
+fn a_beta_without_its_notes_file_at_the_tag_is_refused() {
+    let repo = cut();
+    stable(&repo);
+    on_branch(&repo, || repo.tag("v0.700.1-beta.1"));
+    let msg = format!(
+        "{:#}",
+        back(&repo, "v0.700.1-beta.1", "2026-12-22").unwrap_err()
+    );
+    assert!(
+        msg.contains("release-notes/0.700.1.md does not exist at v0.700.1-beta.1"),
+        "{msg}"
+    );
+    assert_eq!(repo.git(&["status", "--porcelain"]), "", "nothing written");
+}
