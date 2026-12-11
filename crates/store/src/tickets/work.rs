@@ -82,9 +82,9 @@ pub async fn work(opened: &Opened, key: &str, work: NewWork) -> Result<Ticket, T
     opened
         .write(&space_id, |w| {
             match existing {
-                Some(link) => w.update(WORK, link.id(), values.clone())?,
+                Some(link) => w.update(WORK, link.id(), values)?,
                 None => {
-                    let mut values = values.clone();
+                    let mut values = values;
                     values.extend([
                         ("ticket", Value::from(id)),
                         ("kind", Value::from(work.kind)),

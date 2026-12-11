@@ -96,9 +96,9 @@ pub async fn update(
     values.push(("updatedBy", Value::from(me.as_str())));
     opened
         .write(&space_id, |w| {
-            w.update(TICKETS, id, values.clone())?;
-            for set in &sets {
-                w.update(TICKETS, id, [set.clone()])?;
+            w.update(TICKETS, id, values)?;
+            for set in sets {
+                w.update(TICKETS, id, [set])?;
             }
             Ok(())
         })

@@ -116,7 +116,7 @@ pub async fn close(opened: &Opened, key: &str, close: TicketClose) -> Result<Tic
     }
     opened
         .write(&space_id, |w| {
-            w.update(TICKETS, id, values.clone())?;
+            w.update(TICKETS, id, values)?;
             if let Some(added) = mentions::added(&mentions) {
                 w.update(TICKETS, id, [added])?;
             }

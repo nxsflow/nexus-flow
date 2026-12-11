@@ -26,7 +26,7 @@ pub async fn edit_in_space(opened: &Opened, quote: &str, replacement: &str) {
     let edit = RichTextEdit::at(reading.version()).replace(quote, replacement);
     opened
         .write(&space_id, |w| {
-            w.update("genesisText", id, [("body", Value::from(edit.clone()))])
+            w.update("genesisText", id, [("body", Value::from(edit))])
         })
         .await
         .expect("the edit is written");
