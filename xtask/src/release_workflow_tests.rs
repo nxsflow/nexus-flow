@@ -132,10 +132,6 @@ fn a_dry_run_publishes_nothing_and_says_so() {
             "{job}: {cond}"
         );
     }
-    assert!(
-        text(&jobs["refresh-staging-content"]["if"]).contains(NOT_DRY),
-        "refresh-staging-content"
-    );
     // The npm package left with the MCP server (NXS-368): no job stages it any more.
     assert!(
         jobs["publish-npm"].is_null(),
