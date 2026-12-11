@@ -32,8 +32,8 @@ design, and components, and renders the suite story on the `nxsflow.com` homepag
 
 - Story copy: [`data/story.mjs`](data/story.mjs) (EN + DE), grounded in the repo `README.md`.
 - Terminal demo: [`data/terminal-demo.json`](data/terminal-demo.json) — real `nxf` output, frozen:
-  the test that generated it and held it to the binary left v2 with v1's crates (NXS-194), so
-  nothing regenerates or checks it now. NXS-414 regenerates it from v2's `nxs`.
+  the test that generated it and held it to the binary left the repository with v1's crates
+  (NXS-194), so nothing regenerates or checks it now. NXS-414 regenerates it from v2's `nxs`.
 - Changelog entries: the repo-root `release-notes.json` (prod embeds the stable ring, staging the
   beta ring), plus `feed: /nxs/release-notes.json`. The file is frozen at 0.225.0: nothing has
   written it since the fragments stopped folding into it (NXS-357). A release's notes are now

@@ -390,7 +390,7 @@ mod tests {
         assert!(deleted(&e, &world(&[], &[431], None)).is_empty());
     }
 
-    /// The recurring source: `changelog-check.yml` runs only on `pull_request`, so it writes a
+    /// The recurring source: `changelog-check.yml` ran only on `pull_request`, so it wrote a
     /// 234 MB entry per PR that nothing outside that PR can read. Eight of them were lying
     /// around from eight merged PRs.
     #[test]

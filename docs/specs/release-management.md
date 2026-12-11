@@ -928,8 +928,7 @@ this be documented. Here is every decision made:
 - **Windows slice** (P6): self-replace semantics, code signing, `zip` instead of `tar.gz`.
 - **Updater Lambda hardening**: Function URL to CloudFront-only (OAC + `AWS_IAM`) — the same
   open item as in the reference, the same risk assessment (only public metadata).
-- **Branch protection/required checks**: on the org's Free plan only advisory (reference
-  `2dm`); make required when switching to a public repo (`version-check`, `changelog-check`,
-  `ci`).
+- **Branch protection/required checks**: closed. The rulesets on `main` require the checks
+  `lint`, `quality-gates` and `pr-checks`, among others (`factory/CONFIG.md`, merge rule).
 - **Telemetry of the rollout control**: deliberately none (no phone-home except the explicit
   update check); if ever desired, a separate decision with opt-in.
