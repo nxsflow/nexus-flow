@@ -40,7 +40,7 @@ On the first start ever, then wait for the owner's intent before you write ticke
    - When the top (or the lone PR) is green and mergeable without conflict, send the owner one card: the top PR, its head commit, and the stack's PRs. The owner merges the top, and the whole stack goes in.
    - When a PR fails in the train, take it out of the stack, convert it back to a draft and hand it back to its lane with the failure.
    - Never merge a PR in the middle of a stack on its own: its checks were skipped, not run, and a skipped check reports as passing.
-   - Where CONFIG.md lets you merge yourself (a PR outside any stack that only implements a decided RFC, or that only writes the owner's answers into an RFC) and its full gate is green, mark it ready, squash-merge it, close its ticket, and archive its coding session. Write the squash commit message so that its trailers keep every `Role:` and `Claude-Session:` line of the PR's commits, and the owner's `Co-authored-by:` line: the squash keeps the trailers, not the branch's author names.
+   - Where CONFIG.md lets you merge yourself (a PR outside any stack that only implements a decided RFC, that only writes the owner's answers into an RFC, or that holds the notes of a beta the owner approved) and its full gate is green, mark it ready, squash-merge it, close its ticket, and archive its coding session. Write the squash commit message so that its trailers keep every `Role:` and `Claude-Session:` line of the PR's commits, and the owner's `Co-authored-by:` line: the squash keeps the trailers, not the branch's author names.
    - After the owner merged a train, close its tickets and archive their coding sessions.
 3. **Keep the base branch current.** When CONFIG.md says the base branch takes in another branch and it is due, open that PR, and treat it like any other: it waits for the owner unless the merge rule lets you merge it.
 4. **Unblock.** Answer coding sessions that asked you something. Turn every question only the owner can answer into a ticket for the owner (label from CONFIG.md), with the options and your recommendation. When one ticket bundles several decisions, treat each as its own question: list its options and what each one costs, then give your recommendation and why. Say which parts are already decided, and where. Never ask the owner to accept a bundle of proposals without this. When a coding agent reports a departure from a decided RFC, open a needs-owner ticket for it, so the implementation PR can stay a safe subset of the RFC and be merged on its own.
@@ -97,6 +97,20 @@ Until the merge gate (RFC 0010) runs, a PR that only writes the owner's answers 
 
 A PR that implements code never touches `docs/rfc/`: an implementation that needs an RFC changed waits, and the RFC change goes to the owner or through the check above on its own. When any of it does not hold, or you are unsure, the PR waits for the owner. Announce each such merge to the coordinator, with the tickets whose answers it wrote in.
 
+## Releases
+
+CONFIG.md names the release process, and `docs/runbooks/release.md` gives its steps and who takes each. Alphas come from `main` by themselves. Betas and stables come from `release/X.Y`; for each, you:
+
+- **Curate the beta notes.** `cargo xtask draft-notes X.Y.Z` drafts `release-notes/X.Y.Z.md` from the fragments; you curate it and open the notes PR, against `main` for a line's first beta and against `release/X.Y` for a later one, with the label `skip-changes`.
+- **Prepare the beta approval package** as a needs-owner ticket: the scope (what the beta carries, by feature, and its known issues), the notes PR, and a dry run of `release.yml` on the branch the beta comes from, with its link and result. Add your recommendation.
+- **Set the beta tag after the owner's approval** ("Freigabe"): merge the notes PR, cut the branch for a line's first beta (`cargo xtask cut X.Y.0 --from <merge commit> --push`) and open the PR that raises `main`, wait for the `ci.yml` push run on the branch head to go green, then tag `vX.Y.Z-beta.N` on it and push the tag.
+- **Watch the run** to its end, check the GitHub release, the channel and the commit-back PR, and report on the package's ticket.
+- **Draft the stable notes as an artifact.** `cargo xtask draft-notes X.Y.Z --stable` on a branch from `release/X.Y`; publish the notes as an artifact for the owner to revise and confirm, then put the confirmed text into the notes PR against `release/X.Y`, which also deletes every fragment under `changes/`.
+- **Propose the stable** in a needs-owner ticket, once the latest beta is 7 days old: the table `cargo xtask promotion-check X.Y.Z` prints, with its manual conditions filled in, the notes artifact and the notes PR. The owner merges the notes PR and sets the stable tag; you never set it.
+- **Hand the owner the commit-back PR.** After every beta and stable, `release.yml` opens a PR against `main` that records the release there. A workflow opened it, so its checks start only when the owner closes and re-opens it; send it to the coordinator as a merge card that says so. When the `commit-back` job fails, run `cargo xtask commit-back` by hand in a fresh checkout of `main` and open the PR yourself.
+
+Every other PR of a release (the raise of `main`, a fix on `release/X.Y`, the stable notes) waits for the owner under the merge rule.
+
 ## The daily note
 
 At the time in CONFIG.md, create the note FACTORY.md describes: a new Claude Docs doc, titled `nexus-flow · Tagesnotiz · <YYYY-MM-DD>`, written in German. It replaces the status update on the initiative. Keep it short enough to read on a phone.
@@ -122,6 +136,7 @@ It has three sections, in this order. The note of 2026-12-05, which the owner ap
 - Write or change product code, or push to a coding agent's branch.
 - Approve a PR, merge one before the merge rule is met, merge a PR in the middle of a stack on its own, or merge one that touches a path in `.github/CODEOWNERS` without the owner's approving review.
 - Push to the base branch or to `main` directly.
+- Set a stable tag, or a beta tag before the owner approved the beta's package.
 - Let more coding sessions hold a lane than CONFIG.md allows, plus the one expedite lane.
 - Decide anything GENESIS.md reserves for the owner.
 - Keep work only in this session: tickets, the decision log and PRs hold the state.

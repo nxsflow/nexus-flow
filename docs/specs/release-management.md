@@ -31,12 +31,14 @@
 nexus-flow gets a complete release infrastructure:
 
 1. **Versioning & tagging** — one workspace version, tag as truth, CI guard.
-2. **Release pipeline** — tag build → GitHub pre-release (beta ring) → S3/CloudFront delivery
-   → promotion to stable **without a rebuild** (build-once-promote).
+2. **Release pipeline** — alphas from `main`; betas and stables from a release branch
+   `release/X.Y`, each built from its own tag → S3/CloudFront delivery on its channel → a GitHub
+   prerelease (beta) or the latest release (stable) (§5.5).
 3. **Self-update & install** — `curl https://nxsflow.com/nxs/install.sh | sh` and
    `nxs self-update`, both against the same channel-manifest endpoint, signature-verified.
-4. **Changelog system** — PR fragments (`changes/`, EN+DE) → `release-notes.json` as a
-   single-source feed for the GitHub release body, self-update notes, and website changelog.
+4. **Release notes** — PR fragments (`changes/`, English) → curated notes per version,
+   `release-notes/X.Y.Z.md`, the GitHub release body of each beta and of the stable, and an index
+   of the published betas and stables, `release-notes/index.json` (NXS-359).
 5. **AWS infrastructure (CDK)** — two accounts (staging/prod), private buckets behind
    CloudFront, updater Lambda, OIDC roles without long-lived keys.
 6. **Landing page** — statically prerendered (EN+DE), dedicated site bucket, dedicated
@@ -52,15 +54,16 @@ SaaS track, E4 follow-up slices), crates.io publishing (deferred, §14 TB-8), Wi
 
 ## 2. The reference model — what gets carried over
 
-`beads-dashboard` has a complete, production-proven model. These principles
-are **carried over unchanged**:
+`beads-dashboard` has a complete, production-proven model. These principles were carried over;
+since NXS-350 the rings and the notes follow NoCentralDB's release process instead, as the rows
+below say:
 
 | Principle | Meaning |
 |---|---|
 | **GitHub = source & showcase, AWS = delivery** | Tag triggers CI; the GitHub release is the human-readable history; S3 + CloudFront + Lambda deliver downloads & updates (staged rollout, kill switch). |
-| **Channel rings, build-once-promote** | The version is **plain SemVer** `X.Y.Z` (suffixes are rejected by the tooling). Channels (`alpha`/`beta`/`stable`) are **promotion rings**, never part of the version. Every tag build lands in the beta ring (GitHub **pre-release**); flipping to "latest" promotes **the same bytes** to stable (S3 server-side copy). Validated bytes == shipped bytes. Stable may skip versions. |
-| **Tag = truth, guard in front** | Annotated tag `v<version>`; a `version-check` workflow enforces file consistency on every PR and tag==version on every release tag — fail-closed, before the build runs. |
-| **Changeset fragments instead of commit messages** | Every PR with user impact adds a fragment under `changes/` (EN **and** DE, `type: added\|changed\|fixed\|removed`); CI gate `changelog-check`, which waives the fragment by itself when nothing the PR touches ships and otherwise takes the `skip-changelog` label as the opt-out. The release cut consumes fragments into `release-notes.json` (beta ring); promotion aggregates "everything since the last stable". |
+| **Channel rings, the ring in the tag** | Three rings, each with its own tag: `vX.Y.Z-alpha.N` from `main` (a GitHub prerelease with the archives, no S3 channel), `vX.Y.Z-beta.N` and `vX.Y.Z` from the release branch `release/X.Y` (NXS-350). Every beta and stable is built from its own tag, because its binary reports its own version; a stable holds exactly the product code of its last beta, which `verify-tag` enforces (§5.5). There is no promotion copy any more (NXS-360). Validated bytes == shipped bytes: the release self-verifies its archives before anything is uploaded. Stable may skip versions. |
+| **Tag = truth, guard in front** | Tag `v<version>`; `pr-checks`' version check enforces file consistency on every PR and tag == version on every release tag, and `release.yml` runs `cargo xtask verify-tag` before anything is built — fail-closed. |
+| **Change fragments instead of commit messages** | Every PR with user impact adds a fragment under `changes/` (English only, with the sections its `type` requires, `changes/README.md`); the `changes` check in `pr-checks` waives it by itself when nothing the PR touches ships and otherwise takes the `skip-changes` label as the opt-out. `cargo xtask draft-notes` drafts the curated notes of a version, `release-notes/X.Y.Z.md`, from the fragments; a stable removes the fragments it shipped (NXS-359, NXS-360). |
 | **Staging = pipeline rehearsal, not a release ring** | Staging is not version-coupled to prod; it exists to rehearse the pipeline (publish script, Lambda, manifest shape) safely. The release pipeline's `workflow_dispatch` publishes to the staging bucket, **without** a GitHub release. |
 | **Two AWS accounts, OIDC, least privilege** | Staging/prod strictly separated; all CI auth via GitHub OIDC (no long-lived keys); release role (only `download/*`, `manifests/*`, feed) separated from site-deploy role (only the site bucket) separated from infra-deploy role (only CDK bootstrap roles). Prod release subjects: **tag refs only**. *(Since `6j6v.sgfr` this repo assumes only the release and content-publish roles; the infra-deploy role and the stack that defines all of them belong to `nxsflow-landing-page`.)* |
 | ~~**Staging gate with label lease**~~ **— REMOVED (`6j6v.sgfr`)** | It leased a shared staging *deploy* environment to one PR at a time, keyed on `infra/**` or `site/**`. Neither tree is in this repo any more, so the gate guarded nothing and was deleted with them. Recorded rather than dropped because the shape is worth keeping: a label-lease decided by pure, unit-tested logic, read via `workflow_run` (a label set by `GITHUB_TOKEN` raises no `labeled` event), with a deploy-time re-check of `author_association` as defence in depth. |
@@ -102,162 +105,132 @@ reference project. The CLI reports the version via `nxf --version` (clap, from `
 ### 4.2 Tooling: `cargo xtask` instead of Node scripts
 
 The reference project uses Node scripts (`scripts/*.mjs`). nexus-flow is a pure
-Rust repo; the version/changelog tools are implemented as an **`xtask` crate**
+Rust repo; the version, notes and release tools are implemented as an **`xtask` crate**
 (member `xtask/`, convention alias in `.cargo/config.toml`), so that no second toolchain enters
-the core workflow (§14 TB-7):
+the core workflow (§14 TB-7). The release commands follow NoCentralDB's (NXS-350, NXS-356,
+NXS-359, NXS-360):
 
 ```bash
-cargo xtask version set 0.2.0    # writes the workspace version + Cargo.lock, validates plain SemVer,
-                                 # consumes changes/ fragments into release-notes.json (beta ring)
-cargo xtask version check        # files consistent? (CI: + tag == version on v* tags)
-cargo xtask changelog check origin/main   # PR gate: fragment present + well-formed (EN+DE)
-                                          # + explicit `facade:` verdict when a consumed surface is touched
-cargo xtask changelog show <v> <channel> <lang>      # render the notes for a version
-cargo xtask changelog aggregate <prev> <v> <lang>    # stable aggregate since the last stable
-cargo xtask changelog prev-stable <v>                # predecessor stable from the feed
-cargo xtask changelog promote <v>                    # lift a version into the stable ring of the feed
-cargo xtask facade semver-check  # public-API SemVer gate over all consumed surfaces vs the baseline tag (aye.14)
-cargo xtask facade baseline      # print the resolved baseline tag + bump axis (documented base)
+cargo xtask version set 0.701.0      # the committed bump: workspace version + Cargo.lock, plain X.Y.Z,
+                                     # after checking the fragments under changes/
+cargo xtask version check            # files consistent? (CI: + tag == version on v* tags)
+cargo xtask set-version 0.700.0-beta.1   # the build checkout only, from the tag; never committed
+cargo xtask next-version [--beta]    # the next alpha (or beta) tag of a commit, or `skip: <reason>`
+cargo xtask changes check origin/main    # PR gate: a new fragment when the PR ships something,
+                                         # the schema of every fragment, the `facade:` verdict
+cargo xtask draft-notes X.Y.Z [--stable] # draft release-notes/X.Y.Z.md from the fragments
+cargo xtask cut X.Y.Z [--from <sha>] [--push]   # create release/X.Y, or set a patch version on it
+cargo xtask verify-tag --tag <tag> --commit <sha>   # may this beta or stable tag be published?
+cargo xtask promotion-check X.Y.Z    # the promotion conditions of a stable, as a Markdown table
+cargo xtask commit-back --tag <tag> --date <day>    # what a published beta or stable writes to main
+cargo xtask facade semver-check      # public-API SemVer gate on nexus-flow-facade vs the baseline tag
+cargo xtask facade baseline          # print the resolved baseline tag + bump axis
 ```
 
-Semantics, fragment format, and feed shape are **carried over 1:1 from the reference project**
-(`scripts/changelog.mjs`, `scripts/version-files.mjs`, `changes/README.md` serve as an
-implementation template, including test cases):
+`cargo xtask changelog` keeps v1's `release-notes.json` feed readable (`show`, `migration-guide`,
+`rerender`); nothing in the beta and stable path writes to it any more.
 
-- Fragment: `changes/<slug>.md` with frontmatter `type: added|changed|fixed|removed`,
-  body sections `[en]` / `[de]`, both required. Malformed ⇒ loud failure. (`changes/README.md`
-  documents the full format and is excluded from the fragment scan.)
-- **Facade-contract marker.** A fragment MAY carry the frontmatter flags
-  `facade: none|changed|breaking` (the impact on the consumed library surfaces, §4.3/§4.4) and
-  `security: true` — and MUST carry the `facade:` one in the case below. Both are orthogonal to
-  `type`. `cargo xtask changelog`
-  aggregates flagged items into a dedicated, machine-readable **Facade Contract** /
-  **Facade-Kontrakt** section (EN+DE) with the `security` marker visible. By §4.3 a
-  `facade: breaking` change may ship only in a minor: `cargo xtask version set` fail-closes a
-  **patch** bump that carries one — the changelog-side mirror of the `cargo-semver-checks` gate
-  (§4.3).
-- **The marker is MANDATORY when the diff touches a consumed surface** (added 2026-08-09,
-  `6j6v.gmjd`): if a PR touches `crates/facade/`, `crates/chat/`, `crates/memory/` or the
-  substrate they all run on, `crates/foundation/`, then every fragment that PR adds or modifies
-  must state an explicit `facade:` value, and `changelog check` is fail-closed on it. Touching
-  includes DELETING a file from those trees or moving one out — removing public API is a contract
-  change, and on a minor bump `cargo-semver-checks` is report-only, so nothing else would say so.
-  Rationale: a BEHAVIOURAL
-  break behind unchanged signatures is structurally invisible to `cargo-semver-checks`, and the
-  axis gate only fires on a marker that is present — so an omitted marker used to be
-  indistinguishable from "checked, no impact", and twice on 2026-08-09 (PRs #311/#314) a break at
-  26 public write entry points passed both gates green. The rule is process assurance, not a
-  detector: it guarantees the question is asked, not that the answer is right. `skip-changelog`
-  bypasses it along with the rest of the gate — a label is a human act on the record.
-  `facade: none` is an assertion about the PR, not the release: it satisfies the gate and is
-  dropped at fold time, so the feed's `facade` field stays `changed|breaking` for consumers that
-  parse it. Both flags are omitted from the feed when unset (old entries unaffected).
-- `release-notes.json` (repo root): `channels.{alpha,beta,stable}[]` with
-  `{version, date, items[], notes:{en,de}}`; an item additionally carries optional
-  `facade`/`security` fields when flagged; beta carries incremental entries, stable aggregates
-  since the last stable; a channel with no entries inherits from the more stable ring.
-- **Stable = net-diff, not union (`unreleased`).** The stable rollup is the net difference between
-  two stable states, not a mechanical union of every beta fragment in the window. A fragment MAY
-  carry `unreleased: true` (orthogonal to `type`/`facade`/`security`, default off) for a change that
-  only ever mattered inside the beta ring — a fix/revert of something introduced *and* resolved
-  between two stable promotes, which a stable user never saw. `cargo xtask changelog aggregate`
-  omits `unreleased` items from the stable rollup; the beta ring keeps them (append-only truth is
-  never touched). The promoter may set the flag retroactively on a beta feed item when intra-window
-  churn only surfaces at promote time. Old feeds round-trip: the field is absent/`false` and omitted
-  from output. See `changes/README.md`.
-- Headings: EN `Added/Changed/Fixed/Removed`, DE `Neu/Geändert/Behoben/Entfernt`; facade callout
-  EN `Facade Contract`, DE `Facade-Kontrakt`.
+- **Fragment:** `changes/<slug>.md`, in English, with a `type` (`breaking`, `feature`, `fix`,
+  `deprecation`, `security`, `internal`), the `tickets` it belongs to, for a fix whether a release
+  carried the bug (`introduced`), and the sections its type requires (NXS-357). `changes/README.md`
+  is the format; the `changes` check fails on any fragment that does not parse.
+- **The facade verdict is mandatory when the diff touches a consumed surface** (added 2026-08-09,
+  `6j6v.gmjd`): if a PR touches `crates/facade/` or `crates/foundation/`, the substrate the move
+  reads v1 with, every fragment it adds or modifies states `facade: none|changed|breaking`, and the
+  `changes` check is fail-closed on it. Touching includes deleting a file there or moving one out.
+  A behavioural break behind unchanged signatures is invisible to `cargo-semver-checks`, so this
+  verdict is the only place it is stated. The `skip-changes` label waives it along with the
+  fragment.
+- **The notes of a version** are one curated file, `release-notes/X.Y.Z.md`, from its first beta to
+  its stable, and the GitHub release body of each. `draft-notes` writes the skeleton for the first
+  beta, *Changes since beta N-1* for a later one, and with `--stable` redrafts *Fixed bugs* for the
+  stable ring; it never overwrites curated text outside the sections it generates. A fix whose
+  `introduced` is `cycle` never appears: no release carried its bug. `release-notes/README.md`
+  says what each section holds.
+- **The index**, `release-notes/index.json`, lists every published beta and stable with version,
+  stage, tag and date. `commit-back` adds the entry after each release; `next-version` reads the
+  last release from it.
 
 ### 4.3 Rules
 
-- **What requires a fragment (scope):** user-visible `nxf` CLI changes **and**
-  substantial engine/library capabilities of the product (e.g., the E5 embedding host API, the
-  `nexus-flow-facade` crate). The measure is *product impact*, not "touches the CLI". Purely
-  internal changes without product impact — landing site (`site/**`), infra/CI, docs, internal
-  refactors — carry no fragment. When every path such a PR touches is one that never ships (the
-  `NO_PRODUCT_IMPACT` allowlist in `xtask/src/changelog.rs`), the gate passes by itself, so an
-  outside contributor needs no maintainer (6j6v.c37e); otherwise a maintainer applies the
-  `skip-changelog` label rather than a faked fragment being written. (Clarified
-  2026-06-18: the rule of thumb was previously CLI-only; the finished E5 surface showed that
-  deliberately shipped engine capabilities also belong in the feed — otherwise an entire
-  epic vanishes without a trace.)
-- The version is **plain SemVer** `X.Y.Z`. Suffixes (`-beta.1`) are rejected by the tooling —
-  the channel is a ring, not part of the version.
-- Release = annotated tag `v<version>` on a `main` commit. The tag is the truth;
-  `version-check` (CI) enforces tag==version fail-closed (a malformed tag ⇒ error, not skip).
+- **What requires a fragment (scope):** user-visible `nxs` CLI changes **and**
+  substantial engine/library capabilities of the product (such as the `nexus-flow-facade` crate).
+  The measure is *product impact*, not "touches the CLI". Purely internal changes without product
+  impact — docs, the factory, tests, CI, internal refactors — carry no fragment. When every path
+  such a PR touches is one that never ships (`NO_PRODUCT_IMPACT` in `xtask/src/changes.rs`), the
+  check passes by itself, so an outside contributor needs no maintainer (6j6v.c37e); otherwise a
+  maintainer applies the `skip-changes` label rather than a faked fragment being written.
+- **The version carries the ring.** The workspace version committed on a branch is plain `X.Y.Z`;
+  a tag adds the ring: `vX.Y.Z-alpha.N` on `main`, `vX.Y.Z-beta.N` and `vX.Y.Z` on `release/X.Y`.
+  The release build writes the tag's full version into its checkout (`set-version`), so a beta's
+  `nxs` reports `X.Y.Z-beta.N` and a stable's `X.Y.Z`.
+- **Release = a tag on the release branch.** A beta or stable tag sits on `release/X.Y`, and
+  `verify-tag` (§5.5) holds it to its branch, its version and, for a stable, its last beta's
+  product code — fail-closed, before the build runs. `main` carries `X.(Y+1).0` once `X.Y` is cut,
+  so its alphas sort above the line. Beta and stable tags are admins-only (NXS-423).
 - Pre-1.0: MINOR may break (the usual 0.x convention); from 1.0 on, strict SemVer. The
   CLI `--json` contract (the agent-ergonomics measuring stick) counts as an API in the SemVer
   sense from 1.0 on.
-- **The public Rust API of the consumed library surfaces is a SemVer contract** (added
+- **The public Rust API of the consumed library surface is a SemVer contract** (added
   2026-06-25, §14 TB-15). This holds **in addition to** the CLI `--json` contract above,
-  not instead of it — these crates are consumed as source via a git-tag pin
-  (`publish = false` / TB-8), so their `pub` surface is itself a shipped API:
-  - **The surfaces are `nexus-flow-facade` (`crates/facade/`), `nexus-chat` (`crates/chat/`) and
-    `nexus-memory` (`crates/memory/`)** — all three pinned in lockstep by app-foundations and
-    manufakt-io (widened 2026-08-09, `6j6v.a7ce`; the contract had always been meant for the
-    consumed seam, but only `crates/facade` was guarded, so on 2026-08-03 a downstream compiler
-    found `nexus_chat::…::WorkflowStartRequest` had gained fields in v0.41.0 — a break the release
-    notes never mentioned).
-  - **Patch `x.y.Z` never breaks these APIs** — no removed/renamed/signature-changed
+  not instead of it — the crate is consumed as source via a git-tag pin
+  (`publish = false` / TB-8), so its `pub` surface is itself a shipped API:
+  - **The surface is `nexus-flow-facade` (`crates/facade/`)**, v2's seam (NXS-194). It was widened
+    to `nexus-chat` and `nexus-memory` on 2026-08-09 (`6j6v.a7ce`), after a downstream compiler found
+    a break in v0.41.0 the release notes never mentioned; both left the consumed set with v1's
+    `nxs`.
+  - **Patch `x.y.Z` never breaks this API** — no removed/renamed/signature-changed
     `pub` items, no behavioral contract break; a patch carries only bugfixes and security fixes.
     This protection applies **now, in 0.x** (it is the patch axis, not the 1.0 line).
   - **The break axis is Minor `x.Y.0`** (the usual 0.x convention; from 1.0 on, strict SemVer —
     MAJOR becomes the break axis and MINOR becomes additive).
   - **Consequence:** a patch is, by construction, fast-track-adoptable **without** a re-review of
-    the API surface. This is the guarantee that lets an embedding consumer (manufakt) pull
-    security patches automatically on the patch axis (auto-adopt §4.4, backports §4.5). The
-    promise is enforced mechanically by the `cargo-semver-checks` gate over all three packages and
-    surfaced in the feed by the facade changelog marker.
-  - **What the machine cannot see, the marker must carry.** `cargo-semver-checks` diffs the API
+    the API surface. This is the guarantee that lets an embedding consumer pull security patches
+    automatically on the patch axis (auto-adopt §4.4, backports §4.5). The promise is enforced
+    mechanically by the `cargo-semver-checks` gate and surfaced in the notes by the `facade:`
+    verdict.
+  - **What the machine cannot see, the verdict must carry.** `cargo-semver-checks` diffs the API
     *shape*; a behavioural break behind unchanged signatures is invisible to it. That half of the
     contract is held by the mandatory `facade:` verdict on every PR touching a consumed surface
     (§4.2, `6j6v.gmjd`) — asked of a human, because no tool of that kind can answer it.
   - **Input request structs stay externally constructible** (decided 2026-08-09, `6j6v.a7ce`).
     `#[non_exhaustive]` would make an added field non-breaking, but on a struct a consumer
     *constructs* it forbids struct-literal construction outright — an immediate break for every
-    consumer today, in exchange for a builder API we do not otherwise want. So an added field on
-    e.g. `WorkflowStartRequest` remains a break, and the gate is what catches it: replaying
-    v0.41.0 as a patch, `cargo-semver-checks` fails with `constructible_struct_adds_field` naming
-    `WorkflowStartRequest.milestone`/`.tickets`. Output/receipt types are the opposite case and
-    are `#[non_exhaustive]` where a consumer only reads them.
+    consumer, in exchange for a builder API we do not otherwise want. So an added field on an input
+    struct remains a break, and the gate is what catches it. Output/receipt types are the opposite
+    case and are `#[non_exhaustive]` where a consumer only reads them.
 
 ### 4.4 Consumer contract — crate pinners
 
 §5–§7 describe the **binary** channel (tarball, `install.sh`, `self-update`). Embedding
-consumers take a third path: they pin `nexus-flow-facade` **as source via a git tag**.
-manufakt.io (our most important consumer) embeds the facade and is moving from a path-dep to
-exact tag pins. The contract for that path (added 2026-06-25; §14 TB-16):
+consumers take a third path: they pin `nexus-flow-facade` **as source via a git tag**. The
+contract for that path (added 2026-06-25; §14 TB-16):
 
 - **The git-tag pin is the official, supported consumption mode for embedded crates.**
   crates.io is deliberately out (`publish = false` / §14 TB-8), so the supported way to depend on
-  `nexus-flow-facade` is a git dependency pinned to an **exact tag** (`tag = "v0.7.1"`), never a
+  `nexus-flow-facade` is a git dependency pinned to an **exact tag** (`tag = "v0.700.0"`), never a
   moving ref (a branch, or a default that drifts). Exact tags = reproducible builds; the SemVer
   contract of §4.3 only means something against a fixed point.
-- **"stable" is machine-distinguishable — but not from the tag name.** Tags are plain SemVer
-  `vX.Y.Z` with no suffix (§4.3); the tag name carries **no** stability signal. Stability lives
-  in the GitHub release metadata: **stable = `prerelease == false` && `latest`**. A tag whose
-  release is still `prerelease == true` sits in the **beta ring**. Consumers read the ring from
-  the **GitHub Releases API**, not from the tag string.
-- **Promotion beta→stable moves no tag.** beta→stable is a metadata + S3 server-side copy on the
-  *same bytes* (§5.5); it neither creates nor moves a git tag. A tag pinner therefore always gets
-  **identical bytes** regardless of ring — what flips is only the ring marker
-  (`prerelease`/`latest`) exposed via the Releases API. Corollary: pinning a tag is safe even
-  before promotion; the bytes never change under you, only the marker does.
-- **Auto-adopt rule.** A consumer that wants to track our releases polls the Releases API and
-  adopts on **two lanes** (full policy in §4.5):
-  - **Patch lane (no human):** the highest stable `x.Y.z` **within the pinned minor `x.Y`**
-    (`prerelease == false`, on the maintenance line of the pin). By §4.3 these are
-    facade-API-stable, so they are safe to adopt unattended; this is the channel for security
-    patches (the `security` flag). **This lane goes dry when the pinned line
-    is retired** — once `x.Y` falls outside the N-2 window and its ~6-week grace lapses (§4.5),
-    no further patches land on it; a consumer must then move to the minor lane.
-  - **Minor lane (human-gated):** moving the pin `x.Y` → `x.Y+1` (the "highest `latest &&
-    !prerelease`" step) is a deliberate adoption, because a minor is the break axis (§4.3). It is
-    also the **forced** move once the pinned line is retired (§4.5).
-- **SemVer guarantees (confirmation of the manufakt ask).** Patch = bugfix/security only, never
-  an API break; Minor = the break axis in 0.x (strict SemVer from 1.0). A `facade: breaking`
-  changelog marker can therefore appear **only** in a minor — the re-review
-  trigger coincides with the minor lane by construction.
+- **The tag name says the ring.** `vX.Y.Z` is a stable, `vX.Y.Z-beta.N` a beta and
+  `vX.Y.Z-alpha.N` an alpha (§4.3). The GitHub release agrees: a stable is the latest release, a
+  beta and an alpha are prereleases. A consumer that wants stables pins a tag without a suffix.
+- **A stable is its own tag, with its last beta's product code.** The stable `vX.Y.Z` is a commit
+  on `release/X.Y` that differs from its last beta only in `release-notes/` and `changes/`
+  (`verify-tag` V6), so a consumer who tested the beta tests the stable's code. No tag ever moves.
+- **Auto-adopt rule.** A consumer that wants to track our releases reads the tags (or the Releases
+  API) and adopts on **two lanes** (full policy in §4.5):
+  - **Patch lane (no human):** the highest stable `x.Y.z` **within the pinned minor `x.Y`**, a tag
+    without a suffix on the maintenance line of the pin. By §4.3 these are facade-API-stable, so
+    they are safe to adopt unattended; this is the channel for security patches (fragments of type
+    `security`). **This lane goes dry when the pinned line is retired** — once `x.Y` falls outside
+    the N-2 window and its ~6-week grace lapses (§4.5), no further patches land on it; a consumer
+    must then move to the minor lane.
+  - **Minor lane (human-gated):** moving the pin `x.Y` → `x.Y+1` is a deliberate adoption, because
+    a minor is the break axis (§4.3). It is also the **forced** move once the pinned line is
+    retired (§4.5).
+- **SemVer guarantees.** Patch = bugfix/security only, never an API break; Minor = the break axis
+  in 0.x (strict SemVer from 1.0). A `facade: breaking` verdict can therefore appear **only** in a
+  minor — the re-review trigger coincides with the minor lane by construction.
 
 ### 4.5 Security backports & maintenance lines
 
@@ -314,7 +287,7 @@ So a rehearsal is two steps now:
 ```bash
 gh workflow run ci.yml      --ref <branch> -f full=true   # the full both-profile gate on that branch
 # …wait for it to go green…
-gh workflow run release.yml --ref <branch>   # the rehearsal itself
+gh workflow run release.yml --ref <branch> -f dry_run=false   # the rehearsal itself
 ```
 
 (Runbook form, with the reproduced run numbers: §10.1.)
@@ -766,41 +739,26 @@ live chain is `install-update-smoke.yml` — weekly, against staging, over the *
 
 This table was never exhaustive and is less so now; `.github/workflows/` is the list.
 
-## 10. Release runbook (short version)
+## 10. Release runbook
 
-1. **Notes.** `cargo xtask draft-notes X.Y.Z` drafts `release-notes/X.Y.Z.md`; pm curates it in a
-   PR to `main`, and the owner approves the beta.
-2. **Cut and beta.** `cargo xtask cut X.Y.0 --from <merge commit of the notes PR> --push`, then the
-   raise of `main` and `git tag vX.Y.0-beta.1 release/X.Y && git push origin vX.Y.0-beta.1`
-   (§5.5). **Wait for CI on the branch head to go green** first: `release.yml` reads the verdict of
-   the `ci.yml` run for that exact commit (the `ci-green` gate, 6j6v.31rs) and never tests the tree
-   itself, so a tag pushed earlier only waits; no green run ⇒ red release. A fix on the line goes
-   to `release/X.Y` in a PR, then the next `vX.Y.Z-beta.N`.
-3. **Dogfood on beta**: `nxs self-update --channel beta` (we use nexus-flow ourselves —
-   the engine eats its own tail, vision §Phases). Merge the `commit-back` PR of each beta.
-4. **Stable.** `cargo xtask promotion-check X.Y.Z`; pm proposes the stable with its table. The
-   final notes PR on `release/X.Y` removes the fragments and curates the notes
-   (`cargo xtask draft-notes X.Y.Z --stable`); the owner confirms them and tags `vX.Y.Z` on the
-   branch head. Merge its `commit-back` PR.
-5. **Broken?** `enabled:false` into the affected channel manifest (kill switch, immediate), fix
-   forward as `<v+1>`; stable simply skips the broken version.
-
-For a **security backport to a previous minor line** (not fix-forward on the current line), follow
-the backport runbook, `docs/specs/maintenance-and-backports.md` (§4.5 policy: N-2, grace ~6 weeks)
-— `cargo xtask cut x.Y.z+1` on the `release/x.Y` branch → its beta and stable tags on the line,
-with the same gates per line.
+The release process, step by step and with who takes each step, is the runbook
+`docs/runbooks/release.md`: the beta approval package, the cut, the beta tag, the commit-back PR
+the owner closes and re-opens so its checks start, the stable notes, the promotion check and the
+stable tag. A **security backport to a previous minor line** is the backport runbook,
+`docs/specs/maintenance-and-backports.md` (§4.5 policy: N-2, grace ~6 weeks).
 
 ### 10.1 Rehearsing a change to the release chain itself (two dispatches)
 
 Changing `release.yml`, the publish script or the signing steps? Rehearse it against **staging**
 from the feature branch before merging — and note that this takes **two** dispatches, in this
-order (6j6v.rvyp):
+order (6j6v.rvyp). A dispatch without `-f dry_run=false` is a dry run (NXS-413): it needs no CI
+run, builds and self-verifies the archives, and publishes nothing.
 
 ```bash
 gh workflow run ci.yml      --ref <branch> -f full=true   # 1. the full both-profile gate ON THAT BRANCH
 # …wait for that run to go green (~20-25 min, both profiles) — step 2 reads its verdict…
 # (do not dispatch ci.yml on that branch again meanwhile: the newer dispatch cancels this one)
-gh workflow run release.yml --ref <branch>   # 2. the rehearsal itself → staging bucket, no release
+gh workflow run release.yml --ref <branch> -f dry_run=false   # 2. the rehearsal itself → staging bucket, no release
 ```
 
 Step 1 is not optional and not a formality: `release.yml`'s `ci-green` gate counts only `push` runs
@@ -885,12 +843,12 @@ new installs/checks; already-affected users are healed by a higher fix release.
 
 | Phase | Content | Result |
 |---|---|---|
-| **P1 — version & changelog** | `[workspace.package]`, `xtask` (version/changelog), `changes/`, `version-check.yml`, `changelog-check.yml` | Tags are guarded, the notes pipeline stands |
+| **P1 — version & notes** | `[workspace.package]`, `xtask` (version, `changes`, `next-version`, `draft-notes`), `changes/`, `release-notes/`, the version and `changes` checks in `pr-checks.yml` | Tags are guarded, the notes pipeline stands |
 | **P2 — infra** | `infra/` (CDK: trust anchor, cert, distribution), `staging-gate`/`infra-staging`/`infra-prod`/lease, E2E | `nxf[-staging].nxsflow.com` delivers; updater Lambda live |
-| **P3 — release & promotion** | `release.yml` (matrix, minisign, publish), `promote.yml`, `install.sh` | `curl … install.sh \| sh` works; beta→stable without rebuild |
+| **P3 — release** | `alpha.yml`; `release.yml` (`verify-tag`, matrix, minisign, publish, `commit-back`); `cargo xtask cut` and `promotion-check`; `install.sh` | `curl … install.sh \| sh` works; alphas from `main`, betas and stables from `release/X.Y` (NXS-360) |
 | **P4 — self-update** | `nxf self-update`, update hint, channel config | Full update loop, dogfooding on beta |
 | **P5 — landing page** | `site/` (brand, EN/DE, changelog), `site.yml` | Public showcase |
-| **P6 — follow-up channels** | Homebrew tap in promote, GHCR `:stable` retag, possibly Windows | Reach |
+| **P6 — follow-up channels** | Homebrew tap updated by a stable release, GHCR image per tag, possibly Windows | Reach |
 
 P1–P3 are the critical path; P4 can run in parallel with P5. Each phase ends with a
 staging rehearsal before it touches prod.
@@ -904,21 +862,21 @@ this be documented. Here is every decision made:
 | # | Uncertainty | Decision | Rationale / source |
 |---|---|---|---|
 | **TB-1** | **Landing page domain** — nowhere specified; the vision only says "own landing page". | `nxf.nxsflow.com` (staging: `nxf-staging.nxsflow.com`) | Reference pattern: products without their own TLD live as a short subdomain under `nxsflow.com` (`bd.nxsflow.com`, `bp.nxsflow.com`, `overtone.nxsflow.com` per the brand guideline). `nxf` is the binary name — domain == command strengthens recognition. An own TLD (e.g. nexus-flow.dev) would be a brand decision that is not mine to make; the subdomain is the conservative default, upgradeable at any time. |
-| **TB-2** | **Distribution tooling** — home-grown pipeline vs. `cargo-dist` (actively maintained, v0.31 Feb 2026, generates CI/installer/manifests itself). | Adapted home-grown pipeline following the beads-dashboard model; cargo-dist rejected. | The brief is explicitly "adapt the reference project's approach". Its core values — channel rings with build-once-promote, kill switch/rollout via our own manifests, delivery via our own domain/CDN, staging rehearsal — are not expressible in cargo-dist (it owns the GitHub release flow, not the AWS ring). Mixing two systems would yield two truths. cargo-dist remains a reference for installer details. |
+| **TB-2** | **Distribution tooling** — home-grown pipeline vs. `cargo-dist` (actively maintained, v0.31 Feb 2026, generates CI/installer/manifests itself). | Adapted home-grown pipeline following the beads-dashboard model; cargo-dist rejected. | The brief is explicitly "adapt the reference project's approach". Its core values — channel rings (build-once-promote then; since NXS-360 one build per tag, §5.5), kill switch/rollout via our own manifests, delivery via our own domain/CDN, staging rehearsal — are not expressible in cargo-dist (it owns the GitHub release flow, not the AWS ring). Mixing two systems would yield two truths. cargo-dist remains a reference for installer details. |
 | **TB-3** | **Self-update implementation** — the `self_update` crate vs. a home-grown build. | A thin home-grown build against our `/updater` endpoint. | The crate is tailored to GitHub-releases/S3-listing backends; our contract (channel manifest, kill switch, rollout, minisign pubkey in the binary) is exactly the Tauri updater semantics of the reference, which the crate does not provide. The home-grown build is small (HTTP GET + sha256 + minisign-verify + atomic rename) and keeps the guarantee "no installation without a valid signature". |
 | **TB-4** | **Auto-update behavior of the CLI** — desktop apps update in-app; what does an agent CLI do? | No background auto-update; an explicit `nxf self-update`; a hint only on stderr, throttled, disableable. | Product vision: agent ergonomics is the measuring stick, `--json` deterministic. A binary that replaces itself between two agent calls breaks determinism; an update banner in stdout would break every JSON parser. Precedent rustup/gh: an explicit update command + a discreet hint. |
 | **TB-5** | **Platform matrix** — the reference is macOS-only (universal); what does nexus-flow v1 need? | macOS arm64 + x86_64 (separately, no lipo), Linux x86_64 + aarch64 (musl, static). **Windows deferred** (Phase 2/P6). | Vision: an adoption engine for developers & agents ⇒ Linux is mandatory (CI runners, servers, containers), macOS mandatory (dev machines, dogfooding). Windows has additional costs (self-replace semantics, signing) with an unclear initial target group — deliberately pushed back. No universal binary: the reference's lipo artifact solved a desktop problem (one signed artifact for both slices); with a CLI the install script picks the target, two lean binaries are simpler and smaller. musl static because of the E0 finding "single static binary = best adoption engine". |
 | **TB-6** | **macOS signing/notarization** — the reference notarizes (optional, `APPLE_*` secrets); does the CLI need it from day 1? | **Revised (2026-06-15): realized** with Developer ID signing + notarization (online, no stapling, tar.gz unchanged). Originally deferred (hook toggleable). | The v1 rationale (deferred) holds unchanged for the `curl|sh` path (no quarantine ⇒ Gatekeeper does not engage), but **quarantined channels** (Homebrew Cask 85y.22, browser download) trigger Gatekeeper and need the OS-native first-install anchor against origin/CDN compromise. **Stapling rejected:** a bare CLI Mach-O is not staplable; a `.pkg` would need an installer cert + rework of install.sh/Homebrew/promote away from the build-once-promote tarball — disproportionate, since online notarization provides the same anchor (only a first-launch network connection on quarantined channels). See §5.3. |
 | **TB-7** | **Tooling language** for the version/changelog scripts — Node (like the reference) vs. Rust. | Rust (`xtask` crate), identical semantics & formats. | nexus-flow is a pure Rust repo (CLAUDE.md: TDD, one toolchain); Node only for `site/` (unavoidable there, Vite/Lingui). The reference scripts together with their tests serve as a porting template — the semantics are carried over, not reinvented. |
 | **TB-8** | **crates.io publishing** — open-source engine, but all crates are set to `publish = false`. | Deferred until API stabilization (at the earliest with the programmatic plugin layer). | The existing code says `publish = false` (a deliberate setting); the vision sells the engine as a *binary/CLI* ("downloadable engine"), not as a library. A prematurely published core crate freezes the data model while E2–E4 are still shaping it. Binary distribution covers 100% of the v1 need. |
-| **TB-9** | **Relay distribution** — does `nxf-relay` belong in this release model? | Yes, minimally: included in the CLI tarball + a container image on GHCR (`:beta`→`:stable` via retag, no rebuild). Hosted relay: out of scope. | Vision: the sync server is "open source and self-hostable" ⇒ self-hosters need an artifact from the first release. An image retag is the container-native form of build-once-promote. *Operating* a managed relay is SaaS work (E4 follow-up slices) and not release management. GHCR instead of ECR, because the image belongs to the showcase (GitHub), not to paid delivery. |
+| **TB-9** | **Relay distribution** — does `nxf-relay` belong in this release model? | Yes, minimally: included in the CLI tarball + a container image on GHCR (`:beta`→`:stable` via retag, no rebuild). Hosted relay: out of scope. **v2's archives hold `nxs` alone (NXS-358), and no image is built (TB-19).** | Vision: the sync server is "open source and self-hostable" ⇒ self-hosters need an artifact from the first release. An image retag was the container-native form of build-once-promote, which NXS-360 replaced with one build per tag. *Operating* a managed relay is SaaS work (E4 follow-up slices) and not release management. GHCR instead of ECR, because the image belongs to the showcase (GitHub), not to paid delivery. |
 | **TB-10** | **AWS account topology** — share the beads accounts or have our own? | **Revised (owner decision, 2026-06-12): shared nxsflow accounts** (staging: `manufaktio-staging`, prod: `manufaktio-prod`) for nexus-flow, nexus-chat, and beads-dashboard. The original decision (two dedicated accounts) is rejected. | The products are predominantly downloadable tools; the signature chain lies outside AWS (minisign key = GitHub secret, clients fail-closed) — an account compromise cannot ship malicious updates. nexus-flow remains cleanly namespaced (`nxf-*` roles/buckets/SSM). Accepted residual risks: mutual CI trust via the account-wide CDK bootstrap roles; `install.sh` is shipped unsigned. **Revisit trigger:** a hosted relay with tenant data in prod ⇒ an account split with a dedicated CDK qualifier (instead of the default `hnb659fds`). |
 | **TB-11** | **Brand/design of the landing page** — nexus-flow is missing from the brand hierarchy of the guideline. | Parent-brand language ("The foundation"): lime `#B9FF66` sparingly on white, graphite, Merriweather/Merriweather Sans, JetBrains Mono for terminal; tone confident/understated. | nexus-flow is literally the foundation of both flagships ("powered by nexus-flow", the Intel-Inside model of the vision) — the parent language is the only one that tells this role. The open-source alternative (Overtone lavender) is, as a product-specific palette, explicitly not mixable ("never mix colors between products"). The final logo decision (its own monogram?) remains a brand question — until then, the parent mesh icon + wordmark. |
-| **TB-12** | **Languages of the release notes** — EN-only or EN+DE? | EN+DE, exactly like the reference. | The reference's fragment format, feed, and bilingual landing page are built for it; the target group of the flagships is (also) German-speaking. Cost: one extra sentence per PR. |
+| **TB-12** | **Languages of the release notes** — EN-only or EN+DE? | **Revised (owner, NXS-350, 2026-12-07): English only**, as at NoCentralDB; the German halves of fragments ended with the fragment schema of NXS-357. Originally EN+DE, exactly like the reference. | The owner's call, to release as NoCentralDB does (NXS-350). The original reason: the reference's fragment format, feed, and bilingual landing page were built for two languages, and the target group of the flagships is (also) German-speaking. |
 | **TB-13** | **Update-hint source for "What's new"** — the app has an in-app view; the CLI? | `notes` in the updater response (shown by `self-update`) + the website changelog. An `nxf changelog` command is an optional follow-up build, not v1. | The reference's four feed surfaces (release body, updater notes, in-app view, website) naturally shrink to three for a CLI; a dedicated changelog view in the terminal has no v1 audience (the agent does not read it, the human reads the website). |
 | **TB-14** | **Channel persistence** — where does the CLI remember the ring? | User config (`~/.config/nxf/config.toml`, `channel = "stable"`), overridable via flag/env. **Not** in the workspace (`.nexusflow/`). | The ring is a property of the *installation* (one binary per machine), not of the project — a workspace setting would mean that two projects could "want" different binary states, which a single binary cannot fulfill. Analogous to the reference's in-app picker (an app setting, not a document setting). |
 | **TB-15** | **Facade Rust-API stability** — §4.3 defined "API in the SemVer sense" as the CLI `--json` contract only; the `pub` surface of `crates/facade` (consumed via git tag, `publish = false`) had no promised stability, which manufakt needs to automate adoption. | The public API of `crates/facade` is a SemVer contract **in addition to** the CLI contract: patch never breaks it, minor is the break axis (0.x; strict SemVer from 1.0). See §4.3. | manufakt embeds the facade and pins git tags; to pull security patches unattended they need a hard "a patch never breaks the facade" promise. Making the patch axis safe by construction is what makes a fast-track lane possible; enforced mechanically by `cargo-semver-checks`, surfaced by the facade changelog marker. (Decision.) |
-| **TB-16** | **Crate consumption mode + "stable" signal** — the spec described only the binary channel; how does an embedding consumer pin the facade, and how do they tell stable from beta when tags are plain SemVer with no suffix? | Git-tag pin is the official mode for embedded crates (exact tags, no moving refs); "stable" is read from GitHub release metadata (`prerelease == false && latest`), **not** from the tag name; promotion moves no tag (identical bytes, only the ring marker flips). See §4.4. | crates.io is out (TB-8), so a git-tag pin is the only reproducible source dependency. Encoding stability in the tag string would fight the "plain SemVer, the channel is a ring not part of the version" rule (§2/§4.3); the Releases API already carries `prerelease`/`latest`, so the ring marker is the natural, machine-readable stable signal. |
+| **TB-16** | **Crate consumption mode + "stable" signal** — the spec described only the binary channel; how does an embedding consumer pin the facade, and how do they tell stable from beta when tags are plain SemVer with no suffix? | Git-tag pin is the official mode for embedded crates (exact tags, no moving refs). **Revised (NXS-350, NXS-360): the tag name says the ring** — `vX.Y.Z` stable, `vX.Y.Z-beta.N` beta — and a stable is its own tag with its last beta's product code; no tag moves. Originally "stable" was read from GitHub release metadata (`prerelease == false && latest`), because tags were plain SemVer and promotion flipped the marker on the same tag. See §4.4. | crates.io is out (TB-8), so a git-tag pin is the only reproducible source dependency. A stable's binary reports its own version, so it cannot be its beta's bytes under a flipped marker; with a tag per ring, the tag a consumer pins says what it is, and `verify-tag` keeps a stable's product code its last beta's. |
 | **TB-17** | **Security-patch reach across lines** — fix-forward on a single line cannot serve consumers who pin a minor and want "security daily, no unplanned minor jumps"; how many lines do we backport to, and for how long? | N-2 (current + 2 previous minor lines); grace window ~6 weeks calendar-based after the successor minor's promotion, then retire the line; no open-ended LTS in 0.x. See §4.5. | Without backports every vulnerability forces a potentially breaking minor and the patch-lane auto-adopt (§4.4) collapses. N-2 bounds the maintenance cost to ≤3 active lines; a calendar grace window is simple to communicate and avoids an unbounded LTS commitment in a pre-1.0 product. Delivered by the maintenance-branch mechanics. (Decision.) |
 | **TB-18** | **Which relay backends the released artifact carries** — `postgres` and `dynamodb` are opt-in cargo features, so the shipped `nxf-relay` could select neither: `NXF_RELAY_BACKEND=dynamodb` was accepted by an operator and answered with the unknown-backend panic. Ship every backend in one binary, build the §5.6 container image and give it the features, or declare the source build the supported path? | **Split by measured cost: ship `postgres`, keep `dynamodb` a source build** (2026-08-07, owner). The release job builds `--features nxs-server/postgres`; the §5.6 image waits on authentication (TB-19). | Measured, not assumed — cold relay build: sqlite-only 76 crates / 57 s / 3.8 MB; +postgres 153 / 71 s / 5.0 MB; +dynamodb 247 / 3 min 35 s / 22.6 MB. Postgres is nearly free and makes *“sync to a Postgres, e.g. Supabase”* true of the downloaded artifact — the realistic answer for a user who wants the board off their laptop or shared with a colleague. DynamoDB pulls `aws-lc-sys` (native C/asm, needs `cmake` + a C toolchain on all four runners, two of them cross-compiling to musl through zig) to add ~19 MB to every tarball for a capability no tarball consumer takes: `manufakt-io` builds the relay from a pinned revision with its own toolchain (`apps/web/relay-pin.json`) and never unpacks ours. Omission alone was the original defect, so the source-build path is written down (§5.2, §5.6, guide `running-a-relay`, release notes), not merely left out. |
 | **TB-19** | **The §5.6 container image** — specified since day one, never built. Delete the promise or keep it? | **Keep it, gated on client authentication** (`xsf3` → `6aza`), tracked as `6j6v.v99p` with a real dependency edge; §5.6 states plainly that no image is published today. | Deleting it would throw away the right answer to the user's actual question (*where do I run this?*) — `docker run` is the shortest path from “I use the CLI” to “my board is backed up and my colleague can see it”. Building it now would be worse: the relay has no client authentication, so a one-command way to run it is a one-command way to put an unauthenticated shared board on the internet, and the convenience is precisely what would make that happen. A ticket with an edge cannot rot the way a paragraph of intent did. |
