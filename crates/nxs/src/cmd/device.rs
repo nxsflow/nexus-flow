@@ -7,16 +7,16 @@
 //! lowercase hex digits, is what a relay's allowlist admits the account by (NXS-294):
 //!
 //! - `join --request`, on the new device, opens its database for pairing and adds `invitation`,
-//!   which `device pair` takes. `member_id` is `null` until NoCentralDB can say it (RFC 0001,
-//!   R16), and `account_fingerprint` and `account_identity` are `null`: the device has no account
-//!   yet. A device that belongs to an account already is refused with `conflict`, naming what
+//!   which `device pair` takes. `member_id` is the device's own id, the same before and after
+//!   the pairing (RFC 0001, R16), and `account_fingerprint` and `account_identity` are `null`: the
+//!   device has no account yet. A device that belongs to an account already is refused with `conflict`, naming what
 //!   would stay behind; with `--leave-account` it opens a new database for pairing beside it, in
 //!   `device-<n>/`, which nxs opens from then on, and the old one stays untouched (RFC 0001,
 //!   "Sync"; NXS-408).
 //! - `pair`, on a device of the account, pairs the new device and adds `answer`, which `join
 //!   --answer` takes. NoCentralDB adds the new device as admin to every space where this device
 //!   is an admin, and this device writes its record there with its own role; `member_id` is the
-//!   new device's, `null` when it was added to no space.
+//!   new device's, as its invitation names it.
 //! - `join --answer`, on the new device, completes the pairing and adds `invitation`, which now
 //!   carries the account's certificate, for an admin of another space to add it with `nxs member
 //!   add`.
@@ -72,7 +72,7 @@ pub struct PairArgs {
 pub enum Printed {
     /// The new device, from `join`.
     Joining {
-        member_id: Option<String>,
+        member_id: String,
         account_fingerprint: Option<String>,
         account_identity: Option<String>,
         state: &'static str,
@@ -80,7 +80,7 @@ pub enum Printed {
     },
     /// The device `pair` paired.
     Paired {
-        member_id: Option<String>,
+        member_id: String,
         account_fingerprint: Option<String>,
         account_identity: Option<String>,
         state: &'static str,
@@ -158,8 +158,7 @@ impl Render for Printed {
                     "This device belongs to the account. An admin of a space it is not in yet adds it with `nxs member add <invitation>`."
                 };
                 format!(
-                    "- member_id {}\n- account_fingerprint {}\n- account_identity {}\n- state {state}\n- invitation `{invitation}`\n\n{next}\n",
-                    shown(member_id, "unknown yet"),
+                    "- member_id `{member_id}`\n- account_fingerprint {}\n- account_identity {}\n- state {state}\n- invitation `{invitation}`\n\n{next}\n",
                     shown(account_fingerprint, "none yet"),
                     shown(account_identity, "none yet"),
                 )
@@ -171,8 +170,7 @@ impl Render for Printed {
                 state,
                 answer,
             } => format!(
-                "- member_id {}\n- account_fingerprint {}\n- account_identity {}\n- state {state}\n- answer `{answer}`\n\nHand the answer to the new device, which completes its pairing with `nxs device join --answer <code>`.\n",
-                shown(member_id, "unknown: it was added to no space"),
+                "- member_id `{member_id}`\n- account_fingerprint {}\n- account_identity {}\n- state {state}\n- answer `{answer}`\n\nHand the answer to the new device, which completes its pairing with `nxs device join --answer <code>`.\n",
                 shown(account_fingerprint, "none"),
                 shown(account_identity, "none"),
             ),
@@ -202,13 +200,7 @@ impl Render for Printed {
             } => format!(
                 "{}\n\n{}\n{invitation}\n\n{}",
                 style.ok("✓ this device belongs to the account"),
-                account(
-                    style,
-                    member_id,
-                    "unknown yet",
-                    account_fingerprint,
-                    account_identity
-                ),
+                account(style, member_id, account_fingerprint, account_identity),
                 style.hint(
                     "an admin of a space it is not in yet adds it with",
                     "nxs member add <invitation>"
@@ -223,13 +215,7 @@ impl Render for Printed {
             } => format!(
                 "{}\n\n{}\n{answer}\n\n{}",
                 style.ok("✓ paired the new device"),
-                account(
-                    style,
-                    member_id,
-                    "added to no space",
-                    account_fingerprint,
-                    account_identity
-                ),
+                account(style, member_id, account_fingerprint, account_identity),
                 style.hint(
                     "hand the answer to the new device, which completes its pairing with",
                     "nxs device join --answer <code>"
@@ -242,18 +228,12 @@ impl Render for Printed {
 /// A device's member and its account's fingerprint aligned, and with `-v` the identity.
 fn account(
     style: &Style,
-    member: &Option<String>,
-    no_member: &str,
+    member: &str,
     fingerprint: &Option<String>,
     identity: &Option<String>,
 ) -> String {
     let mut shown = vec![
-        (
-            "member",
-            member
-                .as_deref()
-                .map_or_else(|| style.dim(no_member), |m| short(style, m)),
-        ),
+        ("member", short(style, member)),
         (
             "fingerprint",
             fingerprint.clone().unwrap_or_else(|| style.dim("none")),

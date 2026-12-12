@@ -26,29 +26,25 @@ pub(crate) async fn before(opened: &Opened) -> Result<Vec<Vec<MemberId>>, Member
     Ok(before)
 }
 
-/// Writes the record of the member each held space gained since `before`, and returns that
-/// member; `None` when the pairing added it to no space.
-pub(crate) async fn write(
-    opened: &Opened,
-    before: &[Vec<MemberId>],
-) -> Result<Option<MemberId>, MemberError> {
-    let mut added: Option<(MemberId, Tag)> = None;
+/// Writes the record of the member each held space gained since `before`.
+pub(crate) async fn write(opened: &Opened, before: &[Vec<MemberId>]) -> Result<(), MemberError> {
+    let mut given: Option<Tag> = None;
     for ((id, space), before) in opened.spaces().iter().zip(before) {
         let Some(space) = space else { continue };
         let Some(member) = ids(space).await?.into_iter().find(|m| !before.contains(m)) else {
             continue;
         };
-        let tag = match added {
-            Some((_, tag)) => tag,
+        let tag = match given {
+            Some(tag) => tag,
             None => Taken::read(opened.db(), [space])
                 .await?
                 .choose(None, None, member)?,
         };
         let role = own_role(opened, space).await?;
         record::write(opened, id, space, member, &role, None, Some(&tag)).await?;
-        added = Some((member, tag));
+        given = Some(tag);
     }
-    Ok(added.map(|(member, _)| member))
+    Ok(())
 }
 
 /// The role this database's member's record gives it in `space`, or `owner` without one.

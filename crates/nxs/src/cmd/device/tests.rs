@@ -25,7 +25,7 @@ fn code(prefix: &str) -> String {
 #[test]
 fn a_waiting_join_prints_the_invitation_and_the_next_steps() {
     let screen = Printed::Joining {
-        member_id: None,
+        member_id: MEMBER.to_owned(),
         account_fingerprint: None,
         account_identity: None,
         state: "waiting",
@@ -48,7 +48,7 @@ fn a_waiting_join_prints_the_invitation_and_the_next_steps() {
 #[test]
 fn a_completed_join_ticks_and_shows_the_member_and_the_fingerprint() {
     let joined = Printed::Joining {
-        member_id: Some(MEMBER.to_owned()),
+        member_id: MEMBER.to_owned(),
         account_fingerprint: Some(FINGERPRINT.to_owned()),
         account_identity: Some(IDENTITY.to_owned()),
         state: "paired",
@@ -82,7 +82,7 @@ fn a_completed_join_ticks_and_shows_the_member_and_the_fingerprint() {
 #[test]
 fn pair_ticks_and_prints_the_answer_whole() {
     let screen = Printed::Paired {
-        member_id: None,
+        member_id: MEMBER.to_owned(),
         account_fingerprint: Some(FINGERPRINT.to_owned()),
         account_identity: Some(IDENTITY.to_owned()),
         state: "paired",
@@ -94,7 +94,7 @@ fn pair_ticks_and_prints_the_answer_whole() {
         screen,
         format!(
             "✓ paired the new device\n\
-             \n  member       added to no space\
+             \n  member       a91f…02\
              \n  fingerprint  {FINGERPRINT}\n\
              \n{}\n\
              \nhand the answer to the new device, which completes its pairing with: nxs device join --answer <code>\n",

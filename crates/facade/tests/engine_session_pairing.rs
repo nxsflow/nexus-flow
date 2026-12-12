@@ -35,8 +35,7 @@ fn pm_pairs_into_the_devices_account_and_is_added_as_pm() {
     assert_eq!(completed.member, started.member, "pairing keeps the member");
     let added = block_on(device.member_add(&completed.invitation, "pm", None, None, None)).unwrap();
     assert_eq!(
-        completed.member.as_deref(),
-        Some(added.member.as_str()),
+        completed.member, added.member,
         "pm knows the id the device adds it by (R16)"
     );
     assert_eq!(added.kind, MemberKind::Agent);

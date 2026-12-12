@@ -68,8 +68,8 @@ fn starting_creates_the_sessions_database_and_key_file_and_runs_it() {
     assert!(started.invitation.starts_with("ncdb-invite-1:"));
     let invitation: Invitation = started.invitation.parse().unwrap();
     assert_eq!(
-        started.member.as_deref(),
-        Some(invitation.member().to_string().as_str()),
+        started.member,
+        invitation.member().to_string(),
         "the session knows its member id before pm adds it (R16)"
     );
     let opened = block_on(opened::repository_as(
