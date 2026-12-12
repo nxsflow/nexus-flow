@@ -79,7 +79,7 @@ pub async fn resolve(opened: &Opened, moved: &MovedTickets) -> Result<Resolved, 
 
 /// The work links of the v1 item `v1_id`: one for each commit of `base` that names it, oldest
 /// first. `github` is the repository's GitHub URL, when `origin` is on GitHub.
-fn work(base: &Base, github: Option<&str>, v1_id: &str) -> Vec<MovedWork> {
+pub(crate) fn work(base: &Base, github: Option<&str>, v1_id: &str) -> Vec<MovedWork> {
     base.commits
         .iter()
         .rev()
@@ -113,7 +113,7 @@ fn squashed(title: &str) -> Option<u64> {
 
 /// The web URL of the GitHub repository the remote URL `url` names, such as
 /// `https://github.com/acme/widgets`; `None` for a remote that is not on GitHub.
-fn github(url: &str) -> Option<String> {
+pub(crate) fn github(url: &str) -> Option<String> {
     let url = url.trim();
     let path = if let Some(rest) = url.strip_prefix("git@") {
         rest.strip_prefix(GITHUB)?.strip_prefix(':')?
