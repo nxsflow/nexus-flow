@@ -1,7 +1,9 @@
 //! A line of a kind this version does not know, as a later version of nexus-flow writes one (RFC
 //! 0007, "`statusItem`": "an old reader shows an unknown kind as written"). The model refuses a
 //! kind it does not declare, so the line is written under a lock one version on, whose `kind`
-//! takes one more option; the database is then opened again with this version's lock.
+//! takes one more option. The database is then opened again with this version's lock until its
+//! view is folded by it: while that rebuild runs, a read still meets the view the later lock
+//! folded, and reads the kind's name.
 
 use nocentraldb::{Db, ObjectId, OpenOptions, Value};
 
@@ -61,13 +63,8 @@ pub async fn line_of_a_later_kind(
     position: i64,
     fields: &[(&str, &str)],
 ) {
-    let database = data.device();
     let lock = later_lock(kind);
-    let options = match keys.of(&database) {
-        DeviceKeys::KeyStore => OpenOptions::new(&lock).path(database),
-        DeviceKeys::File(file) => OpenOptions::new(&lock).path(database).key_file(file),
-    };
-    let db = Db::open(options)
+    let db = Db::open(device(data, &keys, &lock))
         .await
         .expect("the later lock opens the database");
     rebuilt(&db);
@@ -99,6 +96,20 @@ pub async fn line_of_a_later_kind(
         .create("statusItem", values)
         .await
         .expect("the later lock writes the line");
+    drop(db);
+    let db = Db::open(device(data, &keys, model::LOCK))
+        .await
+        .expect("this version's lock opens the database again");
+    rebuilt(&db);
+}
+
+/// The options that open the device's database in `data` with `lock`.
+fn device(data: &DataDir, keys: &DeviceKeys, lock: &str) -> OpenOptions {
+    let database = data.device();
+    match keys.of(&database) {
+        DeviceKeys::KeyStore => OpenOptions::new(lock).path(database),
+        DeviceKeys::File(file) => OpenOptions::new(lock).path(database).key_file(file),
+    }
 }
 
 /// Waits until the view of `db` is folded by the lock it was opened with.
