@@ -2,19 +2,21 @@
 //! `workflow_dispatch` from `main` with a beta version and a commit; it refuses unless the inputs
 //! are a beta and a full commit, the tag does not exist, `cargo xtask verify-tag` passes for the
 //! tag on the commit (which holds the commit to `release/X.Y`) and a green `ci.yml` run exists for
-//! the commit; only then does it create the annotated tag, and it runs `release.yml` for that tag
-//! through `workflow_call`, since a tag created with `GITHUB_TOKEN` starts no workflow.
+//! the commit; only then does it create the annotated tag, with a token of the dedicated GitHub App
+//! that the ruleset lets create beta tags (NXS-444). The job runs in the environment `release-tag`,
+//! which holds the App's key and admits `main` only. A tag the App creates is a tag push, which
+//! starts `release.yml` by itself, so nothing calls it.
 //!
 //! The steps that decide are run with bash here, not only read, so a refusal is seen refusing.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
 use serde_yaml::Value;
 
 use crate::workflow_test_helpers::{
-    env_text, run_blocks_bash_refuses, run_step, step_named, step_running, steps, text, workflow,
+    env_text, run_blocks_bash_refuses, run_step, step_named, step_running, step_using, steps, text,
+    workflow,
 };
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -229,8 +231,95 @@ fn the_annotated_tag_is_created_only_after_every_check() {
         text(&create["if"]).is_empty(),
         "the creation runs only when every step before it passed"
     );
-    assert_eq!(text(&job["permissions"]["contents"]), "write");
-    assert!(env_text(&create).contains("github.token"));
+    assert_eq!(
+        text(&create["env"]["GH_TOKEN"]),
+        "${{ steps.app.outputs.token }}",
+        "the tag is created with the App's token, not GITHUB_TOKEN"
+    );
+}
+
+#[test]
+fn the_tag_job_runs_in_the_release_tag_environment_with_least_privilege() {
+    let wf = tag_beta();
+    let job = tag_job(&wf);
+    assert_eq!(
+        text(&job["environment"]),
+        "release-tag",
+        "the App's key lives in the environment that admits main only"
+    );
+    let perms: Vec<(String, String)> = job["permissions"]
+        .as_mapping()
+        .expect("the tag job names its permissions")
+        .iter()
+        .map(|(k, v)| (text(k), text(v)))
+        .collect();
+    assert_eq!(
+        perms,
+        [
+            ("contents".to_string(), "read".to_string()),
+            ("actions".to_string(), "read".to_string())
+        ],
+        "GITHUB_TOKEN reads only; the App's token writes the tag"
+    );
+}
+
+#[test]
+fn the_apps_token_is_minted_for_this_repository_after_every_check() {
+    let job = tag_job(&tag_beta());
+    let (mint_at, mint) = step_using(&job, "actions/create-github-app-token")
+        .expect("the tag job mints the App's installation token");
+    assert_eq!(text(&mint["id"]), "app");
+    let with = &mint["with"];
+    assert_eq!(text(&with["app-id"]), "${{ vars.RELEASE_TAG_APP_ID }}");
+    assert_eq!(
+        text(&with["private-key"]),
+        "${{ secrets.RELEASE_TAG_APP_PRIVATE_KEY }}"
+    );
+    assert_eq!(text(&with["owner"]), "${{ github.repository_owner }}");
+    assert_eq!(
+        text(&with["repositories"]),
+        "${{ github.event.repository.name }}",
+        "the token reaches this repository only"
+    );
+    assert_eq!(
+        text(&with["permission-contents"]),
+        "write",
+        "the token can write contents and nothing else"
+    );
+    for needle in ["cargo xtask verify-tag", "require-green-ci.sh"] {
+        let (at, _) = step_running(&job, needle).unwrap();
+        assert!(at < mint_at, "{needle} runs before the token exists");
+    }
+    let (create_at, _) = step_running(&job, "git/tags").unwrap();
+    assert!(mint_at < create_at);
+}
+
+#[test]
+fn the_key_and_the_token_never_reach_a_shell_but_through_env() {
+    let wf = tag_beta();
+    for (id, job) in wf["jobs"].as_mapping().unwrap() {
+        for s in steps(job) {
+            let run = text(&s["run"]);
+            for secret in ["RELEASE_TAG_APP_PRIVATE_KEY", "steps.app.outputs.token"] {
+                assert!(
+                    !run.contains(secret),
+                    "{} step {:?} names {secret} in its shell",
+                    text(id),
+                    text(&s["name"])
+                );
+            }
+            let name = text(&s["uses"]);
+            if serde_yaml::to_string(&s)
+                .unwrap()
+                .contains("RELEASE_TAG_APP_PRIVATE_KEY")
+            {
+                assert!(
+                    name.starts_with("actions/create-github-app-token"),
+                    "only the mint step reads the App's key, not {name:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -298,61 +387,31 @@ fn the_tag_is_an_annotated_tag_object_on_the_commit_and_then_its_ref() {
 }
 
 #[test]
-fn release_yml_runs_for_the_new_tag_through_workflow_call() {
+fn the_tag_push_alone_starts_release_yml_once() {
     let wf = tag_beta();
-    let job = tag_job(&wf);
-    assert_eq!(
-        text(&job["outputs"]["tag"]),
-        "${{ steps.in.outputs.tag }}",
-        "the tag job hands its tag on"
-    );
-    let release = &wf["jobs"]["release"];
-    assert_eq!(text(&release["uses"]), "./.github/workflows/release.yml");
-    assert_eq!(text(&release["needs"]), "tag");
-    assert_eq!(
-        text(&release["with"]["tag"]),
-        "${{ needs.tag.outputs.tag }}"
-    );
-    assert_eq!(text(&release["secrets"]), "inherit");
-}
-
-/// A scope's level: `none` < `read` < `write`.
-fn level(v: &str) -> u8 {
-    match v {
-        "write" => 2,
-        "read" => 1,
-        _ => 0,
-    }
-}
-
-#[test]
-fn the_release_job_grants_every_scope_release_yml_asks_for() {
-    let granted: BTreeMap<String, String> = tag_beta()["jobs"]["release"]["permissions"]
-        .as_mapping()
-        .expect("the release job names its permissions")
-        .iter()
-        .map(|(k, v)| (text(k), text(v)))
-        .collect();
-    let release = workflow("release.yml");
-    let mut asked: Vec<(String, String, String)> = Vec::new();
-    let mut collect = |owner: &str, perms: &Value| {
-        if let Some(m) = perms.as_mapping() {
-            for (k, v) in m {
-                asked.push((owner.to_string(), text(k), text(v)));
-            }
-        }
-    };
-    collect("release.yml", &release["permissions"]);
-    for (id, job) in release["jobs"].as_mapping().unwrap() {
-        collect(&text(id), &job["permissions"]);
-    }
-    for (owner, scope, want) in asked {
-        let have = granted.get(&scope).map(String::as_str).unwrap_or("none");
+    for (id, job) in wf["jobs"].as_mapping().unwrap() {
         assert!(
-            level(have) >= level(&want),
-            "{owner} asks for {scope}: {want}, the release job grants {have}"
+            text(&job["uses"]).is_empty(),
+            "{} calls a workflow; the App's tag push starts release.yml",
+            text(id)
         );
     }
+    let release = workflow("release.yml");
+    assert!(
+        release["on"]["workflow_call"].is_null(),
+        "release.yml takes no call, so one tag starts one run"
+    );
+    let tags: Vec<String> = release["on"]["push"]["tags"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .map(text)
+        .collect();
+    assert_eq!(
+        tags,
+        ["v*", "!v*-alpha.*"],
+        "a beta tag push starts release.yml"
+    );
 }
 
 #[test]
