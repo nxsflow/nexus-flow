@@ -53,3 +53,9 @@ fn the_pinned_ncdb_relay_has_a_checked_protocol() {
     let relay = from_lock(&text).unwrap();
     assert_eq!(relay.protocol, 1, "{relay:?}");
 }
+
+#[test]
+fn the_ncdb_relay_of_0_700_0_beta_1_speaks_protocol_1() {
+    let relay = from_lock(&lock(&["0.5.0-beta.1"])).unwrap();
+    assert_eq!(relay.protocol, 1);
+}

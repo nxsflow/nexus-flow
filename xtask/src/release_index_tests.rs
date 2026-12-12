@@ -144,3 +144,23 @@ fn a_malformed_relay_is_refused() {
         assert!(err.contains("relay"), "{relay}: {err}");
     }
 }
+
+/// Every published release names the relay it needs (NXS-445). 0.700.0-beta.1 was indexed before
+/// commit-back wrote it, and got the value its tag's lock pins once.
+#[test]
+fn every_committed_entry_names_the_relay_it_needs() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let text = std::fs::read_to_string(root.join("release-notes/index.json")).unwrap();
+    for entry in parse(&text).unwrap() {
+        let relay = entry
+            .relay
+            .unwrap_or_else(|| panic!("{} has no relay", entry.version));
+        assert!(
+            crate::relay::PROTOCOLS
+                .iter()
+                .any(|(v, p)| *v == relay.ncdb_relay && *p == relay.protocol),
+            "{}: {relay:?} is no checked row of PROTOCOLS",
+            entry.version
+        );
+    }
+}
