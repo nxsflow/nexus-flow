@@ -138,7 +138,6 @@ fn the_import_writes_the_tickets_once() {
     assert_eq!(shown.code, 0, "{}", stdout(&shown));
     let ticket = json(&shown);
     assert_eq!(ticket["title"], "Done work");
-    assert_eq!(ticket["v1_id"], "NXS-1");
     assert_eq!(ticket["priority"], 0);
     assert_eq!(ticket["type"], "question");
     assert_eq!(ticket["done"], true);

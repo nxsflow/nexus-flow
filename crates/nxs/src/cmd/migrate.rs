@@ -41,6 +41,23 @@ pub struct MigrateArgs {
     /// Roll the move back on this replica.
     #[arg(long)]
     undo: bool,
+    /// Import this repository's tickets from a Linear snapshot instead of moving a v1 workspace.
+    /// Write the snapshot first with `cargo xtask linear-export --team NXS --out <file>`, in a
+    /// cloud session whose proxy adds the key for api.linear.app, or on a device with the key in
+    /// LINEAR_API_KEY. The import reads only the file and never reaches Linear. Never commit the
+    /// snapshot: it holds every ticket's text.
+    #[arg(
+        long,
+        value_name = "snapshot",
+        conflicts_with_all = ["from", "undo"],
+        requires = "tag"
+    )]
+    from_linear: Option<PathBuf>,
+    /// With --from-linear: the tag the imported tickets' keys are minted with, as
+    /// `<tag>.<Linear number>`, such as `nx` for `nx.427`. It has no default; `--check` shows the
+    /// keys.
+    #[arg(long, value_name = "tag", requires = "from_linear")]
+    tag: Option<String>,
 }
 
 /// What `nxs migrate` prints: the report, as the seam returns it.
@@ -56,6 +73,9 @@ pub fn run(
     args: MigrateArgs,
     format: Format,
 ) -> Outcome {
+    if let (Some(snapshot), Some(tag)) = (args.from_linear.clone(), args.tag.clone()) {
+        return super::migrate_linear::run(dir, options, snapshot, tag, args.check, format);
+    }
     match report(dir, options, args) {
         Ok(printed) => Outcome {
             stdout: format.render(&printed).into_bytes(),
