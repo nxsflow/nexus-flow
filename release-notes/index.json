@@ -4,7 +4,11 @@
       "version": "0.700.0-beta.1",
       "stage": "beta",
       "tag": "v0.700.0-beta.1",
-      "date": "2026-12-12"
+      "date": "2026-12-12",
+      "relay": {
+        "ncdb_relay": "0.5.0-beta.1",
+        "protocol": 1
+      }
     }
   ]
 }

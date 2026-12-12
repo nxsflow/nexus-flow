@@ -13,7 +13,7 @@ use serde::Serialize;
 /// says it. A row stays when the pin moves on, for the older lines' tags; a `Cargo.lock` that
 /// pins a version without a row is refused, and `the_pinned_ncdb_relay_has_a_checked_protocol`
 /// fails until someone checks the new version and adds its row.
-pub const PROTOCOLS: &[(&str, u64)] = &[("0.5.0-beta.2", 1)];
+pub const PROTOCOLS: &[(&str, u64)] = &[("0.5.0-beta.1", 1), ("0.5.0-beta.2", 1)];
 
 /// The relay a release needs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
