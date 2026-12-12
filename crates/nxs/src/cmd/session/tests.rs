@@ -106,3 +106,20 @@ fn end_is_one_tick_line() {
         format!("✓ ended session {SESSION}: its database and keys are deleted\n")
     );
 }
+
+#[test]
+fn pairing_start_in_markdown_names_the_member() {
+    let markdown = Printed::PairingStarted {
+        session: SESSION.to_owned(),
+        member: Some(MEMBER.to_owned()),
+        pairing_request: "ncdb-invite-z".to_owned(),
+    }
+    .markdown();
+
+    assert!(
+        markdown.starts_with(&format!(
+            "- session `{SESSION}`\n- member `{MEMBER}`\n- pairing request `ncdb-invite-z`\n"
+        )),
+        "{markdown}"
+    );
+}
