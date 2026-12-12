@@ -222,8 +222,8 @@ const SHIPS_THOUGH_BELOW_AN_EXEMPT_DIR: &[&str] = &[
     "docs/architecture/",
     // Rendered from the CLI's definitions; `docs check` already reds a hand edit.
     "docs/generated/",
-    // Every workflow that can publish — `contents`, `id-token` or `packages: write`, or callable
-    // by one. `every_publishing_workflow_is_carved_out` keeps this in step with the workflows.
+    // Every workflow that can publish — `contents`, `id-token` or `packages: write`, callable
+    // by one, or minting an App token that writes (tag-beta.yml). `every_publishing_workflow_is_carved_out` keeps this in step with the workflows.
     ".github/workflows/release.yml",
     ".github/workflows/alpha.yml",
     ".github/workflows/tag-beta.yml",

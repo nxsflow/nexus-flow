@@ -16,15 +16,16 @@ name: tag-beta
 #   4. `ci.yml` is green for the commit (`.github/scripts/require-green-ci.sh`, the gate
 #      release.yml's `ci-green` job runs too).
 #
-# Then it creates the annotated tag through the API, as `github-actions[bot]`. A ref created with
-# GITHUB_TOKEN starts no workflow, so `release` calls release.yml with the tag through
-# `workflow_call`; release.yml resolves the tag's commit and runs exactly as on a tag push.
+# Then it mints an installation token of the dedicated GitHub App (NXS-444), for this repository
+# and `contents: write` only, and creates the annotated tag through the API with it. The ruleset
+# "beta tags: only release-agents create" lets that App create a beta tag; GITHUB_TOKEN stays
+# read-only and could not. A tag the App creates is a tag push, which starts release.yml exactly
+# as any beta tag push does, so this workflow calls nothing.
 #
-# Only `main` may dispatch it: the ref of the dispatch is the version of this file and of
-# release.yml that runs, and only `main`'s went through review.
-#
-# The ruleset "beta tags: only release-agents create" refuses a beta tag to everyone but its
-# bypass actors, so the GitHub Actions app must be one of them for the creation step to pass.
+# The job runs in the environment `release-tag`, which holds the App's id (variable
+# RELEASE_TAG_APP_ID) and key (secret RELEASE_TAG_APP_PRIVATE_KEY) and admits `main` only. The
+# first step refuses any other ref too, with a message that says so: the ref of the dispatch is the
+# version of this file that runs, and only `main`'s went through review.
 #
 # Security hygiene (as release.yml): dispatch data flows only through `env:`, never
 # `${{ }}`-interpolated into a shell.
@@ -48,8 +49,11 @@ concurrency:
 jobs:
   tag:
     runs-on: ubuntu-latest
+    # The App's key is released only to a run from main (the environment's branch policy).
+    environment: release-tag
+    # GITHUB_TOKEN reads only; the App's token writes the tag.
     permissions:
-      contents: write # create the tag object and its ref
+      contents: read
       actions: read # read ci.yml's runs for the commit
     # Backstop: require-green-ci.sh waits at most 40 minutes for the CI run on its own.
     timeout-minutes: 60
@@ -116,11 +120,24 @@ jobs:
           SHA: ${{ steps.in.outputs.commit }}
         run: ./.github/scripts/require-green-ci.sh
 
+      # The App's installation token, minted only now that every check passed: this repository
+      # only, `contents: write` only. The action masks it; it reaches the next step through env.
+      - name: The release-tag App's token
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_TAG_APP_ID }}
+          private-key: ${{ secrets.RELEASE_TAG_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
       # An annotated tag: the tag object first, then the ref that points at it. The ruleset
-      # "beta tags: only release-agents create" decides the second call.
+      # "beta tags: only release-agents create" decides the second call, and its push starts
+      # release.yml.
       - name: Create the annotated tag
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.in.outputs.tag }}
           COMMIT: ${{ steps.in.outputs.commit }}
@@ -131,18 +148,5 @@ jobs:
             -f message="nexus-flow $TAG" --jq .sha)"
           gh api "repos/${GH_REPO}/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" --jq .ref
           echo "::notice::created $TAG on $COMMIT"
-          echo "## Tagged $TAG on $COMMIT; release.yml runs for it next" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Tagged $TAG on $COMMIT; its push starts release.yml" >> "$GITHUB_STEP_SUMMARY"
 
-  # release.yml for the new tag, exactly as a push of it would run it. Its jobs ask for at most
-  # these scopes; a called workflow gets no more than its caller grants.
-  release:
-    needs: tag
-    uses: ./.github/workflows/release.yml
-    with:
-      tag: ${{ needs.tag.outputs.tag }}
-    secrets: inherit
-    permissions:
-      contents: write
-      id-token: write
-      actions: read
-      pull-requests: write

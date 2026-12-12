@@ -51,10 +51,12 @@ The notes of a version are one file, `release-notes/X.Y.Z.md`, from its first be
    It runs only from `main`, with a full commit sha. It refuses, and creates nothing, unless the
    tag is new, `cargo xtask verify-tag` passes for it on the commit (the workspace version, the
    commit on `release/X.Y`, the notes file) and the `ci.yml` run for the commit is green; it waits
-   up to 40 minutes for a run still going. Then it creates the annotated tag and runs
-   `release.yml` for it, which a tag created by a workflow would not start on its own. Only the
-   team `release-agents` and the GitHub Actions app can create a beta tag, and nobody can move or
-   delete one (NXS-433): a beta that fails is followed by the next number, never re-tagged.
+   up to 40 minutes for a run still going. Then it mints a token of the dedicated release-tag
+   GitHub App (NXS-444) and creates the annotated tag with it, and that tag push starts
+   `release.yml`. The job runs in the environment `release-tag`, which holds the App's id and key
+   and admits `main` only. Only the team `release-agents` and that App can create a beta tag, and
+   nobody can move or delete one (NXS-433): a beta that fails is followed by the next number,
+   never re-tagged.
 9. **pm watches the run** (below) and reports the result on the package's ticket.
 10. **The owner merges the commit-back PR** (below).
 11. **Dogfood.** `nxs self-update --channel beta`.
@@ -124,9 +126,6 @@ security backport to an older line is `docs/specs/maintenance-and-backports.md`.
 7. **The owner merges the commit-back PR.**
 
 ## What `release.yml` does with a tag
-
-A stable tag's push starts `release.yml`; for a beta, `tag-beta.yml` calls it with the tag it
-created, and the run is the same.
 
 1. **`meta`** runs `cargo xtask verify-tag --tag <tag> --commit <sha>` before anything is built.
    The tag must be `vX.Y.Z` or `vX.Y.Z-beta.N` (V1), with `X.Y.Z` the workspace version at the
