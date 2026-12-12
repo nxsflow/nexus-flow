@@ -15,7 +15,6 @@ use nexus_flow_migrate::command::{self, Command, CommandError};
 use nexus_flow_migrate::report::probes::Surroundings;
 use nexus_flow_migrate::report::{MigrationReport, Report, ReportState};
 use nexus_flow_migrate::run::Mismatch;
-use nexus_flow_migrate::run::{self, Started};
 use nexus_flow_store::migration::replay;
 use nexus_flow_store::opened::Opened;
 use nexus_flow_store::sync;
@@ -135,18 +134,16 @@ fn log_with_a_dropped_field() -> Vec<nexus_flow_core::model::Op> {
     ops
 }
 
-/// A run whose verifying finds the title of `6j6v.bbbb` changed in v2, and its object id: the
-/// change lands while the run is stopped before verifying, and the run carried on fails.
+/// A run whose verifying finds the title of `6j6v.bbbb` changed in v2, and its object id. The
+/// move completes, so the device holds every change of the run; the title changes on the device,
+/// the run is set back to `verifying`, and the run carried on verifies again and fails. A carried
+/// run waits for the device's copy before it writes, so the change is there.
 fn failed_run(repo: &Repo) -> String {
-    let Started::Moving(mut migration) = block_on(run::Migration::start(&repo.input())).unwrap()
-    else {
-        panic!("a first run starts");
-    };
-    while block_on(migration.step()).unwrap() {}
-    let id = migration.run().to_owned();
-    drop(migration);
+    let moved = block_on(command::migrate(&command(repo))).unwrap();
+    let id = moved.run.unwrap();
     let device = repo.device();
     retitle(&device, &key_of(&device, &id, "6j6v.bbbb"), "Changed in v2");
+    block_on(replay::set_state(&device, &id, "verifying")).unwrap();
     drop(device);
     let refused = repo.migrate().unwrap_err();
     assert_eq!(refused.code(), Some("verification_failed"), "{refused}");
