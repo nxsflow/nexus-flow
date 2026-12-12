@@ -1,0 +1,330 @@
+# RFC 0011: Agent sessions sign in headlessly
+
+Status: Draft
+
+This RFC designs how an agent session in a container without a browser, a key store or a cloud role signs in to manufakt.io, syncs through its token-gated relay, and joins the person's NoCentralDB account. It extends RFC 0001 ("Members", "Sync"), which leaves agent sessions on manufakt.io's relay open, and follows `factory/GENESIS.md`, "Architecture and stack" (every member syncs its spaces through a relay) and principle 1 (the person confirms what acts for them). Once it is decided, a coding ticket can build the device-code sign-in of a session, the session's relay function, pm's pairing request through the relay, and the help for finding stale session members; it also says what waits for NoCentralDB's member expiry.
+
+## What it solves
+
+pm and the sessions it starts run in containers such as Claude Code cloud sessions. They have no browser, no platform key store and no cloud identity. RFC 0001 lets them work, but not on manufakt.io's relay:
+
+- **They cannot sign in.** `nxs sign-in` signs a device in through the system browser, and until now central-infra's broker offered no device authorization grant (RFC 0001, "Signing in to manufakt.io").
+- **So they cannot reach manufakt.io's relay.** The relay accepts a connection only with a relay token from manufakt.io's backend, and the backend wants a broker bearer (RFC 0001, "A token-gated relay"). RFC 0001 says "a session does not sync through manufakt.io's relay yet" and leaves the way open (NXS-404).
+- **pm's pairing needs copied text.** pm prints a pairing request, the person carries it to a device, and the device's response back to pm (RFC 0001, "Starting pm"). Each copy is a step where a person relays text between screens.
+
+The owner asked on 2026-12-11 that agent sessions join a person's account without a browser (NXS-442). The parts now exist:
+
+- **central-infra's broker** offers a public client for agent sessions, `nexus-flow-agent`, with the device-code grant only and a sign-in capped at 12 hours (CEN-72, decided by the owner on 2026-12-12, live on prod).
+- **manufakt.io's backend** accepts that client's bearer at `relayApi.token`, `relayApi.admission` and `relayApi.accountIdentity` (MAN-63, on staging).
+- **NoCentralDB 0.5.0-beta.2**, the version `main` pins, has the request without a scan (NoCentralDB RFC 0019): a database waiting to be paired posts its invitation to the account's mailbox at the relay, and a device of the account accepts it after the person types two of its fingerprint words.
+- **Member expiry** is not there: NoCentralDB's owner planned it for Q2 2027 (NOC-395, decided in NOC-916). Until then, a session that dies leaves its member behind, and someone removes it by hand.
+
+The owner and the agents need from this design:
+
+- **A session signs in with one confirmation by the person,** who sees on the broker's page which session asks.
+- **No secret travels** between sessions, into the repository, the environment, a ticket or a log (GENESIS.md, "What it must never do").
+- **A sign-in ends on its own,** within 12 hours, and the person can revoke it sooner.
+- **pm joins the person's account without copied text,** and holds a certificate, never the account key.
+- **Stale session members can be found,** until NoCentralDB lets them lapse.
+
+Out of scope:
+
+- **Creating repository and coordination spaces from a session.** A device creates them (RFC 0001, "Creating and finding a space"; RFC 0009). A session that creates such a space would need an admission of its own, and this RFC designs none. pm's ad-hoc spaces are the one exception it has to settle (see "Admissions for pm's ad-hoc spaces").
+- **A developer's device.** It keeps signing in through the browser (RFC 0001, "Signing in to manufakt.io").
+- **How manufakt.io accepts a pairing request in its browser.** That is manufakt.io's side; this RFC names only `nxs`'s.
+- **The cloud environment's network.** A session reaches the broker, the backend and the relay only where its environment allows `id.<stage>.nxsflow.com`, `app.<stage>.manufakt.io` and `sync.<stage>.manufakt.io` (for prod without `<stage>.`). That is a setting of the environment, not of `nxs`.
+
+## The design
+
+### The steps, in order
+
+For pm, the whole way from a fresh container to a member of the person's spaces:
+
+1. `nxs session start --role pm --pairing` opens pm's member database for pairing, as RFC 0001 has it ("Starting pm").
+2. `nxs sign-in --device --stage <stage>` asks the broker for a device code and prints the code and the page where the person confirms it.
+3. The person opens the page, signs in to the broker as themselves, sees the session's name and confirms.
+4. `nxs sign-in --device --wait` polls until the broker answers, keeps the tokens in the session's folder, sets the session's relay to the stage's relay, and asks the backend for the person's account identity.
+5. `nxs session request-pairing` posts pm's invitation to the account's mailbox at the relay and prints pm's fingerprint as digits and words.
+6. On a device of the account that is signed in to the same stage, the person runs `nxs member requests` (or accepts in manufakt.io's browser), types the two words it asks for, and the device pairs pm as an agent.
+7. `nxs session request-pairing` receives the certificate and prints pm's certified invitation, which the device adds as RFC 0001's step 4 does: `nxs member add <invitation> --role pm`.
+
+A role session (coder, legal, …) needs steps 2 to 4 only: it is pm's sub-agent, added by pm, and never paired into the account (RFC 0001, "Starting a role session").
+
+### Signing in with a device code
+
+A session signs in to manufakt.io through central-infra's broker with the OAuth 2.0 device authorization grant (RFC 8628), as the broker's client `nexus-flow-agent` offers it (CEN-72).
+
+**Asking for a code.** `nxs sign-in --device [--stage prod|staging]`, run as a session (`NXS_SESSION` names it), sends `POST <issuer>/oidc/device/auth`, form-urlencoded, with:
+
+- `client_id=nexus-flow-agent`, a public client with no secret;
+- `scope=app:api`, the only scope the client takes;
+- `resource`, the stage's API resource (`https://app.manufakt.io/api` or `https://app.staging.manufakt.io/api`), sent explicitly although the broker defaults to it, so that `nxs` names the audience it relies on;
+- `session_name`, which the broker's confirm page shows: `nxs session <role>[ <ticket>] on <host>`, for example `nxs session coder NXS-42 on runner-7f3a`, with control characters removed and cut to the broker's 64 characters. The role and ticket come from the session's role record, the host from the machine's host name.
+
+It prints, and returns at once:
+
+```json
+{
+  "stage": "staging",
+  "session": "<session id>",
+  "state": "waiting",
+  "user_code": "ABCD-EFGH",
+  "verification_uri": "https://id.staging.nxsflow.com/oidc/device",
+  "verification_uri_complete": "https://id.staging.nxsflow.com/oidc/device?user_code=ABCD-EFGH",
+  "expires_at": "2026-12-12T10:40:00Z"
+}
+```
+
+`expires_at` is the code's end, 600 seconds after the broker issued it. The `device_code`, which turns into tokens once the person confirms, is never printed: it goes into the session's sign-in file (see "Where the tokens live"). A second `nxs sign-in --device` replaces a code that still waits.
+
+Run without a session, `nxs sign-in --device` refuses with `validation` and says that a device signs in with `nxs sign-in` through its browser. The client is for agent sessions, and its confirm page names one.
+
+**Showing the code.** The session shows the person `verification_uri` and `user_code`, or `verification_uri_complete`, in its own conversation with them. `nxs` prints the code to stdout only. It never writes it into a ticket, a decision, a status note or a log, and the factory's roles say so: a code that lapses in ten minutes is not a durable record, and whoever confirms it signs the session in as themselves.
+
+**Waiting for the person.** `nxs sign-in --device --wait [--timeout <seconds>]` polls `POST <issuer>/oidc/token` with `grant_type=urn:ietf:params:oauth:grant-type:device_code`, the `device_code` and `client_id`, every `interval` seconds (5), and five seconds slower after each `slow_down`, as RFC 8628 asks. Without `--timeout`, it waits until the code ends. The answers:
+
+| Broker answers | `nxs` |
+| --- | --- |
+| `authorization_pending` | polls again |
+| tokens | keeps them, and prints the result below |
+| `access_denied` | fails with `sign_in_denied`: the person cancelled |
+| `expired_token`, or no code waits | fails with `sign_in_expired`, and says to run `nxs sign-in --device` again |
+| `invalid_grant` | fails with `forbidden`: the person is not a member of manufakt.io (`manufaktio:member`) |
+
+Two steps instead of one command that shows the code and waits, because an agent's tool shows a command's output only when the command ends, and the person must see the code while the wait runs. It matches `nxs device join --request` and `--answer` (RFC 0001).
+
+Once signed in, `nxs` asks the backend `relayApi.accountIdentity` with the new access token, records the stage in the session's `member.toml`, sets the session's relay to the stage's relay, and prints:
+
+```json
+{
+  "stage": "staging",
+  "session": "<session id>",
+  "state": "signed_in",
+  "signed_in_until": "2026-12-12T22:31:00Z",
+  "account_identity": "<64 lowercase hex digits, or null>"
+}
+```
+
+`account_identity` is the person's account identity as the backend knows it, or `null` when it knows none or could not be read. A session never creates an account, whatever the answer: it is an agent or a sub-agent, and only a device holds an account key (RFC 0001, "Members"). `signed_in_until` is 12 hours after the confirmation, by the session's clock; the broker does not return the cap, so the field is `nxs`'s estimate, and the broker's `invalid_grant` on refresh is what ends the sign-in.
+
+`nxs sign-in --device` refuses with `conflict` when the session's `member.toml` already names a relay other than the stage's: a member database syncs through one relay (RFC 0001, "One relay per member database"), and spaces synced elsewhere would not be at manufakt.io's.
+
+**The tokens.** The access token is a JWT (RS256, `typ` `at+jwt`) with the stage's API as audience, `scope` `app:api`, `client_id` `nexus-flow-agent` and the person as `sub`; it lasts 300 seconds. A refresh token comes with it, and no ID token. `nxs` keeps the access token until 60 seconds before it ends, then refreshes with `grant_type=refresh_token`.
+
+**Refreshes are serialized.** The broker rotates the refresh token on every refresh, and reusing an old one revokes the whole chain. Several `nxs` processes of one session can run at once (a `nxs sync --watch` in the background and a command in the foreground), so every process that needs an access token:
+
+1. takes an exclusive lock on `sign-in.lock` in the session's folder;
+2. reads the sign-in file again, and uses its access token if it has at least 60 seconds left;
+3. otherwise refreshes, writes the new tokens to a temporary file, syncs it to disk and renames it over the sign-in file;
+4. releases the lock.
+
+So one session refreshes at most once per access token, whatever runs in it. *Not taken:* a refresh in each process with the token it read (two processes would present the same refresh token, and the second would revoke the chain); one long-lived process that holds the tokens for the others (every command would need it running).
+
+**The 12-hour cap.** A sign-in lasts at most 12 hours from the person's confirmation, absolute and not sliding. After that the broker refuses the refresh with `invalid_grant`, and `nxs` treats it as RFC 0001's lapsed sign-in: `nxs sync` fails with `sign_in_required`, and `nxs sync --status` reports `sign_in: "required"`. The session's member, its database and its local work stay as they are. It runs steps 2 to 4 again, and the person confirms again. `nxs sync --status`, run as a session, also reports `signed_in_until`, so pm can ask the person before a sign-in ends rather than after.
+
+**Revocation.** The person lists the agent sign-ins, by their session names, and revokes any of them at `<issuer>/oidc/agents`. After a revocation the refresh fails, which `nxs` reports as `sign_in_required`; the access token in hand lasts at most 5 more minutes, and a relay token already fetched at most until its own end (900 seconds). `nxs sign-out`, run as a session, revokes the refresh token at the broker's revocation endpoint (RFC 7009), `POST <issuer>/oidc/token/revocation`, form-urlencoded with `token=<refresh token>`, `token_type_hint=refresh_token` and `client_id=nexus-flow-agent`, and no client secret. It then removes the sign-in file and the `[manufaktio]` table from `member.toml`. `nxs session end` revokes the same way after its last sync, and removes the whole session folder, the sign-in file with it. As RFC 0001's `nxs sign-out` does for a device, a broker it cannot reach, or a revocation that fails, is no error: the local file goes either way, and the 12-hour cap ends the grant. central-infra expects a revoked refresh token to end the whole grant and remove it from `<issuer>/oidc/agents`; that is expected, not yet verified for `nexus-flow-agent`, and central-infra adds a test for it once `nxs sign-out` is built on it.
+
+#### Where the tokens live
+
+A container has no key store `nxs` can reach (RFC 0001, "Starting pm"), so a session keeps its sign-in in a file beside its member key file:
+
+```
+sessions/<session id>/
+  member.keys    # the member's keys, as RFC 0001 has them
+  member.toml    # its relay and last sync, and now [manufaktio] stage and signed_in_until
+  sign-in.keys   # the device code while it waits, then the refresh token and the access token with its end
+  sign-in.lock   # the lock that serializes refreshes; empty
+```
+
+`sign-in.keys` is created readable by the session's user alone, as the SDK creates `member.keys`, and holds nothing else. It is never written to the repository, the environment, a ticket or a log, and it dies with the container. Whoever reads it holds the person's manufakt.io sign-in for the session until the cap or a revocation, just as whoever reads `member.keys` holds the member key: the file's permissions are the only protection in a container, and the 12-hour cap bounds what a copy is worth.
+
+*Not taken:* the platform key store where one exists and the file otherwise (two places for the same thing, as RFC 0001 declines for the member keys, NEX-226); only in memory (each `nxs` command is a process of its own); an environment variable (shared by every session of the environment, and a cloud environment holds secrets only as headers its proxy adds).
+
+### Reaching manufakt.io's relay
+
+A signed-in session reaches manufakt.io's relay as a signed-in device does (RFC 0001, "A token-gated relay"): its relay function calls `relayApi.token` at the stage's backend with the session's access token as `Authorization: Bearer`, adds the relay token to the relay URL as `?access_token=`, keeps it until 60 seconds before it ends, and the SDK calls the function before each connect (`OpenOptions::relay_with`). manufakt.io's backend accepts bearers of `nexus-flow-agent` there and still refuses every other client it does not know (MAN-63). The relay's `$connect` gate is on for staging (MAN-52), so a connection without a token is refused there; `nxs` sends one on every stage.
+
+The function is the one RFC 0001 describes, built from the session's sign-in file instead of the device's key store, and its answers are the same: a 401 refreshes once and tries again, a 403 or a refused refresh is `RelayError::SignInRequired`, a 500 or 503 is `RelayError::Unavailable`. A session that is not signed in, or has a sign-in of another stage, gives no token, as RFC 0001's function gives none to another relay.
+
+`nxs sync --relay <url>` stays for a session that syncs through another relay; it then has no sign-in to manufakt.io.
+
+#### Admissions for pm's ad-hoc spaces
+
+pm creates an ad-hoc space for every role session it starts, and pm's own is created by the device that adds pm (RFC 0001, "Roles in a space"). A NoCentralDB relay creates any space, an ad-hoc one included, only for a creator its allowlist names, under an admission that holds, or as an account's one guest space (NoCentralDB RFC 0015; `ncdb-relay` 0.5.0-beta.2 checks every genesis this way). manufakt.io's relay admits by admission (RFC 0001, "Using manufakt.io's relay").
+
+manufakt.io's backend gives an admission whatever client asks: a member's `nexus-flow-agent` bearer gets from `relayApi.admission` the same admission as a `manufaktio-desktop` bearer (manufakt.io, from the code on its `main`). The admission names the person's NoCentralDB identity, and the relay admits every genesis whose creator certificate is under that identity; it does not treat ad-hoc spaces differently. The condition is that pm creates each space under the person's identity and asks for the admission with that same identity. An agent's own, fresh identity is refused with 409 `RelayAdmissionOtherIdentity`, since manufakt.io keeps one identity per account (MAN-29).
+
+The pairing above meets that condition before pm's first genesis. pm creates no space before it is paired, since its ad-hoc spaces are created when it adds a session, after step 7. Once paired, pm holds an agent certificate signed by the person's account key that carries the account's statement, and its identity is the person's (`nocentraldb` 0.5.0-beta.2: an agent's certificate carries the statement; `ncdb-relay` 0.5.0-beta.2 reads the creator's identity from that statement, not from its kind). So the SDK calls pm's admission function with the person's identity, and `nxs` fetches the admission from `relayApi.admission` with pm's bearer. manufakt.io's pm describes the condition as a creator certificate "as a device of the person's account". pm's certificate is an agent's, under the person's identity. manufakt.io adds no check of its own on member certificates: its relay is `ncdb-relay` unchanged, pinned in its `apps/relay/relay-pin.json`. That pin is 0.4.0-beta.2, not 0.5.0-beta.2, so the reading above holds for manufakt.io's relay only once its pin moves to `ncdb-relay` 0.5, a dependency a manufakt.io ticket owns. Whether a 0.4 relay accepts a 0.5 client and its agent certificates at all is asked of NoCentralDB.
+
+A role session is a sub-agent: it holds no account, the SDK has no identity to ask for, and it creates no space.
+
+**How many spaces.** An admission's `spaces` is a ceiling on how many spaces the identity has ever created on that relay, not a quota per admission or per period. A later admission replaces `until`, `spaces` and the key, and keeps the count of spaces already created; `until` bounds only when new spaces may be created, and spaces that exist keep working after it (NoCentralDB RFC 0015, "Admission tokens", "How the relay takes it"; `ncdb-relay`'s `admission.rs` and its conformance test `an_admission_is_recorded_and_replaced_with_its_count_kept`). manufakt.io's admission says 50 spaces and lasts 30 days (MAN-44, as nexflowit-app has it), so after 50 geneses under the person's identity the relay refuses the next with `not_allowed`, even under a fresh admission that again says 50; only an admission with a higher `spaces` lifts it. An agent's genesis counts against the person's identity, ad-hoc spaces count like any other, and spaces cannot be deleted before NoCentralDB brings space deletion (planned for Q2 2027 at the earliest), so the count never goes down.
+
+The 50 are deliberate and in total: nexflowit-app's owner decided 50 spaces per identity (NEX-111), and manufakt.io adopts it, so MAN-44 stands. They are shared with the person's own spaces on their devices and in the browser: a new account already uses about 6, then one per area, and more where a second device duplicates them. One ad-hoc space per session does not fit: with two lanes of about three tickets a day each, on 22 working days, a repository run on agents starts about 130 role sessions and some 20 pm sessions a month, about 150 geneses, three times the whole ceiling.
+
+#### One ad-hoc space per role
+
+So sessions reuse their ad-hoc spaces. pm keeps one ad-hoc space per role in its repository, one for `coder`, one for `legal` and so on, and one for pm itself, which the device creates when it first adds a pm and every later pm reuses. When pm adds a role session, it adds the session as a reader of that role's space, writes the session's role record there, keyed by its member id, and writes the copies of the requests the session's tickets wait for there. It creates the space only when the repository has had no session of that role yet. When a session ends or pm archives it, pm removes it from the space and leaves the space for the next session of the role; `nxs member remove` no longer deletes the ad-hoc space it empties. A repository then creates about 2 to 4 ad-hoc spaces once, and about none a month after.
+
+The cost: every session of a role reads the role records and request copies of the other sessions of that role that share the space. `nxs prime` still reads only its own record, by its member id (NXS-340), and the request copies are of the repository's own requests, which pm reads anyway. A session's own work stays in the repository space, as before.
+
+*Not taken:* one ad-hoc space per session, RFC 0001's layout, which spends about 150 of the person's 50 spaces a month; an ad-hoc space per working copy, which a container's checkout does not outlive. If agent sessions ever need more spaces than reuse leaves, pm sends manufakt.io the expected number of spaces per person per month, for the owner to weigh against NEX-111.
+
+### Joining the person's account without a scan
+
+pm joins the person's account by NoCentralDB's request without a scan (NoCentralDB RFC 0019), in place of RFC 0001's copied pairing request and response. The copied way stays for a relay that holds no mailbox and for island mode.
+
+**pm asks.** `nxs session request-pairing [--timeout <seconds>]`, run as a pm session that waits to be paired and is signed in, calls the SDK's `request_pairing` with the person's account identity from the sign-in. The SDK fetches the account's mailbox record from the relay, checks it against the identity, seals pm's invitation to the mailbox key and posts it. pm's database was opened as an agent for pairing, so the request asks to be paired as an agent, and the person's device shows it as one (`IncomingPairing::kind`, `PairKind::Agent`). The request lapses after 10 minutes, by the relay's clock.
+
+The SDK keeps an open request in the process that posted it and not on disk, so the command runs until the request is answered, declined or lapsed. It prints JSON lines, one object per line, as `nxs request watch` does (RFC 0009): at once
+
+```json
+{"session":"<session id>","state":"waiting","fingerprint":"<60 digits>","fingerprint_words":["<32 words>"],"until":"2026-12-12T10:50:00Z"}
+```
+
+and once a device of the account accepted,
+
+```json
+{"session":"<session id>","state":"paired","member":null,"invitation":"ncdb-invite-…"}
+```
+
+the shape `nxs session complete-pairing` prints, with `state` added. An agent runs it as a background task and reads the first line while it waits. The session shows the person its fingerprint words in its own conversation with them. When it fails:
+
+| Case | Error code |
+| --- | --- |
+| The person declined | `pairing_declined` |
+| The request lapsed, or `--timeout` ran out (the request is then withdrawn) | `pairing_expired` |
+| The relay holds no mailbox for the account: no device of the account has followed its requests there yet | `not_found`, saying to open the requests on a device of the account once and ask again |
+| The mailbox record does not hold for the identity | `forbidden`, and nothing is sealed |
+| The session is not signed in, or the backend knows no account for the person | `sign_in_required`, or `not_found` saying that a device signs in first and creates the account |
+| A role session, or a pm that is already paired | `validation`: a role session is added by pm; or `conflict` |
+
+**The person accepts.** On a device of the account that syncs through the same stage's relay, `nxs member requests [--decline]` follows the account's mailbox (`pairing_requests`). For each open request it shows the kind, the fingerprint as digits and words, when it lapses, and the two positions the SDK picked; the person types the two words from the session's conversation, and `nxs` pairs the session as an agent (`IncomingPairing::accept`). A wrong word names its position, never a word, and the request stays open. The command needs a terminal and refuses with `validation` without one: the person, not an agent, confirms who joins their account (GENESIS.md, principle 1). It prints the paired member as JSON when it ends, `{member, kind, fingerprint, state: "paired"}`. manufakt.io's browser can accept the same request; how is manufakt.io's.
+
+Only a device that holds the account key can follow the mailbox and accept; NoCentralDB refuses it on an agent. And the relay holds an account's mailbox record only once a device of the account has followed its requests there, so the first request of an account fails with `not_found` until the person has opened `nxs member requests` or manufakt.io's requests once.
+
+**pm joins its spaces.** Pairing an agent adds it to no space in 0.5.0-beta.2; only a paired device joins the spaces where the pairing device is admin. So the device then adds pm as RFC 0001's step 4 has it, `nxs member add <invitation> --role pm`, with the certified invitation `nxs session request-pairing` printed: admin of the repository space, writer of the coordination space, and pm's ad-hoc space with its role record. That invitation still travels as copied text, without a secret, until NoCentralDB lets the accepting device add the agent it paired (requirement R18 below). pm holds its own member key and a certificate from the person's account, never the account key.
+
+**Role sessions** need no pairing. pm adds each as its sub-agent, by the invitation the session hands it, as RFC 0001's "Starting a role session" has it; the session is a writer of the repository space and a reader of its ad-hoc space. To sync through manufakt.io's relay it signs in with a device code of its own (steps 2 to 4), so the person confirms each role session once, and again after 12 hours. Why each signs in itself, and the options for fewer confirmations, are under "Open questions", 3.
+
+*Not taken:* pairing every role session into the person's account as an agent of its own (the person would accept a request for each, and RFC 0001's chain person, pm, coder would go); handing pm's bearer or relay token to the sessions it starts (a secret travelling between sessions, and every grant would carry pm's session name).
+
+### The lifetime of a session member
+
+A session member's certificate does not expire, and NoCentralDB 0.5.0-beta.2 has no members that lapse (RFC 0001, requirement R5). NoCentralDB's owner planned member expiry for Q2 2027 (NOC-395). Until then:
+
+- **A session that ends cleanly removes itself.** `nxs session end` leaves every space its member holds, waits for its last writes, deletes its database and, with this RFC, its sign-in (RFC 0001, "Ending a session's member").
+- **pm removes the role sessions it archives,** with `nxs member remove`, as RFC 0001 has it.
+- **A pm member that died, and a role session pm never archived, stay** until the person removes them by hand with `nxs member remove <member>` on a device that is admin of the space. Nobody can sign as them: their keys died with the container.
+- **Their sign-in ends on its own.** A dead session's broker grant ends 12 hours after its confirmation at the latest, so a stale member cannot reach manufakt.io's relay for longer, even if a copy of its files survived.
+
+**Finding stale session members.** `nxs member list --sessions` lists the members of the repository space that are sessions: pm (`agent`) and role sessions (`subAgent`). For each it gives, beside RFC 0001's row:
+
+- `added`: when the member that added it wrote its `spaceMember` record;
+- `session_name`: the name its sign-in showed on the broker's page, the same name `<issuer>/oidc/agents` lists, so the person can match a member with a grant;
+- `stale`: why it may be stale, or `null` when nothing says so: `ticket_done` when the ticket of its role record is done, `replaced` for a pm member when a later pm member was added to the same space. The session that runs the command is never marked.
+
+`nxs` cannot tell whether a session still runs: NoCentralDB does not say who wrote last (requirement R6), and a session that writes a heartbeat into a shared space would fill its log. So `stale` is a hint for the person, and `nxs` removes nothing on its own. The two fields come from the `spaceMember` record, which gains `added` and `session_name`; the member that adds a session writes them in the same step, and a session's `session_name` is the one its first `nxs sign-in --device` sent, which the session writes into its own record's copy in the repository space once it signs in (it is a writer there). Records written before this RFC have neither, and show `null`.
+
+*Not taken:* a heartbeat record each session updates on sync (it writes to the shared log on every sync of every session); a flag that removes every stale member at once (the hint can be wrong, and a removal cannot be undone by the session it cuts off).
+
+### What is built now, and what waits
+
+**Built now,** on NoCentralDB 0.5.0-beta.2, CEN-72 and MAN-63:
+
+- `nxs sign-in --device` and `--wait`, the session's sign-in file and its serialized refresh, `signed_in_until` in `nxs sync --status`, and `nxs sign-out` as a session;
+- the session's relay function on manufakt.io's relay;
+- `nxs session request-pairing`, and `nxs member requests` on the person's device;
+- `nxs member list --sessions` with `added`, `session_name` and `stale`, and the two new fields of `spaceMember`.
+- one ad-hoc space per role, reused by its sessions, on every relay, and `nxs member remove` keeping the ad-hoc space it empties.
+
+**Waits for the owner's answers below:** the admission function for pm's ad-hoc spaces (question 4), and whether role sessions sign in each (question 3).
+
+**Waits for others:**
+
+- **Member expiry (NOC-395, NoCentralDB R5).** Once a member can be added with an expiry or a lease, `nxs member add` gives session members one, and a session renews it while it runs; then a dead session lapses on its own, and `nxs member list --sessions` and the manual removal become a fallback. How the lease maps to the 12-hour sign-in is designed when NoCentralDB's RFC for NOC-395 is decided, as a change to this RFC.
+- **manufakt.io's relay on `ncdb-relay` 0.5** (a manufakt.io ticket), before pm's ad-hoc spaces are relied on there.
+- **An agent paired through the mailbox lands in spaces (R18).** Until then, pm's certified invitation is copied to the device once.
+- **A grant pm hands on to the sessions it starts** (future work). It would let the person confirm once per pm instead of once per session, but handing a grant down to sub-sessions changes the broker's security model, so it needs an owner decision and a central-infra ticket, requested the way CEN-72 was. Not now (central-infra).
+
+Creating repository and coordination spaces from a session stays out of scope: it needs an admission path for a session that this RFC does not design.
+
+### Public surfaces this RFC brings
+
+- **Commands:** `nxs sign-in --device [--stage prod|staging]`, `nxs sign-in --device --wait [--timeout <seconds>]`, `nxs session request-pairing [--timeout <seconds>]`, `nxs member requests [--decline]`, `nxs member list --sessions`; `nxs sign-out` and `nxs session end` as a session also remove its sign-in.
+- **JSON output:** `nxs sign-in --device` (`stage`, `session`, `state: "waiting"`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_at`); with `--wait` (`stage`, `session`, `state: "signed_in"`, `signed_in_until`, `account_identity`); `nxs session request-pairing`, JSON lines (`session`, `state: "waiting"`, `fingerprint`, `fingerprint_words`, `until`; then `session`, `state: "paired"`, `member`, `invitation`); `nxs member requests` (`member`, `kind`, `fingerprint`, `state`); `nxs member list --sessions` (RFC 0001's row, plus `added`, `session_name`, `stale`); `nxs sync --status` as a session gains `signed_in_until`, `null` for a device and for a session not signed in.
+- **Error codes:** `sign_in_denied`, `sign_in_expired`, `pairing_declined`, `pairing_expired`; and `sign_in_required`, `forbidden`, `not_found`, `conflict` and `validation` in the cases above.
+- **Library seam:** `Engine::request_pairing`, a stream of the same events `nxs session request-pairing` prints, and `Engine::pairing_requests`, the open requests on a device of the account with their accept and decline, so manufakt.io need not reach the SDK for them (the decision on CLI and library parity stays in force). The device-code sign-in stays in `nxs`, as RFC 0001's sign-in does, and reaches the seam through `Engine::with_relay`.
+- **Stored formats:** `sessions/<session id>/sign-in.keys` and `sign-in.lock`; `[manufaktio] stage` and `signed_in_until` in a session's `member.toml`; the fields `added` and `session_name` of `spaceMember`, an additive change of the model; the session name `nxs` sends, `nxs session <role>[ <ticket>] on <host>`.
+
+### Changes to the decided RFCs
+
+Once this RFC is decided, RFC 0001 changes in these places, each rewritten in a follow-up of its own as a decided RFC changes (`docs/rfc/README.md`, "How a decided RFC changes"):
+
+- **"Sync", "Agent sessions on manufakt.io's relay":** the open paragraph and its reference to CEN-58 and NXS-404 give way to this RFC's design: a session signs in with a device code through `nexus-flow-agent` (CEN-72), and its relay function and backend calls are those of a device, with the session's bearer (MAN-63).
+- **"Sync", "Signing in to manufakt.io":** "A machine without a browser has no way to sign in: the broker offers no device authorization grant to any client" becomes true of devices only; the broker offers the grant to `nexus-flow-agent`, for agent sessions. The *Not taken* on a device flow stays for devices.
+- **"Sync", the table of stages:** a row for the session's client, `nexus-flow-agent` on both stages.
+- **"Starting pm":** steps 1 to 3 gain the request without a scan through manufakt.io's relay (`nxs sign-in --device`, `nxs session request-pairing`, `nxs member requests`); the copied request and response stay for a relay without a mailbox and for island mode. "The person acts once per pm, when pm is paired, and never per session" (under "Members") changes to say that on manufakt.io's relay the person also confirms each session's sign-in, if question 3 is answered so.
+- **"The role record":** `spaceMember` gains `added` and `session_name`.
+- **"Ending a session's member":** `nxs session end` also removes the session's sign-in, and `nxs member list --sessions` helps the person find the members a dead session left behind until R5.
+- **"Roles in a space", "Starting a role session", "The role record" and "Ending a session's member":** one ad-hoc space per role in the repository, plus one for pm, reused by every session of that role, in place of one per session; pm creates a role's space only for the repository's first session of that role, and `nxs member remove` keeps the ad-hoc space it empties (in place of NXS-372's deletion). The reason is the person's ceiling of 50 spaces (NEX-111, MAN-44).
+- **"The local data on disk":** `sessions/<session id>/` gains `sign-in.keys` and `sign-in.lock`, and `member.toml` the session's `[manufaktio]` table.
+- **"Public surfaces this RFC brings":** the commands, JSON fields, error codes, seam symbols and stored formats above.
+- **"What nexus-flow needs from NoCentralDB":** R5 names NOC-395 and its plan for Q2 2027, and R18 joins the requests.
+- **"What it does not do":** "A machine without a browser cannot sign in to manufakt.io" and "A session does not sync through manufakt.io's relay yet" are rewritten to this RFC's limits.
+
+### What nexus-flow needs from NoCentralDB, central-infra and manufakt.io
+
+**Met:**
+
+- **A request without a scan** (NoCentralDB RFC 0019, 0.5.0-beta.2): `Account::request_pairing` on a database waiting to be paired, `Account::pairing_requests` with `IncomingPairing::accept` and `decline` on a device that holds the account key, a fingerprint as 60 digits and 32 words, two positions per request, and a lifetime of 10 minutes. The request of a database opened as an agent for pairing carries its kind, and the device pairs it as an agent.
+- **A device-code client for agent sessions** (central-infra, CEN-72): `nexus-flow-agent`, scope `app:api`, `session_name`, codes of 10 minutes, rotating refresh tokens capped at 12 hours, grants listed and revocable at `<issuer>/oidc/agents`.
+- **Revoking a grant from the session** (central-infra): `POST <issuer>/oidc/token/revocation` (RFC 7009) takes `nexus-flow-agent`'s refresh token without a client secret. That it ends the whole grant is expected, not yet verified; central-infra adds a test once `nxs sign-out` uses it.
+- **The backend takes the session's bearer** (manufakt.io, MAN-63, on staging): `relayApi.token`, `relayApi.admission` and `relayApi.accountIdentity`.
+- **Admissions for pm's ad-hoc spaces** (manufakt.io): `relayApi.admission` gives a `nexus-flow-agent` bearer the person's admission, and the relay admits pm's ad-hoc spaces under it, since pm creates them under the person's identity. manufakt.io's admission sets a ceiling of 50 spaces the identity may ever create, and lasts 30 days (MAN-44).
+
+**Requests:**
+
+- **R5. Members that lapse** (RFC 0001), now NoCentralDB's NOC-395, planned for Q2 2027.
+- **R18. An agent paired through the mailbox lands in spaces.** Either the accepting device can add the agent it paired to its spaces with a role, or it receives the agent's certified invitation, so that pm's invitation need not be copied to the device. At 0.5.0-beta.2, pairing an agent adds it to no space, and `PairedThroughRelay` gives the device no invitation.
+- **A request that outlives its process** (NoCentralDB). The SDK keeps an open pairing request in memory, so `nxs session request-pairing` must run until it is answered. Not needed to build this RFC; it would let the command return and a later one wait.
+- **manufakt.io's relay pin moves to `ncdb-relay` 0.5** (manufakt.io): its relay runs `ncdb-relay` 0.4.0-beta.2, and this RFC's reading of how the relay takes pm's agent certificate is that of 0.5.0-beta.2. Whether a 0.4 relay accepts a 0.5 client is asked of NoCentralDB.
+
+## What it does not do
+
+- **A session cannot sign in without the person.** Every sign-in needs the person to confirm a code within 10 minutes, and again after 12 hours. A session that runs for days asks twice a day.
+- **The code reaches the person through the session's conversation.** `nxs` does not deliver it. A session that cannot show text to the person cannot sign in.
+- **A copy of `sign-in.keys` signs in as the session** until the cap or a revocation. Only the file's permissions protect it in a container, as they protect `member.keys`.
+- **A process that dies in the middle of a refresh can end the sign-in.** When the broker has rotated the refresh token but the new one was not written yet, the next refresh presents the old one, the broker revokes the chain, and the session must sign in again.
+- **`signed_in_until` is an estimate** by the session's clock. The broker's refusal is what ends the sign-in.
+- **A revocation from the session is expected, not verified, to end the whole grant** until central-infra's test for `nexus-flow-agent` runs. A revocation that fails leaves the grant until its 12-hour cap.
+- **A revocation is not immediate.** After the person or the session revokes a grant, the session keeps the access token it holds for up to 5 minutes and a relay token for up to 900 seconds. How long manufakt.io's relay keeps an open connection after its token ends is manufakt.io's.
+- **pm's certified invitation is still copied once** to the device, until R18.
+- **The first request of an account needs a device that has followed the mailbox.** Until a device of the account has opened its requests on manufakt.io's relay, the relay holds no mailbox, and the request fails with `not_found`.
+- **`nxs session request-pairing` runs until it is answered,** up to 10 minutes, because the SDK keeps the request in memory.
+- **On manufakt.io's relay, pm's agent certificate is read as `ncdb-relay` 0.5 reads it only once manufakt.io's relay pin moves to 0.5.** Until then its relay runs 0.4.0-beta.2, and whether that relay accepts a 0.5 client and pm's genesis is not known.
+- **pm's ad-hoc spaces spend the person's lifetime ceiling.** Every genesis under the person's identity counts against their 50 spaces, for good, shared with their own spaces. Reuse keeps pm to a few per repository, but a person with many repositories and roles can still reach the ceiling; then pm's next ad-hoc space, and every space the person creates, stays refused, reported by `nxs sync` as `refused` with `not_allowed`.
+- **Sessions of one role share an ad-hoc space,** so each reads the role records and request copies of the others.
+- **Stale members stay until someone removes them,** until NOC-395. `nxs member list --sessions` gives hints, not certainty: it cannot see whether a session still runs.
+- **Sessions do not create repository or coordination spaces** on manufakt.io's relay.
+- **The cloud environment must allow the broker, the backend and the relay.** Where its network does not, the session has no way to sign in, and stays on another relay or in island mode.
+
+## Migration
+
+Nothing to migrate. A session's sign-in is new and lives in its own folder, which dies with the container. `spaceMember` gains two optional fields, an additive change of the model; records written before read them as `null`. Developers' devices keep signing in as before.
+
+## Open questions
+
+1. **The sign-in commands' shape.** (a) Two steps, `nxs sign-in --device` printing the code and returning, `--wait` polling: an agent sees the code before the wait. (b) One command printing JSON lines, the code first and the result last, run as a background task: one command, but every framework must read a running task's output. **Recommendation: (a),** as `nxs device join --request` and `--answer` do.
+2. **Where the tokens live.** (a) `sign-in.keys` in the session's folder, readable by its user alone. (b) Inside `member.keys`: one file, but its format is the SDK's. (c) Only in a `nxs sync --watch` process that other commands ask: no file, but every command then needs that process. **Recommendation: (a).**
+3. **How role sessions sign in.** (a) Each signs in with its own device code: the person confirms every role session, and again after 12 hours, and each has a grant of its own that the person can revoke. (b) Role sessions do not sync through manufakt.io's relay for now: no confirmations, but a member database syncs through one relay, so a repository on manufakt.io's relay then has no role sessions. (c) Ask central-infra for a grant pm can hand on to the sessions it starts, such as a token exchange for sub-sessions: one confirmation per pm, a new design at central-infra first. **Recommendation: (a).** central-infra does not offer (c) now: handing a grant down to sub-sessions changes its security model, so (c) is future work that needs an owner decision and a central-infra ticket, requested the way CEN-72 was ("What is built now, and what waits").
+4. **Admissions for pm's ad-hoc spaces.** (a) pm fetches an admission from `relayApi.admission` with its bearer, for the person's account identity; manufakt.io gives it the person's admission, and the relay admits the spaces pm creates under that identity ("Admissions for pm's ad-hoc spaces"). (b) The person's device creates each role's ad-hoc space: no admission for pm, and with one space per role the person acts only for a repository's first session of each role, but pm cannot start a session of a new role on its own, and RFC 0001's "Starting a role session" changes. (c) No ad-hoc spaces on manufakt.io's relay: then no role session there can read its role record. **Recommendation: (a).**
+5. **The accepting side in `nxs`.** (a) `nxs member requests` in a terminal, as above. (b) Only manufakt.io's browser accepts: nothing to build in `nxs`, but a developer who uses `nxs` alone cannot pair pm through the relay. **Recommendation: (a).**
+6. **Stale session members.** (a) `nxs member list --sessions` with `added`, `session_name` and the hint `stale`, and removal by hand. (b) The same, plus `nxs member remove --stale`, which removes every member with a hint. (c) Only RFC 0001's `nxs member list`. **Recommendation: (a):** a hint can be wrong, and the person should look at each.
+7. **`nxs sign-in --device` outside a session.** (a) Refused: the client is for agent sessions, and a developer's device signs in through its browser. (b) Allowed on a headless developer machine as well: a sign-in for a server, but its refresh token would then need the key store or a file, and the confirm page would name a device as a session. **Recommendation: (a).**
+
+## Decisions
+
+## History
+
+- 2026-12-12: published as a draft in #476.
