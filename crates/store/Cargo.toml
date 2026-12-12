@@ -36,6 +36,14 @@ jiff = { version = "=1.0.3", default-features = false, features = ["std", "tzdb-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ncdb-relay-server.workspace = true
 
+# The store's clock and the sleep between a wait's polls in the browser (`clock`, NXS-398): the
+# global's `Date.now()`, `performance.now()` and `setTimeout`, at the versions the SDK pins for
+# wasm32.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { version = "=0.3.107", default-features = false, features = ["std"] }
+wasm-bindgen = { version = "=0.2.130", default-features = false, features = ["std"] }
+wasm-bindgen-futures = { version = "=0.4.80", default-features = false, features = ["std"] }
+
 # The test helpers the crates above the store use for members nexus-flow cannot start yet
 # (`testing`); never enabled in a build that ships. The store's own tests have them without it.
 [features]
