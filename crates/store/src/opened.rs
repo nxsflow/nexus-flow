@@ -31,8 +31,10 @@ use crate::data_dir::DataDir;
 use crate::device::RelayUrl;
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::RunAs;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::open::open_db;
 use crate::open::{
-    open_db, open_device, open_in, open_member, open_member_through, DeviceKeys, InitError, Network,
+    open_device, open_in, open_member, open_member_through, DeviceKeys, InitError, Network,
 };
 use crate::repo_root::RepoRoot;
 use crate::space_kind::{self, SpaceKind, WrongSpace};
@@ -217,6 +219,7 @@ impl Opened {
         self.marked.retain(|(held, _)| held != id);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     /// The same spaces and checkout, open on the database `db` of another member, which syncs
     /// through `relay`: what a run of the move writes through as its migration member
     /// (`crate::migration::run`).
@@ -340,6 +343,7 @@ pub(crate) async fn repository_on(
     on_repository(member, &root, config, kinds).await
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// [`repository`], syncing through `relay` instead of the relay the device's settings name, such
 /// as a run's own relay on loopback (`crate::migration::run`).
 pub(crate) async fn repository_through(
