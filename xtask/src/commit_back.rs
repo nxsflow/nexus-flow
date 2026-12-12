@@ -277,3 +277,7 @@ fn restore(root: &Path, error: anyhow::Error) -> anyhow::Error {
 #[cfg(test)]
 #[path = "commit_back_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "commit_back_relay_tests.rs"]
+mod relay_tests;

@@ -6,6 +6,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+/// The ncdb-relay version the lock of a new [`Repo`] pins.
+pub const RELAY: &str = "0.5.0-beta.2";
+
 pub struct Repo {
     dir: tempfile::TempDir,
 }
@@ -22,7 +25,8 @@ fn fragment_body(kind: &str) -> &'static str {
 
 impl Repo {
     /// A repository on `main` whose first commit holds a workspace at `workspace_version`, a
-    /// lock with one inheriting member, `changes/README.md` and an empty release index.
+    /// lock with one inheriting member and ncdb-relay at [`RELAY`], `changes/README.md` and an
+    /// empty release index.
     pub fn new(workspace_version: &str) -> Self {
         let repo = Repo {
             dir: tempfile::tempdir().unwrap(),
@@ -51,7 +55,9 @@ impl Repo {
         repo.write(
             "Cargo.lock",
             &format!(
-                "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"{workspace_version}\"\n"
+                "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"{workspace_version}\"\n\n\
+                 [[package]]\nname = \"ncdb-relay\"\nversion = \"{RELAY}\"\nsource = \
+                 \"registry+https://github.com/rust-lang/crates.io-index\"\n"
             ),
         );
         repo.write("changes/README.md", "# not a fragment\n");
@@ -99,6 +105,17 @@ impl Repo {
 
     pub fn exists(&self, path: &str) -> bool {
         self.root().join(path).exists()
+    }
+
+    /// Pin ncdb-relay at `version` in the working tree's `Cargo.lock`.
+    pub fn pin_relay(&self, version: &str) {
+        let lock = self.read("Cargo.lock");
+        let at = lock.find("name = \"ncdb-relay\"\nversion = \"").unwrap() + 31;
+        let end = at + lock[at..].find('"').unwrap();
+        self.write(
+            "Cargo.lock",
+            &format!("{}{version}{}", &lock[..at], &lock[end..]),
+        );
     }
 
     pub fn remove(&self, path: &str) {

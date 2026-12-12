@@ -14,6 +14,7 @@
 
 use anyhow::{bail, Context, Result};
 
+use crate::relay::Relay;
 use crate::release_version::{self, Version};
 
 /// The ring an entry was published on.
@@ -29,6 +30,8 @@ pub struct Entry {
     pub version: Version,
     pub ring: Ring,
     pub date: String,
+    /// The relay it needs (NXS-445); entries indexed before NXS-445 have none.
+    pub relay: Option<Relay>,
 }
 
 /// Parse the index and check every entry.
@@ -73,6 +76,7 @@ fn entry(raw: &serde_json::Value) -> Result<Entry> {
         version,
         ring,
         date: field("date")?.to_owned(),
+        relay: None,
     })
 }
 
