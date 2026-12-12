@@ -31,6 +31,7 @@ pub use nexus_flow_migrate::report::{
     Counts as MigrationCounts, MigrationReport, Report as MigrationReportEntry,
     ReportState as MigrationReportState, WorkspaceInfo as MigrationWorkspace,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_migrate::verify::Mismatch as MigrationMismatch;
 pub use nexus_flow_store::config::{ConfigError, Problem};
 pub use nexus_flow_store::coordination::JoinError;
