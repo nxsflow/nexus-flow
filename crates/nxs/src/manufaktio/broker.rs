@@ -1,7 +1,8 @@
 //! central-infra's broker (RFC 0001, "Sync", **Signing in to manufakt.io.**): its endpoints from
 //! the issuer's discovery document, the authorization code flow with PKCE (S256) through the
 //! system browser and a loopback redirect to `http://127.0.0.1:<any free port>/callback`
-//! (RFC 8252), the refresh of an access token, and the revocation of a refresh token.
+//! (RFC 8252), the refresh of an access token, and the revocation of a refresh token. A session
+//! signs in with the device authorization grant instead (RFC 8628; [`super::device_code`]).
 
 use std::fmt;
 use std::io::{BufRead, BufReader, Write};
@@ -50,6 +51,9 @@ pub struct Endpoints {
     pub token_endpoint: String,
     #[serde(default)]
     pub revocation_endpoint: Option<String>,
+    /// Where a session asks for a device code (RFC 8628); `None` at a broker that offers none.
+    #[serde(default)]
+    pub device_authorization_endpoint: Option<String>,
 }
 
 /// The tokens the token endpoint gave.
@@ -58,6 +62,9 @@ pub struct Tokens {
     pub access_token: String,
     #[serde(default)]
     pub refresh_token: Option<String>,
+    /// How long the access token lasts, in seconds.
+    #[serde(default)]
+    pub expires_in: Option<u64>,
 }
 
 /// The endpoints of `stage`'s broker.
@@ -124,12 +131,22 @@ pub fn sign_in(
 /// A new access token for `refresh`, and the refresh token that replaces it when the broker
 /// rotates it. A refresh token the broker no longer takes is [`BrokerError::Refused`].
 pub fn refresh(stage: &Stage, endpoints: &Endpoints, refresh: &str) -> Result<Tokens, BrokerError> {
+    refresh_as(stage, endpoints, &stage.client_id, refresh)
+}
+
+/// [`refresh`] as the client `client_id`, such as a session's `nexus-flow-agent`.
+pub fn refresh_as(
+    stage: &Stage,
+    endpoints: &Endpoints,
+    client_id: &str,
+    refresh: &str,
+) -> Result<Tokens, BrokerError> {
     token(
         endpoints,
         &[
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh),
-            ("client_id", &stage.client_id),
+            ("client_id", client_id),
             ("resource", &stage.resource),
         ],
     )
@@ -138,17 +155,22 @@ pub fn refresh(stage: &Stage, endpoints: &Endpoints, refresh: &str) -> Result<To
 /// Revokes `refresh` at the broker, where the broker has a revocation endpoint and can be
 /// reached; a revocation that fails is not an error, since the token leaves the key store anyway.
 pub fn revoke(stage: &Stage, endpoints: &Endpoints, refresh: &str) {
+    revoke_as(endpoints, &stage.client_id, refresh)
+}
+
+/// [`revoke`] as the client `client_id` (RFC 7009), with no client secret.
+pub fn revoke_as(endpoints: &Endpoints, client_id: &str, refresh: &str) {
     if let Some(endpoint) = &endpoints.revocation_endpoint {
         let _ = ureq::post(endpoint).send_form(&[
             ("token", refresh),
             ("token_type_hint", "refresh_token"),
-            ("client_id", &stage.client_id),
+            ("client_id", client_id),
         ]);
     }
 }
 
-/// Posts `form` to the token endpoint.
-fn token(endpoints: &Endpoints, form: &[(&str, &str)]) -> Result<Tokens, BrokerError> {
+/// Posts `form` to the token endpoint. An OAuth error is [`BrokerError::Refused`] with its code.
+pub(super) fn token(endpoints: &Endpoints, form: &[(&str, &str)]) -> Result<Tokens, BrokerError> {
     match ureq::post(&endpoints.token_endpoint).send_form(form) {
         Ok(response) => super::json(response).map_err(BrokerError::Unreachable),
         Err(ureq::Error::Status(400 | 401, response)) => {

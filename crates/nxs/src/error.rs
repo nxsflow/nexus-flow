@@ -55,6 +55,10 @@ pub enum Kind {
     /// The device must sign in to manufakt.io again before its relay takes its changes: run
     /// `nxs sign-in` (RFC 0001, "When the sign-in lapses"; NXS-403).
     SignInRequired,
+    /// The person cancelled a session's sign-in on the broker's page (RFC 0011).
+    SignInDenied,
+    /// A session's device code ended, or none waits: run `nxs sign-in --device` again (RFC 0011).
+    SignInExpired,
     /// This member may not do it, such as a member that is not an admin adding or removing one.
     Forbidden,
     /// What the command names does not exist, such as a member that is not one.
@@ -128,6 +132,8 @@ impl Kind {
             Kind::Timeout => "timeout",
             Kind::Refused => "refused",
             Kind::SignInRequired => "sign_in_required",
+            Kind::SignInDenied => "sign_in_denied",
+            Kind::SignInExpired => "sign_in_expired",
             Kind::Forbidden => "forbidden",
             Kind::NotFound => "not_found",
             Kind::NoFreeTag => "no_free_tag",

@@ -73,7 +73,13 @@ impl Setup {
 
     /// Runs `nxs <args>` as the session.
     fn session(&self, args: &[&str]) -> Outcome {
-        run(&self.host, &self.base, &self.repo, Some(&self.session), args)
+        run(
+            &self.host,
+            &self.base,
+            &self.repo,
+            Some(&self.session),
+            args,
+        )
     }
 
     /// Runs `nxs <args>` as the device.
@@ -174,9 +180,13 @@ fn device_asks_for_a_code_as_nexus_flow_agent_and_prints_it_without_the_device_c
             && at("verification_uri_complete") < at("expires_at"),
         "{text}"
     );
-    assert!(!text.contains("device"), "the device code was printed: {text}");
+    let device_code = s.fake.state.lock().unwrap().device_codes_given();
+    assert!(
+        !text.contains(&format!("\"{device_code}\"")),
+        "the device code was printed: {text}"
+    );
     let keys = fs::read_to_string(s.sign_in_keys()).expect("sign-in.keys");
-    assert!(keys.contains("device"), "{keys}");
+    assert!(keys.contains(&device_code), "{keys}");
     assert!(s.folder().join("sign-in.lock").is_file());
     #[cfg(unix)]
     {
@@ -214,7 +224,10 @@ fn device_without_a_session_is_refused_with_validation() {
 
     assert_eq!(err["kind"], "validation");
     let msg = err["msg"].as_str().unwrap();
-    assert!(msg.contains("nxs sign-in") && msg.contains("browser"), "{msg}");
+    assert!(
+        msg.contains("nxs sign-in") && msg.contains("browser"),
+        "{msg}"
+    );
     assert!(s.fake.state.lock().unwrap().device_requests.is_empty());
 }
 
@@ -222,7 +235,12 @@ fn device_without_a_session_is_refused_with_validation() {
 fn device_is_refused_with_conflict_while_another_relay_is_set() {
     let _env = env();
     let s = Setup::new("sign-in-device-conflict");
-    ok(&s.session(&["sync", "--relay", "wss://relay.example.org/team", "--status"]));
+    ok(&s.session(&[
+        "sync",
+        "--relay",
+        "wss://relay.example.org/team",
+        "--status",
+    ]));
 
     let err = error(&s.session(&["sign-in", "--device", "--stage", "staging"]));
 
@@ -257,15 +275,21 @@ fn wait_polls_until_the_person_confirms_slows_down_and_keeps_the_tokens() {
     s.fake.state.lock().unwrap().known = Known::Identity(identity.clone());
     ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
     let device_code = s.fake.state.lock().unwrap().device_codes_given();
-    s.fake.state.lock().unwrap().device_answers =
-        ["authorization_pending", "slow_down", "authorization_pending"].into();
+    s.fake.state.lock().unwrap().device_answers = [
+        "authorization_pending",
+        "slow_down",
+        "authorization_pending",
+    ]
+    .into();
     let before = s.host.now_secs();
 
     let out = s.session(&["sign-in", "--device", "--wait"]);
 
     let printed = ok(&out);
     assert_eq!(s.host.slept(), vec![5, 5, 10, 10]);
-    let polls = s.fake.token_requests_of("urn:ietf:params:oauth:grant-type:device_code");
+    let polls = s
+        .fake
+        .token_requests_of("urn:ietf:params:oauth:grant-type:device_code");
     assert_eq!(polls.len(), 4);
     for poll in &polls {
         assert_eq!(poll["client_id"], "nexus-flow-agent");
@@ -315,7 +339,10 @@ fn wait_polls_until_the_person_confirms_slows_down_and_keeps_the_tokens() {
         "{member}"
     );
     let status = ok(&s.session(&["sync", "--status"]));
-    assert_eq!(status["signed_in_until"], rfc3339(confirmed + 12 * 3600).as_str());
+    assert_eq!(
+        status["signed_in_until"],
+        rfc3339(confirmed + 12 * 3600).as_str()
+    );
     let device = ok(&s.device(&["sync", "--status"]));
     assert!(device["signed_in_until"].is_null(), "{device}");
 }
@@ -359,7 +386,13 @@ fn wait_reports_an_ended_code_as_sign_in_expired() {
     let err = error(&s.session(&["sign-in", "--device", "--wait"]));
 
     assert_eq!(err["kind"], "sign_in_expired");
-    assert!(err["msg"].as_str().unwrap().contains("nxs sign-in --device"), "{err}");
+    assert!(
+        err["msg"]
+            .as_str()
+            .unwrap()
+            .contains("nxs sign-in --device"),
+        "{err}"
+    );
     assert!(!s.sign_in_keys().exists());
 }
 
@@ -385,7 +418,10 @@ fn wait_without_a_code_is_sign_in_expired() {
     let err = error(&s.session(&["sign-in", "--device", "--wait"]));
 
     assert_eq!(err["kind"], "sign_in_expired");
-    assert!(s.fake.token_requests_of("urn:ietf:params:oauth:grant-type:device_code").is_empty());
+    assert!(s
+        .fake
+        .token_requests_of("urn:ietf:params:oauth:grant-type:device_code")
+        .is_empty());
 }
 
 #[test]
@@ -398,7 +434,10 @@ fn wait_reports_a_person_who_is_not_a_member_of_manufaktio_as_forbidden() {
     let err = error(&s.session(&["sign-in", "--device", "--wait"]));
 
     assert_eq!(err["kind"], "forbidden");
-    assert!(err["msg"].as_str().unwrap().contains("manufaktio:member"), "{err}");
+    assert!(
+        err["msg"].as_str().unwrap().contains("manufaktio:member"),
+        "{err}"
+    );
 }
 
 #[test]

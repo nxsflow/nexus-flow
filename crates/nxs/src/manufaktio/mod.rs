@@ -9,12 +9,15 @@
 use std::fmt;
 use std::io;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 pub mod backend;
 pub mod broker;
+pub mod device_code;
 mod keystore;
 mod pkce;
 pub mod relay;
+pub mod session;
 pub mod tokens;
 
 /// The values of one manufakt.io stage (RFC 0001, "Sync", the table of stages).
@@ -85,6 +88,40 @@ pub trait Host: Send + Sync {
     fn keep_refresh_token(&self, stage: &str, token: &str) -> Result<(), KeyStoreError>;
     /// Removes the refresh token of the sign-in to `stage` from the key store.
     fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError>;
+    /// The time now, by the machine's clock.
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+    /// Waits `duration`, as a session waits between two polls of the broker.
+    fn sleep(&self, duration: Duration) {
+        std::thread::sleep(duration)
+    }
+    /// The machine's host name, which a session's name on the broker's confirm page shows.
+    fn host_name(&self) -> String {
+        system_host_name()
+    }
+}
+
+/// The host name from the environment or the kernel; `unknown` when neither says.
+fn system_host_name() -> String {
+    let from_env = std::env::var("HOSTNAME").ok();
+    let from_file = || {
+        ["/proc/sys/kernel/hostname", "/etc/hostname"]
+            .iter()
+            .find_map(|file| std::fs::read_to_string(file).ok())
+    };
+    let from_command = || {
+        std::process::Command::new("hostname")
+            .output()
+            .ok()
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+    };
+    from_env
+        .or_else(from_file)
+        .or_else(from_command)
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "unknown".to_owned())
 }
 
 /// The machine `nxs` runs on: RFC 0001's stages, the system browser, and the platform's key store

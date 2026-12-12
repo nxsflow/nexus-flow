@@ -226,7 +226,12 @@ impl FakeHost {
     }
 
     pub fn slept(&self) -> Vec<u64> {
-        self.sleeps.lock().unwrap().iter().map(Duration::as_secs).collect()
+        self.sleeps
+            .lock()
+            .unwrap()
+            .iter()
+            .map(Duration::as_secs)
+            .collect()
     }
 
     pub fn refresh_token_of(&self, stage: &str) -> Option<String> {

@@ -331,6 +331,32 @@ pub fn set_session_relay(
     Ok(sync::set_session_relay(&options.data, session, relay)?)
 }
 
+/// Records the running session `session`'s sign-in to manufakt.io at `stage`, in its folder in the
+/// data directory `options` names: its relay becomes `relay`, the stage's, and its sign-in ends at
+/// `signed_in_until`, in seconds since the Unix epoch (RFC 0011, "Signing in with a device code").
+/// A session that is not running is refused, naming it, and nothing is written.
+pub fn set_session_manufaktio(
+    options: &Options,
+    session: &SessionId,
+    stage: &str,
+    relay: &RelayUrl,
+    signed_in_until: u64,
+) -> Result<(), Error> {
+    Ok(sync::set_session_manufaktio(
+        &options.data,
+        session,
+        stage,
+        relay,
+        signed_in_until,
+    )?)
+}
+
+/// Removes the running session `session`'s sign-in to manufakt.io from its folder in the data
+/// directory `options` names; its relay is kept. A session that is not running is refused.
+pub fn clear_session_manufaktio(options: &Options, session: &SessionId) -> Result<(), Error> {
+    Ok(sync::clear_session_manufaktio(&options.data, session)?)
+}
+
 /// Sets the relay of the member a command runs as, as [`Engine::open`] selects it: the session's
 /// when `NXS_SESSION` names one, with [`set_session_relay`], otherwise the device's, with
 /// [`set_relay`], in the data directory from the environment.
