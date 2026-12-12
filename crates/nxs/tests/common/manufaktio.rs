@@ -1,20 +1,22 @@
 //! A fake manufakt.io for the tests of `nxs sign-in` and `nxs sync` on manufakt.io's relay
 //! (RFC 0001, "Sync"; NXS-403): one loopback HTTP server that plays both central-infra's broker
-//! (OpenID discovery, `/authorize` with PKCE, `/token`, `/revoke`) and manufakt.io's backend
+//! (OpenID discovery, `/authorize` with PKCE, the device authorization grant of RFC 8628 at
+//! `/oidc/device/auth` (NXS-457), `/token`, `/revoke`) and manufakt.io's backend
 //! (JSON-RPC 2.0 at `/api`: `relayApi.token`, `relayApi.admission`, `relayApi.accountIdentity`),
-//! and a [`FakeHost`] whose key store is in memory and whose "browser" follows the broker's
-//! redirect to `nxs`'s loopback callback.
+//! and a [`FakeHost`] whose key store is in memory, whose "browser" follows the broker's
+//! redirect to `nxs`'s loopback callback, and whose clock moves only when `nxs` sleeps on it.
 //!
 //! A relay token the backend gives is accepted by the gate it was given, so a relay that checks
 //! the token sees only tokens the backend issued.
 
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use nexus_flow_facade::testing::gate::Gate;
@@ -56,10 +58,29 @@ pub struct State {
     /// Every backend call: its method and the bearer token it carried.
     pub calls: Vec<(String, String)>,
     pub revoked: Vec<String>,
+    /// Every revocation request, as its form.
+    pub revocations: Vec<BTreeMap<String, String>>,
+    /// Every device authorization request, as its form.
+    pub device_requests: Vec<BTreeMap<String, String>>,
+    /// What the broker answers to the polls of a device code, one per poll: `tokens`, or an
+    /// OAuth error such as `authorization_pending`. Once it is empty, a poll gets tokens.
+    pub device_answers: VecDeque<&'static str>,
+    /// How long a device code lasts, in seconds.
+    pub device_expires_in: u64,
+    /// Whether the discovery document names no device authorization endpoint.
+    pub no_device_grant: bool,
     codes: BTreeMap<String, String>,
+    device_codes: BTreeSet<String>,
     access: BTreeSet<String>,
     refresh: BTreeSet<String>,
     next: u64,
+}
+
+impl State {
+    /// The device code the broker gave last.
+    pub fn device_codes_given(&self) -> String {
+        self.device_codes.iter().last().cloned().unwrap_or_default()
+    }
 }
 
 /// The fake broker and backend.
@@ -95,7 +116,13 @@ impl Manufaktio {
             token_requests: Vec::new(),
             calls: Vec::new(),
             revoked: Vec::new(),
+            revocations: Vec::new(),
+            device_requests: Vec::new(),
+            device_answers: VecDeque::new(),
+            device_expires_in: 600,
+            no_device_grant: false,
             codes: BTreeMap::new(),
+            device_codes: BTreeSet::new(),
             access: BTreeSet::new(),
             refresh: BTreeSet::new(),
             next: 0,
@@ -135,6 +162,17 @@ impl Manufaktio {
         self.state.lock().unwrap().access.clear();
     }
 
+    /// Every token request of `grant_type`, as its form.
+    pub fn token_requests_of(&self, grant_type: &str) -> Vec<BTreeMap<String, String>> {
+        let state = self.state.lock().unwrap();
+        state
+            .token_requests
+            .iter()
+            .filter(|r| r.get("grant_type").map(String::as_str) == Some(grant_type))
+            .cloned()
+            .collect()
+    }
+
     pub fn methods(&self) -> Vec<String> {
         let state = self.state.lock().unwrap();
         state.calls.iter().map(|(m, _)| m.clone()).collect()
@@ -149,6 +187,10 @@ pub struct FakeHost {
     pub opened: Mutex<Vec<String>>,
     /// Whether the key store cannot be reached.
     pub no_key_store: bool,
+    /// The host's clock: it moves only when `nxs` sleeps.
+    pub clock: Mutex<SystemTime>,
+    /// Every sleep `nxs` asked for.
+    pub sleeps: Mutex<Vec<Duration>>,
 }
 
 impl FakeHost {
@@ -163,7 +205,28 @@ impl FakeHost {
             keys: Mutex::new(BTreeMap::new()),
             opened: Mutex::new(Vec::new()),
             no_key_store: false,
+            clock: Mutex::new(SystemTime::now()),
+            sleeps: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Moves the host's clock on by `by`, as if that much time passed.
+    pub fn advance(&self, by: Duration) {
+        *self.clock.lock().unwrap() += by;
+    }
+
+    /// The host's clock, in seconds since the Unix epoch.
+    pub fn now_secs(&self) -> u64 {
+        self.clock
+            .lock()
+            .unwrap()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    pub fn slept(&self) -> Vec<u64> {
+        self.sleeps.lock().unwrap().iter().map(Duration::as_secs).collect()
     }
 
     pub fn refresh_token_of(&self, stage: &str) -> Option<String> {
@@ -216,6 +279,19 @@ impl Host for FakeHost {
     fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError> {
         self.keys.lock().unwrap().remove(stage);
         Ok(())
+    }
+
+    fn now(&self) -> SystemTime {
+        *self.clock.lock().unwrap()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        self.sleeps.lock().unwrap().push(duration);
+        self.advance(duration);
+    }
+
+    fn host_name(&self) -> String {
+        "runner-7f3a".to_owned()
     }
 }
 
@@ -287,15 +363,20 @@ fn route(
         ("GET", "/.well-known/openid-configuration") if state.lock().unwrap().broker_down => {
             Response::json(503, json!({}))
         }
-        ("GET", "/.well-known/openid-configuration") => Response::json(
-            200,
-            json!({
+        ("GET", "/.well-known/openid-configuration") => {
+            let mut document = json!({
                 "issuer": base,
                 "authorization_endpoint": format!("{base}/authorize"),
                 "token_endpoint": format!("{base}/token"),
                 "revocation_endpoint": format!("{base}/revoke"),
-            }),
-        ),
+            });
+            if !state.lock().unwrap().no_device_grant {
+                document["device_authorization_endpoint"] =
+                    json!(format!("{base}/oidc/device/auth"));
+            }
+            Response::json(200, document)
+        }
+        ("POST", "/oidc/device/auth") => device(&form(&request.body), state, base),
         ("GET", "/authorize") => authorize(&request.query, state),
         ("POST", "/token") => token(&form(&request.body), state),
         ("POST", "/revoke") => {
@@ -305,6 +386,7 @@ fn route(
                 state.refresh.remove(token);
                 state.revoked.push(token.clone());
             }
+            state.revocations.push(form);
             Response::json(200, json!({}))
         }
         ("POST", "/api") => backend(request, state, relay),
@@ -347,6 +429,27 @@ fn token(form: &BTreeMap<String, String>, state: &Mutex<State>) -> Response {
                 .encode(Sha256::digest(verifier.as_bytes()));
             challenge == Some(computed) && form.contains_key("resource")
         }
+        Some("urn:ietf:params:oauth:grant-type:device_code") => {
+            let known = form
+                .get("device_code")
+                .is_some_and(|c| state.device_codes.contains(c));
+            let answer = match known {
+                true => state.device_answers.pop_front().unwrap_or("tokens"),
+                false => "expired_token",
+            };
+            if answer != "tokens" {
+                if matches!(answer, "access_denied" | "expired_token" | "invalid_grant") {
+                    if let Some(code) = form.get("device_code") {
+                        state.device_codes.remove(code);
+                    }
+                }
+                return Response::json(400, json!({"error": answer}));
+            }
+            if let Some(code) = form.get("device_code") {
+                state.device_codes.remove(code);
+            }
+            true
+        }
         Some("refresh_token") => {
             !state.refuse_refresh
                 && form
@@ -368,6 +471,30 @@ fn token(form: &BTreeMap<String, String>, state: &Mutex<State>) -> Response {
     Response::json(
         200,
         json!({"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 300}),
+    )
+}
+
+/// A device authorization request (RFC 8628, 3.1): a new device code and its user code.
+fn device(form: &BTreeMap<String, String>, state: &Mutex<State>, base: &str) -> Response {
+    let mut state = state.lock().unwrap();
+    state.device_requests.push(form.clone());
+    if form.get("client_id").map(String::as_str) != Some("nexus-flow-agent") {
+        return Response::json(400, json!({"error": "invalid_client"}));
+    }
+    state.next += 1;
+    let code = format!("device{}", state.next);
+    state.device_codes.insert(code.clone());
+    let user_code = format!("ABCD-EFG{}", state.next % 10);
+    Response::json(
+        200,
+        json!({
+            "device_code": code,
+            "user_code": user_code,
+            "verification_uri": format!("{base}/oidc/device"),
+            "verification_uri_complete": format!("{base}/oidc/device?user_code={user_code}"),
+            "expires_in": state.device_expires_in,
+            "interval": 5,
+        }),
     )
 }
 
