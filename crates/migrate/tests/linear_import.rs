@@ -10,11 +10,15 @@ use std::process::Command as Git;
 use nexus_flow_migrate::linear::command::{check, import, LinearCommand};
 use nexus_flow_migrate::linear::report::{ImportEntry, ImportState};
 use nexus_flow_store::data_dir::{DataDir, Platform};
+use nexus_flow_store::members::{self, MemberKind};
 use nexus_flow_store::migration::linear::held as held_by;
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::space::{init, DeviceKeys};
 use replay_run::block_on;
 use serde_json::{json, Value};
+
+/// The device's tag in every test space, so that no test's import tag is the device's.
+const DEVICE_TAG: &str = "zy";
 
 /// A git repository on `main` with its space, and the device's data directory.
 struct Repo {
@@ -43,7 +47,20 @@ impl Repo {
         .unwrap();
         let repo = Repo { root, data };
         block_on(init(&repo.root, &repo.data, repo.keys())).unwrap();
+        repo.retag_device();
         repo
+    }
+
+    /// Gives the device [`DEVICE_TAG`]: `init` picks its tag from its random member id, and an
+    /// import refuses a tag the device holds.
+    fn retag_device(&self) {
+        let device = self.device();
+        let me = block_on(members::list(&device))
+            .unwrap()
+            .into_iter()
+            .find(|m| m.kind == MemberKind::Device)
+            .expect("the device that created the space is a member");
+        block_on(members::retag(&device, &me.member, DEVICE_TAG)).unwrap();
     }
 
     fn keys(&self) -> DeviceKeys {

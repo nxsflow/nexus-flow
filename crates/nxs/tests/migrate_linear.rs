@@ -42,7 +42,24 @@ impl Repo {
         let out = nxs(&base, &repo, &["init"]);
         assert_eq!(out.code, 0, "{}", stdout(&out));
         fs::write(base.join("nxs.json"), snapshot()).unwrap();
-        Repo { base }
+        let repo = Repo { base };
+        repo.retag_device();
+        repo
+    }
+
+    /// Gives the device the tag `zy`: `nxs init` picks its tag from its random member id, and an
+    /// import refuses a tag the device holds.
+    fn retag_device(&self) {
+        let list = json(&self.nxs(&["member", "list"]));
+        let device = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["kind"] == "device")
+            .expect("the device that created the space is a member");
+        let member = device["member"].as_str().unwrap();
+        let out = self.nxs(&["member", "retag", member, "zy"]);
+        assert_eq!(out.code, 0, "{}", stdout(&out));
     }
 
     fn repo(&self) -> PathBuf {
