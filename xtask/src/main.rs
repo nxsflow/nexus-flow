@@ -18,6 +18,9 @@ mod deps;
 mod draft_notes;
 mod facade;
 mod fragments;
+mod linear_export;
+#[cfg(test)]
+mod linear_export_tests;
 mod macos_tests;
 mod metadata;
 mod next_version;
