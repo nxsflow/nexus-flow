@@ -104,7 +104,7 @@ pub struct StepRun {
 }
 
 /// Run a step's `run` block with bash in `cwd`, with `env` and nothing of the caller's
-/// environment but `PATH` (prefixed by `path`, when given) and `HOME`.
+/// environment but `PATH` (prefixed by `path`, when given).
 pub fn run_step(step: &Value, env: &[(&str, &str)], cwd: &Path, path: Option<&Path>) -> StepRun {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("step.sh");
@@ -121,7 +121,6 @@ pub fn run_step(step: &Value, env: &[(&str, &str)], cwd: &Path, path: Option<&Pa
         .current_dir(cwd)
         .env_clear()
         .env("PATH", search)
-        .env("HOME", std::env::var("HOME").unwrap_or_default())
         .env("GITHUB_OUTPUT", &output)
         .env("GITHUB_STEP_SUMMARY", dir.path().join("summary"))
         .env("RUNNER_TEMP", dir.path())
