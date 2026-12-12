@@ -131,8 +131,7 @@ pub enum ImportEntry {
         fields: Vec<String>,
     },
     /// Done, and the commits on the base branch name it only by the key its team had before,
-    /// such as `NEX-12`: its work links are on main, but the on-main rule reads the ticket's key
-    /// and its Linear identifier, so the ticket reads done and not on main.
+    /// such as `NEX-12`.
     NamedOnlyByOldKey {
         ticket: String,
         key: String,

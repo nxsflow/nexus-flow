@@ -5,6 +5,6 @@
   - It finds an earlier import's tickets through `byV1Id` and leaves them as they are.
   - It reports a field Linear changed since then as `diverged`, and the space keeps its own value.
   - It adds the missing edges (sets, add-wins), the work links whose URL or branch and commit the ticket lacks, and the notes whose time and body it lacks.
-  The work links of a done ticket come from commit titles that name `NXS-n` or `NEX-n`, since the team's tickets moved from `NEX` with their numbers. The on-main rule reads only the key and `v1Id`, so a ticket only `NEX-n` names reads done and not on main, and the report lists it as `named_only_by_old_key`.
+  The work links of a done ticket come from commit titles that name `NXS-n` or `NEX-n`, since the team's tickets moved from `NEX` with their numbers. The report lists a done ticket that only `NEX-n` names as `named_only_by_old_key`.
 - Instead of: writing as the device's member, which the space could not tell from the owner's work; migration records per change, which would make `migrationRecord`'s `source` take a new value, a stored-format change; and one change per ticket with its edges, which would need its targets to exist first.
 - Topics: tickets, migration, linear
