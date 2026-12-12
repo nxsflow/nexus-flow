@@ -652,3 +652,34 @@ fn an_upload_is_reported() {
         key: "nx.1".to_owned()
     }));
 }
+
+#[test]
+fn a_done_ticket_only_its_old_key_names_is_reported() {
+    let commits = vec![
+        commit("c2", "NEX-1: the work (#20)"),
+        commit("c1", "NXS-2: the work (#10)"),
+    ];
+    let plan = plan(
+        &snapshot(vec![issue(1, "completed"), issue(2, "completed")]),
+        "nx",
+        &base(commits),
+        &Held::default(),
+    )
+    .unwrap();
+
+    assert_eq!(works(&plan, "NXS-1").len(), 1, "its PR is still linked");
+    let old: Vec<&ImportEntry> = plan
+        .report
+        .reports
+        .iter()
+        .filter(|e| matches!(e, ImportEntry::NamedOnlyByOldKey { .. }))
+        .collect();
+    assert_eq!(
+        old,
+        [&ImportEntry::NamedOnlyByOldKey {
+            ticket: "NXS-1".to_owned(),
+            key: "nx.1".to_owned(),
+            old: "NEX-1".to_owned()
+        }]
+    );
+}
