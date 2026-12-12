@@ -9,17 +9,18 @@ mod moved_repo;
 mod replay_run;
 
 use moved_repo::{log, Repo};
-use nexus_flow_core::model::MergeStrategy;
+use nexus_flow_core::model::{EdgeKind, MergeStrategy};
 use nexus_flow_core::store::Store;
 use nexus_flow_migrate::command::{self, Command, CommandError};
 use nexus_flow_migrate::report::probes::Surroundings;
 use nexus_flow_migrate::report::{MigrationReport, Report, ReportState};
-use nexus_flow_migrate::run::{self, Started};
 use nexus_flow_migrate::run::Mismatch;
+use nexus_flow_migrate::run::{self, Started};
 use nexus_flow_store::migration::replay;
 use nexus_flow_store::opened::Opened;
 use nexus_flow_store::sync;
 use nexus_flow_store::tickets::{self, TicketUpdate};
+use nexus_memory::store::MemoryStore;
 use replay_run::block_on;
 
 fn command(repo: &Repo) -> Command {
@@ -114,6 +115,10 @@ fn log_with_a_dropped_field() -> Vec<nexus_flow_core::model::Op> {
     flow.set_wall_clock("2025-01-01T00:00:00Z");
     flow.create_item("6j6v.aaaa", "bug", "Crash on start", "ana");
     flow.create_item("6j6v.bbbb", "feature", "Dark mode", "bo");
+    flow.add_edge("6j6v.bbbb", "6j6v.aaaa", EdgeKind::Dep, "bo");
+    flow.add_label("6j6v.aaaa", "ui", "ana");
+    flow.add_note("6j6v.aaaa", "Seen on Linux.", "bo");
+    flow.set_field("6j6v.aaaa", "status", Some("closed".to_owned()), "ana");
     flow.set_custom_field_merge(
         "6j6v.bbbb",
         "severity",
@@ -121,10 +126,17 @@ fn log_with_a_dropped_field() -> Vec<nexus_flow_core::model::Op> {
         "bo",
         MergeStrategy::Lww,
     );
-    flow.export()
+    let mut memory = MemoryStore::open_in_memory(1);
+    memory.set_wall_clock("2025-02-01T00:00:00Z");
+    memory.remember("auth", "Tokens expire after an hour.", "ana");
+    memory.remember("style", "Short sentences.", "bo");
+    let mut ops = flow.export();
+    ops.extend(memory.export());
+    ops
 }
 
-/// A run whose verifying finds the title of `6j6v.bbbb` changed in v2, and its object id.
+/// A run whose verifying finds the title of `6j6v.bbbb` changed in v2, and its object id: the
+/// change lands while the run is stopped before verifying, and the run carried on fails.
 fn failed_run(repo: &Repo) -> String {
     let Started::Moving(mut migration) = block_on(run::Migration::start(&repo.input())).unwrap()
     else {
@@ -132,10 +144,11 @@ fn failed_run(repo: &Repo) -> String {
     };
     while block_on(migration.step()).unwrap() {}
     let id = migration.run().to_owned();
+    drop(migration);
     let device = repo.device();
     retitle(&device, &key_of(&device, &id, "6j6v.bbbb"), "Changed in v2");
     drop(device);
-    let refused = block_on(migration.finish()).unwrap_err();
+    let refused = repo.migrate().unwrap_err();
     assert_eq!(refused.code(), Some("verification_failed"), "{refused}");
     id
 }

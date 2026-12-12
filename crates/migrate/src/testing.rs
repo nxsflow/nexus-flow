@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 
 use nexus_flow_core::model::{EdgeKind, Op};
 use nexus_flow_core::store::Store;
-use nexus_memory::store::MemoryStore;
 use nexus_flow_store::data_dir::DataDir;
 use nexus_flow_store::migration::replay;
 use nexus_flow_store::opened;
 use nexus_flow_store::space::DeviceKeys;
+use nexus_memory::store::MemoryStore;
 use rusqlite::{params, Connection};
 
 use crate::verify;

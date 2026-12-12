@@ -416,8 +416,8 @@ fn undo_in_markdown_lists_a_changed_ticket() {
 }
 
 /// A moved repository whose run's verifying failed, and the mismatch it found.
-fn failed() -> (Repo, nexus_flow_facade::MigrationMismatch) {
-    let repo = Repo::new("migrate-verification-failed");
+fn failed(test: &str) -> (Repo, nexus_flow_facade::MigrationMismatch) {
+    let repo = Repo::new(test);
     assert_eq!(repo.nxs(&["migrate"]).code, 0);
     let options = options(&repo.base.join("data"));
     let mismatch = block_on(failed_verification(
@@ -430,7 +430,7 @@ fn failed() -> (Repo, nexus_flow_facade::MigrationMismatch) {
 
 #[test]
 fn a_verification_failed_refusal_prints_the_runs_report_beside_the_error() {
-    let (repo, mismatch) = failed();
+    let (repo, mismatch) = failed("migrate-verification-failed");
     let stored = block_on(repo.engine().migrate_check(MigrateOptions::default()))
         .map(|_| ())
         .unwrap_err();
@@ -461,7 +461,7 @@ fn a_verification_failed_refusal_prints_the_runs_report_beside_the_error() {
 
 #[test]
 fn a_verification_failed_refusal_in_markdown_follows_the_error_with_the_mismatches() {
-    let (repo, _) = failed();
+    let (repo, _) = failed("migrate-verification-failed-md");
 
     let out = repo.nxs(&["--md", "migrate"]);
 
