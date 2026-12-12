@@ -8,7 +8,7 @@ members = ["crates/foundation", "crates/core", "crates/memory", "crates/test-sup
 # (`X.Y.Z-alpha.N`, `X.Y.Z-beta.N` or `X.Y.Z`) into its build checkout with
 # `cargo xtask set-version`, and `cargo xtask next-version` computes the next alpha (NXS-356).
 [workspace.package]
-version = "0.700.0"
+version = "0.701.0"
 
 # NoCentralDB's Rust SDK (RFC 0001, "The dependency on NoCentralDB"; the owner's answer in
 # NEX-211): from crates.io at one exact version. The pin moves deliberately, one pull request per
