@@ -53,7 +53,8 @@ impl From<StoreRef> for NoteRef {
 /// A line as a note prints it.
 #[derive(Debug, Serialize)]
 pub(super) struct Item {
-    pub(super) kind: &'static str,
+    /// The kind as written; `null` for a kind this version cannot read the name of.
+    pub(super) kind: Option<String>,
     position: u32,
     pub(super) text: String,
     pub(super) target: Option<Target>,
@@ -193,7 +194,7 @@ impl From<NoteTarget> for Target {
 impl From<NoteItem> for Item {
     fn from(item: NoteItem) -> Self {
         Item {
-            kind: item.kind.as_str(),
+            kind: item.kind.name().map(str::to_owned),
             position: item.position,
             text: item.text,
             target: item.target.map(Target::from),
@@ -278,7 +279,11 @@ impl Render for Note {
             out.push_str(&format!("\n{}\n", self.body.trim_end()));
         }
         for (kind, heading) in HEADINGS {
-            let lines: Vec<&Item> = self.items.iter().filter(|i| i.kind == kind).collect();
+            let lines: Vec<&Item> = self
+                .items
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some(kind))
+                .collect();
             if lines.is_empty() {
                 continue;
             }

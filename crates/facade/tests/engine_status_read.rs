@@ -200,7 +200,7 @@ fn a_waits_line_on_a_ticket_closed_since_reads_not_open() {
     let read: Vec<(&str, &str, Option<bool>)> = shown
         .items
         .iter()
-        .map(|i| (i.kind.as_str(), i.text.as_str(), i.open))
+        .map(|i| (i.kind.name().unwrap(), i.text.as_str(), i.open))
         .collect();
     assert_eq!(
         read,

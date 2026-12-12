@@ -46,6 +46,8 @@ pub enum StatusError {
     NotOneLine { field: String },
     /// A field holds more characters than its limit.
     TooLong { field: String, limit: usize },
+    /// A line's kind is one this version does not know, and so cannot write.
+    UnknownKind { field: String },
     /// A line's target names nothing this note can point at.
     UnknownTarget { field: String, text: String },
     /// No space the member holds, other than the repository space, holds an object of a line's
@@ -98,6 +100,7 @@ impl StatusError {
             StatusError::Empty { .. } => "empty",
             StatusError::NotOneLine { .. } => "not_one_line",
             StatusError::TooLong { .. } => "too_long",
+            StatusError::UnknownKind { .. } => "unknown_kind",
             StatusError::UnknownTarget { .. } => "unknown_target",
             StatusError::KeyNotFound { .. } => "not_found",
             StatusError::AmbiguousKey { .. } => "ambiguous_key",
@@ -149,6 +152,12 @@ impl fmt::Display for StatusError {
             StatusError::NotOneLine { field } => write!(f, "{field} is not one line"),
             StatusError::TooLong { field, limit } => {
                 write!(f, "{field} is longer than {limit} characters")
+            }
+            StatusError::UnknownKind { field } => {
+                write!(
+                    f,
+                    "{field} is a kind this version does not know, so it cannot write it"
+                )
             }
             StatusError::UnknownTarget { field, text } => {
                 write!(f, "{field} names nothing a note can point at: {text}")

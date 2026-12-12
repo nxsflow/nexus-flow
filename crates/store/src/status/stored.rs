@@ -119,14 +119,14 @@ async fn items(
         };
         let target = now::target(opened, home, &line).await?;
         items.push(NoteItem {
+            open: now::open(&kind, target.as_ref()),
             kind,
             position: count(line.get::<i64>("position")?),
             text: line.get::<&str>("text")?.unwrap_or_default().to_owned(),
-            open: now::open(kind, target.as_ref()),
             target,
         });
     }
-    items.sort_by_key(|item| (item.kind, item.position));
+    items.sort_by(|a, b| (&a.kind, a.position).cmp(&(&b.kind, b.position)));
     Ok(items)
 }
 
