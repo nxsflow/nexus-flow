@@ -10,7 +10,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::replay::Field;
+use super::replay::{Field, ReplayError};
+use crate::opened::Opened;
 
 /// What the repository space holds of the tickets an import names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -120,3 +121,37 @@ pub struct NewNote {
     /// The note it answers, as its `createdAt` and body.
     pub reply_to: Option<(String, String)>,
 }
+
+/// Reads what the repository space holds of the import of `identifiers`: their tickets, which of
+/// the keys `keys` a ticket holds, and whether a current member holds `tag`.
+pub async fn held(
+    _opened: &Opened,
+    _identifiers: &[String],
+    _keys: &[String],
+    _tag: &str,
+) -> Result<Held, ReplayError> {
+    todo!()
+}
+
+/// Creates the ticket `ticket` with its first note, as one change.
+pub async fn create(_opened: &Opened, _ticket: &NewTicket) -> Result<(), ReplayError> {
+    todo!()
+}
+
+/// Adds the edges of `link` to its ticket, as one change.
+pub async fn link(_opened: &Opened, _link: &LinkChange) -> Result<(), ReplayError> {
+    todo!()
+}
+
+/// Adds the work link `work` to its ticket, as one change.
+pub async fn work(_opened: &Opened, _work: &NewWork) -> Result<(), ReplayError> {
+    todo!()
+}
+
+/// Adds the note `note` to its ticket, as one change.
+pub async fn note(_opened: &Opened, _note: &NewNote) -> Result<(), ReplayError> {
+    todo!()
+}
+
+#[cfg(test)]
+mod tests;
