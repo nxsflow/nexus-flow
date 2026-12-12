@@ -319,7 +319,7 @@ fn the_filter_selects_days_and_a_limit() {
             limit: Some(1),
             ..StatusFilter::default()
         }),
-        [eight.id.clone()]
+        std::slice::from_ref(&eight.id)
     );
 }
 
@@ -415,7 +415,10 @@ fn all_spaces_reads_the_notes_of_every_repository_the_member_holds() {
     let setup = options(&repo.base.join("data"));
     let engine = block_on(Engine::open_with(&repo.base.join("repo"), setup)).unwrap();
 
-    assert_eq!(repo.notes(StatusFilter::default()), [mine.id.clone()]);
+    assert_eq!(
+        repo.notes(StatusFilter::default()),
+        std::slice::from_ref(&mine.id)
+    );
     let every = block_on(engine.status_notes(&StatusFilter {
         all_spaces: true,
         ..StatusFilter::default()

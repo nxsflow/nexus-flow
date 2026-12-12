@@ -10,6 +10,7 @@
 //! What waits for the owner is every `waits` line still open of each space's newest note no note
 //! corrects, then the tickets of the owner's queue that no such line names.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use nocentraldb::{Object, ObjectId, Space};
@@ -258,9 +259,9 @@ impl<'a> Reader<'a> {
                 corrected.insert(older);
             }
             let space = SpaceId(object.space());
-            if !copies.contains_key(&space) {
+            if let Entry::Vacant(slot) = copies.entry(space) {
                 if let Some(copy) = opened.copy(&space).await? {
-                    copies.insert(space, copy);
+                    slot.insert(copy);
                 }
             }
             rows.push((space, object));

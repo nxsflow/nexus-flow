@@ -178,7 +178,13 @@ fn a_waits_line_on_a_ticket_closed_since_is_answered() {
             ("The handle", &json!(true))
         ]
     );
-    assert_eq!(shown["items"][0]["target"]["status"], json!("closed"));
+    let relay = shown["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["text"] == json!("The relay fix"))
+        .unwrap();
+    assert_eq!(relay["target"]["status"], json!("closed"), "read now");
     let md = stdout(&repo.nxs(&["status", "show", "2026-12-08", "--md"]));
     assert!(
         md.contains("\n## What waits for the owner\n\n- The relay fix (")
@@ -277,25 +283,27 @@ fn every_verb_prints_what_its_engine_counterpart_returns() {
         assert_eq!(rows.len(), notes.len(), "{args:?}");
         for (row, note) in rows.iter().zip(&notes) {
             let waiting = note.items.iter().filter(|i| i.open == Some(true)).count();
-            let keys: Vec<&str> = row
+            let mut keys: Vec<&str> = row
                 .as_object()
                 .unwrap()
                 .keys()
                 .map(String::as_str)
                 .collect();
+            keys.sort_unstable();
             assert_eq!(
                 keys,
                 [
-                    "id",
-                    "space",
-                    "repository",
+                    "corrected_by",
                     "date",
+                    "headline",
                     "health",
                     "health_computed",
-                    "headline",
-                    "waiting",
-                    "corrected_by"
-                ]
+                    "id",
+                    "repository",
+                    "space",
+                    "waiting"
+                ],
+                "the fields of --index, sorted"
             );
             assert_eq!(row["id"], json!(note.id));
             assert_eq!(row["waiting"], json!(waiting), "{args:?}");
