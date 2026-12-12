@@ -73,6 +73,9 @@ pub enum Kind {
     KeyNotFound,
     /// More than one ticket holds the key; the message lists each (RFC 0002).
     AmbiguousKey,
+    /// Two or more notes of the day no note corrects; the message lists their ids and headlines
+    /// (RFC 0007, "Reading notes").
+    AmbiguousNote,
     /// The space holds no tickets, such as a coordination space (RFC 0002).
     NotATicketSpace,
     /// The write needs a repository space, and the space is of another kind (RFC 0007; decided
@@ -141,6 +144,7 @@ impl Kind {
             Kind::RepositoryNameAmbiguous => "repository_name_ambiguous",
             Kind::KeyNotFound => "key_not_found",
             Kind::AmbiguousKey => "ambiguous_key",
+            Kind::AmbiguousNote => "ambiguous_note",
             Kind::NotATicketSpace => "not_a_ticket_space",
             Kind::NotARepositorySpace => "not_a_repository_space",
             Kind::NotACoordinationSpace => "not_a_coordination_space",
@@ -266,7 +270,8 @@ fn migrate_kind(e: &MigrateError) -> Kind {
 
 /// A draft's options or a note's fields that break a rule are `validation`, as a ticket's are;
 /// the refusals RFC 0007 names are their own kinds, a write into a coordination space is
-/// `not_a_repository_space`, a `corrects` that names no note is `not_found`, and a read that
+/// `not_a_repository_space`, a `corrects` or a key that names no note is `not_found`, a day of
+/// two uncorrected notes `ambiguous_note`, and a read that
 /// failed is what the module it read gives.
 fn status_kind(e: &StatusError) -> Kind {
     match e {
@@ -283,7 +288,10 @@ fn status_kind(e: &StatusError) -> Kind {
         StatusError::SecretInNote(_) => Kind::SecretInNote,
         StatusError::WriterNotAllowed { .. } => Kind::StatusWriterNotAllowed,
         StatusError::OverrideNeedsReason { .. } => Kind::HealthOverrideNeedsReason,
-        StatusError::UnknownNote { .. } | StatusError::KeyNotFound { .. } => Kind::NotFound,
+        StatusError::UnknownNote { .. }
+        | StatusError::KeyNotFound { .. }
+        | StatusError::NoNote { .. } => Kind::NotFound,
+        StatusError::AmbiguousNote { .. } => Kind::AmbiguousNote,
         StatusError::AmbiguousKey { .. } => Kind::AmbiguousKey,
         StatusError::WrongSpace(e) => wrong_space_kind(e),
         StatusError::Write(_) => Kind::Io,

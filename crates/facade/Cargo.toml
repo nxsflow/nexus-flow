@@ -12,15 +12,18 @@ nexus-flow-store = { path = "../store" }
 # The merge gate's readers (RFC 0010), so that `Engine::merge_gate_rules` is the counterpart of
 # `nxs merge-gate rules` (NEX-171).
 nexus-flow-merge-gate = { path = "../merge-gate" }
-# The move from v1 (RFC 0008), so that `Engine::migrate`, `migrate_check` and `migrate_undo` are the
-# counterparts of `nxs migrate` (NXS-189). It links the v1 crates the move reads with, which stay on
-# `v2` until a later release drops `nxs migrate` (decided by the owner, NEX-208).
-nexus-flow-migrate = { path = "../migrate" }
 # Installing the shipped defaults (RFC 0006, NEX-132): `shipped.toml` is read with serde and toml,
 # and every shipped version is recognised by its SHA-256.
 serde.workspace = true
 sha2 = "0.10"
 toml.workspace = true
+
+# The move from v1 (RFC 0008), so that `Engine::migrate`, `migrate_check` and `migrate_undo` are the
+# counterparts of `nxs migrate` (NXS-189). It links the v1 crates the move reads with, which stay on
+# `v2` until a later release drops `nxs migrate` (decided by the owner, NEX-208). Native only: the
+# browser build (wasm32, NXS-398) has no v1 workspace to move.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nexus-flow-migrate = { path = "../migrate" }
 
 # The store's test helpers, for the tests of the crates above the seam (`nxs`), which reach
 # the store only through it; never enabled in a build that ships.
