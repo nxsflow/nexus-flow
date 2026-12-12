@@ -89,7 +89,11 @@ fn export_pages_through_the_team_and_writes_the_snapshot() {
     assert_eq!(snapshot.workspace, "nocentraldb");
     assert_eq!(snapshot.team.key, "NXS");
     assert_eq!(snapshot.exported_at, "2026-12-12T20:00:00Z");
-    let ids: Vec<&str> = snapshot.issues.iter().map(|i| i.identifier.as_str()).collect();
+    let ids: Vec<&str> = snapshot
+        .issues
+        .iter()
+        .map(|i| i.identifier.as_str())
+        .collect();
     assert_eq!(ids, ["NXS-1", "NXS-2"]);
     // The second page asks for the cursor the first one gave.
     assert_eq!(canned.requests[2]["variables"]["after"], "cursor-1");
