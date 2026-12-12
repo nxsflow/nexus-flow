@@ -96,6 +96,7 @@ enum Command {
     Sync(cmd::sync::SyncArgs),
     /// Move this repository's v1 workspace into its space, check what the move would do, or undo
     /// it on this replica.
+    #[command(after_long_help = cmd::migrate::HELP)]
     Migrate(cmd::migrate::MigrateArgs),
     /// Install the factory's shipped defaults under factory/.
     #[command(subcommand)]

@@ -35,6 +35,18 @@ use crate::error::{CliError, Kind};
 use crate::output::{Format, Render};
 use crate::Outcome;
 
+/// What `nxs migrate --help` adds after the flags: the report's entries an undo and a refusal
+/// add (RFC 0008, "What the move reports"; NXS-394).
+pub const HELP: &str = "\
+The report of --undo lists each deleted ticket that a member other than the migration member \
+changed in v2, as {\"kind\": \"changed_after_move\", \"ticket\", \"v1\", \"members\"}: \
+its work in v2 stays only in the deleted ticket.
+
+A move or --check that refuses with verification_failed prints the run's whole report beside \
+the error, {\"error\": {\"kind\", \"msg\"}, \"report\": {...}}, with exit code 1; the \
+report's state is verification_failed and its mismatches list each difference as \
+{kind, item, field, v1, v2}. With --md the mismatches follow the error on stderr as a table.";
+
 /// The flags of `nxs migrate`.
 #[derive(Debug, Args)]
 pub struct MigrateArgs {
