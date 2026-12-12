@@ -1,8 +1,9 @@
 //! One stored note, read back (RFC 0007, "Reading notes", "Derived state"): the `statusNote`
 //! object with its lines through `statusItem.byNote` and what the health rule saw through
 //! `statusGoal.byNote`, each line with its target now ([`super::now`]), and the note that
-//! corrects it through `statusNote.byCorrects`. A line of a kind this version does not know is
-//! left out.
+//! corrects it through `statusNote.byCorrects`. A line of a kind this version does not know reads
+//! as [`ItemKind::Unknown`], with its position, text and target as stored. Its name reads as
+//! `None`: NoCentralDB reads an option the lock does not declare as unset.
 
 use nocentraldb::{Object, ObjectId, Reference, Value};
 
@@ -114,9 +115,7 @@ async fn items(
         if line.deleted() {
             continue;
         }
-        let Some(kind) = line.get::<&str>("kind")?.and_then(kind) else {
-            continue;
-        };
+        let kind = kind(line.get::<&str>("kind")?);
         let target = now::target(opened, home, &line).await?;
         items.push(NoteItem {
             open: now::open(&kind, target.as_ref()),
@@ -178,15 +177,17 @@ fn count(n: Option<i64>) -> u32 {
     n.and_then(|n| u32::try_from(n).ok()).unwrap_or_default()
 }
 
-fn kind(stored: &str) -> Option<ItemKind> {
-    Some(match stored {
-        "changed" => ItemKind::Changed,
-        "works" => ItemKind::Works,
-        "waits" => ItemKind::Waits,
-        "decided" => ItemKind::Decided,
-        "blocked" => ItemKind::Blocked,
-        _ => return None,
-    })
+/// A line's kind as stored; unset when a later version wrote a kind this version's lock does not
+/// declare.
+fn kind(stored: Option<&str>) -> ItemKind {
+    match stored {
+        Some("changed") => ItemKind::Changed,
+        Some("works") => ItemKind::Works,
+        Some("waits") => ItemKind::Waits,
+        Some("decided") => ItemKind::Decided,
+        Some("blocked") => ItemKind::Blocked,
+        other => ItemKind::Unknown(other.map(str::to_owned)),
+    }
 }
 
 /// A health as the model stores it, read.

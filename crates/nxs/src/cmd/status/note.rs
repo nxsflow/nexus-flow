@@ -1,6 +1,7 @@
 //! A note as `nxs status show`, `list` and `write` print it (RFC 0007, "Reading notes"): the
 //! note's fields, its lines with their targets read now and `open`, the notes it corrects and the
-//! one that corrects it. `edited` is `null`, since NoCentralDB 0.1 cannot inspect a space for an
+//! one that corrects it. A line of a kind this version does not know prints `"kind": null` while
+//! NoCentralDB reads its name as unset. `edited` is `null`, since NoCentralDB 0.1 cannot inspect a space for an
 //! edit (NEX-209). Keys are snake_case, and unset values print as `null`.
 
 use nexus_flow_facade::{ItemKind, NoteItem, NoteRef as StoreRef, NoteTarget, StatusNote};
@@ -8,6 +9,9 @@ use serde::Serialize;
 
 use super::draft::{health, Goal, HEADINGS};
 use crate::output::Render;
+
+/// The heading of the lines of a kind this version does not know, after the five it knows.
+const UNKNOWN_HEADING: &str = "Of a kind this version does not know";
 
 /// A note as `nxs status show` prints it.
 #[derive(Debug, Serialize)]
@@ -251,7 +255,8 @@ impl Render for Note {
     /// The note as Markdown: the repository and day, the health with the computed one when the
     /// writer overrode it, the headline, one line per goal in focus, the body as written, and
     /// one heading per kind that has lines, with a bullet per line and `(answered)` on a `waits`
-    /// line that no longer waits.
+    /// line that no longer waits; the lines of a kind this version does not know come last, under
+    /// a heading of their own.
     fn markdown(&self) -> String {
         let mut out = format!(
             "# {} · {}\n\nHealth: {}",
@@ -278,12 +283,26 @@ impl Render for Note {
         if !self.body.is_empty() {
             out.push_str(&format!("\n{}\n", self.body.trim_end()));
         }
-        for (kind, heading) in HEADINGS {
-            let lines: Vec<&Item> = self
-                .items
+        let known = |item: &Item| {
+            HEADINGS
                 .iter()
-                .filter(|i| i.kind.as_deref() == Some(kind))
-                .collect();
+                .any(|(k, _)| item.kind.as_deref() == Some(*k))
+        };
+        let sections = HEADINGS
+            .iter()
+            .map(|&(kind, heading)| {
+                let lines: Vec<&Item> = self
+                    .items
+                    .iter()
+                    .filter(|i| i.kind.as_deref() == Some(kind))
+                    .collect();
+                (heading, lines)
+            })
+            .chain([(
+                UNKNOWN_HEADING,
+                self.items.iter().filter(|i| !known(i)).collect(),
+            )]);
+        for (heading, lines) in sections {
             if lines.is_empty() {
                 continue;
             }
