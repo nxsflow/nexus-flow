@@ -477,3 +477,16 @@ fn a_verification_failed_refusal_in_markdown_follows_the_error_with_the_mismatch
          | `ticket` | `6j6v.bbbb` | `title` | `Dark mode` | `Changed in v2` |\n"
     );
 }
+
+#[test]
+fn help_names_changed_after_move_and_the_report_beside_verification_failed() {
+    let repo = Repo::new("migrate-help");
+
+    let out = repo.nxs(&["migrate", "--help"]);
+
+    assert_eq!(out.code, 0, "{}", stderr(&out));
+    let help = stdout(&out);
+    assert!(help.contains("changed_after_move"), "{help}");
+    assert!(help.contains("verification_failed"), "{help}");
+    assert!(help.contains("\"report\""), "{help}");
+}
