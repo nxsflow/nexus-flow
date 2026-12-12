@@ -177,7 +177,7 @@ impl fmt::Display for StatusError {
                 f,
                 "corrects names the note {id} of {date}, not one of {expected}"
             ),
-            StatusError::NoNote { key } => write!(f, "no note is {key}"),
+            StatusError::NoNote { key } => write!(f, "no note {key}"),
             StatusError::AmbiguousNote { date, notes } => write!(
                 f,
                 "ambiguous_note: {} notes of {date} are uncorrected: {}; name one by its id",

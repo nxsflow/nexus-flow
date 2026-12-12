@@ -217,11 +217,11 @@ fn the_engine_resolves_a_key_as_the_command_does() {
     }))
     .unwrap();
 
-    let Some(NoteTarget::Elsewhere { target: e, .. }) = &written.note.items[0].target else {
+    let Some(NoteTarget::Elsewhere { space, id, .. }) = &written.note.items[0].target else {
         panic!("{:?}", written.note.items);
     };
     assert_eq!(
-        (e.space.as_str(), e.id.as_str()),
+        (space.as_str(), id.as_str()),
         (second.as_str(), text(&ticket["id"]))
     );
 }

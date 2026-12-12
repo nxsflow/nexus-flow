@@ -184,9 +184,14 @@ pub enum NoteTarget {
         on_main: Option<bool>,
     },
     /// A request, a goal or another repository's ticket, with its status now where the reader
-    /// resolves it; `done` for a ticket.
+    /// resolves it, and `done` for a ticket. `kind` is `None` when the reader cannot tell: a
+    /// line records the space and the object, not the collection, so a target in the
+    /// coordination space that the reader does not hold may be a request or a goal.
     Elsewhere {
-        target: Elsewhere,
+        kind: Option<ElsewhereKind>,
+        space: String,
+        id: String,
+        label: String,
         state: TargetState,
         status: Option<String>,
         done: Option<bool>,

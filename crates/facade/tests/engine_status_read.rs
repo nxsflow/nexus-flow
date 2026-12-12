@@ -154,6 +154,14 @@ fn a_waits_line_on_a_ticket_closed_since_reads_not_open() {
     let repo = Repo::new("status-read-open");
     let asked = repo.ticket("question", "Which handle?");
     let fixed = repo.ticket("feature", "Fix the relay");
+    block_on(repo.engine.ticket_work(
+        &fixed.key,
+        NewWork {
+            artifact: Some("https://example.com/relay-fix".to_owned()),
+            ..NewWork::default()
+        },
+    ))
+    .unwrap();
     let decision_line = line(
         ItemKind::Changed,
         "Started",
@@ -403,9 +411,12 @@ fn all_spaces_reads_the_notes_of_every_repository_the_member_holds() {
         Some(NewTarget::Ticket(asked.key.clone())),
     )];
     let asked_note = block_on(two.status_write(answered)).unwrap().note;
+    drop(two);
+    let setup = options(&repo.base.join("data"));
+    let engine = block_on(Engine::open_with(&repo.base.join("repo"), setup)).unwrap();
 
     assert_eq!(repo.notes(StatusFilter::default()), [mine.id.clone()]);
-    let every = block_on(repo.engine.status_notes(&StatusFilter {
+    let every = block_on(engine.status_notes(&StatusFilter {
         all_spaces: true,
         ..StatusFilter::default()
     }))
@@ -431,7 +442,7 @@ fn all_spaces_reads_the_notes_of_every_repository_the_member_holds() {
     );
     assert_eq!(every[0].items[0].open, Some(true));
 
-    let waiting = block_on(repo.engine.status_waiting(true)).unwrap();
+    let waiting = block_on(engine.status_waiting(true)).unwrap();
     let texts: Vec<(&str, &str)> = waiting
         .iter()
         .map(|w| (w.space.as_str(), w.item.text.as_str()))

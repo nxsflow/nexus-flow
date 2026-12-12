@@ -69,7 +69,7 @@ pub async fn write(opened: &Opened, new: NewStatusNote) -> Result<WrittenNote, S
         .checkout()
         .and_then(|checkout| crate::requests::origin_name(&checkout.path));
     let author = me.to_string();
-    let mut note = StatusNote {
+    let note = StatusNote {
         id: String::new(),
         space: space.to_string(),
         repository,
@@ -133,7 +133,8 @@ pub async fn write(opened: &Opened, new: NewStatusNote) -> Result<WrittenNote, S
             Ok(())
         })
         .await?;
-    note.id = id.map(|id| id.to_string()).unwrap_or_default();
+    let id = id.map(|id| id.to_string()).unwrap_or_default();
+    let note = super::read::by_id(opened, &id).await?;
     Ok(WrittenNote { note, same_day })
 }
 
@@ -280,7 +281,10 @@ async fn targets(
 /// A line's target in another space, as written: its state is read again when the note is.
 fn elsewhere_target(target: Elsewhere) -> NoteTarget {
     NoteTarget::Elsewhere {
-        target,
+        kind: Some(target.kind),
+        space: target.space,
+        id: target.id,
+        label: target.label,
         state: TargetState::Ok,
         status: None,
         done: None,
@@ -352,13 +356,15 @@ fn target_values(target: Option<&NoteTarget>) -> Vec<(&'static str, Value)> {
             ("label", Value::from(label.as_str())),
         ],
         Some(NoteTarget::Missing { .. }) => Vec::new(),
-        Some(NoteTarget::Elsewhere { target: e, .. }) => {
-            let space = e.space.parse::<SpaceId>();
-            let id = e.id.parse::<ObjectId>();
+        Some(NoteTarget::Elsewhere {
+            space, id, label, ..
+        }) => {
+            let space = space.parse::<SpaceId>();
+            let id = id.parse::<ObjectId>();
             match (space, id) {
                 (Ok(space), Ok(id)) => vec![
                     ("elsewhere", Value::from(Reference::new(space.0, id))),
-                    ("label", Value::from(e.label.as_str())),
+                    ("label", Value::from(label.as_str())),
                 ],
                 _ => Vec::new(),
             }
