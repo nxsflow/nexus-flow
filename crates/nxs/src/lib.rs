@@ -301,7 +301,7 @@ fn dispatch(
             cmd::device::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
         Command::Session(command) => {
-            cmd::session::run(dir, options, command).map(|r| (format.render(&r), 0))
+            cmd::session::run(dir, host, options, command).map(|r| (format.render(&r), 0))
         }
         Command::Sync(args) => {
             return match cmd::sync::run(dir, host, options, args) {

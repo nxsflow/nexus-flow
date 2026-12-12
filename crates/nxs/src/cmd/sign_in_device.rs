@@ -15,6 +15,10 @@
 //! `signed_in_until` in the session's `member.toml` and sets the session's relay to the stage's.
 //! A session never creates an account, whatever the backend answers.
 //!
+//! `nxs sign-out` and `nxs session end` as a session revoke the sign-in's refresh token at the
+//! broker (RFC 7009) and remove `sign-in.keys` ([`sign_out`], [`revocation`]); a broker that
+//! cannot be reached is no error, and the 12-hour cap ends the grant.
+//!
 //! Both run only as a session: a device signs in with `nxs sign-in` through its browser. A
 //! session whose `member.toml` names a relay other than the stage's is refused with `conflict`,
 //! since a member database syncs through one relay.
@@ -24,8 +28,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nexus_flow_facade::{
-    set_session_manufaktio, DeviceSettings, Engine, Error, InitError, Options, RelayUrl,
-    SessionFiles, SessionId,
+    clear_session_manufaktio, set_session_manufaktio, DeviceSettings, Engine, Error, InitError,
+    Options, RelayUrl, SessionFiles, SessionId,
 };
 use serde::Serialize;
 
@@ -206,6 +210,56 @@ pub fn wait(
         signed_in_until: rfc3339(until),
         account_identity,
     })
+}
+
+/// Signs the session `NXS_SESSION` names out of manufakt.io: revokes its refresh token where the
+/// broker can be reached, removes `sign-in.keys` and the `[manufaktio]` table of its
+/// `member.toml`, and gives the stage it was signed in to; `None` when it was signed in to none.
+pub fn sign_out(host: &dyn Host, options: &Options) -> Result<Option<String>, CliError> {
+    let session = session(options)?;
+    let settings = DeviceSettings::read_file(&session.files.settings).map_err(Error::from)?;
+    if let Some(revocation) = revocation(host, &session.sign_in) {
+        revocation.revoke();
+    }
+    session.sign_in.remove().map_err(io)?;
+    clear_session_manufaktio(options, &session.id)?;
+    Ok(settings.manufaktio.map(|m| m.stage))
+}
+
+/// The revocation of the session's sign-in, read before `nxs session end` removes its folder;
+/// `None` outside a session and for a session that holds no refresh token.
+pub fn session_revocation(host: &dyn Host, options: &Options) -> Option<Revocation> {
+    let session = session(options).ok()?;
+    revocation(host, &session.sign_in)
+}
+
+/// A refresh token to revoke at its stage's broker.
+pub struct Revocation {
+    stage: Stage,
+    refresh_token: String,
+}
+
+impl Revocation {
+    /// Revokes the refresh token as `nexus-flow-agent`, where the broker can be reached.
+    pub fn revoke(self) {
+        if let Ok(endpoints) = broker::discover(&self.stage) {
+            broker::revoke_as(&endpoints, device_code::AGENT_CLIENT, &self.refresh_token);
+        }
+    }
+}
+
+fn revocation(host: &dyn Host, sign_in: &SessionSignIn) -> Option<Revocation> {
+    match sign_in.read() {
+        Ok(Some(SignInFile::SignedIn {
+            stage,
+            refresh_token,
+            ..
+        })) => Some(Revocation {
+            stage: host.stage(&stage)?,
+            refresh_token,
+        }),
+        _ => None,
+    }
 }
 
 /// Polls until the person confirms `device_code`, and gives the tokens. A code the person

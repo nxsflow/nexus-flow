@@ -28,9 +28,12 @@
 //! device's: a session's machine need not have one. Without `NXS_SESSION` it refuses, as
 //! `complete-pairing` does. A session with a relay of its own leaves its spaces and waits until
 //! the relay confirmed its writes, bounded by `--timeout <seconds>`; a wait that times out is
-//! refused with `conflict`, and the database and keys are kept (NXS-310).
+//! refused with `conflict`, and the database and keys are kept (NXS-310). A session signed in to
+//! manufakt.io with a device code revokes its refresh token once it ended, and its sign-in file
+//! goes with its folder (RFC 0011, "Revocation"; NXS-457).
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Subcommand;
@@ -41,7 +44,9 @@ use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::cmd::pretty::{fields, short};
+use crate::cmd::sign_in_device;
 use crate::error::{CliError, Kind};
+use crate::manufaktio::Host;
 use crate::output::{Render, Style};
 
 /// The variable that names the session `nxs session end` ends.
@@ -130,6 +135,7 @@ impl Printed {
 /// Runs `nxs session` in `dir`.
 pub fn run(
     dir: &Path,
+    host: Arc<dyn Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: SessionCommand,
 ) -> Result<Printed, CliError> {
@@ -170,8 +176,15 @@ pub fn run(
         SessionCommand::End { timeout } => {
             require_session("end ends")?;
             let engine = block_on(Engine::open(dir))?;
+            let revocation = options()
+                .ok()
+                .and_then(|options| sign_in_device::session_revocation(host.as_ref(), &options));
             let timeout = timeout.map(Duration::from_secs);
-            Ok(block_on(engine.session_end(timeout))?.into())
+            let ended: Printed = block_on(engine.session_end(timeout))?.into();
+            if let Some(revocation) = revocation {
+                revocation.revoke();
+            }
+            Ok(ended)
         }
     }
 }
