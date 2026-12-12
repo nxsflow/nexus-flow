@@ -17,7 +17,8 @@ use nocentraldb::{MemberId, ObjectId, Reference, Value};
 use super::draft::{health_of, DraftGoal, BY_DATE, NOTES};
 use super::health::{Health, HealthBasis, Period, Verdict};
 use super::note::{
-    NewStatusNote, NewTarget, NoteItem, NoteRef, NoteTarget, StatusNote, WrittenNote,
+    Elsewhere, NewStatusNote, NewTarget, NoteItem, NoteRef, NoteTarget, StatusNote, TargetState,
+    WrittenNote,
 };
 use super::StatusError;
 use super::{check, elsewhere};
@@ -68,7 +69,7 @@ pub async fn write(opened: &Opened, new: NewStatusNote) -> Result<WrittenNote, S
         .checkout()
         .and_then(|checkout| crate::requests::origin_name(&checkout.path));
     let author = me.to_string();
-    let mut note = StatusNote {
+    let note = StatusNote {
         id: String::new(),
         space: space.to_string(),
         repository,
@@ -85,7 +86,10 @@ pub async fn write(opened: &Opened, new: NewStatusNote) -> Result<WrittenNote, S
         body: new.body,
         items,
         corrects,
+        corrected_by: None,
+        corrected: Vec::new(),
         author,
+        deleted: false,
     };
     let refs = goal_refs(&note.goals)?;
     let mut id = None;
@@ -129,7 +133,8 @@ pub async fn write(opened: &Opened, new: NewStatusNote) -> Result<WrittenNote, S
             Ok(())
         })
         .await?;
-    note.id = id.map(|id| id.to_string()).unwrap_or_default();
+    let id = id.map(|id| id.to_string()).unwrap_or_default();
+    let note = super::read::by_id(opened, &id).await?;
     Ok(WrittenNote { note, same_day })
 }
 
@@ -246,12 +251,14 @@ async fn targets(
             Some(NewTarget::Pr(url)) => Some(NoteTarget::Pr {
                 url: url.clone(),
                 label: check::pr_label(url).unwrap_or_else(|| url.clone()),
+                state: None,
+                on_main: None,
             }),
-            Some(NewTarget::Elsewhere(e)) => Some(NoteTarget::Elsewhere(e.clone())),
+            Some(NewTarget::Elsewhere(e)) => Some(elsewhere_target(e.clone())),
             Some(NewTarget::ElsewhereKey { kind, key }) => {
                 let field = format!("items[{i}].target");
                 let found = elsewhere::resolve(opened, own, *kind, key, field).await?;
-                Some(NoteTarget::Elsewhere(found))
+                Some(elsewhere_target(found))
             }
         };
         let position = new.items[..i]
@@ -264,10 +271,24 @@ async fn targets(
             position: u32::try_from(position).unwrap_or(u32::MAX),
             text: item.text.clone(),
             target,
+            open: None,
         });
     }
     items.sort_by_key(|item| (item.kind, item.position));
     Ok(items)
+}
+
+/// A line's target in another space, as written: its state is read again when the note is.
+fn elsewhere_target(target: Elsewhere) -> NoteTarget {
+    NoteTarget::Elsewhere {
+        kind: Some(target.kind),
+        space: target.space,
+        id: target.id,
+        label: target.label,
+        state: TargetState::Ok,
+        status: None,
+        done: None,
+    }
 }
 
 /// The reference to each goal in the coordination space.
@@ -330,17 +351,20 @@ fn target_values(target: Option<&NoteTarget>) -> Vec<(&'static str, Value)> {
         Some(NoteTarget::Decision { id, label, .. }) => link(id)
             .map(|v| vec![("decision", v), ("label", Value::from(label.as_str()))])
             .unwrap_or_default(),
-        Some(NoteTarget::Pr { url, label }) => vec![
+        Some(NoteTarget::Pr { url, label, .. }) => vec![
             ("pr", Value::from(url.as_str())),
             ("label", Value::from(label.as_str())),
         ],
-        Some(NoteTarget::Elsewhere(e)) => {
-            let space = e.space.parse::<SpaceId>();
-            let id = e.id.parse::<ObjectId>();
+        Some(NoteTarget::Missing { .. }) => Vec::new(),
+        Some(NoteTarget::Elsewhere {
+            space, id, label, ..
+        }) => {
+            let space = space.parse::<SpaceId>();
+            let id = id.parse::<ObjectId>();
             match (space, id) {
                 (Ok(space), Ok(id)) => vec![
                     ("elsewhere", Value::from(Reference::new(space.0, id))),
-                    ("label", Value::from(e.label.as_str())),
+                    ("label", Value::from(label.as_str())),
                 ],
                 _ => Vec::new(),
             }
