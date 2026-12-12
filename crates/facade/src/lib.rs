@@ -71,8 +71,11 @@ pub use nexus_flow_store::status::lines::{
     DecisionTarget, ItemKind, ItemTarget, StatusItem, TicketTarget,
 };
 pub use nexus_flow_store::status::note::{
-    Elsewhere, ElsewhereKind, NewItem, NewStatusNote, NewTarget, NoteItem, NoteRef, NoteTarget,
-    StatusNote, WrittenNote,
+    Elsewhere, ElsewhereKind, MissingKind, NewItem, NewStatusNote, NewTarget, NoteItem, NoteRef,
+    NoteTarget, StatusNote, TargetState, WrittenNote,
+};
+pub use nexus_flow_store::status::read::{
+    NoteKey, StatusFilter, WaitingItem, WaitingNote, DEFAULT_LIMIT,
 };
 pub use nexus_flow_store::status::secrets::{SecretInNote, SecretPattern};
 pub use nexus_flow_store::status::StatusError;

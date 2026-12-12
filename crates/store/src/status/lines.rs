@@ -159,7 +159,7 @@ fn push<'a>(
 }
 
 /// `text` on one line, cut to [`TEXT_LIMIT`] characters.
-fn cut(text: &str) -> String {
+pub(super) fn cut(text: &str) -> String {
     text.lines()
         .next()
         .unwrap_or_default()

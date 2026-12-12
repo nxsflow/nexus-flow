@@ -126,7 +126,11 @@ fn a_note_from_a_file_is_written_and_printed_as_the_engine_returns_it() {
     assert_eq!(printed["corrects"], Value::Null);
     assert_eq!(printed["corrected_by"], Value::Null);
     assert_eq!(printed["corrected"], json!([]));
-    assert_eq!(printed["edited"], json!(false));
+    assert_eq!(
+        printed["edited"],
+        Value::Null,
+        "no space.inspect in 0.1 (NEX-209)"
+    );
     assert_eq!(printed["deleted"], json!(false));
     let engine = block_on(repo.engine().status_write(NewStatusNote {
         date: "2026-12-08".to_owned(),

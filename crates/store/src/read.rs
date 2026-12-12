@@ -63,6 +63,23 @@ impl Opened {
 }
 
 impl Opened {
+    /// Every object of `collection` that the index `index`, declared without `scope: "space"`,
+    /// finds across every space the database holds, in index order; each carries its space.
+    pub(crate) async fn find_across(
+        &self,
+        collection: &str,
+        index: &str,
+    ) -> Result<Vec<Object>, nocentraldb::Error> {
+        let query = self.db().index(collection, index)?.take(PAGE);
+        let mut page = self.db().find(query.clone()).await?;
+        let mut objects = std::mem::take(&mut page.items);
+        while let (true, Some(cursor)) = (page.has_more, page.cursor.take()) {
+            page = self.db().find(query.clone().after(cursor)).await?;
+            objects.append(&mut page.items);
+        }
+        Ok(objects)
+    }
+
     /// The database's copy of the space `id`, open or not; `None` when it holds no copy of it.
     pub(crate) async fn copy(&self, id: &SpaceId) -> Result<Option<Space>, nocentraldb::Error> {
         match self.db().spaces().get(id.0).await {
