@@ -1,0 +1,152 @@
+name: tag-beta
+
+# Create a beta tag and release it (NXS-443). A cloud pm session cannot push a tag (its git proxy
+# refuses the push and the REST call alike), so pm dispatches this workflow once the owner has
+# approved the beta's package:
+#
+#   gh workflow run tag-beta.yml --ref main -f version=X.Y.Z-beta.N -f commit=<full sha>
+#
+# `tag` refuses, and creates nothing, unless every check passes, in this order:
+#
+#   1. the dispatch runs from `main`, `version` is `X.Y.Z-beta.N` and `commit` a full 40-hex sha;
+#   2. the tag `vX.Y.Z-beta.N` does not exist yet (a beta tag is never moved, NXS-433);
+#   3. `cargo xtask verify-tag` passes for the tag on the commit and answers `beta`: the version is
+#      the workspace version at the commit, the commit is on `origin/release/X.Y` (its head or
+#      below it), and `release-notes/X.Y.Z.md` exists there;
+#   4. `ci.yml` is green for the commit (`.github/scripts/require-green-ci.sh`, the gate
+#      release.yml's `ci-green` job runs too).
+#
+# Then it mints an installation token of the dedicated GitHub App (NXS-444), for this repository
+# and `contents: write` only, and creates the annotated tag through the API with it. The ruleset
+# "beta tags: only release-agents create" lets that App create a beta tag; GITHUB_TOKEN stays
+# read-only and could not. A tag the App creates is a tag push, which starts release.yml exactly
+# as any beta tag push does, so this workflow calls nothing.
+#
+# The job runs in the environment `release-tag`, which holds the App's id (variable
+# RELEASE_TAG_APP_ID) and key (secret RELEASE_TAG_APP_PRIVATE_KEY) and admits `main` only. The
+# first step refuses any other ref too, with a message that says so: the ref of the dispatch is the
+# version of this file that runs, and only `main`'s went through review.
+#
+# Security hygiene (as release.yml): dispatch data flows only through `env:`, never
+# `${{ }}`-interpolated into a shell.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The beta to tag, X.Y.Z-beta.N (no leading v)."
+        required: true
+      commit:
+        description: "The full sha of the commit on release/X.Y to tag."
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tag-beta
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    # The App's key is released only to a run from main (the environment's branch policy).
+    environment: release-tag
+    # GITHUB_TOKEN reads only; the App's token writes the tag.
+    permissions:
+      contents: read
+      actions: read # read ci.yml's runs for the commit
+    # Backstop: require-green-ci.sh waits at most 40 minutes for the CI run on its own.
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.in.outputs.tag }}
+    steps:
+      # Full history, every branch and every tag: verify-tag reads the commit, the remote-tracking
+      # `origin/release/X.Y` and the beta tags of the version.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: The dispatch asks for a beta from main
+        id: in
+        env:
+          REF: ${{ github.ref }}
+          VERSION: ${{ github.event.inputs.version }}
+          COMMIT: ${{ github.event.inputs.commit }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::dispatch tag-beta.yml from main (--ref main), not from $REF"; exit 1
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*'; then
+            echo "::error::version '$VERSION' is not X.Y.Z-beta.N"; exit 1
+          fi
+          if ! printf '%s' "$COMMIT" | grep -Eqx '[0-9a-f]{40}'; then
+            echo "::error::commit '$COMMIT' is not a full sha (40 lowercase hex digits)"; exit 1
+          fi
+          {
+            echo "tag=v$VERSION"
+            echo "commit=$COMMIT"
+          } >> "$GITHUB_OUTPUT"
+          echo "tag v$VERSION on $COMMIT"
+
+      - name: The tag does not exist yet
+        env:
+          TAG: ${{ steps.in.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::error::the tag $TAG exists already; a beta tag is never moved, so tag the next number"; exit 1
+          fi
+          echo "$TAG is new"
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: The tag may be published (verify-tag)
+        env:
+          TAG: ${{ steps.in.outputs.tag }}
+          COMMIT: ${{ steps.in.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags origin '+refs/heads/release/*:refs/remotes/origin/release/*'
+          cargo xtask verify-tag --tag "$TAG" --commit "$COMMIT" --json | tee "$RUNNER_TEMP/verify.json"
+          stage="$(jq -r .stage "$RUNNER_TEMP/verify.json")"
+          if [ "$stage" != "beta" ]; then
+            echo "::error::verify-tag answered stage '$stage'; tag-beta.yml tags betas only"; exit 1
+          fi
+
+      - name: Require a green CI run for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.in.outputs.commit }}
+        run: ./.github/scripts/require-green-ci.sh
+
+      # The App's installation token, minted only now that every check passed: this repository
+      # only, `contents: write` only. The action masks it; it reaches the next step through env.
+      - name: The release-tag App's token
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_TAG_APP_ID }}
+          private-key: ${{ secrets.RELEASE_TAG_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      # An annotated tag: the tag object first, then the ref that points at it. The ruleset
+      # "beta tags: only release-agents create" decides the second call, and its push starts
+      # release.yml.
+      - name: Create the annotated tag
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.in.outputs.tag }}
+          COMMIT: ${{ steps.in.outputs.commit }}
+        run: |
+          set -euo pipefail
+          object="$(gh api "repos/${GH_REPO}/git/tags" \
+            -f tag="$TAG" -f object="$COMMIT" -f type=commit \
+            -f message="nexus-flow $TAG" --jq .sha)"
+          gh api "repos/${GH_REPO}/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" --jq .ref
+          echo "::notice::created $TAG on $COMMIT"
+          echo "## Tagged $TAG on $COMMIT; its push starts release.yml" >> "$GITHUB_STEP_SUMMARY"
+

@@ -41,6 +41,8 @@ mod sdk_boundary;
 #[cfg(test)]
 mod sdk_pin;
 mod set_version;
+#[cfg(test)]
+mod tag_beta_workflow_tests;
 mod truth;
 mod verify_tag;
 mod version;

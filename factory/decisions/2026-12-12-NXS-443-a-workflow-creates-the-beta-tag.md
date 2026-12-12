@@ -1,0 +1,6 @@
+# 2026-12-12 · NXS-443 · A workflow creates the beta tag with a dedicated GitHub App, and pm dispatches it
+
+- Decided by: Carsten (2026-12-12, on NXS-443: "Option 1"; on NXS-444: "Option B")
+- Why: a cloud pm session cannot create a beta tag: its git proxy refuses the tag push and the REST call alike, and the owner's own push is refused by the ruleset "beta tags: only release-agents create" (NXS-433). Now pm dispatches `tag-beta.yml` with the version and the commit after the owner approved the beta's package; the workflow checks the tag and creates it. The owner's approval on the package's ticket stays the gate, and no step moves to the owner. The tag is created with an installation token of a dedicated GitHub App, which is the ruleset's bypass actor beside the team `release-agents`. Its id and key live in the environment `release-tag`, which admits `main` only, so no other workflow run can mint its token.
+- Instead of: the owner tagging each beta from a device with git, with the owner as a bypass actor (option 2); a proxy that lets the pm session push `refs/tags/v*-beta.*` (option 3); or the GitHub Actions app as the bypass actor (NXS-444 option A), which would let every workflow run with `contents: write` create a beta tag.
+- Topics: release, tags, rulesets, github
