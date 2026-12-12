@@ -12,12 +12,15 @@ use std::io::Write as _;
 use std::path::Path;
 
 use super::blocks::{blocks, merge, ranges};
+use super::mark::{into_space, out_of_space};
 use super::render::render;
 use super::source::{Source, PATH};
 use super::GenesisFile;
 
 /// Writes the edits `body` holds against the base branch's `file at commit` (`old`) into the
-/// working tree's GENESIS under `root`, and says what it did.
+/// working tree's GENESIS under `root`, and says what it did. `body` holds the mark as the file
+/// does; the blocks are compared as the body holds them, and a written block takes the mark's
+/// line again.
 pub(super) fn write(root: &Path, source: &Source, commit: &str, body: &str) -> GenesisFile {
     let Some(old) = source
         .file_at(commit)
@@ -37,7 +40,7 @@ pub(super) fn write(root: &Path, source: &Source, commit: &str, body: &str) -> G
         .iter()
         .map(|r| render(&local[r.clone()]).unwrap_or_else(|| local[r.clone()].to_owned()))
         .collect();
-    let hunks = merge(&blocks(&old), &normal, &blocks(body));
+    let hunks = merge(&blocks(&old), &normal, &blocks(&into_space(body)));
     if hunks.is_empty() {
         return GenesisFile::Current;
     }
@@ -46,7 +49,7 @@ pub(super) fn write(root: &Path, source: &Source, commit: &str, body: &str) -> G
     let mut written = false;
     // From the end, so the byte ranges of the regions before stay as they are.
     for hunk in hunks.iter().rev().filter(|h| h.clean) {
-        let replacement = hunk.blocks.join("\n\n");
+        let replacement = out_of_space(&hunk.blocks.join("\n\n"));
         let (from, to, insert) = if hunk.start < hunk.end {
             let (from, to) = (spans[hunk.start].start, spans[hunk.end - 1].end);
             if replacement.is_empty() {

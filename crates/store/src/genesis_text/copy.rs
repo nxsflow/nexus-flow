@@ -9,6 +9,7 @@ use nocentraldb::{Object, RichText, RichTextEdit, Space, Value};
 
 use super::blocks::{blocks, edits, merge, Edit};
 use super::file;
+use super::mark::into_space;
 use super::read::{first, genesis, repository};
 use super::render::render;
 use super::source::{utc, Change, Source};
@@ -87,7 +88,7 @@ async fn to_space(
         opened
             .write(&space_id, |w| {
                 let mut values = fields(&change);
-                values.push(("body", RichText::from_markdown(text.as_str())));
+                values.push(("body", RichText::from_markdown(into_space(&text))));
                 values.push(("createdAt", Value::from(now().as_str())));
                 w.create(COLLECTION, values).map(drop)
             })

@@ -12,6 +12,7 @@ mod blocks;
 mod copy;
 mod error;
 mod file;
+mod mark;
 mod read;
 mod render;
 mod source;
@@ -59,8 +60,8 @@ pub enum GenesisSpace {
     Behind,
     /// The base branch is missing from the local git, or has no `factory/GENESIS.md`.
     Missing,
-    /// The file holds Markdown the rich text cannot hold, such as an image, or the mark while
-    /// NoCentralDB cannot write it (NOC-902); nothing written.
+    /// The file holds Markdown the rich text cannot hold, such as an image or HTML other than the
+    /// mark; nothing written.
     Unsupported,
     /// This member does not write changes from git (RFC 0004, "One writer from git").
     NotWriter,

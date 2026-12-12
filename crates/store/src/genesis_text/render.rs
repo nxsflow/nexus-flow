@@ -1,19 +1,23 @@
 //! GENESIS as NoCentralDB renders it (RFC 0004, "From git into the space": blocks are compared as
 //! NoCentralDB's rendering writes them). A file is read into a document with the same reading a
 //! first document gets, and rendered back to Markdown, without a database: `ncdb-core`'s
-//! `rich_text::anchor::from_markdown` and `rich_text::read::markdown`, at the SDK's pin. Markdown
-//! the core writes no document from, such as HTML (the mark of the rules on what comes back to
-//! the owner among it, until NOC-902) or an image, renders as nothing.
+//! `rich_text::anchor::from_markdown_with` and `rich_text::read::markdown`, at the SDK's pin, with
+//! the nodes the body's vocabulary declares. The mark of the rules on what comes back to the
+//! owner is read as its node, so the rendering writes it as the node's tag ([`super::mark`]).
+//! Markdown the core writes no document from, such as an image or HTML other than the mark,
+//! renders as nothing.
 
 use ncdb_core::rich_text::{anchor, read, State};
+
+use super::mark::{into_space, nodes};
 
 /// The client id the scratch document is written under; it is no part of the rendering.
 const CLIENT: u64 = 1;
 
-/// `markdown` as NoCentralDB renders the document it reads as; `None` when the core writes no
-/// document from it.
+/// `markdown`, a file's text, as NoCentralDB renders the document it reads as in the body; `None`
+/// when the core writes no document from it.
 pub(crate) fn render(markdown: &str) -> Option<String> {
-    let update = anchor::from_markdown(markdown, CLIENT)?;
+    let update = anchor::from_markdown_with(&into_space(markdown), &nodes(), CLIENT)?;
     let state = State::from_bytes(&state_bytes(&update)).ok()?;
     Some(read::markdown(&state))
 }
