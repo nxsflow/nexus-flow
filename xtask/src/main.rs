@@ -18,6 +18,9 @@ mod deps;
 mod draft_notes;
 mod facade;
 mod fragments;
+mod linear_export;
+#[cfg(test)]
+mod linear_export_tests;
 mod macos_tests;
 mod metadata;
 mod next_version;
@@ -238,6 +241,19 @@ enum Command {
         /// Read another folder (for tests).
         #[arg(long, default_value = "factory/decisions")]
         dir: PathBuf,
+    },
+    /// Read one Linear team read-only through Linear's GraphQL API and write it as one snapshot,
+    /// the file `nxs migrate --from-linear` imports (NXS-427). It runs where a key reaches
+    /// `api.linear.app`: a cloud session whose proxy adds it, or a device with `LINEAR_API_KEY`.
+    /// Never commit the snapshot: it holds every ticket's text.
+    #[command(name = "linear-export")]
+    LinearExport {
+        /// The team's key.
+        #[arg(long, default_value = "NXS")]
+        team: String,
+        /// The snapshot file to write.
+        #[arg(long)]
+        out: PathBuf,
     },
     /// The index of the RFCs in `docs/rfc/` (NEX-85): number, title and status of each, read from
     /// the RFC files. No table is stored, so nothing can go stale.
@@ -563,6 +579,10 @@ fn main() -> Result<()> {
                 since,
             };
             decisions::run(&root.join(dir), &filter, check)?;
+        }
+        Command::LinearExport { team, out } => {
+            let summary = linear_export::run(&team, &out, &promotion_check::now_utc())?;
+            eprintln!("{summary}");
         }
         Command::RfcIndex { md, check, dir } => {
             if check {
