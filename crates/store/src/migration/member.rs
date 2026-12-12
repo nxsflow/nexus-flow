@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use nocentraldb::{Db, OpenOptions, PairKind};
 
 use crate::data_dir::DataDir;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::device::RelayUrl;
 use crate::members::{self, MemberError};
 use crate::model;
@@ -249,6 +250,7 @@ async fn member_of(folder: &Path) -> Option<String> {
     Some(db.member().to_string())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The database of `member`, on the spaces and checkout `device` has open, syncing through
 /// `relay`. It holds the repository space once it has synced it.
 pub(crate) async fn open(

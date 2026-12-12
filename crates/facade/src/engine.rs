@@ -65,6 +65,7 @@ use crate::install::factory::{install, Defaults, InstallError, Report};
 use crate::release_notes;
 use nexus_flow_merge_gate::decide::InputError;
 use nexus_flow_merge_gate::rules::GitError;
+#[cfg(not(target_arch = "wasm32"))]
 use nexus_flow_migrate::command::CommandError as MigrateError;
 use nexus_flow_store::data_dir::{DataDir, DataDirError};
 use nexus_flow_store::decisions::{
@@ -158,6 +159,8 @@ pub enum Error {
     /// or the reviews are not the forge's list of reviews.
     MergeGateInput(InputError),
     /// `nxs migrate` refused, or did not finish; its `code` is RFC 0008's for a refusal it names.
+    /// Native only: the browser build (NXS-398) has no move.
+    #[cfg(not(target_arch = "wasm32"))]
     Migrate(MigrateError),
 }
 
@@ -183,6 +186,7 @@ impl fmt::Display for Error {
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
+            #[cfg(not(target_arch = "wasm32"))]
             Error::Migrate(e) => e.fmt(f),
         }
     }
@@ -741,6 +745,7 @@ impl Engine {
         Ok(session::end(self.opened, timeout).await?)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     /// The data directory the engine's database is in.
     pub(crate) fn data(&self) -> &DataDir {
         &self.data
