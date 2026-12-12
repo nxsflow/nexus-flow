@@ -9,8 +9,12 @@
 //!   that is not a beta or stable, a tag that does not exist, and a date that is not
 //!   `YYYY-MM-DD`, before anything is written.
 //! - **B1** It adds the entry of the tag to `release-notes/index.json`
-//!   ([`crate::release_index`]), keeping the entries in version order. The same entry already
-//!   there changes nothing; a different entry for the version is refused.
+//!   ([`crate::release_index`]), keeping the entries in version order. The entry carries the
+//!   relay the release needs (NXS-445, [`crate::relay`]): the `ncdb-relay` that `Cargo.lock` pins
+//!   at the tag, with its protocol. A stable carries its last beta's relay, and one whose lock pins
+//!   another is refused. The same entry already there changes nothing; a different entry for the
+//!   version, its relay included, is refused, and an entry indexed before NXS-445 keeps having no
+//!   relay. Every other entry is written back as it is.
 //! - **B2** It writes `release-notes/X.Y.Z.md` as it stands at the tag, so every entry of the
 //!   index has its notes on `main` (NXS-437): a patch version's notes live only on `release/X.Y`
 //!   until its stable, and a later beta's may have changed there. A beta writes the file only when
@@ -30,6 +34,7 @@ use serde::Serialize;
 
 use crate::changes;
 use crate::next_version::{git, is_fragment};
+use crate::relay::{self, Relay};
 use crate::release_index;
 use crate::release_version::{Stage, Version};
 
@@ -53,6 +58,8 @@ struct Row {
     stage: String,
     tag: String,
     date: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relay: Option<Relay>,
 }
 
 #[derive(Serialize)]
@@ -167,11 +174,12 @@ fn write(root: &Path, opts: &Opts, version: &Version, did: &mut Vec<String>) -> 
     Ok(())
 }
 
-/// B1: the index entry of the tag.
+/// B1: the index entry of the tag, with the relay it needs. The entries there are written back
+/// as they are, their relay included.
 fn index(root: &Path, opts: &Opts, version: &Version) -> Result<String> {
     let path = root.join(INDEX);
     let text = std::fs::read_to_string(&path).with_context(|| format!("reading {INDEX}"))?;
-    release_index::parse(&text).with_context(|| INDEX.to_owned())?;
+    let entries = release_index::parse(&text).with_context(|| INDEX.to_owned())?;
     let doc: serde_json::Value = serde_json::from_str(&text)?;
     let field = |e: &serde_json::Value, k: &str| e[k].as_str().unwrap_or_default().to_owned();
     let mut rows: Vec<Row> = doc["releases"]
@@ -179,14 +187,16 @@ fn index(root: &Path, opts: &Opts, version: &Version) -> Result<String> {
         .map(|a| a.as_slice())
         .unwrap_or_default()
         .iter()
-        .map(|e| Row {
+        .zip(&entries)
+        .map(|(e, parsed)| Row {
             version: field(e, "version"),
             stage: field(e, "stage"),
             tag: field(e, "tag"),
             date: field(e, "date"),
+            relay: parsed.relay.clone(),
         })
         .collect();
-    let row = Row {
+    let mut row = Row {
         version: version.to_string(),
         stage: if version.stage == Stage::Release {
             "release"
@@ -196,9 +206,19 @@ fn index(root: &Path, opts: &Opts, version: &Version) -> Result<String> {
         .to_owned(),
         tag: opts.tag.clone(),
         date: opts.date.clone(),
+        relay: None,
     };
-    if let Some(there) = rows.iter().find(|r| r.version == row.version) {
-        if *there == row {
+    let there = rows.iter().find(|r| r.version == row.version).cloned();
+    // An entry indexed before NXS-445 keeps having no relay: its value is never added later.
+    if there
+        .as_ref()
+        .is_some_and(|t| t.relay.is_none() && *t == row)
+    {
+        return Ok(format!("{} is already indexed", opts.tag));
+    }
+    row.relay = Some(relay_of(root, opts, version, &entries)?);
+    if let Some(there) = there {
+        if there == row {
             return Ok(format!("{} is already indexed", opts.tag));
         }
         bail!(
@@ -213,6 +233,39 @@ fn index(root: &Path, opts: &Opts, version: &Version) -> Result<String> {
     std::fs::write(&path, out).with_context(|| format!("writing {INDEX}"))?;
     git(root, &["add", "--", INDEX])?;
     Ok(format!("indexed {}", opts.tag))
+}
+
+/// B1: the relay the tag's `Cargo.lock` pins. A stable carries its last beta's: one whose lock
+/// pins another is refused.
+fn relay_of(
+    root: &Path,
+    opts: &Opts,
+    version: &Version,
+    entries: &[release_index::Entry],
+) -> Result<Relay> {
+    let tag = &opts.tag;
+    let lock = git(root, &["show", &format!("{tag}:Cargo.lock")])
+        .with_context(|| format!("Cargo.lock does not exist at {tag}"))?;
+    let relay = relay::from_lock(&lock).with_context(|| format!("Cargo.lock at {tag}"))?;
+    if version.stage == Stage::Release {
+        let beta = entries
+            .iter()
+            .filter(|e| e.version.plain() == version.plain() && e.version.stage != Stage::Release)
+            .max_by_key(|e| e.version);
+        if let Some((beta, Some(needs))) = beta.map(|b| (b.version, &b.relay)) {
+            if *needs != relay {
+                bail!(
+                    "{tag} pins ncdb-relay {} (protocol {}), but its last beta {beta} needs \
+                     {} (protocol {}): a stable carries its beta's relay",
+                    relay.ncdb_relay,
+                    relay.protocol,
+                    needs.ncdb_relay,
+                    needs.protocol
+                );
+            }
+        }
+    }
+    Ok(relay)
 }
 
 /// B2: `(path, blob)` of every fragment deleted between the merge base of `tag` and `main`, and
