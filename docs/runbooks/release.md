@@ -139,7 +139,8 @@ security backport to an older line is `docs/specs/maintenance-and-backports.md`.
    `manifests/<channel>.json`), then creates the GitHub release: a prerelease for a beta, the
    latest release for a stable, with `release-notes/X.Y.Z.md` as its body.
 5. **`commit-back`** runs `cargo xtask commit-back --tag <tag> --date <day>` in a checkout of
-   `main`: the tag's entry in `release-notes/index.json`, `release-notes/X.Y.Z.md` as tagged (a
+   `main`: the tag's entry in `release-notes/index.json`, with the relay it needs read from the
+   tag's `Cargo.lock` (NXS-445), `release-notes/X.Y.Z.md` as tagged (a
    beta writes it only when `main`'s copy differs), and for a stable the removal of the fragments
    it shipped. It pushes `release-notes/commit-back-<tag>` and opens a PR against `main` with the
    label `skip-changes`.

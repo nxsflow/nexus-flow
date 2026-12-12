@@ -149,7 +149,8 @@ lists below v2's releases (NXS-435); nothing writes it. The repository-root feed
   `introduced` is `cycle` never appears: no release carried its bug. `release-notes/README.md`
   says what each section holds.
 - **The index**, `release-notes/index.json`, lists every published beta and stable with version,
-  stage, tag and date. `commit-back` adds the entry after each release; `next-version` reads the
+  stage, tag, date and the relay it needs (the `ncdb-relay` its lock pins and that version's wire
+  protocol, NXS-445). `commit-back` adds the entry after each release; `next-version` reads the
   last release from it.
 
 ### 4.3 Rules

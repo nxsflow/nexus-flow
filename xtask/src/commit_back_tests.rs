@@ -55,7 +55,8 @@ fn a_beta_adds_its_index_entry_and_nothing_else() {
     assert_eq!(
         index(&repo),
         serde_json::json!({"releases": [
-            {"version": "0.700.0-beta.1", "stage": "beta", "tag": "v0.700.0-beta.1", "date": "2026-12-11"}
+            {"version": "0.700.0-beta.1", "stage": "beta", "tag": "v0.700.0-beta.1", "date": "2026-12-11",
+             "relay": {"ncdb_relay": "0.5.0-beta.2", "protocol": 1}}
         ]})
     );
     assert_eq!(

@@ -23,6 +23,7 @@ mod metadata;
 mod next_version;
 mod platforms;
 mod promotion_check;
+mod relay;
 mod release_index;
 #[cfg(test)]
 mod release_ring_tests;

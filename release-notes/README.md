@@ -8,12 +8,21 @@ The curated release notes of nexus-flow, in English (NXS-350, NXS-359).
 
   ```json
   {"releases": [
-    {"version": "0.700.0-beta.1", "stage": "beta", "tag": "v0.700.0-beta.1", "date": "2027-01-11"},
-    {"version": "0.700.0", "stage": "release", "tag": "v0.700.0", "date": "2027-01-25"}
+    {"version": "0.700.0-beta.2", "stage": "beta", "tag": "v0.700.0-beta.2", "date": "2027-01-11",
+     "relay": {"ncdb_relay": "0.5.0-beta.2", "protocol": 1}},
+    {"version": "0.700.0", "stage": "release", "tag": "v0.700.0", "date": "2027-01-25",
+     "relay": {"ncdb_relay": "0.5.0-beta.2", "protocol": 1}}
   ]}
   ```
 
   `cargo xtask next-version` takes the highest `release` entry as the last release.
+
+  `relay` is the relay the release needs, for a team or service that hosts its own (NXS-445):
+  `ncdb_relay` is the exact `ncdb-relay` version its `Cargo.lock` pins at the tag, the one it was
+  tested against, and `protocol` the wire protocol that version speaks. A relay older than
+  `ncdb_relay`, or one that speaks another protocol, does not serve it. `cargo xtask commit-back`
+  writes it, and it never changes once the entry is there: a stable carries its last beta's
+  value.
 
 An alpha has no file here: its notes are the raw fragments (`cargo xtask next-version --notes`).
 

@@ -9,11 +9,14 @@
 //! ```
 //!
 //! `stage` is `beta` for a `X.Y.Z-beta.N` and `release` for a stable `X.Y.Z`; `tag` is `v` and
-//! the version. The notes of every entry are `release-notes/X.Y.Z.md`, one file per version from
+//! the version. `relay` (NXS-445) is the relay the release needs,
+//! `{"ncdb_relay": "0.5.0-beta.2", "protocol": 1}` ([`crate::relay`]); entries indexed before
+//! NXS-445 have none. The notes of every entry are `release-notes/X.Y.Z.md`, one file per version from
 //! its first beta to its stable.
 
 use anyhow::{bail, Context, Result};
 
+use crate::relay::{self, Relay};
 use crate::release_version::{self, Version};
 
 /// The ring an entry was published on.
@@ -29,6 +32,8 @@ pub struct Entry {
     pub version: Version,
     pub ring: Ring,
     pub date: String,
+    /// The relay it needs (NXS-445); entries indexed before NXS-445 have none.
+    pub relay: Option<Relay>,
 }
 
 /// Parse the index and check every entry.
@@ -73,6 +78,7 @@ fn entry(raw: &serde_json::Value) -> Result<Entry> {
         version,
         ring,
         date: field("date")?.to_owned(),
+        relay: raw.get("relay").map(relay::from_json).transpose()?,
     })
 }
 
