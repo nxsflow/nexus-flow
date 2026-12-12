@@ -24,6 +24,7 @@ pub mod gate;
 pub mod genesis;
 #[cfg(feature = "test-support")]
 pub mod relay;
+pub mod status;
 
 /// Opens a new member's database in `folder`, with its keys in a file there.
 fn options(folder: &Path) -> OpenOptions {
