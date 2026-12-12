@@ -32,7 +32,7 @@ use crate::sync::{self, Behind};
 
 /// How long a run waits for the device and the member to sync through its relay. Both are in this
 /// process, so a run that waits longer is stuck.
-const WAIT: Duration = Duration::from_secs(120);
+pub(crate) const WAIT: Duration = Duration::from_secs(120);
 
 /// What a run records as it starts (RFC 0008, "The migration run"); the member is the run's own.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,7 +257,7 @@ pub async fn carry_on(
 
 /// A run's relay on loopback, admitting only the device's account, and the device's database
 /// open on it.
-async fn through_relay(
+pub(crate) async fn through_relay(
     dir: &std::path::Path,
     data: &DataDir,
     keys: DeviceKeys,
@@ -352,7 +352,7 @@ async fn hold(device: &mut Opened, run: &str, member: &str) -> Result<(), RunErr
 
 /// Waits until `opened` holds its spaces, has folded what the run's relay holds and the relay has
 /// confirmed its changes.
-async fn settle(opened: &mut Opened) -> Result<(), RunError> {
+pub(crate) async fn settle(opened: &mut Opened) -> Result<(), RunError> {
     let deadline = Instant::now() + WAIT;
     loop {
         match sync::behind(opened).await? {
