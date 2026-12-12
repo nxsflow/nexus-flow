@@ -102,7 +102,7 @@ struct Counts {
 
 #[derive(Debug, Serialize)]
 struct Item {
-    kind: &'static str,
+    kind: String,
     position: u32,
     text: String,
     target: Option<Target>,
@@ -163,7 +163,7 @@ impl From<StatusItem> for Item {
             },
         });
         Item {
-            kind: item.kind.as_str(),
+            kind: item.kind.name().unwrap_or_default().to_owned(),
             position: item.position,
             text: item.text,
             target,

@@ -276,6 +276,7 @@ fn status_kind(e: &StatusError) -> Kind {
         | StatusError::Empty { .. }
         | StatusError::NotOneLine { .. }
         | StatusError::TooLong { .. }
+        | StatusError::UnknownKind { .. }
         | StatusError::UnknownTarget { .. }
         | StatusError::NotAnHttpsUrl { .. }
         | StatusError::CorrectsOtherDate { .. } => Kind::Validation,
