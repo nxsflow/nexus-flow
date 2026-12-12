@@ -25,7 +25,7 @@ fn new_ticket(identifier: &str, key: &str) -> NewTicket {
         labels: vec!["rfc".to_owned()],
         created_at: "2026-11-01T10:00:00.000Z".to_owned(),
         updated_at: "2026-11-02T10:00:00.000Z".to_owned(),
-        by: "linear:Carsten Koch".to_owned(),
+        by: "linear:Ada Example".to_owned(),
         first_note: format!("Imported from Linear as `{identifier}`."),
     }
 }
@@ -61,14 +61,8 @@ fn a_ticket_is_created_with_its_key_identifier_author_times_and_first_note() {
     assert_eq!(text(&t, "title").as_deref(), Some("Ticket NXS-7"));
     assert_eq!(text(&t, "resolution").as_deref(), Some("done"));
     assert_eq!(t.get::<i64>("priority").unwrap(), Some(1));
-    assert_eq!(
-        text(&t, "createdBy").as_deref(),
-        Some("linear:Carsten Koch")
-    );
-    assert_eq!(
-        text(&t, "updatedBy").as_deref(),
-        Some("linear:Carsten Koch")
-    );
+    assert_eq!(text(&t, "createdBy").as_deref(), Some("linear:Ada Example"));
+    assert_eq!(text(&t, "updatedBy").as_deref(), Some("linear:Ada Example"));
     assert_eq!(
         text(&t, "createdAt").as_deref(),
         Some("2026-11-01T10:00:00.000Z")
@@ -90,7 +84,7 @@ fn a_ticket_is_created_with_its_key_identifier_author_times_and_first_note() {
     );
     assert_eq!(
         text(&notes[0], "createdBy").as_deref(),
-        Some("linear:Carsten Koch")
+        Some("linear:Ada Example")
     );
 }
 

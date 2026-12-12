@@ -36,7 +36,7 @@ fn issue(n: u64, kind: &str) -> Value {
         "project": null,
         "parent": null,
         "assignee": null,
-        "creator": "Carsten Koch",
+        "creator": "Ada Example",
         "created_at": format!("2026-11-{:02}T10:00:00.000Z", n % 28 + 1),
         "updated_at": "2026-12-01T10:00:00.000Z",
         "completed_at": (kind == "completed").then_some("2026-12-02T10:00:00.000Z"),
@@ -131,7 +131,7 @@ fn a_ticket_keeps_its_linear_number_as_its_key_and_its_identifier() {
     assert_eq!(t.key, "nx.427");
     assert_eq!(field(t, "title"), text("Ticket 427"));
     assert_eq!(field(t, "description"), text("Why 427."));
-    assert_eq!(t.by, "linear:Carsten Koch");
+    assert_eq!(t.by, "linear:Ada Example");
     assert_eq!(t.created_at, "2026-11-08T10:00:00.000Z");
     assert_eq!(t.updated_at, "2026-12-01T10:00:00.000Z");
     assert_eq!(
@@ -270,19 +270,19 @@ fn the_type_comes_from_children_and_labels() {
 fn labels_stay_verbatim_and_the_project_becomes_a_label() {
     let mut i = issue(1, "backlog");
     i["labels"] = json!(["needs-owner"]);
-    i["project"] = json!("Migrate to NoCentralDB");
+    i["project"] = json!("Move to the New Store");
     let plan = planned(vec![i]);
 
     assert_eq!(
         ticket(&plan, "NXS-1").labels,
-        ["needs-owner", "migrate-to-nocentraldb"]
+        ["needs-owner", "move-to-the-new-store"]
     );
 }
 
 #[test]
 fn an_owner_title_is_listed_with_its_type() {
     let mut i = issue(1, "backlog");
-    i["title"] = json!("Owner: live check");
+    i["title"] = json!("Owner: pick an option");
     i["labels"] = json!(["needs-owner"]);
     let plan = planned(vec![i]);
 
@@ -296,17 +296,17 @@ fn an_owner_title_is_listed_with_its_type() {
 #[test]
 fn an_assignee_is_kept_as_text_and_reported() {
     let mut i = issue(1, "started");
-    i["assignee"] = json!("Carsten Koch");
+    i["assignee"] = json!("Ada Example");
     let plan = planned(vec![i]);
 
     assert_eq!(
         field(ticket(&plan, "NXS-1"), "assignee"),
-        text("Carsten Koch")
+        text("Ada Example")
     );
     assert!(plan.report.reports.contains(&ImportEntry::AssigneeAsText {
         ticket: "NXS-1".to_owned(),
         key: "nx.1".to_owned(),
-        assignee: "Carsten Koch".to_owned()
+        assignee: "Ada Example".to_owned()
     }));
 }
 
@@ -338,7 +338,7 @@ fn identifiers_in_text_become_mentions_and_other_teams_stay_text() {
     let mut a = issue(1, "backlog");
     a["description"] = json!("See NXS-2, NEX-3 and NOC-4; NXS-1 is itself. NXS-99 is gone.");
     a["comments"] = json!([{
-        "id": "c1", "parent": null, "author": "Carsten Koch",
+        "id": "c1", "parent": null, "author": "Ada Example",
         "created_at": "2026-11-05T10:00:00.000Z",
         "body": "Also https://linear.app/nocentraldb/issue/NXS-4/slug"
     }]);
@@ -411,7 +411,7 @@ fn a_parent_that_has_a_parent_is_dropped() {
 fn comments_become_notes_with_their_author_time_and_reply() {
     let mut a = issue(1, "backlog");
     a["comments"] = json!([
-        {"id": "c2", "parent": "c1", "author": "Carsten Koch",
+        {"id": "c2", "parent": "c1", "author": "Ada Example",
          "created_at": "2026-11-06T10:00:00.000Z", "body": "Answer."},
         {"id": "c1", "parent": null, "author": null,
          "created_at": "2026-11-05T10:00:00.000Z", "body": "Question?"}
@@ -423,7 +423,7 @@ fn comments_become_notes_with_their_author_time_and_reply() {
     assert_eq!(plan.notes[0].by, "linear:unknown");
     assert_eq!(plan.notes[0].reply_to, None);
     assert_eq!(plan.notes[1].body, "Answer.");
-    assert_eq!(plan.notes[1].by, "linear:Carsten Koch");
+    assert_eq!(plan.notes[1].by, "linear:Ada Example");
     assert_eq!(plan.notes[1].created_at, "2026-11-06T10:00:00.000Z");
     assert_eq!(
         plan.notes[1].reply_to,
@@ -488,9 +488,9 @@ fn a_ticket_an_earlier_import_wrote_is_not_written_again() {
     let mut a = issue(1, "completed");
     a["relations"] = json!([{"type": "related", "related": "NXS-2"}]);
     a["comments"] = json!([
-        {"id": "c1", "parent": null, "author": "Carsten Koch",
+        {"id": "c1", "parent": null, "author": "Ada Example",
          "created_at": "2026-11-05T10:00:00.000Z", "body": "Old."},
-        {"id": "c2", "parent": null, "author": "Carsten Koch",
+        {"id": "c2", "parent": null, "author": "Ada Example",
          "created_at": "2026-11-06T10:00:00.000Z", "body": "New."}
     ]);
     let mut held = Held::default();
@@ -605,7 +605,7 @@ fn the_report_counts_what_the_import_writes() {
     a["labels"] = json!(["rfc"]);
     a["priority"] = json!(2);
     a["relations"] = json!([{"type": "blocks", "related": "NXS-2"}]);
-    a["comments"] = json!([{"id": "c1", "parent": null, "author": "Carsten Koch",
+    a["comments"] = json!([{"id": "c1", "parent": null, "author": "Ada Example",
         "created_at": "2026-11-05T10:00:00.000Z", "body": "Note."}]);
     let plan = planned(vec![a, issue(2, "backlog")]);
 

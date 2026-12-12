@@ -50,10 +50,10 @@ fn issue(number: u64) -> Value {
         "priority": 2,
         "state": {"name": "Done", "type": "completed"},
         "labels": connection(vec![json!({"name": "rfc"})]),
-        "project": {"name": "Migrate to NoCentralDB"},
+        "project": {"name": "Move to the New Store"},
         "parent": null,
         "assignee": null,
-        "creator": {"name": "Carsten Koch"},
+        "creator": {"name": "Ada Example"},
         "createdAt": "2026-11-01T10:00:00.000Z",
         "updatedAt": "2026-11-02T10:00:00.000Z",
         "completedAt": "2026-11-02T10:00:00.000Z",
@@ -61,7 +61,7 @@ fn issue(number: u64) -> Value {
         "dueDate": null,
         "relations": connection(vec![json!({"type": "blocks", "relatedIssue": {"identifier": "NXS-9"}})]),
         "comments": connection(vec![json!({
-            "id": "c-1", "parent": null, "user": {"name": "Carsten Koch"}, "botActor": null,
+            "id": "c-1", "parent": null, "user": {"name": "Ada Example"}, "botActor": null,
             "createdAt": "2026-11-01T11:00:00.000Z", "body": "A note."
         })]),
     })
@@ -119,10 +119,10 @@ fn an_issue_keeps_every_field_the_import_maps() {
             "priority": 2,
             "state": {"name": "Done", "type": "completed"},
             "labels": ["rfc"],
-            "project": "Migrate to NoCentralDB",
+            "project": "Move to the New Store",
             "parent": null,
             "assignee": null,
-            "creator": "Carsten Koch",
+            "creator": "Ada Example",
             "created_at": "2026-11-01T10:00:00.000Z",
             "updated_at": "2026-11-02T10:00:00.000Z",
             "completed_at": "2026-11-02T10:00:00.000Z",
@@ -130,7 +130,7 @@ fn an_issue_keeps_every_field_the_import_maps() {
             "due_date": null,
             "relations": [{"type": "blocks", "related": "NXS-9"}],
             "comments": [{
-                "id": "c-1", "parent": null, "author": "Carsten Koch",
+                "id": "c-1", "parent": null, "author": "Ada Example",
                 "created_at": "2026-11-01T11:00:00.000Z", "body": "A note."
             }]
         })

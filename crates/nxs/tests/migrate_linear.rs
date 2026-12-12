@@ -72,7 +72,7 @@ fn issue(n: u64, kind: &str, title: &str) -> Value {
         "url": format!("https://linear.app/nocentraldb/issue/NXS-{n}/slug"),
         "title": title, "description": "Why.", "priority": 1,
         "state": {"name": kind, "type": kind}, "labels": ["needs-owner"], "project": null,
-        "parent": null, "assignee": null, "creator": "Carsten Koch",
+        "parent": null, "assignee": null, "creator": "Ada Example",
         "created_at": "2026-11-01T10:00:00.000Z", "updated_at": "2026-11-02T10:00:00.000Z",
         "completed_at": (kind == "completed").then_some("2026-11-02T10:00:00.000Z"),
         "canceled_at": null, "due_date": null, "relations": [], "comments": []

@@ -22,7 +22,7 @@ fn new_ticket(identifier: &str, key: &str) -> NewTicket {
         labels: vec![],
         created_at: "2026-11-01T10:00:00.000Z".to_owned(),
         updated_at: "2026-11-01T10:00:00.000Z".to_owned(),
-        by: "linear:Carsten Koch".to_owned(),
+        by: "linear:Ada Example".to_owned(),
         first_note: "Imported from Linear.".to_owned(),
     }
 }

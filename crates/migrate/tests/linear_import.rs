@@ -92,14 +92,14 @@ fn issue(n: u64, kind: &str) -> Value {
         "project": null,
         "parent": null,
         "assignee": null,
-        "creator": "Carsten Koch",
+        "creator": "Ada Example",
         "created_at": "2026-11-01T10:00:00.000Z",
         "updated_at": "2026-11-02T10:00:00.000Z",
         "completed_at": (kind == "completed").then_some("2026-11-02T10:00:00.000Z"),
         "canceled_at": null,
         "due_date": null,
         "relations": [],
-        "comments": [{"id": format!("c-{n}"), "parent": null, "author": "Carsten Koch",
+        "comments": [{"id": format!("c-{n}"), "parent": null, "author": "Ada Example",
             "created_at": "2026-11-01T11:00:00.000Z", "body": format!("Note on {n}.")}]
     })
 }
@@ -191,7 +191,7 @@ fn a_new_linear_ticket_and_comment_are_added_on_a_second_import() {
     block_on(import(&repo.command(issues(), "nx"))).unwrap();
     let mut more = issues();
     more[1]["comments"].as_array_mut().unwrap().push(
-        json!({"id": "c-new", "parent": "c-2", "author": "Carsten Koch",
+        json!({"id": "c-new", "parent": "c-2", "author": "Ada Example",
             "created_at": "2026-11-03T11:00:00.000Z", "body": "Later."}),
     );
     more[1]["title"] = json!("Renamed in Linear");
