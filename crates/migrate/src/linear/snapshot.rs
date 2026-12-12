@@ -104,6 +104,23 @@ pub fn read(path: &Path) -> Result<Snapshot, SnapshotError> {
 }
 
 /// Reads a snapshot from `text`, refusing another format or version.
-pub fn parse(_text: &str) -> Result<Snapshot, SnapshotError> {
-    todo!()
+pub fn parse(text: &str) -> Result<Snapshot, SnapshotError> {
+    let invalid = |message: String| SnapshotError { message };
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| invalid(format!("it is not JSON: {e}")))?;
+    if value["format"].as_str() != Some(FORMAT) {
+        return Err(invalid(format!(
+            "its format is not \"{FORMAT}\"; write it with cargo xtask linear-export"
+        )));
+    }
+    match value["version"].as_u64() {
+        Some(v) if v == u64::from(VERSION) => {}
+        Some(v) => {
+            return Err(invalid(format!(
+                "it is version {v}, and this nxs reads version {VERSION}"
+            )))
+        }
+        None => return Err(invalid("it names no version".to_owned())),
+    }
+    serde_json::from_value(value).map_err(|e| invalid(e.to_string()))
 }
