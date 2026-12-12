@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::health::{self, Counts, Health, HealthBasis, HealthTicket, Period, Verdict};
 use super::lines::{self, StatusItem};
+use super::note::TargetState;
 use super::period::{self, NoteUntil};
 use super::StatusError;
 use crate::decisions::{self, DecisionFilter};
@@ -74,6 +75,8 @@ pub struct DraftGoal {
     pub position: u32,
     pub verdict: Verdict,
     pub counts: Counts,
+    /// How the reader resolves the goal now: `ok` in a draft, which read it.
+    pub state: TargetState,
 }
 
 /// Where the team's template is, and whether it exists.
@@ -248,6 +251,7 @@ pub(super) async fn health_of(
                 position: g.position,
                 verdict: g.verdict,
                 counts: g.counts,
+                state: TargetState::Ok,
             }
         })
         .collect();

@@ -491,8 +491,10 @@ fn field(value: &Field) -> Value {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 mod run;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use run::{begin, ImportRun, ImportRunError};
 
 #[cfg(test)]

@@ -8,7 +8,9 @@ mod goals;
 mod init;
 pub mod install;
 pub mod merge_gate;
+#[cfg(not(target_arch = "wasm32"))]
 mod migrate;
+#[cfg(not(target_arch = "wasm32"))]
 mod migrate_linear;
 pub mod release_notes;
 mod requests;
@@ -22,16 +24,22 @@ pub use engine::{
     set_session_relay, Engine, Error, Options,
 };
 pub use init::{init, init_with, Init};
+#[cfg(not(target_arch = "wasm32"))]
 pub use migrate::MigrateOptions;
+#[cfg(not(target_arch = "wasm32"))]
 pub use migrate_linear::LinearImportOptions;
+#[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_migrate::command::CommandError as MigrateError;
+#[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_migrate::linear::command::LinearCommandError as LinearImportError;
+#[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_migrate::linear::report::{
     ImportCounts as LinearImportCounts, ImportEntry as LinearImportEntry,
     ImportReport as LinearImportReport, ImportState as LinearImportState,
     NotCarried as LinearNotCarried, PlannedTicket as LinearPlannedTicket,
     SnapshotInfo as LinearSnapshotInfo,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_migrate::report::{
     Counts as MigrationCounts, MigrationReport, Report as MigrationReportEntry,
     ReportState as MigrationReportState, WorkspaceInfo as MigrationWorkspace,
@@ -80,8 +88,11 @@ pub use nexus_flow_store::status::lines::{
     DecisionTarget, ItemKind, ItemTarget, StatusItem, TicketTarget,
 };
 pub use nexus_flow_store::status::note::{
-    Elsewhere, ElsewhereKind, NewItem, NewStatusNote, NewTarget, NoteItem, NoteRef, NoteTarget,
-    StatusNote, WrittenNote,
+    Elsewhere, ElsewhereKind, MissingKind, NewItem, NewStatusNote, NewTarget, NoteItem, NoteRef,
+    NoteTarget, StatusNote, TargetState, WrittenNote,
+};
+pub use nexus_flow_store::status::read::{
+    NoteKey, StatusFilter, WaitingItem, WaitingNote, DEFAULT_LIMIT,
 };
 pub use nexus_flow_store::status::secrets::{SecretInNote, SecretPattern};
 pub use nexus_flow_store::status::StatusError;

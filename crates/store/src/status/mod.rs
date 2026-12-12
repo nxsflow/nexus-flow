@@ -12,8 +12,11 @@ mod error;
 pub mod health;
 pub mod lines;
 pub mod note;
+mod now;
 pub mod period;
+pub mod read;
 pub mod secrets;
+mod stored;
 pub mod write;
 
 pub use error::StatusError;
