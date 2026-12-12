@@ -1,0 +1,148 @@
+name: tag-beta
+
+# Create a beta tag and release it (NXS-443). A cloud pm session cannot push a tag (its git proxy
+# refuses the push and the REST call alike), so pm dispatches this workflow once the owner has
+# approved the beta's package:
+#
+#   gh workflow run tag-beta.yml --ref main -f version=X.Y.Z-beta.N -f commit=<full sha>
+#
+# `tag` refuses, and creates nothing, unless every check passes, in this order:
+#
+#   1. the dispatch runs from `main`, `version` is `X.Y.Z-beta.N` and `commit` a full 40-hex sha;
+#   2. the tag `vX.Y.Z-beta.N` does not exist yet (a beta tag is never moved, NXS-433);
+#   3. `cargo xtask verify-tag` passes for the tag on the commit and answers `beta`: the version is
+#      the workspace version at the commit, the commit is on `origin/release/X.Y` (its head or
+#      below it), and `release-notes/X.Y.Z.md` exists there;
+#   4. `ci.yml` is green for the commit (`.github/scripts/require-green-ci.sh`, the gate
+#      release.yml's `ci-green` job runs too).
+#
+# Then it creates the annotated tag through the API, as `github-actions[bot]`. A ref created with
+# GITHUB_TOKEN starts no workflow, so `release` calls release.yml with the tag through
+# `workflow_call`; release.yml resolves the tag's commit and runs exactly as on a tag push.
+#
+# Only `main` may dispatch it: the ref of the dispatch is the version of this file and of
+# release.yml that runs, and only `main`'s went through review.
+#
+# The ruleset "beta tags: only release-agents create" refuses a beta tag to everyone but its
+# bypass actors, so the GitHub Actions app must be one of them for the creation step to pass.
+#
+# Security hygiene (as release.yml): dispatch data flows only through `env:`, never
+# `${{ }}`-interpolated into a shell.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The beta to tag, X.Y.Z-beta.N (no leading v)."
+        required: true
+      commit:
+        description: "The full sha of the commit on release/X.Y to tag."
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tag-beta
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the tag object and its ref
+      actions: read # read ci.yml's runs for the commit
+    # Backstop: require-green-ci.sh waits at most 40 minutes for the CI run on its own.
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.in.outputs.tag }}
+    steps:
+      # Full history, every branch and every tag: verify-tag reads the commit, the remote-tracking
+      # `origin/release/X.Y` and the beta tags of the version.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: The dispatch asks for a beta from main
+        id: in
+        env:
+          REF: ${{ github.ref }}
+          VERSION: ${{ github.event.inputs.version }}
+          COMMIT: ${{ github.event.inputs.commit }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::dispatch tag-beta.yml from main (--ref main), not from $REF"; exit 1
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*'; then
+            echo "::error::version '$VERSION' is not X.Y.Z-beta.N"; exit 1
+          fi
+          if ! printf '%s' "$COMMIT" | grep -Eqx '[0-9a-f]{40}'; then
+            echo "::error::commit '$COMMIT' is not a full sha (40 lowercase hex digits)"; exit 1
+          fi
+          {
+            echo "tag=v$VERSION"
+            echo "commit=$COMMIT"
+          } >> "$GITHUB_OUTPUT"
+          echo "tag v$VERSION on $COMMIT"
+
+      - name: The tag does not exist yet
+        env:
+          TAG: ${{ steps.in.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::error::the tag $TAG exists already; a beta tag is never moved, so tag the next number"; exit 1
+          fi
+          echo "$TAG is new"
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: The tag may be published (verify-tag)
+        env:
+          TAG: ${{ steps.in.outputs.tag }}
+          COMMIT: ${{ steps.in.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags origin '+refs/heads/release/*:refs/remotes/origin/release/*'
+          cargo xtask verify-tag --tag "$TAG" --commit "$COMMIT" --json | tee "$RUNNER_TEMP/verify.json"
+          stage="$(jq -r .stage "$RUNNER_TEMP/verify.json")"
+          if [ "$stage" != "beta" ]; then
+            echo "::error::verify-tag answered stage '$stage'; tag-beta.yml tags betas only"; exit 1
+          fi
+
+      - name: Require a green CI run for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.in.outputs.commit }}
+        run: ./.github/scripts/require-green-ci.sh
+
+      # An annotated tag: the tag object first, then the ref that points at it. The ruleset
+      # "beta tags: only release-agents create" decides the second call.
+      - name: Create the annotated tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.in.outputs.tag }}
+          COMMIT: ${{ steps.in.outputs.commit }}
+        run: |
+          set -euo pipefail
+          object="$(gh api "repos/${GH_REPO}/git/tags" \
+            -f tag="$TAG" -f object="$COMMIT" -f type=commit \
+            -f message="nexus-flow $TAG" --jq .sha)"
+          gh api "repos/${GH_REPO}/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" --jq .ref
+          echo "::notice::created $TAG on $COMMIT"
+          echo "## Tagged $TAG on $COMMIT; release.yml runs for it next" >> "$GITHUB_STEP_SUMMARY"
+
+  # release.yml for the new tag, exactly as a push of it would run it. Its jobs ask for at most
+  # these scopes; a called workflow gets no more than its caller grants.
+  release:
+    needs: tag
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    secrets: inherit
+    permissions:
+      contents: write
+      id-token: write
+      actions: read
+      pull-requests: write

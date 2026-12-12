@@ -61,10 +61,11 @@ fn a_tag_is_held_to_verify_tag_before_anything_is_built() {
         "cargo xtask verify-tag --tag \"$TAG\" --commit \"$SHA\"",
     )
     .expect("meta runs verify-tag on the tagged commit");
-    assert_eq!(text(&verify["if"]), "github.event_name == 'push'");
+    // A tag push or tag-beta.yml's call (NXS-443): meta resolves the tag and its commit.
+    assert_eq!(text(&verify["if"]), "steps.m.outputs.is_tag == 'true'");
     let env = serde_yaml::to_string(&verify["env"]).unwrap();
     assert!(
-        env.contains("github.ref_name") && env.contains("github.sha"),
+        env.contains("steps.m.outputs.tag") && env.contains("steps.m.outputs.sha"),
         "{env}"
     );
     assert!(

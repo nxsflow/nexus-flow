@@ -14,6 +14,12 @@ name: release
 #                                shipped fragments) back to `main`. Its merge publishes the website
 #                                content (publish-content.yml, NXS-437); this workflow publishes
 #                                none, since `main` does not hold the release before that merge.
+#   - `workflow_call` with `tag` → the same as a push of that tag. `tag-beta.yml` creates a beta
+#                                tag with GITHUB_TOKEN, which starts no workflow, and then calls
+#                                this one (NXS-443). In a called workflow `github.ref_name`,
+#                                `github.sha` and `github.event_name` are the caller's, so `meta`
+#                                resolves the tag and its commit once, and every job reads them
+#                                from `meta` and checks out the tagged commit.
 #   - `workflow_dispatch`      → a DRY RUN by default (input `dry_run`, NXS-413): it builds v2's
 #                                `nxs` for the four targets, signs and self-verifies the archives,
 #                                and publishes NOTHING — no S3, no GitHub release, no npm — and
@@ -62,6 +68,13 @@ on:
   push:
     # Alpha tags belong to alpha.yml, which publishes them itself (NXS-423).
     tags: ["v*", "!v*-alpha.*"]
+  # tag-beta.yml's call for the tag it just created (NXS-443).
+  workflow_call:
+    inputs:
+      tag:
+        description: "The beta or stable tag to release, as a push of it would."
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       version:
@@ -79,7 +92,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # One group per tag, whether its push or tag-beta.yml's call started the run.
+  group: release-${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -96,6 +110,11 @@ jobs:
       is_prod: ${{ steps.m.outputs.is_prod }}
       version: ${{ steps.m.outputs.version }}
       dry_run: ${{ steps.m.outputs.dry_run }}
+      # The tag and its commit (NXS-443), from the push or from the call; on a plain dispatch no
+      # tag, and the dispatched commit.
+      tag: ${{ steps.m.outputs.tag }}
+      sha: ${{ steps.m.outputs.sha }}
+      is_tag: ${{ steps.m.outputs.is_tag }}
       # A dry run's throwaway key pair (NXS-413): its public key is compiled into the dry run's
       # binaries and its secret key signs the dry run's archives. Empty on every other run.
       dry_pubkey: ${{ steps.throwaway.outputs.pubkey }}
@@ -104,26 +123,44 @@ jobs:
       channel: ${{ steps.ring.outputs.channel }}
     steps:
       # Full history, every branch and every tag: verify-tag reads the tagged commit, the
-      # remote-tracking `origin/release/X.Y` and the beta tags of the version.
+      # remote-tracking `origin/release/X.Y` and the beta tags of the version. A call checks out
+      # its tag (NXS-443); a push or a dispatch has no input and checks out its own ref.
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.tag }}
           fetch-depth: 0
       - id: m
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          EVENT_SHA: ${{ github.sha }}
+          INPUT_TAG: ${{ inputs.tag }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
           INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "push" ]; then
-            # Tag ref `vX.Y.Z-beta.N` or `vX.Y.Z` ⇒ prod; the version keeps its stage, so the
-            # binary reports it and the archives carry it (NXS-360). A tag push is never a dry run.
-            version="${REF_NAME#v}"; target_env="prod"; is_prod="true"; dry_run="false"
-            if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$'; then
-              echo "::error::tag '$REF_NAME' is neither vX.Y.Z nor vX.Y.Z-beta.N"; exit 1
+          # The tag and its commit (NXS-443): a call names its tag, whose commit the checkout
+          # resolves; a push is its tag ref at `github.sha`. In a call the event, ref and inputs
+          # are the caller's, so the input is read first and nothing else of the event is.
+          tag=""; sha="$EVENT_SHA"
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            tag="$REF_NAME"
+          fi
+          if [ -n "$tag" ]; then
+            # Tag `vX.Y.Z-beta.N` or `vX.Y.Z` ⇒ prod; the version keeps its stage, so the
+            # binary reports it and the archives carry it (NXS-360). A tag is never a dry run.
+            is_tag="true"; version="${tag#v}"; target_env="prod"; is_prod="true"; dry_run="false"
+            if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$'; then
+              echo "::error::tag '$tag' is neither vX.Y.Z nor vX.Y.Z-beta.N"; exit 1
+            fi
+            if [ -n "$INPUT_TAG" ]; then
+              sha="$(git rev-parse --verify --quiet "refs/tags/${tag}^{commit}")" \
+                || { echo "::error::the tag '$tag' is not in the checkout"; exit 1; }
             fi
           else
+            is_tag="false"
             # A dispatch is a dry run unless it says `dry_run: false` (NXS-413).
             if [ "$INPUT_DRY_RUN" = "false" ]; then dry_run="false"; else dry_run="true"; fi
             version="$INPUT_VERSION"
@@ -142,8 +179,11 @@ jobs:
             echo "is_prod=$is_prod"
             echo "version=$version"
             echo "dry_run=$dry_run"
+            echo "tag=$tag"
+            echo "sha=$sha"
+            echo "is_tag=$is_tag"
           } >> "$GITHUB_OUTPUT"
-          echo "Resolved: env=$target_env, version=$version, dry run=$dry_run"
+          echo "Resolved: env=$target_env, version=$version, dry run=$dry_run, tag=${tag:-none} at $sha"
 
       # The tag check (NXS-360): a beta or stable tag is published only from `release/X.Y`, with
       # the workspace version and the notes file at the commit, and a stable only on the branch
@@ -151,12 +191,12 @@ jobs:
       # fragment left (`cargo xtask verify-tag`, its eight rules). It decides the channel. The
       # release branches are fetched once more by name, so the check never reads a stale one.
       - uses: dtolnay/rust-toolchain@1.99.1
-        if: github.event_name == 'push'
+        if: steps.m.outputs.is_tag == 'true'
       - name: The tag may be published (verify-tag)
-        if: github.event_name == 'push'
+        if: steps.m.outputs.is_tag == 'true'
         env:
-          TAG: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
+          TAG: ${{ steps.m.outputs.tag }}
+          SHA: ${{ steps.m.outputs.sha }}
         run: |
           set -euo pipefail
           git fetch --quiet --no-tags origin '+refs/heads/release/*:refs/remotes/origin/release/*'
@@ -164,11 +204,11 @@ jobs:
       - name: The channel
         id: ring
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          IS_TAG: ${{ steps.m.outputs.is_tag }}
         run: |
           set -euo pipefail
           channel=beta
-          if [ "$EVENT_NAME" = "push" ]; then
+          if [ "$IS_TAG" = "true" ]; then
             stage="$(jq -r .stage "$RUNNER_TEMP/verify.json")"
             case "$stage" in
               beta) channel=beta ;;
@@ -262,18 +302,20 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
 
-      # The commit, resolved from the checkout rather than taken from `github.sha`: on a tag push
-      # that variable is documented only as "the SHA that triggered the workflow", and peeling it
-      # here costs one cheap line and removes the question entirely.
+      # The commit, resolved from the checkout of the commit `meta` resolved (NXS-443): on a tag
+      # push `github.sha` is documented only as "the SHA that triggered the workflow", and in a
+      # call it is the caller's. Peeling it here costs one cheap line and removes the question.
       - name: Resolve the tagged commit
         id: commit
         env:
-          EVENT_SHA: ${{ github.sha }}
+          META_SHA: ${{ needs.meta.outputs.sha }}
         run: |
           set -euo pipefail
           sha="$(git rev-parse 'HEAD^{commit}')"
-          echo "release ref resolves to commit $sha (github.sha was $EVENT_SHA)"
+          echo "release ref resolves to commit $sha (meta resolved $META_SHA)"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       # The gate itself lives in a script, not in this block, so it can be TESTED: every way out of
@@ -340,7 +382,8 @@ jobs:
     # unset ⇒ GitHub-hosted `macos-15`. Host arch is irrelevant — both jobs build with explicit
     # `--target`, so an Intel runner builds x86_64 native + aarch64 cross (and vice-versa).
     # Linux jobs always use `matrix.os` (ubuntu). Safe because release.yml triggers only on tag
-    # push / workflow_dispatch (write-access gated) — untrusted PR code never reaches the runner.
+    # push / workflow_dispatch / tag-beta.yml's call (write-access gated) — untrusted PR code
+    # never reaches the runner.
     runs-on: ${{ (matrix.builder == 'cargo' && vars.NXF_MACOS_RUNS_ON != '') && fromJSON(vars.NXF_MACOS_RUNS_ON) || matrix.os }}
     env:
       VERSION: ${{ needs.meta.outputs.version }}
@@ -349,6 +392,8 @@ jobs:
       BUILDER: ${{ matrix.builder }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
           targets: ${{ matrix.target }}
@@ -816,6 +861,8 @@ jobs:
           fi
 
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
 
       - name: Collect built tarballs
         uses: actions/download-artifact@v7
@@ -999,7 +1046,7 @@ jobs:
         if: needs.meta.outputs.is_prod == 'true' && needs.meta.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.meta.outputs.tag }}
         run: |
           set -euo pipefail
           NOTES_FILE="release-notes/${VERSION%%-*}.md"
@@ -1042,13 +1089,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
       - name: Write the release back (index, notes, and a stable's shipped fragments)
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.meta.outputs.tag }}
         run: |
           set -euo pipefail
           cargo xtask commit-back --tag "$TAG" --date "$(date -u +%F)" | tee "$RUNNER_TEMP/commit-back.txt"
       - name: Open the commit-back PR
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.meta.outputs.tag }}
           CHANNEL: ${{ needs.meta.outputs.channel }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
