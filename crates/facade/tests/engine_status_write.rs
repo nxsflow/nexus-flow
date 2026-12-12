@@ -153,6 +153,8 @@ fn an_engine_writes_a_note_with_its_lines_and_returns_it_as_stored() {
         Some(NoteTarget::Pr {
             url: "https://github.com/o/r/pull/7".to_owned(),
             label: "#7".to_owned(),
+            state: None,
+            on_main: None,
         })
     );
     assert_eq!(

@@ -130,8 +130,9 @@ fn a_key_one_held_space_resolves_is_written_as_that_spaces_target() {
         json(&out)["items"][0]["target"],
         json!({
             "kind": "remote_ticket", "id": ticket["id"], "label": format!("{key} Shipped there"),
-            "space": second, "status": null, "done": null, "on_main": null, "state": null
-        })
+            "space": second, "status": "open", "done": false, "on_main": null, "state": "ok"
+        }),
+        "read now from the copy of the other space, as show reads it"
     );
 }
 
@@ -217,11 +218,11 @@ fn the_engine_resolves_a_key_as_the_command_does() {
     }))
     .unwrap();
 
-    let Some(NoteTarget::Elsewhere(e)) = &written.note.items[0].target else {
+    let Some(NoteTarget::Elsewhere { space, id, .. }) = &written.note.items[0].target else {
         panic!("{:?}", written.note.items);
     };
     assert_eq!(
-        (e.space.as_str(), e.id.as_str()),
+        (space.as_str(), id.as_str()),
         (second.as_str(), text(&ticket["id"]))
     );
 }
