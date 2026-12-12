@@ -4,6 +4,7 @@ pub mod catch_up;
 pub mod closed_items;
 pub mod command;
 pub mod decision_files;
+pub mod linear;
 pub mod marker;
 pub mod replay;
 pub mod report;
