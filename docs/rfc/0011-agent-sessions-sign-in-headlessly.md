@@ -220,7 +220,7 @@ The role session's grant belongs to the same account as pm's, has at most pm's s
 
 When pm signs in again after its 12 hours, its new grant has a new id. pm hands the id to its running role sessions, and they sign in again under it; pm confirms, not the person.
 
-The parameter that names pm's grant, the two new endpoints and the error past the cap are named in the broker's README for CEN-75. Until then the RFC names them by what they do; their names are filled in from CEN-75's contract. `nxs sign-in --grant` and `--confirm` are `nxs`'s own names, for the owner to confirm with the rest of the surface. Until CEN-75 ships, a role session does not sync through manufakt.io's relay: its `nxs sync` there fails with `sign_in_required`, so the gap is never silent.
+The parameter that names pm's grant, the two new endpoints and the error past the cap are named in the broker's README for CEN-75. Until then the RFC names them by what they do; their names are filled in from CEN-75's contract. `nxs sign-in --grant` and `--confirm` are `nxs`'s own names. Until CEN-75 ships, a role session does not sync through manufakt.io's relay: its `nxs sync` there fails with `sign_in_required`, so the gap is never silent.
 
 Ad-hoc spaces will play a part in how pm hands its grant on once NoCentralDB provides that function; this RFC designs nothing on top of them.
 
@@ -257,7 +257,6 @@ A session member's certificate does not expire, and NoCentralDB 0.5.0-beta.2 has
 - `nxs member list --sessions` with `added`, `session_name` and `stale`, and the two new fields of `spaceMember`.
 - one ad-hoc space per role, reused by its sessions, on every relay, and `nxs member remove` keeping the ad-hoc space it empties.
 
-**Waits for the owner's answers below:** the admission function for pm's ad-hoc spaces (question 4).
 
 **Waits for others:**
 
@@ -338,17 +337,16 @@ Nothing to migrate. A session's sign-in is new and lives in its own folder, whic
 
 ## Open questions
 
-The questions keep their numbers as the owner first read them; question 3 is decided (see "Decisions").
-
-- **1. The sign-in commands' shape.** (a) Two steps, `nxs sign-in --device` printing the code and returning, `--wait` polling: an agent sees the code before the wait. (b) One command printing JSON lines, the code first and the result last, run as a background task: one command, but every framework must read a running task's output. **Recommendation: (a),** as `nxs device join --request` and `--answer` do.
-- **2. Where the tokens live.** (a) `sign-in.keys` in the session's folder, readable by its user alone. (b) Inside `member.keys`: one file, but its format is the SDK's. (c) Only in a `nxs sync --watch` process that other commands ask: no file, but every command then needs that process. **Recommendation: (a).**
-- **4. Admissions for pm's ad-hoc spaces.** (a) pm fetches an admission from `relayApi.admission` with its bearer, for the person's account identity; manufakt.io gives it the person's admission, and the relay admits the spaces pm creates under that identity ("Admissions for pm's ad-hoc spaces"). (b) The person's device creates each role's ad-hoc space: no admission for pm, and with one space per role the person acts only for a repository's first session of each role, but pm cannot start a session of a new role on its own, and RFC 0001's "Starting a role session" changes. (c) No ad-hoc spaces on manufakt.io's relay: then no role session there can read its role record. **Recommendation: (a).**
-- **5. The accepting side in `nxs`.** (a) `nxs member requests` in a terminal, as above. (b) Only manufakt.io's browser accepts: nothing to build in `nxs`, but a developer who uses `nxs` alone cannot pair pm through the relay. **Recommendation: (a).**
-- **6. Stale session members.** (a) `nxs member list --sessions` with `added`, `session_name` and the hint `stale`, and removal by hand. (b) The same, plus `nxs member remove --stale`, which removes every member with a hint. (c) Only RFC 0001's `nxs member list`. **Recommendation: (a):** a hint can be wrong, and the person should look at each.
-- **7. `nxs sign-in --device` outside a session.** (a) Refused: the client is for agent sessions, and a developer's device signs in through its browser. (b) Allowed on a headless developer machine as well: a sign-in for a server, but its refresh token would then need the key store or a file, and the confirm page would name a device as a session. **Recommendation: (a).**
+None. The owner answered them on 2026-12-12 (NXS-442), and the answers are written into the text above.
 
 ## Decisions
 
+- **A session signs in in two steps: `nxs sign-in --device` prints the code and returns, and `--wait` polls** ("Signing in with a device code"). Decided by the owner on 2026-12-12 (NXS-442, open question 1; for questions 1, 2 and 4 to 7 the owner took the recommendation of each, comment of 21:36 UTC: "Ich stimme den Empfehlungen zu"). Why: an agent's tool shows a command's output only when it ends, and the person must see the code while the wait runs; it matches `nxs device join --request` and `--answer`. *Not taken:* one command that prints JSON lines, the code first and the result last.
+- **A session's sign-in lives in `sign-in.keys` in its folder, readable by its user alone** ("Where the tokens live"). Decided by the owner on 2026-12-12 (NXS-442, open question 2). Why: a container has no key store, the file has the same protection as `member.keys` and dies with the container, and each `nxs` command is a process of its own. *Not taken:* the tokens inside `member.keys`, whose format is the SDK's; the tokens only in a `nxs sync --watch` process that every other command would need.
+- **pm fetches the admissions for its ad-hoc spaces from `relayApi.admission` with its own bearer** ("Admissions for pm's ad-hoc spaces"). Decided by the owner on 2026-12-12 (NXS-442, open question 4). Why: manufakt.io gives a `nexus-flow-agent` bearer the person's admission, and pm, paired into the person's account, creates its spaces under the person's identity. *Not taken:* the person's device creating each role's ad-hoc space, which keeps pm from starting a session of a new role on its own; no ad-hoc spaces on manufakt.io's relay, which leaves its role sessions without a role record.
+- **The person accepts pm's pairing request with `nxs member requests` in a terminal, as well as in manufakt.io's browser** ("Joining the person's account without a scan"). Decided by the owner on 2026-12-12 (NXS-442, open question 5). Why: a developer who uses `nxs` alone can then pair pm through the relay, and only a person at a terminal confirms who joins their account. *Not taken:* only manufakt.io's browser accepting.
+- **`nxs member list --sessions` shows `added`, `session_name` and a `stale` hint, and the person removes stale members by hand** ("The lifetime of a session member"). Decided by the owner on 2026-12-12 (NXS-442, open question 6). Why: `nxs` cannot tell whether a session still runs, so a hint can be wrong, and the person should look at each member before removing it. *Not taken:* `nxs member remove --stale`; only RFC 0001's `nxs member list`.
+- **`nxs sign-in --device` runs only as a session** ("Signing in with a device code"). Decided by the owner on 2026-12-12 (NXS-442, open question 7). Why: `nexus-flow-agent` is the broker's client for agent sessions, its confirm page names a session, and a developer's device signs in through its browser. *Not taken:* allowing it on a headless developer machine.
 - **Role sessions sign in on pm's grant; the person confirms once per pm** ("Role sessions sign in on pm's grant"). Decided by the owner on 2026-12-12 (NXS-442, open question 3, "die zweite Option"). Why: a person who confirms every role session, and again every 12 hours, becomes the bottleneck of the lanes, and RFC 0001 already has the person act once per pm. The broker offers it as central-infra's CEN-75, which the owner decided the same day as option (a2) with nexus-flow's refinements: pm hands a role session the non-secret id of its grant, the session asks for a grant of its own under it, and only that pm confirms it; no token travels between sessions. *Not taken:* one device code per role session; role sessions kept off manufakt.io's relay.
 
 ## History
@@ -356,3 +354,4 @@ The questions keep their numbers as the owner first read them; question 3 is dec
 - 2026-12-12: published as a draft in #476.
 - 2026-12-12: the owner's answer to open question 3 (role sessions sign in on pm's grant) written into the text, in #476.
 - 2026-12-12: the owner's decision on CEN-75 (option (a2): role sessions ask under pm's grant id, and pm confirms) written into "Role sessions sign in on pm's grant", in #476.
+- 2026-12-12: the owner's answers to open questions 1, 2 and 4 to 7 (the recommendation of each) written into the text and "Decisions", in #476.
