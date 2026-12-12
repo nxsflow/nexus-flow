@@ -140,7 +140,10 @@ fn status_prints_member_relay_unconfirmed_synced_at_and_refused_without_the_netw
     );
     assert_eq!(status.as_object().unwrap().len(), 7, "{text}");
     assert!(status["sign_in"].is_null(), "{status}");
-    assert!(status["signed_in_until"].is_null(), "a device has none: {status}");
+    assert!(
+        status["signed_in_until"].is_null(),
+        "a device has none: {status}"
+    );
     assert_eq!(status["member"].as_str().map(str::len), Some(64));
     assert_eq!(status["relay"], relay.url.as_str());
     assert!(status["unconfirmed"].as_u64().unwrap() > 0, "{status}");

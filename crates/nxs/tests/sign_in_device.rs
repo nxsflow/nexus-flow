@@ -27,117 +27,14 @@
 mod common;
 #[path = "common/manufaktio.rs"]
 mod manufaktio;
+#[path = "common/session_sign_in.rs"]
+mod session_sign_in;
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
 
-use common::{json, options, scratch, stderr, stdout};
-use manufaktio::{FakeHost, Known, Manufaktio};
-use nxs::Outcome;
-
-/// Serializes the tests of this file, which set the process's environment.
-static ENV: Mutex<()> = Mutex::new(());
-
-fn env() -> MutexGuard<'static, ()> {
-    ENV.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// A repository with pm's session started for pairing, and a fake manufakt.io.
-struct Setup {
-    base: PathBuf,
-    repo: PathBuf,
-    session: String,
-    fake: Manufaktio,
-    host: Arc<FakeHost>,
-}
-
-impl Setup {
-    fn new(test: &str) -> Setup {
-        let base = scratch(test);
-        let repo = base.join("repo");
-        assert_eq!(common::nxs(&base, &repo, &["init"]).code, 0);
-        let fake = Manufaktio::start(Known::Unknown);
-        let host = FakeHost::on(&fake);
-        let pairing = ["session", "start", "--role", "pm", "--pairing"];
-        let started = ok(&run(&host, &base, &repo, None, &pairing));
-        let session = started["session"].as_str().unwrap().to_owned();
-        Setup {
-            base,
-            repo,
-            session,
-            fake,
-            host,
-        }
-    }
-
-    /// Runs `nxs <args>` as the session.
-    fn session(&self, args: &[&str]) -> Outcome {
-        run(
-            &self.host,
-            &self.base,
-            &self.repo,
-            Some(&self.session),
-            args,
-        )
-    }
-
-    /// Runs `nxs <args>` as the device.
-    fn device(&self, args: &[&str]) -> Outcome {
-        run(&self.host, &self.base, &self.repo, None, args)
-    }
-
-    fn folder(&self) -> PathBuf {
-        self.base.join("data/sessions").join(&self.session)
-    }
-
-    fn sign_in_keys(&self) -> PathBuf {
-        self.folder().join("sign-in.keys")
-    }
-
-    fn member_toml(&self) -> String {
-        fs::read_to_string(self.folder().join("member.toml")).unwrap_or_default()
-    }
-}
-
-impl Drop for Setup {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
-    }
-}
-
-/// Runs `nxs <args>` in `dir` with `host` and the data directory `base/data`, as `session` when
-/// one is given.
-fn run(
-    host: &Arc<FakeHost>,
-    base: &Path,
-    dir: &Path,
-    session: Option<&str>,
-    args: &[&str],
-) -> Outcome {
-    let data = base.join("data");
-    std::env::set_var("NXS_DATA_DIR", &data);
-    match session {
-        Some(session) => std::env::set_var("NXS_SESSION", session),
-        None => std::env::remove_var("NXS_SESSION"),
-    }
-    let argv = std::iter::once("nxs").chain(args.iter().copied());
-    let host: Arc<dyn nxs::manufaktio::Host> = host.clone();
-    let out = nxs::run_hosted(host, argv, dir, || Ok(options(&data)));
-    std::env::remove_var("NXS_SESSION");
-    std::env::remove_var("NXS_DATA_DIR");
-    out
-}
-
-fn ok(out: &Outcome) -> serde_json::Value {
-    assert_eq!(out.code, 0, "{} {}", stdout(out), stderr(out));
-    json(out)
-}
-
-fn error(out: &Outcome) -> serde_json::Value {
-    assert_eq!(out.code, 1, "{} {}", stdout(out), stderr(out));
-    json(out)["error"].clone()
-}
+use common::stdout;
+use manufaktio::Known;
+use session_sign_in::{env, error, ok, rfc3339, Setup};
 
 #[test]
 fn device_asks_for_a_code_as_nexus_flow_agent_and_prints_it_without_the_device_code() {
@@ -464,12 +361,4 @@ fn wait_outside_a_session_is_refused_with_validation() {
     let err = error(&s.device(&["sign-in", "--device", "--wait"]));
 
     assert_eq!(err["kind"], "validation");
-}
-
-/// `seconds` since the Unix epoch in RFC 3339 UTC, to the second.
-fn rfc3339(seconds: u64) -> String {
-    chrono::DateTime::from_timestamp(seconds as i64, 0)
-        .unwrap()
-        .format("%Y-%m-%dT%H:%M:%SZ")
-        .to_string()
 }
