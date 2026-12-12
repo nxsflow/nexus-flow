@@ -9,7 +9,7 @@ design behind it is `docs/specs/release-management.md` §5.5; the decisions are 
 | Ring   | Tag                | Comes from    | Who tags                                        | Published as                                                                      |
 | ------ | ------------------ | ------------- | ----------------------------------------------- | --------------------------------------------------------------------------------- |
 | alpha  | `vX.Y.Z-alpha.N`   | `main`        | `alpha.yml`, after each merge that ships        | a GitHub prerelease with the archives; no S3 channel, so `nxs self-update` never offers it |
-| beta   | `vX.Y.Z-beta.N`    | `release/X.Y` | pm, after the owner approved the beta's package | S3 channel `beta` and a GitHub prerelease                                         |
+| beta   | `vX.Y.Z-beta.N`    | `release/X.Y` | `tag-beta.yml`, which pm dispatches after the owner approved the beta's package | S3 channel `beta` and a GitHub prerelease                                         |
 | stable | `vX.Y.Z`           | `release/X.Y` | the owner (admins only), after confirming the stable's notes | S3 channel `stable` and the latest GitHub release                                 |
 
 `main` keeps producing alphas. A minor line `X.Y` is stabilised on its branch `release/X.Y`, so a
@@ -40,17 +40,21 @@ The notes of a version are one file, `release-notes/X.Y.Z.md`, from its first be
 7. **pm raises `main`** to `X.(Y+1).0` in a PR with the label `skip-changes`, as the cut prints it,
    so the alphas on `main` sort above the line. The PR changes `Cargo.toml` and `Cargo.lock`, so the
    owner merges it.
-8. **pm sets the beta tag**, once the `ci.yml` push run on the branch head is green:
+8. **pm sets the beta tag** through the workflow `tag-beta.yml` (NXS-443), on the head of
+   `release/X.Y`:
 
    ```bash
-   git tag vX.Y.0-beta.1 release/X.Y && git push origin vX.Y.0-beta.1
+   gh workflow run tag-beta.yml --ref main \
+     -f version=X.Y.0-beta.1 -f commit="$(git rev-parse origin/release/X.Y)"
    ```
 
-   `release.yml` reads the verdict of the `ci.yml` run for the tagged commit and never tests the
-   tree itself (the `ci-green` gate), so a tag pushed before that run is green fails the release.
-   Only the team `release-agents`, the agent account pm runs as, can create a beta tag, and nobody
-   can move or delete one (NXS-433): a beta that fails is followed by the next number, never
-   re-tagged.
+   It runs only from `main`, with a full commit sha. It refuses, and creates nothing, unless the
+   tag is new, `cargo xtask verify-tag` passes for it on the commit (the workspace version, the
+   commit on `release/X.Y`, the notes file) and the `ci.yml` run for the commit is green; it waits
+   up to 40 minutes for a run still going. Then it creates the annotated tag and runs
+   `release.yml` for it, which a tag created by a workflow would not start on its own. Only the
+   team `release-agents` and the GitHub Actions app can create a beta tag, and nobody can move or
+   delete one (NXS-433): a beta that fails is followed by the next number, never re-tagged.
 9. **pm watches the run** (below) and reports the result on the package's ticket.
 10. **The owner merges the commit-back PR** (below).
 11. **Dogfood.** `nxs self-update --channel beta`.
@@ -120,6 +124,9 @@ security backport to an older line is `docs/specs/maintenance-and-backports.md`.
 7. **The owner merges the commit-back PR.**
 
 ## What `release.yml` does with a tag
+
+A stable tag's push starts `release.yml`; for a beta, `tag-beta.yml` calls it with the tag it
+created, and the run is the same.
 
 1. **`meta`** runs `cargo xtask verify-tag --tag <tag> --commit <sha>` before anything is built.
    The tag must be `vX.Y.Z` or `vX.Y.Z-beta.N` (V1), with `X.Y.Z` the workspace version at the
