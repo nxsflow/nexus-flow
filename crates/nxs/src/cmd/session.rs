@@ -239,10 +239,11 @@ impl Render for Printed {
             }
             Printed::PairingStarted {
                 session,
+                member,
                 pairing_request,
-                ..
             } => format!(
-                "- session `{session}`\n- member: known once the developer has added it\n- pairing request `{pairing_request}`\n\nHand the pairing request to the developer, who answers it with `nxs member pair` on one of their devices; then run `NXS_SESSION={session} nxs session complete-pairing <response>`.\n"
+                "- session `{session}`\n- member `{}`\n- pairing request `{pairing_request}`\n\nHand the pairing request to the developer, who answers it with `nxs member pair` on one of their devices; then run `NXS_SESSION={session} nxs session complete-pairing <response>`.\n",
+                member.as_deref().unwrap_or_default()
             ),
             Printed::Ended { session } => {
                 format!("- session `{session}` ended: its database and keys are deleted\n")
