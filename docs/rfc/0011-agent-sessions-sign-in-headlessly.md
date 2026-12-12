@@ -305,4 +305,4 @@ Nothing to migrate. A session's sign-in is new and lives in its own folder, whic
 
 ## History
 
-- 2026-12-12: published as a draft in #<pull request>.
+- 2026-12-12: published as a draft in #476.
