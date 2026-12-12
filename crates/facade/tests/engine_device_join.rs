@@ -36,6 +36,12 @@ fn a_second_device_joins_the_account_through_the_seam() {
 
     assert_eq!(completed.state, JoinState::Paired);
     assert_eq!(completed.account_fingerprint, paired.account_fingerprint);
+    assert!(
+        requested.member_id.is_some(),
+        "the waiting device knows its id (R16)"
+    );
+    assert_eq!(completed.member_id, requested.member_id);
+    assert_eq!(paired.member_id, requested.member_id);
     let members = block_on(first.members()).unwrap();
     let joined = members
         .iter()

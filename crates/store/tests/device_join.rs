@@ -16,6 +16,7 @@ use nexus_flow_store::device_join::{self, DeviceJoinError, JoinState};
 use nexus_flow_store::members::{self, MemberKind};
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::space::init;
+use nocentraldb::Invitation;
 
 /// A repository with a space the developer's first device created, and the data directory of
 /// their new device, a machine of its own.
@@ -60,7 +61,12 @@ fn a_second_device_is_paired_into_the_account_and_joins_the_first_devices_spaces
     ))
     .unwrap();
     assert_eq!(requested.state, JoinState::Waiting);
-    assert_eq!(requested.member_id, None, "the SDK cannot say it yet (R16)");
+    let invitation: Invitation = requested.invitation.parse().unwrap();
+    assert_eq!(
+        requested.member_id.as_deref(),
+        Some(invitation.member().to_string().as_str()),
+        "the waiting device knows its member id (R16)"
+    );
     assert_eq!(requested.account_fingerprint, None, "it has no account yet");
     assert!(
         requested.invitation.starts_with("ncdb-invite-1:"),
@@ -98,6 +104,11 @@ fn a_second_device_is_paired_into_the_account_and_joins_the_first_devices_spaces
     ))
     .unwrap();
     assert_eq!(completed.state, JoinState::Paired);
+    assert_eq!(completed.member_id, requested.member_id);
+    assert_eq!(
+        paired.member_id, requested.member_id,
+        "the device of the account names the member the new device names"
+    );
     assert_eq!(
         completed.account_fingerprint.as_deref(),
         Some(account.as_str())

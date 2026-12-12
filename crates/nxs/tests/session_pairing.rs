@@ -41,7 +41,11 @@ fn pm_is_paired_into_the_account_and_added_as_admin() {
         ["member", "pairing_request", "session"],
         "{started}"
     );
-    assert_eq!(started["member"], serde_json::Value::Null);
+    assert_eq!(
+        started["member"].as_str().map(str::len),
+        Some(64),
+        "pm's member id (R16): {started}"
+    );
     let request = started["pairing_request"].as_str().unwrap();
     let session = started["session"].as_str().unwrap().to_owned();
 
@@ -60,7 +64,7 @@ fn pm_is_paired_into_the_account_and_added_as_admin() {
     assert_eq!(completed.code, 0, "{}", stdout(&completed));
     let completed = json(&completed);
     assert_eq!(completed["session"], session.as_str());
-    assert_eq!(completed["member"], serde_json::Value::Null);
+    assert_eq!(completed["member"], started["member"]);
     let invitation = completed["invitation"].as_str().unwrap();
     assert!(invitation.starts_with("ncdb-invite-1:"), "{invitation}");
 
@@ -69,6 +73,7 @@ fn pm_is_paired_into_the_account_and_added_as_admin() {
     let added = json(&added);
     assert_eq!(added["kind"], "agent");
     assert_eq!(added["role"], "pm");
+    assert_eq!(added["member"], completed["member"]);
     let listed = json(&nxs(&base, &repo, &["member", "list"]));
     let rows = listed.as_array().unwrap();
     let owner = rows.iter().find(|row| row["kind"] == "device").unwrap();

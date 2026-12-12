@@ -32,8 +32,13 @@ fn pm_pairs_into_the_devices_account_and_is_added_as_pm() {
     let completed = block_on(pm.session_complete_pairing(&response)).unwrap();
 
     assert_eq!(completed.session, started.session);
-    assert_eq!(completed.member, None);
+    assert_eq!(completed.member, started.member, "pairing keeps the member");
     let added = block_on(device.member_add(&completed.invitation, "pm", None, None, None)).unwrap();
+    assert_eq!(
+        completed.member.as_deref(),
+        Some(added.member.as_str()),
+        "pm knows the id the device adds it by (R16)"
+    );
     assert_eq!(added.kind, MemberKind::Agent);
     assert_eq!(added.role.as_deref(), Some("pm"));
     fs::remove_dir_all(&base).unwrap();
