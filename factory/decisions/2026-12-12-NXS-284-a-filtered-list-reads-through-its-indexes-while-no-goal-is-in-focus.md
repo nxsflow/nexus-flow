@@ -1,0 +1,6 @@
+# 2026-12-12 · NXS-284 · A filtered list reads through byStatus and byType only while no goal is in focus
+
+- Decided by: coder on NXS-284
+- Why: a ticket inherits its focus from its epic and from the tickets that depend on it, and no index finds a ticket's dependents (NoCentralDB indexes no field of many links, R14), so the focus walk needs every ticket while a goal is in focus; reading only the filtered rows then would change the `focus` that list prints. `list --status`/`--type` without a mention filter reads through `byStatus` (`status`, `archivedAt` unset) or `byType` (`type`, `status`, `archivedAt` unset, once per type and status); the lanes, `--mentioning` (archived tickets too) and any list while a goal is in focus keep reading through `byUpdatedAt`. The SDK counts no reads, so the store's reads by id and through an index note the objects they return in the store's own tests (`#[cfg(test)]`), and the tests compare those with the listed tickets.
+- Instead of: reading the filtered rows always and walking focus over them alone, which drops inherited focus; or one read per filter of every ticket and a separate dependents read, which needs an index NoCentralDB does not have.
+- Topics: tickets, nocentraldb, indexes

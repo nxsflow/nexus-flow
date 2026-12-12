@@ -8,6 +8,7 @@ mod create;
 mod edges;
 mod flags;
 mod history;
+mod list_reads;
 mod mentions;
 mod mint;
 mod notes;
