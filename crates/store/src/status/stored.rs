@@ -178,7 +178,8 @@ fn count(n: Option<i64>) -> u32 {
 }
 
 /// A line's kind as stored; unset when a later version wrote a kind this version's lock does not
-/// declare.
+/// declare, since NoCentralDB reads an option its lock does not declare as unset until NOC-940
+/// keeps it; the name of such a kind is then `None`.
 fn kind(stored: Option<&str>) -> ItemKind {
     match stored {
         Some("changed") => ItemKind::Changed,
