@@ -1,7 +1,7 @@
 //! A decision's date (RFC 0003, "Writing a decision"): a real calendar date, `YYYY-MM-DD`, today's
 //! in UTC unless the writer gives the day the decision was made.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use crate::clock;
 
 /// Whether `text` is a calendar date written `YYYY-MM-DD`.
 pub fn is_date(text: &str) -> bool {
@@ -20,10 +20,7 @@ pub fn is_date(text: &str) -> bool {
 
 /// Today's date in UTC, `YYYY-MM-DD`.
 pub fn today() -> String {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let seconds = clock::since_epoch().as_secs();
     let (year, month, day) = civil(i64::try_from(seconds / 86_400).unwrap_or(0));
     format!("{year:04}-{month:02}-{day:02}")
 }

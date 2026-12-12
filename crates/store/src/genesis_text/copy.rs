@@ -15,6 +15,7 @@ use super::render::render;
 use super::source::{utc, Change, Source};
 use super::writer::is_writer;
 use super::{Copied, GenesisFile, GenesisSpace, GenesisTextError, COLLECTION};
+use crate::clock;
 use crate::opened::Checkout;
 use crate::opened::Opened;
 
@@ -178,5 +179,6 @@ async fn me(space: &Space) -> Result<String, GenesisTextError> {
 
 /// Now, in UTC, `YYYY-MM-DDTHH:MM:SSZ`.
 fn now() -> String {
-    utc(jiff::Timestamp::now().as_second()).expect("now is a valid time")
+    let seconds = i64::try_from(clock::since_epoch().as_secs()).unwrap_or(i64::MAX);
+    utc(seconds).expect("now is a valid time")
 }
