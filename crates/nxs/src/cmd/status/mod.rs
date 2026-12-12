@@ -12,6 +12,7 @@ use crate::output::Format;
 use crate::Outcome;
 
 mod draft;
+mod note;
 mod write;
 
 /// The verbs of `nxs status`.

@@ -205,7 +205,7 @@ impl From<DraftGoal> for Goal {
                 id: g.id,
                 space: g.space,
                 label: g.label,
-                state: "ok",
+                state: g.state.as_str(),
             },
             position: g.position,
             verdict: g.verdict.as_str(),
