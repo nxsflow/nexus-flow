@@ -6,7 +6,9 @@
 //! `--device` asks for a code, keeps the device code in the session's `sign-in.keys`, and prints
 //! the user code and the page where the person confirms it, at once: an agent's tool shows a
 //! command's output only when it ends, and the person must see the code while the wait runs. A
-//! second `--device` replaces a code that still waits.
+//! second `--device` replaces a code that still waits; over a sign-in, it first revokes the old
+//! refresh token, best effort, and `previous_revoked` says whether the broker took it (`null`
+//! when there was no sign-in to replace), so a replaced grant frees its slot at once.
 //!
 //! `--wait` polls the token endpoint every `interval` seconds, five seconds slower after each
 //! `slow_down`, until the person confirms, cancels or the code ends, bounded by `--timeout`; a
@@ -65,6 +67,9 @@ pub struct Waiting {
     verification_uri_complete: Option<String>,
     /// When the code ends, in RFC 3339 UTC.
     expires_at: String,
+    /// Whether the broker took the revocation of the sign-in this code replaces; `null` when it
+    /// replaces none.
+    previous_revoked: Option<bool>,
 }
 
 impl Render for Waiting {
@@ -76,7 +81,11 @@ impl Render for Waiting {
         format!(
             "- session `{}` asks to sign in to manufakt.io's {} stage\n- the person opens {page} and confirms the code `{}` before {}\n- then run `nxs sign-in --device --wait`\n",
             self.session, self.stage, self.user_code, self.expires_at
-        )
+        ) + match self.previous_revoked {
+            Some(true) => "- the sign-in this code replaces is revoked\n",
+            Some(false) => "- the sign-in this code replaces could not be revoked at the broker; it ends at its 12-hour cap\n",
+            None => "",
+        }
     }
 }
 
@@ -127,6 +136,8 @@ pub fn code(
     let (role, ticket) = role_of(dir, &session);
     let name = device_code::session_name(role.as_deref(), ticket.as_deref(), &host.host_name());
     let asked = device_code::authorize(&stage, &endpoints, &name).map_err(broker_error)?;
+    let previous_revoked =
+        revocation(host.as_ref(), &session.sign_in).map(|revocation| revocation.revoke());
     let expires_at = seconds(host.now()) + asked.expires_in;
     let file = SignInFile::Waiting {
         stage: stage.name.clone(),
@@ -143,6 +154,7 @@ pub fn code(
         verification_uri: asked.verification_uri,
         verification_uri_complete: asked.verification_uri_complete,
         expires_at: rfc3339(expires_at),
+        previous_revoked,
     })
 }
 
@@ -240,11 +252,12 @@ pub struct Revocation {
 }
 
 impl Revocation {
-    /// Revokes the refresh token as `nexus-flow-agent`, where the broker can be reached.
-    pub fn revoke(self) {
-        if let Ok(endpoints) = broker::discover(&self.stage) {
-            broker::revoke_as(&endpoints, device_code::AGENT_CLIENT, &self.refresh_token);
-        }
+    /// Revokes the refresh token as `nexus-flow-agent`, where the broker can be reached; whether
+    /// the broker took it.
+    pub fn revoke(self) -> bool {
+        broker::discover(&self.stage).is_ok_and(|endpoints| {
+            broker::revoke_as(&endpoints, device_code::AGENT_CLIENT, &self.refresh_token)
+        })
     }
 }
 

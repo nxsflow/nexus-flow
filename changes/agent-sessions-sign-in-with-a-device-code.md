@@ -14,7 +14,8 @@ browser and no key store, so `nxs sign-in` could not sign them in to manufakt.io
 ## Use
 Run as the session (`NXS_SESSION` set), `nxs sign-in --device --stage staging` prints
 `{stage, session, state: "waiting", user_code, verification_uri, verification_uri_complete,
-expires_at}` and returns at once. Show the person the page and the code in the session's own
+expires_at, previous_revoked}` and returns at once; over an earlier sign-in it first revokes
+that one at the broker. Show the person the page and the code in the session's own
 conversation; the code lasts ten minutes and is never written to a ticket or a log. Then
 `nxs sign-in --device --wait [--timeout <seconds>]` waits until the person confirms and prints
 `{stage, session, state: "signed_in", signed_in_until, account_identity}`. The session's

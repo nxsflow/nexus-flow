@@ -155,18 +155,22 @@ pub fn refresh_as(
 /// Revokes `refresh` at the broker, where the broker has a revocation endpoint and can be
 /// reached; a revocation that fails is not an error, since the token leaves the key store anyway.
 pub fn revoke(stage: &Stage, endpoints: &Endpoints, refresh: &str) {
-    revoke_as(endpoints, &stage.client_id, refresh)
+    revoke_as(endpoints, &stage.client_id, refresh);
 }
 
-/// [`revoke`] as the client `client_id` (RFC 7009), with no client secret.
-pub fn revoke_as(endpoints: &Endpoints, client_id: &str, refresh: &str) {
-    if let Some(endpoint) = &endpoints.revocation_endpoint {
-        let _ = ureq::post(endpoint).send_form(&[
+/// [`revoke`] as the client `client_id` (RFC 7009), with no client secret; whether the broker
+/// took the revocation.
+pub fn revoke_as(endpoints: &Endpoints, client_id: &str, refresh: &str) -> bool {
+    let Some(endpoint) = &endpoints.revocation_endpoint else {
+        return false;
+    };
+    ureq::post(endpoint)
+        .send_form(&[
             ("token", refresh),
             ("token_type_hint", "refresh_token"),
             ("client_id", client_id),
-        ]);
-    }
+        ])
+        .is_ok()
 }
 
 /// Posts `form` to the token endpoint. An OAuth error is [`BrokerError::Refused`] with its code.
