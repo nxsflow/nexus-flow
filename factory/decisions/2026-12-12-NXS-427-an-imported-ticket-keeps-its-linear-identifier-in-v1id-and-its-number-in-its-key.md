@@ -1,0 +1,6 @@
+# 2026-12-12 · NXS-427 · An imported ticket keeps its Linear identifier in `v1Id`, and its key is `<tag>.<Linear number>` with a tag the owner names
+
+- Decided by: pm
+- Why: RFC 0002's `v1Id` holds the id a ticket had before v2, and a Linear identifier such as `NXS-427` is exactly that. So `byV1Id` finds the ticket, the on-main rule reads commit titles that name `NXS-427`, and `nxs ticket show` and `history` work with no new field and no change to a stored format. `--tag` is required and has no default: the owner picks the tag at the run, and `--check` shows the keys. NXS has no gaps in its numbers, so `NXS-427` becomes `<tag>.427`. The import refuses with `tag_held` when a current member holds the tag, `key_taken` when a ticket not imported from that issue holds a key, and `tag_differs` when an earlier import used another tag. Each ticket's first note says "Imported from Linear as `NXS-427` (<url>).", as a moved v1 ticket's does.
+- Instead of: a new field `linearId` with its own index and on-main rule, which changes a stored format and RFC 0002; a default tag; and keys minted in the importer's own numbering, which would lose the Linear number.
+- Topics: tickets, migration, linear, keys
