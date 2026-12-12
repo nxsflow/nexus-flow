@@ -58,6 +58,8 @@ pub struct State {
     /// Every backend call: its method and the bearer token it carried.
     pub calls: Vec<(String, String)>,
     pub revoked: Vec<String>,
+    /// Whether the revocation endpoint answers 503 and revokes nothing.
+    pub revoke_down: bool,
     /// Every revocation request, as its form.
     pub revocations: Vec<BTreeMap<String, String>>,
     /// Every device authorization request, as its form.
@@ -116,6 +118,7 @@ impl Manufaktio {
             token_requests: Vec::new(),
             calls: Vec::new(),
             revoked: Vec::new(),
+            revoke_down: false,
             revocations: Vec::new(),
             device_requests: Vec::new(),
             device_answers: VecDeque::new(),
@@ -387,6 +390,9 @@ fn route(
         ("POST", "/revoke") => {
             let form = form(&request.body);
             let mut state = state.lock().unwrap();
+            if state.revoke_down {
+                return Response::json(503, json!({}));
+            }
             if let Some(token) = form.get("token") {
                 state.refresh.remove(token);
                 state.revoked.push(token.clone());

@@ -5,6 +5,8 @@
 //!   secret, removes `sign-in.keys` and the `[manufaktio]` table of its `member.toml`, and prints
 //!   `{stage}`. A broker it cannot reach is no error: the file goes either way. A session that is
 //!   not signed in prints `stage: null` and revokes nothing.
+//! - A second `nxs sign-in --device` over a sign-in revokes the old refresh token first, best
+//!   effort, and says in `previous_revoked` whether it did; `null` when there was none.
 //! - `nxs session end` revokes the same way once the session ended, and the session's folder goes
 //!   with the sign-in file.
 //! - The access token a session hands to the backend is refreshed under the lock on
@@ -154,4 +156,49 @@ fn a_refresh_the_broker_refuses_means_signing_in_again() {
         matches!(refused, Err(CallError::SignInRequired(_))),
         "{refused:?}"
     );
+}
+
+#[test]
+fn a_second_device_code_revokes_the_sign_in_it_replaces() {
+    let _env = env();
+    let (s, refresh) = signed_in("sign-in-device-replaces");
+
+    let out = ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
+
+    assert_eq!(out["previous_revoked"], true, "{out}");
+    let state = s.fake.state.lock().unwrap();
+    assert_eq!(state.revocations.len(), 1);
+    assert_eq!(state.revocations[0]["token"], refresh);
+    assert_eq!(state.revocations[0]["client_id"], "nexus-flow-agent");
+    drop(state);
+    let keys = std::fs::read_to_string(s.sign_in_keys()).unwrap();
+    assert!(keys.contains("\"waiting\""), "{keys}");
+}
+
+#[test]
+fn a_failed_revocation_does_not_block_the_new_device_code() {
+    let _env = env();
+    let (s, _) = signed_in("sign-in-device-revoke-down");
+    s.fake.state.lock().unwrap().revoke_down = true;
+
+    let out = ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
+
+    assert_eq!(out["previous_revoked"], false, "{out}");
+    assert_eq!(out["state"], "waiting");
+}
+
+#[test]
+fn a_first_device_code_replaces_no_sign_in() {
+    let _env = env();
+    let s = Setup::new("sign-in-device-first");
+
+    let out = ok(&s.session(&["sign-in", "--device"]));
+    let again = ok(&s.session(&["sign-in", "--device"]));
+
+    assert!(out["previous_revoked"].is_null(), "{out}");
+    assert!(
+        again["previous_revoked"].is_null(),
+        "a waiting code is no sign-in: {again}"
+    );
+    assert!(s.fake.state.lock().unwrap().revocations.is_empty());
 }
