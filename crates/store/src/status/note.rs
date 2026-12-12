@@ -105,8 +105,15 @@ pub struct StatusNote {
     pub items: Vec<NoteItem>,
     /// The note this note corrects.
     pub corrects: Option<NoteRef>,
+    /// The note that corrects this note, if any; the newest by `until` when several do.
+    pub corrected_by: Option<NoteRef>,
+    /// The notes this note corrects, following `corrects` back, newest first; filled by
+    /// `nxs status show` alone.
+    pub corrected: Vec<NoteRef>,
     /// The member id of the writer.
     pub author: String,
+    /// Whether the note reads as deleted in the reader's copy.
+    pub deleted: bool,
 }
 
 /// A note named by another: its id and headline.
@@ -124,9 +131,36 @@ pub struct NoteItem {
     pub position: u32,
     pub text: String,
     pub target: Option<NoteTarget>,
+    /// For a `waits` line, whether what it waits on still waits now; `None` for the other kinds
+    /// and when the reader cannot tell (RFC 0007, "Derived state").
+    pub open: Option<bool>,
 }
 
-/// What a stored line points at, with the label written with it.
+/// How the reader resolves a target in another space (NoCentralDB RFC 0005, "References into
+/// another space").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetState {
+    /// The reader's copy of the space holds the target.
+    Ok,
+    /// The reader holds no copy of the target's space.
+    NotAccessible,
+    /// The reader's copy of the space does not hold the target, or holds it deleted.
+    Missing,
+}
+
+impl TargetState {
+    /// The state as `nxs` prints it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TargetState::Ok => "ok",
+            TargetState::NotAccessible => "not_accessible",
+            TargetState::Missing => "missing",
+        }
+    }
+}
+
+/// What a stored line points at, with the label written with it and the target's state now, as
+/// the reader's copy holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoteTarget {
     Ticket {
@@ -141,11 +175,45 @@ pub enum NoteTarget {
         label: String,
         in_force: bool,
     },
+    /// A pull request, with the `state` and `on_main` of the work link that records its URL;
+    /// `None` when no ticket records it.
     Pr {
         url: String,
         label: String,
+        state: Option<String>,
+        on_main: Option<bool>,
     },
-    Elsewhere(Elsewhere),
+    /// A request, a goal or another repository's ticket, with its status now where the reader
+    /// resolves it; `done` for a ticket.
+    Elsewhere {
+        target: Elsewhere,
+        state: TargetState,
+        status: Option<String>,
+        done: Option<bool>,
+    },
+    /// A ticket or a decision of the note's space that the reader's copy no longer holds, by the
+    /// object id and the label written with the line.
+    Missing {
+        kind: MissingKind,
+        id: String,
+        label: String,
+    },
+}
+
+/// The kind of a target of the note's own space that reads as missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingKind {
+    Ticket,
+    Decision,
+}
+
+impl MissingKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MissingKind::Ticket => "ticket",
+            MissingKind::Decision => "decision",
+        }
+    }
 }
 
 /// A written note, and the notes of the same day the local copy held already that no note

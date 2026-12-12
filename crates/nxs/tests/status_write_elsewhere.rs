@@ -217,7 +217,7 @@ fn the_engine_resolves_a_key_as_the_command_does() {
     }))
     .unwrap();
 
-    let Some(NoteTarget::Elsewhere(e)) = &written.note.items[0].target else {
+    let Some(NoteTarget::Elsewhere { target: e, .. }) = &written.note.items[0].target else {
         panic!("{:?}", written.note.items);
     };
     assert_eq!(

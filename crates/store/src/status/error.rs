@@ -4,6 +4,7 @@
 use std::fmt;
 
 use super::health::Health;
+use super::note::NoteRef;
 use super::secrets::SecretInNote;
 use crate::decisions::DecisionError;
 use crate::goals::GoalError;
@@ -67,6 +68,12 @@ pub enum StatusError {
         date: String,
         expected: String,
     },
+    /// No note of the space, or of the spaces read, is the one asked for: a date without a note,
+    /// an object id of no note, or no note at all.
+    NoNote { key: String },
+    /// Two or more notes of one day are uncorrected, so the day's note is not one; `notes` lists
+    /// each, in the order `byDate` reads them.
+    AmbiguousNote { date: String, notes: Vec<NoteRef> },
     /// The space takes no status collection, such as a coordination space.
     WrongSpace(WrongSpace),
     /// The note could not be written.
@@ -97,6 +104,8 @@ impl StatusError {
             StatusError::NotAnHttpsUrl { .. } => "not_an_https_url",
             StatusError::UnknownNote { .. } => "unknown_note",
             StatusError::CorrectsOtherDate { .. } => "corrects_other_date",
+            StatusError::NoNote { .. } => "not_found",
+            StatusError::AmbiguousNote { .. } => "ambiguous_note",
             StatusError::WrongSpace(e) => e.code().unwrap_or("wrong_space"),
             StatusError::Write(_) => "write",
         }
@@ -167,6 +176,17 @@ impl fmt::Display for StatusError {
             StatusError::CorrectsOtherDate { id, date, expected } => write!(
                 f,
                 "corrects names the note {id} of {date}, not one of {expected}"
+            ),
+            StatusError::NoNote { key } => write!(f, "no note is {key}"),
+            StatusError::AmbiguousNote { date, notes } => write!(
+                f,
+                "ambiguous_note: {} notes of {date} are uncorrected: {}; name one by its id",
+                notes.len(),
+                notes
+                    .iter()
+                    .map(|n| format!("{} ({})", n.id, n.headline))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             StatusError::WrongSpace(e) => e.fmt(f),
             StatusError::Write(e) => e.fmt(f),

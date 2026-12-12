@@ -364,7 +364,7 @@ impl From<NoteItem> for Item {
                 };
                 (Some(target), waits.then_some(false))
             }
-            Some(NoteTarget::Pr { url, label }) => {
+            Some(NoteTarget::Pr { url, label, .. }) => {
                 let target = Target::Other {
                     kind: "pr",
                     id: None,
@@ -378,7 +378,21 @@ impl From<NoteItem> for Item {
                 };
                 (Some(target), None)
             }
-            Some(NoteTarget::Elsewhere(e)) => {
+            Some(NoteTarget::Missing { kind, id, label }) => {
+                let target = Target::Other {
+                    kind: kind.as_str(),
+                    id: Some(id),
+                    label,
+                    url: None,
+                    space: None,
+                    status: None,
+                    done: None,
+                    on_main: None,
+                    state: Some("missing"),
+                };
+                (Some(target), None)
+            }
+            Some(NoteTarget::Elsewhere { target: e, .. }) => {
                 let target = Target::Other {
                     kind: e.kind.as_str(),
                     id: Some(e.id),

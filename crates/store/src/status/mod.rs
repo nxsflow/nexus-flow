@@ -13,6 +13,7 @@ pub mod health;
 pub mod lines;
 pub mod note;
 pub mod period;
+pub mod read;
 pub mod secrets;
 pub mod write;
 
