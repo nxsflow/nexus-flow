@@ -1,6 +1,6 @@
 # RFC 0011: Agent sessions sign in headlessly
 
-Status: Draft
+Status: Decided (2026-12-12)
 
 This RFC designs how an agent session in a container without a browser, a key store or a cloud role signs in to manufakt.io, syncs through its token-gated relay, and joins the person's NoCentralDB account. It extends RFC 0001 ("Members", "Sync"), which leaves agent sessions on manufakt.io's relay open, and follows `factory/GENESIS.md`, "Architecture and stack" (every member syncs its spaces through a relay) and principle 1 (the person confirms what acts for them). Once it is decided, a coding ticket can build the device-code sign-in of a session, the session's relay function, pm's pairing request through the relay, and the help for finding stale session members; it also says what waits for NoCentralDB's member expiry.
 
@@ -355,3 +355,4 @@ None. The owner answered them on 2026-12-12 (NXS-442), and the answers are writt
 - 2026-12-12: the owner's answer to open question 3 (role sessions sign in on pm's grant) written into the text, in #476.
 - 2026-12-12: the owner's decision on CEN-75 (option (a2): role sessions ask under pm's grant id, and pm confirms) written into "Role sessions sign in on pm's grant", in #476.
 - 2026-12-12: the owner's answers to open questions 1, 2 and 4 to 7 (the recommendation of each) written into the text and "Decisions", in #476.
+- 2026-12-12: decided by the owner (NXS-442), in #476.
