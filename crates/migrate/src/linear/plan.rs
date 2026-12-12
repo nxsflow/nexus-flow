@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use nexus_flow_store::members::tags::Tag;
-use nexus_flow_store::migration::closed::{Base, MovedWork};
+use nexus_flow_store::migration::closed::{self, Base, MovedWork};
 use nexus_flow_store::migration::linear::{
     Held, HeldTicket, LinkChange, NewNote, NewTicket, NewWork, WorkKind,
 };
@@ -254,6 +254,18 @@ pub fn plan(snapshot: &Snapshot, tag: &str, base: &Base, held: &Held) -> Result<
                     ticket: issue.identifier.clone(),
                     key: m.key.clone(),
                 });
+            } else if !named(base, &issue.identifier) {
+                let old = prefixes[1..]
+                    .iter()
+                    .map(|p| format!("{p}-{}", issue.number))
+                    .find(|id| named(base, id));
+                if let Some(old) = old {
+                    entries.push(ImportEntry::NamedOnlyByOldKey {
+                        ticket: issue.identifier.clone(),
+                        key: m.key.clone(),
+                        old,
+                    });
+                }
             }
             for w in found {
                 if had.work.contains(&w.held_as()) {
@@ -562,6 +574,13 @@ fn work(issue: &Issue, base: &Base, github: Option<&str>, prefixes: &[&str]) -> 
         }];
     }
     found.into_values().collect()
+}
+
+/// Whether a commit of `base` names `id` in its title, as the on-main rule reads it.
+fn named(base: &Base, id: &str) -> bool {
+    base.commits
+        .iter()
+        .any(|c| closed::names_v1_id(&c.title, id))
 }
 
 /// What the report lists of `m` itself.
