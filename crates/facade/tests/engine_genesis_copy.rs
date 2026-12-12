@@ -193,13 +193,13 @@ fn a_base_branch_without_genesis_is_missing() {
 }
 
 #[test]
-fn a_genesis_with_the_mark_or_an_image_is_unsupported_until_noc_902() {
+fn a_genesis_with_an_image_or_other_html_is_unsupported() {
     for (test, text) in [
-        (
-            "genesis-mark",
-            "# GENESIS\n\n## Back to me\n\n<!-- nexus-flow: owner-rules -->\n- A rule.\n",
-        ),
         ("genesis-image", "# GENESIS\n\n![logo](logo.png)\n"),
+        (
+            "genesis-html",
+            "# GENESIS\n\n<!-- a note -->\n\nWe build nxs.\n",
+        ),
     ] {
         let repo = Repo::new(test, text);
         let engine = repo.engine();

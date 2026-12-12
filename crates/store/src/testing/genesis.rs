@@ -72,3 +72,24 @@ pub async fn edit_in_space_at(
         .expect("the repository opens");
     edit_in_space(&opened, quote, replacement).await;
 }
+
+/// The body of GENESIS in the repository space of `opened`, as NoCentralDB renders it, the tags of
+/// the nodes the vocabulary declares included: what the space holds, before nexus-flow reads the
+/// mark back (RFC 0004, "The mark in the space").
+pub async fn body_in_space(opened: &Opened) -> String {
+    let genesis = genesis_text::read(opened)
+        .await
+        .expect("GENESIS reads")
+        .expect("the space holds GENESIS");
+    let id = genesis.id.parse().expect("an object id");
+    let space = match opened.spaces().first() {
+        Some((_, Some(space))) => space,
+        _ => panic!("the repository space is held"),
+    };
+    space
+        .read_rich_text("genesisText", id, "body")
+        .await
+        .expect("the body reads")
+        .markdown()
+        .to_owned()
+}

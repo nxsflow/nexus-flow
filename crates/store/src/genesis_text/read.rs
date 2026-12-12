@@ -4,6 +4,7 @@
 
 use nocentraldb::{Object, RichText, Space};
 
+use super::mark::out_of_space;
 use super::{Genesis, GenesisTextError, COLLECTION};
 use crate::id::SpaceId;
 use crate::opened::Opened;
@@ -55,12 +56,12 @@ pub(super) async fn first(
     Ok(Some(best))
 }
 
-/// `object` as a [`Genesis`].
+/// `object` as a [`Genesis`], its body with the mark as the file writes it.
 pub(super) fn genesis(object: &Object) -> Result<Genesis, GenesisTextError> {
     let body: Option<RichText> = object.get("body")?;
     Ok(Genesis {
         id: object.id().to_string(),
-        markdown: body.map(|b| b.markdown().to_owned()).unwrap_or_default(),
+        markdown: body.map(|b| out_of_space(b.markdown())).unwrap_or_default(),
         commit: text(object, "commit")?,
         committed_at: text(object, "committedAt")?,
         subject: text(object, "subject")?,
