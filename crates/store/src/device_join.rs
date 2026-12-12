@@ -178,7 +178,7 @@ pub async fn request_beside(
 async fn waiting(db: &Db) -> Joining {
     let invitation = db.invitation().await.to_string();
     Joining {
-        member_id: None,
+        member_id: Some(db.member().to_string()),
         account_fingerprint: None,
         account_identity: None,
         state: JoinState::Waiting,
@@ -215,7 +215,7 @@ pub async fn complete(
     }
     let invitation = db.invitation().await;
     Ok(Joining {
-        member_id: None,
+        member_id: Some(db.member().to_string()),
         account_fingerprint: Some(invitation.fingerprint().to_string()),
         account_identity: db.account().identity(),
         state: JoinState::Paired,
@@ -247,10 +247,10 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
             }
             _ => DeviceJoinError::Open(InitError::from(e)),
         })?;
-    let member_id = members::paired::write(opened, &before)
+    members::paired::write(opened, &before)
         .await
-        .map_err(database)?
-        .map(|id| id.to_string());
+        .map_err(database)?;
+    let member_id = Some(parsed.member().to_string());
     let account = opened.db().invitation().await.fingerprint().to_string();
     Ok(DevicePaired {
         member_id,
