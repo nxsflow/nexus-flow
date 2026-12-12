@@ -1,6 +1,6 @@
-//! What the workflow tests share (NXS-429): they read a workflow from the file GitHub runs and
-//! look up its jobs, steps and the shell each step runs. `alpha_workflow_tests` and
-//! `release_workflow_tests` both use it.
+//! What the workflow tests share (NXS-429): they read a workflow from the file GitHub runs, look up
+//! its jobs, steps and the shell each step runs, and run a step's shell with bash (NXS-443).
+//! `alpha_workflow_tests`, `release_workflow_tests` and `tag_beta_workflow_tests` use it.
 
 use std::path::Path;
 
@@ -85,4 +85,62 @@ pub fn run_blocks_bash_refuses(wf: &Value) -> Vec<String> {
         }
     }
     broken
+}
+
+/// The step of `job` named `name`.
+pub fn step_named(job: &Value, name: &str) -> Option<(usize, Value)> {
+    steps(job)
+        .into_iter()
+        .enumerate()
+        .find(|(_, s)| text(&s["name"]) == name)
+}
+
+/// What a step's `run` block did when bash ran it: whether it exited 0, what it wrote to
+/// `$GITHUB_OUTPUT` (as `key=value` pairs) and its stdout and stderr together.
+pub struct StepRun {
+    pub ok: bool,
+    pub outputs: std::collections::BTreeMap<String, String>,
+    pub log: String,
+}
+
+/// Run a step's `run` block with bash in `cwd`, with `env` and nothing of the caller's
+/// environment but `PATH` (prefixed by `path`, when given) and `HOME`.
+pub fn run_step(step: &Value, env: &[(&str, &str)], cwd: &Path, path: Option<&Path>) -> StepRun {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("step.sh");
+    std::fs::write(&script, text(&step["run"])).unwrap();
+    let output = dir.path().join("output");
+    std::fs::write(&output, "").unwrap();
+    let mut search = std::env::var("PATH").unwrap_or_default();
+    if let Some(p) = path {
+        search = format!("{}:{search}", p.display());
+    }
+    let out = std::process::Command::new("bash")
+        .arg("-e")
+        .arg(&script)
+        .current_dir(cwd)
+        .env_clear()
+        .env("PATH", search)
+        .env("HOME", std::env::var("HOME").unwrap_or_default())
+        .env("GITHUB_OUTPUT", &output)
+        .env("GITHUB_STEP_SUMMARY", dir.path().join("summary"))
+        .env("RUNNER_TEMP", dir.path())
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
+    let outputs = std::fs::read_to_string(&output)
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    StepRun {
+        ok: out.status.success(),
+        outputs,
+        log: format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    }
 }

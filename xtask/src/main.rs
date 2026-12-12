@@ -23,6 +23,8 @@ mod metadata;
 mod next_version;
 mod platforms;
 mod promotion_check;
+#[cfg(test)]
+mod release_call_tests;
 mod release_index;
 #[cfg(test)]
 mod release_ring_tests;
@@ -41,6 +43,8 @@ mod sdk_boundary;
 #[cfg(test)]
 mod sdk_pin;
 mod set_version;
+#[cfg(test)]
+mod tag_beta_workflow_tests;
 mod truth;
 mod verify_tag;
 mod version;
