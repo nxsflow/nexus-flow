@@ -156,7 +156,11 @@ fn the_import_writes_the_plan_and_a_second_import_duplicates_nothing() {
     let written = block_on(held_by(&repo.device(), &ids(), &[], "nx")).unwrap();
     assert_eq!(written.tickets["NXS-1"].key, "nx.1");
     assert_eq!(written.tickets["NXS-1"].fields["resolution"], "done");
-    assert_eq!(written.tickets["NXS-1"].depends_on.len(), 0);
+    assert_eq!(
+        written.tickets["NXS-1"].depends_on,
+        ["NXS-2".to_owned()].into(),
+        "NXS-2 blocks NXS-1"
+    );
     assert_eq!(written.tickets["NXS-2"].key, "nx.2");
     assert_eq!(
         written.tickets["NXS-1"].work.len(),
