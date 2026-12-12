@@ -26,6 +26,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::broker::{self, BrokerError};
+use super::device_code::AGENT_CLIENT;
+use super::tokens::CallError;
+use super::Host;
+
+/// How long before its end an access token is no longer used, in seconds.
+const MARGIN: u64 = 60;
+
+/// How long an access token lasts when the broker does not say, in seconds.
+const ACCESS_LIFETIME: u64 = 300;
 
 /// What `sign-in.keys` holds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +133,54 @@ impl SessionSignIn {
             }
         }
         Ok(())
+    }
+
+    /// An access token with at least 60 seconds left, refreshed under the lock when the one in
+    /// the file has less. A session without a sign-in, or one the broker refuses to refresh,
+    /// must sign in again.
+    pub fn access_token(&self, host: &dyn Host) -> Result<String, CallError> {
+        let io = |e: io::Error| CallError::Unavailable(format!("the session's sign-in file: {e}"));
+        let lock = locked_file(&self.lock()).map_err(io)?;
+        lock.lock().map_err(io)?;
+        let required = || {
+            CallError::SignInRequired(
+                "this session is not signed in to manufakt.io: run nxs sign-in --device".to_owned(),
+            )
+        };
+        let Some(SignInFile::SignedIn {
+            stage,
+            refresh_token,
+            access_token,
+            access_expires_at,
+        }) = self.read().map_err(io)?
+        else {
+            return Err(required());
+        };
+        let now = seconds(host.now());
+        if access_expires_at >= now + MARGIN {
+            return Ok(access_token);
+        }
+        let stage = host.stage(&stage).ok_or_else(required)?;
+        let endpoints =
+            broker::discover(&stage).map_err(|e| CallError::Unavailable(e.to_string()))?;
+        let tokens =
+            broker::refresh_as(&stage, &endpoints, AGENT_CLIENT, &refresh_token).map_err(|e| {
+                match e {
+                    BrokerError::Refused(why) => {
+                        CallError::SignInRequired(format!("the broker refused the sign-in ({why})"))
+                    }
+                    other => CallError::Unavailable(other.to_string()),
+                }
+            })?;
+        let renewed = SignInFile::SignedIn {
+            stage: stage.name,
+            refresh_token: tokens.refresh_token.unwrap_or(refresh_token),
+            access_token: tokens.access_token.clone(),
+            access_expires_at: now + tokens.expires_in.unwrap_or(ACCESS_LIFETIME),
+        };
+        self.store(&renewed).map_err(io)?;
+        drop(lock);
+        Ok(tokens.access_token)
     }
 }
 
