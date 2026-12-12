@@ -1,6 +1,6 @@
 # 2026-12-12 · NXS-156 · The shapes of nxs status list, show and waiting
 
-- Decided by: coder on NXS-156, proposed to pm
+- Decided by: pm, on the coder's proposal (NXS-156)
 - Why: RFC 0007 ("Derived state", "Reading notes", "What manufakt.io reads") leaves these shapes of the read verbs and their `Engine` counterparts open.
   1. `list` shows every note no note corrects, newest day first (`date` desc, `until` desc), so a day with two uncorrected notes shows both, as "Two notes for the same day" asks; `--all` adds the corrected ones. `--since` and `--until` are days, both included. `--limit` counts the notes shown.
   2. `show` without an argument is the note of the newest day, and refuses with `ambiguous_note` as `show <date>` does when that day has two uncorrected notes. `show <id>` reads any note, corrected or deleted (`deleted: true`), in the repository space or else in any space the member holds, so manufakt.io opens a row of its table by id.
@@ -11,5 +11,7 @@
   7. A ticket or decision of the note's own space that the copy no longer holds prints with `state: "missing"` and the label written with the line. A note read from another space (`--all-spaces`) reads its tickets and decisions from that space's copy, with `on_main` `null`.
   8. `edited` is `null` on every note, in `show`, `list` and `write`, as NEX-209 decides; `write` prints the note as `show` reads it, so NXS-155's nulls for a pull request's and another space's state are now read.
   9. `list --md` prints each note's Markdown, separated by a blank line; `--index --md` prints `none` for an unset health and `-` for an unset repository.
+  10. `waiting --all-spaces` reads the owner's queue of the opened repository space only; every other space gives the open `waits` lines of its newest note.
+  11. A stored line of a kind this version does not know is left out of the note. This departs from RFC 0007, which shows an unknown kind as written; `ItemKind` cannot hold one yet, and a follow-up ticket adds a variant that does.
 - Instead of: showing only one note of an ambiguous day in `list` (it hides a note no correction names); a default `show` that picks one of two uncorrected notes silently; a `waiting` that refuses on an ambiguous day (pm reads it every morning); guessing `request` or `goal` for a target the reader cannot resolve.
 - Topics: status, nxs, json, seam
