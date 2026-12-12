@@ -209,13 +209,17 @@ Only a device that holds the account key can follow the mailbox and accept; NoCe
 
 #### Role sessions sign in on pm's grant
 
-The person confirms once per pm. pm passes its grant on to the role sessions it starts, and the person does not confirm them one by one (decided by the owner, 2026-12-12, NXS-442). This needs the broker to let a pm's grant mint tokens for a session, which `nexus-flow-agent` does not offer today: a central-infra ticket, which pm requests, designs how the broker does it, with its own cap and revocation. nexus-flow brings this shape to that ticket, so that no token travels between sessions:
+The person confirms once per pm. pm passes its grant on to the role sessions it starts, and the person does not confirm them one by one (decided by the owner, 2026-12-12, NXS-442). This needs the broker to let a pm's grant mint tokens for a session, which `nexus-flow-agent` does not offer today. That is central-infra's CEN-75, which waits for central-infra's owner.
 
-1. The role session runs `nxs sign-in --device` as in step 2, and hands pm its `user_code` along the path its invitation takes (RFC 0001, "Starting a role session"). The code holds nothing a reader can use: only a grant the broker lets confirm it can.
-2. pm, signed in, runs `nxs sign-in --approve <user_code>`, which confirms the code with pm's grant at the broker.
-3. The role session's `nxs sign-in --device --wait` receives tokens of its own, as in step 4, from its own poll.
+**central-infra's proposal for CEN-75, not decided:** an RFC 8693 token exchange. pm presents its `nexus-flow-agent` access token and a `session_name`, and the broker gives a session token with the same resource and the scope `app:api` or less. It lasts at most 5 minutes and never beyond pm's sign-in, comes with no refresh token, and carries `sub` = the person and `act` = the session. Session tokens are listed under pm's grant at `<issuer>/oidc/agents`, and none is minted once that grant is revoked. manufakt.io's `relayApi.token` would have to accept a token with `act`, a follow-up of MAN-63.
 
-The broker names the role session under pm's grant at `<issuer>/oidc/agents`, ends it no later than pm's grant, and revokes it with pm's. The endpoint and the form of step 2 are the broker's, and `nxs sign-in --approve` follows the central-infra ticket's contract. Until that ticket ships, a role session does not sync through manufakt.io's relay: `nxs sign-in --approve` is not built, and a role session's `nxs sync` there fails with `sign_in_required`, so the gap is never silent.
+**What that shape leaves open for `nxs`.** pm mints the token, but the role session needs it: its relay function calls `relayApi.token` before each connect, from its own container. A token pm mints would have to travel from pm to the session every 5 minutes, through a channel the agent framework may not offer (RFC 0001, "Starting a role session"), and RFC 0001 has no secret travel between sessions. nexus-flow therefore brings a second shape to CEN-75, in which each session's tokens reach it from the broker directly:
+
+1. The role session runs `nxs sign-in --device` as in step 2, and hands pm its `user_code` along the path its invitation takes. The code holds nothing a reader can use: only a grant the broker lets confirm it can.
+2. pm confirms the code with its own grant at the broker, as `nxs sign-in --approve <user_code>`.
+3. The role session's `nxs sign-in --device --wait` receives tokens of its own from its own poll, ended no later than pm's grant and revoked with it.
+
+Which shape the broker offers is CEN-75's decision, and `nxs`'s command for it follows CEN-75's contract. Until CEN-75 ships, a role session does not sync through manufakt.io's relay: its `nxs sync` there fails with `sign_in_required`, so the gap is never silent.
 
 Ad-hoc spaces will play a part in how pm hands its grant on once NoCentralDB provides that function; this RFC designs nothing on top of them.
 
@@ -259,13 +263,13 @@ A session member's certificate does not expire, and NoCentralDB 0.5.0-beta.2 has
 - **Member expiry (NOC-395, NoCentralDB R5).** Once a member can be added with an expiry or a lease, `nxs member add` gives session members one, and a session renews it while it runs; then a dead session lapses on its own, and `nxs member list --sessions` and the manual removal become a fallback. How the lease maps to the 12-hour sign-in is designed when NoCentralDB's RFC for NOC-395 is decided, as a change to this RFC.
 - **manufakt.io's relay on `ncdb-relay` 0.5** (a manufakt.io ticket), before pm's ad-hoc spaces are relied on there.
 - **An agent paired through the mailbox lands in spaces (R18).** Until then, pm's certified invitation is copied to the device once.
-- **A grant pm hands on to the sessions it starts** (a central-infra ticket, which pm requests): the broker lets a pm's grant mint tokens for its role sessions, and `nxs sign-in --approve` follows its contract. Until then, role sessions do not sync through manufakt.io's relay.
+- **A grant pm hands on to the sessions it starts** (central-infra's CEN-75, waiting for its owner, and a MAN-63 follow-up at manufakt.io for a token with `act`): the broker lets a pm's grant mint tokens for its role sessions, and `nxs`'s command for it follows CEN-75's contract. Until then, role sessions do not sync through manufakt.io's relay.
 
 Creating repository and coordination spaces from a session stays out of scope: it needs an admission path for a session that this RFC does not design.
 
 ### Public surfaces this RFC brings
 
-- **Commands:** `nxs sign-in --device [--stage prod|staging]`, `nxs sign-in --device --wait [--timeout <seconds>]`, `nxs sign-in --approve <user_code>` (as pm, once the central-infra ticket ships), `nxs session request-pairing [--timeout <seconds>]`, `nxs member requests [--decline]`, `nxs member list --sessions`; `nxs sign-out` and `nxs session end` as a session also remove its sign-in.
+- **Commands:** `nxs sign-in --device [--stage prod|staging]`, `nxs sign-in --device --wait [--timeout <seconds>]`, the command with which pm passes its grant on, its form set by CEN-75's contract, `nxs session request-pairing [--timeout <seconds>]`, `nxs member requests [--decline]`, `nxs member list --sessions`; `nxs sign-out` and `nxs session end` as a session also remove its sign-in.
 - **JSON output:** `nxs sign-in --device` (`stage`, `session`, `state: "waiting"`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_at`); with `--wait` (`stage`, `session`, `state: "signed_in"`, `signed_in_until`, `account_identity`); `nxs session request-pairing`, JSON lines (`session`, `state: "waiting"`, `fingerprint`, `fingerprint_words`, `until`; then `session`, `state: "paired"`, `member`, `invitation`); `nxs member requests` (`member`, `kind`, `fingerprint`, `state`); `nxs member list --sessions` (RFC 0001's row, plus `added`, `session_name`, `stale`); `nxs sync --status` as a session gains `signed_in_until`, `null` for a device and for a session not signed in.
 - **Error codes:** `sign_in_denied`, `sign_in_expired`, `pairing_declined`, `pairing_expired`; and `sign_in_required`, `forbidden`, `not_found`, `conflict` and `validation` in the cases above.
 - **Library seam:** `Engine::request_pairing`, a stream of the same events `nxs session request-pairing` prints, and `Engine::pairing_requests`, the open requests on a device of the account with their accept and decline, so manufakt.io need not reach the SDK for them (the decision on CLI and library parity stays in force). The device-code sign-in stays in `nxs`, as RFC 0001's sign-in does, and reaches the seam through `Engine::with_relay`.
@@ -299,7 +303,8 @@ Once this RFC is decided, RFC 0001 changes in these places, each rewritten in a 
 
 **Requests:**
 
-- **A pm's grant mints its role sessions' tokens** (central-infra, a ticket pm requests): pm confirms a role session's device code with its own grant, and the session's grant ends and is revoked with pm's.
+- **A pm's grant mints its role sessions' tokens** (central-infra, CEN-75): central-infra proposes a token exchange of pm's access token for a 5-minute session token; nexus-flow asks that the tokens reach the session from the broker directly, for example by pm confirming the session's device code with its grant.
+- **`relayApi.token` accepts a session token with `act`** (manufakt.io, a MAN-63 follow-up), if CEN-75 takes the token exchange.
 
 - **R5. Members that lapse** (RFC 0001), now NoCentralDB's NOC-395, planned for Q2 2027.
 - **R18. An agent paired through the mailbox lands in spaces.** Either the accepting device can add the agent it paired to its spaces with a role, or it receives the agent's certified invitation, so that pm's invitation need not be copied to the device. At 0.5.0-beta.2, pairing an agent adds it to no space, and `PairedThroughRelay` gives the device no invitation.
@@ -343,7 +348,7 @@ The questions keep their numbers as the owner first read them; question 3 is dec
 
 ## Decisions
 
-- **Role sessions sign in on pm's grant; the person confirms once per pm** ("Role sessions sign in on pm's grant"). Decided by the owner on 2026-12-12 (NXS-442, open question 3, "die zweite Option"). Why: a person who confirms every role session, and again every 12 hours, becomes the bottleneck of the lanes, and RFC 0001 already has the person act once per pm. It depends on the broker letting a pm's grant mint its sessions' tokens, a central-infra ticket pm requests. *Not taken:* one device code per role session; role sessions kept off manufakt.io's relay.
+- **Role sessions sign in on pm's grant; the person confirms once per pm** ("Role sessions sign in on pm's grant"). Decided by the owner on 2026-12-12 (NXS-442, open question 3, "die zweite Option"). Why: a person who confirms every role session, and again every 12 hours, becomes the bottleneck of the lanes, and RFC 0001 already has the person act once per pm. It depends on the broker letting a pm's grant mint its sessions' tokens, central-infra's CEN-75. *Not taken:* one device code per role session; role sessions kept off manufakt.io's relay.
 
 ## History
 
