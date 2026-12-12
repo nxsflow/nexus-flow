@@ -7,6 +7,11 @@
 //! lists the note in `reports` as `redacted_in_history`, and says on stderr, in every format, that
 //! the text is hidden from every read but stays in the change history of every member and at the
 //! relay, and that a secret in it must be rotated.
+//!
+//! NXS-396, with the owner's answer to NXS-394: the report of `--undo` lists every deleted ticket
+//! that a member other than the migration member changed as `changed_after_move`; a refusal with
+//! `verification_failed` prints the run's whole report beside the error object, with the
+//! refusal's exit code, and with `--md` the mismatches follow the error as a table.
 
 mod common;
 
@@ -16,9 +21,9 @@ use std::process::Command;
 
 use common::{block_on, json, nxs, options, scratch, stderr, stdout};
 use nexus_flow_facade::migrate_testing::{
-    late_redaction, set_surroundings, v1_workspace, Surroundings,
+    failed_verification, late_redaction, set_surroundings, v1_workspace, Surroundings,
 };
-use nexus_flow_facade::{testing, Engine, MigrateOptions, MigrationReport};
+use nexus_flow_facade::{testing, Engine, MigrateOptions, MigrationReport, TicketUpdate};
 use serde_json::Value;
 
 fn git(dir: &Path, args: &[&str]) {
@@ -347,4 +352,128 @@ fn warnings(out: &nxs::Outcome) -> String {
         .filter(|l| l.starts_with("warning:"))
         .map(|l| format!("{l}\n"))
         .collect()
+}
+
+#[test]
+fn undo_lists_the_tickets_another_member_changed_as_changed_after_move() {
+    let repo = Repo::new("migrate-undo-changed");
+    let moved = json(&repo.nxs(&["migrate"]));
+    let engine = repo.engine();
+    let key = block_on(engine.ticket_search("Dark mode")).unwrap()[0]
+        .key
+        .clone();
+    block_on(engine.ticket_update(
+        &key,
+        TicketUpdate {
+            set: vec![("title".to_owned(), "Dark mode, changed in v2".to_owned())],
+            ..TicketUpdate::default()
+        },
+    ))
+    .unwrap();
+    drop(engine);
+
+    let out = repo.nxs(&["migrate", "--undo"]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let printed = json(&out);
+    let entries: Vec<&Value> = printed["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["kind"] == "changed_after_move")
+        .collect();
+    assert_eq!(entries.len(), 1, "{printed}");
+    assert_eq!(entries[0]["ticket"], key.as_str());
+    assert_eq!(entries[0]["v1"], "6j6v.bbbb");
+    let members = entries[0]["members"].as_array().unwrap();
+    assert_eq!(members.len(), 1, "{printed}");
+    assert_ne!(members[0], moved["member"], "the move is not listed");
+}
+
+#[test]
+fn undo_in_markdown_lists_a_changed_ticket() {
+    let repo = Repo::new("migrate-undo-changed-md");
+    assert_eq!(repo.nxs(&["migrate"]).code, 0);
+    let engine = repo.engine();
+    let key = block_on(engine.ticket_search("Dark mode")).unwrap()[0]
+        .key
+        .clone();
+    block_on(engine.ticket_update(
+        &key,
+        TicketUpdate {
+            set: vec![("title".to_owned(), "Changed".to_owned())],
+            ..TicketUpdate::default()
+        },
+    ))
+    .unwrap();
+    drop(engine);
+
+    let out = repo.nxs(&["--md", "migrate", "--undo"]);
+
+    assert_eq!(out.code, 0, "{}", stderr(&out));
+    let line = format!("- `changed_after_move`: ticket `{key}`, v1 `6j6v.bbbb`, members `[\"");
+    assert!(stdout(&out).contains(&line), "{}", stdout(&out));
+}
+
+/// A moved repository whose run's verifying failed, and the mismatch it found.
+fn failed() -> (Repo, nexus_flow_facade::MigrationMismatch) {
+    let repo = Repo::new("migrate-verification-failed");
+    assert_eq!(repo.nxs(&["migrate"]).code, 0);
+    let options = options(&repo.base.join("data"));
+    let mismatch = block_on(failed_verification(
+        &repo.repo(),
+        &options.data,
+        options.keys,
+    ));
+    (repo, mismatch)
+}
+
+#[test]
+fn a_verification_failed_refusal_prints_the_runs_report_beside_the_error() {
+    let (repo, mismatch) = failed();
+    let stored = block_on(repo.engine().migrate_check(MigrateOptions::default()))
+        .map(|_| ())
+        .unwrap_err();
+    let nexus_flow_facade::Error::Migrate(stored) = stored else {
+        panic!("refused with {stored}");
+    };
+    let stored = serde_json::to_value(stored.report().unwrap()).unwrap();
+
+    for args in [&["migrate"][..], &["migrate", "--check"][..]] {
+        let out = repo.nxs(args);
+
+        assert_eq!(kind(&out), "verification_failed", "{args:?}");
+        let printed = json(&out);
+        let keys: Vec<&String> = printed.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["error", "report"], "{printed}");
+        assert!(printed["error"]["msg"]
+            .as_str()
+            .unwrap()
+            .contains("1 mismatches"));
+        assert_eq!(printed["report"], stored, "{args:?}");
+        assert_eq!(printed["report"]["state"], "verification_failed");
+        assert_eq!(
+            printed["report"]["mismatches"],
+            serde_json::to_value(vec![&mismatch]).unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_verification_failed_refusal_in_markdown_follows_the_error_with_the_mismatches() {
+    let (repo, _) = failed();
+
+    let out = repo.nxs(&["--md", "migrate"]);
+
+    assert_eq!(out.code, 1);
+    assert_eq!(stdout(&out), "");
+    let printed = stderr(&out);
+    let (error, table) = printed.split_once("\n\n").unwrap();
+    assert!(error.starts_with("error: verifying the run "), "{printed}");
+    assert_eq!(
+        table,
+        "| kind | item | field | v1 | v2 |\n\
+         | --- | --- | --- | --- | --- |\n\
+         | `ticket` | `6j6v.bbbb` | `title` | `Dark mode` | `Changed in v2` |\n"
+    );
 }
