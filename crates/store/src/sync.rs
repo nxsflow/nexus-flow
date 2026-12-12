@@ -197,6 +197,7 @@ pub fn set_manufaktio(data: &DataDir, stage: &str) -> Result<(), SettingsError> 
     settings.manufaktio = Some(Manufaktio {
         stage: stage.to_owned(),
         sign_in: None,
+        signed_in_until: None,
     });
     settings.write(data)
 }
