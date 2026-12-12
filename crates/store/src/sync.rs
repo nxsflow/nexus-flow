@@ -20,11 +20,11 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use nocentraldb::{Connection, SpaceModel};
 
+use crate::clock::{self, Instant};
 use crate::data_dir::DataDir;
 use crate::device::{DeviceSettings, Manufaktio, RelayUrl, SettingsError, SignIn};
 use crate::genesis_text::{Copied, GenesisTextError};
@@ -299,7 +299,7 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
             Some(behind) if deadline.is_some_and(|d| Instant::now() >= d) => {
                 return Err(SyncError::TimedOut(behind))
             }
-            Some(_) => thread::sleep(POLL),
+            Some(_) => clock::sleep(POLL).await,
         }
     }
 }
@@ -336,7 +336,7 @@ pub(crate) async fn confirm(
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(SyncError::TimedOut(behind));
         }
-        thread::sleep(POLL);
+        clock::sleep(POLL).await;
     }
 }
 
@@ -511,9 +511,7 @@ fn record(file: &Path) -> Result<(), SettingsError> {
 }
 
 fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    clock::since_epoch().as_secs()
 }
 
 fn connection(connection: Connection) -> &'static str {

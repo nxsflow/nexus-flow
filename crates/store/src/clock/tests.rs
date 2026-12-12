@@ -30,7 +30,10 @@ fn since_epoch_is_the_system_clock() {
     let now = since_epoch();
     let after = system();
 
-    assert!(before <= now && now <= after, "{before:?} <= {now:?} <= {after:?}");
+    assert!(
+        before <= now && now <= after,
+        "{before:?} <= {now:?} <= {after:?}"
+    );
 }
 
 #[test]

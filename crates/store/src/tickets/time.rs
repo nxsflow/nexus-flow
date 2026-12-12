@@ -4,8 +4,9 @@
 //! and time with its offset, stored as written, and compared with now in seconds after the
 //! epoch.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use crate::clock;
 use crate::decisions::date::{civil, is_date};
 
 /// Now, as an RFC 3339 instant in UTC to the second, such as `2026-11-28T09:00:00Z`.
@@ -82,9 +83,7 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
 }
 
 fn elapsed() -> Duration {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
+    clock::since_epoch()
 }
 
 /// The instant `seconds` after the epoch, with `micros` as six digits after the second.

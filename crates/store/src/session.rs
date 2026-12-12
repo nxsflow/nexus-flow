@@ -25,10 +25,11 @@ use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use nocentraldb::{Db, OpenOptions, Role, Space};
 
+use crate::clock;
 use crate::data_dir::DataDir;
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::SessionFiles;
@@ -217,9 +218,7 @@ fn claim(data: &DataDir) -> Result<(SessionId, SessionFiles), InitError> {
 /// process id. A session id names a folder; it is no secret.
 fn draw() -> String {
     let mut hasher = RandomState::new().build_hasher();
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
+    let nanos = clock::since_epoch().as_nanos();
     hasher.write_u128(nanos);
     hasher.write_u32(std::process::id());
     format!("{:016x}", hasher.finish())
