@@ -1,7 +1,8 @@
 //! A fake manufakt.io for the tests of `nxs sign-in` and `nxs sync` on manufakt.io's relay
 //! (RFC 0001, "Sync"; NXS-403): one loopback HTTP server that plays both central-infra's broker
 //! (OpenID discovery, `/authorize` with PKCE, the device authorization grant of RFC 8628 at
-//! `/oidc/device/auth` (NXS-457), `/token`, `/revoke`) and manufakt.io's backend
+//! `/oidc/device/auth` (NXS-457), `/token`, and RFC 7009's revocation at
+//! `/oidc/token/revocation`, the path central-infra's broker serves) and manufakt.io's backend
 //! (JSON-RPC 2.0 at `/api`: `relayApi.token`, `relayApi.admission`, `relayApi.accountIdentity`),
 //! and a [`FakeHost`] whose key store is in memory, whose "browser" follows the broker's
 //! redirect to `nxs`'s loopback callback, and whose clock moves only when `nxs` sleeps on it.
@@ -376,7 +377,7 @@ fn route(
                 "issuer": base,
                 "authorization_endpoint": format!("{base}/authorize"),
                 "token_endpoint": format!("{base}/token"),
-                "revocation_endpoint": format!("{base}/revoke"),
+                "revocation_endpoint": format!("{base}/oidc/token/revocation"),
             });
             if !state.lock().unwrap().no_device_grant {
                 document["device_authorization_endpoint"] =
@@ -387,7 +388,7 @@ fn route(
         ("POST", "/oidc/device/auth") => device(&form(&request.body), state, base),
         ("GET", "/authorize") => authorize(&request.query, state),
         ("POST", "/token") => token(&form(&request.body), state),
-        ("POST", "/revoke") => {
+        ("POST", "/oidc/token/revocation") => {
             let form = form(&request.body);
             let mut state = state.lock().unwrap();
             if state.revoke_down {
