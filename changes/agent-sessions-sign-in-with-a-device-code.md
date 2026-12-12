@@ -1,6 +1,7 @@
 ---
 type: feature
 tickets: [NXS-457]
+facade: breaking
 ---
 An agent session in a container without a browser signs in to manufakt.io with a device code:
 `nxs sign-in --device` prints the code, the person confirms it on the broker's page, and
