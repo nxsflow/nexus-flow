@@ -1,0 +1,15 @@
+# 2026-12-12 · NXS-156 · The shapes of nxs status list, show and waiting
+
+- Decided by: coder on NXS-156, proposed to pm
+- Why: RFC 0007 ("Derived state", "Reading notes", "What manufakt.io reads") leaves these shapes of the read verbs and their `Engine` counterparts open.
+  1. `list` shows every note no note corrects, newest day first (`date` desc, `until` desc), so a day with two uncorrected notes shows both, as "Two notes for the same day" asks; `--all` adds the corrected ones. `--since` and `--until` are days, both included. `--limit` counts the notes shown.
+  2. `show` without an argument is the note of the newest day, and refuses with `ambiguous_note` as `show <date>` does when that day has two uncorrected notes. `show <id>` reads any note, corrected or deleted (`deleted: true`), in the repository space or else in any space the member holds, so manufakt.io opens a row of its table by id.
+  3. `corrected` is the chain of notes `corrects` leads back to, newest first, filled by `show` (and `write`) only; `corrected_by` is the note that corrects this one, of several the newest by `until`.
+  4. `waiting` reads, per space, the newest note no note corrects (by `date`, then `until`), takes its `waits` lines that are `open: true`, then every ticket of the owner's queue no such line names, with `position` its place among them from 1 and `text` its title cut to 200 characters. Each entry prints `note` (`{ "id", "date" }`, or `null` for a queue ticket), `space`, and the line's fields. Markdown prints one bullet per entry, `- <text> (<label>) · <date>` or `· owner's queue`.
+  5. `open` for a `waits` line: a ticket of another space, like one of this space, waits while it is not closed; a goal is `null`. A pull request's `status` is its work link's recorded state.
+  6. A line's target in another space prints `kind` as the collection the reader's copy holds it in, and `null` when the reader cannot tell (no copy of its space, or no object): the line stores the space and object, not the collection.
+  7. A ticket or decision of the note's own space that the copy no longer holds prints with `state: "missing"` and the label written with the line. A note read from another space (`--all-spaces`) reads its tickets and decisions from that space's copy, with `on_main` `null`.
+  8. `edited` is `null` on every note, in `show`, `list` and `write`, as NEX-209 decides; `write` prints the note as `show` reads it, so NXS-155's nulls for a pull request's and another space's state are now read.
+  9. `list --md` prints each note's Markdown, separated by a blank line; `--index --md` prints `none` for an unset health and `-` for an unset repository.
+- Instead of: showing only one note of an ambiguous day in `list` (it hides a note no correction names); a default `show` that picks one of two uncorrected notes silently; a `waiting` that refuses on an ambiguous day (pm reads it every morning); guessing `request` or `goal` for a target the reader cannot resolve.
+- Topics: status, nxs, json, seam
