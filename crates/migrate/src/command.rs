@@ -14,7 +14,7 @@
 //! A repository with decision files and no v1 workspace moves them in a run of its own, whose
 //! report has no `workspace` (decided by the owner, NXS-393). Each refusal leaves the v1 data and
 //! the space as they were, and has RFC 0008's code. A refusal with `verification_failed` carries
-//! the run's whole report, in state `verification_failed`, with its mismatches and the run's own
+//! the run's whole report, in the state `verification_failed` (decided by pm, NXS-396), with its mismatches and the run's own
 //! reports ([`CommandError::report`]); the report of an undo lists every deleted ticket that a
 //! member other than the migration member changed as `changed_after_move` (decided by the owner,
 //! NXS-394).
