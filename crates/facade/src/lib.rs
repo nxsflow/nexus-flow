@@ -8,6 +8,7 @@ mod goals;
 mod init;
 pub mod install;
 pub mod merge_gate;
+#[cfg(not(target_arch = "wasm32"))]
 mod migrate;
 pub mod release_notes;
 mod requests;
@@ -21,8 +22,11 @@ pub use engine::{
     set_session_relay, Engine, Error, Options,
 };
 pub use init::{init, init_with, Init};
+#[cfg(not(target_arch = "wasm32"))]
 pub use migrate::MigrateOptions;
+#[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_migrate::command::CommandError as MigrateError;
+#[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_migrate::report::{
     Counts as MigrationCounts, MigrationReport, Report as MigrationReportEntry,
     ReportState as MigrationReportState, WorkspaceInfo as MigrationWorkspace,

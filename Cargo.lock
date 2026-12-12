@@ -1660,12 +1660,15 @@ version = "0.701.0"
 dependencies = [
  "futures-core",
  "jiff",
+ "js-sys",
  "ncdb-core",
  "ncdb-relay-server",
  "nocentraldb",
  "pulldown-cmark",
  "serde_yaml",
  "toml",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
