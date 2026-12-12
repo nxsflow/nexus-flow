@@ -5,16 +5,21 @@
 //! every imported ticket as the member wrote it, then removes the member, so its tag is free and
 //! the next holder continues its numbering.
 
+use std::collections::BTreeSet;
 use std::fmt;
+use std::thread;
+use std::time::Instant;
 
-use nocentraldb::ObjectId;
+use ncdb_relay_server::local::TestRelay;
 
 use crate::data_dir::DataDir;
-use crate::migration::linear::LinearError;
-use crate::migration::member::MigrationMember;
-use crate::migration::run::RunError;
+use crate::device::RelayUrl;
+use crate::migration::linear::{held, HeldTicket, LinearError};
+use crate::migration::member::{self, MigrationMember};
+use crate::migration::run::{settle, through_relay, RunError, WAIT};
 use crate::open::DeviceKeys;
 use crate::opened::Opened;
+use crate::sync;
 
 /// Why an import's member could not be added, could not write, or could not be removed.
 #[derive(Debug)]
@@ -34,15 +39,39 @@ impl fmt::Display for ImportRunError {
 
 impl std::error::Error for ImportRunError {}
 
-/// An import under way.
+impl From<RunError> for ImportRunError {
+    fn from(e: RunError) -> Self {
+        ImportRunError::Run(e)
+    }
+}
+
+impl From<LinearError> for ImportRunError {
+    fn from(e: LinearError) -> Self {
+        ImportRunError::Linear(e)
+    }
+}
+
+impl From<member::MigrationMemberError> for ImportRunError {
+    fn from(e: member::MigrationMemberError) -> Self {
+        ImportRunError::Run(RunError::Member(e))
+    }
+}
+
+/// An import under way: the device and the import member, both syncing through the import's
+/// relay.
 pub struct ImportRun {
+    writer: Opened,
+    device: Opened,
     member: MigrationMember,
+    /// Dropped last, once neither database is open on it.
+    relay: TestRelay,
 }
 
 impl ImportRun {
-    /// The import member's database, open on the repository space.
+    /// The import member's database, open on the repository space: what the import writes
+    /// through.
     pub fn writer(&self) -> &Opened {
-        todo!()
+        &self.writer
     }
 
     /// The import member.
@@ -50,10 +79,47 @@ impl ImportRun {
         &self.member
     }
 
-    /// Ends the import: waits until the device holds the tickets of `identifiers` as the member
-    /// wrote them, removes the member and stops the relay.
-    pub async fn end(self, _identifiers: &[String]) -> Result<(), ImportRunError> {
-        todo!()
+    /// Ends the import: waits until the relay confirmed every change the member wrote and the
+    /// device holds the tickets of `identifiers` as the member holds them, then removes the
+    /// member and stops the relay.
+    pub async fn end(self, identifiers: &[String]) -> Result<(), ImportRunError> {
+        let ImportRun {
+            mut writer,
+            mut device,
+            member,
+            relay,
+        } = self;
+        settle(&mut writer).await?;
+        let written = held(&writer, identifiers, &[], &member.tag).await?.tickets;
+        drop(writer);
+        let received = receive(&mut device, identifiers, &member.tag, &written).await;
+        let removed = member::remove(&device, &member).await;
+        drop(device);
+        drop(relay);
+        received?;
+        Ok(removed?)
+    }
+}
+
+/// Waits, at most [`WAIT`], until the device has folded what the relay holds and holds `written`.
+async fn receive(
+    device: &mut Opened,
+    identifiers: &[String],
+    tag: &str,
+    written: &std::collections::BTreeMap<String, HeldTicket>,
+) -> Result<(), ImportRunError> {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let behind = sync::behind(device).await.map_err(RunError::from)?;
+        let holds = held(device, identifiers, &[], tag).await?.tickets == *written;
+        match behind {
+            None if holds => return Ok(()),
+            Some(behind) if Instant::now() >= deadline => {
+                return Err(RunError::TimedOut(Some(behind)).into())
+            }
+            _ if Instant::now() >= deadline => return Err(RunError::TimedOut(None).into()),
+            _ => thread::sleep(sync::POLL),
+        }
     }
 }
 
@@ -62,15 +128,41 @@ impl ImportRun {
 /// such as `linear:NXS`: a member an earlier import of it left behind, killed before it ended, is
 /// discarded first.
 pub async fn begin(
-    _dir: &std::path::Path,
-    _data: &DataDir,
-    _keys: DeviceKeys,
-    _name: &str,
-    _source: &str,
-    _tag: &str,
+    dir: &std::path::Path,
+    data: &DataDir,
+    keys: DeviceKeys,
+    name: &str,
+    source: &str,
+    tag: &str,
 ) -> Result<ImportRun, ImportRunError> {
-    let _: Option<ObjectId> = None;
-    todo!()
+    let (relay, url, mut device) = through_relay(dir, data, keys).await?;
+    member::discard_orphans(&device, source, &BTreeSet::new()).await?;
+    let member = member::create_tagged(&device, name, source, Some(tag)).await?;
+    match writer(&mut device, &member, &url).await {
+        Ok(writer) => Ok(ImportRun {
+            writer,
+            device,
+            member,
+            relay,
+        }),
+        Err(e) => {
+            let _ = member::remove(&device, &member).await;
+            Err(e)
+        }
+    }
+}
+
+/// Syncs the device's copy of the space to the relay, and opens the member on it once it holds
+/// the space.
+async fn writer(
+    device: &mut Opened,
+    member: &MigrationMember,
+    url: &RelayUrl,
+) -> Result<Opened, ImportRunError> {
+    settle(device).await?;
+    let mut writer = member::open(device, member, url).await?;
+    settle(&mut writer).await?;
+    Ok(writer)
 }
 
 #[cfg(test)]
