@@ -13,7 +13,7 @@
 //! decisions, the decision files, the closed tickets' resolutions, and the run's `verifying`
 //! state. Each of these after the ops skips what the space already holds, so a run stopped among
 //! them carries on too. [`Migration::finish`] verifies the run ([`crate::verify`]) and ends it
-//! `complete`, or `verificationFailed` with its mismatches in the run's report.
+//! `complete`, or `verificationFailed` with its mismatches and its own reports in the run's report.
 
 pub(crate) mod plan;
 
@@ -461,7 +461,11 @@ impl Migration {
         } else {
             "verificationFailed"
         };
-        let report = verify::report(&mismatches);
+        let report = if mismatches.is_empty() {
+            verify::report(&mismatches)
+        } else {
+            verify::failed_report(&mismatches, &reports)
+        };
         replay::end_run(writer, &run, state, &time::now(), Some(&report)).await?;
         self.run.end().await?;
         if mismatches.is_empty() {

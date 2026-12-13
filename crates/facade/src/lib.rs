@@ -44,6 +44,8 @@ pub use nexus_flow_migrate::report::{
     Counts as MigrationCounts, MigrationReport, Report as MigrationReportEntry,
     ReportState as MigrationReportState, WorkspaceInfo as MigrationWorkspace,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use nexus_flow_migrate::verify::Mismatch as MigrationMismatch;
 pub use nexus_flow_store::config::{ConfigError, Problem};
 pub use nexus_flow_store::coordination::JoinError;
 pub use nexus_flow_store::data_dir::{DataDir, DataDirError, Platform};
@@ -120,5 +122,5 @@ pub use nexus_flow_store::testing;
 pub mod migrate_testing {
     pub use crate::migrate::testing::set_surroundings;
     pub use nexus_flow_migrate::report::probes::Surroundings;
-    pub use nexus_flow_migrate::testing::{late_redaction, log, v1_workspace};
+    pub use nexus_flow_migrate::testing::{failed_verification, late_redaction, log, v1_workspace};
 }
