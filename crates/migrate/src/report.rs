@@ -21,6 +21,8 @@ pub enum ReportState {
     Checked,
     /// `--undo`.
     Undone,
+    /// The report beside a refusal with `verification_failed`, which lists the mismatches.
+    VerificationFailed,
 }
 
 /// The v1 workspace a run read.
@@ -120,6 +122,16 @@ pub enum Report {
     V1Service {
         registered: bool,
     },
+    /// Only in the report of an undo: a deleted ticket that a member other than the migration
+    /// member changed, whose work in v2 stays only in the deleted ticket (NXS-394).
+    ChangedAfterMove {
+        /// Its v2 key.
+        ticket: String,
+        /// The id of the v1 item it was moved from.
+        v1: String,
+        /// The members that changed it, in member-id order.
+        members: Vec<String>,
+    },
 }
 
 /// The report of a run, a check or an undo.
@@ -199,6 +211,7 @@ impl Report {
             Report::V1WorkspaceElsewhere { .. } => &["path"],
             Report::V1Binary { .. } => &["path", "version"],
             Report::V1Service { .. } => &["registered"],
+            Report::ChangedAfterMove { .. } => &["ticket", "v1", "members"],
         }
     }
 }

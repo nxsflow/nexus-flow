@@ -7,6 +7,12 @@
 //! reads through the open engine and writes nothing. Each runs as the device's member, on the
 //! repository the engine is open on; an engine open as a session's member is refused with
 //! `not_admin`, as only a device that is an admin of the repository space moves a workspace.
+//!
+//! A refusal with `verification_failed`, from the move or the check, carries the run's whole
+//! report, its mismatches included: [`crate::MigrateError::report`]
+//! of the error in `Error::Migrate` (decided by the owner, NXS-394). The report of the undo lists
+//! every deleted ticket that a member other than the migration member changed, as
+//! `changed_after_move`.
 
 use std::path::PathBuf;
 

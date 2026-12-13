@@ -42,6 +42,8 @@ pub struct RunTicket {
     /// Its object id.
     pub id: String,
     pub key: String,
+    /// The id of the v1 item it was moved from.
+    pub v1_id: String,
     /// Whether it is deleted already.
     pub deleted: bool,
     /// The members other than the move that changed it, in member-id order.
@@ -113,6 +115,7 @@ pub async fn run_tickets(opened: &Opened, run: &str) -> Result<Vec<RunTicket>, R
         tickets.push(RunTicket {
             id: id.to_string(),
             key: ticket.get::<&str>("key")?.unwrap_or_default().to_owned(),
+            v1_id: ticket.get::<&str>("v1Id")?.unwrap_or_default().to_owned(),
             deleted: ticket.deleted(),
             changed_by: changed_by.into_iter().collect(),
         });

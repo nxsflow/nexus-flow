@@ -12,6 +12,12 @@
 //! write as `pending`, and warns that each will hide its note but leave its text in the change
 //! history (NXS-419).
 //!
+//! A refusal with `verification_failed` prints the run's whole report beside the error object,
+//! `{"error":{"kind","msg"},"report":{…}}`, with the refusal's exit code; with `--md` the
+//! mismatches follow the error on stderr as a table (decided by the owner, NXS-394). The report of
+//! `--undo` lists every deleted ticket that a member other than the migration member changed, as
+//! `changed_after_move`.
+//!
 //! Outside a repository it refuses with RFC 0008's `no_space`, where other commands print
 //! `no_workspace`.
 
@@ -29,6 +35,18 @@ use crate::cmd::pretty::count;
 use crate::error::{CliError, Kind};
 use crate::output::{Format, Render};
 use crate::Outcome;
+
+/// What `nxs migrate --help` adds after the flags: the report's entries an undo and a refusal
+/// add (RFC 0008, "What the move reports"; NXS-394).
+pub const HELP: &str = "\
+The report of --undo lists each deleted ticket that a member other than the migration member \
+changed in v2, as {\"kind\": \"changed_after_move\", \"ticket\", \"v1\", \"members\"}: \
+its work in v2 stays only in the deleted ticket.
+
+A move or --check that refuses with verification_failed prints the run's whole report beside \
+the error, {\"error\": {\"kind\", \"msg\"}, \"report\": {...}}, with exit code 1; the \
+report's state is verification_failed and its mismatches list each difference as \
+{kind, item, field, v1, v2}. With --md the mismatches follow the error on stderr as a table.";
 
 /// The flags of `nxs migrate`.
 #[derive(Debug, Args)]
@@ -88,8 +106,69 @@ pub fn run(
                 .into_bytes(),
             code: 0,
         },
-        Err(e) => e.outcome(format),
+        Err(Refused { error, report }) => refusal(&error, report.as_deref(), format),
     }
+}
+
+/// A refusal of `nxs migrate`, with the run's report when it is `verification_failed`.
+struct Refused {
+    error: CliError,
+    report: Option<Box<MigrationReport>>,
+}
+
+impl<E: Into<CliError>> From<E> for Refused {
+    fn from(e: E) -> Self {
+        Refused {
+            error: e.into(),
+            report: None,
+        }
+    }
+}
+
+/// What the process prints for the refusal `error`, with the run's report `report` beside it:
+/// in JSON as `report` next to `error`, in Markdown and the pretty format as the table of its
+/// mismatches after the error.
+fn refusal(error: &CliError, report: Option<&MigrationReport>, format: Format) -> Outcome {
+    let mut outcome = error.outcome(format);
+    let Some(report) = report else {
+        return outcome;
+    };
+    match format {
+        Format::Json => {
+            let object = serde_json::json!({ "kind": error.kind.as_str(), "msg": error.msg });
+            outcome.stdout =
+                format!("{{\"error\":{object},\"report\":{}}}\n", report.to_json()).into_bytes();
+        }
+        Format::Md | Format::Pretty(_) => {
+            outcome
+                .stderr
+                .extend(format!("\n{}", mismatches(report)).into_bytes());
+        }
+    }
+    outcome
+}
+
+/// The mismatches of `report` as a Markdown table, one row each.
+fn mismatches(report: &MigrationReport) -> String {
+    let mut out = "| kind | item | field | v1 | v2 |\n| --- | --- | --- | --- | --- |\n".to_owned();
+    for m in &report.mismatches {
+        out.push_str(&format!(
+            "| `{}` | `{}` | `{}` | {} | {} |\n",
+            cell(&m.kind),
+            cell(&m.item),
+            cell(&m.field),
+            m.v1.as_deref()
+                .map_or_else(|| "none".to_owned(), |v| format!("`{}`", cell(v))),
+            m.v2.as_deref()
+                .map_or_else(|| "none".to_owned(), |v| format!("`{}`", cell(v))),
+        ));
+    }
+    out
+}
+
+/// A value fit for a table cell: its `|` escaped and its line breaks as `\n`.
+fn cell(value: &str) -> String {
+    value.replace('|', "\\|").replace('\n', "\\n")
 }
 
 /// Runs `nxs migrate` in `dir` and returns its report.
@@ -97,7 +176,7 @@ fn report(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: MigrateArgs,
-) -> Result<Printed, CliError> {
+) -> Result<Printed, Refused> {
     let options = options()?;
     let engine = block_on(Engine::open_with(dir, options)).map_err(no_space)?;
     let migrate = MigrateOptions {
@@ -109,8 +188,17 @@ fn report(
         block_on(engine.migrate_undo(migrate))
     } else {
         block_on(engine.migrate(migrate))
-    }?;
-    Ok(Printed(report))
+    };
+    report.map(Printed).map_err(|e| {
+        let report = match &e {
+            Error::Migrate(e) => e.report().cloned().map(Box::new),
+            _ => None,
+        };
+        Refused {
+            error: e.into(),
+            report,
+        }
+    })
 }
 
 impl Printed {

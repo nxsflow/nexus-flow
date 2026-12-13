@@ -1,0 +1,6 @@
+# 2026-12-12 · NXS-396 · The verification_failed refusal carries the failed run's report from the space
+
+- Decided by: coder on NXS-396
+- Why: the owner decided on NXS-394 that a `verification_failed` refusal prints the run's whole report beside the error (RFC 0008, "What the move reports"), but left open how the engine builds it and how the seam hands it over. The refusal builds the report as a complete run's is built, from the space (counts, member, tag, what lies around the workspace), with the mismatches the run stored, in the report state `verification_failed`. A run whose verifying fails stores its own reports, such as its dropped fields, beside its mismatches in `migrationRun.report`, so a later run's refusal and `--check` print the same report as the run that failed, and a refusal writes nothing. At the seam the error is `MigrateError::VerificationFailed { error, report }`, and `MigrateError::report()` returns the report; the CLI prints it as `report` beside the error object it prints for every refusal, `{"kind", "msg"}`, and with `--md` and the pretty format adds the mismatches as a table after the error on stderr.
+- Instead of: storing the whole report in the failed run, which a refusal could not refresh with what lies around the workspace now; a `report` field on every seam error, which only this refusal fills.
+- Topics: migration
