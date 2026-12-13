@@ -17,7 +17,7 @@ use ncdb_relay_server::local::{Options, TestRelay};
 use nocentraldb::{Db, OpenOptions};
 
 use super::tests::{block_on, scratch};
-use super::{end, start, start_pairing, SessionError};
+use super::{delete, end, leave, start, start_pairing, SessionError};
 use crate::data_dir::{DataDir, Platform};
 use crate::device::RelayUrl;
 use crate::id::SessionId;
@@ -115,6 +115,19 @@ impl Factory {
         as_session(&self.repo, &self.agents, session)
     }
 
+    /// Moves `session`'s relay to a loopback port the returned listener holds and never answers
+    /// on: a relay that does not answer. A relay that stopped would free its port, and another
+    /// test's relay could bind it and answer the session's push (NXS-473); no other relay can bind
+    /// this one while the listener lives.
+    fn silence(&self, session: &SessionId) -> TcpListener {
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url: RelayUrl = format!("ws://{}", silent.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        sync::set_session_relay(&self.agents, session, &url).unwrap();
+        silent
+    }
+
     /// The session's member id, from its own database.
     fn member(&self, session: &SessionId) -> String {
         let run_as = RunAs::Session(session.clone());
@@ -203,15 +216,7 @@ fn a_session_leaves_every_space_it_holds_and_ends_once_its_relay_confirmed() {
 #[test]
 fn a_wait_that_times_out_refuses_and_keeps_the_database_and_keys() {
     let f = Factory::new("session-end-timeout");
-    // The session's relay moves to a loopback port this test holds and never answers on: a relay
-    // that does not answer. A relay that stopped would free its port, and another test's relay
-    // could bind it and answer the session's push (NXS-473); no other relay can bind this one
-    // while `silent` lives.
-    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url: RelayUrl = format!("ws://{}", silent.local_addr().unwrap())
-        .parse()
-        .unwrap();
-    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+    let _silent = f.silence(&f.coder);
 
     let refused = block_on(end(f.session(&f.coder), Some(Duration::from_secs(1))));
 
@@ -274,24 +279,97 @@ fn pm_that_removed_its_session_ends_and_its_ad_hoc_space_is_gone() {
 }
 
 /// What a database that `drop` has not stopped syncing yet leaves behind, as under load
-/// (NXS-431): pm's removal is still being pushed through its first handle while `end` opens the
-/// second, which counts the removal as unconfirmed after the relay confirmed it (NXS-320). Its
-/// leave makes the relay answer `not_member`, and the wait still opens the database again.
+/// (NXS-431): pm's removal is still being pushed through its first handle while `end`'s handle
+/// opens, which counts the removal as unconfirmed after the relay confirmed it (NXS-320). Its
+/// leave makes the relay answer `not_member`, and the wait still opens the database again. The
+/// first handle is dropped before `end` deletes, since the delete refuses a database open in
+/// this process (NXS-475).
 #[test]
 fn a_session_ends_while_another_handle_of_its_database_still_syncs_its_last_writes() {
     let f = Factory::new("session-end-other-handle");
     let coder = f.member(&f.coder);
     let pm = f.session(&f.pm);
     block_on(members::remove(&pm, &coder)).unwrap();
-
-    let ended = block_on(end(f.session(&f.pm), Some(Duration::from_secs(10)))).unwrap();
-
+    let second = f.session(&f.pm);
     drop(pm);
+
+    let ended = block_on(end(second, Some(Duration::from_secs(10)))).unwrap();
+
     assert_eq!(ended.session, f.pm);
     assert!(
         !SessionFiles::of(&f.agents, &f.pm).folder.exists(),
         "the database and keys were kept"
     );
+}
+
+/// A relay that refuses every new space never knew the session's spaces, so it refuses every
+/// write the session pushes, its leaving included (NXS-475). NoCentralDB beta.2 drops a refused
+/// change out of `unconfirmed` (NOC-949), and `end` must still keep the database and keys.
+#[test]
+fn a_relay_that_refuses_the_sessions_spaces_keeps_its_database_and_keys() {
+    let f = Factory::new("session-end-refused");
+    let refusing = TestRelay::start(Options::new()).unwrap();
+    let url: RelayUrl = refusing.url().parse().unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+
+    let refused = block_on(end(f.session(&f.coder), Some(Duration::from_secs(10))));
+
+    let Err(SessionError::Refused { changes, spaces }) = &refused else {
+        panic!("not refused: {refused:?}");
+    };
+    assert!(*changes > 0, "no change refused");
+    assert!(!spaces.is_empty(), "no space named");
+    let message = refused.unwrap_err().to_string();
+    assert!(message.contains("refused"), "{message}");
+    assert!(message.contains("kept"), "{message}");
+    let files = SessionFiles::of(&f.agents, &f.coder);
+    assert!(files.database.exists(), "the database was deleted");
+    assert!(files.keys.exists(), "the keys were deleted");
+}
+
+/// The delete itself refuses a database that reached a relay and holds writes no relay
+/// confirmed, as NoCentralDB's delete-database call does without `discard_unconfirmed`, whatever
+/// the checks before it found (NXS-475).
+#[test]
+fn the_delete_keeps_a_database_whose_writes_no_relay_confirmed() {
+    let f = Factory::new("session-end-delete-unconfirmed");
+    let _silent = f.silence(&f.coder);
+    let opened = f.session(&f.coder);
+    block_on(leave(&opened)).unwrap();
+    assert!(
+        opened.db().sync().current().unconfirmed > 0,
+        "the leaving wrote nothing"
+    );
+    drop(opened);
+    let files = SessionFiles::of(&f.agents, &f.coder);
+
+    let refused = block_on(delete(&files));
+
+    let message = refused.expect_err("deleted").to_string();
+    assert!(message.contains("confirmed"), "{message}");
+    assert!(files.database.exists(), "the database was deleted");
+    assert!(files.keys.exists(), "the keys were deleted");
+}
+
+/// A delete NoCentralDB refuses after nexus-flow's own checks passed is a named session error,
+/// not a failed open (NXS-475).
+#[test]
+fn a_delete_the_sdk_refuses_is_a_named_session_error() {
+    let f = Factory::new("session-end-delete-named");
+    let _silent = f.silence(&f.coder);
+    let opened = f.session(&f.coder);
+    block_on(leave(&opened)).unwrap();
+    drop(opened);
+    let files = SessionFiles::of(&f.agents, &f.coder);
+
+    let refused = block_on(delete(&files));
+
+    let Err(SessionError::NotDeleted { .. }) = &refused else {
+        panic!("not a named refusal: {refused:?}");
+    };
+    let message = refused.unwrap_err().to_string();
+    assert!(message.contains("kept"), "{message}");
+    assert!(message.contains("unconfirmed"), "{message}");
 }
 
 /// The id of the ad-hoc space `opened` holds where `member` is a member.
