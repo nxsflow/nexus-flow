@@ -85,6 +85,11 @@ impl SessionFiles {
         let folder = data
             .session(id.as_str())
             .expect("a session id is a plain folder name");
+        Self::in_folder(folder)
+    }
+
+    /// The files of the session whose folder is `folder`. Touches no file.
+    pub fn in_folder(folder: PathBuf) -> Self {
         SessionFiles {
             database: folder.join("db"),
             keys: folder.join("member.keys"),

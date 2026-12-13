@@ -393,8 +393,13 @@ async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
         });
     }
     drop(opened);
-    fs::remove_dir_all(folder).map_err(|error| InitError::DataDir {
-        path: folder.to_path_buf(),
+    delete(&SessionFiles::in_folder(folder.to_path_buf())).await
+}
+
+/// Deletes the closed session database of `files`, with its keys and its folder.
+async fn delete(files: &SessionFiles) -> Result<(), SessionError> {
+    fs::remove_dir_all(&files.folder).map_err(|error| InitError::DataDir {
+        path: files.folder.clone(),
         error,
     })?;
     Ok(())
