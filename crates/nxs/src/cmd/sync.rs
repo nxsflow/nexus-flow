@@ -275,7 +275,11 @@ impl Render for Status {
                 r.space,
                 count(r.changes, "change", "changes"),
                 r.code,
-                if r.changes == 1 { "it stays" } else { "they stay" }
+                if r.changes == 1 {
+                    "it stays"
+                } else {
+                    "they stay"
+                }
             )
         });
         [member, relay]
