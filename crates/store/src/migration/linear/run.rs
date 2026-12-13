@@ -81,7 +81,8 @@ impl ImportRun {
 
     /// Ends the import: waits until the relay confirmed every change the member wrote and the
     /// device holds the tickets of `identifiers` as the member holds them, then removes the
-    /// member and stops the relay.
+    /// member and stops the relay. A device that does not hold them in time fails the import and
+    /// keeps the member and its database, and the next import of the same source discards it.
     pub async fn end(self, identifiers: &[String]) -> Result<(), ImportRunError> {
         self.end_within(identifiers, WAIT).await
     }
@@ -102,10 +103,18 @@ impl ImportRun {
         let written = held(&writer, identifiers, &[], &member.tag).await?.tickets;
         drop(writer);
         let received = receive(&mut device, identifiers, &member.tag, &written, wait).await;
-        let removed = member::remove(&device, &member).await;
+        // A device that did not receive keeps the member: its database holds the only copy of
+        // what it wrote, which the next import of the source discards and writes again (NXS-478).
+        let removed = match received {
+            Ok(()) => member::remove(&device, &member).await,
+            Err(e) => {
+                drop(device);
+                drop(relay);
+                return Err(e);
+            }
+        };
         drop(device);
         drop(relay);
-        received?;
         Ok(removed?)
     }
 }
