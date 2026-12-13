@@ -352,10 +352,38 @@ async fn deleted(opened: &Opened, space: &Space) -> Result<bool, SessionError> {
     Ok(marked == Marked::None)
 }
 
+/// Refuses with [`SessionError::Refused`] when the relay refused writes of the member of
+/// `opened`, in all or in any space the database holds a copy of, the spaces it left included.
+/// NoCentralDB beta.2 counts a refused change no longer as unconfirmed (NOC-949), so it exists
+/// only in this database (NXS-475).
+async fn refused(opened: &Opened) -> Result<(), SessionError> {
+    let changes = opened.db().sync().current().refused;
+    let mut spaces = Vec::new();
+    for (id, space) in opened.copies().await.map_err(InitError::from)? {
+        let refused = space.status().current().refused;
+        if let Some(first) = refused.first() {
+            spaces.push(SpaceRefused {
+                space: id,
+                code: first.code.clone(),
+                changes: refused.len() as u64,
+            });
+        }
+    }
+    if changes == 0 && spaces.is_empty() {
+        return Ok(());
+    }
+    let listed = spaces.iter().map(|s| s.changes).sum();
+    Err(SessionError::Refused {
+        changes: changes.max(listed),
+        spaces,
+    })
+}
+
 /// Closes `opened` and deletes `folder`, which holds its database, unless something would be
 /// lost: a write no relay has confirmed, or a space the member holds, whose leaving would be one.
 /// Either refuses, and nothing is deleted.
 async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
+    refused(&opened).await?;
     let unconfirmed = opened.db().sync().current().unconfirmed;
     let spaces = held(&opened).await?.len();
     if unconfirmed > 0 || spaces > 0 {
