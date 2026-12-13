@@ -5,8 +5,8 @@ list:
 
 | Source | Path | Served by |
 |---|---|---|
-| Guide topics | `crates/*/docs/guide/<locale>/<topic>.md` | `<binary> guide <topic>` **and** the website |
-| Web documents | `content/docs-blocks/<block>/<locale>/<name>.md` | the website only |
+| Guide topics | `content/guides/<block>/<locale>/<topic>.md` | the website, with every console block run against the binary |
+| Web documents | `content/docs-blocks/<block>/<locale>/<name>.md` | the website only, with no test behind its samples |
 
 The layout is the same in both — `<locale>/<name>.md`, one file per locale, each opening with an
 `# H1` — so there is nothing new to learn here. `assertTopicParity` in
@@ -16,19 +16,15 @@ build rather than silently never publishing.
 
 ## Why web-only is a PLACE, not a switch
 
-Two gates make every `.md` under a **guide** tree a topic the CLI serves — `assertTopicParity` on
-this side, `the_*_embedded_dir_and_topics_list_are_in_sync` on the Rust side. A file dropped into a
-guide tree that the binary does not know is a failing build, not a hidden page. A document that must
-not reach `nxs guide` therefore needs a tree of its own.
-
-v1's `develop/getting-started` was the case that forced it: v1's `nxs` already carried a
-`getting-started`, and two topics of one name across one binary's two catalogs was a failing build
-too.
+Every `.md` under a **guide** tree is a topic: `assertTopicParity` fails the build on a file the
+block does not list, and `crates/nxs/tests/guide.rs` runs every console block of every page it
+finds (NXS-466). A document whose commands must not be run therefore needs a tree of its own, not a
+flag.
 
 ## What lives here
 
-While v2 ships no guide (NXS-412), this tree is the whole feed: `nxs/getting-started`, the start
-page, says v2's docs are coming. NXS-414 writes v2's guides and the block indexes that go with them.
+Nothing yet: v2's start page, `nxs/getting-started`, is a guide topic (NXS-466). The block indexes
+NXS-414 brings with later blocks go here.
 
 Each non-`nxs` block owes the website an `index` — its own introduction, which the landing renders
 at `/open-source/docs/<block>` and stacks onto the docs start page. That is a **convention the
@@ -46,5 +42,5 @@ page:
 
 Cross-links use the published slug (`[commands](nxs-commands)`), the same as in the guides;
 `checkCrossLinks` fails the build on a target the landing could not resolve. Fenced ` ```console `
-blocks are **not** executed here — unlike the guide trees, this tree has no crate test behind it, so
-keep samples to what the guides already prove.
+blocks are **not** executed here — unlike the guide tree, this tree has no test behind it, so keep
+samples to what the guides already prove.

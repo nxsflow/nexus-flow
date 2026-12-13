@@ -21,6 +21,7 @@ use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::cmd::genesis_copy;
+use crate::cmd::pretty::count;
 use crate::error::{CliError, Kind};
 use crate::manufaktio::relay::RelayToken;
 use crate::manufaktio::{Host, Stage};
@@ -278,8 +279,15 @@ impl Render for Status {
         };
         let refused = self.refused.iter().map(|r| {
             format!(
-                "space `{}`: the relay refused {} changes, first with `{}`; they stay on this device",
-                r.space, r.changes, r.code
+                "space `{}`: the relay refused {}, first with `{}`; {} on this device",
+                r.space,
+                count(r.changes, "change", "changes"),
+                r.code,
+                if r.changes == 1 {
+                    "it stays"
+                } else {
+                    "they stay"
+                }
             )
         });
         [member, relay]

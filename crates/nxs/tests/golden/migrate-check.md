@@ -5,7 +5,7 @@
 - no run: nothing is written
 - verified: no
 - 11 ops: 11 applied, 0 with no effect, 0 dropped, 0 withheld; 0 late, 0 late conflicts; 0 chat ops skipped
-- 2 tickets, 1 notes, 1 memories, 1 decision files
+- 2 tickets, 1 note, 1 memory, 1 decision file
 
 ## Reports
 

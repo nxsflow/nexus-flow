@@ -16,26 +16,32 @@ pub const TEXT_LIMIT: usize = 200;
 /// The flags that put a ticket under `blocked` (RFC 0002, "Derived state").
 const BLOCKING: [&str; 3] = ["cycle", "holder_gone", "pr_closed_unmerged"];
 
-/// Which part of the note a line belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// Which part of the note a line belongs to. The kinds sort in the order of the note, a kind
+/// this version does not know after the five it knows.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ItemKind {
     Changed,
     Works,
     Waits,
     Decided,
     Blocked,
+    /// A kind a later version wrote, which this version reads but does not know (RFC 0007,
+    /// "`statusItem`"), with its name when the reader can read it. A reader cannot write it.
+    Unknown(Option<String>),
 }
 
 impl ItemKind {
-    /// The kind as `nxs` prints it.
-    pub fn as_str(self) -> &'static str {
-        match self {
+    /// The kind as `nxs` prints it; `None` for an unknown kind whose name the reader cannot
+    /// read.
+    pub fn name(&self) -> Option<&str> {
+        Some(match self {
             ItemKind::Changed => "changed",
             ItemKind::Works => "works",
             ItemKind::Waits => "waits",
             ItemKind::Decided => "decided",
             ItemKind::Blocked => "blocked",
-        }
+            ItemKind::Unknown(name) => return name.as_deref(),
+        })
     }
 }
 
@@ -143,7 +149,7 @@ fn push<'a>(
 ) {
     for (ticket, position) in tickets.zip(1..) {
         items.push(StatusItem {
-            kind,
+            kind: kind.clone(),
             position,
             text: cut(&ticket.title),
             target: Some(ItemTarget::Ticket(TicketTarget {

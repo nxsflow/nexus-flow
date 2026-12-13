@@ -12,6 +12,7 @@ pub mod member;
 pub mod merge_gate;
 pub mod merge_gate_decide;
 pub mod migrate;
+pub mod migrate_linear;
 pub mod pretty;
 pub mod prime;
 pub mod release_notes;

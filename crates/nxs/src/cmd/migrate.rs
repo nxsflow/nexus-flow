@@ -25,6 +25,7 @@ use nexus_flow_facade::{
 use serde::Serialize;
 
 use crate::block_on::block_on;
+use crate::cmd::pretty::count;
 use crate::error::{CliError, Kind};
 use crate::output::{Format, Render};
 use crate::Outcome;
@@ -41,6 +42,23 @@ pub struct MigrateArgs {
     /// Roll the move back on this replica.
     #[arg(long)]
     undo: bool,
+    /// Import this repository's tickets from a Linear snapshot instead of moving a v1 workspace.
+    /// Write the snapshot first with `cargo xtask linear-export --team NXS --out <file>`, in a
+    /// cloud session whose proxy adds the key for api.linear.app, or on a device with the key in
+    /// LINEAR_API_KEY. The import reads only the file and never reaches Linear. Never commit the
+    /// snapshot: it holds every ticket's text.
+    #[arg(
+        long,
+        value_name = "snapshot",
+        conflicts_with_all = ["from", "undo"],
+        requires = "tag"
+    )]
+    from_linear: Option<PathBuf>,
+    /// With --from-linear: the tag the imported tickets' keys are minted with, as
+    /// `<tag>.<Linear number>`, such as `nx` for `nx.427`. It has no default; `--check` shows the
+    /// keys.
+    #[arg(long, value_name = "tag", requires = "from_linear")]
+    tag: Option<String>,
 }
 
 /// What `nxs migrate` prints: the report, as the seam returns it.
@@ -56,6 +74,9 @@ pub fn run(
     args: MigrateArgs,
     format: Format,
 ) -> Outcome {
+    if let (Some(snapshot), Some(tag)) = (args.from_linear.clone(), args.tag.clone()) {
+        return super::migrate_linear::run(dir, options, snapshot, tag, args.check, format);
+    }
     match report(dir, options, args) {
         Ok(printed) => Outcome {
             stdout: format.render(&printed).into_bytes(),
@@ -161,12 +182,22 @@ impl Render for Printed {
             if r.verified { "yes" } else { "no" }
         ));
         out.push_str(&format!(
-            "- {} ops: {} applied, {} with no effect, {} dropped, {} withheld; {} late, {} late conflicts; {} chat ops skipped\n",
-            c.ops, c.applied, c.no_effect, c.dropped, c.withheld, c.late, c.late_conflicts, c.chat_ops_skipped
+            "- {}: {} applied, {} with no effect, {} dropped, {} withheld; {} late, {}; {} skipped\n",
+            count(c.ops, "op", "ops"),
+            c.applied,
+            c.no_effect,
+            c.dropped,
+            c.withheld,
+            c.late,
+            count(c.late_conflicts, "late conflict", "late conflicts"),
+            count(c.chat_ops_skipped, "chat op", "chat ops")
         ));
         out.push_str(&format!(
-            "- {} tickets, {} notes, {} memories, {} decision files\n",
-            c.tickets, c.notes, c.memories, c.decision_files
+            "- {}, {}, {}, {}\n",
+            count(c.tickets, "ticket", "tickets"),
+            count(c.notes, "note", "notes"),
+            count(c.memories, "memory", "memories"),
+            count(c.decision_files, "decision file", "decision files")
         ));
         out.push_str("\n## Reports\n\n");
         if r.reports.is_empty() {
