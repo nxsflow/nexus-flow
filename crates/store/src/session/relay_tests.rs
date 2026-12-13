@@ -265,19 +265,22 @@ fn pm_that_removed_its_session_ends_and_its_ad_hoc_space_is_gone() {
 }
 
 /// What a database that `drop` has not stopped syncing yet leaves behind, as under load
-/// (NXS-431): pm's removal is still being pushed through its first handle while `end` opens the
-/// second, which counts the removal as unconfirmed after the relay confirmed it (NXS-320). Its
-/// leave makes the relay answer `not_member`, and the wait still opens the database again.
+/// (NXS-431): pm's removal is still being pushed through its first handle while `end`'s handle
+/// opens, which counts the removal as unconfirmed after the relay confirmed it (NXS-320). Its
+/// leave makes the relay answer `not_member`, and the wait still opens the database again. The
+/// first handle is dropped before `end` deletes, since the delete refuses a database open in
+/// this process (NXS-475).
 #[test]
 fn a_session_ends_while_another_handle_of_its_database_still_syncs_its_last_writes() {
     let f = Factory::new("session-end-other-handle");
     let coder = f.member(&f.coder);
     let pm = f.session(&f.pm);
     block_on(members::remove(&pm, &coder)).unwrap();
-
-    let ended = block_on(end(f.session(&f.pm), Some(Duration::from_secs(10)))).unwrap();
-
+    let second = f.session(&f.pm);
     drop(pm);
+
+    let ended = block_on(end(second, Some(Duration::from_secs(10)))).unwrap();
+
     assert_eq!(ended.session, f.pm);
     assert!(
         !SessionFiles::of(&f.agents, &f.pm).folder.exists(),

@@ -17,7 +17,10 @@
 //! later `end` carries on. A member that is the last admin of a space it holds leaves none of
 //! them and is refused; an ad-hoc space `nxs member remove` deleted, which holds no marker and
 //! no member but this one, is no longer held (NXS-374). A session without a relay setting has nothing to send its writes
-//! through, so it is refused while it has unconfirmed writes or holds a space (NXS-310).
+//! through, so it is refused while it has unconfirmed writes or holds a space (NXS-310). Either
+//! way, a write the relay refused keeps the session, since it exists only in its database, and
+//! the database and keys are deleted through NoCentralDB's delete-database call, which refuses
+//! while changes no relay confirmed remain (NXS-475).
 
 use std::collections::hash_map::RandomState;
 use std::fmt;
@@ -27,9 +30,9 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use nocentraldb::{Db, OpenOptions, Role, Space};
+use nocentraldb::{Db, DeleteDatabase, ErrorCode, OpenOptions, Role, Space};
 
-use crate::clock;
+use crate::clock::{self, Instant};
 use crate::data_dir::DataDir;
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::SessionFiles;
@@ -396,8 +399,30 @@ async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
     delete(&SessionFiles::in_folder(folder.to_path_buf())).await
 }
 
-/// Deletes the closed session database of `files`, with its keys and its folder.
+/// How long [`delete`] waits for a dropped handle of the database to close.
+const CLOSING: Duration = Duration::from_secs(2);
+
+/// Deletes the closed session database of `files`, with its keys and its folder. The database
+/// and its key file go through NoCentralDB's delete-database call, which never discards: it
+/// refuses with `invalidValue` a database that reached a relay and holds changes no relay
+/// confirmed, or one that is still open, and then nothing is deleted (NXS-475).
 async fn delete(files: &SessionFiles) -> Result<(), SessionError> {
+    let options = DeleteDatabase {
+        discard_unconfirmed: false,
+        key_file: Some(files.keys.clone()),
+    };
+    let deadline = Instant::now() + CLOSING;
+    loop {
+        match nocentraldb::delete_database_with(&files.database, options.clone()).await {
+            Ok(()) => break,
+            // A handle that was dropped can still be closing while its sync stops (NXS-431);
+            // the SDK refuses an open database with the same code, so the refusal is retried.
+            Err(e) if e.code() == ErrorCode::InvalidValue && Instant::now() < deadline => {
+                clock::sleep(sync::POLL).await
+            }
+            Err(e) => return Err(InitError::from(e).into()),
+        }
+    }
     fs::remove_dir_all(&files.folder).map_err(|error| InitError::DataDir {
         path: files.folder.clone(),
         error,
