@@ -86,7 +86,7 @@ export const BUILDING_BLOCKS = [
     module: "nxs",
     dir: ["content", "guides", "nxs"],
     title: { en: "nxs", de: "nxs" },
-    order: ["getting-started", "tickets", "goals"],
+    order: ["getting-started", "tickets", "goals", "decisions", "genesis"],
     documents: [],
     summaries: {
       "getting-started": {
@@ -100,6 +100,14 @@ export const BUILDING_BLOCKS = [
       goals: {
         en: "Add goals with nxs goal, put the goals in focus in order, link the tickets that serve them, and mark a goal reached.",
         de: "Ziele mit nxs goal anlegen, die Ziele im Fokus ordnen, die Tickets verknüpfen, die ihnen dienen, und ein Ziel als erreicht markieren.",
+      },
+      decisions: {
+        en: "Record a decision with nxs decision add, read the rules in force, and supersede or withdraw a decision without ever editing it.",
+        de: "Eine Entscheidung mit nxs decision add festhalten, die geltenden Regeln lesen und eine Entscheidung ersetzen oder zurücknehmen, ohne sie je zu ändern.",
+      },
+      genesis: {
+        en: "Create factory/GENESIS.md with nxs genesis create, mark the rules on what comes back to the owner, and keep a copy in the space with nxs genesis copy.",
+        de: "factory/GENESIS.md mit nxs genesis create anlegen, die Regeln markieren, was zum Owner zurückkommt, und mit nxs genesis copy eine Kopie im Space halten.",
       },
     },
   },
