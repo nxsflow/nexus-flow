@@ -285,6 +285,31 @@ fn a_session_ends_while_another_handle_of_its_database_still_syncs_its_last_writ
     );
 }
 
+/// A relay that refuses every new space never knew the session's spaces, so it refuses every
+/// write the session pushes, its leaving included (NXS-475). NoCentralDB beta.2 drops a refused
+/// change out of `unconfirmed` (NOC-949), and `end` must still keep the database and keys.
+#[test]
+fn a_relay_that_refuses_the_sessions_spaces_keeps_its_database_and_keys() {
+    let f = Factory::new("session-end-refused");
+    let refusing = TestRelay::start(Options::new()).unwrap();
+    let url: RelayUrl = refusing.url().parse().unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+
+    let refused = block_on(end(f.session(&f.coder), Some(Duration::from_secs(10))));
+
+    let Err(SessionError::Refused { changes, spaces }) = &refused else {
+        panic!("not refused: {refused:?}");
+    };
+    assert!(*changes > 0, "no change refused");
+    assert!(!spaces.is_empty(), "no space named");
+    let message = refused.unwrap_err().to_string();
+    assert!(message.contains("refused"), "{message}");
+    assert!(message.contains("kept"), "{message}");
+    let files = SessionFiles::of(&f.agents, &f.coder);
+    assert!(files.database.exists(), "the database was deleted");
+    assert!(files.keys.exists(), "the keys were deleted");
+}
+
 /// The id of the ad-hoc space `opened` holds where `member` is a member.
 fn coder_space(opened: &Opened, member: &str) -> Option<nocentraldb::SpaceId> {
     block_on(ad_hoc::held(opened))

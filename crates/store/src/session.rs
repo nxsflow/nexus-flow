@@ -38,7 +38,7 @@ use crate::open::InitError;
 use crate::opened::Opened;
 use crate::repo_root::RepoRoot;
 use crate::space_marker::{self, Marked};
-use crate::sync::{self, SyncError};
+use crate::sync::{self, SpaceRefused, SyncError};
 
 /// What `nxs session start` prints (RFC 0001, "Public surfaces this RFC brings").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +67,13 @@ pub enum SessionError {
     NotConfirmed {
         unconfirmed: u64,
         connection: &'static str,
+    },
+    /// The session's relay refused `changes` of its writes, those of `spaces` among them, such as
+    /// a relay that never knew its spaces: they exist only in the session's database, so its
+    /// database and keys are kept (NXS-475).
+    Refused {
+        changes: u64,
+        spaces: Vec<SpaceRefused>,
     },
     /// The session's member is the last admin of these spaces it holds, so it may not leave
     /// them; it left none.
@@ -101,6 +108,17 @@ impl fmt::Display for SessionError {
                 f,
                 "the session's database and keys are kept: its relay did not confirm {unconfirmed} unconfirmed change(s) before the timeout, and the relay connection is {connection}; run nxs session end again once the relay is reachable"
             ),
+            SessionError::Refused { changes, spaces } => {
+                write!(f, "the session's database and keys are kept: its relay refused {changes} change(s), which exist only in this session's database")?;
+                for refused in spaces {
+                    write!(
+                        f,
+                        "; space {}: {} refused, first with {}",
+                        refused.space, refused.changes, refused.code
+                    )?;
+                }
+                Ok(())
+            }
             SessionError::LastAdmin { spaces } => {
                 f.write_str("the session's member left no space and its database and keys are kept: it is the last admin of ")?;
                 for (i, space) in spaces.iter().enumerate() {
