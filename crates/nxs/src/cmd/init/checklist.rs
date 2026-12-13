@@ -3,6 +3,7 @@
 //! a command, the arrows aligned. With `-v` a line lists its files below it. `nxs factory install`
 //! and `nxs genesis create` alone print their own lines of it.
 
+use crate::cmd::pretty::count;
 use crate::output::Style;
 
 /// A line's mark.
@@ -100,19 +101,13 @@ pub fn codeowners(codeowners: Option<(&str, Vec<String>)>, scope: &str) -> Row {
         Some((file, uncovered)) => Row::new(
             Mark::Warning,
             NAME,
-            format!("{} without a code owner", count(uncovered.len(), "path")),
+            format!(
+                "{} without a code owner",
+                count(uncovered.len(), "path", "paths")
+            ),
         )
         .then(format!("add rules to {file}"))
         .listing(uncovered),
-    }
-}
-
-/// `n` and `noun`, plural unless `n` is 1: "1 file", "9 files".
-pub fn count(n: usize, noun: &str) -> String {
-    if n == 1 {
-        format!("1 {noun}")
-    } else {
-        format!("{n} {noun}s")
     }
 }
 
@@ -125,7 +120,7 @@ pub fn written(name: &'static str, written: Vec<String>, next: &str) -> Row {
     Row::new(
         Mark::Done,
         name,
-        format!("{} written", count(written.len(), "file")),
+        format!("{} written", count(written.len(), "file", "files")),
     )
     .then(next)
     .listing(written)
