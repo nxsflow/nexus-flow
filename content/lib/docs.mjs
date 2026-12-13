@@ -86,7 +86,7 @@ export const BUILDING_BLOCKS = [
     module: "nxs",
     dir: ["content", "guides", "nxs"],
     title: { en: "nxs", de: "nxs" },
-    order: ["getting-started", "tickets", "goals", "decisions", "genesis", "requests", "status"],
+    order: ["getting-started", "tickets", "goals", "decisions", "genesis", "requests", "status", "factory", "merge-gate"],
     documents: [],
     summaries: {
       "getting-started": {
@@ -116,6 +116,14 @@ export const BUILDING_BLOCKS = [
       status: {
         en: "Write the daily status note with nxs status draft and write, read it with list and show, and see what waits for the owner with waiting.",
         de: "Die tägliche Statusnotiz mit nxs status draft und write schreiben, mit list und show lesen und mit waiting sehen, was auf den Owner wartet.",
+      },
+      factory: {
+        en: "The factory's files and roles in factory/: install the shipped defaults with nxs factory install, keep your own, and give them a code owner.",
+        de: "Die Dateien und Rollen der Factory in factory/: die mitgelieferten Vorgaben mit nxs factory install installieren, eigene behalten und ihnen einen Code-Owner geben.",
+      },
+      "merge-gate": {
+        en: "Write the merge rules, read them with nxs merge-gate rules, and decide with nxs merge-gate decide whether pm merges a pull request or the owner reviews it.",
+        de: "Die Merge-Regeln schreiben, mit nxs merge-gate rules lesen und mit nxs merge-gate decide entscheiden, ob pm einen Pull Request mergt oder der Owner ihn prüft.",
       },
     },
   },
