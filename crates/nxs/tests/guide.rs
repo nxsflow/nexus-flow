@@ -23,6 +23,10 @@
 //! - The output is compared line by line, with trailing spaces dropped and the scratch `$HOME`
 //!   written as `~`. In the shown output, `[..]` stands for any text within one line (an id, a
 //!   time), and a line `...` for any number of lines.
+//! - A fence whose info string holds `file=<name>`, such as ```` ```json file=note.json ````, is
+//!   not run: its lines are written to `<name>` in the working directory, at that point of the
+//!   page, so a later command can read the file (`nxs status write note.json`). Both locales
+//!   must write the same files.
 //! - A command outside a console block is never run, so a fence of another language (`sh`, the
 //!   install line) must not hold a line that starts with `$ ` or `nxs `.
 
@@ -50,6 +54,9 @@ fn guide_tree() -> PathBuf {
 struct Step {
     line: usize,
     command: String,
+    /// For a fence opened with `file=<name>`: the file the step writes, with `output` as its
+    /// lines, instead of running a command.
+    file: Option<String>,
     output: Vec<String>,
 }
 
@@ -62,17 +69,38 @@ fn steps(page: &str) -> Result<Vec<Step>, String> {
         let trimmed = line.trim_start();
         if let Some(info) = trimmed.strip_prefix("```") {
             fence = match fence {
-                None => Some(info.trim().to_owned()),
+                None => {
+                    let file = info
+                        .split_whitespace()
+                        .find_map(|w| w.strip_prefix("file="));
+                    if let Some(name) = file {
+                        steps.push(Step {
+                            line: i + 1,
+                            command: String::new(),
+                            file: Some(name.to_owned()),
+                            output: Vec::new(),
+                        });
+                        Some("file".to_owned())
+                    } else {
+                        Some(info.trim().to_owned())
+                    }
+                }
                 Some(_) => None,
             };
             continue;
         }
         match fence.as_deref() {
+            Some("file") => {
+                if let Some(step) = steps.last_mut() {
+                    step.output.push(line.trim_end().to_owned());
+                }
+            }
             Some("console") => {
                 if let Some(command) = line.strip_prefix("$ ") {
                     steps.push(Step {
                         line: i + 1,
                         command: command.trim().to_owned(),
+                        file: None,
                         output: Vec::new(),
                     });
                 } else if let Some(step) = steps.last_mut() {
@@ -196,6 +224,14 @@ impl World {
         Options { data, keys }
     }
 
+    /// Writes the file of a file step into the working directory, one line per output line.
+    fn write(&self, step: &Step) -> Result<(), String> {
+        let name = step.file.as_deref().ok_or("not a file step")?;
+        let mut text = step.output.join("\n");
+        text.push('\n');
+        fs::write(self.cwd.join(name), text).map_err(|e| format!("{name}: {e}"))
+    }
+
     /// Runs one command line; returns its exit code and its output lines.
     fn run(&mut self, command: &str) -> Result<(i32, Vec<String>), String> {
         let home = self.home.to_string_lossy().into_owned();
@@ -286,6 +322,13 @@ fn check_page(locale: &str, name: &str, text: &str) -> Vec<String> {
     let mut world = World::new(&format!("guide-{locale}-{name}"));
     let mut problems = Vec::new();
     for step in &steps {
+        if step.file.is_some() {
+            if let Err(e) = world.write(step) {
+                problems.push(format!("{place}:{}: {e}", step.line));
+                break;
+            }
+            continue;
+        }
         let where_ = format!("{place}:{} `{}`", step.line, step.command);
         match world.run(&step.command) {
             Err(e) => {
@@ -334,7 +377,7 @@ fn every_locale_shows_the_same_console_blocks() {
         for ((name, a), (_, b)) in en.iter().zip(&other) {
             let strip = |s: Vec<Step>| {
                 s.into_iter()
-                    .map(|s| (s.command, s.output))
+                    .map(|s| (s.command, s.file, s.output))
                     .collect::<Vec<_>>()
             };
             assert_eq!(

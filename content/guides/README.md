@@ -40,6 +40,10 @@ A fence opened with ` ```console ` is run; the rules are in the header of
 - German pages translate the prose, not the console blocks: both locales show the same commands
   and the same output, and the test checks they do.
 
+A page that needs a file, such as the note `nxs status write` reads, writes it with a fence whose
+info string names it, ` ```json file=note.json `: the test writes the fence's lines to that file in
+the working directory at that point of the page, and the reader sees the file in full.
+
 A command that cannot run in the test, such as the install line, goes into a fence of another
 language (` ```sh `). Such a fence must not hold a line that starts with `$ ` or `nxs `, so that no
 `nxs` command is shown without being run.
