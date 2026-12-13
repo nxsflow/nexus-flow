@@ -9,6 +9,7 @@
 //! every member syncs through NoCentralDB's in-process test relay.
 
 use std::fs;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -36,7 +37,7 @@ struct Factory {
     repo: PathBuf,
     device: DataDir,
     agents: DataDir,
-    relay: Option<TestRelay>,
+    _relay: TestRelay,
     url: RelayUrl,
     pm: SessionId,
     coder: SessionId,
@@ -103,7 +104,7 @@ impl Factory {
             repo,
             device,
             agents,
-            relay: Some(relay),
+            _relay: relay,
             url,
             pm: pm.session,
             coder: coder.session,
@@ -201,8 +202,16 @@ fn a_session_leaves_every_space_it_holds_and_ends_once_its_relay_confirmed() {
 
 #[test]
 fn a_wait_that_times_out_refuses_and_keeps_the_database_and_keys() {
-    let mut f = Factory::new("session-end-timeout");
-    drop(f.relay.take());
+    let f = Factory::new("session-end-timeout");
+    // The session's relay moves to a loopback port this test holds and never answers on: a relay
+    // that does not answer. A relay that stopped would free its port, and another test's relay
+    // could bind it and answer the session's push (NXS-473); no other relay can bind this one
+    // while `silent` lives.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url: RelayUrl = format!("ws://{}", silent.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
 
     let refused = block_on(end(f.session(&f.coder), Some(Duration::from_secs(1))));
 
