@@ -282,7 +282,13 @@ where
         Err(e) => return parse_error(e, &args, terminal),
     };
     let format = choose(cli.md, cli.json, cli.verbose, terminal);
-    let mut outcome = dispatch(host, cli.command, dir, options, format, stdin, out);
+    // A person can be asked only in a terminal, and `--json` asks for output a tool reads.
+    let ask = cmd::session::Ask {
+        person: terminal.stdout && !cli.json,
+        stdin,
+        out,
+    };
+    let mut outcome = dispatch(host, cli.command, dir, options, format, ask);
     if let Some(notice) = v1_notice::check(dir) {
         outcome.stderr.extend_from_slice(notice.as_bytes());
     }
@@ -296,9 +302,9 @@ fn dispatch(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     format: Format,
-    stdin: &mut dyn Read,
-    out: &mut dyn Write,
+    ask: cmd::session::Ask<'_>,
 ) -> Outcome {
+    let cmd::session::Ask { person, stdin, out } = ask;
     let result = match command {
         Command::Ticket(command) => return cmd::ticket::run(dir, options, command, format, stdin),
         Command::Goal(command) => return cmd::goal::run(dir, options, command, format, stdin),
@@ -318,7 +324,8 @@ fn dispatch(
             cmd::device::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
         Command::Session(command) => {
-            cmd::session::run(dir, options, command).map(|r| (format.render(&r), 0))
+            let ask = cmd::session::Ask { person, stdin, out };
+            cmd::session::run(dir, options, command, ask).map(|r| (format.render(&r), 0))
         }
         Command::Sync(args) => {
             return match cmd::sync::run(dir, host, options, args) {

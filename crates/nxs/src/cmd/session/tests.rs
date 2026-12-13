@@ -98,6 +98,7 @@ fn pairing_start_prints_the_request_whole_and_the_next_steps() {
 fn end_is_one_tick_line() {
     let screen = Printed::Ended {
         session: SESSION.to_owned(),
+        dropped: None,
     }
     .pretty(&style(false));
 

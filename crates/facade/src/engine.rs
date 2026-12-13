@@ -745,6 +745,16 @@ impl Engine {
         Ok(session::end(self.opened, timeout).await?)
     }
 
+    /// [`Engine::session_end`], except that changes the relay refused do not keep the session:
+    /// they are dropped with its database and listed in [`Ended::dropped`]. Every other change no
+    /// relay confirmed still keeps it (NXS-477).
+    pub async fn session_end_dropping_refused(
+        self,
+        timeout: Option<Duration>,
+    ) -> Result<Ended, Error> {
+        Ok(session::end_dropping_refused(self.opened, timeout).await?)
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     /// The data directory the engine's database is in.
     pub(crate) fn data(&self) -> &DataDir {
