@@ -116,7 +116,7 @@ impl fmt::Display for SessionError {
                 "the session's database and keys are kept: its relay did not confirm {unconfirmed} unconfirmed change(s) before the timeout, and the relay connection is {connection}; run nxs session end again once the relay is reachable"
             ),
             SessionError::Refused { changes, spaces } => {
-                write!(f, "the session's database and keys are kept: its relay refused {changes} change(s), which exist only in this session's database")?;
+                write!(f, "the session's database and keys are kept in place: its relay refused {changes} change(s) the session wrote, so they reached no other member and exist only in this session's database")?;
                 for refused in spaces {
                     write!(
                         f,
@@ -427,6 +427,11 @@ async fn delete(files: &SessionFiles) -> Result<(), SessionError> {
             // the SDK refuses an open database with the same code, so the refusal is retried.
             Err(e) if e.code() == ErrorCode::InvalidValue && Instant::now() < deadline => {
                 clock::sleep(sync::POLL).await
+            }
+            Err(e) if e.code() == ErrorCode::InvalidValue => {
+                return Err(SessionError::NotDeleted {
+                    message: e.to_string(),
+                })
             }
             Err(e) => return Err(InitError::from(e).into()),
         }

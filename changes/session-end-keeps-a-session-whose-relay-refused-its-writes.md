@@ -15,4 +15,4 @@ The session's relay refused its pushes, such as a relay that refuses every new s
 The SDK stops counting a change as unconfirmed once the relay refuses it, and `nxs session end` deleted the database once nothing was unconfirmed.
 
 ## Fix
-`nxs session end` checks the changes the relay refused, in all and per space, before it deletes anything. When there are any, it keeps the session and fails with the error kind `refused`, naming each space, how many of its changes were refused and the relay's code. The database and keys are deleted through the SDK's delete-database call, which itself refuses while changes no relay confirmed remain.
+`nxs session end` checks the changes the relay refused, in all and per space, before it deletes anything. When there are any, it keeps the session and fails with the error kind `refused`, naming each space, how many of its changes were refused and the relay's code. The database and keys are deleted through the SDK's delete-database call, which itself refuses while changes no relay confirmed remain; `nxs session end` then fails with the error kind `conflict` and keeps them.
