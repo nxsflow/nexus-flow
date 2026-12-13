@@ -115,6 +115,19 @@ impl Factory {
         as_session(&self.repo, &self.agents, session)
     }
 
+    /// Moves `session`'s relay to a loopback port the returned listener holds and never answers
+    /// on: a relay that does not answer. A relay that stopped would free its port, and another
+    /// test's relay could bind it and answer the session's push (NXS-473); no other relay can bind
+    /// this one while the listener lives.
+    fn silence(&self, session: &SessionId) -> TcpListener {
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url: RelayUrl = format!("ws://{}", silent.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        sync::set_session_relay(&self.agents, session, &url).unwrap();
+        silent
+    }
+
     /// The session's member id, from its own database.
     fn member(&self, session: &SessionId) -> String {
         let run_as = RunAs::Session(session.clone());
@@ -203,15 +216,7 @@ fn a_session_leaves_every_space_it_holds_and_ends_once_its_relay_confirmed() {
 #[test]
 fn a_wait_that_times_out_refuses_and_keeps_the_database_and_keys() {
     let f = Factory::new("session-end-timeout");
-    // The session's relay moves to a loopback port this test holds and never answers on: a relay
-    // that does not answer. A relay that stopped would free its port, and another test's relay
-    // could bind it and answer the session's push (NXS-473); no other relay can bind this one
-    // while `silent` lives.
-    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url: RelayUrl = format!("ws://{}", silent.local_addr().unwrap())
-        .parse()
-        .unwrap();
-    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+    let _silent = f.silence(&f.coder);
 
     let refused = block_on(end(f.session(&f.coder), Some(Duration::from_secs(1))));
 
@@ -330,8 +335,8 @@ fn a_relay_that_refuses_the_sessions_spaces_keeps_its_database_and_keys() {
 /// the checks before it found (NXS-475).
 #[test]
 fn the_delete_keeps_a_database_whose_writes_no_relay_confirmed() {
-    let mut f = Factory::new("session-end-delete-unconfirmed");
-    drop(f.relay.take());
+    let f = Factory::new("session-end-delete-unconfirmed");
+    let _silent = f.silence(&f.coder);
     let opened = f.session(&f.coder);
     block_on(leave(&opened)).unwrap();
     assert!(
@@ -353,8 +358,8 @@ fn the_delete_keeps_a_database_whose_writes_no_relay_confirmed() {
 /// not a failed open (NXS-475).
 #[test]
 fn a_delete_the_sdk_refuses_is_a_named_session_error() {
-    let mut f = Factory::new("session-end-delete-named");
-    drop(f.relay.take());
+    let f = Factory::new("session-end-delete-named");
+    let _silent = f.silence(&f.coder);
     let opened = f.session(&f.coder);
     block_on(leave(&opened)).unwrap();
     drop(opened);

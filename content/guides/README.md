@@ -33,6 +33,9 @@ A fence opened with ` ```console ` is run; the rules are in the header of
   output (stdout, then stderr). Every command must exit 0.
 - The commands a page may run are `nxs`, `git`, `ls`, `cat` and `cd`. `nxs sign-in` runs against
   a fake manufakt.io, so it needs no browser and no network.
+- The device's member holds the tag `ka` in every space a page creates, so the first ticket a
+  page creates is `ka.1`, the next `ka.2`, and the first goal in the coordination space `ka.1`;
+  a later command names them by these keys.
 - `[..]` in the output stands for any text within a line, such as an id or a version; a line `...`
   stands for any number of lines.
 - Show only commands that exist on `main`. Prefer `--md`: it prints the same in a terminal and in
