@@ -118,12 +118,11 @@ impl Render for Printed {
         let mut text = if affected.is_empty() {
             format!("nothing {}\n", self.verb)
         } else {
-            format!(
-                "{} {} ({} items)\n",
-                self.verb,
-                affected.join(", "),
-                affected.len()
-            )
+            let count = match affected.len() {
+                1 => "1 item".to_owned(),
+                n => format!("{n} items"),
+            };
+            format!("{} {} ({count})\n", self.verb, affected.join(", "))
         };
         for outcome in self.outcomes().filter(|o| o.reason.is_some()) {
             let reason = outcome.reason.unwrap_or("failed");
