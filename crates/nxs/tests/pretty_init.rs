@@ -259,6 +259,22 @@ fn genesis_create_alone_prints_its_lines_of_the_checklist() {
     );
 }
 
+#[test]
+fn one_file_written_is_counted_in_the_singular() {
+    let dir = Scratch::new("pretty-genesis-one");
+    dir.nxs(&["init"]);
+    fs::remove_file(dir.repo().join("factory/GENESIS.md")).unwrap();
+
+    let out = dir.on(plain(100), &["genesis", "create"]);
+
+    assert_eq!(out.code, 0, "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with("  ✓ genesis     1 file written  → "),
+        "{}",
+        stdout(&out)
+    );
+}
+
 /// Runs git in `dir` without the machine's configuration; panics when git fails.
 fn git(dir: &Path, args: &[&str]) {
     let out = std::process::Command::new("git")
