@@ -15,6 +15,10 @@
 //!   developer's device: the device's keys are in a file outside `$HOME`, since a test machine has
 //!   no key store, and manufakt.io is the fake in `common/manufaktio.rs`, so `nxs sign-in` signs in
 //!   without a browser or the network.
+//! - A space's first member gets a free tag at random, and a ticket's or a goal's key starts with
+//!   it. So that a page can name what it created, the test gives the device's member the tag `ka`
+//!   (with `nxs member retag`, which the page does not show) after every `nxs init` and `nxs space
+//!   create-coordination`: the first ticket a page creates is `ka.1`, and so is its first goal.
 //! - `git`, `ls` and `cat` run as processes with an empty environment but `PATH`: no `$HOME` and
 //!   no global or system git config, so nothing outside the page's world can change what they
 //!   print (`~` in an argument is expanded by this test, not by a shell). No other program may be
@@ -39,6 +43,19 @@ use manufaktio::{FakeHost, Known, Manufaktio};
 use nexus_flow_facade::{DataDir, DeviceKeys, Options, Platform};
 
 const LOCALES: [&str; 2] = ["en", "de"];
+
+/// The ticket tag the device holds on every page, so that the keys a page shows are `ka.1`,
+/// `ka.2` and on.
+const TAG: &str = "ka";
+
+/// Whether `nxs <args>` creates a space, in which the device's member gets a tag of its own.
+fn makes_a_space(args: &[String]) -> bool {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    matches!(
+        words.as_slice(),
+        ["init", ..] | ["space", "create-coordination", ..]
+    )
+}
 
 /// The guide tree, from the crate's folder.
 fn guide_tree() -> PathBuf {
@@ -196,6 +213,37 @@ impl World {
         Options { data, keys }
     }
 
+    /// Gives the device's member the tag [`TAG`] in every space it is a member of, through `nxs
+    /// member list` and `nxs member retag`, as a developer could; the page shows neither.
+    fn tag_the_device(&self) -> Result<(), String> {
+        let nxs = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            let host: Arc<dyn nxs::manufaktio::Host> = self.host.clone();
+            let options = self.options();
+            let out = nxs::run_hosted(host, &args, &self.cwd, || Ok(options));
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            match out.code {
+                0 => Ok(text),
+                code => Err(format!(
+                    "{}: exit {code}\n{text}{}",
+                    args.join(" "),
+                    String::from_utf8_lossy(&out.stderr)
+                )),
+            }
+        };
+        let list = nxs(&["nxs", "member", "list", "--json"])?;
+        let members: serde_json::Value = serde_json::from_str(&list).map_err(|e| e.to_string())?;
+        let device = members
+            .as_array()
+            .and_then(|m| m.iter().find(|m| m["kind"] == "device"))
+            .ok_or_else(|| format!("no device among the members: {list}"))?;
+        if device["tag"] != TAG {
+            let id = device["member"].as_str().ok_or("a member without an id")?;
+            nxs(&["nxs", "member", "retag", id, TAG])?;
+        }
+        Ok(())
+    }
+
     /// Runs one command line; returns its exit code and its output lines.
     fn run(&mut self, command: &str) -> Result<(i32, Vec<String>), String> {
         let home = self.home.to_string_lossy().into_owned();
@@ -212,6 +260,9 @@ impl World {
                 let host: Arc<dyn nxs::manufaktio::Host> = self.host.clone();
                 let options = self.options();
                 let out = nxs::run_hosted(host, &args, &self.cwd, || Ok(options));
+                if out.code == 0 && makes_a_space(rest) {
+                    self.tag_the_device()?;
+                }
                 (out.code, out.stdout, out.stderr)
             }
             "cd" => {
@@ -384,4 +435,15 @@ fn words_follow_quotes() {
         vec!["git", "commit", "-m", "first commit", "-q"]
     );
     assert_eq!(words("nxs  init"), vec!["nxs", "init"]);
+}
+
+#[test]
+fn the_device_mints_keys_with_the_tag_ka_in_both_spaces() {
+    let page = "# T\n\n```console\n$ git init -q\n$ nxs init --md\n...\n\
+                $ nxs ticket create --type chore --title T --description D -q\nka.1\n\
+                $ nxs space create-coordination --name shop --md\n...\n\
+                $ nxs ticket create --type chore --title U --description E -q\nka.2\n\
+                $ nxs goal add --title G --md\n# ka.1 [..]\n...\n```\n";
+    let problems = check_page("en", "tags", page);
+    assert!(problems.is_empty(), "\n{}", problems.join("\n\n"));
 }
