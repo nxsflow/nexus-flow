@@ -8,13 +8,12 @@
 //   <out>/docs/assets/<name>           → s3://<bucket>/docs/assets/…     (/nxs/docs/assets/…)
 //   <out>/docs-assets.json             → read by the workflow, NOT uploaded
 //
-// Inputs are the canonical, in-repo sources — the CI-drift-guarded terminal transcript, the
-// curated release notes in release-notes/, and the same guide markdown the CLIs serve — so the web surface can never
-// drift stale-but-green from the CLI. `buildDocs` reads each block's guide tree off the repo root,
-// and a SECOND source as well (6j6v.1pxs) — `content/docs-blocks/<block>/<locale>/` — for the pages
-// the website carries and the CLI does not; the slug of a page is `<block>-<topic>`, so the blocks
-// share one document without colliding. While v2 has no guide, the second source is all there is
-// (NXS-412).
+// Inputs are the canonical, in-repo sources — the terminal transcript, the curated release notes
+// in release-notes/, and the guide tree whose console blocks crates/nxs/tests/guide.rs holds
+// against the binary — so the docs cannot drift stale-but-green from the CLI. `buildDocs` reads
+// each block's guide tree (`content/guides/<block>/<locale>/`, NXS-466), and a SECOND source as
+// well (6j6v.1pxs) — `content/docs-blocks/<block>/<locale>/` — for pages no test runs; the slug of
+// a page is `<block>-<topic>`, so the blocks share one document without colliding.
 // Pure assembly here; validation is validate.mjs.
 //
 // Usage: node assemble.mjs [--out dir] [--channel stable|beta] [--base-path /nxs]
