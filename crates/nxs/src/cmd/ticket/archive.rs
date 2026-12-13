@@ -15,6 +15,7 @@ use serde::{Serialize, Serializer};
 
 use super::record::line;
 use crate::block_on::block_on;
+use crate::cmd::pretty::count;
 use crate::error::CliError;
 use crate::output::{Render, Style};
 
@@ -118,11 +119,8 @@ impl Render for Printed {
         let mut text = if affected.is_empty() {
             format!("nothing {}\n", self.verb)
         } else {
-            let count = match affected.len() {
-                1 => "1 item".to_owned(),
-                n => format!("{n} items"),
-            };
-            format!("{} {} ({count})\n", self.verb, affected.join(", "))
+            let items = count(affected.len(), "item", "items");
+            format!("{} {} ({items})\n", self.verb, affected.join(", "))
         };
         for outcome in self.outcomes().filter(|o| o.reason.is_some()) {
             let reason = outcome.reason.unwrap_or("failed");

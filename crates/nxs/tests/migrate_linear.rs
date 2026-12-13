@@ -198,6 +198,38 @@ fn md_prints_the_report_as_markdown() {
 }
 
 #[test]
+fn md_counts_one_item_in_the_singular() {
+    let repo = Repo::new("linear-md-one");
+    let mut one = issue(1, "backlog", "Alone");
+    one["comments"] = value!([{
+        "id": "c-1", "parent": null, "author": "Ada Example",
+        "created_at": "2026-11-01T11:00:00.000Z", "body": "A note."
+    }]);
+    let snapshot = value!({
+        "format": "nexus-flow linear snapshot", "version": 1,
+        "exported_at": "2026-12-12T20:00:00Z", "workspace": "nocentraldb",
+        "team": {"key": "NXS", "name": "nexus-flow"}, "issues": [one]
+    });
+    fs::write(repo.base.join("nxs.json"), snapshot.to_string()).unwrap();
+
+    let out = repo.nxs(&[
+        "--md",
+        "migrate",
+        "--from-linear",
+        &repo.snapshot(),
+        "--tag",
+        "nx",
+        "--check",
+    ]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let md = stdout(&out);
+    assert!(md.contains(", 1 issue\n"), "{md}");
+    assert!(md.contains("- 1 ticket to create, "), "{md}");
+    assert!(md.contains("- 1 note; "), "{md}");
+}
+
+#[test]
 fn a_refusal_prints_its_code() {
     let repo = Repo::new("linear-refuse");
     let snapshot = repo.snapshot();
