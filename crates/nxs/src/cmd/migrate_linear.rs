@@ -14,6 +14,7 @@ use nexus_flow_facade::{
 use serde::Serialize;
 
 use crate::block_on::block_on;
+use crate::cmd::pretty::count;
 use crate::error::{CliError, Kind};
 use crate::output::{Format, Render};
 use crate::Outcome;
@@ -93,21 +94,25 @@ impl Render for Printed {
             .unwrap_or_default();
         let mut out = format!("# nxs migrate --from-linear: `{state}`\n\n");
         out.push_str(&format!(
-            "- snapshot: workspace `{}`, team `{}`, exported {}, {} issues\n",
-            r.snapshot.workspace, r.snapshot.team, r.snapshot.exported_at, r.snapshot.issues
+            "- snapshot: workspace `{}`, team `{}`, exported {}, {}\n",
+            r.snapshot.workspace,
+            r.snapshot.team,
+            r.snapshot.exported_at,
+            count(r.snapshot.issues, "issue", "issues")
         ));
         out.push_str(&format!("- tag `{}`\n", r.tag));
         out.push_str(&format!(
-            "- {} tickets to create, {} present from an earlier import\n",
-            c.create, c.present
+            "- {} to create, {} present from an earlier import\n",
+            count(c.create, "ticket", "tickets"),
+            c.present
         ));
         out.push_str(&format!(
             "- edges: {} parent, {} depends on, {} mentions, {} replaced by\n",
             c.parent, c.depends_on, c.mentions, c.replaced_by
         ));
         out.push_str(&format!(
-            "- {} notes; work links: {}\n",
-            c.notes,
+            "- {}; work links: {}\n",
+            count(c.notes, "note", "notes"),
             listed(&c.work)
         ));
         for (name, map) in [
