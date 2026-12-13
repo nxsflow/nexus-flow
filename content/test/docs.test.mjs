@@ -688,7 +688,7 @@ test("publish trigger covers every published source", () => {
   for (const block of populated.filter((b) => b.dir)) {
     const dir = block.dir.join("/");
     assert.ok(
-      patterns.includes(`${dir}/**`),
+      covers(`${dir}/en/${block.order[0]}.md`),
       `publish-content.yml does not trigger on ${dir}/** — an edit there would publish nothing`,
     );
   }
@@ -713,16 +713,23 @@ test("publish trigger covers every published source", () => {
   }
 });
 
-test("the published docs are the nxs placeholder alone until v2's guides are written (NXS-412)", () => {
-  // v2 removed the crates whose guide trees fed flow, chat, the umbrella and develop (NXS-194), and
-  // it retires `nxm` with them, so nothing v2 ships has a guide yet. Until NXS-414 writes v2's
-  // guides, the feed carries the one page the landing cannot do without: `nxs-getting-started`,
-  // the docs start page (6j6v.wvca), as a web document saying the docs are coming.
+test("the published docs are v2's guide tree in content/guides (NXS-466)", () => {
+  // v2's guide lives in the repository and is published through content/ (pm on NXS-466): the
+  // `nxs` block reads its guide tree from content/guides/nxs, whose console blocks
+  // crates/nxs/tests/guide.rs holds against the binary. Its first page is the docs start page the
+  // landing opens with (`nxs-getting-started`, 6j6v.wvca), so the placeholder web document goes.
+  const nxs = BUILDING_BLOCKS.find((b) => b.id === "nxs");
+  assert.deepEqual(nxs.dir, ["content", "guides", "nxs"]);
   const { manifest } = buildDocs({ repoRoot });
   assert.deepEqual(manifest.groups.map((g) => g.id), ["nxs"]);
-  assert.deepEqual(
-    manifest.nav.map((n) => `${n.slug}:${n.source}`),
-    ["nxs-getting-started:web"],
+  assert.equal(manifest.nav[0].slug, "nxs-getting-started");
+  assert.ok(
+    manifest.nav.every((n) => n.source === "guide"),
+    `every page comes from the guide tree: ${manifest.nav.map((n) => `${n.slug}:${n.source}`)}`,
+  );
+  assert.ok(
+    !fs.existsSync(path.join(repoRoot, ...DOCS_BLOCKS_DIR, "nxs")),
+    "the placeholder web document is gone",
   );
   // No block reads a guide tree that is not in the repository.
   for (const block of BUILDING_BLOCKS) {
@@ -731,6 +738,21 @@ test("the published docs are the nxs placeholder alone until v2's guides are wri
       fs.existsSync(path.join(repoRoot, ...block.dir)),
       `${block.id} reads ${block.dir.join("/")}, which is not in the repo`,
     );
+  }
+});
+
+test("both content workflows run on an edit of a guide page (NXS-466)", () => {
+  // A guide page under content/ needs no trigger of its own: `content/**` covers it, in the gate
+  // and in the publish job alike.
+  for (const workflow of ["publish-content.yml", "content-ci.yml"]) {
+    const patterns = publishTriggerPaths(workflow);
+    for (const block of BUILDING_BLOCKS.filter((b) => b.dir)) {
+      const file = `${block.dir.join("/")}/en/getting-started.md`;
+      assert.ok(
+        patterns.some((p) => (p.endsWith("/**") ? file.startsWith(p.slice(0, -2)) : p === file)),
+        `${workflow} does not trigger on ${file}`,
+      );
+    }
   }
 });
 
