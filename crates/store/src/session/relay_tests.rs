@@ -37,7 +37,7 @@ struct Factory {
     repo: PathBuf,
     device: DataDir,
     agents: DataDir,
-    relay: Option<TestRelay>,
+    _relay: TestRelay,
     url: RelayUrl,
     pm: SessionId,
     coder: SessionId,
@@ -104,7 +104,7 @@ impl Factory {
             repo,
             device,
             agents,
-            relay: Some(relay),
+            _relay: relay,
             url,
             pm: pm.session,
             coder: coder.session,
@@ -433,11 +433,7 @@ fn ending_and_dropping_the_refused_changes_deletes_the_session_and_lists_them() 
 #[test]
 fn dropping_the_refused_changes_keeps_a_session_whose_writes_no_relay_answered() {
     let f = Factory::new("session-end-drop-unconfirmed");
-    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url: RelayUrl = format!("ws://{}", silent.local_addr().unwrap())
-        .parse()
-        .unwrap();
-    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+    let _silent = f.silence(&f.coder);
 
     let refused = block_on(end_dropping_refused(
         f.session(&f.coder),
