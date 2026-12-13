@@ -247,5 +247,10 @@ fn a_carried_run_resumes_from_what_the_device_holds_not_from_what_the_discarded_
         Some(0),
         "the run carries on after the last op the device holds, so op 1 is written again"
     );
-    assert_eq!(block_on(replay::records(carried.writer(), &id)).unwrap().len(), 1);
+    assert_eq!(
+        block_on(replay::records(carried.writer(), &id))
+            .unwrap()
+            .len(),
+        1
+    );
 }
