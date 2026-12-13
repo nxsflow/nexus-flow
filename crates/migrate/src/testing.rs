@@ -1,15 +1,21 @@
 //! A v1 workspace for the tests of the crates above the migrate crate (the seam's and `nxs`'s),
 //! which link neither SQLite nor v1's crates: `.nxs/` as v1 at schema 9 leaves it, with a small
 //! log of two items, an edge, a label, a note, a closed item and two memories, and a redaction of
-//! that note that reaches the workspace after it moved ([`late_redaction`]). Never enabled in a
-//! build that ships.
+//! that note that reaches the workspace after it moved ([`late_redaction`]), and a run whose
+//! verifying failed ([`failed_verification`]). Never enabled in a build that ships.
 
 use std::path::{Path, PathBuf};
 
 use nexus_flow_core::model::{EdgeKind, Op};
 use nexus_flow_core::store::Store;
+use nexus_flow_store::data_dir::DataDir;
+use nexus_flow_store::migration::replay;
+use nexus_flow_store::opened;
+use nexus_flow_store::space::DeviceKeys;
 use nexus_memory::store::MemoryStore;
 use rusqlite::{params, Connection};
+
+use crate::verify;
 
 /// v1's tables at schema 9 that the move reads.
 const SCHEMA_9: &str = "
@@ -182,4 +188,38 @@ fn insert(conn: &Connection, ops: &[Op]) {
         )
         .expect("insert op");
     }
+}
+
+/// Sets the run of the moved workspace in `root` to `verificationFailed`, as a run ends whose
+/// verifying found the title of `6j6v.bbbb` changed in v2, and returns that mismatch: the next
+/// `nxs migrate` and `nxs migrate --check` refuse with `verification_failed`. `data` and `keys` are
+/// the device's.
+pub async fn failed_verification(
+    root: &Path,
+    data: &DataDir,
+    keys: DeviceKeys,
+) -> verify::Mismatch {
+    let mismatch = verify::Mismatch::new(
+        verify::KIND_TICKET,
+        "6j6v.bbbb",
+        verify::FIELD_TITLE,
+        Some("Dark mode".to_owned()),
+        Some("Changed in v2".to_owned()),
+    );
+    let marked = crate::marker::read(&root.join(".nxs"))
+        .expect("read the marker")
+        .expect("the workspace has moved");
+    let device = opened::repository(root, data, keys)
+        .await
+        .expect("open the device");
+    replay::end_run(
+        &device,
+        &marked.run,
+        "verificationFailed",
+        "2026-12-08T11:00:00Z",
+        Some(&verify::report(std::slice::from_ref(&mismatch))),
+    )
+    .await
+    .expect("end the run");
+    mismatch
 }

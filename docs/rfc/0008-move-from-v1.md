@@ -384,7 +384,7 @@ A `.nxs` line in `.gitignore` does not count.
 ```
 
 - `workspace` is `null` for a run that moves decision files only (see "The decision files").
-- `state` is one of `complete`, `already_complete`, `caught_up`, `checked` (with `--check`) and `undone` (with `--undo`). `--check` on a workspace whose run is complete prints that run's stored report, with `state` `checked`, and any late ops it would catch up.
+- `state` is one of `complete`, `already_complete`, `caught_up`, `checked` (with `--check`), `undone` (with `--undo`) and `verification_failed`, the state of the report printed beside a refusal with `verification_failed` (decided by pm, NXS-396). `--check` on a workspace whose run is complete prints that run's stored report, with `state` `checked`, and any late ops it would catch up.
 - `parked_work`: every row of v1's `parked_work` with no `resumed_at`, with its branch and commit (RFC 0006).
 - `second_working_copy`: `<repository root>-v2/`, when it exists and is not clean (RFC 0006).
 - `other_replicas`: the other sites in the log (see "Several devices").
@@ -394,7 +394,7 @@ A `.nxs` line in `.gitignore` does not count.
 - `v1_workspace_elsewhere`: every v1 workspace in `~/.nexusflow/workspaces.toml` and the default MCP workspace that has not moved, so a team finds the workspaces it has not run the move for.
 - `changed_after_move`: only with `state` `undone`, every deleted ticket that a member other than the migration member changed, with its v2 key, its v1 id and the ids of those members (see "Rolling back").
 - `v1_binary`: every `nxf`, `nxm`, `nxc` or v1 `nxs` on `PATH`, with its version, and `v1_service`: whether v1's sync service still has the workspace registered (see "The installed base").
-- `mismatches`: what verifying found, empty unless `state` is a refusal with `verification_failed`. Each is `{kind, item, field, v1, v2}`: `kind` is `ticket`, `note`, `memory`, `decision_file`, `closed` or `record`; `item` is the v1 id, the memory key, the path or the op id; `v1` and `v2` are the two values, or `null` where one side has none. The run keeps them in its `report`, so a later run refuses with them. A refusal with `verification_failed` prints the run's whole report beside the error, `{ "error": {code, msg}, "report": {…} }`, and the exit code stays the refusal's; with `--md` the mismatches follow the error as a table (decided by the owner, NXS-394). *Not taken:* a `details` field on every error, which would change RFC 0001's error object for one command.
+- `mismatches`: what verifying found, empty unless `state` is `verification_failed`. Each is `{kind, item, field, v1, v2}`: `kind` is `ticket`, `note`, `memory`, `decision_file`, `closed` or `record`; `item` is the v1 id, the memory key, the path or the op id; `v1` and `v2` are the two values, or `null` where one side has none. The run keeps them in its `report`, so a later run refuses with them. A refusal with `verification_failed` prints the run's whole report beside the error, `{ "error": {code, msg}, "report": {…} }`, and the exit code stays the refusal's; with `--md` the mismatches follow the error as a table (decided by the owner, NXS-394). *Not taken:* a `details` field on every error, which would change RFC 0001's error object for one command.
 
 Every array is present, empty when there is nothing to say, and ordered by `kind`, then by the report's own keys, bytewise. The codes of the errors are those above: `no_space`, `not_admin`, `nothing_to_migrate`, `v1_in_use`, `unsupported_plugin`, `v1_format_old`, `v1_format_unknown`, `v1_based_store`, `v1_fold_failed`, `v1_unreadable`, `verification_failed`, `run_elsewhere` and `decision_file_invalid`.
 
@@ -491,4 +491,5 @@ None. The owner answered them on 2026-11-20 (NEX-78 to NEX-81), and the answers 
 - 2026-12-09: the owner's answer to NXS-394 (`changed_after_move` in the report of `--undo`, and the report printed beside a `verification_failed` refusal) written into the text.
 - 2026-12-10: the owner's answer to NXS-378 (a late redaction hides the text from every read, but the text stays in the change history; the report and a warning say so) written into the text.
 - 2026-12-10: NXS-419 (`--check` before a catch-up lists a pending late redaction as `redacted_in_history` with `pending: true`, and warns) written into the text.
+- 2026-12-12: `verification_failed` added to the states of the report, for the report printed beside that refusal (decided by pm, NXS-396).
 - 2026-12-13: the owner's answer to NXS-417 (a late op on a moved memory writes a superseding decision, and a late `forget` withdraws it) written into "Several devices".

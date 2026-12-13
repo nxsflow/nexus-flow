@@ -163,19 +163,36 @@ pub async fn verify(
     Ok(found)
 }
 
-/// The run's report, as `migrationRun.report` holds it as JSON: its mismatches.
+/// The report of a run whose verifying failed, as `migrationRun.report` holds it as JSON: its
+/// mismatches, and the run's own reports, such as its dropped fields, when it has any.
 #[derive(Debug, Serialize, Deserialize)]
 struct Report {
     mismatches: Vec<Mismatch>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reports: Vec<crate::report::Report>,
 }
 
 /// The run's report as JSON: its mismatches, each with its fields in the order of [`Mismatch`]
 /// and `null` for a value a side does not hold.
 pub fn report(mismatches: &[Mismatch]) -> String {
+    failed_report(mismatches, &[])
+}
+
+/// [`report`], with the run's own reports `reports` beside the mismatches, so that a refusal
+/// prints the run's whole report (NXS-394).
+pub fn failed_report(mismatches: &[Mismatch], reports: &[crate::report::Report]) -> String {
     serde_json::to_string(&Report {
         mismatches: mismatches.to_vec(),
+        reports: reports.to_vec(),
     })
     .expect("a report of strings serializes")
+}
+
+/// The run's own reports a failed run's stored report lists; none when `report` is not one.
+pub fn stored_reports(report: &str) -> Vec<crate::report::Report> {
+    serde_json::from_str::<Report>(report)
+        .map(|r| r.reports)
+        .unwrap_or_default()
 }
 
 /// The mismatches a run's stored report lists; `None` when `report` is not one.

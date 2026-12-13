@@ -13,7 +13,11 @@
 //!
 //! A repository with decision files and no v1 workspace moves them in a run of its own, whose
 //! report has no `workspace` (decided by the owner, NXS-393). Each refusal leaves the v1 data and
-//! the space as they were, and has RFC 0008's code.
+//! the space as they were, and has RFC 0008's code. A refusal with `verification_failed` carries
+//! the run's whole report, in the state `verification_failed` (decided by pm, NXS-396), with its mismatches and the run's own
+//! reports ([`CommandError::report`]); the report of an undo lists every deleted ticket that a
+//! member other than the migration member changed as `changed_after_move` (decided by the owner,
+//! NXS-394).
 
 use std::fmt;
 use std::path::PathBuf;
@@ -72,6 +76,11 @@ pub enum CommandError {
     /// The v1 workspace is refused, or cannot be read.
     Reader(v1_reader::Error),
     Migrate(MigrateError),
+    /// Verifying the run found mismatches (`verification_failed`), with the run's whole report.
+    VerificationFailed {
+        error: MigrateError,
+        report: Box<MigrationReport>,
+    },
     Undo(UndoError),
     /// The device's database could not be opened.
     Open(InitError),
@@ -91,12 +100,23 @@ impl CommandError {
             CommandError::NotAdmin => Some("not_admin"),
             CommandError::NothingToMigrate => Some("nothing_to_migrate"),
             CommandError::Reader(e) | CommandError::Undo(UndoError::Reader(e)) => Some(e.code()),
-            CommandError::Migrate(e) => e.code(),
+            CommandError::Migrate(e) | CommandError::VerificationFailed { error: e, .. } => {
+                e.code()
+            }
             CommandError::Undo(UndoError::Marker(e)) => e.refusal().map(v1_reader::Refusal::code),
             CommandError::Flow(FlowError::Fold(_)) => Some("v1_fold_failed"),
             CommandError::DecisionFiles(DecisionFilesError::Invalid { .. }) => {
                 Some("decision_file_invalid")
             }
+            _ => None,
+        }
+    }
+
+    /// The run's whole report a refusal with `verification_failed` prints beside the error; no
+    /// other refusal carries one.
+    pub fn report(&self) -> Option<&MigrationReport> {
+        match self {
+            CommandError::VerificationFailed { report, .. } => Some(report),
             _ => None,
         }
     }
@@ -113,7 +133,9 @@ impl fmt::Display for CommandError {
                 "nothing_to_migrate: there is neither a v1 workspace nor a factory/decisions/ folder to move",
             ),
             CommandError::Reader(e) => e.fmt(f),
-            CommandError::Migrate(e) => e.fmt(f),
+            CommandError::Migrate(e) | CommandError::VerificationFailed { error: e, .. } => {
+                e.fmt(f)
+            }
             CommandError::Undo(e) => e.fmt(f),
             CommandError::Open(e) => e.fmt(f),
             CommandError::Replay(e) => e.fmt(f),
@@ -322,9 +344,19 @@ async fn stored(
 /// `nxs migrate`: moves, carries on or catches up, and reports.
 pub async fn migrate(command: &Command) -> Result<MigrationReport, CommandError> {
     let target = target(command)?;
-    let migrated = run::migrate(&input(command, &target)).await?;
-    let read = read(command, &target)?;
-    let device = opened::repository(&target.root, &command.data, command.keys.clone()).await?;
+    let migrated = run::migrate(&input(command, &target)).await;
+    let read = || read(command, &target);
+    let device = || opened::repository(&target.root, &command.data, command.keys.clone());
+    let migrated = match migrated {
+        Ok(migrated) => migrated,
+        Err(error @ MigrateError::VerificationFailed { .. }) => {
+            let (read, device) = (read()?, device().await?);
+            return Err(refused(&device, &read, &target.shown, error).await?);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let read = read()?;
+    let device = device().await?;
     let identity = read.identity(&device)?;
     let run = stored_run(&device, &identity, &migrated.run).await?;
     let report = match migrated.state {
@@ -354,6 +386,32 @@ pub async fn migrate(command: &Command) -> Result<MigrationReport, CommandError>
         }
     };
     Ok(report)
+}
+
+/// The refusal `error` of the run of `read`: a refusal with `verification_failed` carries the
+/// run's whole report, from the space, with the mismatches and the run's own reports it stored.
+async fn refused(
+    device: &Opened,
+    read: &Read,
+    shown: &str,
+    error: MigrateError,
+) -> Result<CommandError, CommandError> {
+    let MigrateError::VerificationFailed { run, mismatches } = &error else {
+        return Ok(error.into());
+    };
+    let run = stored_run(device, &read.identity(device)?, run).await?;
+    let own = run
+        .report
+        .as_deref()
+        .map(crate::verify::stored_reports)
+        .unwrap_or_default();
+    let mut report = from_space(device, &run, read, shown, own).await?;
+    report.state = ReportState::VerificationFailed;
+    report.mismatches = mismatches.clone();
+    Ok(CommandError::VerificationFailed {
+        error,
+        report: Box::new(report),
+    })
 }
 
 /// `nxs migrate --check`, through the device's database `device`: reads everything the move would
@@ -395,10 +453,11 @@ pub async fn check(command: &Command, device: &Opened) -> Result<MigrationReport
                 .as_deref()
                 .and_then(crate::verify::stored_mismatches)
                 .unwrap_or_default();
-            return Err(CommandError::Migrate(MigrateError::VerificationFailed {
+            let error = MigrateError::VerificationFailed {
                 run: run.id,
                 mismatches,
-            }));
+            };
+            return Err(refused(device, &read, &target.shown, error).await?);
         }
     };
     Ok(MigrationReport {
@@ -484,7 +543,7 @@ pub async fn undo(
     let before = report_before_undo(command, &target).await?;
     let undone = undo::undo_by(&input(command, &target), decided_by).await?;
     let read = read(command, &target)?;
-    let report = match before {
+    let mut report = match before {
         Some(report) => with_probes(report, &read.probes),
         None => {
             let device =
@@ -493,6 +552,17 @@ pub async fn undo(
             from_space(&device, &run, &read, &target.shown, Vec::new()).await?
         }
     };
+    report.reports.extend(
+        undone
+            .changed
+            .into_iter()
+            .map(|c| Report::ChangedAfterMove {
+                ticket: c.key,
+                v1: c.v1,
+                members: c.members,
+            }),
+    );
+    report.order();
     Ok(MigrationReport {
         state: ReportState::Undone,
         ..report

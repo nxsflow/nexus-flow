@@ -53,6 +53,8 @@ pub struct Undone {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Changed {
     pub key: String,
+    /// The id of the v1 item it was moved from.
+    pub v1: String,
     /// The members that changed it, in member-id order.
     pub members: Vec<String>,
 }
@@ -170,6 +172,7 @@ fn report(undone: &mut Undone, tickets: Vec<RunTicket>) {
         if !ticket.changed_by.is_empty() {
             undone.changed.push(Changed {
                 key: ticket.key.clone(),
+                v1: ticket.v1_id.clone(),
                 members: ticket.changed_by,
             });
         }
