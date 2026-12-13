@@ -174,3 +174,78 @@ fn the_device_takes_a_write_right_after_a_syncing_run_is_dropped() {
 /// How many runs [`the_device_takes_a_write_right_after_a_syncing_run_is_dropped`] drops: a late
 /// write of a sync thread lands in a few milliseconds, so one round may miss it.
 const ROUNDS: usize = 10;
+
+/// A no-effect op at `position` of the run `run`, which writes only its record and the run's
+/// `last`.
+fn no_effect(run: &str, position: i64) -> replay::Replayed {
+    replay::Replayed {
+        record: replay::Record {
+            run: run.to_owned(),
+            origin: format!("op-{position}"),
+            position,
+            kind: "task/item/set/title".to_owned(),
+            item: "ab.1".to_owned(),
+            author: None,
+            wall_clock: None,
+            lamport: position + 1,
+            site: 1,
+            key_id: None,
+            sig: None,
+            provenance: "unsigned".to_owned(),
+            payload: None,
+            outcome: replay::Outcome::NoEffect,
+        },
+        ticket: None,
+        changes: Vec::new(),
+        notes: Vec::new(),
+    }
+}
+
+/// NXS-478: carrying on a run discards the member of the run that stopped, with the changes it
+/// wrote that never reached the device, and that is safe: the run carries on from the `last` the
+/// device holds, read through the new member, so the replay writes those ops again from v1's log,
+/// which stays.
+#[test]
+fn a_carried_run_resumes_from_what_the_device_holds_not_from_what_the_discarded_member_wrote() {
+    let base = scratch("migration-run-carried-discarded");
+    let data = data_dir(&base.join("data"));
+    let repo = base.join("repo");
+    block_on(init(&repo, &data, keys(&data))).unwrap();
+    let mut first = block_on(begin(&repo, &data, keys(&data), begin_run("run-1"))).unwrap();
+    let id = first.run().to_owned();
+    let mut moved = replay::MovedTickets::default();
+    block_on(replay::write(first.writer(), &mut moved, no_effect(&id, 0))).unwrap();
+    block_on(settle(&mut first.writer)).unwrap();
+    let written = block_on(written(first.writer(), &id)).unwrap();
+    block_on(received(&mut first.device, &id, &written, WAIT)).unwrap();
+    block_on(first.device.db().sync().pause());
+    block_on(replay::write(first.writer(), &mut moved, no_effect(&id, 1))).unwrap();
+    block_on(settle(&mut first.writer)).unwrap();
+    let stopped = first.member().member.clone();
+    drop(first);
+
+    let carried = block_on(carry_on(
+        &repo,
+        &data,
+        keys(&data),
+        CarryOn {
+            name: "run-2".to_owned(),
+            run: id.clone(),
+            stopped,
+            workspace: WORKSPACE.to_owned(),
+        },
+    ))
+    .unwrap();
+
+    assert!(
+        !data.migration("run-1").unwrap().exists(),
+        "the stopped member is discarded"
+    );
+    let resumed = block_on(replay::resume(carried.writer(), &id)).unwrap();
+    assert_eq!(
+        resumed.last,
+        Some(0),
+        "the run carries on after the last op the device holds, so op 1 is written again"
+    );
+    assert_eq!(block_on(replay::records(carried.writer(), &id)).unwrap().len(), 1);
+}
