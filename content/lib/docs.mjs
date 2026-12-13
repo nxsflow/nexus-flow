@@ -86,12 +86,20 @@ export const BUILDING_BLOCKS = [
     module: "nxs",
     dir: ["content", "guides", "nxs"],
     title: { en: "nxs", de: "nxs" },
-    order: ["getting-started"],
+    order: ["getting-started", "tickets", "goals"],
     documents: [],
     summaries: {
       "getting-started": {
         en: "Install nxs, give a repository its space with nxs init, sign in, and start every session with nxs prime.",
         de: "nxs installieren, einem Repository mit nxs init seinen Space geben, anmelden und jede Session mit nxs prime beginnen.",
+      },
+      tickets: {
+        en: "Create tickets with nxs ticket, link them, label them, list and show them, work one through to main, and close it.",
+        de: "Tickets mit nxs ticket anlegen, verknüpfen, mit Labels versehen, auflisten und anzeigen, eines bis auf main bringen und schließen.",
+      },
+      goals: {
+        en: "Add goals with nxs goal, put the goals in focus in order, link the tickets that serve them, and mark a goal reached.",
+        de: "Ziele mit nxs goal anlegen, die Ziele im Fokus ordnen, die Tickets verknüpfen, die ihnen dienen, und ein Ziel als erreicht markieren.",
       },
     },
   },
