@@ -86,12 +86,20 @@ export const BUILDING_BLOCKS = [
     module: "nxs",
     dir: ["content", "guides", "nxs"],
     title: { en: "nxs", de: "nxs" },
-    order: ["getting-started"],
+    order: ["getting-started", "decisions", "genesis"],
     documents: [],
     summaries: {
       "getting-started": {
         en: "Install nxs, give a repository its space with nxs init, sign in, and start every session with nxs prime.",
         de: "nxs installieren, einem Repository mit nxs init seinen Space geben, anmelden und jede Session mit nxs prime beginnen.",
+      },
+      decisions: {
+        en: "Record a decision with nxs decision add, read the rules in force, and supersede or withdraw a decision without ever editing it.",
+        de: "Eine Entscheidung mit nxs decision add festhalten, die geltenden Regeln lesen und eine Entscheidung ersetzen oder zurücknehmen, ohne sie je zu ändern.",
+      },
+      genesis: {
+        en: "Create factory/GENESIS.md with nxs genesis create, mark the rules on what comes back to the owner, and keep a copy in the space with nxs genesis copy.",
+        de: "factory/GENESIS.md mit nxs genesis create anlegen, die Regeln markieren, was zum Owner zurückkommt, und mit nxs genesis copy eine Kopie im Space halten.",
       },
     },
   },
