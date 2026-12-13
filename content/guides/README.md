@@ -37,11 +37,18 @@ A fence opened with ` ```console ` is run; the rules are in the header of
   page creates is `ka.1`, the next `ka.2`, and the first goal in the coordination space `ka.1`;
   a later command names them by these keys.
 - `[..]` in the output stands for any text within a line, such as an id or a version; a line `...`
-  stands for any number of lines.
+  stands for any number of lines. `[$name]` matches the same way and binds the text to `name`;
+  `$name` in a later command of the page stands for it, as for the id `nxs space
+  create-coordination` prints and `nxs space join-coordination` takes.
 - Show only commands that exist on `main`. Prefer `--md`: it prints the same in a terminal and in
   the test, where the terminal's pretty view is not available.
 - German pages translate the prose, not the console blocks: both locales show the same commands
   and the same output, and the test checks they do.
+
+A page that needs a file, such as the note `nxs status write` reads, writes it with a fence whose
+info string names it, ` ```json file=note.json `: the test writes the fence's lines to that file in
+the working directory at that point of the page, with each `$name` replaced as in a command, and
+the reader sees the file in full.
 
 A command that cannot run in the test, such as the install line, goes into a fence of another
 language (` ```sh `). Such a fence must not hold a line that starts with `$ ` or `nxs `, so that no

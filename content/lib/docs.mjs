@@ -86,7 +86,7 @@ export const BUILDING_BLOCKS = [
     module: "nxs",
     dir: ["content", "guides", "nxs"],
     title: { en: "nxs", de: "nxs" },
-    order: ["getting-started", "tickets", "goals", "decisions", "genesis"],
+    order: ["getting-started", "tickets", "goals", "decisions", "genesis", "requests", "status"],
     documents: [],
     summaries: {
       "getting-started": {
@@ -108,6 +108,14 @@ export const BUILDING_BLOCKS = [
       genesis: {
         en: "Create factory/GENESIS.md with nxs genesis create, mark the rules on what comes back to the owner, and keep a copy in the space with nxs genesis copy.",
         de: "factory/GENESIS.md mit nxs genesis create anlegen, die Regeln markieren, was zum Owner zurückkommt, und mit nxs genesis copy eine Kopie im Space halten.",
+      },
+      requests: {
+        en: "Group repositories in a coordination space and ask another repository for work with nxs request: create, accept, link, done, decline and reopen.",
+        de: "Repositories in einem Koordinations-Space gruppieren und mit nxs request ein anderes Repository um Arbeit bitten: anlegen, annehmen, verknüpfen, erledigen, ablehnen und wieder öffnen.",
+      },
+      status: {
+        en: "Write the daily status note with nxs status draft and write, read it with list and show, and see what waits for the owner with waiting.",
+        de: "Die tägliche Statusnotiz mit nxs status draft und write schreiben, mit list und show lesen und mit waiting sehen, was auf den Owner wartet.",
       },
     },
   },

@@ -26,7 +26,13 @@
 //!   `cd <dir>` changes the working directory for the rest of the page.
 //! - The output is compared line by line, with trailing spaces dropped and the scratch `$HOME`
 //!   written as `~`. In the shown output, `[..]` stands for any text within one line (an id, a
-//!   time), and a line `...` for any number of lines.
+//!   time), and a line `...` for any number of lines. `[$name]` matches as `[..]` does and binds
+//!   the text to `name`; once bound, it matches only that text, and `$name` in a later command
+//!   of the page stands for it (the coordination space's id, a request's key).
+//! - A fence whose info string holds `file=<name>`, such as ```` ```json file=note.json ````, is
+//!   not run: its lines are written to `<name>` in the working directory, at that point of the
+//!   page, so a later command can read the file (`nxs status write note.json`), with each
+//!   `$name` replaced as in a command. Both locales must write the same files.
 //! - A command outside a console block is never run, so a fence of another language (`sh`, the
 //!   install line) must not hold a line that starts with `$ ` or `nxs `.
 
@@ -34,6 +40,7 @@ mod common;
 #[path = "common/manufaktio.rs"]
 mod manufaktio;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -67,6 +74,9 @@ fn guide_tree() -> PathBuf {
 struct Step {
     line: usize,
     command: String,
+    /// For a fence opened with `file=<name>`: the file the step writes, with `output` as its
+    /// lines, instead of running a command.
+    file: Option<String>,
     output: Vec<String>,
 }
 
@@ -79,17 +89,38 @@ fn steps(page: &str) -> Result<Vec<Step>, String> {
         let trimmed = line.trim_start();
         if let Some(info) = trimmed.strip_prefix("```") {
             fence = match fence {
-                None => Some(info.trim().to_owned()),
+                None => {
+                    let file = info
+                        .split_whitespace()
+                        .find_map(|w| w.strip_prefix("file="));
+                    if let Some(name) = file {
+                        steps.push(Step {
+                            line: i + 1,
+                            command: String::new(),
+                            file: Some(name.to_owned()),
+                            output: Vec::new(),
+                        });
+                        Some("file".to_owned())
+                    } else {
+                        Some(info.trim().to_owned())
+                    }
+                }
                 Some(_) => None,
             };
             continue;
         }
         match fence.as_deref() {
+            Some("file") => {
+                if let Some(step) = steps.last_mut() {
+                    step.output.push(line.trim_end().to_owned());
+                }
+            }
             Some("console") => {
                 if let Some(command) = line.strip_prefix("$ ") {
                     steps.push(Step {
                         line: i + 1,
                         command: command.trim().to_owned(),
+                        file: None,
                         output: Vec::new(),
                     });
                 } else if let Some(step) = steps.last_mut() {
@@ -142,37 +173,112 @@ fn words(command: &str) -> Vec<String> {
     words
 }
 
-/// Whether `actual` is what `shown` shows: `[..]` matches any text within a line.
-fn line_matches(shown: &str, actual: &str) -> bool {
-    let mut parts = shown.split("[..]");
-    let first = parts.next().unwrap_or("");
-    let Some(mut rest) = actual.strip_prefix(first) else {
-        return false;
-    };
-    let parts: Vec<&str> = parts.collect();
-    for (i, part) in parts.iter().enumerate() {
-        if i == parts.len() - 1 {
-            return rest.ends_with(part);
+/// The texts the named wildcards of a page bound so far, by name.
+type Vars = BTreeMap<String, String>;
+
+/// `shown` cut at its wildcards: the literal texts, and between each two the wildcard's name,
+/// `None` for `[..]`. A name `vars` already holds is its text, so it is part of a literal.
+fn pieces(shown: &str, vars: &Vars) -> (Vec<String>, Vec<Option<String>>) {
+    let mut literals = vec![String::new()];
+    let mut names = Vec::new();
+    let mut rest = shown;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("[..]") {
+            names.push(None);
+            literals.push(String::new());
+            rest = after;
+            continue;
         }
-        match rest.find(part) {
-            Some(at) => rest = &rest[at + part.len()..],
-            None => return false,
+        if let Some(after) = rest.strip_prefix("[$") {
+            let len = after
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(after.len());
+            if len > 0 && after[len..].starts_with(']') {
+                let name = &after[..len];
+                match vars.get(name) {
+                    Some(text) => literals.last_mut().unwrap().push_str(text),
+                    None => {
+                        names.push(Some(name.to_owned()));
+                        literals.push(String::new());
+                    }
+                }
+                rest = &after[len + 1..];
+                continue;
+            }
         }
+        let c = rest.chars().next().unwrap();
+        literals.last_mut().unwrap().push(c);
+        rest = &rest[c.len_utf8()..];
     }
-    rest.is_empty()
+    (literals, names)
 }
 
-/// Whether the lines `actual` are what `shown` shows: a line `...` matches any number of lines.
-fn lines_match(shown: &[String], actual: &[String]) -> bool {
-    match shown.split_first() {
-        None => actual.is_empty(),
-        Some((first, rest)) if first == "..." => {
-            (0..=actual.len()).any(|skip| lines_match(rest, &actual[skip..]))
+/// What `actual` binds if it is what `shown` shows, else `None`: `[..]` matches any text within
+/// a line, and `[$name]` too, binding it to `name`, or only the text `name` holds once bound.
+fn line_captures(shown: &str, actual: &str, vars: &Vars) -> Option<Vars> {
+    let (literals, names) = pieces(shown, vars);
+    let mut bound = vars.clone();
+    let mut rest = actual.strip_prefix(literals[0].as_str())?;
+    for (i, name) in names.iter().enumerate() {
+        let next = literals[i + 1].as_str();
+        let at = if i == names.len() - 1 {
+            rest.strip_suffix(next)?.len()
+        } else {
+            rest.find(next)?
+        };
+        if let Some(name) = name {
+            bound.insert(name.clone(), rest[..at].to_owned());
         }
-        Some((first, rest)) => actual
-            .split_first()
-            .is_some_and(|(a, more)| line_matches(first, a) && lines_match(rest, more)),
+        rest = &rest[at + next.len()..];
     }
+    rest.is_empty().then_some(bound)
+}
+
+/// What the lines `actual` bind if they are what `shown` shows: a line `...` matches any number
+/// of lines.
+fn captures(shown: &[String], actual: &[String], vars: &Vars) -> Option<Vars> {
+    match shown.split_first() {
+        None => actual.is_empty().then(|| vars.clone()),
+        Some((first, rest)) if first == "..." => {
+            (0..=actual.len()).find_map(|skip| captures(rest, &actual[skip..], vars))
+        }
+        Some((first, rest)) => {
+            let (a, more) = actual.split_first()?;
+            let bound = line_captures(first, a, vars)?;
+            captures(rest, more, &bound)
+        }
+    }
+}
+
+/// Whether `actual` is what `shown` shows.
+fn line_matches(shown: &str, actual: &str) -> bool {
+    line_captures(shown, actual, &Vars::new()).is_some()
+}
+
+/// Whether the lines `actual` are what `shown` shows.
+fn lines_match(shown: &[String], actual: &[String]) -> bool {
+    captures(shown, actual, &Vars::new()).is_some()
+}
+
+/// `command` with each `$name` replaced by the text the page bound to `name`.
+fn expand(command: &str, vars: &Vars) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = command;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let len = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(after.len());
+        let name = &after[..len];
+        let text = vars
+            .get(name)
+            .ok_or_else(|| format!("${name} is not bound by an earlier output"))?;
+        out.push_str(text);
+        rest = &after[len..];
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// The fresh world one page runs in.
@@ -211,6 +317,15 @@ impl World {
         .unwrap();
         let keys = DeviceKeys::File(self.base.join("keys").join("device.keys"));
         Options { data, keys }
+    }
+
+    /// Writes the file of a file step into the working directory, one line per output line, with
+    /// each `$name` replaced by the text the page bound to it.
+    fn write(&self, step: &Step, vars: &Vars) -> Result<(), String> {
+        let name = step.file.as_deref().ok_or("not a file step")?;
+        let mut text = expand(&step.output.join("\n"), vars)?;
+        text.push('\n');
+        fs::write(self.cwd.join(name), text).map_err(|e| format!("{name}: {e}"))
     }
 
     /// Gives the device's member the tag [`TAG`] in every space it is a member of, through `nxs
@@ -336,9 +451,24 @@ fn check_page(locale: &str, name: &str, text: &str) -> Vec<String> {
     };
     let mut world = World::new(&format!("guide-{locale}-{name}"));
     let mut problems = Vec::new();
+    let mut vars = Vars::new();
     for step in &steps {
+        if step.file.is_some() {
+            if let Err(e) = world.write(step, &vars) {
+                problems.push(format!("{place}:{}: {e}", step.line));
+                break;
+            }
+            continue;
+        }
         let where_ = format!("{place}:{} `{}`", step.line, step.command);
-        match world.run(&step.command) {
+        let command = match expand(&step.command, &vars) {
+            Ok(command) => command,
+            Err(e) => {
+                problems.push(format!("{where_}: {e}"));
+                break;
+            }
+        };
+        match world.run(&command) {
             Err(e) => {
                 problems.push(format!("{where_}: {e}"));
                 break;
@@ -348,7 +478,9 @@ fn check_page(locale: &str, name: &str, text: &str) -> Vec<String> {
                     problems.push(format!("{where_}: exit {code}\n{}", actual.join("\n")));
                     break;
                 }
-                if !lines_match(&step.output, &actual) {
+                if let Some(bound) = captures(&step.output, &actual, &vars) {
+                    vars = bound;
+                } else {
                     problems.push(format!(
                         "{where_}: the page shows\n{}\n--- nxs printed\n{}",
                         step.output.join("\n"),
@@ -385,7 +517,7 @@ fn every_locale_shows_the_same_console_blocks() {
         for ((name, a), (_, b)) in en.iter().zip(&other) {
             let strip = |s: Vec<Step>| {
                 s.into_iter()
-                    .map(|s| (s.command, s.output))
+                    .map(|s| (s.command, s.file, s.output))
                     .collect::<Vec<_>>()
             };
             assert_eq!(
@@ -405,6 +537,52 @@ fn a_console_block_parses_into_its_commands_and_their_output() {
     assert_eq!(parsed[0].command, "nxs init --md");
     assert_eq!(parsed[0].output, vec!["line one".to_owned(), String::new()]);
     assert_eq!(parsed[1].output, vec!["b".to_owned()]);
+}
+
+#[test]
+fn a_fence_with_a_file_name_becomes_a_step_that_writes_the_file() {
+    let page =
+        "```json file=note.json\n{\n  \"a\": 1\n}\n```\n\n```console\n$ cat note.json\n{\n```\n";
+    let parsed = steps(page).unwrap();
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].file.as_deref(), Some("note.json"));
+    assert_eq!(parsed[0].output, vec!["{", "  \"a\": 1", "}"]);
+    assert_eq!(parsed[1].file, None);
+    assert_eq!(parsed[1].command, "cat note.json");
+}
+
+#[test]
+fn a_file_step_writes_its_lines_into_the_working_directory() {
+    let world = World::new("guide-file-step");
+    let step = Step {
+        line: 1,
+        command: String::new(),
+        file: Some("note.json".to_owned()),
+        output: vec!["{".to_owned(), "}".to_owned()],
+    };
+    world.write(&step, &Vars::new()).unwrap();
+    assert_eq!(
+        fs::read_to_string(world.cwd.join("note.json")).unwrap(),
+        "{\n}\n"
+    );
+}
+
+#[test]
+fn a_file_step_uses_the_text_a_name_bound() {
+    let world = World::new("guide-file-step-vars");
+    let step = Step {
+        line: 1,
+        command: String::new(),
+        file: Some("note.json".to_owned()),
+        output: vec![r#"{ "label": "$question" }"#.to_owned()],
+    };
+    let mut vars = Vars::new();
+    vars.insert("question".to_owned(), "ka.1".to_owned());
+    world.write(&step, &vars).unwrap();
+    assert_eq!(
+        fs::read_to_string(world.cwd.join("note.json")).unwrap(),
+        "{ \"label\": \"ka.1\" }\n"
+    );
 }
 
 #[test]
@@ -435,6 +613,36 @@ fn words_follow_quotes() {
         vec!["git", "commit", "-m", "first commit", "-q"]
     );
     assert_eq!(words("nxs  init"), vec!["nxs", "init"]);
+}
+
+#[test]
+fn a_named_wildcard_binds_the_text_it_matches() {
+    let lines = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let none = Vars::new();
+    let bound = captures(
+        &lines(&["- created `[$space]` for [..]", "...", "key [$key]."]),
+        &lines(&["- created `0123` for app", "x", "key ka.1."]),
+        &none,
+    )
+    .unwrap();
+    assert_eq!(bound["space"], "0123");
+    assert_eq!(bound["key"], "ka.1");
+    // Once bound, a name matches only its own text.
+    assert!(captures(&lines(&["`[$space]`"]), &lines(&["`0123`"]), &bound).is_some());
+    assert!(captures(&lines(&["`[$space]`"]), &lines(&["`9999`"]), &bound).is_none());
+}
+
+#[test]
+fn a_command_uses_the_text_a_name_bound() {
+    let mut vars = Vars::new();
+    vars.insert("space".to_owned(), "0123".to_owned());
+    assert_eq!(
+        expand("nxs space join-coordination $space --md", &vars).unwrap(),
+        "nxs space join-coordination 0123 --md"
+    );
+    assert!(expand("nxs request show $key", &vars)
+        .unwrap_err()
+        .contains("$key"));
 }
 
 #[test]

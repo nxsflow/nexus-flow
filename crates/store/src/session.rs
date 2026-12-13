@@ -30,11 +30,12 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use nocentraldb::{Db, DeleteDatabase, ErrorCode, OpenOptions, Role, Space};
+use nocentraldb::{Db, OpenOptions, Role, Space};
 
-use crate::clock::{self, Instant};
+use crate::clock;
 use crate::data_dir::DataDir;
 use crate::id::{SessionId, SpaceId};
+use crate::member_delete::{self, NotDeleted};
 use crate::member_select::SessionFiles;
 use crate::model;
 use crate::open::InitError;
@@ -486,37 +487,21 @@ async fn finish(
     Ok(dropped)
 }
 
-/// How long [`delete`] waits for a dropped handle of the database to close.
-const CLOSING: Duration = Duration::from_secs(2);
-
 /// Deletes the closed session database of `files`, with its keys and its folder. The database
 /// and its key file go through NoCentralDB's delete-database call. Unless `discard`, it never
-/// discards: it refuses with `invalidValue` a database that reached a relay and holds changes no
-/// relay confirmed, or one that is still open, and then nothing is deleted (NXS-475). With
-/// `discard`, which only an end that drops the refused changes passes once the member has no
-/// other change no relay confirmed, it deletes them (NXS-477).
+/// discards: it refuses a database that reached a relay and holds changes no relay confirmed, or
+/// one that is still open, and then nothing is deleted (NXS-475). With `discard`, which only an end
+/// that drops the refused changes passes once the member has no other change no relay confirmed,
+/// it deletes them (NXS-477).
 async fn delete(files: &SessionFiles, discard: bool) -> Result<(), SessionError> {
-    let options = DeleteDatabase {
-        discard_unconfirmed: discard,
-        key_file: Some(files.keys.clone()),
+    let deleted = match discard {
+        false => member_delete::delete(&files.database, &files.keys).await,
+        true => member_delete::delete_discarding(&files.database, &files.keys).await,
     };
-    let deadline = Instant::now() + CLOSING;
-    loop {
-        match nocentraldb::delete_database_with(&files.database, options.clone()).await {
-            Ok(()) => break,
-            // A handle that was dropped can still be closing while its sync stops (NXS-431);
-            // the SDK refuses an open database with the same code, so the refusal is retried.
-            Err(e) if e.code() == ErrorCode::InvalidValue && Instant::now() < deadline => {
-                clock::sleep(sync::POLL).await
-            }
-            Err(e) if e.code() == ErrorCode::InvalidValue => {
-                return Err(SessionError::NotDeleted {
-                    message: e.to_string(),
-                })
-            }
-            Err(e) => return Err(InitError::from(e).into()),
-        }
-    }
+    deleted.map_err(|e| match e {
+        NotDeleted::Refused(message) => SessionError::NotDeleted { message },
+        NotDeleted::Failed(e) => InitError::from(e).into(),
+    })?;
     fs::remove_dir_all(&files.folder).map_err(|error| InitError::DataDir {
         path: files.folder.clone(),
         error,

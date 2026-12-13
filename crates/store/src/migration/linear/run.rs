@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ncdb_relay_server::local::TestRelay;
 
@@ -81,8 +81,18 @@ impl ImportRun {
 
     /// Ends the import: waits until the relay confirmed every change the member wrote and the
     /// device holds the tickets of `identifiers` as the member holds them, then removes the
-    /// member and stops the relay.
+    /// member and stops the relay. A device that does not hold them in time fails the import and
+    /// keeps the member and its database, and the next import of the same source discards it.
     pub async fn end(self, identifiers: &[String]) -> Result<(), ImportRunError> {
+        self.end_within(identifiers, WAIT).await
+    }
+
+    /// [`ImportRun::end`], waiting at most `wait` for the device to receive.
+    async fn end_within(
+        self,
+        identifiers: &[String],
+        wait: Duration,
+    ) -> Result<(), ImportRunError> {
         let ImportRun {
             mut writer,
             mut device,
@@ -92,23 +102,32 @@ impl ImportRun {
         settle(&mut writer).await?;
         let written = held(&writer, identifiers, &[], &member.tag).await?.tickets;
         drop(writer);
-        let received = receive(&mut device, identifiers, &member.tag, &written).await;
-        let removed = member::remove(&device, &member).await;
+        let received = receive(&mut device, identifiers, &member.tag, &written, wait).await;
+        // A device that did not receive keeps the member: its database holds the only copy of
+        // what it wrote, which the next import of the source discards and writes again (NXS-478).
+        let removed = match received {
+            Ok(()) => member::remove(&device, &member).await,
+            Err(e) => {
+                drop(device);
+                drop(relay);
+                return Err(e);
+            }
+        };
         drop(device);
         drop(relay);
-        received?;
         Ok(removed?)
     }
 }
 
-/// Waits, at most [`WAIT`], until the device has folded what the relay holds and holds `written`.
+/// Waits, at most `wait`, until the device has folded what the relay holds and holds `written`.
 async fn receive(
     device: &mut Opened,
     identifiers: &[String],
     tag: &str,
     written: &std::collections::BTreeMap<String, HeldTicket>,
+    wait: Duration,
 ) -> Result<(), ImportRunError> {
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + wait;
     loop {
         let behind = sync::behind(device).await.map_err(RunError::from)?;
         let holds = held(device, identifiers, &[], tag).await?.tickets == *written;
