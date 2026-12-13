@@ -57,6 +57,10 @@ pub enum MigrationMemberError {
     Member(MemberError),
     /// Its folder could not be created or deleted, or its database could not be opened.
     Open(InitError),
+    /// NoCentralDB's delete-database call refused to delete its database: it holds changes no
+    /// relay confirmed, or it is still open. Its database and keys are kept; `message` is the
+    /// SDK's (NXS-478).
+    NotDeleted { message: String },
 }
 
 impl fmt::Display for MigrationMemberError {
@@ -64,6 +68,10 @@ impl fmt::Display for MigrationMemberError {
         match self {
             MigrationMemberError::Member(e) => e.fmt(f),
             MigrationMemberError::Open(e) => e.fmt(f),
+            MigrationMemberError::NotDeleted { message } => write!(
+                f,
+                "the migration member's database and keys are kept: NoCentralDB refused to delete them, since they hold unconfirmed changes or the database is still open: {message}"
+            ),
         }
     }
 }

@@ -7,6 +7,7 @@ use super::begin;
 use crate::members::tests::{block_on, Repo, DEVICE_TAG};
 use crate::members::{self, MemberKind};
 use crate::migration::linear::{create, held, NewTicket};
+use crate::migration::member::MigrationMemberError;
 use crate::migration::replay::Field;
 use crate::tickets::keys::TICKETS;
 
@@ -138,4 +139,44 @@ fn an_import_whose_device_did_not_receive_keeps_its_member_and_the_rerun_imports
     assert_eq!(held.tickets["NXS-1"].key, "lx.1");
     let listed = block_on(members::list(&device)).unwrap();
     assert!(listed.iter().all(|m| m.member != kept));
+}
+
+/// NXS-478: removing an import's member deletes its database through NoCentralDB, which never
+/// discards: a database that reached the relay and holds a write no relay confirmed is refused
+/// and kept with its keys.
+#[test]
+fn removing_a_member_whose_write_no_relay_confirmed_keeps_its_database() {
+    let repo = Repo::new("linear-run-unconfirmed");
+    let run = block_on(begin(
+        &repo.repo(),
+        &repo.data,
+        crate::members::tests::keys(&repo.data),
+        "linear-1",
+        "linear:NXS",
+        "lx",
+    ))
+    .unwrap();
+    block_on(run.writer.db().sync().pause());
+    block_on(create(run.writer(), &new_ticket("NXS-1", "lx.1"))).unwrap();
+    let super::ImportRun {
+        writer,
+        device,
+        member,
+        relay,
+    } = run;
+    drop(writer);
+
+    let removed = block_on(crate::migration::member::remove(&device, &member));
+
+    assert!(
+        matches!(removed, Err(MigrationMemberError::NotDeleted { .. })),
+        "not refused: {removed:?}"
+    );
+    let folder = repo.data.migration("linear-1").unwrap();
+    assert!(
+        folder.join("db").is_dir() && folder.join("member.keys").is_file(),
+        "the member's database and keys are kept"
+    );
+    drop(device);
+    drop(relay);
 }
