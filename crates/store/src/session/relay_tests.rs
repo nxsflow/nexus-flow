@@ -341,7 +341,7 @@ fn the_delete_keeps_a_database_whose_writes_no_relay_confirmed() {
     drop(opened);
     let files = SessionFiles::of(&f.agents, &f.coder);
 
-    let refused = block_on(delete(&files));
+    let refused = block_on(delete(&files, false));
 
     let message = refused.expect_err("deleted").to_string();
     assert!(message.contains("confirmed"), "{message}");
@@ -360,7 +360,7 @@ fn a_delete_the_sdk_refuses_is_a_named_session_error() {
     drop(opened);
     let files = SessionFiles::of(&f.agents, &f.coder);
 
-    let refused = block_on(delete(&files));
+    let refused = block_on(delete(&files, false));
 
     let Err(SessionError::NotDeleted { .. }) = &refused else {
         panic!("not a named refusal: {refused:?}");
