@@ -326,7 +326,7 @@ fn dispatch(
         }
         Command::Session(command) => {
             let ask = cmd::session::Ask { person, stdin, out };
-            cmd::session::run(dir, options, command, ask).map(|r| (format.render(&r), 0))
+            cmd::session::run(dir, host, options, command, ask).map(|r| (format.render(&r), 0))
         }
         Command::Sync(args) => {
             return match cmd::sync::run(dir, host, options, args) {

@@ -8,14 +8,17 @@
 //! relay = "wss://relay.example.org"   # optional: without it the database is in island mode
 //! synced_at = 1795000000              # optional: seconds since the Unix epoch
 //!
-//! [manufaktio]                        # only on a device signed in to manufakt.io; without a
+//! [manufaktio]                        # only on a member signed in to manufakt.io; without a
 //! stage = "prod"                      # relay above, it syncs through the stage's (RFC 0001)
 //! sign_in = "required"                # optional: what the last renewal of its relay token found
+//! signed_in_until = 1795043200        # a session's only: when its sign-in ends (RFC 0011)
 //! ```
 //!
 //! The SDK reports no time of the last sync, so nxs records `synced_at` itself (NEX-102). Its
 //! relay function records `sign_in` after each renewal, so `nxs sync --status` reports it without
-//! the network ("When the sign-in lapses"; NXS-403).
+//! the network ("When the sign-in lapses"; NXS-403). A session that signs in with a device code
+//! records when its sign-in ends, 12 hours after the person confirmed it by the session's clock,
+//! in seconds since the Unix epoch, as `synced_at` is (RFC 0011, "The 12-hour cap"; NXS-457).
 
 use std::fmt;
 use std::fs;
@@ -111,13 +114,17 @@ impl SignIn {
     }
 }
 
-/// A device's sign-in to manufakt.io, in `device.toml`'s `[manufaktio]` table.
+/// A member's sign-in to manufakt.io, in the `[manufaktio]` table of `device.toml` or of a
+/// session's `member.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manufaktio {
     /// The stage it signed in to, such as `prod` or `staging`.
     pub stage: String,
     /// What the last renewal found; `None` until one ran.
     pub sign_in: Option<SignIn>,
+    /// When a session's sign-in ends, in seconds since the Unix epoch: `nxs`'s estimate, 12
+    /// hours after the person confirmed it. `None` on a device.
+    pub signed_in_until: Option<u64>,
 }
 
 /// A member's settings: the device's from `device.toml`, a session's from its `member.toml`.
@@ -143,6 +150,12 @@ impl DeviceSettings {
         self.manufaktio
             .as_ref()
             .map(|m| m.sign_in.unwrap_or(SignIn::SignedIn))
+    }
+
+    /// When the member's sign-in to manufakt.io ends, as a session records it; `None` on a device
+    /// and on a member that is not signed in.
+    pub fn signed_in_until(&self) -> Option<u64> {
+        self.manufaktio.as_ref().and_then(|m| m.signed_in_until)
     }
 
     /// Reads the device's settings in `data`; a missing file holds none.
@@ -222,6 +235,10 @@ impl DeviceSettings {
                     Value::String(sign_in.as_str().to_owned()),
                 );
             }
+            if let Some(until) = manufaktio.signed_in_until {
+                let until = i64::try_from(until).unwrap_or(i64::MAX);
+                inner.insert("signed_in_until".to_owned(), Value::Integer(until));
+            }
             table.insert("manufaktio".to_owned(), Value::Table(inner));
         }
         fs::write(file, table.to_string()).map_err(fail)
@@ -232,6 +249,7 @@ impl DeviceSettings {
 fn manufaktio(table: Table) -> Result<Manufaktio, String> {
     let mut stage = None;
     let mut sign_in = None;
+    let mut signed_in_until = None;
     for (key, value) in table {
         match (key.as_str(), value) {
             ("stage", Value::String(name)) => stage = Some(name),
@@ -242,9 +260,21 @@ fn manufaktio(table: Table) -> Result<Manufaktio, String> {
                     _ => return Err("manufaktio.sign_in must be signed_in or required".to_owned()),
                 })
             }
+            ("signed_in_until", Value::Integer(seconds)) if seconds >= 0 => {
+                signed_in_until = Some(seconds as u64)
+            }
+            ("signed_in_until", _) => {
+                return Err(
+                    "manufaktio.signed_in_until must be a whole number of seconds".to_owned(),
+                )
+            }
             (other, _) => return Err(format!("manufaktio.{other} is not a key nxs knows")),
         }
     }
     let stage = stage.ok_or("manufaktio.stage must be a string")?;
-    Ok(Manufaktio { stage, sign_in })
+    Ok(Manufaktio {
+        stage,
+        sign_in,
+        signed_in_until,
+    })
 }

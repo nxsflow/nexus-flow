@@ -64,6 +64,9 @@ pub struct Status {
     /// the last renewal of its relay token recorded; `null` on a member that does not sync
     /// through manufakt.io's relay (NXS-403).
     sign_in: Option<&'static str>,
+    /// When a session's sign-in to manufakt.io ends, in RFC 3339 UTC: `nxs`'s estimate, 12 hours
+    /// after the person confirmed it; `null` on a device and on a session not signed in (RFC 0011).
+    signed_in_until: Option<String>,
     /// This member's changes no relay has confirmed yet.
     unconfirmed: u64,
     /// When a sync last found nothing behind or unconfirmed, in RFC 3339 UTC; `null` until then.
@@ -227,6 +230,7 @@ impl From<SyncStatus> for Status {
             member: status.member,
             relay: status.relay.map(|r| r.to_string()),
             sign_in: status.sign_in.map(|s| s.as_str()),
+            signed_in_until: status.signed_in_until.map(rfc3339),
             unconfirmed: status.unconfirmed,
             synced_at: status.synced_at.map(rfc3339),
             refused: status
@@ -264,6 +268,10 @@ impl Render for Status {
             "required" => "the sign-in to manufakt.io is gone: run `nxs sign-in` again".to_owned(),
             _ => "signed in to manufakt.io".to_owned(),
         });
+        let until = self
+            .signed_in_until
+            .as_ref()
+            .map(|until| format!("the session's sign-in to manufakt.io ends at {until}"));
         let unconfirmed = format!("{} unconfirmed", self.unconfirmed);
         let synced = match &self.synced_at {
             Some(at) => format!("last synced at {at}"),
@@ -285,6 +293,7 @@ impl Render for Status {
         [member, relay]
             .into_iter()
             .chain(sign_in)
+            .chain(until)
             .chain([unconfirmed, synced])
             .chain(refused)
             .map(|line| format!("- {line}\n"))
@@ -298,7 +307,7 @@ impl Render for Status {
 }
 
 /// `seconds` since the Unix epoch as an RFC 3339 time in UTC, to the second.
-fn rfc3339(seconds: u64) -> String {
+pub(crate) fn rfc3339(seconds: u64) -> String {
     let days = seconds / 86_400;
     let rest = seconds % 86_400;
     let (year, month, day) = civil(days);

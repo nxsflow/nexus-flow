@@ -85,6 +85,7 @@ fn the_manufaktio_stage_and_the_last_renewal_are_read_back_from_device_toml() {
         manufaktio: Some(Manufaktio {
             stage: "staging".to_owned(),
             sign_in: Some(SignIn::Required),
+            signed_in_until: None,
         }),
     };
 
@@ -112,5 +113,44 @@ fn a_sign_in_state_nxs_does_not_know_is_refused() {
     let err = DeviceSettings::read(&data).unwrap_err();
 
     assert!(err.to_string().contains("sign_in"), "{err}");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_session_sign_in_keeps_signed_in_until_in_member_toml() {
+    let base = scratch("settings-signed-in-until");
+    let file = base.join("member.toml");
+    let settings = DeviceSettings {
+        relay: Some("wss://sync.staging.manufakt.io/".parse().unwrap()),
+        synced_at: None,
+        manufaktio: Some(Manufaktio {
+            stage: "staging".to_owned(),
+            sign_in: None,
+            signed_in_until: Some(1_797_000_000),
+        }),
+    };
+
+    settings.write_file(&file).unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+
+    assert!(text.contains("signed_in_until = 1797000000"), "{text}");
+    assert_eq!(DeviceSettings::read_file(&file).unwrap(), settings);
+    assert_eq!(settings.signed_in_until(), Some(1_797_000_000));
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn signed_in_until_must_be_a_whole_number_of_seconds() {
+    let base = scratch("settings-signed-in-until-bad");
+    let file = base.join("member.toml");
+    fs::write(
+        &file,
+        "[manufaktio]\nstage = \"prod\"\nsigned_in_until = \"tomorrow\"\n",
+    )
+    .unwrap();
+
+    let err = DeviceSettings::read_file(&file).unwrap_err();
+
+    assert!(err.to_string().contains("signed_in_until"), "{err}");
     fs::remove_dir_all(&base).unwrap();
 }

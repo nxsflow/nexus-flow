@@ -1,0 +1,151 @@
+//! The device authorization grant (RFC 8628) as central-infra's broker offers it to agent
+//! sessions, through its client `nexus-flow-agent` (RFC 0011, "Signing in with a device code";
+//! CEN-72): [`authorize`] asks for a device code with the scope `app:api`, the stage's API as
+//! `resource` and the session's name, and [`poll`] asks the token endpoint once whether the person
+//! confirmed it.
+
+use serde::Deserialize;
+
+use super::broker::{self, BrokerError, Endpoints, Tokens};
+use super::Stage;
+
+/// The broker's public client for agent sessions, on every stage; it has no secret.
+pub const AGENT_CLIENT: &str = "nexus-flow-agent";
+
+/// The only scope `nexus-flow-agent` takes.
+pub const SCOPE: &str = "app:api";
+
+/// The grant type of a poll (RFC 8628, 3.4).
+const DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// The longest session name the broker's confirm page takes, in characters.
+const NAME_LIMIT: usize = 64;
+
+/// What the broker gave for a device authorization request (RFC 8628, 3.2).
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeviceAuthorization {
+    /// The code that turns into tokens once the person confirms; never printed.
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    #[serde(default)]
+    pub verification_uri_complete: Option<String>,
+    /// How long the code lasts, in seconds.
+    pub expires_in: u64,
+    /// How long to wait between two polls, in seconds; 5 when the broker says nothing.
+    #[serde(default)]
+    pub interval: Option<u64>,
+}
+
+/// What one poll found (RFC 8628, 3.5).
+#[derive(Debug, Clone)]
+pub enum Poll {
+    /// The person confirmed: the tokens of the sign-in.
+    Tokens(Tokens),
+    /// `authorization_pending`: poll again.
+    Pending,
+    /// `slow_down`: poll again, five seconds slower.
+    SlowDown,
+    /// `access_denied`: the person cancelled.
+    Denied,
+    /// `expired_token`: the code ended.
+    Expired,
+    /// `invalid_grant`: the person is not a member of manufakt.io.
+    NotAMember,
+}
+
+/// Asks `stage`'s broker for a device code for the session `session_name`.
+pub fn authorize(
+    stage: &Stage,
+    endpoints: &Endpoints,
+    session_name: &str,
+) -> Result<DeviceAuthorization, BrokerError> {
+    let endpoint = endpoints
+        .device_authorization_endpoint
+        .as_deref()
+        .ok_or_else(|| {
+            BrokerError::Unreachable("the broker offers no device authorization grant".to_owned())
+        })?;
+    let form = [
+        ("client_id", AGENT_CLIENT),
+        ("scope", SCOPE),
+        ("resource", stage.resource.as_str()),
+        ("session_name", session_name),
+    ];
+    match ureq::post(endpoint).send_form(&form) {
+        Ok(response) => super::json(response).map_err(BrokerError::Unreachable),
+        Err(ureq::Error::Status(400 | 401, response)) => {
+            let body: serde_json::Value = super::json(response).unwrap_or_default();
+            let error = body["error"].as_str().unwrap_or("refused").to_owned();
+            Err(BrokerError::Refused(error))
+        }
+        Err(e) => Err(BrokerError::Unreachable(e.to_string())),
+    }
+}
+
+/// Asks the token endpoint once whether the person confirmed `device_code`. An OAuth error this
+/// grant does not name is [`BrokerError::Refused`].
+pub fn poll(endpoints: &Endpoints, device_code: &str) -> Result<Poll, BrokerError> {
+    let form = [
+        ("grant_type", DEVICE_CODE),
+        ("device_code", device_code),
+        ("client_id", AGENT_CLIENT),
+    ];
+    match broker::token(endpoints, &form) {
+        Ok(tokens) if tokens.refresh_token.is_some() => Ok(Poll::Tokens(tokens)),
+        Ok(_) => Err(BrokerError::Refused(
+            "the broker granted no refresh token".to_owned(),
+        )),
+        Err(BrokerError::Refused(error)) => match error.as_str() {
+            "authorization_pending" => Ok(Poll::Pending),
+            "slow_down" => Ok(Poll::SlowDown),
+            "access_denied" => Ok(Poll::Denied),
+            "expired_token" => Ok(Poll::Expired),
+            "invalid_grant" => Ok(Poll::NotAMember),
+            _ => Err(BrokerError::Refused(error)),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+/// The name the broker's confirm page shows for a session: `nxs session <role>[ <ticket>] on
+/// <host>`, without control characters, cut to the broker's 64 characters.
+pub fn session_name(role: Option<&str>, ticket: Option<&str>, host: &str) -> String {
+    let name = [Some("nxs session"), role, ticket, Some("on"), Some(host)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    name.chars()
+        .filter(|c| !c.is_control())
+        .take(NAME_LIMIT)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_name;
+
+    #[test]
+    fn a_session_name_names_the_role_the_ticket_and_the_host() {
+        assert_eq!(
+            session_name(Some("coder"), Some("NXS-42"), "runner-7f3a"),
+            "nxs session coder NXS-42 on runner-7f3a"
+        );
+        assert_eq!(
+            session_name(Some("pm"), None, "runner-7f3a"),
+            "nxs session pm on runner-7f3a"
+        );
+        assert_eq!(session_name(None, None, "box"), "nxs session on box");
+    }
+
+    #[test]
+    fn a_session_name_loses_its_control_characters_and_is_cut_to_64() {
+        assert_eq!(
+            session_name(Some("co\u{7}der"), None, "host\nname"),
+            "nxs session coder on hostname"
+        );
+        let long = "h".repeat(100);
+        assert_eq!(session_name(Some("pm"), None, &long).chars().count(), 64);
+    }
+}

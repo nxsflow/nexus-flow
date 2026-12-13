@@ -1,0 +1,421 @@
+//! `nxs sign-in --device [--stage prod|staging]` and `nxs sign-in --device --wait [--timeout
+//! <seconds>]` (RFC 0011, "Signing in with a device code"; NXS-457): a session in a container
+//! without a browser signs in to manufakt.io through central-infra's broker with the device
+//! authorization grant, as the broker's client `nexus-flow-agent`.
+//!
+//! `--device` asks for a code, keeps the device code in the session's `sign-in.keys`, and prints
+//! the user code and the page where the person confirms it, at once: an agent's tool shows a
+//! command's output only when it ends, and the person must see the code while the wait runs. A
+//! second `--device` replaces a code that still waits; over a sign-in, it first revokes the old
+//! refresh token, best effort, and `previous_revoked` says whether the broker took it (`null`
+//! when there was no sign-in to replace), so a replaced grant frees its slot at once.
+//!
+//! `--wait` polls the token endpoint every `interval` seconds, five seconds slower after each
+//! `slow_down`, until the person confirms, cancels or the code ends, bounded by `--timeout`; a
+//! timeout keeps the code, so a later `--wait` goes on waiting. Once signed in, it keeps the tokens
+//! in `sign-in.keys`, asks the backend for the person's account identity, records the stage and
+//! `signed_in_until` in the session's `member.toml` and sets the session's relay to the stage's.
+//! A session never creates an account, whatever the backend answers.
+//!
+//! `nxs sign-out` and `nxs session end` as a session revoke the sign-in's refresh token at the
+//! broker (RFC 7009) and remove `sign-in.keys` ([`sign_out`], [`revocation`]); a broker that
+//! cannot be reached is no error, and the 12-hour cap ends the grant.
+//!
+//! Both run only as a session: a device signs in with `nxs sign-in` through its browser. A
+//! session whose `member.toml` names a relay other than the stage's is refused with `conflict`,
+//! since a member database syncs through one relay.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use nexus_flow_facade::{
+    clear_session_manufaktio, set_session_manufaktio, DeviceSettings, Engine, Error, InitError,
+    Options, RelayUrl, SessionFiles, SessionId,
+};
+use serde::Serialize;
+
+use crate::block_on::block_on;
+use crate::cmd::sign_in;
+use crate::error::{CliError, Kind};
+use crate::manufaktio::backend;
+use crate::manufaktio::broker::{self, BrokerError, Endpoints};
+use crate::manufaktio::device_code::{self, Poll};
+use crate::manufaktio::session::{seconds, SessionSignIn, SignInFile};
+use crate::manufaktio::{Host, Stage};
+use crate::output::Render;
+
+/// The variable that names the session a command runs as.
+const NXS_SESSION: &str = "NXS_SESSION";
+
+/// How long a sign-in lasts from the person's confirmation: the broker's cap, which it does not
+/// return, so `signed_in_until` is `nxs`'s estimate by the session's clock.
+const CAP: u64 = 12 * 60 * 60;
+
+/// How long to wait between two polls when the broker says nothing, and how much longer after
+/// each `slow_down` (RFC 8628, 3.5).
+const INTERVAL: u64 = 5;
+
+/// What `nxs sign-in --device` prints.
+#[derive(Debug, Serialize)]
+pub struct Waiting {
+    stage: String,
+    session: String,
+    state: &'static str,
+    user_code: String,
+    verification_uri: String,
+    verification_uri_complete: Option<String>,
+    /// When the code ends, in RFC 3339 UTC.
+    expires_at: String,
+    /// Whether the broker took the revocation of the sign-in this code replaces; `null` when it
+    /// replaces none.
+    previous_revoked: Option<bool>,
+}
+
+impl Render for Waiting {
+    fn markdown(&self) -> String {
+        let page = self
+            .verification_uri_complete
+            .as_deref()
+            .unwrap_or(&self.verification_uri);
+        format!(
+            "- session `{}` asks to sign in to manufakt.io's {} stage\n- the person opens {page} and confirms the code `{}` before {}\n- then run `nxs sign-in --device --wait`\n",
+            self.session, self.stage, self.user_code, self.expires_at
+        ) + match self.previous_revoked {
+            Some(true) => "- the sign-in this code replaces is revoked\n",
+            Some(false) => "- the sign-in this code replaces could not be revoked at the broker; it ends at its 12-hour cap\n",
+            None => "",
+        }
+    }
+}
+
+/// What `nxs sign-in --device --wait` prints.
+#[derive(Debug, Serialize)]
+pub struct SignedIn {
+    stage: String,
+    session: String,
+    state: &'static str,
+    /// When the sign-in ends, in RFC 3339 UTC: 12 hours after the confirmation.
+    signed_in_until: String,
+    /// The person's account identity as the backend knows it; `null` when it knows none or its
+    /// answer could not be read.
+    account_identity: Option<String>,
+}
+
+impl Render for SignedIn {
+    fn markdown(&self) -> String {
+        let identity = match &self.account_identity {
+            Some(identity) => format!("- account identity `{identity}`\n"),
+            None => "- manufakt.io knows no account of the person yet\n".to_owned(),
+        };
+        format!(
+            "- session `{}` signed in to manufakt.io's {} stage until {}\n{identity}",
+            self.session, self.stage, self.signed_in_until
+        )
+    }
+}
+
+/// The session a command runs as, and its files in the data directory `options` names.
+struct Session {
+    id: SessionId,
+    files: SessionFiles,
+    sign_in: SessionSignIn,
+}
+
+/// Runs `nxs sign-in --device` in `dir` as the session `NXS_SESSION` names.
+pub fn code(
+    dir: &Path,
+    host: Arc<dyn Host>,
+    options: Options,
+    stage: &str,
+) -> Result<Waiting, CliError> {
+    let session = session(&options)?;
+    let stage = stage_named(host.as_ref(), stage)?;
+    one_relay(&session, &stage)?;
+    let endpoints = broker::discover(&stage).map_err(broker_error)?;
+    let (role, ticket) = role_of(dir, &session);
+    let name = device_code::session_name(role.as_deref(), ticket.as_deref(), &host.host_name());
+    let asked = device_code::authorize(&stage, &endpoints, &name).map_err(broker_error)?;
+    let previous_revoked =
+        revocation(host.as_ref(), &session.sign_in).map(|revocation| revocation.revoke());
+    let expires_at = seconds(host.now()) + asked.expires_in;
+    let file = SignInFile::Waiting {
+        stage: stage.name.clone(),
+        device_code: asked.device_code,
+        expires_at,
+        interval: asked.interval.unwrap_or(INTERVAL),
+    };
+    session.sign_in.write(&file).map_err(io)?;
+    Ok(Waiting {
+        stage: stage.name,
+        session: session.id.to_string(),
+        state: "waiting",
+        user_code: asked.user_code,
+        verification_uri: asked.verification_uri,
+        verification_uri_complete: asked.verification_uri_complete,
+        expires_at: rfc3339(expires_at),
+        previous_revoked,
+    })
+}
+
+/// Runs `nxs sign-in --device --wait` as the session `NXS_SESSION` names.
+pub fn wait(
+    host: Arc<dyn Host>,
+    options: Options,
+    timeout: Option<u64>,
+) -> Result<SignedIn, CliError> {
+    let session = session(&options)?;
+    let Some(SignInFile::Waiting {
+        stage,
+        device_code,
+        expires_at,
+        interval,
+    }) = session.sign_in.read().map_err(io)?
+    else {
+        return Err(expired("no code waits for this session"));
+    };
+    let stage = stage_named(host.as_ref(), &stage)?;
+    one_relay(&session, &stage)?;
+    let endpoints = broker::discover(&stage).map_err(broker_error)?;
+    let deadline = timeout.map(|t| seconds(host.now()) + t);
+    let tokens = poll(
+        host.as_ref(),
+        &session,
+        &endpoints,
+        &device_code,
+        expires_at,
+        interval,
+        deadline,
+    )?;
+    let now = seconds(host.now());
+    let refresh = tokens.refresh_token.clone().unwrap_or_default();
+    session
+        .sign_in
+        .write(&SignInFile::SignedIn {
+            stage: stage.name.clone(),
+            refresh_token: refresh,
+            access_token: tokens.access_token.clone(),
+            access_expires_at: now + tokens.expires_in.unwrap_or(300),
+        })
+        .map_err(io)?;
+    let account_identity = backend::call(
+        &stage,
+        &tokens.access_token,
+        "relayApi.accountIdentity",
+        None,
+    )
+    .ok()
+    .and_then(|answer| sign_in::known(&answer).ok().flatten());
+    let until = now + CAP;
+    let relay: RelayUrl = stage
+        .relay
+        .parse()
+        .map_err(|e: nexus_flow_facade::NotARelayUrl| CliError {
+            kind: Kind::Validation,
+            msg: e.to_string(),
+        })?;
+    set_session_manufaktio(&options, &session.id, &stage.name, &relay, until)?;
+    Ok(SignedIn {
+        stage: stage.name,
+        session: session.id.to_string(),
+        state: "signed_in",
+        signed_in_until: rfc3339(until),
+        account_identity,
+    })
+}
+
+/// Signs the session `NXS_SESSION` names out of manufakt.io: revokes its refresh token where the
+/// broker can be reached, removes `sign-in.keys` and the `[manufaktio]` table of its
+/// `member.toml`, and gives the stage it was signed in to; `None` when it was signed in to none.
+pub fn sign_out(host: &dyn Host, options: &Options) -> Result<Option<String>, CliError> {
+    let session = session(options)?;
+    let settings = DeviceSettings::read_file(&session.files.settings).map_err(Error::from)?;
+    if let Some(revocation) = revocation(host, &session.sign_in) {
+        revocation.revoke();
+    }
+    session.sign_in.remove().map_err(io)?;
+    clear_session_manufaktio(options, &session.id)?;
+    Ok(settings.manufaktio.map(|m| m.stage))
+}
+
+/// The revocation of the session's sign-in, read before `nxs session end` removes its folder;
+/// `None` outside a session and for a session that holds no refresh token.
+pub fn session_revocation(host: &dyn Host, options: &Options) -> Option<Revocation> {
+    let session = session(options).ok()?;
+    revocation(host, &session.sign_in)
+}
+
+/// A refresh token to revoke at its stage's broker.
+pub struct Revocation {
+    stage: Stage,
+    refresh_token: String,
+}
+
+impl Revocation {
+    /// Revokes the refresh token as `nexus-flow-agent`, where the broker can be reached; whether
+    /// the broker took it.
+    pub fn revoke(self) -> bool {
+        broker::discover(&self.stage).is_ok_and(|endpoints| {
+            broker::revoke_as(&endpoints, device_code::AGENT_CLIENT, &self.refresh_token)
+        })
+    }
+}
+
+fn revocation(host: &dyn Host, sign_in: &SessionSignIn) -> Option<Revocation> {
+    match sign_in.read() {
+        Ok(Some(SignInFile::SignedIn {
+            stage,
+            refresh_token,
+            ..
+        })) => Some(Revocation {
+            stage: host.stage(&stage)?,
+            refresh_token,
+        }),
+        _ => None,
+    }
+}
+
+/// Polls until the person confirms `device_code`, and gives the tokens. A code the person
+/// cancelled, that ended, or that the broker refuses for a person who is not a member of
+/// manufakt.io is removed from the sign-in file; a `--timeout` that runs out keeps it.
+fn poll(
+    host: &dyn Host,
+    session: &Session,
+    endpoints: &Endpoints,
+    device_code: &str,
+    expires_at: u64,
+    interval: u64,
+    deadline: Option<u64>,
+) -> Result<broker::Tokens, CliError> {
+    let mut interval = interval;
+    let gone = |e: CliError| {
+        let _ = session.sign_in.remove();
+        e
+    };
+    loop {
+        host.sleep(Duration::from_secs(interval));
+        match device_code::poll(endpoints, device_code).map_err(broker_error)? {
+            Poll::Tokens(tokens) => return Ok(tokens),
+            Poll::Pending => {}
+            Poll::SlowDown => interval += INTERVAL,
+            Poll::Denied => {
+                return Err(gone(CliError {
+                    kind: Kind::SignInDenied,
+                    msg: "the person cancelled the sign-in on the broker's page: run nxs sign-in --device to ask again".to_owned(),
+                }))
+            }
+            Poll::Expired => return Err(gone(expired("the code ended before the person confirmed it"))),
+            Poll::NotAMember => {
+                return Err(gone(CliError {
+                    kind: Kind::Forbidden,
+                    msg: "the broker refused the sign-in: the person who confirmed it is not a member of manufakt.io (manufaktio:member)".to_owned(),
+                }))
+            }
+        }
+        let now = seconds(host.now());
+        if now >= expires_at {
+            return Err(gone(expired(
+                "the code ended before the person confirmed it",
+            )));
+        }
+        if deadline.is_some_and(|d| now >= d) {
+            return Err(CliError {
+                kind: Kind::Timeout,
+                msg: format!(
+                    "the person has not confirmed the code yet; it waits until {}: run nxs sign-in --device --wait again",
+                    rfc3339(expires_at)
+                ),
+            });
+        }
+    }
+}
+
+/// The session `NXS_SESSION` names, running, in the data directory `options` names; outside a
+/// session, `validation`.
+fn session(options: &Options) -> Result<Session, CliError> {
+    let id = std::env::var(NXS_SESSION).ok().filter(|v| !v.is_empty());
+    let Some(id) = id else {
+        return Err(CliError {
+            kind: Kind::Validation,
+            msg: "nxs sign-in --device signs in an agent session, and NXS_SESSION is not set: a device signs in with nxs sign-in through its browser".to_owned(),
+        });
+    };
+    let id: SessionId = id
+        .parse()
+        .map_err(|e: nexus_flow_facade::NotASessionId| CliError {
+            kind: Kind::Validation,
+            msg: format!("{NXS_SESSION}: {e}"),
+        })?;
+    let files = SessionFiles::of(&options.data, &id);
+    if !files.running() {
+        return Err(Error::Open(InitError::NoSession {
+            session: id,
+            folder: files.folder,
+        })
+        .into());
+    }
+    let sign_in = SessionSignIn::in_folder(&files.folder);
+    Ok(Session { id, files, sign_in })
+}
+
+/// Refuses a session whose `member.toml` names a relay other than `stage`'s.
+fn one_relay(session: &Session, stage: &Stage) -> Result<(), CliError> {
+    let settings = DeviceSettings::read_file(&session.files.settings).map_err(Error::from)?;
+    match settings.relay {
+        Some(relay) if relay.as_str() != stage.relay => Err(CliError {
+            kind: Kind::Conflict,
+            msg: format!(
+                "this session syncs through {relay}, and a member database syncs through one relay: manufakt.io's {} stage syncs through {}",
+                stage.name, stage.relay
+            ),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// The role and ticket of the session's role record, for its name on the broker's page; pm's
+/// session, which has no record before it is paired, is `pm`, and a session with neither names
+/// no role.
+fn role_of(dir: &Path, session: &Session) -> (Option<String>, Option<String>) {
+    let record = block_on(Engine::open(dir))
+        .ok()
+        .and_then(|engine| block_on(engine.session_role()).ok().flatten());
+    match record {
+        Some(record) => (Some(record.role), record.ticket_key),
+        None if session.files.is_agent() => (Some("pm".to_owned()), None),
+        None => (None, None),
+    }
+}
+
+fn stage_named(host: &dyn Host, name: &str) -> Result<Stage, CliError> {
+    host.stage(name).ok_or_else(|| CliError {
+        kind: Kind::Validation,
+        msg: format!("{name:?} is not a stage of manufakt.io: use prod or staging"),
+    })
+}
+
+fn expired(why: &str) -> CliError {
+    CliError {
+        kind: Kind::SignInExpired,
+        msg: format!("{why}: run nxs sign-in --device again"),
+    }
+}
+
+fn broker_error(e: BrokerError) -> CliError {
+    CliError {
+        kind: Kind::Io,
+        msg: e.to_string(),
+    }
+}
+
+fn io(e: std::io::Error) -> CliError {
+    CliError {
+        kind: Kind::Io,
+        msg: format!("the session's sign-in file: {e}"),
+    }
+}
+
+/// `seconds` since the Unix epoch as RFC 3339 UTC, to the second.
+fn rfc3339(seconds: u64) -> String {
+    crate::cmd::sync::rfc3339(seconds)
+}

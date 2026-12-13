@@ -20,8 +20,8 @@ mod usage;
 mod wrong_space;
 
 pub use engine::{
-    clear_manufaktio, record_sign_in, set_manufaktio, set_relay, set_relay_from_env,
-    set_session_relay, Engine, Error, Options,
+    clear_manufaktio, clear_session_manufaktio, record_sign_in, set_manufaktio, set_relay,
+    set_relay_from_env, set_session_manufaktio, set_session_relay, Engine, Error, Options,
 };
 pub use init::{init, init_with, Init};
 #[cfg(not(target_arch = "wasm32"))]
@@ -67,7 +67,7 @@ pub use nexus_flow_store::goals::{
     NotAGoalStatus, StatusChange,
 };
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
-pub use nexus_flow_store::member_select::SessionVarError;
+pub use nexus_flow_store::member_select::{SessionFiles, SessionVarError};
 pub use nexus_flow_store::members::prime_block::{
     PrimeBlock, PrimeMode, PrimeTickets, RoleFileError, RoleFileErrorCode,
 };

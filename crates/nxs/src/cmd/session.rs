@@ -36,9 +36,13 @@
 //! and asks again, and ends the session only on `yes`; with `--json` or without a terminal, where
 //! it cannot ask, it needs `--yes` as well, and refuses with `validation` before it opens the
 //! session without it.
+//! A session signed in to manufakt.io with a device code revokes its refresh token once it ended,
+//! whichever way it ended, and its sign-in file goes with its folder (RFC 0011, "Revocation";
+//! NXS-457).
 
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Subcommand;
@@ -50,7 +54,9 @@ use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::cmd::pretty::{fields, short};
+use crate::cmd::sign_in_device;
 use crate::error::{CliError, Kind};
+use crate::manufaktio::Host;
 use crate::output::{Render, Style};
 
 /// The variable that names the session `nxs session end` ends.
@@ -179,6 +185,7 @@ impl Printed {
 /// Runs `nxs session` in `dir`.
 pub fn run(
     dir: &Path,
+    host: Arc<dyn Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: SessionCommand,
     ask: Ask<'_>,
@@ -224,8 +231,15 @@ pub fn run(
         } => {
             require_session("end ends")?;
             let engine = block_on(Engine::open(dir))?;
+            let revocation = options()
+                .ok()
+                .and_then(|options| sign_in_device::session_revocation(host.as_ref(), &options));
             let timeout = timeout.map(Duration::from_secs);
-            Ok(block_on(engine.session_end(timeout))?.into())
+            let ended: Printed = block_on(engine.session_end(timeout))?.into();
+            if let Some(revocation) = revocation {
+                revocation.revoke();
+            }
+            Ok(ended)
         }
         SessionCommand::End {
             timeout,
@@ -239,11 +253,19 @@ pub fn run(
                     msg: "nxs session end --discard-refused drops the session's refused changes for good, so it asks first; with --json or without a terminal it cannot ask, and needs --yes as well".to_owned(),
                 });
             }
+            let revocation = options()
+                .ok()
+                .and_then(|options| sign_in_device::session_revocation(host.as_ref(), &options));
             let timeout = timeout.map(Duration::from_secs);
-            if !yes {
-                return end_asking(dir, timeout, ask);
+            let ended = if yes {
+                end_dropping(dir, timeout)
+            } else {
+                end_asking(dir, timeout, ask)
+            }?;
+            if let Some(revocation) = revocation {
+                revocation.revoke();
             }
-            end_dropping(dir, timeout)
+            Ok(ended)
         }
     }
 }

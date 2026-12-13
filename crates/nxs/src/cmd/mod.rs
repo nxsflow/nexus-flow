@@ -21,6 +21,7 @@ pub mod request;
 pub mod self_update;
 pub mod session;
 pub mod sign_in;
+pub mod sign_in_device;
 pub mod sign_out;
 pub mod space;
 pub mod status;

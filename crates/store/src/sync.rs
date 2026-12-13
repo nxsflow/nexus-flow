@@ -52,6 +52,10 @@ pub struct SyncStatus {
     /// Whether the device's sign-in to manufakt.io holds, from what the last renewal of its relay
     /// token recorded; `None` on a member that does not sync through manufakt.io's relay.
     pub sign_in: Option<SignIn>,
+    /// When a session's sign-in to manufakt.io ends, in seconds since the Unix epoch, as it
+    /// recorded it (RFC 0011, "The 12-hour cap"); `None` on a device and on a session that is not
+    /// signed in.
+    pub signed_in_until: Option<u64>,
     /// This member's changes no relay has confirmed yet.
     pub unconfirmed: u64,
     /// When a sync last found nothing behind or unconfirmed, in seconds since the Unix epoch.
@@ -197,6 +201,7 @@ pub fn set_manufaktio(data: &DataDir, stage: &str) -> Result<(), SettingsError> 
     settings.manufaktio = Some(Manufaktio {
         stage: stage.to_owned(),
         sign_in: None,
+        signed_in_until: None,
     });
     settings.write(data)
 }
@@ -238,6 +243,52 @@ pub fn set_session_relay(
     let mut settings = DeviceSettings::read_file(&files.settings)?;
     settings.relay = Some(relay.clone());
     Ok(settings.write_file(&files.settings)?)
+}
+
+/// Records the running session `session`'s sign-in to manufakt.io at `stage` in its settings in
+/// the session's folder (RFC 0011, "Signing in with a device code"): the session's relay becomes
+/// `relay`, the stage's, and its sign-in ends at `signed_in_until`; the time of its last sync is
+/// kept. A session that is not running is refused, and nothing is written.
+pub fn set_session_manufaktio(
+    data: &DataDir,
+    session: &SessionId,
+    stage: &str,
+    relay: &RelayUrl,
+    signed_in_until: u64,
+) -> Result<(), InitError> {
+    let files = running(data, session)?;
+    let mut settings = DeviceSettings::read_file(&files.settings)?;
+    settings.relay = Some(relay.clone());
+    settings.manufaktio = Some(Manufaktio {
+        stage: stage.to_owned(),
+        sign_in: None,
+        signed_in_until: Some(signed_in_until),
+    });
+    Ok(settings.write_file(&files.settings)?)
+}
+
+/// Removes the running session `session`'s sign-in to manufakt.io from its settings, as `nxs
+/// sign-out` does as a session; its relay and the time of its last sync are kept. A session that
+/// is not running is refused.
+pub fn clear_session_manufaktio(data: &DataDir, session: &SessionId) -> Result<(), InitError> {
+    let files = running(data, session)?;
+    let mut settings = DeviceSettings::read_file(&files.settings)?;
+    if settings.manufaktio.take().is_none() {
+        return Ok(());
+    }
+    Ok(settings.write_file(&files.settings)?)
+}
+
+/// The files of the running session `session`; a session that is not running is refused.
+fn running(data: &DataDir, session: &SessionId) -> Result<SessionFiles, InitError> {
+    let files = SessionFiles::of(data, session);
+    if !files.running() {
+        return Err(InitError::NoSession {
+            session: session.clone(),
+            folder: files.folder,
+        });
+    }
+    Ok(files)
 }
 
 /// The sync state of the device's database for the repository at or above `dir`, from the local
@@ -456,6 +507,7 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
         member: member(opened).await?,
         relay: settings.relay.clone(),
         sign_in: settings.sign_in(),
+        signed_in_until: settings.signed_in_until(),
         unconfirmed: opened.db().sync().current().unconfirmed,
         synced_at: settings.synced_at,
         refused: refused(opened),
