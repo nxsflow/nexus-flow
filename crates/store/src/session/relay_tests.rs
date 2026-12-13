@@ -17,7 +17,7 @@ use ncdb_relay_server::local::{Options, TestRelay};
 use nocentraldb::{Db, OpenOptions};
 
 use super::tests::{block_on, scratch};
-use super::{delete, end, leave, start, start_pairing, SessionError};
+use super::{delete, end, end_dropping_refused, leave, start, start_pairing, SessionError};
 use crate::data_dir::{DataDir, Platform};
 use crate::device::RelayUrl;
 use crate::id::SessionId;
@@ -309,7 +309,10 @@ fn a_relay_that_refuses_the_sessions_spaces_keeps_its_database_and_keys() {
 
     let refused = block_on(end(f.session(&f.coder), Some(Duration::from_secs(10))));
 
-    let Err(SessionError::Refused { changes, spaces }) = &refused else {
+    let Err(SessionError::Refused {
+        changes, spaces, ..
+    }) = &refused
+    else {
         panic!("not refused: {refused:?}");
     };
     assert!(*changes > 0, "no change refused");
@@ -365,6 +368,84 @@ fn a_delete_the_sdk_refuses_is_a_named_session_error() {
     let message = refused.unwrap_err().to_string();
     assert!(message.contains("kept"), "{message}");
     assert!(message.contains("unconfirmed"), "{message}");
+}
+
+/// A refusal names each change the relay refused, and says how to end the session anyway,
+/// dropping them (NXS-477).
+#[test]
+fn a_refused_end_names_each_refused_change_and_the_way_out() {
+    let f = Factory::new("session-end-refused-names");
+    let refusing = TestRelay::start(Options::new()).unwrap();
+    let url: RelayUrl = refusing.url().parse().unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+
+    let refused = block_on(end(f.session(&f.coder), Some(Duration::from_secs(10))));
+
+    let Err(SessionError::Refused { listed, .. }) = &refused else {
+        panic!("not refused: {refused:?}");
+    };
+    assert!(!listed.is_empty(), "no refused change listed");
+    let listed = listed.clone();
+    let message = refused.unwrap_err().to_string();
+    for change in &listed {
+        assert!(message.contains(&change.change), "{message}");
+        assert!(message.contains(&change.code), "{message}");
+    }
+    assert!(
+        message.contains("nxs session end --discard-refused"),
+        "{message}"
+    );
+}
+
+/// Ending a session and dropping what its relay refused deletes its database and keys, and lists
+/// the changes it dropped: those a plain `end` refused over (NXS-477).
+#[test]
+fn ending_and_dropping_the_refused_changes_deletes_the_session_and_lists_them() {
+    let f = Factory::new("session-end-drop-refused");
+    let refusing = TestRelay::start(Options::new()).unwrap();
+    let url: RelayUrl = refusing.url().parse().unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+    let refused = block_on(end(f.session(&f.coder), Some(Duration::from_secs(10))));
+    let Err(SessionError::Refused { listed, .. }) = refused else {
+        panic!("not refused: {refused:?}");
+    };
+
+    let ended = block_on(end_dropping_refused(
+        f.session(&f.coder),
+        Some(Duration::from_secs(10)),
+    ))
+    .unwrap();
+
+    assert_eq!(ended.session, f.coder);
+    assert!(!ended.dropped.is_empty(), "no dropped change listed");
+    assert_eq!(ended.dropped, listed);
+    let files = SessionFiles::of(&f.agents, &f.coder);
+    assert!(!files.folder.exists(), "the database and keys were kept");
+}
+
+/// Dropping the refused changes never drops a change the relay neither confirmed nor refused:
+/// a relay that does not answer still keeps the session (NXS-477).
+#[test]
+fn dropping_the_refused_changes_keeps_a_session_whose_writes_no_relay_answered() {
+    let f = Factory::new("session-end-drop-unconfirmed");
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url: RelayUrl = format!("ws://{}", silent.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+
+    let refused = block_on(end_dropping_refused(
+        f.session(&f.coder),
+        Some(Duration::from_secs(1)),
+    ));
+
+    let Err(SessionError::NotConfirmed { unconfirmed, .. }) = &refused else {
+        panic!("not refused: {refused:?}");
+    };
+    assert!(*unconfirmed > 0, "the leaving wrote nothing");
+    let files = SessionFiles::of(&f.agents, &f.coder);
+    assert!(files.database.exists(), "the database was deleted");
+    assert!(files.keys.exists(), "the keys were deleted");
 }
 
 /// The id of the ad-hoc space `opened` holds where `member` is a member.

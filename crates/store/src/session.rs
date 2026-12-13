@@ -77,6 +77,8 @@ pub enum SessionError {
     Refused {
         changes: u64,
         spaces: Vec<SpaceRefused>,
+        /// Each refused change the spaces it holds a copy of list, in their order (NXS-477).
+        listed: Vec<RefusedChange>,
     },
     /// NoCentralDB's delete-database call refused to delete the session's database after
     /// nexus-flow's own checks passed: it holds changes no relay confirmed, or it is still open.
@@ -115,7 +117,7 @@ impl fmt::Display for SessionError {
                 f,
                 "the session's database and keys are kept: its relay did not confirm {unconfirmed} unconfirmed change(s) before the timeout, and the relay connection is {connection}; run nxs session end again once the relay is reachable"
             ),
-            SessionError::Refused { changes, spaces } => {
+            SessionError::Refused { changes, spaces, .. } => {
                 write!(f, "the session's database and keys are kept in place: its relay refused {changes} change(s) the session wrote, so they reached no other member and exist only in this session's database")?;
                 for refused in spaces {
                     write!(
@@ -278,6 +280,20 @@ pub async fn invitation(opened: &Opened) -> Result<Started, SessionError> {
 pub struct Ended {
     /// The session that ended.
     pub session: SessionId,
+    /// The refused changes that were dropped with the session's database: none, unless it was
+    /// ended with [`end_dropping_refused`] (NXS-477).
+    pub dropped: Vec<RefusedChange>,
+}
+
+/// A change of the session's member that its relay refused (NXS-477).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedChange {
+    /// The space the change was written in.
+    pub space: SpaceId,
+    /// The change's id.
+    pub change: String,
+    /// The relay's code for it, such as `not_allowed`; never the relay's own text.
+    pub code: String,
 }
 
 /// Ends the session whose member's database `opened` is, and deletes its folder: its database
@@ -302,7 +318,20 @@ pub async fn end(mut opened: Opened, timeout: Option<Duration>) -> Result<Ended,
             })?;
     }
     finish(opened, &files.folder).await?;
-    Ok(Ended { session })
+    Ok(Ended {
+        session,
+        dropped: Vec::new(),
+    })
+}
+
+/// [`end`], except that changes the relay refused do not keep the session: they are dropped with
+/// its database and listed in [`Ended::dropped`]. Every other change no relay confirmed still
+/// keeps it (NXS-477).
+pub async fn end_dropping_refused(
+    _opened: Opened,
+    _timeout: Option<Duration>,
+) -> Result<Ended, SessionError> {
+    todo!("NXS-477")
 }
 
 /// Leaves every space the member of `opened` holds. A member that is the last admin of one of
@@ -387,6 +416,7 @@ async fn refused(opened: &Opened) -> Result<(), SessionError> {
     Err(SessionError::Refused {
         changes: changes.max(listed),
         spaces,
+        listed: Vec::new(),
     })
 }
 
