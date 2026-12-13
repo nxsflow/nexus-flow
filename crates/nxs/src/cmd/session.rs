@@ -28,14 +28,23 @@
 //! device's: a session's machine need not have one. Without `NXS_SESSION` it refuses, as
 //! `complete-pairing` does. A session with a relay of its own leaves its spaces and waits until
 //! the relay confirmed its writes, bounded by `--timeout <seconds>`; a wait that times out is
-//! refused with `conflict`, and the database and keys are kept (NXS-310).
+//! refused with `conflict`, and the database and keys are kept (NXS-310). A relay that refused the
+//! session's writes keeps it too: `end` refuses with `refused`, naming each refused change and the
+//! way out (NXS-475, NXS-477). `--discard-refused` ends it anyway, dropping only those changes, and
+//! prints them under `dropped`; every other change no relay confirmed still keeps the session.
+//! Since what it drops is lost for good, it asks twice: in a terminal it shows the refused changes
+//! and asks again, and ends the session only on `yes`; with `--json` or without a terminal, where
+//! it cannot ask, it needs `--yes` as well, and refuses with `validation` before it opens the
+//! session without it.
 
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
 use clap::Subcommand;
 use nexus_flow_facade::{
-    DataDirError, Engine, Options, SessionEnded, SessionPairingStarted, SessionStarted,
+    DataDirError, Engine, Error, Options, RefusedChange, SessionEnded, SessionError,
+    SessionPairingStarted, SessionStarted,
 };
 use serde::Serialize;
 
@@ -74,7 +83,25 @@ pub enum SessionCommand {
         /// How long to wait for the relay, in seconds; without it, the wait has no bound.
         #[arg(long)]
         timeout: Option<u64>,
+        /// End the session although its relay refused some of its writes, and drop those
+        /// changes; every other change no relay confirmed still keeps it.
+        #[arg(long)]
+        discard_refused: bool,
+        /// Confirm --discard-refused without being asked, as it needs with --json or without a
+        /// terminal.
+        #[arg(long, requires = "discard_refused")]
+        yes: bool,
     },
+}
+
+/// Where `nxs session end --discard-refused` asks the person before it drops anything.
+pub struct Ask<'a> {
+    /// Whether a person reads the output in a terminal and can be asked.
+    pub person: bool,
+    /// Where the person's answer comes from.
+    pub stdin: &'a mut dyn Read,
+    /// Where the question goes, before the command's output.
+    pub out: &'a mut dyn Write,
 }
 
 /// What `nxs session` prints.
@@ -95,8 +122,30 @@ pub enum Printed {
         member: Option<String>,
         pairing_request: String,
     },
-    /// The session `end` ended.
-    Ended { session: String },
+    /// The session `end` ended, and with `--discard-refused` the refused changes it dropped.
+    Ended {
+        session: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        dropped: Option<Vec<Dropped>>,
+    },
+}
+
+/// A refused change `end --discard-refused` dropped.
+#[derive(Debug, Serialize)]
+pub struct Dropped {
+    space: String,
+    change: String,
+    code: String,
+}
+
+impl From<RefusedChange> for Dropped {
+    fn from(c: RefusedChange) -> Self {
+        Dropped {
+            space: c.space.to_string(),
+            change: c.change,
+            code: c.code,
+        }
+    }
 }
 
 /// The verb that printed a session's invitation.
@@ -132,6 +181,7 @@ pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: SessionCommand,
+    ask: Ask<'_>,
 ) -> Result<Printed, CliError> {
     match command {
         SessionCommand::Start {
@@ -167,12 +217,88 @@ pub fn run(
             let printed: Printed = block_on(engine.session_invitation())?.into();
             Ok(printed.by(Verb::Invitation))
         }
-        SessionCommand::End { timeout } => {
+        SessionCommand::End {
+            timeout,
+            discard_refused: false,
+            ..
+        } => {
             require_session("end ends")?;
             let engine = block_on(Engine::open(dir))?;
             let timeout = timeout.map(Duration::from_secs);
             Ok(block_on(engine.session_end(timeout))?.into())
         }
+        SessionCommand::End {
+            timeout,
+            discard_refused: true,
+            yes,
+        } => {
+            require_session("end ends")?;
+            if !yes && !ask.person {
+                return Err(CliError {
+                    kind: Kind::Validation,
+                    msg: "nxs session end --discard-refused drops the session's refused changes for good, so it asks first; with --json or without a terminal it cannot ask, and needs --yes as well".to_owned(),
+                });
+            }
+            let timeout = timeout.map(Duration::from_secs);
+            if !yes {
+                return end_asking(dir, timeout, ask);
+            }
+            end_dropping(dir, timeout)
+        }
+    }
+}
+
+/// Ends the session, dropping the changes its relay refused, and prints them.
+fn end_dropping(dir: &Path, timeout: Option<Duration>) -> Result<Printed, CliError> {
+    let engine = block_on(Engine::open(dir))?;
+    Ok(dropping(block_on(
+        engine.session_end_dropping_refused(timeout),
+    )?))
+}
+
+/// Ends the session, and when its relay refused some of its writes, shows them to the person and
+/// drops them only once the person answers `yes`; any other answer keeps the session, refused.
+fn end_asking(dir: &Path, timeout: Option<Duration>, ask: Ask<'_>) -> Result<Printed, CliError> {
+    let engine = block_on(Engine::open(dir))?;
+    let refused = match block_on(engine.session_end(timeout)) {
+        Ok(ended) => return Ok(dropping(ended)),
+        Err(e @ Error::SessionEnd(SessionError::Refused { .. })) => e,
+        Err(e) => return Err(e.into()),
+    };
+    let Error::SessionEnd(SessionError::Refused { changes, .. }) = &refused else {
+        unreachable!("matched as refused");
+    };
+    let question = format!(
+        "{refused}\n\nDrop these {changes} refused change(s) for good and delete the session? Type yes to drop them: "
+    );
+    let asked = ask
+        .out
+        .write_all(question.as_bytes())
+        .and_then(|()| ask.out.flush());
+    if asked.is_err() || answer(ask.stdin).trim() != "yes" {
+        return Err(refused.into());
+    }
+    end_dropping(dir, timeout)
+}
+
+/// The first line `stdin` holds, without reading past it; empty when it holds none.
+fn answer(stdin: &mut dyn Read) -> String {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    while let Ok(1) = stdin.read(&mut byte) {
+        if byte[0] == b'\n' {
+            break;
+        }
+        line.push(byte[0]);
+    }
+    String::from_utf8_lossy(&line).into_owned()
+}
+
+/// What `end --discard-refused` prints: the session, and the changes it dropped.
+fn dropping(ended: SessionEnded) -> Printed {
+    Printed::Ended {
+        session: ended.session.to_string(),
+        dropped: Some(ended.dropped.into_iter().map(Dropped::from).collect()),
     }
 }
 
@@ -216,6 +342,7 @@ impl From<SessionEnded> for Printed {
     fn from(ended: SessionEnded) -> Self {
         Printed::Ended {
             session: ended.session.to_string(),
+            dropped: None,
         }
     }
 }
@@ -244,8 +371,16 @@ impl Render for Printed {
             } => format!(
                 "- session `{session}`\n- member: known once the developer has added it\n- pairing request `{pairing_request}`\n\nHand the pairing request to the developer, who answers it with `nxs member pair` on one of their devices; then run `NXS_SESSION={session} nxs session complete-pairing <response>`.\n"
             ),
-            Printed::Ended { session } => {
-                format!("- session `{session}` ended: its database and keys are deleted\n")
+            Printed::Ended { session, dropped } => {
+                let mut text =
+                    format!("- session `{session}` ended: its database and keys are deleted\n");
+                for d in dropped.iter().flatten() {
+                    text.push_str(&format!(
+                        "- dropped refused change `{}` of space `{}` ({})\n",
+                        d.change, d.space, d.code
+                    ));
+                }
+                text
             }
         }
     }
@@ -306,12 +441,21 @@ impl Render for Printed {
                     &format!("NXS_SESSION={session} nxs session complete-pairing <response>")
                 )
             ),
-            Printed::Ended { session } => format!(
-                "{}\n",
-                style.ok(&format!(
-                    "✓ ended session {session}: its database and keys are deleted"
-                ))
-            ),
+            Printed::Ended { session, dropped } => {
+                let mut text = format!(
+                    "{}\n",
+                    style.ok(&format!(
+                        "✓ ended session {session}: its database and keys are deleted"
+                    ))
+                );
+                for d in dropped.iter().flatten() {
+                    text.push_str(&format!(
+                        "  dropped refused change {} of space {} ({})\n",
+                        d.change, d.space, d.code
+                    ));
+                }
+                text
+            }
         }
     }
 }

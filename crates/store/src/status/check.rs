@@ -3,7 +3,7 @@
 //! and a health override's reason. Every check runs before the write.
 
 use super::health::Health;
-use super::lines::TEXT_LIMIT;
+use super::lines::{ItemKind, TEXT_LIMIT};
 use super::note::{NewStatusNote, NewTarget};
 use super::{period, secrets, StatusError};
 use crate::decisions::date::is_date;
@@ -42,6 +42,11 @@ pub(super) fn note(new: &NewStatusNote) -> Result<Span, StatusError> {
         });
     }
     for (i, item) in new.items.iter().enumerate() {
+        if let ItemKind::Unknown(_) = item.kind {
+            return Err(StatusError::UnknownKind {
+                field: format!("items[{i}].kind"),
+            });
+        }
         one_line(&format!("items[{i}].text"), &item.text)?;
         match &item.target {
             Some(NewTarget::Pr(url)) => {

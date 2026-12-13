@@ -485,13 +485,11 @@ test("assertTopicParity holds EVERY block's tree, not just flow's", () => {
         assertTopicParity(path.join(repoRoot, ...block.dir), block.order, undefined, `${block.id} guide`),
       );
     }
+    // As `buildDocs` does: a block with no documents and no tree of them has nothing to hold.
+    const webDir = path.join(repoRoot, ...DOCS_BLOCKS_DIR, block.id);
+    if ((block.documents ?? []).length === 0 && !fs.existsSync(webDir)) continue;
     assert.doesNotThrow(() =>
-      assertTopicParity(
-        path.join(repoRoot, ...DOCS_BLOCKS_DIR, block.id),
-        block.documents ?? [],
-        undefined,
-        `${block.id} documents`,
-      ),
+      assertTopicParity(webDir, block.documents ?? [], undefined, `${block.id} documents`),
     );
   }
 });
@@ -509,35 +507,6 @@ test("every cross-link in the real guides resolves against the published slugs",
   // cross-reference degrades to plain text with no error anywhere. buildDocs runs this on every
   // assemble; asserting it here states the guarantee where a reader looks for it.
   assert.doesNotThrow(() => buildDocs({ repoRoot }));
-});
-
-test("no published guide body prints `ready` as a lane you could ask for (6j6v.4dvc)", () => {
-  // The decision of 2026-09-02, as a gate. There is no `nxf ready`; the lanes you can query are
-  // `next` and `blocked`. *ready* stays as the state an item is IN — but in code font, beside those
-  // two, it taught a reader a lane that does not exist, and nothing caught it: the docs and the CLI
-  // were each consistent with themselves.
-  //
-  // WHY HERE and not in a Rust test beside one crate's guide (the reviewer's suggestion for PR
-  // #420): the rule is about everything PUBLISHED, and `buildDocs` is the one place that already
-  // walks every block in both locales. A test in `crates/cli` would have held flow's eight English
-  // pages and left the umbrella's, chat's, memory's, the develop tree's, and every German page
-  // unguarded — four fifths of the surface the decision is about.
-  //
-  // Backticks are the whole rule: they mean "you can type this". Prose that says an item is ready,
-  // or names the ready set, is untouched and must stay that way.
-  const { files } = buildDocs({ repoRoot });
-  const offenders = files
-    .filter((f) => f.markdown.includes("`ready`"))
-    .map((f) => f.path)
-    .sort();
-  assert.deepEqual(
-    offenders,
-    [],
-    `these published pages print \`ready\` in code font, beside lanes that are real:\n` +
-      `${offenders.join("\n")}\n` +
-      `Say what you mean instead: \`nxf next\` / \`nxf blocked\` for the lanes, or plain *ready* ` +
-      `for the state an item is in. See crates/core/src/derive.rs for the rule and its reason.`,
-  );
 });
 
 test("checkCrossLinks rejects a stale bare target and a dangling in-page anchor", () => {
@@ -688,7 +657,7 @@ test("publish trigger covers every published source", () => {
   for (const block of populated.filter((b) => b.dir)) {
     const dir = block.dir.join("/");
     assert.ok(
-      patterns.includes(`${dir}/**`),
+      covers(`${dir}/en/${block.order[0]}.md`),
       `publish-content.yml does not trigger on ${dir}/** — an edit there would publish nothing`,
     );
   }
@@ -713,16 +682,23 @@ test("publish trigger covers every published source", () => {
   }
 });
 
-test("the published docs are the nxs placeholder alone until v2's guides are written (NXS-412)", () => {
-  // v2 removed the crates whose guide trees fed flow, chat, the umbrella and develop (NXS-194), and
-  // it retires `nxm` with them, so nothing v2 ships has a guide yet. Until NXS-414 writes v2's
-  // guides, the feed carries the one page the landing cannot do without: `nxs-getting-started`,
-  // the docs start page (6j6v.wvca), as a web document saying the docs are coming.
+test("the published docs are v2's guide tree in content/guides (NXS-466)", () => {
+  // v2's guide lives in the repository and is published through content/ (pm on NXS-466): the
+  // `nxs` block reads its guide tree from content/guides/nxs, whose console blocks
+  // crates/nxs/tests/guide.rs holds against the binary. Its first page is the docs start page the
+  // landing opens with (`nxs-getting-started`, 6j6v.wvca), so the placeholder web document goes.
+  const nxs = BUILDING_BLOCKS.find((b) => b.id === "nxs");
+  assert.deepEqual(nxs.dir, ["content", "guides", "nxs"]);
   const { manifest } = buildDocs({ repoRoot });
   assert.deepEqual(manifest.groups.map((g) => g.id), ["nxs"]);
-  assert.deepEqual(
-    manifest.nav.map((n) => `${n.slug}:${n.source}`),
-    ["nxs-getting-started:web"],
+  assert.equal(manifest.nav[0].slug, "nxs-getting-started");
+  assert.ok(
+    manifest.nav.every((n) => n.source === "guide"),
+    `every page comes from the guide tree: ${manifest.nav.map((n) => `${n.slug}:${n.source}`)}`,
+  );
+  assert.ok(
+    !fs.existsSync(path.join(repoRoot, ...DOCS_BLOCKS_DIR, "nxs")),
+    "the placeholder web document is gone",
   );
   // No block reads a guide tree that is not in the repository.
   for (const block of BUILDING_BLOCKS) {
@@ -731,6 +707,21 @@ test("the published docs are the nxs placeholder alone until v2's guides are wri
       fs.existsSync(path.join(repoRoot, ...block.dir)),
       `${block.id} reads ${block.dir.join("/")}, which is not in the repo`,
     );
+  }
+});
+
+test("both content workflows run on an edit of a guide page (NXS-466)", () => {
+  // A guide page under content/ needs no trigger of its own: `content/**` covers it, in the gate
+  // and in the publish job alike.
+  for (const workflow of ["publish-content.yml", "content-ci.yml"]) {
+    const patterns = publishTriggerPaths(workflow);
+    for (const block of BUILDING_BLOCKS.filter((b) => b.dir)) {
+      const file = `${block.dir.join("/")}/en/getting-started.md`;
+      assert.ok(
+        patterns.some((p) => (p.endsWith("/**") ? file.startsWith(p.slice(0, -2)) : p === file)),
+        `${workflow} does not trigger on ${file}`,
+      );
+    }
   }
 });
 

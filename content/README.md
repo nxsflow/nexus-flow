@@ -39,16 +39,15 @@ design, and components, and renders the suite story on the `nxsflow.com` homepag
   embeds the stable ring, staging the beta ring, which holds the stables too; never an alpha),
   followed by v1's history of the ring from `release-notes/v1.json`.
 - Docs: `lib/docs.mjs`'s `BUILDING_BLOCKS` is the one list that drives them. A block reads up to
-  two trees: its guide tree (`crates/<crate>/docs/guide/{en,de}/*.md`, the topics its binary's
-  `guide` command serves) and its web documents (below). v2 ships no guide yet: v1's guide trees left
-  with the crates that carried them, so the registry is the `nxs` block alone, with a placeholder
-  start page saying v2's docs are coming (NXS-412). NXS-414 writes v2's guides and brings their
-  blocks back. A block with no pages at all contributes no group (the contract rejects an empty
-  one).
+  two trees: its guide tree and its web documents (below). v2's guide tree is
+  [`guides/<block>/{en,de}/*.md`](guides/README.md) (NXS-466): published from here, and held
+  against the binary by `crates/nxs/tests/guide.rs`, which runs every console block of every page.
+  The registry is the `nxs` block alone; its `getting-started` is the docs start page. A block
+  with no pages at all contributes no group (the contract rejects an empty one).
 - Web documents: [`docs-blocks/<block>/{en,de}/*.md`](docs-blocks/README.md) — a block's **second**
   source (`6j6v.1pxs`), published before its guide topics. Website-only: it carries each non-`nxs`
-  block's `index`, and pages no binary serves. Web-only is a PLACE, not a switch — a `.md` under a
-  guide tree that the binary does not know is a failing build. Each nav entry says which source it
+  block's `index`, and pages whose samples no test runs. Web-only is a PLACE, not a switch — every
+  `.md` under a guide tree is a topic, and its console blocks are run. Each nav entry says which source it
   came from (`source: "guide" | "web"`); the list itself is source-blind.
 
 - Page summaries: `BUILDING_BLOCKS[].summaries` in [`lib/docs.mjs`](lib/docs.mjs) — one line per

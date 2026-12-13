@@ -128,3 +128,22 @@ fn verbose_shows_the_member_and_the_space_in_full() {
         "{screen}"
     );
 }
+
+#[test]
+fn the_markdown_says_one_refused_change_in_the_singular() {
+    let one = status(1, vec![not_a_member(1)]).markdown();
+    let two = status(2, vec![not_a_member(2)]).markdown();
+
+    assert!(
+        one.contains(&format!(
+            "- space `{SPACE}`: the relay refused 1 change, first with `not_a_member`; it stays on this device\n"
+        )),
+        "{one}"
+    );
+    assert!(
+        two.contains(&format!(
+            "- space `{SPACE}`: the relay refused 2 changes, first with `not_a_member`; they stay on this device\n"
+        )),
+        "{two}"
+    );
+}
