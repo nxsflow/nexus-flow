@@ -508,10 +508,28 @@ fn a_file_step_writes_its_lines_into_the_working_directory() {
         file: Some("note.json".to_owned()),
         output: vec!["{".to_owned(), "}".to_owned()],
     };
-    world.write(&step).unwrap();
+    world.write(&step, &Vars::new()).unwrap();
     assert_eq!(
         fs::read_to_string(world.cwd.join("note.json")).unwrap(),
         "{\n}\n"
+    );
+}
+
+#[test]
+fn a_file_step_uses_the_text_a_name_bound() {
+    let world = World::new("guide-file-step-vars");
+    let step = Step {
+        line: 1,
+        command: String::new(),
+        file: Some("note.json".to_owned()),
+        output: vec![r#"{ "label": "$question" }"#.to_owned()],
+    };
+    let mut vars = Vars::new();
+    vars.insert("question".to_owned(), "ka.1".to_owned());
+    world.write(&step, &vars).unwrap();
+    assert_eq!(
+        fs::read_to_string(world.cwd.join("note.json")).unwrap(),
+        "{ \"label\": \"ka.1\" }\n"
     );
 }
 
