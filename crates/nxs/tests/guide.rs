@@ -456,3 +456,33 @@ fn words_follow_quotes() {
     );
     assert_eq!(words("nxs  init"), vec!["nxs", "init"]);
 }
+
+#[test]
+fn a_named_wildcard_binds_the_text_it_matches() {
+    let lines = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let none = Vars::new();
+    let bound = captures(
+        &lines(&["- created `[$space]` for [..]", "...", "key [$key]."]),
+        &lines(&["- created `0123` for app", "x", "key ka.1."]),
+        &none,
+    )
+    .unwrap();
+    assert_eq!(bound["space"], "0123");
+    assert_eq!(bound["key"], "ka.1");
+    // Once bound, a name matches only its own text.
+    assert!(captures(&lines(&["`[$space]`"]), &lines(&["`0123`"]), &bound).is_some());
+    assert!(captures(&lines(&["`[$space]`"]), &lines(&["`9999`"]), &bound).is_none());
+}
+
+#[test]
+fn a_command_uses_the_text_a_name_bound() {
+    let mut vars = Vars::new();
+    vars.insert("space".to_owned(), "0123".to_owned());
+    assert_eq!(
+        expand("nxs space join-coordination $space --md", &vars).unwrap(),
+        "nxs space join-coordination 0123 --md"
+    );
+    assert!(expand("nxs request show $key", &vars)
+        .unwrap_err()
+        .contains("$key"));
+}
