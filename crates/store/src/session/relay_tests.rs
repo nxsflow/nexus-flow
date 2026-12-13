@@ -16,7 +16,7 @@ use ncdb_relay_server::local::{Options, TestRelay};
 use nocentraldb::{Db, OpenOptions};
 
 use super::tests::{block_on, scratch};
-use super::{end, start, start_pairing, SessionError};
+use super::{delete, end, leave, start, start_pairing, SessionError};
 use crate::data_dir::{DataDir, Platform};
 use crate::device::RelayUrl;
 use crate::id::SessionId;
@@ -306,6 +306,30 @@ fn a_relay_that_refuses_the_sessions_spaces_keeps_its_database_and_keys() {
     assert!(message.contains("refused"), "{message}");
     assert!(message.contains("kept"), "{message}");
     let files = SessionFiles::of(&f.agents, &f.coder);
+    assert!(files.database.exists(), "the database was deleted");
+    assert!(files.keys.exists(), "the keys were deleted");
+}
+
+/// The delete itself refuses a database that reached a relay and holds writes no relay
+/// confirmed, as NoCentralDB's delete-database call does without `discard_unconfirmed`, whatever
+/// the checks before it found (NXS-475).
+#[test]
+fn the_delete_keeps_a_database_whose_writes_no_relay_confirmed() {
+    let mut f = Factory::new("session-end-delete-unconfirmed");
+    drop(f.relay.take());
+    let opened = f.session(&f.coder);
+    block_on(leave(&opened)).unwrap();
+    assert!(
+        opened.db().sync().current().unconfirmed > 0,
+        "the leaving wrote nothing"
+    );
+    drop(opened);
+    let files = SessionFiles::of(&f.agents, &f.coder);
+
+    let refused = block_on(delete(&files));
+
+    let message = refused.expect_err("deleted").to_string();
+    assert!(message.contains("confirmed"), "{message}");
     assert!(files.database.exists(), "the database was deleted");
     assert!(files.keys.exists(), "the keys were deleted");
 }
