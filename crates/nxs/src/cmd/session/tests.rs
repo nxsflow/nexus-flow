@@ -21,10 +21,10 @@ fn invitation() -> String {
     format!("ncdb-invite-{}", "y".repeat(300))
 }
 
-fn started(verb: Verb, member: Option<&str>) -> Printed {
+fn started(verb: Verb) -> Printed {
     Printed::Started {
         session: SESSION.to_owned(),
-        member: member.map(str::to_owned),
+        member: MEMBER.to_owned(),
         invitation: invitation(),
         verb,
     }
@@ -33,10 +33,10 @@ fn started(verb: Verb, member: Option<&str>) -> Printed {
 #[test]
 fn start_is_a_tick_the_invitation_whole_and_what_to_do() {
     assert_eq!(
-        started(Verb::Start, None).pretty(&style(false)),
+        started(Verb::Start).pretty(&style(false)),
         format!(
             "✓ started session {SESSION}\n\
-             \n  member  known once pm has added it\n\
+             \n  member  3e0d…9a\n\
              \n{}\n\
              \nhand the invitation to pm, who adds it with: nxs member add <invitation> --role <role>\
              \nrun nxs as this session with: NXS_SESSION={SESSION}\n",
@@ -47,8 +47,8 @@ fn start_is_a_tick_the_invitation_whole_and_what_to_do() {
 
 #[test]
 fn complete_pairing_ticks_and_invitation_prints_it_again_without_one() {
-    let paired = started(Verb::CompletePairing, Some(MEMBER)).pretty(&style(false));
-    let again = started(Verb::Invitation, Some(MEMBER)).pretty(&style(false));
+    let paired = started(Verb::CompletePairing).pretty(&style(false));
+    let again = started(Verb::Invitation).pretty(&style(false));
 
     assert!(
         paired.starts_with(&format!(
@@ -65,7 +65,7 @@ fn complete_pairing_ticks_and_invitation_prints_it_again_without_one() {
 
 #[test]
 fn verbose_shows_the_member_in_full() {
-    let screen = started(Verb::Start, Some(MEMBER)).pretty(&style(true));
+    let screen = started(Verb::Start).pretty(&style(true));
 
     assert!(
         screen.contains(&format!("  member  {MEMBER}\n")),
@@ -78,7 +78,7 @@ fn pairing_start_prints_the_request_whole_and_the_next_steps() {
     let request = format!("ncdb-invite-{}", "z".repeat(300));
     let screen = Printed::PairingStarted {
         session: SESSION.to_owned(),
-        member: None,
+        member: MEMBER.to_owned(),
         pairing_request: request.clone(),
     }
     .pretty(&style(false));
@@ -105,5 +105,22 @@ fn end_is_one_tick_line() {
     assert_eq!(
         screen,
         format!("✓ ended session {SESSION}: its database and keys are deleted\n")
+    );
+}
+
+#[test]
+fn pairing_start_in_markdown_names_the_member() {
+    let markdown = Printed::PairingStarted {
+        session: SESSION.to_owned(),
+        member: MEMBER.to_owned(),
+        pairing_request: "ncdb-invite-z".to_owned(),
+    }
+    .markdown();
+
+    assert!(
+        markdown.starts_with(&format!(
+            "- session `{SESSION}`\n- member `{MEMBER}`\n- pairing request `ncdb-invite-z`\n"
+        )),
+        "{markdown}"
     );
 }

@@ -13,9 +13,9 @@
 //! 3. [`complete`] on the new device completes the pairing with that answer. The device then
 //!    belongs to the account, and its invitation carries the account's certificate.
 //!
-//! Until NoCentralDB tells a database its own member id (RFC 0001, R16), the new device's
-//! `member_id` is `None` on its own side; the pairing device reads it from a space it added the
-//! device to.
+//! Each step names the new device's member id: the new device's database knows it from the
+//! start (`Db::member()`), and the pairing device reads it from the invitation
+//! (`Invitation::member()`).
 
 use std::fmt;
 use std::path::Path;
@@ -54,8 +54,9 @@ impl JoinState {
 /// What `nxs device join` returns on the new device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Joining {
-    /// The device's member id; `None` until NoCentralDB can say it (RFC 0001, R16).
-    pub member_id: Option<String>,
+    /// The device's member id, 64 hex digits (`Db::member()`), the same before and after the
+    /// pairing.
+    pub member_id: String,
     /// The fingerprint of the account it belongs to; `None` while it waits to be paired.
     pub account_fingerprint: Option<String>,
     /// The identity of the account it belongs to, 64 lowercase hex digits, by which a relay's
@@ -70,9 +71,8 @@ pub struct Joining {
 /// What `nxs device pair` returns on the device of the account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevicePaired {
-    /// The new device's member id, read from a space it was added to; `None` when it was added
-    /// to none.
-    pub member_id: Option<String>,
+    /// The new device's member id, as its invitation names it (`Invitation::member()`).
+    pub member_id: String,
     /// The fingerprint of the account it was paired into.
     pub account_fingerprint: Option<String>,
     /// The identity of the account it was paired into, 64 lowercase hex digits.
@@ -178,7 +178,7 @@ pub async fn request_beside(
 async fn waiting(db: &Db) -> Joining {
     let invitation = db.invitation().await.to_string();
     Joining {
-        member_id: None,
+        member_id: db.member().to_string(),
         account_fingerprint: None,
         account_identity: None,
         state: JoinState::Waiting,
@@ -215,7 +215,7 @@ pub async fn complete(
     }
     let invitation = db.invitation().await;
     Ok(Joining {
-        member_id: None,
+        member_id: db.member().to_string(),
         account_fingerprint: Some(invitation.fingerprint().to_string()),
         account_identity: db.account().identity(),
         state: JoinState::Paired,
@@ -247,10 +247,10 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
             }
             _ => DeviceJoinError::Open(InitError::from(e)),
         })?;
-    let member_id = members::paired::write(opened, &before)
+    members::paired::write(opened, &before)
         .await
-        .map_err(database)?
-        .map(|id| id.to_string());
+        .map_err(database)?;
+    let member_id = parsed.member().to_string();
     let account = opened.db().invitation().await.fingerprint().to_string();
     Ok(DevicePaired {
         member_id,
@@ -288,7 +288,7 @@ async fn open_waiting(
         DeviceKeys::File(file) => options.key_file(file),
     };
     let db = Db::open(options).await.map_err(InitError::from)?;
-    if exists && belongs_to_account(&db).await? {
+    if exists && belongs_to_account(&db) {
         return Err(DeviceJoinError::InAccount {
             identity: db.account().identity(),
         });
@@ -296,25 +296,11 @@ async fn open_waiting(
     Ok(db)
 }
 
-/// Whether `db` belongs to an account: whether it holds the account key, which only a device of
-/// an account does. The SDK answers it through `account.pair`, which refuses "a database that
-/// holds no account key, an agent or one waiting to be paired itself" with `NotAllowed`
-/// (NoCentralDB RFC 0010), and has no accessor of its own for it. It is asked to pair a
-/// throwaway agent, waiting in memory: pairing an agent adds it to no space and changes nothing
-/// in `db`, and its answer is dropped with the agent.
-///
-/// **A temporary stop-gap** (decided by the owner, NXS-275): it is replaced by
-/// `Account::origin()` when the pin moves to NoCentralDB 0.2.0-beta.1 (NXS-277).
-async fn belongs_to_account(db: &Db) -> Result<bool, DeviceJoinError> {
-    let probe = Db::open(OpenOptions::new(model::LOCK).in_memory().pairing().agent())
-        .await
-        .map_err(InitError::from)?;
-    let invitation = probe.invitation().await;
-    match db.account().pair(PairKind::Agent, &invitation).await {
-        Ok(_) => Ok(true),
-        Err(e) if e.code() == ErrorCode::NotAllowed => Ok(false),
-        Err(e) => Err(InitError::from(e).into()),
-    }
+/// Whether `db` belongs to an account: whether it created, paired into or recovered one
+/// (`Account::origin()`; NoCentralDB RFC 0010, "The account space"). A database waiting to be
+/// paired has no origin yet.
+fn belongs_to_account(db: &Db) -> bool {
+    db.account().origin().is_some()
 }
 
 fn database(e: members::MemberError) -> DeviceJoinError {

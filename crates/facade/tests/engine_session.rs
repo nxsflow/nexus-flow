@@ -27,7 +27,11 @@ fn a_started_session_runs_and_its_invitation_is_a_sub_agents() {
     .unwrap();
 
     assert!(started.invitation.starts_with("ncdb-invite-1:"));
-    assert_eq!(started.member, None);
+    let member = &started.member;
+    assert!(
+        member.len() == 64 && member.bytes().all(|b| b.is_ascii_hexdigit()),
+        "the session's member id (R16): {member}"
+    );
     let device = block_on(Engine::open_with(&base.join("repo"), setup)).unwrap();
     let refused = block_on(device.member_add(&started.invitation, "coder", None, None, None));
     assert!(

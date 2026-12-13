@@ -6,9 +6,8 @@
 //! (`crate::member_select::SessionFiles`), and returns its invitation, which holds its public
 //! keys and nothing secret. pm adds it from that invitation (`nxs member add`). The session id is
 //! drawn afresh, and the folder is claimed before the database is opened in it, so two sessions
-//! never share one. NoCentralDB beta.1 cannot say a sub-agent's member id before an admin adds
-//! it, so `member` is `None` until it can: a temporary stop-gap until RFC 0001's R16 (decided by
-//! the owner, NEX-259), which NEX-262 removes.
+//! never share one. `member` is the session member's own id (`Db::member()`), which its
+//! invitation names and pm sees again once it adds the member (RFC 0001, R16).
 //!
 //! **Ending.** [`end`] deletes the session's folder once nothing would be lost with it. A session
 //! with a relay setting of its own (`member.toml`, NXS-230) first leaves every space its member
@@ -49,8 +48,9 @@ use crate::sync::{self, SpaceRefused, SyncError};
 pub struct Started {
     /// The session's id, the name of its folder, as `NXS_SESSION` names it.
     pub session: SessionId,
-    /// The session member's id; `None` until NoCentralDB can say it (RFC 0001, R16; NEX-259).
-    pub member: Option<String>,
+    /// The session member's id, 64 hex digits, as its invitation names it and as an admin sees
+    /// it once it adds the member (`Db::member()`).
+    pub member: String,
     /// The member's invitation (`ncdb-invite-…`): its public keys, without a certificate.
     pub invitation: String,
 }
@@ -185,10 +185,10 @@ impl From<InitError> for SessionError {
 /// Starts a role session for the repository at or above `dir`, in the data directory `data`,
 /// which must lie outside it: creates its member as a sub-agent and returns its invitation.
 pub async fn start(dir: &Path, data: &DataDir) -> Result<Started, SessionError> {
-    let (session, invitation) = open_new(dir, data, Kind::SubAgent).await?;
+    let (session, member, invitation) = open_new(dir, data, Kind::SubAgent).await?;
     Ok(Started {
         session,
-        member: None,
+        member,
         invitation,
     })
 }
@@ -210,7 +210,7 @@ async fn open_new(
     dir: &Path,
     data: &DataDir,
     kind: Kind,
-) -> Result<(SessionId, String), SessionError> {
+) -> Result<(SessionId, String, String), SessionError> {
     let root = RepoRoot::find(dir).map_err(InitError::from)?;
     root.check_data_dir(data).map_err(InitError::from)?;
     let (session, files) = claim(data)?;
@@ -238,7 +238,7 @@ async fn open_new(
         }
     };
     let invitation = db.invitation().await.to_string();
-    Ok((session, invitation))
+    Ok((session, db.member().to_string(), invitation))
 }
 
 /// A new session's id and files, with its folder created: an id whose folder exists already is
@@ -286,7 +286,7 @@ pub async fn invitation(opened: &Opened) -> Result<Started, SessionError> {
     let invitation = opened.db().invitation().await.to_string();
     Ok(Started {
         session,
-        member: None,
+        member: opened.db().member().to_string(),
         invitation,
     })
 }
