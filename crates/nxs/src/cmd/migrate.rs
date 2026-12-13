@@ -25,6 +25,7 @@ use nexus_flow_facade::{
 use serde::Serialize;
 
 use crate::block_on::block_on;
+use crate::cmd::pretty::count;
 use crate::error::{CliError, Kind};
 use crate::output::{Format, Render};
 use crate::Outcome;
@@ -181,12 +182,22 @@ impl Render for Printed {
             if r.verified { "yes" } else { "no" }
         ));
         out.push_str(&format!(
-            "- {} ops: {} applied, {} with no effect, {} dropped, {} withheld; {} late, {} late conflicts; {} chat ops skipped\n",
-            c.ops, c.applied, c.no_effect, c.dropped, c.withheld, c.late, c.late_conflicts, c.chat_ops_skipped
+            "- {}: {} applied, {} with no effect, {} dropped, {} withheld; {} late, {}; {} skipped\n",
+            count(c.ops, "op", "ops"),
+            c.applied,
+            c.no_effect,
+            c.dropped,
+            c.withheld,
+            c.late,
+            count(c.late_conflicts, "late conflict", "late conflicts"),
+            count(c.chat_ops_skipped, "chat op", "chat ops")
         ));
         out.push_str(&format!(
-            "- {} tickets, {} notes, {} memories, {} decision files\n",
-            c.tickets, c.notes, c.memories, c.decision_files
+            "- {}, {}, {}, {}\n",
+            count(c.tickets, "ticket", "tickets"),
+            count(c.notes, "note", "notes"),
+            count(c.memories, "memory", "memories"),
+            count(c.decision_files, "decision file", "decision files")
         ));
         out.push_str("\n## Reports\n\n");
         if r.reports.is_empty() {
