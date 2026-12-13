@@ -357,6 +357,34 @@ fn a_console_block_parses_into_its_commands_and_their_output() {
 }
 
 #[test]
+fn a_fence_with_a_file_name_becomes_a_step_that_writes_the_file() {
+    let page =
+        "```json file=note.json\n{\n  \"a\": 1\n}\n```\n\n```console\n$ cat note.json\n{\n```\n";
+    let parsed = steps(page).unwrap();
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].file.as_deref(), Some("note.json"));
+    assert_eq!(parsed[0].output, vec!["{", "  \"a\": 1", "}"]);
+    assert_eq!(parsed[1].file, None);
+    assert_eq!(parsed[1].command, "cat note.json");
+}
+
+#[test]
+fn a_file_step_writes_its_lines_into_the_working_directory() {
+    let mut world = World::new("guide-file-step");
+    let step = Step {
+        line: 1,
+        command: String::new(),
+        file: Some("note.json".to_owned()),
+        output: vec!["{".to_owned(), "}".to_owned()],
+    };
+    world.write(&step).unwrap();
+    assert_eq!(
+        fs::read_to_string(world.cwd.join("note.json")).unwrap(),
+        "{\n}\n"
+    );
+}
+
+#[test]
 fn a_command_in_a_fence_of_another_language_is_refused() {
     let page = "```sh\nnxs init\n```\n";
     assert!(steps(page).unwrap_err().contains("outside a console block"));
