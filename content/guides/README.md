@@ -34,7 +34,9 @@ A fence opened with ` ```console ` is run; the rules are in the header of
 - The commands a page may run are `nxs`, `git`, `ls`, `cat` and `cd`. `nxs sign-in` runs against
   a fake manufakt.io, so it needs no browser and no network.
 - `[..]` in the output stands for any text within a line, such as an id or a version; a line `...`
-  stands for any number of lines.
+  stands for any number of lines. `[$name]` matches the same way and binds the text to `name`;
+  `$name` in a later command of the page stands for it, as for the id `nxs space
+  create-coordination` prints and `nxs space join-coordination` takes.
 - Show only commands that exist on `main`. Prefer `--md`: it prints the same in a terminal and in
   the test, where the terminal's pretty view is not available.
 - German pages translate the prose, not the console blocks: both locales show the same commands

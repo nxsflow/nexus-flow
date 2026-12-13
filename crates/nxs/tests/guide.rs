@@ -22,7 +22,9 @@
 //!   `cd <dir>` changes the working directory for the rest of the page.
 //! - The output is compared line by line, with trailing spaces dropped and the scratch `$HOME`
 //!   written as `~`. In the shown output, `[..]` stands for any text within one line (an id, a
-//!   time), and a line `...` for any number of lines.
+//!   time), and a line `...` for any number of lines. `[$name]` matches as `[..]` does and binds
+//!   the text to `name`; once bound, it matches only that text, and `$name` in a later command
+//!   of the page stands for it (the coordination space's id, a request's key).
 //! - A fence whose info string holds `file=<name>`, such as ```` ```json file=note.json ````, is
 //!   not run: its lines are written to `<name>` in the working directory, at that point of the
 //!   page, so a later command can read the file (`nxs status write note.json`). Both locales
@@ -34,6 +36,7 @@ mod common;
 #[path = "common/manufaktio.rs"]
 mod manufaktio;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -153,37 +156,112 @@ fn words(command: &str) -> Vec<String> {
     words
 }
 
-/// Whether `actual` is what `shown` shows: `[..]` matches any text within a line.
-fn line_matches(shown: &str, actual: &str) -> bool {
-    let mut parts = shown.split("[..]");
-    let first = parts.next().unwrap_or("");
-    let Some(mut rest) = actual.strip_prefix(first) else {
-        return false;
-    };
-    let parts: Vec<&str> = parts.collect();
-    for (i, part) in parts.iter().enumerate() {
-        if i == parts.len() - 1 {
-            return rest.ends_with(part);
+/// The texts the named wildcards of a page bound so far, by name.
+type Vars = BTreeMap<String, String>;
+
+/// `shown` cut at its wildcards: the literal texts, and between each two the wildcard's name,
+/// `None` for `[..]`. A name `vars` already holds is its text, so it is part of a literal.
+fn pieces(shown: &str, vars: &Vars) -> (Vec<String>, Vec<Option<String>>) {
+    let mut literals = vec![String::new()];
+    let mut names = Vec::new();
+    let mut rest = shown;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("[..]") {
+            names.push(None);
+            literals.push(String::new());
+            rest = after;
+            continue;
         }
-        match rest.find(part) {
-            Some(at) => rest = &rest[at + part.len()..],
-            None => return false,
+        if let Some(after) = rest.strip_prefix("[$") {
+            let len = after
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(after.len());
+            if len > 0 && after[len..].starts_with(']') {
+                let name = &after[..len];
+                match vars.get(name) {
+                    Some(text) => literals.last_mut().unwrap().push_str(text),
+                    None => {
+                        names.push(Some(name.to_owned()));
+                        literals.push(String::new());
+                    }
+                }
+                rest = &after[len + 1..];
+                continue;
+            }
         }
+        let c = rest.chars().next().unwrap();
+        literals.last_mut().unwrap().push(c);
+        rest = &rest[c.len_utf8()..];
     }
-    rest.is_empty()
+    (literals, names)
 }
 
-/// Whether the lines `actual` are what `shown` shows: a line `...` matches any number of lines.
-fn lines_match(shown: &[String], actual: &[String]) -> bool {
-    match shown.split_first() {
-        None => actual.is_empty(),
-        Some((first, rest)) if first == "..." => {
-            (0..=actual.len()).any(|skip| lines_match(rest, &actual[skip..]))
+/// What `actual` binds if it is what `shown` shows, else `None`: `[..]` matches any text within
+/// a line, and `[$name]` too, binding it to `name`, or only the text `name` holds once bound.
+fn line_captures(shown: &str, actual: &str, vars: &Vars) -> Option<Vars> {
+    let (literals, names) = pieces(shown, vars);
+    let mut bound = vars.clone();
+    let mut rest = actual.strip_prefix(literals[0].as_str())?;
+    for (i, name) in names.iter().enumerate() {
+        let next = literals[i + 1].as_str();
+        let at = if i == names.len() - 1 {
+            rest.strip_suffix(next)?.len()
+        } else {
+            rest.find(next)?
+        };
+        if let Some(name) = name {
+            bound.insert(name.clone(), rest[..at].to_owned());
         }
-        Some((first, rest)) => actual
-            .split_first()
-            .is_some_and(|(a, more)| line_matches(first, a) && lines_match(rest, more)),
+        rest = &rest[at + next.len()..];
     }
+    rest.is_empty().then_some(bound)
+}
+
+/// What the lines `actual` bind if they are what `shown` shows: a line `...` matches any number
+/// of lines.
+fn captures(shown: &[String], actual: &[String], vars: &Vars) -> Option<Vars> {
+    match shown.split_first() {
+        None => actual.is_empty().then(|| vars.clone()),
+        Some((first, rest)) if first == "..." => {
+            (0..=actual.len()).find_map(|skip| captures(rest, &actual[skip..], vars))
+        }
+        Some((first, rest)) => {
+            let (a, more) = actual.split_first()?;
+            let bound = line_captures(first, a, vars)?;
+            captures(rest, more, &bound)
+        }
+    }
+}
+
+/// Whether `actual` is what `shown` shows.
+fn line_matches(shown: &str, actual: &str) -> bool {
+    line_captures(shown, actual, &Vars::new()).is_some()
+}
+
+/// Whether the lines `actual` are what `shown` shows.
+fn lines_match(shown: &[String], actual: &[String]) -> bool {
+    captures(shown, actual, &Vars::new()).is_some()
+}
+
+/// `command` with each `$name` replaced by the text the page bound to `name`.
+fn expand(command: &str, vars: &Vars) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = command;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let len = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(after.len());
+        let name = &after[..len];
+        let text = vars
+            .get(name)
+            .ok_or_else(|| format!("${name} is not bound by an earlier output"))?;
+        out.push_str(text);
+        rest = &after[len..];
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// The fresh world one page runs in.
@@ -321,6 +399,7 @@ fn check_page(locale: &str, name: &str, text: &str) -> Vec<String> {
     };
     let mut world = World::new(&format!("guide-{locale}-{name}"));
     let mut problems = Vec::new();
+    let mut vars = Vars::new();
     for step in &steps {
         if step.file.is_some() {
             if let Err(e) = world.write(step) {
@@ -330,7 +409,14 @@ fn check_page(locale: &str, name: &str, text: &str) -> Vec<String> {
             continue;
         }
         let where_ = format!("{place}:{} `{}`", step.line, step.command);
-        match world.run(&step.command) {
+        let command = match expand(&step.command, &vars) {
+            Ok(command) => command,
+            Err(e) => {
+                problems.push(format!("{where_}: {e}"));
+                break;
+            }
+        };
+        match world.run(&command) {
             Err(e) => {
                 problems.push(format!("{where_}: {e}"));
                 break;
@@ -340,7 +426,9 @@ fn check_page(locale: &str, name: &str, text: &str) -> Vec<String> {
                     problems.push(format!("{where_}: exit {code}\n{}", actual.join("\n")));
                     break;
                 }
-                if !lines_match(&step.output, &actual) {
+                if let Some(bound) = captures(&step.output, &actual, &vars) {
+                    vars = bound;
+                } else {
                     problems.push(format!(
                         "{where_}: the page shows\n{}\n--- nxs printed\n{}",
                         step.output.join("\n"),
@@ -413,7 +501,7 @@ fn a_fence_with_a_file_name_becomes_a_step_that_writes_the_file() {
 
 #[test]
 fn a_file_step_writes_its_lines_into_the_working_directory() {
-    let mut world = World::new("guide-file-step");
+    let world = World::new("guide-file-step");
     let step = Step {
         line: 1,
         command: String::new(),
