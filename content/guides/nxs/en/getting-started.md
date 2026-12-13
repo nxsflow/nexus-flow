@@ -1,4 +1,4 @@
-# Getting started
+# Getting Started
 
 nexus-flow is one binary, `nxs`. You install it on your own device, give a repository its space
 with `nxs init`, and from then on every agent session in that repository starts with `nxs prime`.

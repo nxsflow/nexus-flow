@@ -485,13 +485,11 @@ test("assertTopicParity holds EVERY block's tree, not just flow's", () => {
         assertTopicParity(path.join(repoRoot, ...block.dir), block.order, undefined, `${block.id} guide`),
       );
     }
+    // As `buildDocs` does: a block with no documents and no tree of them has nothing to hold.
+    const webDir = path.join(repoRoot, ...DOCS_BLOCKS_DIR, block.id);
+    if ((block.documents ?? []).length === 0 && !fs.existsSync(webDir)) continue;
     assert.doesNotThrow(() =>
-      assertTopicParity(
-        path.join(repoRoot, ...DOCS_BLOCKS_DIR, block.id),
-        block.documents ?? [],
-        undefined,
-        `${block.id} documents`,
-      ),
+      assertTopicParity(webDir, block.documents ?? [], undefined, `${block.id} documents`),
     );
   }
 });
