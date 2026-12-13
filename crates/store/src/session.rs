@@ -78,6 +78,10 @@ pub enum SessionError {
         changes: u64,
         spaces: Vec<SpaceRefused>,
     },
+    /// NoCentralDB's delete-database call refused to delete the session's database after
+    /// nexus-flow's own checks passed: it holds changes no relay confirmed, or it is still open.
+    /// Its database and keys are kept; `message` is the SDK's (NXS-475).
+    NotDeleted { message: String },
     /// The session's member is the last admin of these spaces it holds, so it may not leave
     /// them; it left none.
     LastAdmin { spaces: Vec<SpaceId> },
@@ -122,6 +126,10 @@ impl fmt::Display for SessionError {
                 }
                 Ok(())
             }
+            SessionError::NotDeleted { message } => write!(
+                f,
+                "the session's database and keys are kept: NoCentralDB refused to delete them, since they hold unconfirmed changes or the database is still open: {message}"
+            ),
             SessionError::LastAdmin { spaces } => {
                 f.write_str("the session's member left no space and its database and keys are kept: it is the last admin of ")?;
                 for (i, space) in spaces.iter().enumerate() {

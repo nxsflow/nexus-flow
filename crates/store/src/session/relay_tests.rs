@@ -337,6 +337,27 @@ fn the_delete_keeps_a_database_whose_writes_no_relay_confirmed() {
     assert!(files.keys.exists(), "the keys were deleted");
 }
 
+/// A delete NoCentralDB refuses after nexus-flow's own checks passed is a named session error,
+/// not a failed open (NXS-475).
+#[test]
+fn a_delete_the_sdk_refuses_is_a_named_session_error() {
+    let mut f = Factory::new("session-end-delete-named");
+    drop(f.relay.take());
+    let opened = f.session(&f.coder);
+    block_on(leave(&opened)).unwrap();
+    drop(opened);
+    let files = SessionFiles::of(&f.agents, &f.coder);
+
+    let refused = block_on(delete(&files));
+
+    let Err(SessionError::NotDeleted { .. }) = &refused else {
+        panic!("not a named refusal: {refused:?}");
+    };
+    let message = refused.unwrap_err().to_string();
+    assert!(message.contains("kept"), "{message}");
+    assert!(message.contains("unconfirmed"), "{message}");
+}
+
 /// The id of the ad-hoc space `opened` holds where `member` is a member.
 fn coder_space(opened: &Opened, member: &str) -> Option<nocentraldb::SpaceId> {
     block_on(ad_hoc::held(opened))
