@@ -374,3 +374,28 @@ fn write_serves(checkout: &Checkout, opened: &Opened, id: &str, space: SpaceId, 
     }))
     .unwrap();
 }
+
+#[test]
+fn a_filtered_list_keeps_the_focus_a_ticket_inherits_from_one_it_leaves_out() {
+    let checkout = coordinated("focus-filtered-list");
+    let opened = checkout.opened();
+    let customers = goal(&opened, "Win 20 paying customers", true);
+    let migration = at(&opened, "chore", "Database migration", "P3");
+    let webhook = make(&opened, "feature", "Webhook", |t| {
+        t.depends_on = vec![migration.key.clone()];
+    });
+    serve(&opened, &webhook.key, &customers);
+
+    let chores = listed(
+        &opened,
+        TicketQuery {
+            status: Some("open".to_owned()),
+            types: vec!["chore".to_owned()],
+            ..TicketQuery::default()
+        },
+    );
+
+    assert_eq!(keys(&chores), of(&[&migration]));
+    assert_eq!(focus(&chores[0]), Some("inherited"));
+    assert_eq!(chores[0].derived.focus_goal, focus_goal(&customers, 1));
+}

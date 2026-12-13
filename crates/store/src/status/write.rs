@@ -101,7 +101,7 @@ pub async fn write(opened: &Opened, new: NewStatusNote) -> Result<WrittenNote, S
             for item in &note.items {
                 let mut values = vec![
                     ("note", Value::from(created)),
-                    ("kind", Value::from(item.kind.as_str())),
+                    ("kind", Value::from(item.kind.name().unwrap_or_default())),
                     ("position", Value::from(i64::from(item.position))),
                     ("text", Value::from(item.text.as_str())),
                     ("date", date()),
@@ -267,14 +267,14 @@ async fn targets(
             .count()
             + 1;
         items.push(NoteItem {
-            kind: item.kind,
+            kind: item.kind.clone(),
             position: u32::try_from(position).unwrap_or(u32::MAX),
             text: item.text.clone(),
             target,
             open: None,
         });
     }
-    items.sort_by_key(|item| (item.kind, item.position));
+    items.sort_by(|a, b| (&a.kind, a.position).cmp(&(&b.kind, b.position)));
     Ok(items)
 }
 

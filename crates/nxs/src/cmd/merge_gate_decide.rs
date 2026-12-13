@@ -70,19 +70,20 @@ enum RuleAt {
 
 /// Decides on the pull request from `base` to `head` in the repository at or above `dir`. A
 /// comments or verdict file that cannot be read gives no verdict, which the gate decides on; a
-/// reviews file that cannot be read is an error.
+/// reviews file that cannot be read is an error. A relative path is read from `dir`, the folder
+/// nxs runs in.
 pub fn run(dir: &Path, base: &str, head: &str, files: DecideFiles) -> Result<Decision, CliError> {
     let comments = files
         .comments
         .as_deref()
-        .and_then(|path| fs::read(path).ok());
+        .and_then(|path| fs::read(dir.join(path)).ok());
     let verdict = files
         .verdict
         .as_deref()
-        .and_then(|path| fs::read(path).ok());
+        .and_then(|path| fs::read(dir.join(path)).ok());
     let reviews = match &files.reviews {
         None => None,
-        Some(path) => Some(fs::read(path).map_err(|e| CliError {
+        Some(path) => Some(fs::read(dir.join(path)).map_err(|e| CliError {
             kind: Kind::Validation,
             msg: format!("the reviews file {} cannot be read: {e}", path.display()),
         })?),

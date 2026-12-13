@@ -10,15 +10,17 @@
 //! focus, in the order of their goals, and `goal` the tickets that serve one goal, read through
 //! `byTarget` (RFC 0005, "Ranking").
 //!
-//! The tickets are read through `byUpdatedAt`, which fixes nothing and so holds every ticket of
-//! the space, and the lanes are taken in memory: `byStatus`, `byType` and `byClosedAt` select the
-//! unarchived tickets by `archivedAt` unset, which the Rust SDK at 0.1.0-beta.1 cannot ask for
-//! (NEX-233). The filters are walks over what was read, as the label filter stays until
-//! NoCentralDB indexes sets (R14).
+//! `list` filtered by status or type reads only the unarchived tickets of that status and type,
+//! through `byStatus` and `byType` with `archivedAt` unset (NXS-284). Every other read takes the
+//! tickets through `byUpdatedAt`, which fixes nothing and so holds every ticket of the space, and
+//! the lanes in memory: the lanes and the tickets that mention one need every ticket, and so does
+//! the focus walk while a goal is in focus, since a ticket inherits its focus from tickets the
+//! filters leave out. The other filters are walks over what was read, as the label filter stays
+//! until NoCentralDB indexes sets (R14).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
-use nocentraldb::{Object, ObjectId};
+use nocentraldb::{Object, ObjectId, Value};
 
 use super::check::TYPES;
 use super::create::{me, repository};
@@ -32,6 +34,7 @@ use super::time;
 use super::{NextPage, Ticket, TicketError, TicketQuery};
 use crate::derived::on_main::Main;
 use crate::goals::refs as goals;
+use crate::id::SpaceId;
 use crate::members::{self, OWNER};
 use crate::opened::Opened;
 
@@ -40,6 +43,12 @@ const OPEN: &str = "open";
 
 /// The type of a question to the owner.
 const QUESTION: &str = "question";
+
+/// The index of the tickets by status, unarchived ones with `archivedAt` unset.
+const BY_STATUS: &str = "byStatus";
+
+/// The index of the tickets by type and status, unarchived ones with `archivedAt` unset.
+const BY_TYPE: &str = "byType";
 
 /// The statuses a ticket has.
 const STATUSES: [&str; 3] = ["open", "in_progress", "closed"];
@@ -74,14 +83,28 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         .filter(|m| m.role.as_deref() == Some(OWNER))
         .map(|m| format!("account:{}", m.account))
         .collect();
-    let objects: Vec<Object> = opened
-        .find(&space, TICKETS, BY_UPDATED_AT, Vec::new())
-        .await?
-        .into_iter()
-        .filter(|object| !object.deleted())
-        .collect();
+    let order = goals::in_focus(opened).await?;
+    // A ticket's focus can come from a ticket the filters leave out, so the walk over a goal in
+    // focus needs them all.
+    let narrowed = lane == Lane::List
+        && mentioning.is_none()
+        && (query.status.is_some() || !query.types.is_empty())
+        && order.as_ref().is_none_or(Vec::is_empty);
+    let objects: Vec<Object> = if narrowed {
+        unarchived(opened, &space, &query).await?
+    } else {
+        opened
+            .find(&space, TICKETS, BY_UPDATED_AT, Vec::new())
+            .await?
+    }
+    .into_iter()
+    .filter(|object| !object.deleted())
+    .collect();
     let every: Vec<&Object> = objects.iter().collect();
-    let mut focuses = focus::read(opened, &space, &every, &main).await?;
+    let mut focuses = match &order {
+        Some(order) => Some(focus::walked(opened, &space, &every, &main, order).await?),
+        None => None,
+    };
     if query.focus && focuses.is_none() {
         goals::held(opened)?;
     }
@@ -182,6 +205,40 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         token: query.token.as_deref(),
     };
     Ok(pages::cut(cache, &fingerprint, items, cut))
+}
+
+/// The unarchived tickets of the open space `space` with the status and one of the types `query`
+/// asks for, read through `byStatus` (`status`, `archivedAt`) or, with types, `byType` (`type`,
+/// `status`, `archivedAt`) once per type and status, with `archivedAt` unset (RFC 0002,
+/// "Indexes"). A ticket is read once, however often `query` names its type.
+async fn unarchived(
+    opened: &Opened,
+    space: &SpaceId,
+    query: &TicketQuery,
+) -> Result<Vec<Object>, TicketError> {
+    let statuses: Vec<&str> = match &query.status {
+        Some(status) => vec![status.as_str()],
+        None => STATUSES.to_vec(),
+    };
+    let mut prefixes = Vec::new();
+    if query.types.is_empty() {
+        for status in statuses {
+            prefixes.push((BY_STATUS, vec![Value::from(status), Value::clear()]));
+        }
+    } else {
+        let types: BTreeSet<&str> = query.types.iter().map(String::as_str).collect();
+        for kind in types {
+            for status in &statuses {
+                let equal = vec![Value::from(kind), Value::from(*status), Value::clear()];
+                prefixes.push((BY_TYPE, equal));
+            }
+        }
+    }
+    let mut objects = Vec::new();
+    for (index, equal) in prefixes {
+        objects.extend(opened.find(space, TICKETS, index, equal).await?);
+    }
+    Ok(objects)
 }
 
 /// The lane `next` (RFC 0002, "Derived state"), with the filters, order and page of `query`.

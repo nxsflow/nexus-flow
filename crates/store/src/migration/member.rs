@@ -8,7 +8,8 @@
 //! 3. The device adds it to the repository space as writer, with a `spaceMember` record of role
 //!    `migration` and a free ticket tag (`crate::members::add`; RFC 0001, "Roles in a space").
 //!
-//! [`remove`] ends it: the device removes it from the repository space and deletes its folder.
+//! [`remove`] ends it: the device removes it from the repository space and deletes its folder,
+//! its database through NoCentralDB, which keeps a database whose changes no relay confirmed.
 //! Its changes stay valid (NoCentralDB RFC 0008, "The cutoff"), and its tag is free again.
 //!
 //! The device checks that it is an admin of the repository space before it creates anything, so a
@@ -25,7 +26,9 @@ use std::path::{Path, PathBuf};
 use nocentraldb::{Db, OpenOptions, PairKind};
 
 use crate::data_dir::DataDir;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::device::RelayUrl;
+use crate::member_delete::{self, NotDeleted};
 use crate::members::{self, MemberError};
 use crate::model;
 use crate::open::InitError;
@@ -56,6 +59,10 @@ pub enum MigrationMemberError {
     Member(MemberError),
     /// Its folder could not be created or deleted, or its database could not be opened.
     Open(InitError),
+    /// NoCentralDB's delete-database call refused to delete its database: it holds changes no
+    /// relay confirmed, or it is still open. Its database and keys are kept; `message` is the
+    /// SDK's (NXS-478).
+    NotDeleted { message: String },
 }
 
 impl fmt::Display for MigrationMemberError {
@@ -63,6 +70,10 @@ impl fmt::Display for MigrationMemberError {
         match self {
             MigrationMemberError::Member(e) => e.fmt(f),
             MigrationMemberError::Open(e) => e.fmt(f),
+            MigrationMemberError::NotDeleted { message } => write!(
+                f,
+                "the migration member's database and keys are kept: NoCentralDB refused to delete them, since they hold unconfirmed changes or the database is still open: {message}"
+            ),
         }
     }
 }
@@ -147,10 +158,19 @@ pub async fn tag(device: &Opened, member: &str) -> Result<Option<String>, Member
     members::tag_of(device, member).await
 }
 
-/// Removes the migration member `member` from the repository space and deletes its folder.
+/// Removes the migration member `member` from the repository space and deletes its folder. Its
+/// database and keys are deleted through NoCentralDB's delete-database call, which never
+/// discards: a database that holds changes no relay confirmed, or that is still open, is kept with
+/// its folder, and [`MigrationMemberError::NotDeleted`] says so (NXS-478).
 pub async fn remove(device: &Opened, member: &MigrationMember) -> Result<(), MigrationMemberError> {
     let folder = folder(device.data(), &member.run)?;
     members::remove(device, &member.member).await?;
+    member_delete::delete(&folder.join("db"), &folder.join("member.keys"))
+        .await
+        .map_err(|e| match e {
+            NotDeleted::Refused(message) => MigrationMemberError::NotDeleted { message },
+            NotDeleted::Failed(e) => InitError::from(e).into(),
+        })?;
     fs::remove_dir_all(&folder).map_err(|error| InitError::DataDir {
         path: folder,
         error,
@@ -249,6 +269,7 @@ async fn member_of(folder: &Path) -> Option<String> {
     Some(db.member().to_string())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The database of `member`, on the spaces and checkout `device` has open, syncing through
 /// `relay`. It holds the repository space once it has synced it.
 pub(crate) async fn open(

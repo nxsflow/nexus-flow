@@ -27,19 +27,16 @@ export const DEFAULT_LOCALES = ["en", "de"];
 /**
  * The SECOND source a block reads from (6j6v.1pxs): `content/docs-blocks/<block>/<locale>/<name>.md`.
  *
- * A block has two sources. Its guide tree serves BOTH `<binary> guide` and the website; this tree
- * serves the website alone — the block indexes, and the pages no binary serves, such as the
- * umbrella's placeholder start page while v2 has no guide (NXS-412). The layout mirrors
- * the guide one (`<dir>/<locale>/<name>.md`), so there is nothing new to learn, and it sits under
- * `content/**`, which the `paths:` filter of publish-content.yml already triggers on.
+ * A block has two sources. Its guide tree is published AND held against the binary: every console
+ * block of every page runs in `crates/nxs/tests/guide.rs` (NXS-466). This tree serves the website
+ * alone — the block indexes, and pages whose samples no test runs. The layout mirrors the guide one
+ * (`<dir>/<locale>/<name>.md`), so there is nothing new to learn, and it sits under `content/**`,
+ * which the `paths:` filter of publish-content.yml already triggers on. It holds no page today.
  *
- * WEB-ONLY IS A PLACE, NOT A SWITCH. Two gates make every `.md` under a GUIDE tree a topic the CLI
- * serves — `assertTopicParity` here and `the_*_embedded_dir_and_topics_list_are_in_sync` on the Rust
- * side — so a file dropped in a guide tree that the binary does not know is a failing build, not a
- * hidden page. A document that must not reach `nxs guide` therefore needs a tree of its own rather
- * than a flag. v1's `develop/getting-started` was the case that forced it: v1's `nxs` already
- * carried a `getting-started`, and two topics of one name in one binary's catalogs was a failing
- * build too.
+ * WEB-ONLY IS A PLACE, NOT A SWITCH. Every `.md` under a GUIDE tree is a topic: `assertTopicParity`
+ * here fails the build on a file the block does not list, and the golden test runs every page it
+ * finds. A document whose commands must not be run therefore needs a tree of its own rather than a
+ * flag.
  *
  * The landing sees ONE list of documents per block: same slug scheme, same page objects, ordered by
  * the registry rather than by source. THE ORDER AND THE LIST ARE SOURCE-BLIND, which is what the
@@ -50,8 +47,8 @@ export const DEFAULT_LOCALES = ["en", "de"];
  * a web document to be MARKED so the landing can tell it from a guide topic, while the epic's
  * design says the split is not a contract term. Both are implemented — a source-blind list plus an
  * additive field a consumer may ignore — because there is exactly one respect in which the two are
- * not interchangeable: a guide topic can also be read at the terminal (`nxf guide commands`), a web
- * document cannot. The supersession is recorded on the epic (6j6v.wwrh) and on 6j6v.1pxs rather
+ * not interchangeable: a guide topic's console blocks are held against the binary, a web
+ * document's are not. The supersession is recorded on the epic (6j6v.wwrh) and on 6j6v.1pxs rather
  * than left as a contradiction between the design text and this file. If a consumer never needs the
  * distinction, deleting this field is a one-line change that breaks no convention.
  */
@@ -60,18 +57,22 @@ export const DOCS_BLOCKS_DIR = ["content", "docs-blocks"];
 /**
  * The suite's building blocks, in the order they are read — the ONE list this module is driven by.
  *
- * A block has up to two sources. `dir` names its GUIDE tree, the topics `<binary> guide` serves, and
- * `order` lists them in the order the block's own `TOPICS` declares; `assertTopicParity` fails the
- * build if the list and the guides on disk drift apart, so a guide added without listing it here is
- * a red build rather than a page silently dropped from the federated docs (F3). `documents` is the
+ * A block has up to two sources. `dir` names its GUIDE tree, and `order` lists its topics in
+ * reading order; `assertTopicParity` fails the build if the list and the guides on disk drift apart,
+ * so a guide added without listing it here is a red build rather than a page silently dropped from
+ * the federated docs (F3). `documents` is the
  * block's SECOND source (6j6v.1pxs): the web-only pages under {@link DOCS_BLOCKS_DIR}, in reading
  * order, published BEFORE the guide topics and held against their tree the same way. A block without
  * a guide tree leaves `dir` out and `order` empty, and publishes its documents alone.
  *
- * v2 ships no guide yet (NXS-412). v1's guide trees left with the crates that carried them (NXS-194),
- * and v2 retires `nxf`, `nxm` and `nxc` with them, so the registry is the umbrella alone: one web
- * document at the slug the landing opens the docs with (`nxs-getting-started`, 6j6v.wvca), saying
- * v2's docs are coming. NXS-414 writes v2's guides and brings their blocks back here.
+ * v2's guide tree is `content/guides/<block>/{en,de}/*.md` (NXS-466). It lives under `content/`, so
+ * the `content/**` trigger of both content workflows covers it, and no `<binary> guide` command
+ * serves it: a guide page is held to the binary instead by `crates/nxs/tests/guide.rs`, which runs
+ * every console block of every page in a pinned `$HOME` and compares the output (the rules a page
+ * follows are in that file's header and in content/guides/README.md). The registry is the `nxs`
+ * alone; its first topic, `getting-started`, is the slug the landing opens the docs with
+ * (`nxs-getting-started`, 6j6v.wvca). A later guide page is a file in the tree, a line in `order`,
+ * and a line in `summaries`.
  *
  * `summaries` is one line per page, per locale — the `<meta description>` of the page it becomes
  * (6j6v.5cxr), and mandatory: `buildDocs` throws on a page without one. It lives HERE, beside the
@@ -80,17 +81,49 @@ export const DOCS_BLOCKS_DIR = ["content", "docs-blocks"];
  */
 export const BUILDING_BLOCKS = [
   {
-    // Deliberately NOT a "<name> (<binary>)" title: the umbrella is not a building block, and a
-    // title that pretended otherwise would put another product on the page.
+    // v2's one binary, so the group is named after it alone.
     id: "nxs",
     module: "nxs",
-    title: { en: "nxs (the umbrella)", de: "nxs (die Klammer)" },
-    order: [],
-    documents: ["getting-started"],
+    dir: ["content", "guides", "nxs"],
+    title: { en: "nxs", de: "nxs" },
+    order: ["getting-started", "tickets", "goals", "decisions", "genesis", "requests", "status", "factory", "merge-gate"],
+    documents: [],
     summaries: {
       "getting-started": {
-        en: "nexus-flow v2 is on its way; its documentation follows with the release.",
-        de: "nexus-flow v2 ist unterwegs; seine Dokumentation folgt mit dem Release.",
+        en: "Install nxs, give a repository its space with nxs init, sign in, and start every session with nxs prime.",
+        de: "nxs installieren, einem Repository mit nxs init seinen Space geben, anmelden und jede Session mit nxs prime beginnen.",
+      },
+      tickets: {
+        en: "Create tickets with nxs ticket, link them, label them, list and show them, work one through to main, and close it.",
+        de: "Tickets mit nxs ticket anlegen, verknüpfen, mit Labels versehen, auflisten und anzeigen, eines bis auf main bringen und schließen.",
+      },
+      goals: {
+        en: "Add goals with nxs goal, put the goals in focus in order, link the tickets that serve them, and mark a goal reached.",
+        de: "Ziele mit nxs goal anlegen, die Ziele im Fokus ordnen, die Tickets verknüpfen, die ihnen dienen, und ein Ziel als erreicht markieren.",
+      },
+      decisions: {
+        en: "Record a decision with nxs decision add, read the rules in force, and supersede or withdraw a decision without ever editing it.",
+        de: "Eine Entscheidung mit nxs decision add festhalten, die geltenden Regeln lesen und eine Entscheidung ersetzen oder zurücknehmen, ohne sie je zu ändern.",
+      },
+      genesis: {
+        en: "Create factory/GENESIS.md with nxs genesis create, mark the rules on what comes back to the owner, and keep a copy in the space with nxs genesis copy.",
+        de: "factory/GENESIS.md mit nxs genesis create anlegen, die Regeln markieren, was zum Owner zurückkommt, und mit nxs genesis copy eine Kopie im Space halten.",
+      },
+      requests: {
+        en: "Group repositories in a coordination space and ask another repository for work with nxs request: create, accept, link, done, decline and reopen.",
+        de: "Repositories in einem Koordinations-Space gruppieren und mit nxs request ein anderes Repository um Arbeit bitten: anlegen, annehmen, verknüpfen, erledigen, ablehnen und wieder öffnen.",
+      },
+      status: {
+        en: "Write the daily status note with nxs status draft and write, read it with list and show, and see what waits for the owner with waiting.",
+        de: "Die tägliche Statusnotiz mit nxs status draft und write schreiben, mit list und show lesen und mit waiting sehen, was auf den Owner wartet.",
+      },
+      factory: {
+        en: "The factory's files and roles in factory/: install the shipped defaults with nxs factory install, keep your own, and give them a code owner.",
+        de: "Die Dateien und Rollen der Factory in factory/: die mitgelieferten Vorgaben mit nxs factory install installieren, eigene behalten und ihnen einen Code-Owner geben.",
+      },
+      "merge-gate": {
+        en: "Write the merge rules, read them with nxs merge-gate rules, and decide with nxs merge-gate decide whether pm merges a pull request or the owner reviews it.",
+        de: "Die Merge-Regeln schreiben, mit nxs merge-gate rules lesen und mit nxs merge-gate decide entscheiden, ob pm einen Pull Request mergt oder der Owner ihn prüft.",
       },
     },
   },

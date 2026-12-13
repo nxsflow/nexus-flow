@@ -52,10 +52,12 @@ pub fn check(collection: &str, by_move: bool) -> Result<(), MoveOnly> {
 
 pub mod closed;
 pub mod decision_files;
+pub mod linear;
 pub mod lock;
 pub mod member;
 pub mod memories;
 pub mod replay;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod run;
 pub mod undo;
 pub mod v1_op;

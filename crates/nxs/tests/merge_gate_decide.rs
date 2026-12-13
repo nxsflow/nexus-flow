@@ -351,3 +351,35 @@ fn reviews_that_cannot_be_read_cannot_be_decided() {
     assert_cannot_decide(&nxs(&pr, &bad));
     assert_cannot_decide(&nxs(&pr, &gone));
 }
+
+#[test]
+fn relative_input_files_are_read_from_the_folder_nxs_runs_in() {
+    let pr = Pr::new("decide-relative");
+    fs::write(pr.path.join(".git/verdict.json"), pr.verdict().to_string()).unwrap();
+    let reviews = json!([{
+        "user": { "login": "cabcookie" }, "state": "APPROVED", "commit_id": pr.head,
+        "submitted_at": "2026-11-27T11:00:00Z"
+    }]);
+    fs::write(pr.path.join(".git/reviews.json"), reviews.to_string()).unwrap();
+
+    let out = nxs(
+        &pr,
+        &[
+            "merge-gate",
+            "decide",
+            "--base",
+            &pr.base,
+            "--head",
+            &pr.head,
+            "--verdict",
+            ".git/verdict.json",
+            "--reviews",
+            ".git/reviews.json",
+        ],
+    );
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let json = json_of(&out);
+    assert_eq!(json["decision"], "pm", "{json}");
+    assert_eq!(json["owner_approved"], true, "{json}");
+}
