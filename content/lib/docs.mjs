@@ -86,12 +86,20 @@ export const BUILDING_BLOCKS = [
     module: "nxs",
     dir: ["content", "guides", "nxs"],
     title: { en: "nxs", de: "nxs" },
-    order: ["getting-started"],
+    order: ["getting-started", "requests", "status"],
     documents: [],
     summaries: {
       "getting-started": {
         en: "Install nxs, give a repository its space with nxs init, sign in, and start every session with nxs prime.",
         de: "nxs installieren, einem Repository mit nxs init seinen Space geben, anmelden und jede Session mit nxs prime beginnen.",
+      },
+      requests: {
+        en: "Group repositories in a coordination space and ask another repository for work with nxs request: create, accept, link, done, decline and reopen.",
+        de: "Repositories in einem Koordinations-Space gruppieren und mit nxs request ein anderes Repository um Arbeit bitten: anlegen, annehmen, verknüpfen, erledigen, ablehnen und wieder öffnen.",
+      },
+      status: {
+        en: "Write the daily status note with nxs status draft and write, read it with list and show, and see what waits for the owner with waiting.",
+        de: "Die tägliche Statusnotiz mit nxs status draft und write schreiben, mit list und show lesen und mit waiting sehen, was auf den Owner wartet.",
       },
     },
   },
