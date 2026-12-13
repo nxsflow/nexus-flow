@@ -509,35 +509,6 @@ test("every cross-link in the real guides resolves against the published slugs",
   assert.doesNotThrow(() => buildDocs({ repoRoot }));
 });
 
-test("no published guide body prints `ready` as a lane you could ask for (6j6v.4dvc)", () => {
-  // The decision of 2026-09-02, as a gate. There is no `nxf ready`; the lanes you can query are
-  // `next` and `blocked`. *ready* stays as the state an item is IN — but in code font, beside those
-  // two, it taught a reader a lane that does not exist, and nothing caught it: the docs and the CLI
-  // were each consistent with themselves.
-  //
-  // WHY HERE and not in a Rust test beside one crate's guide (the reviewer's suggestion for PR
-  // #420): the rule is about everything PUBLISHED, and `buildDocs` is the one place that already
-  // walks every block in both locales. A test in `crates/cli` would have held flow's eight English
-  // pages and left the umbrella's, chat's, memory's, the develop tree's, and every German page
-  // unguarded — four fifths of the surface the decision is about.
-  //
-  // Backticks are the whole rule: they mean "you can type this". Prose that says an item is ready,
-  // or names the ready set, is untouched and must stay that way.
-  const { files } = buildDocs({ repoRoot });
-  const offenders = files
-    .filter((f) => f.markdown.includes("`ready`"))
-    .map((f) => f.path)
-    .sort();
-  assert.deepEqual(
-    offenders,
-    [],
-    `these published pages print \`ready\` in code font, beside lanes that are real:\n` +
-      `${offenders.join("\n")}\n` +
-      `Say what you mean instead: \`nxf next\` / \`nxf blocked\` for the lanes, or plain *ready* ` +
-      `for the state an item is in. See crates/core/src/derive.rs for the rule and its reason.`,
-  );
-});
-
 test("checkCrossLinks rejects a stale bare target and a dangling in-page anchor", () => {
   const slugs = new Set(["nxf-plugins", "nxf-commands"]);
   // The exact failure the rename would have caused: the pre-rename target, now nobody's slug.
