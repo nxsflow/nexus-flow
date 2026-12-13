@@ -319,6 +319,10 @@ fn session_kind(e: &SessionError) -> Kind {
         // The relay did not confirm the session's writes in time, so the database is kept: the
         // same refusal once the wait timed out (decision 2026-11-29-NEX-100, NXS-310).
         SessionError::NotConfirmed { .. } => Kind::Conflict,
+        // The relay refused the session's writes, which stay in its database: as a refused sync.
+        SessionError::Refused { .. } => Kind::Refused,
+        // NoCentralDB refused the delete: the database holds what would be lost, as above.
+        SessionError::NotDeleted { .. } => Kind::Conflict,
         // The last admin of a space may not leave it: the space's state refuses it.
         SessionError::LastAdmin { .. } => Kind::Conflict,
         // A role session, or a pm paired already: the session's state refuses it.

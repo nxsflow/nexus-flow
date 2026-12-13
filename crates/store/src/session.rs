@@ -17,7 +17,10 @@
 //! later `end` carries on. A member that is the last admin of a space it holds leaves none of
 //! them and is refused; an ad-hoc space `nxs member remove` deleted, which holds no marker and
 //! no member but this one, is no longer held (NXS-374). A session without a relay setting has nothing to send its writes
-//! through, so it is refused while it has unconfirmed writes or holds a space (NXS-310).
+//! through, so it is refused while it has unconfirmed writes or holds a space (NXS-310). Either
+//! way, a write the relay refused keeps the session, since it exists only in its database, and
+//! the database and keys are deleted through NoCentralDB's delete-database call, which refuses
+//! while changes no relay confirmed remain (NXS-475).
 
 use std::collections::hash_map::RandomState;
 use std::fmt;
@@ -27,9 +30,9 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use nocentraldb::{Db, OpenOptions, Role, Space};
+use nocentraldb::{Db, DeleteDatabase, ErrorCode, OpenOptions, Role, Space};
 
-use crate::clock;
+use crate::clock::{self, Instant};
 use crate::data_dir::DataDir;
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::SessionFiles;
@@ -38,7 +41,7 @@ use crate::open::InitError;
 use crate::opened::Opened;
 use crate::repo_root::RepoRoot;
 use crate::space_marker::{self, Marked};
-use crate::sync::{self, SyncError};
+use crate::sync::{self, SpaceRefused, SyncError};
 
 /// What `nxs session start` prints (RFC 0001, "Public surfaces this RFC brings").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +71,17 @@ pub enum SessionError {
         unconfirmed: u64,
         connection: &'static str,
     },
+    /// The session's relay refused `changes` of its writes, those of `spaces` among them, such as
+    /// a relay that never knew its spaces: they exist only in the session's database, so its
+    /// database and keys are kept (NXS-475).
+    Refused {
+        changes: u64,
+        spaces: Vec<SpaceRefused>,
+    },
+    /// NoCentralDB's delete-database call refused to delete the session's database after
+    /// nexus-flow's own checks passed: it holds changes no relay confirmed, or it is still open.
+    /// Its database and keys are kept; `message` is the SDK's (NXS-475).
+    NotDeleted { message: String },
     /// The session's member is the last admin of these spaces it holds, so it may not leave
     /// them; it left none.
     LastAdmin { spaces: Vec<SpaceId> },
@@ -100,6 +114,21 @@ impl fmt::Display for SessionError {
             } => write!(
                 f,
                 "the session's database and keys are kept: its relay did not confirm {unconfirmed} unconfirmed change(s) before the timeout, and the relay connection is {connection}; run nxs session end again once the relay is reachable"
+            ),
+            SessionError::Refused { changes, spaces } => {
+                write!(f, "the session's database and keys are kept in place: its relay refused {changes} change(s) the session wrote, so they reached no other member and exist only in this session's database")?;
+                for refused in spaces {
+                    write!(
+                        f,
+                        "; space {}: {} refused, first with {}",
+                        refused.space, refused.changes, refused.code
+                    )?;
+                }
+                Ok(())
+            }
+            SessionError::NotDeleted { message } => write!(
+                f,
+                "the session's database and keys are kept: NoCentralDB refused to delete them, since they hold unconfirmed changes or the database is still open: {message}"
             ),
             SessionError::LastAdmin { spaces } => {
                 f.write_str("the session's member left no space and its database and keys are kept: it is the last admin of ")?;
@@ -334,10 +363,38 @@ async fn deleted(opened: &Opened, space: &Space) -> Result<bool, SessionError> {
     Ok(marked == Marked::None)
 }
 
+/// Refuses with [`SessionError::Refused`] when the relay refused writes of the member of
+/// `opened`, in all or in any space the database holds a copy of, the spaces it left included.
+/// NoCentralDB beta.2 counts a refused change no longer as unconfirmed (NOC-949), so it exists
+/// only in this database (NXS-475).
+async fn refused(opened: &Opened) -> Result<(), SessionError> {
+    let changes = opened.db().sync().current().refused;
+    let mut spaces = Vec::new();
+    for (id, space) in opened.copies().await.map_err(InitError::from)? {
+        let refused = space.status().current().refused;
+        if let Some(first) = refused.first() {
+            spaces.push(SpaceRefused {
+                space: id,
+                code: first.code.clone(),
+                changes: refused.len() as u64,
+            });
+        }
+    }
+    if changes == 0 && spaces.is_empty() {
+        return Ok(());
+    }
+    let listed = spaces.iter().map(|s| s.changes).sum();
+    Err(SessionError::Refused {
+        changes: changes.max(listed),
+        spaces,
+    })
+}
+
 /// Closes `opened` and deletes `folder`, which holds its database, unless something would be
 /// lost: a write no relay has confirmed, or a space the member holds, whose leaving would be one.
 /// Either refuses, and nothing is deleted.
 async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
+    refused(&opened).await?;
     let unconfirmed = opened.db().sync().current().unconfirmed;
     let spaces = held(&opened).await?.len();
     if unconfirmed > 0 || spaces > 0 {
@@ -347,8 +404,40 @@ async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
         });
     }
     drop(opened);
-    fs::remove_dir_all(folder).map_err(|error| InitError::DataDir {
-        path: folder.to_path_buf(),
+    delete(&SessionFiles::in_folder(folder.to_path_buf())).await
+}
+
+/// How long [`delete`] waits for a dropped handle of the database to close.
+const CLOSING: Duration = Duration::from_secs(2);
+
+/// Deletes the closed session database of `files`, with its keys and its folder. The database
+/// and its key file go through NoCentralDB's delete-database call, which never discards: it
+/// refuses with `invalidValue` a database that reached a relay and holds changes no relay
+/// confirmed, or one that is still open, and then nothing is deleted (NXS-475).
+async fn delete(files: &SessionFiles) -> Result<(), SessionError> {
+    let options = DeleteDatabase {
+        discard_unconfirmed: false,
+        key_file: Some(files.keys.clone()),
+    };
+    let deadline = Instant::now() + CLOSING;
+    loop {
+        match nocentraldb::delete_database_with(&files.database, options.clone()).await {
+            Ok(()) => break,
+            // A handle that was dropped can still be closing while its sync stops (NXS-431);
+            // the SDK refuses an open database with the same code, so the refusal is retried.
+            Err(e) if e.code() == ErrorCode::InvalidValue && Instant::now() < deadline => {
+                clock::sleep(sync::POLL).await
+            }
+            Err(e) if e.code() == ErrorCode::InvalidValue => {
+                return Err(SessionError::NotDeleted {
+                    message: e.to_string(),
+                })
+            }
+            Err(e) => return Err(InitError::from(e).into()),
+        }
+    }
+    fs::remove_dir_all(&files.folder).map_err(|error| InitError::DataDir {
+        path: files.folder.clone(),
         error,
     })?;
     Ok(())
