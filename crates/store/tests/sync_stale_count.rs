@@ -26,11 +26,13 @@ use nexus_flow_store::model::LOCK;
 use nocentraldb::{Connection, Db, OpenOptions};
 
 /// How many times D writes and E opens, at most: the test stops at the first round that stalls.
-/// Under NoCentralDB 0.4.0-beta.2 every round stalled. Under 0.5.0-beta.1 only some do (NXS-438):
-/// with three rounds, 5 of 15 local runs had none stall, so one round misses with probability
-/// about (5/15)^(1/3) = 0.69, and 20 rounds all miss with probability about 0.69^20 = 0.0006,
-/// under 0.1% of runs. Later rounds stall more often than early ones, so that is an upper bound.
-const ROUNDS: usize = 20;
+/// The race sits inside `Db::open`, between its read of the log and its read of the cursors, and
+/// NoCentralDB gives no hook to hold it, so the test provokes it round after round. Under
+/// NoCentralDB 0.5.0-beta.2 a round stalls with probability about 0.15 in the release profile on
+/// Linux (NXS-473: 20 runs, the first stall in rounds 0 to 16) and about 0.18 in the debug one.
+/// 200 rounds all miss with probability about 0.85^200 = 8e-15; a run that stalls stops long
+/// before. 20 rounds, the number before NXS-473, missed in about 4% of runs.
+const ROUNDS: usize = 200;
 
 #[test]
 fn a_database_opened_while_another_handle_syncs_keeps_counting_confirmed_changes() {

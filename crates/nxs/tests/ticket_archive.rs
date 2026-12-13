@@ -137,7 +137,20 @@ fn the_markdown_lists_what_changed_and_each_refusal() {
     assert_eq!(out.code, 0, "{}", stdout(&out));
     assert_eq!(
         stdout(&out),
-        format!("archived {done} (1 items)\nfailed {open}: not-closed\n")
+        format!("archived {done} (1 item)\nfailed {open}: not-closed\n"),
+        "one item is singular"
+    );
+
+    let first = repo.ticket("feature", None);
+    repo.cancel(&first);
+    let second = repo.ticket("feature", None);
+    repo.cancel(&second);
+    let out = repo.nxs(&["ticket", "archive", &first, &second, "--md"]);
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    assert_eq!(
+        stdout(&out),
+        format!("archived {first}, {second} (2 items)\n"),
+        "two items are plural"
     );
 
     let out = repo.nxs(&["ticket", "unarchive", &open, "--md"]);

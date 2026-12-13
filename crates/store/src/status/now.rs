@@ -66,8 +66,8 @@ pub(super) async fn target(
 }
 
 /// Whether a line of `kind` that points at `target` still waits, now.
-pub(super) fn open(kind: ItemKind, target: Option<&NoteTarget>) -> Option<bool> {
-    if kind != ItemKind::Waits {
+pub(super) fn open(kind: &ItemKind, target: Option<&NoteTarget>) -> Option<bool> {
+    if *kind != ItemKind::Waits {
         return None;
     }
     match target? {

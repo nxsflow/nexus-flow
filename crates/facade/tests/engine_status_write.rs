@@ -127,7 +127,7 @@ fn an_engine_writes_a_note_with_its_lines_and_returns_it_as_stored() {
     let lines: Vec<(&str, u32, &str)> = stored
         .items
         .iter()
-        .map(|i| (i.kind.as_str(), i.position, i.text.as_str()))
+        .map(|i| (i.kind.name().unwrap(), i.position, i.text.as_str()))
         .collect();
     assert_eq!(
         lines,

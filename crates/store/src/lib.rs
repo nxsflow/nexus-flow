@@ -5,6 +5,7 @@
 
 use nocentraldb as _;
 
+mod clock;
 pub mod config;
 pub mod coordination;
 pub mod coordination_keys;
@@ -18,6 +19,7 @@ pub mod genesis_text;
 mod git;
 pub mod goals;
 pub mod id;
+mod member_delete;
 pub mod member_select;
 pub mod members;
 pub mod migration;

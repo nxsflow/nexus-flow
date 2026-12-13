@@ -1,6 +1,8 @@
 //! What the screens of sync, members, requests and the other commands share (NXS-333): ids
 //! shortened as a person reads them, a record's fields aligned, and counts in words.
 
+use std::fmt::Display;
+
 use crate::output::Style;
 
 /// A member's or an object's id as the pretty view shows it: its first four characters, `…` and
@@ -36,9 +38,10 @@ pub fn fields(style: &Style, fields: &[(&str, String)]) -> String {
     style.table(&rows)
 }
 
-/// `count` and `one` or `many` after it: "1 change", "2 changes".
-pub fn count(count: u64, one: &str, many: &str) -> String {
-    if count == 1 {
+/// `count` and `one` or `many` after it: "1 change", "2 changes". The screens and the `--md`
+/// lines both count with it.
+pub fn count<N: Display + PartialEq + From<u8>>(count: N, one: &str, many: &str) -> String {
+    if count == N::from(1) {
         format!("1 {one}")
     } else {
         format!("{count} {many}")

@@ -120,7 +120,11 @@ fn engine_lines(draft: &StatusDraft) -> Vec<(String, u64, String)> {
                 Some(ItemTarget::Decision(d)) => d.label.clone(),
                 None => String::new(),
             };
-            (i.kind.as_str().to_owned(), u64::from(i.position), label)
+            (
+                i.kind.name().unwrap().to_owned(),
+                u64::from(i.position),
+                label,
+            )
         })
         .collect()
 }

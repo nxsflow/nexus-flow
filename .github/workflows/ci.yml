@@ -723,3 +723,26 @@ jobs:
           node-version: "22"
       - name: Dependency audit (cargo deny, recorded exceptions, npm audit)
         run: cargo xtask deps audit
+
+  # The browser build of the seam (NXS-398): `nexus-flow-facade` builds for wasm32-unknown-unknown,
+  # for manufakt.io's web app, with no warnings. A build only, of its own, beside the gates above;
+  # the smoke test in a browser comes with the browser open. clang builds the SDK's SQLite for wasm32.
+  wasm-build:
+    name: wasm32 build
+    needs: lint
+    if: needs.lint.outputs.proven != 'true' && needs.lint.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm32
+      - name: Build nexus-flow-facade for wasm32
+        env:
+          CC_wasm32_unknown_unknown: clang
+          RUSTFLAGS: -D warnings
+        run: cargo build --locked -p nexus-flow-facade --target wasm32-unknown-unknown

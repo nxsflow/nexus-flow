@@ -37,6 +37,19 @@ pub(super) async fn read(
     let Some(order) = goals::in_focus(opened).await? else {
         return Ok(None);
     };
+    walked(opened, space, tickets, main, &order).await.map(Some)
+}
+
+/// The focus of each of `tickets`, as [`read`] gives it, with `order` the goals in focus in their
+/// order. A ticket's focus can come from any ticket that reaches it, so `tickets` holds every one
+/// whenever a goal is in focus.
+pub(super) async fn walked(
+    opened: &Opened,
+    space: &SpaceId,
+    tickets: &[&Object],
+    main: &Main,
+    order: &[goals::Focused],
+) -> Result<HashMap<ObjectId, TicketFocus>, TicketError> {
     let held: HashMap<ObjectId, &Object> = tickets.iter().map(|t| (t.id(), *t)).collect();
     let mut graph = HashMap::new();
     for object in tickets {
@@ -57,27 +70,25 @@ pub(super) async fn read(
         graph.insert(object.id(), links);
     }
     let mut serving = Vec::with_capacity(order.len());
-    for goal in &order {
+    for goal in order {
         serving.push(serves(opened, space, goal.target).await?);
     }
     let walked = focus::walk(&graph, &serving);
-    Ok(Some(
-        walked
-            .into_iter()
-            .map(|(id, (focus, goal))| {
-                let goal = goal.map(|at| {
-                    let goal = &order[at];
-                    FocusGoal {
-                        id: goal.target.id.to_string(),
-                        key: goal.key.clone(),
-                        title: goal.title.clone(),
-                        position: at as i64 + 1,
-                    }
-                });
-                (id, (focus, goal))
-            })
-            .collect(),
-    ))
+    Ok(walked
+        .into_iter()
+        .map(|(id, (focus, goal))| {
+            let goal = goal.map(|at| {
+                let goal = &order[at];
+                FocusGoal {
+                    id: goal.target.id.to_string(),
+                    key: goal.key.clone(),
+                    title: goal.title.clone(),
+                    position: at as i64 + 1,
+                }
+            });
+            (id, (focus, goal))
+        })
+        .collect())
 }
 
 /// The tickets of the open space `space` with a `serves` reference to the goal `target`.
