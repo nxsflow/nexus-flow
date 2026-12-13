@@ -78,6 +78,8 @@ pub enum SessionError {
     Refused {
         changes: u64,
         spaces: Vec<SpaceRefused>,
+        /// Each refused change the spaces it holds a copy of list, in their order (NXS-477).
+        listed: Vec<RefusedChange>,
     },
     /// NoCentralDB's delete-database call refused to delete the session's database after
     /// nexus-flow's own checks passed: it holds changes no relay confirmed, or it is still open.
@@ -116,7 +118,11 @@ impl fmt::Display for SessionError {
                 f,
                 "the session's database and keys are kept: its relay did not confirm {unconfirmed} unconfirmed change(s) before the timeout, and the relay connection is {connection}; run nxs session end again once the relay is reachable"
             ),
-            SessionError::Refused { changes, spaces } => {
+            SessionError::Refused {
+                changes,
+                spaces,
+                listed,
+            } => {
                 write!(f, "the session's database and keys are kept in place: its relay refused {changes} change(s) the session wrote, so they reached no other member and exist only in this session's database")?;
                 for refused in spaces {
                     write!(
@@ -125,7 +131,18 @@ impl fmt::Display for SessionError {
                         refused.space, refused.changes, refused.code
                     )?;
                 }
-                Ok(())
+                if !listed.is_empty() {
+                    f.write_str("; the refused changes:")?;
+                    for (i, change) in listed.iter().enumerate() {
+                        let sep = if i == 0 { " " } else { ", " };
+                        write!(
+                            f,
+                            "{sep}{} in space {} ({})",
+                            change.change, change.space, change.code
+                        )?;
+                    }
+                }
+                f.write_str("; they stay readable as this session, so write again through a member the relay accepts what is to be kept of them, then nxs session end --discard-refused deletes the session and drops only these refused changes")
             }
             SessionError::NotDeleted { message } => write!(
                 f,
@@ -279,6 +296,20 @@ pub async fn invitation(opened: &Opened) -> Result<Started, SessionError> {
 pub struct Ended {
     /// The session that ended.
     pub session: SessionId,
+    /// The refused changes that were dropped with the session's database: none, unless it was
+    /// ended with [`end_dropping_refused`] (NXS-477).
+    pub dropped: Vec<RefusedChange>,
+}
+
+/// A change of the session's member that its relay refused (NXS-477).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedChange {
+    /// The space the change was written in.
+    pub space: SpaceId,
+    /// The change's id.
+    pub change: String,
+    /// The relay's code for it, such as `not_allowed`; never the relay's own text.
+    pub code: String,
 }
 
 /// Ends the session whose member's database `opened` is, and deletes its folder: its database
@@ -286,7 +317,34 @@ pub struct Ended {
 /// holds, and waits on that relay until its writes, its leaving included, are confirmed, for at
 /// most `timeout`; a wait that times out refuses, and the folder is kept. A session without one
 /// ends only while nothing would be lost. The device's member is no session to end.
-pub async fn end(mut opened: Opened, timeout: Option<Duration>) -> Result<Ended, SessionError> {
+pub async fn end(opened: Opened, timeout: Option<Duration>) -> Result<Ended, SessionError> {
+    end_with(opened, timeout, Refusals::Keep).await
+}
+
+/// [`end`], except that changes the relay refused do not keep the session: they are dropped with
+/// its database and listed in [`Ended::dropped`]. Every other change no relay confirmed still
+/// keeps it, and the delete itself still refuses one (NXS-477).
+pub async fn end_dropping_refused(
+    opened: Opened,
+    timeout: Option<Duration>,
+) -> Result<Ended, SessionError> {
+    end_with(opened, timeout, Refusals::Drop).await
+}
+
+/// What the changes the relay refused do to an `end`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusals {
+    /// They keep the session, which is refused.
+    Keep,
+    /// They are dropped with the session's database.
+    Drop,
+}
+
+async fn end_with(
+    mut opened: Opened,
+    timeout: Option<Duration>,
+    refusals: Refusals,
+) -> Result<Ended, SessionError> {
     let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
     let files = SessionFiles::of(opened.data(), &session);
     if opened.relay().is_some() {
@@ -302,8 +360,8 @@ pub async fn end(mut opened: Opened, timeout: Option<Duration>) -> Result<Ended,
                 e => unreachable!("a wait for confirmation ends in no {e:?}"),
             })?;
     }
-    finish(opened, &files.folder).await?;
-    Ok(Ended { session })
+    let dropped = finish(opened, &files.folder, refusals).await?;
+    Ok(Ended { session, dropped })
 }
 
 /// Leaves every space the member of `opened` holds. A member that is the last admin of one of
@@ -364,13 +422,14 @@ async fn deleted(opened: &Opened, space: &Space) -> Result<bool, SessionError> {
     Ok(marked == Marked::None)
 }
 
-/// Refuses with [`SessionError::Refused`] when the relay refused writes of the member of
-/// `opened`, in all or in any space the database holds a copy of, the spaces it left included.
-/// NoCentralDB beta.2 counts a refused change no longer as unconfirmed (NOC-949), so it exists
-/// only in this database (NXS-475).
-async fn refused(opened: &Opened) -> Result<(), SessionError> {
+/// The changes the relay refused of the member of `opened`, in all and in each space the
+/// database holds a copy of, the spaces it left included. NoCentralDB beta.2 counts a refused
+/// change no longer as unconfirmed (NOC-949), so it exists only in this database (NXS-475).
+/// `Ok(None)` when there are none.
+async fn refused(opened: &Opened) -> Result<Option<SessionError>, SessionError> {
     let changes = opened.db().sync().current().refused;
     let mut spaces = Vec::new();
+    let mut listed = Vec::new();
     for (id, space) in opened.copies().await.map_err(InitError::from)? {
         let refused = space.status().current().refused;
         if let Some(first) = refused.first() {
@@ -380,22 +439,38 @@ async fn refused(opened: &Opened) -> Result<(), SessionError> {
                 changes: refused.len() as u64,
             });
         }
+        listed.extend(refused.into_iter().map(|r| RefusedChange {
+            space: id,
+            change: r.change.to_string(),
+            code: r.code,
+        }));
     }
     if changes == 0 && spaces.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
-    let listed = spaces.iter().map(|s| s.changes).sum();
-    Err(SessionError::Refused {
-        changes: changes.max(listed),
+    let counted = spaces.iter().map(|s| s.changes).sum();
+    Ok(Some(SessionError::Refused {
+        changes: changes.max(counted),
         spaces,
-    })
+        listed,
+    }))
 }
 
 /// Closes `opened` and deletes `folder`, which holds its database, unless something would be
 /// lost: a write no relay has confirmed, or a space the member holds, whose leaving would be one.
-/// Either refuses, and nothing is deleted.
-async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
-    refused(&opened).await?;
+/// A write the relay refused keeps it too, unless `refusals` drops it; then it returns the
+/// refused changes it dropped. Any refusal deletes nothing.
+async fn finish(
+    opened: Opened,
+    folder: &Path,
+    refusals: Refusals,
+) -> Result<Vec<RefusedChange>, SessionError> {
+    let dropped = match (refused(&opened).await?, refusals) {
+        (None, _) => Vec::new(),
+        (Some(refused), Refusals::Keep) => return Err(refused),
+        (Some(SessionError::Refused { listed, .. }), Refusals::Drop) => listed,
+        (Some(other), Refusals::Drop) => return Err(other),
+    };
     let unconfirmed = opened.db().sync().current().unconfirmed;
     let spaces = held(&opened).await?.len();
     if unconfirmed > 0 || spaces > 0 {
@@ -404,21 +479,29 @@ async fn finish(opened: Opened, folder: &Path) -> Result<(), SessionError> {
             spaces,
         });
     }
+    // The member's only changes no relay confirmed are the refused ones now, and the SDK's
+    // delete counts those as unconfirmed, so only an end that drops them discards.
+    let discard = !dropped.is_empty();
     drop(opened);
-    delete(&SessionFiles::in_folder(folder.to_path_buf())).await
+    delete(&SessionFiles::in_folder(folder.to_path_buf()), discard).await?;
+    Ok(dropped)
 }
 
 /// Deletes the closed session database of `files`, with its keys and its folder. The database
-/// and its key file go through NoCentralDB's delete-database call, which never discards: it
-/// refuses a database that reached a relay and holds changes no relay confirmed, or one that is
-/// still open, and then nothing is deleted (NXS-475).
-async fn delete(files: &SessionFiles) -> Result<(), SessionError> {
-    member_delete::delete(&files.database, &files.keys)
-        .await
-        .map_err(|e| match e {
-            NotDeleted::Refused(message) => SessionError::NotDeleted { message },
-            NotDeleted::Failed(e) => InitError::from(e).into(),
-        })?;
+/// and its key file go through NoCentralDB's delete-database call. Unless `discard`, it never
+/// discards: it refuses a database that reached a relay and holds changes no relay confirmed, or
+/// one that is still open, and then nothing is deleted (NXS-475). With `discard`, which only an end
+/// that drops the refused changes passes once the member has no other change no relay confirmed,
+/// it deletes them (NXS-477).
+async fn delete(files: &SessionFiles, discard: bool) -> Result<(), SessionError> {
+    let deleted = match discard {
+        false => member_delete::delete(&files.database, &files.keys).await,
+        true => member_delete::delete_discarding(&files.database, &files.keys).await,
+    };
+    deleted.map_err(|e| match e {
+        NotDeleted::Refused(message) => SessionError::NotDeleted { message },
+        NotDeleted::Failed(e) => InitError::from(e).into(),
+    })?;
     fs::remove_dir_all(&files.folder).map_err(|error| InitError::DataDir {
         path: files.folder.clone(),
         error,

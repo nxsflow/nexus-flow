@@ -77,7 +77,7 @@ pub use nexus_flow_store::requests::{
     RequestStatus, RequestTicket, RequestTransition, RequestWatch, ThreadEntry,
 };
 pub use nexus_flow_store::session::{
-    Ended as SessionEnded, PairingStarted as SessionPairingStarted, SessionError,
+    Ended as SessionEnded, PairingStarted as SessionPairingStarted, RefusedChange, SessionError,
     Started as SessionStarted,
 };
 pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};

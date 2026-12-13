@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 
-use super::{finish, SessionError};
+use super::{finish, Refusals, SessionError};
 use crate::data_dir::{DataDir, Platform};
 use crate::members;
 use crate::opened;
@@ -55,7 +55,7 @@ fn ending_refuses_to_delete_while_writes_are_unconfirmed_and_no_relay_takes_them
     fs::create_dir_all(&folder).unwrap();
     let opened = block_on(opened::repository(&base.join("repo"), &data, keys.clone())).unwrap();
 
-    let refused = block_on(finish(opened, &folder));
+    let refused = block_on(finish(opened, &folder, Refusals::Keep));
 
     let Err(SessionError::Unconfirmed { unconfirmed, .. }) = &refused else {
         panic!("not refused: {refused:?}");
