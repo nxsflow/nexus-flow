@@ -27,8 +27,8 @@
 //!   of the page stands for it (the coordination space's id, a request's key).
 //! - A fence whose info string holds `file=<name>`, such as ```` ```json file=note.json ````, is
 //!   not run: its lines are written to `<name>` in the working directory, at that point of the
-//!   page, so a later command can read the file (`nxs status write note.json`). Both locales
-//!   must write the same files.
+//!   page, so a later command can read the file (`nxs status write note.json`), with each
+//!   `$name` replaced as in a command. Both locales must write the same files.
 //! - A command outside a console block is never run, so a fence of another language (`sh`, the
 //!   install line) must not hold a line that starts with `$ ` or `nxs `.
 
@@ -302,10 +302,11 @@ impl World {
         Options { data, keys }
     }
 
-    /// Writes the file of a file step into the working directory, one line per output line.
-    fn write(&self, step: &Step) -> Result<(), String> {
+    /// Writes the file of a file step into the working directory, one line per output line, with
+    /// each `$name` replaced by the text the page bound to it.
+    fn write(&self, step: &Step, vars: &Vars) -> Result<(), String> {
         let name = step.file.as_deref().ok_or("not a file step")?;
-        let mut text = step.output.join("\n");
+        let mut text = expand(&step.output.join("\n"), vars)?;
         text.push('\n');
         fs::write(self.cwd.join(name), text).map_err(|e| format!("{name}: {e}"))
     }
@@ -402,7 +403,7 @@ fn check_page(locale: &str, name: &str, text: &str) -> Vec<String> {
     let mut vars = Vars::new();
     for step in &steps {
         if step.file.is_some() {
-            if let Err(e) = world.write(step) {
+            if let Err(e) = world.write(step, &vars) {
                 problems.push(format!("{place}:{}: {e}", step.line));
                 break;
             }
