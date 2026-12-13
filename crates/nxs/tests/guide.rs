@@ -15,7 +15,10 @@
 //!   developer's device: the device's keys are in a file outside `$HOME`, since a test machine has
 //!   no key store, and manufakt.io is the fake in `common/manufaktio.rs`, so `nxs sign-in` signs in
 //!   without a browser or the network.
-//! - `git`, `ls` and `cat` run as processes with `$HOME` pinned; no other program may be shown.
+//! - `git`, `ls` and `cat` run as processes with an empty environment but `PATH`: no `$HOME` and
+//!   no global or system git config, so nothing outside the page's world can change what they
+//!   print (`~` in an argument is expanded by this test, not by a shell). No other program may be
+//!   shown.
 //!   `cd <dir>` changes the working directory for the rest of the page.
 //! - The output is compared line by line, with trailing spaces dropped and the scratch `$HOME`
 //!   written as `~`. In the shown output, `[..]` stands for any text within one line (an id, a
@@ -222,9 +225,9 @@ impl World {
                     .current_dir(&self.cwd)
                     .env_clear()
                     .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-                    .env("HOME", &self.home)
                     .env("LC_ALL", "C")
                     .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
                     .env("GIT_AUTHOR_NAME", "Dev")
                     .env("GIT_AUTHOR_EMAIL", "dev@example.com")
                     .env("GIT_COMMITTER_NAME", "Dev")
