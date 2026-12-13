@@ -385,3 +385,14 @@ fn words_follow_quotes() {
     );
     assert_eq!(words("nxs  init"), vec!["nxs", "init"]);
 }
+
+#[test]
+fn the_device_mints_keys_with_the_tag_ka_in_both_spaces() {
+    let page = "# T\n\n```console\n$ git init -q\n$ nxs init --md\n...\n\
+                $ nxs ticket create --type chore --title T --description D -q\nka.1\n\
+                $ nxs space create-coordination --name shop --md\n...\n\
+                $ nxs ticket create --type chore --title U --description E -q\nka.2\n\
+                $ nxs goal add --title G --md\n# ka.1 [..]\n...\n```\n";
+    let problems = check_page("en", "tags", page);
+    assert!(problems.is_empty(), "\n{}", problems.join("\n\n"));
+}
