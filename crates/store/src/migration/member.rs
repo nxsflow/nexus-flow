@@ -127,7 +127,7 @@ pub async fn create_tagged(
         }
     };
     members::admin(space).await?;
-    let folder = folder(device.data(), run)?;
+    let folder = folder(device.data_dir()?, run)?;
     claim(&folder)?;
     // Before the member's database exists, so that no folder holds a member without naming its
     // workspace (NXS-389).
@@ -163,7 +163,7 @@ pub async fn tag(device: &Opened, member: &str) -> Result<Option<String>, Member
 /// discards: a database that holds changes no relay confirmed, or that is still open, is kept with
 /// its folder, and [`MigrationMemberError::NotDeleted`] says so (NXS-478).
 pub async fn remove(device: &Opened, member: &MigrationMember) -> Result<(), MigrationMemberError> {
-    let folder = folder(device.data(), &member.run)?;
+    let folder = folder(device.data_dir()?, &member.run)?;
     members::remove(device, &member.member).await?;
     member_delete::delete(&folder.join("db"), &folder.join("member.keys"))
         .await
@@ -191,7 +191,7 @@ pub async fn discard(
     if listed.iter().any(|m| m.member == member) {
         members::remove(device, member).await?;
     }
-    let root = device.data().root().join("migration");
+    let root = device.data_dir()?.root().join("migration");
     let Ok(entries) = fs::read_dir(&root) else {
         return Ok(tag);
     };
@@ -220,7 +220,7 @@ pub async fn discard_orphans(
     workspace: &str,
     named: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<String>, MigrationMemberError> {
-    let root = device.data().root().join("migration");
+    let root = device.data_dir()?.root().join("migration");
     let Ok(entries) = fs::read_dir(&root) else {
         return Ok(Vec::new());
     };
@@ -277,7 +277,7 @@ pub(crate) async fn open(
     member: &MigrationMember,
     relay: &RelayUrl,
 ) -> Result<Opened, MigrationMemberError> {
-    let folder = folder(device.data(), &member.run)?;
+    let folder = folder(device.data_dir()?, &member.run)?;
     let options = OpenOptions::new(model::LOCK)
         .agent()
         .path(folder.join("db"))

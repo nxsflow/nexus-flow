@@ -1,0 +1,163 @@
+//! The browser open (NXS-398): a member's database in memory, for manufakt.io's web app, where
+//! the browser is the device. It has a fresh identity of its own, a member and an account whose
+//! keys live in memory only and go with the database; no data directory, no settings file and no
+//! checkout, so "on main" is `null` ("Derived state").
+//!
+//! A person adds it on their device with `nxs member add <invitation> --role app --fingerprint
+//! <fingerprint>`, from what [`invitation`] gives (RFC 0001, "Members", "Adding another
+//! developer's device"). It syncs through the token-gated relay its caller gives at [`open`]
+//! (RFC 0001, "Sync", **A token-gated relay.**), but only once [`caught_up`] first asks it to: it
+//! opens paused, so nothing reaches the relay before the caller syncs.
+//!
+//! [`caught_up`] waits until one space, by id, is held and caught up with the relay. It waits for
+//! the membership to arrive first, so it can be called before the person added the member. It
+//! does not wait for this member's own changes to be confirmed: it writes nothing into the space,
+//! and its own account space is one a relay that admits only known accounts refuses, as
+//! manufakt.io's relay and NoCentralDB's test relay do.
+
+use std::fmt;
+use std::time::Duration;
+
+use nocentraldb::{Connection, Db, OpenOptions};
+
+use crate::clock::{self, Instant};
+use crate::id::SpaceId;
+use crate::model;
+use crate::open::InitError;
+use crate::opened::{self, Opened};
+use crate::sync::{connection, Behind, SpaceBehind, POLL};
+use crate::token_relay::TokenRelay;
+
+/// The invitation of the member in memory, and its account's fingerprint, which a person passes
+/// to `nxs member add` together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invited {
+    /// The invitation's text.
+    pub invitation: String,
+    /// The account's fingerprint, as `nxs member add --fingerprint` takes it.
+    pub fingerprint: String,
+}
+
+/// Why [`caught_up`] did not finish.
+#[derive(Debug)]
+pub enum CaughtUpError {
+    /// The space could not be opened.
+    Open(InitError),
+    /// The member is no longer a member of the space: it was removed, or the relay refused it.
+    Removed { space: SpaceId },
+    /// The relay cannot be used: its URL function gave no relay token, the relay refused the
+    /// connection, or the relay stopped syncing with an error, by its code; never content.
+    Relay { code: String },
+    /// The timeout passed while the space was still not held or behind.
+    TimedOut(Behind),
+}
+
+impl fmt::Display for CaughtUpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CaughtUpError::Open(e) => e.fmt(f),
+            CaughtUpError::Removed { space } => {
+                write!(
+                    f,
+                    "this member is not a member of the space {space} any more"
+                )
+            }
+            CaughtUpError::Relay { code } => write!(f, "the relay cannot be used: {code}"),
+            CaughtUpError::TimedOut(behind) => write!(f, "sync timed out: {behind}"),
+        }
+    }
+}
+
+impl std::error::Error for CaughtUpError {}
+
+impl From<InitError> for CaughtUpError {
+    fn from(e: InitError) -> Self {
+        CaughtUpError::Open(e)
+    }
+}
+
+/// The code of a relay function that gave no relay token.
+const NO_TOKEN: &str = "relay_token_failed";
+
+/// The SDK's sync errors after which the relay cannot be used as it is: a connection the relay
+/// refused, as an authorizer refuses a token, and a protocol the relay does not speak.
+const RELAY_ERRORS: [&str; 2] = ["connect_refused", "unsupported_version"];
+
+/// Opens a new database in memory, with a fresh member and account, syncing through `relay`
+/// once [`caught_up`] resumes it, and open on no space.
+pub async fn open(relay: TokenRelay) -> Result<Opened, InitError> {
+    let options = relay.options(OpenOptions::new(model::LOCK).in_memory());
+    let db = Db::open(options).await?;
+    db.sync().pause().await;
+    Ok(opened::in_memory(db, relay))
+}
+
+/// The invitation of `opened`'s member and its account's fingerprint.
+pub async fn invitation(opened: &Opened) -> Invited {
+    let invitation = opened.db().invitation().await;
+    Invited {
+        fingerprint: invitation.fingerprint().to_string(),
+        invitation: invitation.to_string(),
+    }
+}
+
+/// Opens the space `space` in `opened`, by id, without syncing: what a read of a space the
+/// database does not hold yet answers from.
+pub async fn watch(opened: &mut Opened, space: SpaceId) -> Result<(), InitError> {
+    opened.open_by_id(space).await
+}
+
+/// Opens the space `space` in `opened` and syncs until it is held and nothing of it is behind.
+/// It waits for the membership to arrive first. With `timeout`, a wait that outlasts it fails
+/// with what is still behind.
+pub async fn caught_up(
+    opened: &mut Opened,
+    space: SpaceId,
+    timeout: Option<Duration>,
+) -> Result<(), CaughtUpError> {
+    opened.open_by_id(space).await?;
+    opened.db().sync().resume().await;
+    let deadline = timeout.map(|t| Instant::now() + t);
+    loop {
+        if opened.token().is_some_and(|t| t.sign_in_required()) {
+            return Err(CaughtUpError::Relay {
+                code: NO_TOKEN.to_owned(),
+            });
+        }
+        opened.refresh().await?;
+        let sync = opened.db().sync().current();
+        if let Some(code) = sync.error.as_deref().filter(|c| RELAY_ERRORS.contains(c)) {
+            return Err(CaughtUpError::Relay {
+                code: code.to_owned(),
+            });
+        }
+        let status = opened
+            .spaces()
+            .iter()
+            .find(|(id, _)| *id == space)
+            .and_then(|(_, held)| held.as_ref())
+            .map(|held| held.status().current());
+        let behind = SpaceBehind {
+            space,
+            held: status.is_some(),
+            initial_sync_complete: status.as_ref().is_some_and(|s| s.initial_sync_complete),
+            behind: status.as_ref().map_or(0, |s| s.behind),
+        };
+        if behind.initial_sync_complete && status.as_ref().is_some_and(|s| s.role.is_none()) {
+            return Err(CaughtUpError::Removed { space });
+        }
+        let connected = sync.connection == Connection::Connected;
+        if connected && behind.initial_sync_complete && behind.behind == 0 {
+            return Ok(());
+        }
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Err(CaughtUpError::TimedOut(Behind {
+                connection: connection(sync.connection),
+                error: sync.error,
+                unconfirmed: sync.unconfirmed,
+                spaces: vec![behind],
+            }));
+        }
+        clock::sleep(POLL).await;
+    }
+}
