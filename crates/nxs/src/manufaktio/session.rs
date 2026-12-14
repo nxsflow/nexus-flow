@@ -139,6 +139,33 @@ impl SessionSignIn {
     /// the file has less. A session without a sign-in, or one the broker refuses to refresh,
     /// must sign in again.
     pub fn access_token(&self, host: &dyn Host) -> Result<String, CallError> {
+        self.token(host, None, None)
+    }
+
+    /// [`SessionSignIn::access_token`] of the sign-in to `stage`: a session signed in to another
+    /// stage must sign in again, and gets no token (RFC 0011, "Reaching manufakt.io's relay").
+    pub fn access_token_of(&self, host: &dyn Host, stage: &str) -> Result<String, CallError> {
+        self.token(host, Some(stage), None)
+    }
+
+    /// An access token of the sign-in to `stage` other than `rejected`, which the backend
+    /// answered with 401: refreshed under the lock, unless another process refreshed since and the
+    /// file holds a newer token with 60 seconds left, so one session still refreshes once.
+    pub fn refreshed(
+        &self,
+        host: &dyn Host,
+        stage: &str,
+        rejected: &str,
+    ) -> Result<String, CallError> {
+        self.token(host, Some(stage), Some(rejected))
+    }
+
+    fn token(
+        &self,
+        host: &dyn Host,
+        of: Option<&str>,
+        rejected: Option<&str>,
+    ) -> Result<String, CallError> {
         let io = |e: io::Error| CallError::Unavailable(format!("the session's sign-in file: {e}"));
         let lock = locked_file(&self.lock()).map_err(io)?;
         lock.lock().map_err(io)?;
@@ -156,8 +183,13 @@ impl SessionSignIn {
         else {
             return Err(required());
         };
+        if let Some(of) = of.filter(|of| *of != stage) {
+            return Err(CallError::SignInRequired(format!(
+                "this session is signed in to manufakt.io's {stage} stage, not its {of} stage: run nxs sign-in --device"
+            )));
+        }
         let now = seconds(host.now());
-        if access_expires_at >= now + MARGIN {
+        if access_expires_at >= now + MARGIN && rejected != Some(access_token.as_str()) {
             return Ok(access_token);
         }
         let stage = host.stage(&stage).ok_or_else(required)?;

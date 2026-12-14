@@ -6,6 +6,11 @@
 //! It runs as the session `NXS_SESSION` names, when it names one, and then opens that session's
 //! database from the environment, as `nxs session end` does, never the device's: a session's
 //! machine, such as a cloud container, has no device (NXS-230). Otherwise it runs as the device.
+//!
+//! A device or a session signed in to manufakt.io whose relay is its stage's syncs through the
+//! relay function, which gets a relay token from the stage's backend before each connect: the
+//! device with its key store's sign-in (NXS-403), the session with its sign-in file (RFC 0011,
+//! "Reaching manufakt.io's relay"; NXS-404). Any other relay gets no token.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -15,7 +20,7 @@ use std::time::Duration;
 use clap::Args;
 use nexus_flow_facade::{
     set_relay, set_relay_from_env, DataDirError, DeviceSettings, Engine, Error, Options, RelayUrl,
-    SyncError, SyncStatus,
+    SessionFiles, SessionId, SyncError, SyncStatus,
 };
 use serde::Serialize;
 
@@ -24,6 +29,7 @@ use crate::cmd::genesis_copy;
 use crate::cmd::pretty::count;
 use crate::error::{CliError, Kind};
 use crate::manufaktio::relay::RelayToken;
+use crate::manufaktio::session::SessionSignIn;
 use crate::manufaktio::{Host, Stage};
 use crate::output::{Format, Render, Style};
 
@@ -112,7 +118,7 @@ pub fn run(
 ) -> Result<Status, CliError> {
     let relay = args.relay.as_deref().map(relay_url).transpose()?;
     if std::env::var_os(NXS_SESSION).is_some_and(|v| !v.is_empty()) {
-        return as_session(dir, relay, args);
+        return as_session(dir, host, options, relay, args);
     }
     let options = options()?;
     if let Some(relay) = &relay {
@@ -128,6 +134,15 @@ pub fn run(
     }
     let token = relay_token(&host, &options)?;
     let engine = block_on(Engine::open_with(dir, options))?;
+    through(engine, token, args)
+}
+
+/// Waits on `engine` as [`wait`] does, through the relay function of `token` when there is one.
+fn through(
+    engine: Engine,
+    token: Option<Arc<RelayToken>>,
+    args: SyncArgs,
+) -> Result<Status, CliError> {
     let engine = match &token {
         Some(token) => {
             let (url, admission) = (Arc::clone(token), Arc::clone(token));
@@ -184,15 +199,50 @@ fn signed_in_stage(host: &Arc<dyn Host>, options: &Options) -> Result<Option<Sta
 }
 
 /// Runs `nxs sync` in `dir` as the session `NXS_SESSION` names, from the environment.
-fn as_session(dir: &Path, relay: Option<RelayUrl>, args: SyncArgs) -> Result<Status, CliError> {
+fn as_session(
+    dir: &Path,
+    host: Arc<dyn Host>,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    relay: Option<RelayUrl>,
+    args: SyncArgs,
+) -> Result<Status, CliError> {
     if let Some(relay) = &relay {
         set_relay_from_env(relay)?;
     }
     if args.status {
         return Ok(block_on(Engine::sync_status(dir))?.into());
     }
+    let token = session_relay_token(host, options()?)?;
     let engine = block_on(Engine::open(dir))?;
-    wait(engine, args)
+    through(engine, token, args)
+}
+
+/// The relay token of the session `NXS_SESSION` names, when it is signed in to manufakt.io and its
+/// relay is its stage's; `None` for any other relay, which gets no token (RFC 0011, "Reaching
+/// manufakt.io's relay"). A session that is not running gets none here, and its open fails.
+fn session_relay_token(
+    host: Arc<dyn Host>,
+    options: Options,
+) -> Result<Option<Arc<RelayToken>>, CliError> {
+    let id = std::env::var(NXS_SESSION).unwrap_or_default();
+    let Ok(session) = id.parse::<SessionId>() else {
+        return Ok(None);
+    };
+    let files = SessionFiles::of(&options.data, &session);
+    let settings = DeviceSettings::read_file(&files.settings).map_err(Error::from)?;
+    let (Some(manufaktio), Some(relay)) = (settings.manufaktio, settings.relay) else {
+        return Ok(None);
+    };
+    let Some(stage) = host.stage(&manufaktio.stage) else {
+        return Ok(None);
+    };
+    if relay.as_str() != stage.relay {
+        return Ok(None);
+    }
+    let sign_in = SessionSignIn::in_folder(&files.folder);
+    Ok(Some(RelayToken::session(
+        host, stage, sign_in, options, session,
+    )))
 }
 
 /// `url` as a relay's URL, or a validation error.
