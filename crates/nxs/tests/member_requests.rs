@@ -341,3 +341,30 @@ fn a_device_without_a_relay_is_refused_with_conflict() {
     assert_eq!(error_kind(&out), "conflict");
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn a_terminal_on_stdout_alone_does_not_answer_when_stdin_is_no_terminal() {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() {
+        // Run by hand in a terminal: this process's stdin is one, so the case cannot arise.
+        return;
+    }
+    let device = Device::new("member-requests-stdin");
+    let _asking = device.agent();
+    let terminal = Terminal::new(true, Some(100), |_| None);
+
+    let declined = common::nxs_on(
+        terminal,
+        &device.base,
+        &device.repo,
+        &["member", "requests", "--decline"],
+    );
+
+    assert_eq!(declined.code, 1);
+    assert!(
+        stderr(&declined).contains("terminal_required"),
+        "{}",
+        stderr(&declined)
+    );
+    assert_eq!(device.list().as_array().unwrap().len(), 1, "still open");
+}
