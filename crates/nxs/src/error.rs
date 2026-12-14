@@ -59,6 +59,8 @@ pub enum Kind {
     SignInDenied,
     /// A session's device code ended, or none waits: run `nxs sign-in --device` again (RFC 0011).
     SignInExpired,
+    /// The person declined pm's pairing request on a device of the account (RFC 0011).
+    PairingDeclined,
     /// The pairing request is no longer open: it lapsed, was withdrawn, or another device
     /// answered it (RFC 0001, "Pairing through the relay"; RFC 0011).
     PairingExpired,
@@ -143,6 +145,7 @@ impl Kind {
             Kind::SignInRequired => "sign_in_required",
             Kind::SignInDenied => "sign_in_denied",
             Kind::SignInExpired => "sign_in_expired",
+            Kind::PairingDeclined => "pairing_declined",
             Kind::PairingExpired => "pairing_expired",
             Kind::TerminalRequired => "terminal_required",
             Kind::Forbidden => "forbidden",
@@ -359,6 +362,13 @@ fn session_kind(e: &SessionError) -> Kind {
         // pm still waits to be paired: the session's state refuses it, as the reverse does.
         SessionError::Waiting { .. } => Kind::Conflict,
         SessionError::Pairing { .. } => Kind::Validation,
+        // RFC 0011, "Joining the person's account without a scan": its table of errors.
+        SessionError::RoleSession { .. } => Kind::Validation,
+        SessionError::NoMailbox => Kind::NotFound,
+        SessionError::MailboxDoesNotHold { .. } => Kind::Forbidden,
+        SessionError::NotAllowed { .. } => Kind::Conflict,
+        SessionError::Declined => Kind::PairingDeclined,
+        SessionError::Expired => Kind::PairingExpired,
     }
 }
 
