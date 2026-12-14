@@ -66,6 +66,32 @@ pub(crate) async fn tags(
     db: &Db,
     space: &Space,
 ) -> Result<Vec<(String, Option<Tag>)>, MemberError> {
+    each(db, space, |object| {
+        let tag: Option<&str> = object.get("tag")?;
+        Ok(tag.and_then(|t| t.parse().ok()))
+    })
+    .await
+}
+
+/// The member and the role of every record in `space`, a removed member's included, in tag
+/// order.
+pub(crate) async fn roles(
+    db: &Db,
+    space: &Space,
+) -> Result<Vec<(String, Option<String>)>, MemberError> {
+    each(db, space, |object| {
+        let role: Option<&str> = object.get("role")?;
+        Ok(role.map(str::to_owned))
+    })
+    .await
+}
+
+/// The member of every record in `space`, in tag order, each with what `field` reads of it.
+async fn each<T>(
+    db: &Db,
+    space: &Space,
+    field: impl Fn(&Object) -> Result<T, nocentraldb::Error>,
+) -> Result<Vec<(String, T)>, MemberError> {
     let mut found = Vec::new();
     let mut after = None;
     loop {
@@ -76,11 +102,7 @@ pub(crate) async fn tags(
         let page = space.find(query).await?;
         for object in &page.items {
             let member: Option<&str> = object.get("member")?;
-            let tag: Option<&str> = object.get("tag")?;
-            found.push((
-                member.unwrap_or_default().to_owned(),
-                tag.and_then(|t| t.parse().ok()),
-            ));
+            found.push((member.unwrap_or_default().to_owned(), field(object)?));
         }
         match page.cursor {
             Some(cursor) if page.has_more => after = Some(cursor),

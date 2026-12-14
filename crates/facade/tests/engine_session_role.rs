@@ -8,10 +8,11 @@
 //! one is `prime`, and an invalid one, or a role file missing from the working tree, is
 //! `role_file_error` with no `prime`.
 //!
-//! The record is the one in the session's ad-hoc space (RFC 0001, "Roles in a space"; NXS-342):
-//! `Engine::member_add` creates that space, adds the session there as a reader and writes the
-//! record there as well, and the role block reads it from there only. `Engine::member_remove`
-//! removes the session from it too.
+//! The record is the one in the ad-hoc space of the session's role (RFC 0001, "Roles in a space";
+//! NXS-342, NXS-442): `Engine::member_add` creates that space for the repository's first session
+//! of the role and reuses it for every later one, adds the session there as a reader and writes
+//! the record there as well, and the role block reads it from there only.
+//! `Engine::member_remove` removes the session from it too, and keeps the space.
 //!
 //! The device adds pm, pm adds its role sessions, and each syncs through NoCentralDB's in-process
 //! test relay, as `crates/store/tests/sync_session_relay.rs` does, so each session holds its own
@@ -335,18 +336,30 @@ fn a_write_by_the_session_into_its_ad_hoc_space_is_refused() {
 }
 
 #[test]
-fn member_remove_deletes_the_ad_hoc_space_it_empties() {
+fn member_remove_keeps_the_ad_hoc_space_it_empties_and_a_later_session_of_the_role_joins_it() {
     let space = Space::new("engine-session-ad-hoc-remove");
     let (coder, member) = space.role_member("coder", None);
     let ad_hoc = space.ad_hoc(&coder)[0].space;
-
     let pm = space.session(&space.pm);
     block_on(pm.member_remove(&member)).unwrap();
     drop(pm);
-
     let held = space.ad_hoc(&space.pm);
     assert!(
-        held.iter().all(|s| s.space != ad_hoc),
-        "the emptied ad-hoc space is still one: {held:?}"
+        held.iter().any(|s| s.space == ad_hoc),
+        "the emptied ad-hoc space is gone: {held:?}"
     );
+
+    let (later, later_member) = space.role_member("coder", None);
+
+    let held = space.ad_hoc(&later);
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(
+        held[0].space, ad_hoc,
+        "the later session joins the same space"
+    );
+    assert_eq!(space.role_of(&later).unwrap().role, "coder");
+    let pm_view = space.ad_hoc(&space.pm);
+    let kept = pm_view.iter().find(|s| s.space == ad_hoc).unwrap();
+    assert_eq!(kept.members.len(), 2, "pm and the later session: {kept:?}");
+    assert!(kept.members.contains(&(later_member, "reader".to_owned())));
 }

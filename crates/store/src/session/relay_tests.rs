@@ -2,8 +2,8 @@
 //! leaves every space its member holds, the ad-hoc space pm gave it included, waits on the
 //! session's relay until its writes are confirmed, and only then deletes the database and keys.
 //! A wait that times out keeps them, and a member that is the last admin of a space it holds
-//! leaves nothing. pm, once it has removed its role session, which deletes the ad-hoc space it
-//! emptied (NXS-374), ends cleanly.
+//! leaves nothing. pm, once it has removed its role session, ends cleanly when the person's device
+//! is an admin of the role's ad-hoc space, which the remove keeps (NXS-442, NXS-464).
 //!
 //! The device adds pm, pm adds a role session, which gives it an ad-hoc space (NXS-342), and
 //! every member syncs through NoCentralDB's in-process test relay.
@@ -126,6 +126,29 @@ impl Factory {
             .unwrap();
         sync::set_session_relay(&self.agents, session, &url).unwrap();
         silent
+    }
+
+    /// Makes the person's device an admin of every ad-hoc space pm holds and administers, as RFC
+    /// 0001 has pm do when it creates a role's space (NXS-464), so pm is not their last admin.
+    fn device_admin_of_pms_spaces(&self) {
+        let device = block_on(opened::repository(
+            &self.repo,
+            &self.device,
+            keys(&self.device),
+        ))
+        .unwrap();
+        let invitation = block_on(device.db().invitation());
+        drop(device);
+        let pm = self.session(&self.pm);
+        for space in block_on(ad_hoc::held(&pm)).unwrap() {
+            if block_on(members::admin(&space)).is_ok() {
+                let options = nocentraldb::AddMember {
+                    role: nocentraldb::Role::Admin,
+                    fingerprint: None,
+                };
+                block_on(space.members().add(&invitation, options)).unwrap();
+            }
+        }
     }
 
     /// The session's member id, from its own database.
@@ -257,15 +280,16 @@ fn the_last_admin_of_a_space_it_holds_leaves_nothing_and_is_refused() {
 }
 
 #[test]
-fn pm_that_removed_its_session_ends_and_its_ad_hoc_space_is_gone() {
+fn pm_that_removed_its_session_ends_once_the_device_administers_the_space_it_kept() {
     let f = Factory::new("session-end-pm-removed");
+    f.device_admin_of_pms_spaces();
     let coder = f.member(&f.coder);
     let pm = f.session(&f.pm);
     let given = coder_space(&pm, &coder).expect("pm gave no ad-hoc space");
     block_on(members::remove(&pm, &coder)).unwrap();
     assert!(
-        !ad_hoc_ids(&pm).contains(&given),
-        "the ad-hoc space pm emptied is still one"
+        ad_hoc_ids(&pm).contains(&given),
+        "the ad-hoc space pm emptied is gone"
     );
     drop(pm);
 
@@ -287,6 +311,7 @@ fn pm_that_removed_its_session_ends_and_its_ad_hoc_space_is_gone() {
 #[test]
 fn a_session_ends_while_another_handle_of_its_database_still_syncs_its_last_writes() {
     let f = Factory::new("session-end-other-handle");
+    f.device_admin_of_pms_spaces();
     let coder = f.member(&f.coder);
     let pm = f.session(&f.pm);
     block_on(members::remove(&pm, &coder)).unwrap();
