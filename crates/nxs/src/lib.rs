@@ -250,6 +250,24 @@ where
     collected(|out| run_on(host, terminal, args, dir, options, stdin, out))
 }
 
+/// [`run_in_with_stdin`], writing the questions a command asks to `out` as they come, so a test
+/// can answer each one, such as the two words `nxs member requests` asks for.
+pub fn run_in_with_io<I, T>(
+    terminal: Terminal,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let host = manufaktio::SystemHost::shared();
+    run_on(host, terminal, args, dir, options, stdin, out)
+}
+
 /// Runs `run` with a writer for the lines of a command that runs until it is stopped, and puts
 /// those lines ahead of the outcome's stdout.
 fn collected(run: impl FnOnce(&mut dyn Write) -> Outcome) -> Outcome {
