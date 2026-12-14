@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use common::{block_on, options, scratch};
 use nexus_flow_facade::{
-    record_session_sign_in, set_session_manufaktio, set_session_relay, Engine, Error, RelayError,
-    RelayUrl, SignIn, SyncError,
+    record_session_admission, record_session_sign_in, set_session_manufaktio, set_session_relay,
+    Admission, AdmissionOutcome, Engine, Error, RelayError, RelayUrl, SignIn, SyncError,
 };
 use nexus_flow_store::space::init;
 use nexus_flow_store::testing::gate::Gate;
@@ -44,6 +44,12 @@ fn a_signed_in_session_reports_its_sign_in_from_the_last_renewal_until_it_syncs_
     std::env::set_var("NXS_SESSION", started.session.as_str());
     let signed_in = block_on(Engine::sync_status(&repo));
     record_session_sign_in(&setup, &started.session, SignIn::Required).unwrap();
+    let refused = Admission {
+        outcome: AdmissionOutcome::Refused,
+        status: Some(503),
+        error: Some("Unavailable".to_owned()),
+    };
+    record_session_admission(&setup, &started.session, refused.clone()).unwrap();
     let required = block_on(Engine::sync_status(&repo));
     set_session_relay(&setup, &started.session, &elsewhere).unwrap();
     let moved = block_on(Engine::sync_status(&repo));
@@ -54,11 +60,15 @@ fn a_signed_in_session_reports_its_sign_in_from_the_last_renewal_until_it_syncs_
     assert_eq!(signed_in.relay, Some(stage));
     assert_eq!(signed_in.sign_in, Some(SignIn::SignedIn));
     assert_eq!(signed_in.signed_in_until, Some(UNTIL));
-    assert_eq!(required.unwrap().sign_in, Some(SignIn::Required));
+    let required = required.unwrap();
+    assert_eq!(required.sign_in, Some(SignIn::Required));
+    assert_eq!(signed_in.admission, None, "no admission was asked for yet");
+    assert_eq!(required.admission, Some(refused));
     let moved = moved.unwrap();
     assert_eq!(moved.relay, Some(elsewhere));
     assert_eq!(moved.sign_in, None, "a relay elsewhere has no sign-in");
     assert_eq!(moved.signed_in_until, None);
+    assert_eq!(moved.admission, None);
     let device = block_on(Engine::sync_status_with(&repo, setup)).unwrap();
     assert_eq!(
         device.sign_in, None,

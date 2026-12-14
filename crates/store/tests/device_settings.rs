@@ -8,7 +8,9 @@ mod common;
 use std::fs;
 
 use common::{data_dir, scratch};
-use nexus_flow_store::device::{DeviceSettings, Manufaktio, RelayUrl, SignIn};
+use nexus_flow_store::device::{
+    Admission, AdmissionOutcome, DeviceSettings, Manufaktio, RelayUrl, SignIn,
+};
 
 #[test]
 fn a_fresh_data_directory_has_no_relay_and_never_synced() {
@@ -86,6 +88,7 @@ fn the_manufaktio_stage_and_the_last_renewal_are_read_back_from_device_toml() {
             stage: "staging".to_owned(),
             sign_in: Some(SignIn::Required),
             signed_in_until: None,
+            admission: None,
         }),
     };
 
@@ -127,6 +130,7 @@ fn a_session_sign_in_keeps_signed_in_until_in_member_toml() {
             stage: "staging".to_owned(),
             sign_in: None,
             signed_in_until: Some(1_797_000_000),
+            admission: None,
         }),
     };
 
@@ -152,5 +156,50 @@ fn signed_in_until_must_be_a_whole_number_of_seconds() {
     let err = DeviceSettings::read_file(&file).unwrap_err();
 
     assert!(err.to_string().contains("signed_in_until"), "{err}");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn the_last_admission_call_is_read_back_from_device_toml_without_any_text_of_it() {
+    let base = scratch("settings-admission");
+    let data = data_dir(&base.join("data"));
+    let settings = DeviceSettings {
+        relay: None,
+        synced_at: None,
+        manufaktio: Some(Manufaktio {
+            stage: "staging".to_owned(),
+            sign_in: Some(SignIn::SignedIn),
+            signed_in_until: None,
+            admission: Some(Admission {
+                outcome: AdmissionOutcome::Refused,
+                status: Some(503),
+                error: Some("Unavailable".to_owned()),
+            }),
+        }),
+    };
+
+    settings.write(&data).unwrap();
+    let text = fs::read_to_string(data.settings()).unwrap();
+
+    assert!(text.contains("admission = \"refused\""), "{text}");
+    assert!(text.contains("admission_status = 503"), "{text}");
+    assert!(text.contains("admission_error = \"Unavailable\""), "{text}");
+    assert_eq!(DeviceSettings::read(&data).unwrap(), settings);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn an_admission_outcome_nxs_does_not_know_is_refused() {
+    let base = scratch("settings-admission-bad");
+    let file = base.join("device.toml");
+    fs::write(
+        &file,
+        "[manufaktio]\nstage = \"prod\"\nadmission = \"maybe\"\n",
+    )
+    .unwrap();
+
+    let err = DeviceSettings::read_file(&file).unwrap_err();
+
+    assert!(err.to_string().contains("admission"), "{err}");
     fs::remove_dir_all(&base).unwrap();
 }

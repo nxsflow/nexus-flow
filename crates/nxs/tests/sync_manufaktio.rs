@@ -167,8 +167,18 @@ fn an_admission_the_backend_could_not_give_does_not_send_the_person_to_sign_in()
         msg.contains("first with admission_failed (no admission could be had for the new space)"),
         "{msg}"
     );
+    // NXS-502: the outcome of nxs's own relayApi.admission call is in the message, and recorded
+    // for `--status`, with no identity and no admission text.
+    assert!(
+        msg.contains("relayApi.admission answered 503 Unavailable"),
+        "{msg}"
+    );
     let status = nxs(&s.host, &s.base, &s.repo, &["sync", "--status"]);
     assert_eq!(json(&status)["refused"][0]["code"], "admission_failed");
+    assert_eq!(
+        json(&status)["admission"],
+        serde_json::json!({"outcome": "refused", "status": 503, "error": "Unavailable"})
+    );
     fs::remove_dir_all(&s.base).unwrap();
 }
 
@@ -204,6 +214,13 @@ fn a_space_not_admitted_is_admitted_by_the_next_sync_once_the_backend_gives_an_a
     assert_eq!(out.code, 0, "{}", stdout(&out));
     assert_eq!(json(&out)["unconfirmed"], 0);
     assert_eq!(json(&out)["refused"], serde_json::json!([]));
+    assert_eq!(
+        json(&out)["admission"],
+        serde_json::json!({"outcome": "issued", "status": null, "error": null})
+    );
+    let settings = fs::read_to_string(s.base.join("data").join("device.toml")).unwrap();
+    assert!(settings.contains("admission = \"issued\""), "{settings}");
+    assert!(!settings.contains("ncdb-admit"), "{settings}");
     fs::remove_dir_all(&s.base).unwrap();
 }
 
