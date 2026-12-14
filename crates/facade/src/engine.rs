@@ -347,10 +347,11 @@ pub fn record_sign_in(options: &Options, sign_in: SignIn) -> Result<(), Error> {
     Ok(sync::record_sign_in(&options.data, sign_in)?)
 }
 
-/// Records how the device's last call of manufakt.io's `relayApi.admission` ended, in the data
-/// directory `options` names, so `Engine::sync_status` reports it without the network (NXS-502).
-pub fn record_admission(options: &Options, admission: Admission) -> Result<(), Error> {
-    Ok(sync::record_admission(&options.data, admission)?)
+/// Records how the device's last call of manufakt.io's `relayApi.admission` ended, in a file of
+/// its own in the data directory `options` names, so `Engine::sync_status` reports it without the
+/// network; best effort, a write that fails is dropped (NXS-502).
+pub fn record_admission(options: &Options, admission: Admission) {
+    sync::record_admission(&options.data, admission)
 }
 
 /// Records how the running session `session`'s last call of `relayApi.admission` ended, in its

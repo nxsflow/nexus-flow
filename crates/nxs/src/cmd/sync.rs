@@ -75,8 +75,10 @@ pub struct Status {
     /// after the person confirmed it; `null` on a device and on a session not signed in (RFC 0011).
     signed_in_until: Option<String>,
     /// How the member's last call of manufakt.io's `relayApi.admission` ended, which `nxs` asks
-    /// for a new space the relay does not admit; `null` on a member that does not sync through
-    /// manufakt.io's relay or never asked (NXS-502).
+    /// for a new space the relay does not admit; `None` on a member that does not sync through
+    /// manufakt.io's relay or never asked. In the markdown and on the screen only: the JSON keeps
+    /// its keys (NXS-502, NXS-394).
+    #[serde(skip)]
     admission: Option<AdmissionOutput>,
     /// This member's changes no relay has confirmed yet.
     unconfirmed: u64,
@@ -105,7 +107,7 @@ impl Status {
 }
 
 /// How a call of `relayApi.admission` ended: never the identity it asked for, nor the admission.
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 pub struct AdmissionOutput {
     /// `issued`, `refused` or `unavailable`.
     outcome: &'static str,

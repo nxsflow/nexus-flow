@@ -26,7 +26,10 @@ use nocentraldb::{Connection, SpaceModel};
 
 use crate::clock::{self, Instant};
 use crate::data_dir::DataDir;
-use crate::device::{Admission, DeviceSettings, Manufaktio, RelayUrl, SettingsError, SignIn};
+use crate::device::{
+    read_admission, write_admission, Admission, DeviceSettings, Manufaktio, RelayUrl,
+    SettingsError, SignIn, ADMISSION_FILE,
+};
 use crate::genesis_text::{Copied, GenesisTextError};
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::{RunAs, SessionFiles};
@@ -253,7 +256,6 @@ pub fn set_manufaktio(data: &DataDir, stage: &str) -> Result<(), SettingsError> 
         stage: stage.to_owned(),
         sign_in: None,
         signed_in_until: None,
-        admission: None,
     });
     settings.write(data)
 }
@@ -277,16 +279,22 @@ pub fn record_sign_in(data: &DataDir, sign_in: SignIn) -> Result<(), SettingsErr
     settings.write(data)
 }
 
-/// Records how the device's last call of `relayApi.admission` ended, when the device is signed
-/// in to manufakt.io; a device that is not keeps its settings as they are. Written only when it
-/// changes (NXS-502).
-pub fn record_admission(data: &DataDir, admission: Admission) -> Result<(), SettingsError> {
-    let mut settings = DeviceSettings::read(data)?;
-    match &mut settings.manufaktio {
-        Some(m) if m.admission.as_ref() != Some(&admission) => m.admission = Some(admission),
-        _ => return Ok(()),
+/// Records how the device's last call of `relayApi.admission` ended, in the file of its own
+/// beside its settings in `data`, best effort: written only when it changes, and a write that
+/// fails is dropped, since the record only explains a refusal (NXS-502).
+pub fn record_admission(data: &DataDir, admission: Admission) {
+    if data.open().is_ok() {
+        record_beside(&data.settings(), &admission);
     }
-    settings.write(data)
+}
+
+/// Writes `admission` into the admission file beside the settings file `settings`, when it
+/// changes; a failure is dropped.
+fn record_beside(settings: &Path, admission: &Admission) {
+    let file = settings.with_file_name(ADMISSION_FILE);
+    if read_admission(&file).as_ref() != Some(admission) {
+        let _ = write_admission(&file, admission);
+    }
 }
 
 /// Sets the relay the running session `session`'s member syncs through, in its settings in the
@@ -332,7 +340,6 @@ pub fn set_session_manufaktio(
         stage: stage.to_owned(),
         sign_in: None,
         signed_in_until: Some(signed_in_until),
-        admission: None,
     });
     Ok(settings.write_file(&files.settings)?)
 }
@@ -355,21 +362,17 @@ pub fn record_session_sign_in(
     Ok(settings.write_file(&files.settings)?)
 }
 
-/// Records how the running session `session`'s last call of `relayApi.admission` ended, in its
-/// settings in the session's folder, as [`record_admission`] does for the device. A session that
-/// is not running is refused.
+/// Records how the running session `session`'s last call of `relayApi.admission` ended, in the
+/// file of its own beside its settings in the session's folder, as [`record_admission`] does for
+/// the device. A session that is not running is refused.
 pub fn record_session_admission(
     data: &DataDir,
     session: &SessionId,
     admission: Admission,
 ) -> Result<(), InitError> {
     let files = running(data, session)?;
-    let mut settings = DeviceSettings::read_file(&files.settings)?;
-    match &mut settings.manufaktio {
-        Some(m) if m.admission.as_ref() != Some(&admission) => m.admission = Some(admission),
-        _ => return Ok(()),
-    }
-    Ok(settings.write_file(&files.settings)?)
+    record_beside(&files.settings, &admission);
+    Ok(())
 }
 
 /// Removes the running session `session`'s sign-in to manufakt.io from its settings, as `nxs
@@ -630,7 +633,10 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
         relay: settings.relay.clone(),
         sign_in: settings.sign_in(),
         signed_in_until: settings.signed_in_until(),
-        admission: settings.admission(),
+        admission: match (settings.sign_in(), settings_file(opened)) {
+            (Some(_), Some(file)) => read_admission(&file.with_file_name(ADMISSION_FILE)),
+            _ => None,
+        },
         unconfirmed: opened.db().sync().current().unconfirmed,
         synced_at: settings.synced_at,
         refused: refused(opened),

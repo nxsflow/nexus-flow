@@ -16,9 +16,10 @@
 //! reason and records nothing: signing in again does not fix it. A 503, a 500 or an unreachable
 //! backend answers `Unavailable`, which the SDK tries again after its backoff.
 //!
-//! Each call of `relayApi.admission` records how it ended in the member's settings: `issued`,
-//! `refused` with the backend's HTTP status and error name, or `unavailable`; never the identity
-//! or the admission's text, so `nxs sync --status` reports it without the network (NXS-502).
+//! Each call of `relayApi.admission` records how it ended in `admission.toml` beside the member's
+//! settings, best effort: `issued`, `refused` with the backend's HTTP status and error name, or
+//! `unavailable`; never the identity or the admission's text, so `nxs sync --status` reports it
+//! without the network in its markdown and on its screen, not in its JSON (NXS-502, NXS-394).
 //!
 //! A 409 `RelayAdmissionOtherIdentity` from `relayApi.admission` means the backend knows another
 //! account of the person: the space stays refused, and the token remembers it, so `nxs sync`'s
@@ -84,9 +85,7 @@ impl RelayToken {
         let record = move |sign_in| {
             let _ = record_sign_in(&options, sign_in);
         };
-        let record_admission = move |admission| {
-            let _ = record_admission(&admitted, admission);
-        };
+        let record_admission = move |admission| record_admission(&admitted, admission);
         Self::of(
             Box::new(Signed::new(host, stage)),
             Box::new(record),

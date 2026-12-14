@@ -148,6 +148,52 @@ pub struct Admission {
     pub error: Option<String>,
 }
 
+/// The name of the file beside a member's settings that holds its last call of
+/// `relayApi.admission`. It is a file of its own, so that an older nxs, which refuses keys it does
+/// not know in `device.toml` and `member.toml`, still reads the settings (NXS-502).
+pub const ADMISSION_FILE: &str = "admission.toml";
+
+/// The member's last call of `relayApi.admission` in `file`, best effort: a file that is missing,
+/// cannot be read or holds anything this version does not know is no admission, never an error.
+pub fn read_admission(file: &Path) -> Option<Admission> {
+    let table: Table = fs::read_to_string(file).ok()?.parse().ok()?;
+    let outcome = match table.get("outcome")?.as_str()? {
+        "issued" => AdmissionOutcome::Issued,
+        "refused" => AdmissionOutcome::Refused,
+        "unavailable" => AdmissionOutcome::Unavailable,
+        _ => return None,
+    };
+    let status = match table.get("status") {
+        Some(status) => Some(u16::try_from(status.as_integer()?).ok()?),
+        None => None,
+    };
+    let error = match table.get("error") {
+        Some(error) => Some(error.as_str()?.to_owned()),
+        None => None,
+    };
+    Some(Admission {
+        outcome,
+        status,
+        error,
+    })
+}
+
+/// Writes `admission` into `file`, whose folder must exist.
+pub fn write_admission(file: &Path, admission: &Admission) -> io::Result<()> {
+    let mut table = Table::new();
+    table.insert(
+        "outcome".to_owned(),
+        Value::String(admission.outcome.as_str().to_owned()),
+    );
+    if let Some(status) = admission.status {
+        table.insert("status".to_owned(), Value::Integer(status.into()));
+    }
+    if let Some(error) = &admission.error {
+        table.insert("error".to_owned(), Value::String(error.clone()));
+    }
+    fs::write(file, table.to_string())
+}
+
 /// A member's sign-in to manufakt.io, in the `[manufaktio]` table of `device.toml` or of a
 /// session's `member.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,8 +205,6 @@ pub struct Manufaktio {
     /// When a session's sign-in ends, in seconds since the Unix epoch: `nxs`'s estimate, 12
     /// hours after the person confirmed it. `None` on a device.
     pub signed_in_until: Option<u64>,
-    /// The member's last call of `relayApi.admission`; `None` until one ran.
-    pub admission: Option<Admission>,
 }
 
 /// A member's settings: the device's from `device.toml`, a session's from its `member.toml`.
@@ -193,13 +237,6 @@ impl DeviceSettings {
     /// and on a member that is not signed in.
     pub fn signed_in_until(&self) -> Option<u64> {
         self.manufaktio.as_ref().and_then(|m| m.signed_in_until)
-    }
-
-    /// What `nxs sync --status` reports as `admission`: the member's last call of
-    /// `relayApi.admission`, while it syncs through manufakt.io's relay, as for [`Self::sign_in`].
-    pub fn admission(&self) -> Option<Admission> {
-        self.sign_in()?;
-        self.manufaktio.as_ref()?.admission.clone()
     }
 
     /// Reads the device's settings in `data`; a missing file holds none.
@@ -283,18 +320,7 @@ impl DeviceSettings {
                 let until = i64::try_from(until).unwrap_or(i64::MAX);
                 inner.insert("signed_in_until".to_owned(), Value::Integer(until));
             }
-            if let Some(admission) = &manufaktio.admission {
-                inner.insert(
-                    "admission".to_owned(),
-                    Value::String(admission.outcome.as_str().to_owned()),
-                );
-                if let Some(status) = admission.status {
-                    inner.insert("admission_status".to_owned(), Value::Integer(status.into()));
-                }
-                if let Some(error) = &admission.error {
-                    inner.insert("admission_error".to_owned(), Value::String(error.clone()));
-                }
-            }
+
             table.insert("manufaktio".to_owned(), Value::Table(inner));
         }
         fs::write(file, table.to_string()).map_err(fail)
@@ -306,9 +332,6 @@ fn manufaktio(table: Table) -> Result<Manufaktio, String> {
     let mut stage = None;
     let mut sign_in = None;
     let mut signed_in_until = None;
-    let mut outcome = None;
-    let mut status = None;
-    let mut error = None;
     for (key, value) in table {
         match (key.as_str(), value) {
             ("stage", Value::String(name)) => stage = Some(name),
@@ -322,29 +345,6 @@ fn manufaktio(table: Table) -> Result<Manufaktio, String> {
             ("signed_in_until", Value::Integer(seconds)) if seconds >= 0 => {
                 signed_in_until = Some(seconds as u64)
             }
-            ("admission", Value::String(state)) => {
-                outcome = Some(match state.as_str() {
-                    "issued" => AdmissionOutcome::Issued,
-                    "refused" => AdmissionOutcome::Refused,
-                    "unavailable" => AdmissionOutcome::Unavailable,
-                    _ => {
-                        return Err(
-                            "manufaktio.admission must be issued, refused or unavailable"
-                                .to_owned(),
-                        )
-                    }
-                })
-            }
-            ("admission_status", Value::Integer(code)) => {
-                status =
-                    Some(u16::try_from(code).map_err(|_| {
-                        "manufaktio.admission_status must be an HTTP status".to_owned()
-                    })?)
-            }
-            ("admission_error", Value::String(name)) => error = Some(name),
-            ("admission" | "admission_status" | "admission_error", _) => {
-                return Err(format!("manufaktio.{key} has the wrong type"))
-            }
             ("signed_in_until", _) => {
                 return Err(
                     "manufaktio.signed_in_until must be a whole number of seconds".to_owned(),
@@ -354,15 +354,9 @@ fn manufaktio(table: Table) -> Result<Manufaktio, String> {
         }
     }
     let stage = stage.ok_or("manufaktio.stage must be a string")?;
-    let admission = outcome.map(|outcome| Admission {
-        outcome,
-        status,
-        error,
-    });
     Ok(Manufaktio {
         stage,
         sign_in,
         signed_in_until,
-        admission,
     })
 }
