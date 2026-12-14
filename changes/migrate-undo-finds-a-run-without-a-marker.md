@@ -15,7 +15,9 @@ its run could not be undone.
 ## Use
 Run `nxs migrate --undo` in the repository. Without a marker, it finds the run from the space's
 records of the workspace (or of the repository's decision files, when there is no v1 workspace)
-and undoes the latest run that is not undone yet: it deletes the run's tickets, writes one decision
+and undoes the latest run that is not undone yet, when it is a run of a v1 workspace that stopped
+before it was complete, or a run of decision files only. It deletes the run's tickets, writes one decision
 that supersedes the decisions the run wrote, and sets the run `undone`. The v1 workspace on that
-device is left as it is, and the decision files stay in git. With no run left to undo, it still
-refuses with "not marked".
+device is left as it is, and the decision files stay in git. A complete run of a v1 workspace is
+undone on a device that carries the marker; on a device without one, and with no run left to
+undo, `--undo` still refuses with "not marked".

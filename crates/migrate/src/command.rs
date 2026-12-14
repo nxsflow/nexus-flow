@@ -569,8 +569,7 @@ pub async fn undo(
 }
 
 /// The report the run the undo rolls back stored, before the undo changes the space: the run the
-/// workspace's marker names, or without a marker the latest run of the workspace that is not
-/// undone (NXS-400).
+/// workspace's marker names, or without a marker the run [`undo::run_to_undo`] finds (NXS-400).
 async fn report_before_undo(
     command: &Command,
     target: &Target,
