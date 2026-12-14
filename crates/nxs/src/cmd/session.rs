@@ -104,6 +104,9 @@ pub enum SessionCommand {
 pub struct Ask<'a> {
     /// Whether a person reads the output in a terminal and can be asked.
     pub person: bool,
+    /// Whether what the person types comes from a terminal, as `nxs member requests` needs to
+    /// accept or decline (RFC 0011, "The person accepts").
+    pub typed: bool,
     /// Where the person's answer comes from.
     pub stdin: &'a mut dyn Read,
     /// Where the question goes, before the command's output.
@@ -314,7 +317,7 @@ fn end_asking(
 type Open<'a> = dyn Fn() -> Result<Engine, CliError> + 'a;
 
 /// The first line `stdin` holds, without reading past it; empty when it holds none.
-fn answer(stdin: &mut dyn Read) -> String {
+pub(crate) fn answer(stdin: &mut dyn Read) -> String {
     let mut line = Vec::new();
     let mut byte = [0u8; 1];
     while let Ok(1) = stdin.read(&mut byte) {

@@ -12,6 +12,7 @@ pub mod merge_gate;
 mod migrate;
 #[cfg(not(target_arch = "wasm32"))]
 mod migrate_linear;
+mod pairing_requests;
 pub mod release_notes;
 mod requests;
 mod status;
@@ -73,6 +74,10 @@ pub use nexus_flow_store::members::prime_block::{
     PrimeBlock, PrimeMode, PrimeTickets, RoleFileError, RoleFileErrorCode,
 };
 pub use nexus_flow_store::members::{Member, MemberError, MemberKind, SessionRole, TicketRef};
+pub use nexus_flow_store::pairing_requests::{
+    AnswerState, Answered as PairingAnswered, PairingKind, PairingRequest, PairingRequests,
+    PairingRequestsError,
+};
 pub use nexus_flow_store::repo_root::RootError;
 pub use nexus_flow_store::requests::{
     Coordination, CoordinationError, Direction, NewRequest, NotARequestStatus, Repository, Request,

@@ -11,6 +11,7 @@ pub fn printed(printed: &Printed, style: &Style) -> String {
     match printed {
         Printed::All(rows) => list(rows, style),
         Printed::One(changed) => one(changed, style),
+        Printed::Requests(requests) => crate::output::Render::markdown(requests),
         Printed::Paired { response } => format!(
             "{}\n\n{response}\n\n{}",
             style.ok("✓ paired pm's session into this account"),
