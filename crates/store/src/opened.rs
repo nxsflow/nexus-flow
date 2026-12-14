@@ -161,7 +161,10 @@ impl Opened {
     /// The files of the session whose member's database this is; `None` for the device's member
     /// and for a database in memory.
     pub(crate) fn session_files(&self) -> Option<SessionFiles> {
-        Some(SessionFiles::of(self.data.as_ref()?, self.session.as_ref()?))
+        Some(SessionFiles::of(
+            self.data.as_ref()?,
+            self.session.as_ref()?,
+        ))
     }
 
     /// The relay the database syncs through; `None` when it syncs with none.

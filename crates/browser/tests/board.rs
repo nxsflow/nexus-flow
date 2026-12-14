@@ -73,7 +73,10 @@ fn the_state_reads_the_derived_state_the_store_computed() {
         "open",
         "readiness not known, as for a dependency done without a checkout"
     );
-    assert_eq!(state(&ticket("A-5", "feature", "in_progress")), "in_progress");
+    assert_eq!(
+        state(&ticket("A-5", "feature", "in_progress")),
+        "in_progress"
+    );
     assert_eq!(state(&closed("A-6", "done", None)), "done");
     assert_eq!(state(&closed("A-7", "done", Some(false))), "done");
     assert_eq!(state(&closed("A-8", "done", Some(true))), "on_main");

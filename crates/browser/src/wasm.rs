@@ -1,0 +1,276 @@
+//! The bindings manufakt.io's worker calls (wasm32 only), as agreed with manufakt.io on
+//! 2026-12-14 (NXS-398):
+//!
+//! ```ts
+//! openInMemory(): Promise<BrowserEngine>
+//! engine.invitation(): { invitation: string; fingerprint: string }
+//! engine.sync({ spaceId, relayUrl, relayToken: () => Promise<string> }): Promise<void>
+//! engine.tickets(spaceId): Promise<{ projects: { id, key, title, tickets }[]; unassigned }>
+//! engine.onChange((spaceId) => void): () => void
+//! engine.close(): Promise<void>
+//! ```
+//!
+//! A promise rejects with `{ kind: "pairing-refused" | "relay" | "other", message }`.
+//!
+//! An engine reads one space: the first it syncs. `sync` waits for the membership to arrive,
+//! then until the space is caught up; it takes the engine in short turns, so a `tickets` call
+//! meanwhile answers from what the database holds. `relayToken` is called before each
+//! connection; its token goes into the relay URL as `access_token`, and a token it fails to give
+//! makes `sync` reject with `relay`.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use js_sys::{Function, Promise, Reflect, JSON};
+use nexus_flow_facade::{
+    CaughtUpError, Engine, Error, Invited, RelayError, SpaceId, TicketError, TicketQuery,
+};
+use serde::Serialize;
+use tokio::sync::Mutex;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::{future_to_promise, JsFuture};
+
+use crate::{board, failure, other, relay_url, Board, Failure};
+
+/// How long `sync` holds the engine in one turn before it lets a read in.
+const TURN: Duration = Duration::from_millis(250);
+
+/// The relay a `sync` named, by engine: its URL and the function that gives a token.
+struct Relay {
+    url: String,
+    token: Function,
+}
+
+thread_local! {
+    /// The relays of the open engines. The SDK's relay function must be `Send`, which a JS
+    /// function is not, so it finds its relay here by the engine's number; a worker has one
+    /// thread.
+    static RELAYS: RefCell<HashMap<u32, Relay>> = RefCell::new(HashMap::new());
+    static NEXT: Cell<u32> = const { Cell::new(0) };
+}
+
+/// The relay URL with a fresh token for the engine `id`.
+async fn url_of(id: u32) -> Result<String, RelayError> {
+    let relay = RELAYS.with(|r| {
+        r.borrow()
+            .get(&id)
+            .map(|relay| (relay.url.clone(), relay.token.clone()))
+    });
+    let (url, token) = relay.ok_or(RelayError::Unavailable)?;
+    let answer = token
+        .call0(&JsValue::UNDEFINED)
+        .map_err(|_| RelayError::SignInRequired)?;
+    let token = JsFuture::from(Promise::resolve(&answer))
+        .await
+        .map_err(|_| RelayError::SignInRequired)?
+        .as_string()
+        .filter(|token| !token.is_empty())
+        .ok_or(RelayError::SignInRequired)?;
+    Ok(relay_url(&url, &token))
+}
+
+fn js<T: Serialize>(value: &T) -> JsValue {
+    match serde_json::to_string(value) {
+        Ok(text) => JSON::parse(&text).unwrap_or(JsValue::NULL),
+        Err(_) => JsValue::NULL,
+    }
+}
+
+fn rejected(failure: Failure) -> JsValue {
+    js(&failure)
+}
+
+fn closed() -> JsValue {
+    rejected(other("the engine is closed"))
+}
+
+struct Inner {
+    id: u32,
+    engine: Mutex<Option<Engine>>,
+    invited: Invited,
+    /// The space this engine reads: the first it synced.
+    space: RefCell<Option<SpaceId>>,
+    /// The board the last sync read, to tell whether a sync changed it.
+    shown: RefCell<Option<Board>>,
+    listeners: RefCell<Vec<(u32, Function)>>,
+    next_listener: Cell<u32>,
+}
+
+impl Inner {
+    /// The board of the engine's space; empty before a sync caught up with it.
+    async fn board(&self, space: SpaceId) -> Result<Board, JsValue> {
+        let empty = Board {
+            projects: Vec::new(),
+            unassigned: Vec::new(),
+        };
+        match *self.space.borrow() {
+            None => return Ok(empty),
+            Some(read) if read != space => {
+                return Err(rejected(other(
+                    "this engine reads one space, the first it synced; open another engine for another space",
+                )))
+            }
+            Some(_) => {}
+        }
+        let guard = self.engine.lock().await;
+        let engine = guard.as_ref().ok_or_else(closed)?;
+        match engine.tickets(TicketQuery::default()).await {
+            Ok(page) => Ok(board(page.items)),
+            Err(Error::Ticket(TicketError::NotHeld { .. })) => Ok(empty),
+            Err(error) => Err(rejected(failure(&error))),
+        }
+    }
+
+    async fn sync(&self, space: SpaceId, relay: Relay) -> Result<(), JsValue> {
+        if let Some(read) = *self.space.borrow() {
+            if read != space {
+                return Err(rejected(other(
+                    "this engine reads one space, the first it synced; open another engine for another space",
+                )));
+            }
+        }
+        RELAYS.with(|r| r.borrow_mut().insert(self.id, relay));
+        loop {
+            let mut guard = self.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            match engine.caught_up(space, Some(TURN)).await {
+                Ok(()) => break,
+                Err(Error::CaughtUp(CaughtUpError::TimedOut(_))) => continue,
+                Err(error) => return Err(rejected(failure(&error))),
+            }
+        }
+        *self.space.borrow_mut() = Some(space);
+        let now = self.board(space).await?;
+        let changed = self.shown.borrow().as_ref() != Some(&now);
+        if changed {
+            *self.shown.borrow_mut() = Some(now);
+            let listeners: Vec<Function> = self
+                .listeners
+                .borrow()
+                .iter()
+                .map(|(_, f)| f.clone())
+                .collect();
+            let id = JsValue::from_str(&space.to_string());
+            for listener in listeners {
+                let _ = listener.call1(&JsValue::UNDEFINED, &id);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A member database in memory, open in this worker.
+#[wasm_bindgen]
+pub struct BrowserEngine {
+    inner: Rc<Inner>,
+}
+
+/// Opens a member database in memory with a fresh identity, whose keys stay in memory only.
+#[wasm_bindgen(js_name = openInMemory)]
+pub async fn open_in_memory() -> Result<BrowserEngine, JsValue> {
+    let id = NEXT.with(|n| {
+        let id = n.get();
+        n.set(id.wrapping_add(1));
+        id
+    });
+    let engine = Engine::open_in_memory(move || url_of(id))
+        .await
+        .map_err(|e| rejected(failure(&e)))?;
+    let invited = engine.invitation().await;
+    Ok(BrowserEngine {
+        inner: Rc::new(Inner {
+            id,
+            engine: Mutex::new(Some(engine)),
+            invited,
+            space: RefCell::new(None),
+            shown: RefCell::new(None),
+            listeners: RefCell::new(Vec::new()),
+            next_listener: Cell::new(0),
+        }),
+    })
+}
+
+fn field(options: &JsValue, name: &str) -> Result<JsValue, JsValue> {
+    Reflect::get(options, &JsValue::from_str(name))
+        .map_err(|_| rejected(other(&format!("sync needs {name}"))))
+}
+
+fn space_id(text: Option<String>) -> Result<SpaceId, JsValue> {
+    text.and_then(|t| t.parse().ok())
+        .ok_or_else(|| rejected(other("spaceId is no space id")))
+}
+
+#[wasm_bindgen]
+impl BrowserEngine {
+    /// `{ invitation, fingerprint }`, for `nxs member add <invitation> --role app --fingerprint
+    /// <fingerprint>` on the person's device.
+    pub fn invitation(&self) -> JsValue {
+        #[derive(Serialize)]
+        struct Shown<'a> {
+            invitation: &'a str,
+            fingerprint: &'a str,
+        }
+        js(&Shown {
+            invitation: &self.inner.invited.invitation,
+            fingerprint: &self.inner.invited.fingerprint,
+        })
+    }
+
+    /// One sync of the space `spaceId` through the relay `relayUrl`, with a token from
+    /// `relayToken()` per connection: resolves once the membership arrived and the space is
+    /// caught up.
+    pub fn sync(&self, options: JsValue) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(field(&options, "spaceId")?.as_string())?;
+            let url = field(&options, "relayUrl")?
+                .as_string()
+                .ok_or_else(|| rejected(other("relayUrl is no string")))?;
+            let token: Function = field(&options, "relayToken")?
+                .dyn_into()
+                .map_err(|_| rejected(other("relayToken is no function")))?;
+            inner.sync(space, Relay { url, token }).await?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// The tickets of the space `spaceId`: `{ projects: [{ id, key, title, tickets }],
+    /// unassigned }`; empty before a sync caught up with it.
+    pub fn tickets(&self, space: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            Ok(js(&inner.board(space).await?))
+        })
+    }
+
+    /// Calls `listener(spaceId)` after each sync that changed what `tickets()` answers; returns
+    /// the function that unsubscribes it.
+    #[wasm_bindgen(js_name = onChange)]
+    pub fn on_change(&self, listener: Function) -> Function {
+        let id = self.inner.next_listener.get();
+        self.inner.next_listener.set(id.wrapping_add(1));
+        self.inner.listeners.borrow_mut().push((id, listener));
+        let inner = Rc::downgrade(&self.inner);
+        let unsubscribe = Closure::<dyn FnMut()>::new(move || {
+            if let Some(inner) = inner.upgrade() {
+                inner.listeners.borrow_mut().retain(|(l, _)| *l != id);
+            }
+        });
+        unsubscribe.into_js_value().unchecked_into()
+    }
+
+    /// Closes the database: its keys and data go with it.
+    pub fn close(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            inner.engine.lock().await.take();
+            RELAYS.with(|r| r.borrow_mut().remove(&inner.id));
+            inner.listeners.borrow_mut().clear();
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+}

@@ -117,7 +117,10 @@ fn an_in_memory_member_added_as_app_syncs_the_space_and_reads_its_tickets() {
     block_on(sync::sync(&repo, &device, keys(&device), WAIT)).unwrap();
 
     block_on(memory::caught_up(&mut browser, space, WAIT)).expect("caught up");
-    let read = block_on(tickets::list(&browser_on(&browser, space), TicketQuery::default()));
+    let read = block_on(tickets::list(
+        &browser_on(&browser, space),
+        TicketQuery::default(),
+    ));
     let read = read.expect("the browser reads the space's tickets");
     let mut titles: Vec<&str> = read.items.iter().map(|t| t.title.as_str()).collect();
     titles.sort();
@@ -125,7 +128,10 @@ fn an_in_memory_member_added_as_app_syncs_the_space_and_reads_its_tickets() {
     let child = read.items.iter().find(|t| t.kind == "feature").unwrap();
     assert_eq!(child.parent.as_deref(), Some(epic.key.as_str()));
     assert_eq!(child.derived.ready, Some(true));
-    assert_eq!(child.derived.on_main, None, "without a checkout, on main is not known");
+    assert_eq!(
+        child.derived.on_main, None,
+        "without a checkout, on main is not known"
+    );
     drop(browser);
     fs::remove_dir_all(&base).unwrap();
 }

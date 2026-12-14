@@ -57,7 +57,10 @@ impl fmt::Display for CaughtUpError {
         match self {
             CaughtUpError::Open(e) => e.fmt(f),
             CaughtUpError::Removed { space } => {
-                write!(f, "this member is not a member of the space {space} any more")
+                write!(
+                    f,
+                    "this member is not a member of the space {space} any more"
+                )
             }
             CaughtUpError::Relay { code } => write!(f, "the relay cannot be used: {code}"),
             CaughtUpError::TimedOut(behind) => write!(f, "sync timed out: {behind}"),
