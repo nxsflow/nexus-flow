@@ -409,7 +409,7 @@ fn open_kind(e: &InitError) -> Kind {
         InitError::Config(config) => config_kind(config),
         InitError::DataDir { .. } => Kind::Io,
         InitError::SpaceId { .. } => Kind::Validation,
-        InitError::KeyStoreUnavailable => Kind::NoKeyStore,
+        InitError::KeyStoreUnavailable { .. } => Kind::NoKeyStore,
         InitError::Settings(_) => Kind::Validation,
         InitError::Database { .. } => Kind::Io,
         // NXS_SESSION names a session that is not running on this device: a setting nxs refuses.
