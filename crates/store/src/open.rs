@@ -71,8 +71,14 @@ pub enum InitError {
     /// A space id in `nexus-flow.toml` is not one.
     SpaceId { file: PathBuf, error: NotASpaceId },
     /// The device's keys live in the platform's key store, and this machine has none that can
-    /// be reached (NEX-224). Its message names how a cloud session joins instead (NXS-288).
-    KeyStoreUnavailable,
+    /// be reached (NEX-224). Its message names the key store's own `reason` first (NXS-499), then
+    /// how a cloud session joins instead, as a hint (NXS-288).
+    KeyStoreUnavailable {
+        /// Why the key store could not be reached, as NoCentralDB words it, such as "no platform
+        /// keystore is reachable (access was refused)", without its advice to name a key file,
+        /// which a device does not take.
+        reason: String,
+    },
     /// The device's settings in the data directory could not be read.
     Settings(SettingsError),
     /// NoCentralDB refused to open the database or to create the space.
@@ -101,9 +107,10 @@ impl fmt::Display for InitError {
                 path.display()
             ),
             InitError::SpaceId { file, error } => write!(f, "{}: {error}", file.display()),
-            InitError::KeyStoreUnavailable => f.write_str(
-                "this machine has no key store that nxs can reach, and nxs keeps the device's keys only there. \
-                 A container, such as a cloud session, is never a device and does not run nxs init: \
+            InitError::KeyStoreUnavailable { reason } => write!(
+                f,
+                "{reason}, and nxs keeps the device's keys only in the platform's key store. \
+                 Hint: a container, such as a cloud session, is never a device and does not run nxs init: \
                  run nxs init on your own device; in the session, run nxs session start --role pm --pairing; \
                  on the device, nxs member pair <request>; in the session, nxs session complete-pairing <response>",
             ),
@@ -143,11 +150,22 @@ impl From<SettingsError> for InitError {
 impl From<nocentraldb::Error> for InitError {
     fn from(e: nocentraldb::Error) -> Self {
         match e.code() {
-            ErrorCode::KeyStoreUnavailable => InitError::KeyStoreUnavailable,
+            ErrorCode::KeyStoreUnavailable => InitError::KeyStoreUnavailable {
+                reason: key_store_reason(&e.to_string()),
+            },
             _ => InitError::Database {
                 message: e.to_string(),
             },
         }
+    }
+}
+
+/// The SDK's reason a key store could not be reached, without the advice it adds for an app that
+/// can keep its keys in a file: nxs keeps a device's keys only in the key store (NXS-499).
+fn key_store_reason(message: &str) -> String {
+    match message.split_once("; name a key file") {
+        Some((reason, _)) => reason.to_owned(),
+        None => message.to_owned(),
     }
 }
 
