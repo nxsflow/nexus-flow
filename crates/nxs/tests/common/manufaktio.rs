@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -189,8 +190,8 @@ pub struct FakeHost {
     stages: BTreeMap<String, Stage>,
     pub keys: Mutex<BTreeMap<String, String>>,
     pub opened: Mutex<Vec<String>>,
-    /// Whether the key store cannot be reached.
-    pub no_key_store: bool,
+    /// Whether the key store cannot be reached; a test may set it after the sign-in.
+    pub no_key_store: AtomicBool,
     /// The host's clock: it moves only when `nxs` sleeps.
     pub clock: Mutex<SystemTime>,
     /// Every sleep `nxs` asked for.
@@ -208,7 +209,7 @@ impl FakeHost {
             stages,
             keys: Mutex::new(BTreeMap::new()),
             opened: Mutex::new(Vec::new()),
-            no_key_store: false,
+            no_key_store: AtomicBool::new(false),
             clock: Mutex::new(SystemTime::now()),
             sleeps: Mutex::new(Vec::new()),
         })
@@ -268,14 +269,14 @@ impl Host for FakeHost {
     }
 
     fn refresh_token(&self, stage: &str) -> Result<Option<String>, KeyStoreError> {
-        if self.no_key_store {
+        if self.no_key_store.load(Ordering::SeqCst) {
             return Err(KeyStoreError("no key store in this test".to_owned()));
         }
         Ok(self.keys.lock().unwrap().get(stage).cloned())
     }
 
     fn keep_refresh_token(&self, stage: &str, token: &str) -> Result<(), KeyStoreError> {
-        if self.no_key_store {
+        if self.no_key_store.load(Ordering::SeqCst) {
             return Err(KeyStoreError("no key store in this test".to_owned()));
         }
         self.keys
