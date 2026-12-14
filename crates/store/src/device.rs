@@ -114,6 +114,40 @@ impl SignIn {
     }
 }
 
+/// How the member's last call of manufakt.io's `relayApi.admission` ended (NXS-502).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdmissionOutcome {
+    /// The backend gave an admission.
+    Issued,
+    /// The backend answered with an error status.
+    Refused,
+    /// The backend could not be reached, or its answer held no admission.
+    Unavailable,
+}
+
+impl AdmissionOutcome {
+    /// The outcome as the settings and `nxs sync --status` write it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AdmissionOutcome::Issued => "issued",
+            AdmissionOutcome::Refused => "refused",
+            AdmissionOutcome::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// The member's last call of manufakt.io's `relayApi.admission`: how it ended, and for a refusal
+/// the backend's HTTP status and error name; never the identity it asked for or the admission's
+/// text (NXS-502).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Admission {
+    pub outcome: AdmissionOutcome,
+    /// The backend's HTTP status, for a refusal.
+    pub status: Option<u16>,
+    /// The backend's error name, such as `RelayAdmissionOtherIdentity`, for a refusal.
+    pub error: Option<String>,
+}
+
 /// A member's sign-in to manufakt.io, in the `[manufaktio]` table of `device.toml` or of a
 /// session's `member.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +159,8 @@ pub struct Manufaktio {
     /// When a session's sign-in ends, in seconds since the Unix epoch: `nxs`'s estimate, 12
     /// hours after the person confirmed it. `None` on a device.
     pub signed_in_until: Option<u64>,
+    /// The member's last call of `relayApi.admission`; `None` until one ran.
+    pub admission: Option<Admission>,
 }
 
 /// A member's settings: the device's from `device.toml`, a session's from its `member.toml`.
@@ -157,6 +193,13 @@ impl DeviceSettings {
     /// and on a member that is not signed in.
     pub fn signed_in_until(&self) -> Option<u64> {
         self.manufaktio.as_ref().and_then(|m| m.signed_in_until)
+    }
+
+    /// What `nxs sync --status` reports as `admission`: the member's last call of
+    /// `relayApi.admission`, while it syncs through manufakt.io's relay, as for [`Self::sign_in`].
+    pub fn admission(&self) -> Option<Admission> {
+        self.sign_in()?;
+        self.manufaktio.as_ref()?.admission.clone()
     }
 
     /// Reads the device's settings in `data`; a missing file holds none.
@@ -240,6 +283,18 @@ impl DeviceSettings {
                 let until = i64::try_from(until).unwrap_or(i64::MAX);
                 inner.insert("signed_in_until".to_owned(), Value::Integer(until));
             }
+            if let Some(admission) = &manufaktio.admission {
+                inner.insert(
+                    "admission".to_owned(),
+                    Value::String(admission.outcome.as_str().to_owned()),
+                );
+                if let Some(status) = admission.status {
+                    inner.insert("admission_status".to_owned(), Value::Integer(status.into()));
+                }
+                if let Some(error) = &admission.error {
+                    inner.insert("admission_error".to_owned(), Value::String(error.clone()));
+                }
+            }
             table.insert("manufaktio".to_owned(), Value::Table(inner));
         }
         fs::write(file, table.to_string()).map_err(fail)
@@ -251,6 +306,9 @@ fn manufaktio(table: Table) -> Result<Manufaktio, String> {
     let mut stage = None;
     let mut sign_in = None;
     let mut signed_in_until = None;
+    let mut outcome = None;
+    let mut status = None;
+    let mut error = None;
     for (key, value) in table {
         match (key.as_str(), value) {
             ("stage", Value::String(name)) => stage = Some(name),
@@ -264,6 +322,29 @@ fn manufaktio(table: Table) -> Result<Manufaktio, String> {
             ("signed_in_until", Value::Integer(seconds)) if seconds >= 0 => {
                 signed_in_until = Some(seconds as u64)
             }
+            ("admission", Value::String(state)) => {
+                outcome = Some(match state.as_str() {
+                    "issued" => AdmissionOutcome::Issued,
+                    "refused" => AdmissionOutcome::Refused,
+                    "unavailable" => AdmissionOutcome::Unavailable,
+                    _ => {
+                        return Err(
+                            "manufaktio.admission must be issued, refused or unavailable"
+                                .to_owned(),
+                        )
+                    }
+                })
+            }
+            ("admission_status", Value::Integer(code)) => {
+                status =
+                    Some(u16::try_from(code).map_err(|_| {
+                        "manufaktio.admission_status must be an HTTP status".to_owned()
+                    })?)
+            }
+            ("admission_error", Value::String(name)) => error = Some(name),
+            ("admission" | "admission_status" | "admission_error", _) => {
+                return Err(format!("manufaktio.{key} has the wrong type"))
+            }
             ("signed_in_until", _) => {
                 return Err(
                     "manufaktio.signed_in_until must be a whole number of seconds".to_owned(),
@@ -273,9 +354,15 @@ fn manufaktio(table: Table) -> Result<Manufaktio, String> {
         }
     }
     let stage = stage.ok_or("manufaktio.stage must be a string")?;
+    let admission = outcome.map(|outcome| Admission {
+        outcome,
+        status,
+        error,
+    });
     Ok(Manufaktio {
         stage,
         sign_in,
         signed_in_until,
+        admission,
     })
 }

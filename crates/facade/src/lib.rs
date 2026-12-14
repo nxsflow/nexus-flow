@@ -23,9 +23,9 @@ mod usage;
 mod wrong_space;
 
 pub use engine::{
-    clear_manufaktio, clear_session_manufaktio, record_session_sign_in, record_sign_in,
-    set_manufaktio, set_relay, set_relay_from_env, set_session_manufaktio, set_session_relay,
-    Engine, Error, Options,
+    clear_manufaktio, clear_session_manufaktio, record_admission, record_session_admission,
+    record_session_sign_in, record_sign_in, set_manufaktio, set_relay, set_relay_from_env,
+    set_session_manufaktio, set_session_relay, Engine, Error, Options,
 };
 pub use init::{init, init_with, Init};
 #[cfg(not(target_arch = "wasm32"))]
@@ -58,7 +58,8 @@ pub use nexus_flow_store::decisions::{
     Subject, SubjectKind,
 };
 pub use nexus_flow_store::device::{
-    DeviceSettings, Manufaktio, NotARelayUrl, RelayUrl, SettingsError, SignIn,
+    Admission, AdmissionOutcome, DeviceSettings, Manufaktio, NotARelayUrl, RelayUrl, SettingsError,
+    SignIn,
 };
 pub use nexus_flow_store::device_join::{
     DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining,

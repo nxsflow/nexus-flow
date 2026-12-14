@@ -12,6 +12,7 @@
 //! device with its key store's sign-in (NXS-403), the session with its sign-in file (RFC 0011,
 //! "Reaching manufakt.io's relay"; NXS-404). Any other relay gets no token.
 
+use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
@@ -19,8 +20,8 @@ use std::time::Duration;
 
 use clap::Args;
 use nexus_flow_facade::{
-    set_relay, set_relay_from_env, DataDirError, DeviceSettings, Engine, Error, Options, RelayUrl,
-    SessionFiles, SessionId, SyncError, SyncStatus,
+    set_relay, set_relay_from_env, Admission, DataDirError, DeviceSettings, Engine, Error, Options,
+    RelayUrl, SessionFiles, SessionId, SyncError, SyncStatus,
 };
 use serde::Serialize;
 
@@ -73,6 +74,10 @@ pub struct Status {
     /// When a session's sign-in to manufakt.io ends, in RFC 3339 UTC: `nxs`'s estimate, 12 hours
     /// after the person confirmed it; `null` on a device and on a session not signed in (RFC 0011).
     signed_in_until: Option<String>,
+    /// How the member's last call of manufakt.io's `relayApi.admission` ended, which `nxs` asks
+    /// for a new space the relay does not admit; `null` on a member that does not sync through
+    /// manufakt.io's relay or never asked (NXS-502).
+    admission: Option<AdmissionOutput>,
     /// This member's changes no relay has confirmed yet.
     unconfirmed: u64,
     /// When a sync last found nothing behind or unconfirmed, in RFC 3339 UTC; `null` until then.
@@ -96,6 +101,40 @@ impl Status {
             .map(|w| format.warning(w))
             .collect::<String>()
             .into_bytes()
+    }
+}
+
+/// How a call of `relayApi.admission` ended: never the identity it asked for, nor the admission.
+#[derive(Debug, Serialize)]
+pub struct AdmissionOutput {
+    /// `issued`, `refused` or `unavailable`.
+    outcome: &'static str,
+    /// The backend's HTTP status, for a refusal.
+    status: Option<u16>,
+    /// The backend's error name, for a refusal.
+    error: Option<String>,
+}
+
+impl From<Admission> for AdmissionOutput {
+    fn from(admission: Admission) -> Self {
+        AdmissionOutput {
+            outcome: admission.outcome.as_str(),
+            status: admission.status,
+            error: admission.error,
+        }
+    }
+}
+
+impl fmt::Display for AdmissionOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.status, &self.error) {
+            (Some(status), Some(error)) => write!(f, "answered {status} {error}"),
+            (Some(status), None) => write!(f, "answered {status}"),
+            _ => match self.outcome {
+                "issued" => f.write_str("gave an admission"),
+                _ => f.write_str("could not be reached"),
+            },
+        }
     }
 }
 
@@ -148,9 +187,27 @@ fn through(
 ) -> Result<Status, CliError> {
     let engine = relayed(engine, token.as_ref())?;
     wait(engine, args).map_err(|e| match &token {
-        Some(token) if e.kind == Kind::Refused && token.other_identity() => other_identity(e),
+        Some(token) if e.kind == Kind::Refused => {
+            let e = with_admission(e, token.last_admission());
+            match token.other_identity() {
+                true => other_identity(e),
+                false => e,
+            }
+        }
         _ => e,
     })
+}
+
+/// A `refused` that also says how this sync's last call of `relayApi.admission` ended, when it
+/// made one (NXS-502).
+fn with_admission(e: CliError, admission: Option<Admission>) -> CliError {
+    let Some(admission) = admission.map(AdmissionOutput::from) else {
+        return e;
+    };
+    CliError {
+        kind: e.kind,
+        msg: format!("{}; manufakt.io's relayApi.admission {admission}", e.msg),
+    }
 }
 
 /// `engine`, syncing through the relay function of `token` when there is one.
@@ -304,6 +361,7 @@ impl From<SyncStatus> for Status {
             relay: status.relay.map(|r| r.to_string()),
             sign_in: status.sign_in.map(|s| s.as_str()),
             signed_in_until: status.signed_in_until.map(rfc3339),
+            admission: status.admission.map(AdmissionOutput::from),
             unconfirmed: status.unconfirmed,
             synced_at: status.synced_at.map(rfc3339),
             refused: status
@@ -346,6 +404,10 @@ impl Render for Status {
             .signed_in_until
             .as_ref()
             .map(|until| format!("the session's sign-in to manufakt.io ends at {until}"));
+        let admission = self
+            .admission
+            .as_ref()
+            .map(|a| format!("manufakt.io's relayApi.admission last {a}"));
         let unconfirmed = format!("{} unconfirmed", self.unconfirmed);
         let synced = match &self.synced_at {
             Some(at) => format!("last synced at {at}"),
@@ -369,6 +431,7 @@ impl Render for Status {
             .into_iter()
             .chain(sign_in)
             .chain(until)
+            .chain(admission)
             .chain([unconfirmed, synced])
             .chain(refused)
             .map(|line| format!("- {line}\n"))

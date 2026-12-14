@@ -26,7 +26,7 @@ use nocentraldb::{Connection, SpaceModel};
 
 use crate::clock::{self, Instant};
 use crate::data_dir::DataDir;
-use crate::device::{DeviceSettings, Manufaktio, RelayUrl, SettingsError, SignIn};
+use crate::device::{Admission, DeviceSettings, Manufaktio, RelayUrl, SettingsError, SignIn};
 use crate::genesis_text::{Copied, GenesisTextError};
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::{RunAs, SessionFiles};
@@ -57,6 +57,9 @@ pub struct SyncStatus {
     /// recorded it (RFC 0011, "The 12-hour cap"); `None` on a device and on a session that is not
     /// signed in.
     pub signed_in_until: Option<u64>,
+    /// How the member's last call of manufakt.io's `relayApi.admission` ended, as it recorded it;
+    /// `None` on a member that does not sync through manufakt.io's relay or never asked (NXS-502).
+    pub admission: Option<Admission>,
     /// This member's changes no relay has confirmed yet.
     pub unconfirmed: u64,
     /// When a sync last found nothing behind or unconfirmed, in seconds since the Unix epoch.
@@ -250,6 +253,7 @@ pub fn set_manufaktio(data: &DataDir, stage: &str) -> Result<(), SettingsError> 
         stage: stage.to_owned(),
         sign_in: None,
         signed_in_until: None,
+        admission: None,
     });
     settings.write(data)
 }
@@ -268,6 +272,18 @@ pub fn record_sign_in(data: &DataDir, sign_in: SignIn) -> Result<(), SettingsErr
     let mut settings = DeviceSettings::read(data)?;
     match &mut settings.manufaktio {
         Some(m) if m.sign_in != Some(sign_in) => m.sign_in = Some(sign_in),
+        _ => return Ok(()),
+    }
+    settings.write(data)
+}
+
+/// Records how the device's last call of `relayApi.admission` ended, when the device is signed
+/// in to manufakt.io; a device that is not keeps its settings as they are. Written only when it
+/// changes (NXS-502).
+pub fn record_admission(data: &DataDir, admission: Admission) -> Result<(), SettingsError> {
+    let mut settings = DeviceSettings::read(data)?;
+    match &mut settings.manufaktio {
+        Some(m) if m.admission.as_ref() != Some(&admission) => m.admission = Some(admission),
         _ => return Ok(()),
     }
     settings.write(data)
@@ -316,6 +332,7 @@ pub fn set_session_manufaktio(
         stage: stage.to_owned(),
         sign_in: None,
         signed_in_until: Some(signed_in_until),
+        admission: None,
     });
     Ok(settings.write_file(&files.settings)?)
 }
@@ -333,6 +350,23 @@ pub fn record_session_sign_in(
     let mut settings = DeviceSettings::read_file(&files.settings)?;
     match &mut settings.manufaktio {
         Some(m) if m.sign_in != Some(sign_in) => m.sign_in = Some(sign_in),
+        _ => return Ok(()),
+    }
+    Ok(settings.write_file(&files.settings)?)
+}
+
+/// Records how the running session `session`'s last call of `relayApi.admission` ended, in its
+/// settings in the session's folder, as [`record_admission`] does for the device. A session that
+/// is not running is refused.
+pub fn record_session_admission(
+    data: &DataDir,
+    session: &SessionId,
+    admission: Admission,
+) -> Result<(), InitError> {
+    let files = running(data, session)?;
+    let mut settings = DeviceSettings::read_file(&files.settings)?;
+    match &mut settings.manufaktio {
+        Some(m) if m.admission.as_ref() != Some(&admission) => m.admission = Some(admission),
         _ => return Ok(()),
     }
     Ok(settings.write_file(&files.settings)?)
@@ -596,6 +630,7 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
         relay: settings.relay.clone(),
         sign_in: settings.sign_in(),
         signed_in_until: settings.signed_in_until(),
+        admission: settings.admission(),
         unconfirmed: opened.db().sync().current().unconfirmed,
         synced_at: settings.synced_at,
         refused: refused(opened),

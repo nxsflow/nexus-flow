@@ -43,6 +43,12 @@ pub fn status(status: &Status, style: &Style) -> String {
             style.dim("gone: run nxs sign-in again, so the relay takes your changes")
         ));
     }
+    if let Some(admission) = &status.admission {
+        text.push_str(&format!(
+            "\n  admission  {}\n",
+            style.dim(&format!("manufakt.io's relayApi.admission {admission}"))
+        ));
+    }
     if !status.refused.is_empty() {
         text.push('\n');
     }

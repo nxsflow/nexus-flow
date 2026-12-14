@@ -1,7 +1,7 @@
 //! The screen of `nxs sync` (NXS-333, card B8): a first line like a traffic light, the member's
 //! fields aligned, then each space whose changes the relay refused, with what to do.
 
-use super::{Refused, Status};
+use super::{AdmissionOutput, Refused, Status};
 use crate::output::{Render, Style};
 
 /// 2026-12-05T12:00:00Z.
@@ -25,6 +25,7 @@ fn status(unconfirmed: u64, refused: Vec<Refused>) -> Status {
         relay: Some("https://relay.example.dev".to_owned()),
         sign_in: None,
         signed_in_until: None,
+        admission: None,
         unconfirmed,
         synced_at: Some("2026-12-05T11:57:00Z".to_owned()),
         refused,
@@ -94,6 +95,7 @@ fn without_a_relay_it_is_an_island_dimmed() {
         relay: None,
         sign_in: None,
         signed_in_until: None,
+        admission: None,
         unconfirmed: 0,
         synced_at: None,
         refused: Vec::new(),
@@ -185,5 +187,27 @@ fn the_screen_says_why_a_new_space_was_not_admitted_and_that_the_next_sync_asks_
     assert!(
         screen.contains("they stay on this device; the next nxs sync asks for an admission again"),
         "{screen}"
+    );
+}
+
+#[test]
+fn the_screen_and_the_markdown_say_how_the_last_admission_call_ended() {
+    let mut refused = status(5, vec![admission_failed()]);
+    refused.admission = Some(AdmissionOutput {
+        outcome: "refused",
+        status: Some(503),
+        error: Some("Unavailable".to_owned()),
+    });
+
+    let screen = refused.pretty(&style(false, false));
+    let text = refused.markdown();
+
+    assert!(
+        screen.contains("  admission  manufakt.io's relayApi.admission answered 503 Unavailable\n"),
+        "{screen}"
+    );
+    assert!(
+        text.contains("- manufakt.io's relayApi.admission last answered 503 Unavailable\n"),
+        "{text}"
     );
 }
