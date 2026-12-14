@@ -137,7 +137,7 @@ fn a_dry_run_publishes_nothing_and_says_so() {
     // The browser package goes to npm (NXS-496), and never from a dry run or a staging run.
     for s in steps(&jobs["publish-npm"]) {
         let run = text(&s["run"]);
-        if run.contains("npm stage publish \"") || run.contains("npm publish") {
+        if run.contains("npm stage publish --tag \"$DIST_TAG\"") || run.contains("npm publish") {
             let cond = text(&s["if"]);
             assert!(
                 cond.contains(NOT_DRY) && cond.contains("needs.meta.outputs.is_prod == 'true'"),
@@ -392,7 +392,7 @@ fn the_browser_package_goes_to_npm_on_its_dist_tag() {
     let (tag_at, _) = step_running(job, "browser-package.sh dist-tag \"$VERSION\"")
         .expect("the dist-tag comes from the version");
     let (publish_at, publish) =
-        step_running(job, "npm stage publish \"").expect("a staged publish");
+        step_running(job, "npm stage publish --tag \"$DIST_TAG\"").expect("a staged publish");
     assert!(tag_at < publish_at);
     let run = text(&publish["run"]);
     for flag in ["--tag \"$DIST_TAG\"", "--access public", "--provenance"] {
@@ -420,7 +420,7 @@ fn the_browser_package_goes_to_npm_on_its_dist_tag() {
     assert!(run.contains("would run: npm stage publish"), "{run}");
     assert!(run.contains("not published"), "{run}");
     assert!(
-        !run.contains("npm stage publish \""),
+        !run.contains("npm stage publish --tag \"$DIST_TAG\""),
         "it runs no publish: {run}"
     );
 }
