@@ -38,6 +38,7 @@ fn not_a_member(changes: u64) -> Refused {
         space: SPACE.to_owned(),
         code: "not_a_member".to_owned(),
         changes,
+        reason: None,
     }
 }
 
@@ -147,5 +148,40 @@ fn the_markdown_says_one_refused_change_in_the_singular() {
             "- space `{SPACE}`: the relay refused 2 changes, first with `not_a_member`; they stay on this device\n"
         )),
         "{two}"
+    );
+}
+
+fn admission_failed() -> Refused {
+    Refused {
+        space: SPACE.to_owned(),
+        code: "admission_failed".to_owned(),
+        changes: 1,
+        reason: Some("no admission could be had for the new space"),
+    }
+}
+
+#[test]
+fn the_markdown_says_why_a_new_space_was_not_admitted() {
+    let text = status(5, vec![admission_failed()]).markdown();
+
+    assert!(
+        text.contains(&format!(
+            "- space `{SPACE}`: the relay refused 1 change, first with `admission_failed` (no admission could be had for the new space); it stays on this device\n"
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_screen_says_why_a_new_space_was_not_admitted_and_that_the_next_sync_asks_again() {
+    let screen = status(5, vec![admission_failed()]).pretty(&style(false, false));
+
+    assert!(
+        screen.contains("1 change, first with admission_failed: no admission could be had for the new space\n"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("they stay on this device; the next nxs sync asks for an admission again"),
+        "{screen}"
     );
 }
