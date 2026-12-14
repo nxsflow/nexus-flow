@@ -60,7 +60,10 @@ fn a_signed_in_session_reports_its_sign_in_from_the_last_renewal_until_it_syncs_
     assert_eq!(moved.sign_in, None, "a relay elsewhere has no sign-in");
     assert_eq!(moved.signed_in_until, None);
     let device = block_on(Engine::sync_status_with(&repo, setup)).unwrap();
-    assert_eq!(device.sign_in, None, "the session's sign-in is not the device's");
+    assert_eq!(
+        device.sign_in, None,
+        "the session's sign-in is not the device's"
+    );
     fs::remove_dir_all(&base).unwrap();
 }
 

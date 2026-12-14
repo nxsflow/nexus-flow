@@ -241,13 +241,15 @@ pub(crate) async fn open_member_through(
             } else {
                 options.sub_agent()
             };
-            let relay = match network {
-                Network::Relay => DeviceSettings::read_file(&files.settings)?.relay,
-                Network::Offline => None,
+            let settings = match network {
+                Network::Relay => DeviceSettings::read_file(&files.settings)?,
+                Network::Offline => DeviceSettings::default(),
             };
+            let relay = settings.relay;
             let options = options.path(files.database).key_file(files.keys);
             let options = match (token, &relay) {
                 (Some(token), _) => token.options(options),
+                (None, Some(_)) if settings.manufaktio.is_some() => options,
                 (None, Some(relay)) => options.relay(relay.as_str()),
                 (None, None) => options,
             };

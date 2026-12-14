@@ -226,8 +226,10 @@ pub fn record_sign_in(data: &DataDir, sign_in: SignIn) -> Result<(), SettingsErr
 }
 
 /// Sets the relay the running session `session`'s member syncs through, in its settings in the
-/// session's folder; the time of its last sync is kept. A session that is not running is refused,
-/// and nothing is written.
+/// session's folder; the time of its last sync is kept. A relay other than the one it had leaves
+/// the session with no sign-in to manufakt.io: its `[manufaktio]` table goes, since a member
+/// database syncs through one relay (RFC 0011, "Reaching manufakt.io's relay"). A session that is
+/// not running is refused, and nothing is written.
 pub fn set_session_relay(
     data: &DataDir,
     session: &SessionId,
@@ -241,6 +243,9 @@ pub fn set_session_relay(
         });
     }
     let mut settings = DeviceSettings::read_file(&files.settings)?;
+    if settings.relay.as_ref() != Some(relay) {
+        settings.manufaktio = None;
+    }
     settings.relay = Some(relay.clone());
     Ok(settings.write_file(&files.settings)?)
 }
@@ -264,6 +269,24 @@ pub fn set_session_manufaktio(
         sign_in: None,
         signed_in_until: Some(signed_in_until),
     });
+    Ok(settings.write_file(&files.settings)?)
+}
+
+/// Records what a renewal of the running session `session`'s relay token found, in its settings
+/// in the session's folder, when the session is signed in to manufakt.io; a session that is not
+/// keeps its settings as they are. Written only when it changes (RFC 0011, "Reaching manufakt.io's
+/// relay"). A session that is not running is refused.
+pub fn record_session_sign_in(
+    data: &DataDir,
+    session: &SessionId,
+    sign_in: SignIn,
+) -> Result<(), InitError> {
+    let files = running(data, session)?;
+    let mut settings = DeviceSettings::read_file(&files.settings)?;
+    match &mut settings.manufaktio {
+        Some(m) if m.sign_in != Some(sign_in) => m.sign_in = Some(sign_in),
+        _ => return Ok(()),
+    }
     Ok(settings.write_file(&files.settings)?)
 }
 

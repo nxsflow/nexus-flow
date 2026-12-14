@@ -323,8 +323,25 @@ pub fn record_sign_in(options: &Options, sign_in: SignIn) -> Result<(), Error> {
     Ok(sync::record_sign_in(&options.data, sign_in)?)
 }
 
+/// Records what a renewal of the running session `session`'s relay token found, in its folder in
+/// the data directory `options` names, so `Engine::sync_status` reports it as the session's
+/// `sign_in` without the network (RFC 0011, "Reaching manufakt.io's relay"). A session that is not
+/// signed in to manufakt.io keeps its settings as they are; one that is not running is refused.
+pub fn record_session_sign_in(
+    options: &Options,
+    session: &SessionId,
+    sign_in: SignIn,
+) -> Result<(), Error> {
+    Ok(sync::record_session_sign_in(
+        &options.data,
+        session,
+        sign_in,
+    )?)
+}
+
 /// Sets the relay the running session `session`'s member syncs through, in its folder in the data
-/// directory `options` names; the device's relay is left alone. An engine opened on the session
+/// directory `options` names; the device's relay is left alone. A relay other than the one it had
+/// leaves the session with no sign-in to manufakt.io. An engine opened on the session
 /// afterwards syncs through it. A session that is not running is refused, naming it, and nothing
 /// is written.
 pub fn set_session_relay(
