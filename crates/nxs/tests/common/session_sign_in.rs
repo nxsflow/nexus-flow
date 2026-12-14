@@ -51,10 +51,50 @@ impl Setup {
         Self::on(test, fake, Some((gate, relay)))
     }
 
+    /// A setup whose stages' relay is a gate in front of a test relay that allows the device's
+    /// account, and whose backend knows that account: the device follows its pairing mailbox on
+    /// that relay, past the gate.
+    pub fn with_account(test: &str) -> Setup {
+        let base = scratch(test);
+        let repo = base.join("repo");
+        assert_eq!(crate::common::nxs(&base, &repo, &["init"]).code, 0);
+        let setup = options(&base.join("data"));
+        let relay = Arc::new(crate::common::block_on(Relay::allowing(
+            &setup.data,
+            setup.keys,
+        )));
+        let gate = Arc::new(Gate::start(&relay.url()));
+        let identity = ok(&crate::common::nxs(&base, &repo, &["account", "identity"]))
+            ["account_identity"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let fake = Manufaktio::with_gate(
+            Known::Identity(identity),
+            Arc::clone(&gate),
+            Arc::clone(&relay),
+        );
+        Self::started(base, repo, fake, Some((gate, relay)))
+    }
+
+    /// The test relay behind the gate.
+    pub fn relay(&self) -> &Relay {
+        self._relay.as_ref().expect("a setup with a relay")
+    }
+
     fn on(test: &str, fake: Manufaktio, relay: Option<(Arc<Gate>, Arc<Relay>)>) -> Setup {
         let base = scratch(test);
         let repo = base.join("repo");
         assert_eq!(crate::common::nxs(&base, &repo, &["init"]).code, 0);
+        Self::started(base, repo, fake, relay)
+    }
+
+    fn started(
+        base: PathBuf,
+        repo: PathBuf,
+        fake: Manufaktio,
+        relay: Option<(Arc<Gate>, Arc<Relay>)>,
+    ) -> Setup {
         let host = FakeHost::on(&fake);
         let pairing = ["session", "start", "--role", "pm", "--pairing"];
         let started = ok(&run(&host, &base, &repo, None, &pairing));
@@ -117,6 +157,23 @@ pub fn run(
     session: Option<&str>,
     args: &[&str],
 ) -> Outcome {
+    let mut lines = Vec::new();
+    let mut out = run_to(host, base, dir, session, args, &mut lines);
+    lines.append(&mut out.stdout);
+    out.stdout = lines;
+    out
+}
+
+/// [`run`], writing the lines of a command that runs until it is stopped to `lines` as they
+/// come.
+pub fn run_to(
+    host: &Arc<FakeHost>,
+    base: &Path,
+    dir: &Path,
+    session: Option<&str>,
+    args: &[&str],
+    lines: &mut dyn std::io::Write,
+) -> Outcome {
     let data = base.join("data");
     std::env::set_var("NXS_DATA_DIR", &data);
     match session {
@@ -125,7 +182,7 @@ pub fn run(
     }
     let argv = std::iter::once("nxs").chain(args.iter().copied());
     let host: Arc<dyn nxs::manufaktio::Host> = host.clone();
-    let out = nxs::run_hosted(host, argv, dir, || Ok(options(&data)));
+    let out = nxs::run_hosted_to(host, argv, dir, || Ok(options(&data)), lines);
     std::env::remove_var("NXS_SESSION");
     std::env::remove_var("NXS_DATA_DIR");
     out

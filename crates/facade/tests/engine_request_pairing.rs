@@ -12,11 +12,19 @@ mod common;
 
 use std::fs;
 use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use common::{block_on, options, scratch};
-use nexus_flow_facade::{set_session_relay, Engine, Error, Options, SessionError};
+use nexus_flow_facade::{
+    set_relay, set_session_relay, Engine, Error, MemberKind, Options, PairingEvent, PairingKind,
+    PairingRequest, PairingRequested, PairingRequests, PairingWaiting, SessionError,
+};
 use nexus_flow_store::space::init;
 use nexus_flow_store::testing::relay::Relay;
+
+/// How long a sync or a request against the loopback relay may take before the test fails.
+const WAIT: Duration = Duration::from_secs(30);
 
 /// An account identity no relay holds a mailbox for.
 const NOBODY: &str = "abababababababababababababababababababababababababababababababab";
@@ -107,5 +115,149 @@ fn the_devices_member_is_no_session_to_pair() {
     assert!(
         matches!(refused, Error::Pairing(SessionError::NotASession)),
         "{refused:?}"
+    );
+}
+
+/// The device of `pm`'s repository, syncing through a test relay that allows its account, and
+/// pm's session syncing through the same relay.
+fn account(pm: &Pm) -> Relay {
+    fs::create_dir_all(pm.repo.join("factory/roles")).unwrap();
+    fs::write(pm.repo.join("factory/roles/pm.md"), "# pm\n").unwrap();
+    let relay = block_on(Relay::allowing(&pm.setup.data, pm.setup.keys.clone()));
+    set_relay(&pm.setup, &relay.url().parse().unwrap()).unwrap();
+    relay
+}
+
+/// pm's request to the account `identity`, posted once the device's mailbox reached the relay,
+/// and its `waiting` event.
+fn posted<'a>(
+    engine: &'a Engine,
+    identity: &str,
+    timeout: Option<Duration>,
+) -> (PairingRequested<'a>, PairingWaiting) {
+    let until = Instant::now() + WAIT;
+    let mut requested = loop {
+        match block_on(engine.request_pairing(identity, timeout)) {
+            Ok(requested) => break requested,
+            Err(Error::Pairing(SessionError::NoMailbox)) if Instant::now() < until => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => panic!("the request is not posted: {e:?}"),
+        }
+    };
+    match block_on(requested.next()) {
+        Some(Ok(PairingEvent::Waiting(waiting))) => (requested, waiting),
+        other => panic!("not waiting first: {other:?}"),
+    }
+}
+
+/// The open requests once `count` of them arrived, or once `count` is reached from above.
+fn open_once(requests: &PairingRequests<'_>, count: usize) -> Vec<PairingRequest> {
+    let until = Instant::now() + WAIT;
+    loop {
+        let open = requests.open();
+        if open.len() == count || Instant::now() >= until {
+            return open;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_device_of_the_account_accepts_and_pm_is_paired_with_its_certified_invitation() {
+    let pm = Pm::new("engine-request-pairing-paired");
+    let relay = account(&pm);
+    let mut device = block_on(Engine::open_with(&pm.repo, pm.setup.clone())).unwrap();
+    let identity = device.account_identity().unwrap();
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+    let engine = pm.on(&relay);
+
+    let (mut requested, waiting) = posted(&engine, &identity, None);
+
+    assert_eq!(waiting.session, pm.session);
+    assert_eq!(waiting.fingerprint_words.len(), 32);
+    let digits: String = waiting.fingerprint.split(' ').collect();
+    assert_eq!(digits.len(), 60, "{}", waiting.fingerprint);
+    assert!(digits.chars().all(|c| c.is_ascii_digit()));
+    assert!(waiting.until.ends_with('Z'), "{}", waiting.until);
+    let open = open_once(&requests, 1);
+    assert_eq!(open.len(), 1, "{open:?}");
+    let request = &open[0];
+    assert_eq!(request.kind(), PairingKind::Agent);
+    assert_eq!(request.fingerprint(), waiting.fingerprint);
+    let [first, second] = request.challenge();
+    let words = [
+        waiting.fingerprint_words[first - 1].as_str(),
+        waiting.fingerprint_words[second - 1].as_str(),
+    ];
+    block_on(requests.accept(request, words)).unwrap();
+
+    let paired = match block_on(requested.next()) {
+        Some(Ok(PairingEvent::Paired(paired))) => paired,
+        other => panic!("not paired: {other:?}"),
+    };
+    assert!(
+        block_on(requested.next()).is_none(),
+        "paired is the last event"
+    );
+    assert_eq!(paired.session, pm.session);
+    assert!(paired.invitation.starts_with("ncdb-invite-"));
+    drop(requests);
+    let added = block_on(device.member_add(&paired.invitation, "pm", None, None, None)).unwrap();
+    assert_eq!(
+        added.member, paired.member,
+        "pm knows the id the device adds it by"
+    );
+    assert_eq!(added.kind, MemberKind::Agent);
+    assert_eq!(added.role.as_deref(), Some("pm"));
+}
+
+#[test]
+fn a_declined_request_fails_with_declined_and_pm_still_waits() {
+    let pm = Pm::new("engine-request-pairing-declined");
+    let relay = account(&pm);
+    let mut device = block_on(Engine::open_with(&pm.repo, pm.setup.clone())).unwrap();
+    let identity = device.account_identity().unwrap();
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+    let engine = pm.on(&relay);
+    let (mut requested, _) = posted(&engine, &identity, None);
+    let open = open_once(&requests, 1);
+
+    block_on(requests.decline(&open[0])).unwrap();
+
+    let declined = block_on(requested.next());
+    assert!(
+        matches!(declined, Some(Err(SessionError::Declined))),
+        "{declined:?}"
+    );
+    assert!(
+        matches!(
+            block_on(engine.session_invitation()),
+            Err(Error::Pairing(SessionError::Waiting { .. }))
+        ),
+        "pm still waits to be paired"
+    );
+}
+
+#[test]
+fn a_timeout_that_runs_out_withdraws_the_request_and_fails_with_expired() {
+    let pm = Pm::new("engine-request-pairing-expired");
+    let relay = account(&pm);
+    let mut device = block_on(Engine::open_with(&pm.repo, pm.setup.clone())).unwrap();
+    let identity = device.account_identity().unwrap();
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+    let engine = pm.on(&relay);
+    let (mut requested, _) = posted(&engine, &identity, Some(Duration::from_secs(1)));
+    assert_eq!(open_once(&requests, 1).len(), 1);
+
+    let expired = block_on(requested.next());
+
+    assert!(
+        matches!(expired, Some(Err(SessionError::Expired))),
+        "{expired:?}"
+    );
+    assert!(
+        open_once(&requests, 0).is_empty(),
+        "the device no longer shows the withdrawn request"
     );
 }
