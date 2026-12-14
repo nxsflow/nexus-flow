@@ -1,0 +1,6 @@
+# 2026-12-14 · NXS-404 · A session's manufaktio table goes with its relay, and its renewal is recorded in member.toml
+
+- Decided by: coder on NXS-404
+- Why: RFC 0011 says a session that syncs elsewhere with `nxs sync --relay <url>` "then has no sign-in to manufakt.io", but the store does not know the stage's relay URL. So `set_session_relay` with a relay other than the session's current one removes its `[manufaktio]` table, and a session's table is there only while its relay is the stage's; `DeviceSettings::sign_in` reports a session's sign-in while the table is there (a device's still only without a relay of its own). The session's relay function records `signed_in` or `required` in that table with `record_session_sign_in`, as the device's does in `device.toml`, and a 503 records nothing. `sign-in.keys` stays until `nxs sign-out` or `nxs session end` revokes it.
+- Instead of: comparing the session's relay with the stage's in `nxs` for every status, which leaves the seam's `Engine::sync_status` reporting `sign_in: null` for a signed-in session; removing `sign-in.keys` on `--relay`, which would leave a refresh token unrevoked at the broker.
+- Topics: sync, manufaktio, sessions, storage
