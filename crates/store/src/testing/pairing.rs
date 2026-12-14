@@ -62,11 +62,15 @@ impl Asking {
 
     /// What became of the request once a device of the account answered it: `Ok` when it was
     /// accepted and the pairing completed, otherwise the SDK's error code, such as
-    /// `PairingDeclined`.
-    pub async fn outcome(&self) -> Result<(), String> {
-        self.request
-            .completed()
-            .await
+    /// `PairingDeclined`. It waits on a runtime of its own, since the SDK's wait reads Tokio's
+    /// timers.
+    pub fn outcome(&self) -> Result<(), String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a runtime for the wait");
+        runtime
+            .block_on(self.request.completed())
             .map(|_| ())
             .map_err(|e| format!("{:?}", e.code()))
     }

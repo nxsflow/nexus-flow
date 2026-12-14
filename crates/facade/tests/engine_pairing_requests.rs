@@ -87,7 +87,9 @@ fn words(asking: &Asking, request: &PairingRequest) -> [&'static str; 2] {
 }
 
 fn identity(engine: &Engine) -> String {
-    engine.account_identity().expect("the device holds an account")
+    engine
+        .account_identity()
+        .expect("the device holds an account")
 }
 
 fn post_device(account: &Account, identity: &str, folder: &Path) -> Asking {
@@ -117,8 +119,15 @@ fn a_new_devices_request_is_listed_and_accepting_it_with_the_words_pairs_it() {
         request.fingerprint()
     );
     let [first, second] = request.challenge();
-    assert!(1 <= first && first < second && second <= 32, "{first} {second}");
-    assert!(request.posted_at().ends_with('Z'), "{}", request.posted_at());
+    assert!(
+        1 <= first && first < second && second <= 32,
+        "{first} {second}"
+    );
+    assert!(
+        request.posted_at().ends_with('Z'),
+        "{}",
+        request.posted_at()
+    );
     assert!(request.until() > request.posted_at());
 
     let answered = block_on(requests.accept(request, words(&asking, request))).unwrap();
@@ -127,7 +136,9 @@ fn a_new_devices_request_is_listed_and_accepting_it_with_the_words_pairs_it() {
     assert_eq!(answered.state.as_str(), "paired");
     assert_eq!(answered.kind, PairingKind::Device);
     assert_eq!(answered.fingerprint, asking.fingerprint());
-    block_on(asking.outcome()).expect("the new device completed its pairing");
+    asking
+        .outcome()
+        .expect("the new device completed its pairing");
     let member = answered
         .member
         .expect("the new device's member, which the repository space gained");
@@ -158,8 +169,11 @@ fn a_sessions_request_is_listed_as_an_agent_and_accepting_it_pairs_it_into_no_sp
 
     assert_eq!(answered.state, AnswerState::Paired);
     assert_eq!(answered.kind, PairingKind::Agent);
-    assert_eq!(answered.member, None, "an agent joins no space by its pairing");
-    block_on(asking.outcome()).expect("the session completed its pairing");
+    assert_eq!(
+        answered.member, None,
+        "an agent joins no space by its pairing"
+    );
+    asking.outcome().expect("the session completed its pairing");
 }
 
 #[test]
@@ -183,7 +197,7 @@ fn a_wrong_word_names_its_position_and_the_request_stays_open() {
     let err = block_on(requests.accept(request, [right, wrong])).unwrap_err();
 
     assert!(
-        matches!(err, Error::PairingRequests(PairingRequestsError::WrongWord { .. })),
+        matches!(err, PairingRequestsError::WrongWord { .. }),
         "{err:?}"
     );
     let text = err.to_string();
@@ -213,7 +227,7 @@ fn declining_a_request_tells_the_asking_side() {
     assert_eq!(answered.state.as_str(), "declined");
     assert_eq!(answered.member, None);
     assert_eq!(answered.fingerprint, asking.fingerprint());
-    assert_eq!(block_on(asking.outcome()), Err("PairingDeclined".to_owned()));
+    assert_eq!(asking.outcome(), Err("PairingDeclined".to_owned()));
     assert!(requests.open().is_empty(), "it closed");
 }
 
@@ -224,10 +238,15 @@ fn a_database_that_syncs_with_no_relay_follows_no_mailbox() {
     block_on(init(&base.join("repo"), &setup.data, setup.keys.clone())).unwrap();
     let mut engine = block_on(Engine::open_with(&base.join("repo"), setup)).unwrap();
 
-    let err = block_on(engine.pairing_requests(Some(WAIT))).map(|_| ()).unwrap_err();
+    let err = block_on(engine.pairing_requests(Some(WAIT)))
+        .map(|_| ())
+        .unwrap_err();
 
     assert!(
-        matches!(err, Error::PairingRequests(PairingRequestsError::NotAllowed { .. })),
+        matches!(
+            err,
+            Error::PairingRequests(PairingRequestsError::NotAllowed { .. })
+        ),
         "{err:?}"
     );
     fs::remove_dir_all(&base).unwrap();
