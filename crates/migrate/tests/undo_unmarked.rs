@@ -112,6 +112,7 @@ fn undo_finds_a_run_stopped_on_another_replica_and_undoes_it() {
     let undone = block_on(undo::undo(&repo.input(), DECIDED_BY)).unwrap();
 
     assert_eq!(undone.run, id);
+    assert_eq!(undone.header, None, "this replica carried no marker");
     assert_eq!(undone.deleted.len(), moved.len());
     let device = repo.device();
     assert_eq!(state_of(&device, WORKSPACE, &id), "undone");
@@ -141,7 +142,11 @@ fn undo_finds_a_run_of_decision_files_only_and_supersedes_its_decisions() {
     let undone = block_on(undo::undo(&repo.input(), DECIDED_BY)).unwrap();
 
     assert_eq!(undone.run, id);
-    assert!(undone.decision.is_some(), "the moved decision is superseded");
+    assert_eq!(undone.header, None, "a run of files only has no marker");
+    assert!(
+        undone.decision.is_some(),
+        "the moved decision is superseded"
+    );
     let device = repo.device();
     assert_eq!(state_of(&device, &identity, &id), "undone");
     assert!(!current_titles(&device).contains(&FILE_DECISION.to_owned()));

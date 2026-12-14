@@ -14,6 +14,13 @@
 //! stops half way leaves the marker, and a second `--undo` finishes it: a deleted ticket and a
 //! superseded decision are not written again. On a replica whose run another device undid
 //! already, only the header and the marker are restored. The migration records stay.
+//!
+//! A replica without a marker finds its run from the space's `migrationRun` records instead, by
+//! the workspace's identity, or `decisions:<repository space id>` without a v1 workspace: the
+//! latest run that is not undone (NXS-400). That is a run stopped on another replica, which
+//! `run_elsewhere` tells the team to undo when that device is gone, or a run of decision files
+//! only, which writes no marker. It is undone by the same rules; the replica has no header to
+//! restore and no marker to remove, so its v1 data is not touched.
 
 use std::fmt;
 
@@ -38,8 +45,8 @@ const TOPIC: &str = "migration";
 pub struct Undone {
     /// The run's object id.
     pub run: String,
-    /// The header restored, as the marker recorded it.
-    pub header: Header,
+    /// The header restored, as the marker recorded it; `None` on a replica without a marker.
+    pub header: Option<Header>,
     /// The keys of the tickets it deleted, in key order.
     pub deleted: Vec<String>,
     /// The deleted tickets a member other than the move changed, in key order.
@@ -62,7 +69,8 @@ pub struct Changed {
 /// Why an undo did not finish. The replica keeps its marker.
 #[derive(Debug)]
 pub enum UndoError {
-    /// The replica carries no marker, or its header could not be restored.
+    /// The replica carries no marker and the space holds no run of its workspace to undo, or its
+    /// header could not be restored.
     Marker(marker::Error),
     /// A v1 process holds the workspace open.
     Reader(v1_reader::Error),
@@ -134,13 +142,15 @@ pub async fn undo(input: &Input, decided_by: &str) -> Result<Undone, UndoError> 
 /// `None` (RFC 0003, "Writing a decision").
 pub async fn undo_by(input: &Input, decided_by: Option<&str>) -> Result<Undone, UndoError> {
     let _held = lock::take(&input.data, crate::run::waiting)?;
-    let marked = marker::read(&input.workspace)?.ok_or(marker::Error::NotMarked)?;
-    v1_reader::refuse_in_use(&input.workspace.join(v1_reader::DB_FILE))?;
+    let marked = marker::read(&input.workspace)?;
+    if marked.is_some() {
+        v1_reader::refuse_in_use(&input.workspace.join(v1_reader::DB_FILE))?;
+    }
     let device = opened::repository(&input.repo, &input.data, input.keys.clone()).await?;
-    let run = run_of(&device, &marked.run).await?;
+    let run = find(&device, input, marked.as_ref()).await?;
     let mut undone = Undone {
         run: run.id.clone(),
-        header: marked.header,
+        header: marked.as_ref().map(|m| m.header),
         deleted: Vec::new(),
         changed: Vec::new(),
         decision: None,
@@ -155,8 +165,47 @@ pub async fn undo_by(input: &Input, decided_by: Option<&str>) -> Result<Undone, 
         replay::end_run(&device, &run.id, UNDONE, &input.now, None).await?;
     }
     drop(device);
-    undone.header = marker::undo(&input.workspace)?;
+    if marked.is_some() {
+        undone.header = Some(marker::undo(&input.workspace)?);
+    }
     Ok(undone)
+}
+
+/// The run an undo of `input` rolls back, before it changes anything: the one the replica's
+/// marker names, or without a marker the latest run of the workspace that is not undone.
+pub async fn run_to_undo(input: &Input) -> Result<replay::StoredRun, UndoError> {
+    let marked = marker::read(&input.workspace)?;
+    let device = opened::repository(&input.repo, &input.data, input.keys.clone()).await?;
+    find(&device, input, marked.as_ref()).await
+}
+
+async fn find(
+    device: &Opened,
+    input: &Input,
+    marked: Option<&marker::Marker>,
+) -> Result<replay::StoredRun, UndoError> {
+    match marked {
+        Some(marked) => run_of(device, &marked.run).await,
+        None => unmarked(device, input).await,
+    }
+}
+
+/// The latest run of `input`'s workspace that is not undone, found by its identity: the v1
+/// workspace's, or `decisions:<repository space id>` without one.
+async fn unmarked(device: &Opened, input: &Input) -> Result<replay::StoredRun, UndoError> {
+    let identity = match v1_reader::V1Workspace::open(&input.workspace) {
+        Ok(workspace) => crate::run::identity(&workspace),
+        Err(v1_reader::Error::Refused(v1_reader::Refusal::NothingToMigrate)) => {
+            crate::run::files_identity(&replay::space_id(device)?)
+        }
+        Err(e) => return Err(e.into()),
+    };
+    replay::runs(device, &identity)
+        .await?
+        .into_iter()
+        .rev()
+        .find(|r| r.state != UNDONE)
+        .ok_or(UndoError::Marker(marker::Error::NotMarked))
 }
 
 /// The run `id`, which the marker names.

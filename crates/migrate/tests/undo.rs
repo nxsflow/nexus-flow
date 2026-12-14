@@ -86,10 +86,8 @@ fn after_undo_a_v1_build_opens_and_writes_the_workspace() {
     );
     let undone = block_on(undo::undo(&repo.input(), DECIDED_BY)).unwrap();
     assert_eq!(undone.run, moved.run);
-    assert_eq!(
-        (undone.header.user_version, undone.header.application_id),
-        before
-    );
+    let restored = undone.header.expect("the marker's header is restored");
+    assert_eq!((restored.user_version, restored.application_id), before);
     assert_eq!(header(), before, "the header is v1's again");
     assert_eq!(refusal(), None);
     assert_eq!(marker::read(&repo.v1.nxs()).unwrap(), None);
