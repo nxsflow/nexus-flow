@@ -511,8 +511,9 @@ impl Engine {
     /// `admission` fetches an admission for the account's identity when the relay refuses a
     /// space's genesis. Both go to the SDK as `OpenOptions::relay_with` and
     /// `OpenOptions::admission`. A `url` that answers [`RelayError::SignInRequired`] makes
-    /// [`Engine::sync`] fail at once with `SyncError::SignInRequired`; one that answers
-    /// [`RelayError::Unavailable`] is called again after the SDK's backoff.
+    /// [`Engine::sync`] fail at once with `SyncError::SignInRequired`, and one that answers
+    /// [`RelayError::KeyStore`] with `SyncError::KeyStore`, each with the reason it gave; one that
+    /// answers [`RelayError::Unavailable`] is called again after the SDK's backoff.
     pub async fn with_relay<U, UF, A, AF>(self, url: U, admission: A) -> Result<Self, Error>
     where
         U: Fn() -> UF + Send + Sync + 'static,

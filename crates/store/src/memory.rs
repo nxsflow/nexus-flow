@@ -119,7 +119,7 @@ pub async fn caught_up(
     opened.db().sync().resume().await;
     let deadline = timeout.map(|t| Instant::now() + t);
     loop {
-        if opened.token().is_some_and(|t| t.sign_in_required()) {
+        if opened.token().is_some_and(|t| t.lapse().is_some()) {
             return Err(CaughtUpError::Relay {
                 code: NO_TOKEN.to_owned(),
             });

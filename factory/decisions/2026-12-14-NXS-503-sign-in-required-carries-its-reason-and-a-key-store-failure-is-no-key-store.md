@@ -1,0 +1,6 @@
+# 2026-12-14 · NXS-503 · sign_in_required carries its reason, and a key store failure during sync is no_key_store
+
+- Decided by: coder on NXS-503
+- Why: four causes ended a sync in `sign_in_required` without saying which, so the owner's output could not be diagnosed. `RelayError::SignInRequired` and `SyncError::SignInRequired` now carry a reason string (the status and method for a 403 or a second 401, the broker's reason for a refused refresh, the stage for a missing refresh token), and the CLI puts it into `msg`, keeping the kind `sign_in_required`, as NXS-499 did for `no_key_store` (no new key in RFC 0001's error object; NXS-394). A key store that cannot be read is not a lapsed sign-in: the relay function answers the new `RelayError::KeyStore`, the sync fails with the new `SyncError::KeyStore { reason }`, which the CLI reports with the kind `no_key_store` and the same message `nxs sign-in` gives for its key store, and the sign-in is not recorded as required.
+- Instead of: `SyncError::Open(InitError::KeyStoreUnavailable { reason })` from NXS-499, whose message adds the advice for a container to run `nxs init` elsewhere, which is wrong for a device whose refresh token cannot be read during a sync; a `reason` key in `--json`'s error object.
+- Topics: errors, facade, sync, manufaktio

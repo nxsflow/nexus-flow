@@ -32,6 +32,7 @@ use crate::id::{SessionId, SpaceId};
 use crate::member_select::{RunAs, SessionFiles};
 use crate::open::{DeviceKeys, InitError, Network};
 use crate::opened::{repository_on, Opened};
+use crate::token_relay::RelayError;
 
 /// How often a wait looks at the SDK's reports.
 pub(crate) const POLL: Duration = Duration::from_millis(100);
@@ -139,8 +140,19 @@ pub enum SyncError {
     /// The relay refused changes of these spaces: they stay on this device.
     Refused(Vec<SpaceRefused>),
     /// The token-gated relay's function answered that the person must sign in again, so the
-    /// member's changes cannot reach the relay (RFC 0001, "When the sign-in lapses").
-    SignInRequired,
+    /// member's changes cannot reach the relay (RFC 0001, "When the sign-in lapses"). The
+    /// `reason` names which cause ended the sync (NXS-503).
+    SignInRequired {
+        /// Why the sign-in is gone, such as the status and method the backend answered with, the
+        /// broker's refusal, or the stage the member is not signed in to.
+        reason: String,
+    },
+    /// The key store that holds the sign-in to the relay's backend could not be read, so no relay
+    /// token can be had; signing in again does not help (NXS-503).
+    KeyStore {
+        /// Why the key store could not be read, in the key store's own words.
+        reason: String,
+    },
 }
 
 impl fmt::Display for SyncError {
@@ -151,9 +163,13 @@ impl fmt::Display for SyncError {
                 "no relay is set, so the space stays on this device in island mode; nxs sync --relay <url> sets one",
             ),
             SyncError::TimedOut(behind) => write!(f, "sync timed out: {behind}"),
-            SyncError::SignInRequired => f.write_str(
-                "the sign-in to the relay's backend is gone, so no relay token can be had: run nxs sign-in again",
+            SyncError::SignInRequired { reason } => write!(
+                f,
+                "the sign-in to the relay's backend is gone ({reason}), so no relay token can be had: run nxs sign-in again",
             ),
+            SyncError::KeyStore { reason } => {
+                write!(f, "{reason}, so no relay token can be had")
+            }
             SyncError::Refused(refused) => {
                 f.write_str("the relay refused changes, which stay on this device and reach no other member")?;
                 for space in refused {
@@ -353,8 +369,12 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
     let deadline = timeout.map(|t| Instant::now() + t);
     let mut stuck = Stuck::default();
     loop {
-        if opened.token().is_some_and(|t| t.sign_in_required()) {
-            return Err(SyncError::SignInRequired);
+        match opened.token().and_then(|t| t.lapse()) {
+            Some(RelayError::SignInRequired(reason)) => {
+                return Err(SyncError::SignInRequired { reason })
+            }
+            Some(RelayError::KeyStore(reason)) => return Err(SyncError::KeyStore { reason }),
+            Some(RelayError::Unavailable) | None => {}
         }
         let behind = behind(opened).await?;
         if stuck.reopen(behind.as_ref()) && opened.reopen().await? {

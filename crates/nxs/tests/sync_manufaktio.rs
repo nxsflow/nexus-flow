@@ -126,10 +126,10 @@ fn a_relay_token_the_backend_refuses_with_403_fails_the_sync_at_once_with_sign_i
     );
     assert!(stdout(&out).contains("nxs sign-in"), "{}", stdout(&out));
     // NXS-503: the message names the cause, the status and the method that answered it.
-    let msg = message(&out);
-    assert!(
-        msg.contains("403") && msg.contains("relayApi.token"),
-        "{msg}"
+    assert_eq!(
+        message(&out),
+        "the sign-in to the relay's backend is gone (manufakt.io's backend answered 403 \
+         RelayTokenRefused to relayApi.token), so no relay token can be had: run nxs sign-in again"
     );
     assert!(started.elapsed() < Duration::from_secs(30));
     let status = nxs(&s.host, &s.base, &s.repo, &["sync", "--status"]);
@@ -253,9 +253,11 @@ fn a_key_store_that_cannot_be_read_fails_the_sync_with_no_key_store_not_sign_in_
         "{}",
         stdout(&out)
     );
-    let msg = message(&out);
-    assert!(msg.contains("no key store in this test"), "{msg}");
-    assert!(!msg.contains("nxs sign-in"), "{msg}");
+    assert_eq!(
+        message(&out),
+        "the platform's key store, where nxs keeps the sign-in's refresh token, cannot be reached: \
+         no key store in this test, so no relay token can be had"
+    );
     assert!(started.elapsed() < Duration::from_secs(30));
     let status = nxs(&s.host, &s.base, &s.repo, &["sync", "--status"]);
     assert_eq!(json(&status)["sign_in"], "signed_in");

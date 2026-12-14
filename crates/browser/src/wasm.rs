@@ -62,14 +62,19 @@ async fn url_of(id: u32) -> Result<String, RelayError> {
     let (url, token) = relay.ok_or(RelayError::Unavailable)?;
     let answer = token
         .call0(&JsValue::UNDEFINED)
-        .map_err(|_| RelayError::SignInRequired)?;
+        .map_err(|_| required("the page's token function threw"))?;
     let token = JsFuture::from(Promise::resolve(&answer))
         .await
-        .map_err(|_| RelayError::SignInRequired)?
+        .map_err(|_| required("the page's token function was rejected"))?
         .as_string()
         .filter(|token| !token.is_empty())
-        .ok_or(RelayError::SignInRequired)?;
+        .ok_or_else(|| required("the page's token function gave no token"))?;
     Ok(relay_url(&url, &token))
+}
+
+/// The sign-in is gone, for `reason` (NXS-503).
+fn required(reason: &str) -> RelayError {
+    RelayError::SignInRequired(reason.to_owned())
 }
 
 fn js<T: Serialize>(value: &T) -> JsValue {
