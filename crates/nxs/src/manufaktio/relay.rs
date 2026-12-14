@@ -1,14 +1,18 @@
-//! The relay function `nxs` passes to `Engine::with_relay` on a device signed in to manufakt.io
-//! (RFC 0001, "Sync", **A token-gated relay.**, **The backend's three calls.**; NXS-403): before
-//! each connect it gives the stage's relay URL with a relay token from `relayApi.token` as
-//! `?access_token=`, keeping a token until 60 seconds before it ends; the admission function asks
-//! `relayApi.admission`. A token goes only to the relay of the stage the device signed in to.
+//! The relay function `nxs` passes to `Engine::with_relay` on a device or a session signed in to
+//! manufakt.io (RFC 0001, "Sync", **A token-gated relay.**, **The backend's three calls.**;
+//! NXS-403; RFC 0011, "Reaching manufakt.io's relay"; NXS-404): before each connect it gives the
+//! stage's relay URL with a relay token from `relayApi.token` as `?access_token=`, keeping a token
+//! until 60 seconds before it ends; the admission function asks `relayApi.admission`. A token goes
+//! only to the relay of the stage the member signed in to. A device calls the backend with the
+//! access token its key store's refresh token renews ([`Signed`]), a session with the one its
+//! sign-in file holds ([`SessionSigned`]); the function is the same.
 //!
-//! A 403 from `relayApi.token`, a refresh the broker refuses, or no refresh token in the key store
-//! means the person must sign in again: the function answers `SignInRequired`, and it records
-//! `sign_in = "required"` in `device.toml`, so `nxs sync --status` reports it without the
-//! network. A 503, a 500 or an unreachable backend answers `Unavailable`, which the SDK tries
-//! again after its backoff.
+//! A 403 from `relayApi.token`, a refresh the broker refuses, or no sign-in (no refresh token in
+//! the key store, no sign-in file, or a session's sign-in to another stage) means the person must
+//! sign in again: the function answers `SignInRequired`, and it records `sign_in = "required"` in
+//! the member's settings, `device.toml` or the session's `member.toml`, so `nxs sync --status`
+//! reports it without the network. A 503, a 500 or an unreachable backend answers `Unavailable`,
+//! which the SDK tries again after its backoff.
 //!
 //! A 409 `RelayAdmissionOtherIdentity` from `relayApi.admission` means the backend knows another
 //! account of the person: the space stays refused, and the token remembers it, so `nxs sync`'s
@@ -25,11 +29,15 @@ use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nexus_flow_facade::{record_sign_in, Options, RelayError, SignIn};
+use nexus_flow_facade::{
+    record_session_sign_in, record_sign_in, Options, RelayError, SessionId, SignIn,
+};
 use serde_json::json;
 
 use super::backend::BackendError;
-use super::tokens::{CallError, Signed};
+use super::session::SessionSignIn;
+use super::session_tokens::SessionSigned;
+use super::tokens::{Bearer, CallError, Signed};
 use super::{Host, Stage};
 
 /// The name of the backend's 409 for an admission of a second account of the person.
@@ -38,10 +46,13 @@ const OTHER_IDENTITY: &str = "RelayAdmissionOtherIdentity";
 /// How long before its end a relay token is no longer used, in milliseconds.
 const MARGIN_MS: u64 = 60_000;
 
-/// The relay token of a signed-in device, and where to record what its renewal found.
+/// Records what a renewal of the relay token found in the member's settings.
+type Record = Box<dyn Fn(SignIn) + Send + Sync>;
+
+/// The relay token of a signed-in device or session, and where to record what its renewal found.
 pub struct RelayToken {
-    signed: Signed,
-    options: Options,
+    signed: Box<dyn Bearer>,
+    record: Record,
     cached: Mutex<Option<(String, u64)>>,
     /// Whether the backend refused an admission with 409 `RelayAdmissionOtherIdentity`.
     other_identity: AtomicBool,
@@ -50,9 +61,32 @@ pub struct RelayToken {
 impl RelayToken {
     /// The relay token of the device signed in to `stage`, whose settings `options` names.
     pub fn new(host: Arc<dyn Host>, stage: Stage, options: Options) -> Arc<RelayToken> {
+        let record = move |sign_in| {
+            let _ = record_sign_in(&options, sign_in);
+        };
+        Self::of(Box::new(Signed::new(host, stage)), Box::new(record))
+    }
+
+    /// The relay token of the session `session`, signed in to `stage` with the sign-in file
+    /// `sign_in`, in the data directory `options` names.
+    pub fn session(
+        host: Arc<dyn Host>,
+        stage: Stage,
+        sign_in: SessionSignIn,
+        options: Options,
+        session: SessionId,
+    ) -> Arc<RelayToken> {
+        let record = move |sign_in| {
+            let _ = record_session_sign_in(&options, &session, sign_in);
+        };
+        let signed = SessionSigned::new(host, stage, sign_in);
+        Self::of(Box::new(signed), Box::new(record))
+    }
+
+    fn of(signed: Box<dyn Bearer>, record: Record) -> Arc<RelayToken> {
         Arc::new(RelayToken {
-            signed: Signed::new(host, stage),
-            options,
+            signed,
+            record,
             cached: Mutex::new(None),
             other_identity: AtomicBool::new(false),
         })
@@ -101,7 +135,7 @@ impl RelayToken {
             Err(RelayError::Unavailable) => None,
         };
         if let Some(sign_in) = sign_in {
-            let _ = record_sign_in(&self.options, sign_in);
+            (self.record)(sign_in);
         }
         let token = answer?;
         let encoded: String = url::form_urlencoded::byte_serialize(token.as_bytes()).collect();

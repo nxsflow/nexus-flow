@@ -35,6 +35,10 @@ jiff = { version = "=1.0.3", default-features = false, features = ["std", "tzdb-
 # Native only: it listens on a socket, which the browser build (wasm32, NXS-398) has not.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ncdb-relay-server.workspace = true
+# A runtime for the test helper that waits for a pairing request's outcome
+# (`testing::pairing`, NXS-459): the SDK's wait reads Tokio's timers. Only with `test-support`, at
+# the version the lockfile already resolves through the SDK.
+tokio = { version = "=1.54.1", optional = true, default-features = false, features = ["rt", "time"] }
 
 # The store's clock and the sleep between a wait's polls in the browser (`clock`, NXS-398): the
 # global's `Date.now()`, `performance.now()` and `setTimeout`, at the versions the SDK pins for
@@ -47,4 +51,4 @@ wasm-bindgen-futures = { version = "=0.4.80", default-features = false, features
 # The test helpers the crates above the store use for members nexus-flow cannot start yet
 # (`testing`); never enabled in a build that ships. The store's own tests have them without it.
 [features]
-test-support = []
+test-support = ["dep:tokio"]

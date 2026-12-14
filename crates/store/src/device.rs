@@ -141,15 +141,16 @@ pub struct DeviceSettings {
 
 impl DeviceSettings {
     /// What `nxs sync --status` reports as `sign_in`: `None` on a member that does not sync
-    /// through manufakt.io's relay, because it is not signed in there or a relay of its own is
-    /// set, otherwise what the last renewal recorded, `signed_in` until one failed.
+    /// through manufakt.io's relay, because it is not signed in there or a device set a relay of
+    /// its own, otherwise what the last renewal recorded, `signed_in` until one failed. A session's
+    /// relay is the stage's while its `[manufaktio]` table is there: a relay set elsewhere removes
+    /// the table (RFC 0011, "Reaching manufakt.io's relay").
     pub fn sign_in(&self) -> Option<SignIn> {
-        if self.relay.is_some() {
+        let manufaktio = self.manufaktio.as_ref()?;
+        if self.relay.is_some() && manufaktio.signed_in_until.is_none() {
             return None;
         }
-        self.manufaktio
-            .as_ref()
-            .map(|m| m.sign_in.unwrap_or(SignIn::SignedIn))
+        Some(manufaktio.sign_in.unwrap_or(SignIn::SignedIn))
     }
 
     /// When the member's sign-in to manufakt.io ends, as a session records it; `None` on a device

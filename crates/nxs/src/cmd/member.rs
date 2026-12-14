@@ -1,6 +1,6 @@
 //! `nxs member add <invitation> --role <role> [--ticket <ref>] [--tag <tag>] [--fingerprint
 //! <fingerprint>]`, `nxs member remove <member>`, `nxs member retag <member> <tag>`, `nxs member
-//! pair <request>` and `nxs member list` (RFC 0001, "Members", "The role record", "Adding another
+//! pair <request>`, `nxs member list` and `nxs member requests` (RFC 0001, "Members", "The role record", "Adding another
 //! developer's device", "Starting pm", "Public surfaces this RFC brings"; RFC 0002, "Ticket ids"),
 //! through the seam's `Engine::member_add`, `member_remove`, `member_retag`, `member_pair` and
 //! `members`.
@@ -24,6 +24,7 @@ use crate::error::CliError;
 use crate::output::{Render, Style};
 
 mod pretty;
+pub mod requests;
 
 /// The verbs of `nxs member`.
 #[derive(Debug, Subcommand)]
@@ -38,6 +39,8 @@ pub enum MemberCommand {
     Pair(PairArgs),
     /// List the repository space's members with their role records.
     List,
+    /// Show the account's pairing requests, and accept or decline one in a terminal.
+    Requests(requests::RequestsArgs),
 }
 
 /// The arguments of `nxs member add`.
@@ -133,14 +136,19 @@ pub enum Printed {
     One(Changed),
     All(Vec<Row>),
     Paired { response: String },
+    Requests(requests::Printed),
 }
 
-/// Runs `nxs member <verb>` in `dir`.
+/// Runs `nxs member <verb>` in `dir`; `requests` asks the person through `ask`.
 pub fn run(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: MemberCommand,
+    ask: crate::cmd::session::Ask<'_>,
 ) -> Result<Printed, CliError> {
+    if let MemberCommand::Requests(args) = command {
+        return requests::run(dir, options, args, ask).map(Printed::Requests);
+    }
     let engine = crate::run_as::engine(dir, options)?;
     Ok(match command {
         MemberCommand::Add(args) => Printed::One(
@@ -164,6 +172,7 @@ pub fn run(
         MemberCommand::Pair(args) => Printed::Paired {
             response: block_on(engine.member_pair(&args.request))?,
         },
+        MemberCommand::Requests(_) => unreachable!("answered above"),
         MemberCommand::List => Printed::All(
             block_on(engine.members())?
                 .into_iter()
@@ -206,6 +215,7 @@ impl Render for Printed {
         let rows = match self {
             Printed::One(changed) => std::slice::from_ref(&changed.row),
             Printed::All(rows) => rows.as_slice(),
+            Printed::Requests(requests) => return requests.markdown(),
             Printed::Paired { response } => {
                 return format!(
                     "- response `{response}`\n\nHand the response to pm, which completes its pairing with `nxs session complete-pairing`.\n"

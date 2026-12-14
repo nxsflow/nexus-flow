@@ -24,6 +24,8 @@ pub mod authors;
 pub mod gate;
 pub mod genesis;
 #[cfg(feature = "test-support")]
+pub mod pairing;
+#[cfg(feature = "test-support")]
 pub mod relay;
 pub mod status;
 
