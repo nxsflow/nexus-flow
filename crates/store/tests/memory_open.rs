@@ -118,7 +118,7 @@ fn an_in_memory_member_added_as_app_syncs_the_space_and_reads_its_tickets() {
 
     block_on(memory::caught_up(&mut browser, space, WAIT)).expect("caught up");
     let read = block_on(tickets::list(
-        &browser_on(&browser, space),
+        browser_on(&browser, space),
         TicketQuery::default(),
     ));
     let read = read.expect("the browser reads the space's tickets");
