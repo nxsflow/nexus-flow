@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::common::{json, options, scratch, stderr, stdout};
 use crate::manufaktio::{FakeHost, Known, Manufaktio};
+use nexus_flow_facade::testing::gate::Gate;
+use nexus_flow_facade::testing::relay::Relay;
 use nxs::Outcome;
 
 /// Serializes the tests of a file, which set the process's environment.
@@ -28,24 +30,42 @@ pub struct Setup {
     pub session: String,
     pub fake: Manufaktio,
     pub host: Arc<FakeHost>,
+    /// The gate in front of the stages' relay, when the fake has one.
+    pub gate: Option<Arc<Gate>>,
+    _relay: Option<Arc<Relay>>,
 }
 
 impl Setup {
     pub fn new(test: &str) -> Setup {
+        Self::on(test, Manufaktio::start(Known::Unknown), None)
+    }
+
+    /// A setup whose stages' relay is a gate in front of an admitting test relay, which lets a
+    /// connection through only with a relay token the fake backend gave.
+    pub fn with_gate(test: &str) -> Setup {
+        let relay = Arc::new(Relay::admitting());
+        let gate = Arc::new(Gate::start(&relay.url()));
+        let fake = Manufaktio::with_gate(Known::Unknown, Arc::clone(&gate), Arc::clone(&relay));
+        Self::on(test, fake, Some((gate, relay)))
+    }
+
+    fn on(test: &str, fake: Manufaktio, relay: Option<(Arc<Gate>, Arc<Relay>)>) -> Setup {
         let base = scratch(test);
         let repo = base.join("repo");
         assert_eq!(crate::common::nxs(&base, &repo, &["init"]).code, 0);
-        let fake = Manufaktio::start(Known::Unknown);
         let host = FakeHost::on(&fake);
         let pairing = ["session", "start", "--role", "pm", "--pairing"];
         let started = ok(&run(&host, &base, &repo, None, &pairing));
         let session = started["session"].as_str().unwrap().to_owned();
+        let (gate, relay) = relay.unzip();
         Setup {
             base,
             repo,
             session,
             fake,
             host,
+            gate,
+            _relay: relay,
         }
     }
 
