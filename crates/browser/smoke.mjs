@@ -1,0 +1,38 @@
+// The browser package's smoke test (NXS-398): loads the web package wasm-bindgen generated for
+// `--target web`, opens a member database in memory, and reads its invitation and the board of
+// a space it does not hold yet. Node stands in for the worker: the in-memory open needs no OPFS
+// and no relay. Usage: node crates/browser/smoke.mjs <package dir>
+import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import assert from "node:assert/strict";
+
+const dir = resolve(process.argv[2] ?? "target/browser-pkg");
+const pkg = await import(pathToFileURL(join(dir, "nexus_flow_browser.js")).href);
+await pkg.default({ module_or_path: await readFile(join(dir, "nexus_flow_browser_bg.wasm")) });
+
+const engine = await pkg.openInMemory();
+const { invitation, fingerprint } = engine.invitation();
+assert.ok(invitation.length > 0, "an invitation");
+assert.equal(fingerprint.split(/\s+/).length, 12, `twelve blocks: ${fingerprint}`);
+
+const board = await engine.tickets("00112233445566778899aabbccddeeff");
+assert.deepEqual(board, { projects: [], unassigned: [] }, "nothing before a sync");
+
+let calls = 0;
+const unsubscribe = engine.onChange(() => calls++);
+assert.equal(typeof unsubscribe, "function");
+unsubscribe();
+
+const refused = await engine.tickets("not a space id").then(
+  () => null,
+  (e) => e,
+);
+assert.equal(refused?.kind, "other");
+
+await engine.close();
+const closed = await engine
+  .sync({ spaceId: "00112233445566778899aabbccddeeff", relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" })
+  .then(() => null, (e) => e);
+assert.equal(closed?.kind, "other", "a closed engine rejects");
+console.log("browser package smoke test: ok");
