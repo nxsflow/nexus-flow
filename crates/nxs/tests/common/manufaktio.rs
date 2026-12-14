@@ -47,6 +47,9 @@ pub struct State {
     /// The status and name `relayApi.admission` answers with instead of an admission, such as
     /// 409 `RelayAdmissionOtherIdentity` once the backend knows another account of the person.
     pub admission_error: Option<(u16, &'static str)>,
+    /// The text `relayApi.admission` answers with instead of an admission the relay signed, such
+    /// as one that is no admission (NXS-502).
+    pub admission_text: Option<&'static str>,
     /// Whether the broker refuses every refresh token, as after a revocation.
     pub refuse_refresh: bool,
     /// Whether the person denies the sign-in in the browser.
@@ -112,6 +115,7 @@ impl Manufaktio {
             known,
             token_status: None,
             admission_error: None,
+            admission_text: None,
             refuse_refresh: false,
             deny: false,
             broker_down: false,
@@ -555,6 +559,9 @@ fn backend(
         "relayApi.admission" if state.admission_error.is_some() => {
             let (status, name) = state.admission_error.unwrap();
             return error(status, name);
+        }
+        "relayApi.admission" if state.admission_text.is_some() => {
+            json!({"admission": state.admission_text.unwrap()})
         }
         "relayApi.admission" => {
             let identity = call["params"]["identity"].as_str().unwrap_or_default();

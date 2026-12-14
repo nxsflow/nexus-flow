@@ -162,6 +162,46 @@ fn an_admission_the_backend_could_not_give_does_not_send_the_person_to_sign_in()
     assert_eq!(json(&out)["error"]["kind"], "refused", "{}", stdout(&out));
     let msg = json(&out)["error"]["msg"].as_str().unwrap().to_owned();
     assert!(!msg.contains("nxs sign-in"), "{msg}");
+    // NXS-502: the SDK's reason for the refusal, and what it means, are in the message.
+    assert!(
+        msg.contains("first with admission_failed (no admission could be had for the new space)"),
+        "{msg}"
+    );
+    let status = nxs(&s.host, &s.base, &s.repo, &["sync", "--status"]);
+    assert_eq!(json(&status)["refused"][0]["code"], "admission_failed");
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
+#[test]
+fn an_admission_text_that_is_no_admission_says_so_in_the_message() {
+    let s = signed_in("sync-manufaktio-invalid");
+    s.fake.state.lock().unwrap().admission_text = Some("not an admission");
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "30"]);
+
+    assert_eq!(json(&out)["error"]["kind"], "refused", "{}", stdout(&out));
+    let msg = message(&out);
+    assert!(
+        msg.contains("first with admission_invalid (the admission had for the new space is no admission)"),
+        "{msg}"
+    );
+    assert!(!msg.contains("not an admission"), "{msg}");
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
+#[test]
+fn a_space_not_admitted_is_admitted_by_the_next_sync_once_the_backend_gives_an_admission() {
+    let s = signed_in("sync-manufaktio-heal");
+    s.fake.state.lock().unwrap().admission_error = Some((503, "Unavailable"));
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "30"]);
+    assert_eq!(json(&out)["error"]["kind"], "refused", "{}", stdout(&out));
+    s.fake.state.lock().unwrap().admission_error = None;
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "30"]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    assert_eq!(json(&out)["unconfirmed"], 0);
+    assert_eq!(json(&out)["refused"], serde_json::json!([]));
     fs::remove_dir_all(&s.base).unwrap();
 }
 
