@@ -1,6 +1,6 @@
 # 2026-12-14 · NXS-460 · The ad-hoc space of a role is found by a record of that role whose member has a record in the repository space
 
-- Decided by: coder on NXS-460 (a choice inside the engine that RFC 0011, "One ad-hoc space per role", leaves open)
+- Decided by: pm, on coder's proposal (a choice inside the engine that RFC 0011, "One ad-hoc space per role", leaves open)
 - Why: `nexus-flow.toml` names no ad-hoc space, and a device's database can hold the spaces of several repositories. `nxs member add` therefore takes as the space of a role the first held ad-hoc space, in the order of its id, that this member administers and that holds a `spaceMember` record with that role of a member that also has a record in the repository space; it creates one only when there is none. Every session added to a role's space is added to the repository space too, and records stay after a remove, so the rule needs no new record and finds the spaces created before it, one per session, as well. A space an earlier remove soft-deleted (NXS-374) holds no marker and is not found.
 - Instead of: a new record or marker field naming the repository or the role in each ad-hoc space, which every reader of the model would see; a list of the role spaces in `nexus-flow.toml`, which a container's checkout does not keep.
-- Topics: sessions, members, ad-hoc-spaces
+- Topics: sessions, spaces, roles

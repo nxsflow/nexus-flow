@@ -13,7 +13,7 @@
 //! `spaceKind` marker among every space it lists. The space of a role is the first of them, in
 //! the order of their ids, that this member administers and that holds a record with that role
 //! of a member that also has a record in the repository space, so a device that holds the spaces
-//! of several repositories gives each repository its own (decided by coder on NXS-460). A session
+//! of several repositories gives each repository its own (decided by pm, NXS-460). A session
 //! reads its role only from its record in an ad-hoc space where it is a reader, so neither its
 //! own writes nor a space it created itself, where it would be an admin, give it a role.
 
