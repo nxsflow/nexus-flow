@@ -18,7 +18,6 @@ use tokio::sync::oneshot;
 
 use super::{SessionError, Started};
 use crate::id::SessionId;
-use crate::member_select::SessionFiles;
 use crate::open::InitError;
 use crate::opened::Opened;
 
@@ -102,7 +101,7 @@ pub async fn request<'a>(
     timeout: Option<Duration>,
 ) -> Result<PairingRequested<'a>, SessionError> {
     let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
-    if !SessionFiles::of(opened.data(), &session).is_agent() {
+    if !opened.session_files().is_some_and(|files| files.is_agent()) {
         return Err(SessionError::RoleSession { session });
     }
     if opened.db().account().identity().is_some() {
