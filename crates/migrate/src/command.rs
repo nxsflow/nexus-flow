@@ -32,7 +32,6 @@ use nexus_flow_store::space::{DeviceKeys, InitError};
 
 use crate::catch_up;
 use crate::decision_files::{self, DecisionFilesError};
-use crate::marker;
 use crate::replay::flow::{FlowError, FlowReplay};
 use crate::replay::memories::{MemoryError, MemoryReplay};
 use crate::report::probes::{self, Surroundings};
@@ -569,20 +568,16 @@ pub async fn undo(
     })
 }
 
-/// The report the run the workspace's marker names stored, before the undo changes the space.
+/// The report the run the undo rolls back stored, before the undo changes the space: the run the
+/// workspace's marker names, or without a marker the run [`undo::run_to_undo`] finds (NXS-400).
 async fn report_before_undo(
     command: &Command,
     target: &Target,
 ) -> Result<Option<MigrationReport>, CommandError> {
-    let Some(marked) = marker::read(&target.workspace).map_err(UndoError::Marker)? else {
-        return Err(CommandError::Undo(UndoError::Marker(
-            marker::Error::NotMarked,
-        )));
+    let run = match undo::run_to_undo(&input(command, target)).await {
+        Ok(run) => run,
+        Err(UndoError::UnknownRun { .. }) => return Ok(None),
+        Err(e) => return Err(e.into()),
     };
-    let device = opened::repository(&target.root, &command.data, command.keys.clone()).await?;
-    let run = nexus_flow_store::migration::undo::run(&device, &marked.run).await?;
-    Ok(run
-        .and_then(|r| r.report)
-        .as_deref()
-        .and_then(MigrationReport::from_json))
+    Ok(run.report.as_deref().and_then(MigrationReport::from_json))
 }

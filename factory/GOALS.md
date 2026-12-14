@@ -4,6 +4,14 @@ This file lists every goal the owner has set for this factory. Each entry gives 
 
 A goal changes only when the owner sets, changes or drops it. Each change gets a decision file in `factory/decisions/`, and this file links to it. Where the owner has not answered a point yet, the entry says "open" and names the ticket that asks.
 
+## G3 · watch-bundestag runs on the v2 beta through manufakt.io
+
+- **Goal:** the whole chain works for one real repository: watch-bundestag runs on nexus-flow's newest v2 beta, its tickets sync from the owner's Mac into a Claude Code cloud session through manufakt.io, and manufakt.io shows them. The owner made it the most important goal for now.
+- **Set:** 2026-12-14
+- **Decision:** [2026-12-14 · NXS-494 · G3: watch-bundestag runs on the v2 beta through manufakt.io by 2026-12-15](decisions/2026-12-14-NXS-494-g3-watch-bundestag-runs-on-the-v2-beta-through-manufakt-io-by-2026-12-15.md)
+- **Reached when:** watch-bundestag's v1 workspace has moved to the newest v2 beta and its factory uses `factory/roles`; tickets sync from the owner's Mac into a Claude Code cloud session that joined the space, through manufakt.io's staging relay; and manufakt.io's web app (staging) shows those tickets. Editing them there is not part of this goal.
+- **Target date:** 2026-12-15, morning (Europe/Berlin).
+
 ## G1 · nexus-flow moves fully to NoCentralDB
 
 - **Goal:** nexus-flow moves fully to NoCentralDB and gives up no v1 feature except nxc.
