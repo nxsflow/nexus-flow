@@ -1,6 +1,7 @@
 ---
 type: feature
 tickets: [NXS-496]
+facade: none
 ---
 The browser package is published to npm as `@nexus-flow/browser` with every beta and stable, from 0.701.0-beta.1 on, so a web app installs it like any other package instead of building it from the repository.
 
