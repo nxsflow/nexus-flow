@@ -193,6 +193,30 @@ where
     })
 }
 
+/// [`run_hosted`], writing the lines of a command that runs until it is stopped to `out` as they
+/// come, instead of into the outcome, such as those of `nxs session request-pairing`.
+pub fn run_hosted_to<I, T>(
+    host: Arc<dyn manufaktio::Host>,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    out: &mut dyn Write,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    run_on(
+        host,
+        Terminal::NONE,
+        args,
+        dir,
+        options,
+        Stdin::process(&mut std::io::stdin()),
+        out,
+    )
+}
+
 /// [`run_in`], writing the lines of a command that runs until it is stopped to `out` as they
 /// come, instead of into the outcome.
 pub fn run_to<I, T>(
@@ -387,6 +411,18 @@ fn dispatch(
         }
         Command::Device(command) => {
             cmd::device::run(dir, options, command).map(|r| (format.render(&r), 0))
+        }
+        Command::Session(cmd::session::SessionCommand::RequestPairing { timeout }) => {
+            return match options().map_err(CliError::from).and_then(|options| {
+                cmd::session::request_pairing::run(dir, host, options, timeout, out)
+            }) {
+                Ok(()) => Outcome {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    code: 0,
+                },
+                Err(e) => e.outcome(format),
+            };
         }
         Command::Session(command) => {
             let ask = cmd::session::Ask {

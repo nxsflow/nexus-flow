@@ -95,6 +95,21 @@ pub enum SessionError {
     Pairing { message: String },
     /// pm's session still waits to be paired, so it has no certified invitation to print yet.
     Waiting { session: SessionId },
+    /// A role session asked to be paired: pm adds it, and it is never paired (RFC 0011).
+    RoleSession { session: SessionId },
+    /// The relay holds no pairing mailbox for the account: no device of the account has followed
+    /// its requests there yet (RFC 0011).
+    NoMailbox,
+    /// The account's mailbox record at the relay does not hold for its identity, so nothing was
+    /// sealed; `message` is the SDK's.
+    MailboxDoesNotHold { message: String },
+    /// The SDK may not post the session's request: it syncs through no relay, or its request is
+    /// open already; `message` is the SDK's.
+    NotAllowed { session: SessionId, message: String },
+    /// The person declined pm's request on a device of the account.
+    Declined,
+    /// pm's request lapsed, was withdrawn, or its wait's timeout ran out and withdrew it.
+    Expired,
 }
 
 impl fmt::Display for SessionError {
@@ -169,6 +184,27 @@ impl fmt::Display for SessionError {
             SessionError::Waiting { session } => write!(
                 f,
                 "session {session} still waits to be paired, so it has no invitation yet: run nxs session complete-pairing <response> first"
+            ),
+            SessionError::RoleSession { session } => write!(
+                f,
+                "session {session} is a role session, which pm adds by its invitation and never pairs into the account: only pm's session, started with nxs session start --role pm --pairing, asks to be paired"
+            ),
+            SessionError::NoMailbox => f.write_str(
+                "the relay holds no pairing mailbox for the account yet: open the requests once on a device of the account (nxs member requests, or manufakt.io's requests), then ask again",
+            ),
+            SessionError::MailboxDoesNotHold { message } => write!(
+                f,
+                "the account's pairing mailbox at the relay does not hold for its identity, so nothing was sent: {message}"
+            ),
+            SessionError::NotAllowed { session, message } => write!(
+                f,
+                "session {session} cannot post its pairing request: {message}"
+            ),
+            SessionError::Declined => f.write_str(
+                "the person declined pm's pairing request on a device of the account; the session still waits to be paired",
+            ),
+            SessionError::Expired => f.write_str(
+                "pm's pairing request is no longer open: it lapsed, was withdrawn, or the timeout ran out and withdrew it; the session still waits to be paired, so ask again",
             ),
         }
     }
@@ -512,6 +548,12 @@ async fn delete(files: &SessionFiles, discard: bool) -> Result<(), SessionError>
 mod pairing;
 
 pub use pairing::{complete_pairing, start_pairing, PairingStarted};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod request;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use request::{request as request_pairing, PairingEvent, PairingRequested, PairingWaiting};
 
 #[cfg(test)]
 mod tests;
