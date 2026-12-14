@@ -12,12 +12,14 @@
 //! this member is an admin of each of those spaces, that each is held, that the new member is in
 //! none of them, and that the tag can be given, so a refusal changes nothing.
 //!
-//! A member whose role names a role file, a role session, also gets an ad-hoc space of its own
-//! in the same command ([`ad_hoc`]): this member creates it, is its admin, adds the session there
-//! as a reader and writes the same record there (RFC 0001, "Roles in a space"; NXS-342).
+//! A member whose role names a role file, a role session, also joins the ad-hoc space of its role
+//! in the same command ([`ad_hoc`]): this member creates it for the repository's first session of
+//! the role and is its admin, adds the session there as a reader and writes the same record there
+//! (RFC 0001, "Roles in a space"; NXS-342, NXS-442).
 //!
 //! **Removing.** `remove` removes a member from every open space it is a member of, after the same
-//! checks, and from every ad-hoc space this member gave it. Its record stays: who wrote what stays readable after its member is gone (RFC 0001,
+//! checks, and from every ad-hoc space this member gave it, which stays for the next session of
+//! its role. Its record stays: who wrote what stays readable after its member is gone (RFC 0001,
 //! "Who decided").
 //!
 //! **Pairing.** `pair` answers an agent's pairing request with this device's account, so pm
@@ -370,7 +372,7 @@ pub async fn add(
     }
     let (member, tag) = added.expect("the repository space is always a target");
     if !role_file::is_frame_role(role) {
-        ad_hoc::create(
+        ad_hoc::join(
             opened,
             &parsed,
             confirmed,

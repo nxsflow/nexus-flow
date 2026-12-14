@@ -14,8 +14,9 @@
 //! holds, the ad-hoc space pm gave it included, and waits on that relay until every write, its
 //! leaving included, is confirmed; a wait that times out refuses and keeps the folder, and a
 //! later `end` carries on. A member that is the last admin of a space it holds leaves none of
-//! them and is refused; an ad-hoc space `nxs member remove` deleted, which holds no marker and
-//! no member but this one, is no longer held (NXS-374). A session without a relay setting has nothing to send its writes
+//! them and is refused; an ad-hoc space an earlier `nxs member remove` deleted, which holds no
+//! marker and no member but this one, is no longer held (NXS-374; since NXS-442 the remove keeps
+//! the space). A session without a relay setting has nothing to send its writes
 //! through, so it is refused while it has unconfirmed writes or holds a space (NXS-310). Either
 //! way, a write the relay refused keeps the session, since it exists only in its database, and
 //! the database and keys are deleted through NoCentralDB's delete-database call, which refuses
@@ -388,8 +389,8 @@ struct Held {
 
 /// The spaces of nexus-flow's model the database holds a copy of and its member is still a
 /// member of: the open ones and those beside them, such as the session's ad-hoc space. A space
-/// it left is no longer one, nor is a space `nxs member remove` deleted: one that holds no
-/// marker and no member but this one (NXS-374).
+/// it left is no longer one, nor is a space an earlier `nxs member remove` deleted: one that
+/// holds no marker and no member but this one (NXS-374).
 async fn held(opened: &Opened) -> Result<Vec<Held>, SessionError> {
     let mut held = Vec::new();
     for (id, space) in opened.copies().await.map_err(InitError::from)? {
