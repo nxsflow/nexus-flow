@@ -1,6 +1,7 @@
 ---
 type: feature
 tickets: [NXS-458]
+facade: breaking
 ---
 pm's session asks to join the person's account without a scan: `nxs session request-pairing` posts pm's invitation to the account's pairing mailbox at manufakt.io's relay and prints pm's certified invitation once a device of the account accepted.
 
