@@ -1,0 +1,6 @@
+# 2026-12-14 · NXS-496 · The browser package is published to npm as @nexus-flow/browser
+
+- Decided by: Carsten (every release publishes the browser package to npm, from 0.701.0-beta.1, 2026-12-14); the name by coder on NXS-496
+- Why: `@nexus-flow` is the project's npm scope, under which v1 published `@nexus-flow/mcp` with the same account, so the name needs no new organisation and says whose package it is; `browser` names what it is, as the crate `nexus-flow-browser` does. Its version is the release's (`X.Y.Z-beta.N` under the dist-tag `beta`, `X.Y.Z` under `latest`), written into the package.json release.yml generates, and it ships `SHA256SUMS` over its code and types. This carves the browser package out of "nexus-flow has no npm package" (NXS-368), whose MCP part stays in force. Alphas publish no package: release.yml never runs on an alpha tag (NXS-423), and an alpha is on no npm dist-tag (NXS-350); `browser-package.sh dist-tag` answers `alpha` for one all the same, so that a later change has only the workflow to touch.
+- Instead of: the unscoped crate name `nexus-flow-browser`, which anyone could take first and which keeps the package outside the scope the project already holds; a version of the package's own, which would need a second version line next to the release's.
+- Topics: release, npm, browser
