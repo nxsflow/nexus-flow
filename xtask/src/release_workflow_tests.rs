@@ -3,12 +3,14 @@
 //! publish job's self-verify is v2's own `nxs self-update` (`.github/scripts/self-verify.sh`); a
 //! `workflow_dispatch` with `dry_run` builds, signs and verifies, and publishes nothing; and the
 //! GitHub release body is the curated `release-notes/X.Y.Z.md` (NXS-359). The install smoke runs
-//! v2's `nxs` on the two channels there are, beta and stable (NXS-355).
+//! v2's `nxs` on the two channels there are, beta and stable (NXS-355). The browser package is
+//! built as ci.yml builds it and goes to npm with every beta and stable, on its dist-tag, and a
+//! dry run shows the publish without publishing (NXS-496).
 
 use serde_yaml::Value;
 
 use crate::workflow_test_helpers::{
-    env_text, read, run_blocks_bash_refuses, step_running, step_using, steps, text, workflow,
+    env_text, read, run_blocks_bash_refuses, step_running, step_using, steps, text, workflow, DRY,
     NOT_DRY, RELEASE_SECRETS,
 };
 
@@ -132,11 +134,17 @@ fn a_dry_run_publishes_nothing_and_says_so() {
             "{job}: {cond}"
         );
     }
-    // The npm package left with the MCP server (NXS-368): no job stages it any more.
-    assert!(
-        jobs["publish-npm"].is_null(),
-        "release.yml stages no npm package"
-    );
+    // The browser package goes to npm (NXS-496), and never from a dry run or a staging run.
+    for s in steps(&jobs["publish-npm"]) {
+        let run = text(&s["run"]);
+        if run.contains("npm stage publish --tag \"$DIST_TAG\"") || run.contains("npm publish") {
+            let cond = text(&s["if"]);
+            assert!(
+                cond.contains(NOT_DRY) && cond.contains("needs.meta.outputs.is_prod == 'true'"),
+                "{s:?}"
+            );
+        }
+    }
     let (_, notarize) = step_running(&jobs["build"], "xcrun notarytool submit").unwrap();
     assert!(text(&notarize["if"]).contains(NOT_DRY));
 
@@ -301,4 +309,118 @@ fn every_run_checks_the_release_public_key_is_well_formed() {
 fn every_run_block_is_valid_bash() {
     let broken = run_blocks_bash_refuses(&release());
     assert!(broken.is_empty(), "{broken:#?}");
+}
+
+#[test]
+fn the_browser_package_is_built_as_ci_builds_it() {
+    let wf = release();
+    let job = &wf["jobs"]["browser-package"];
+    let cond = text(&job["if"]);
+    assert!(
+        cond.contains("needs.ci-green.result == 'success'")
+            && cond.contains("needs.ci-green.result == 'skipped'")
+            && cond.contains(DRY),
+        "a green gate, or a skipped one in a dry run only: {cond}"
+    );
+    let ci = workflow("ci.yml");
+    let ci_job = &ci["jobs"]["wasm-build"];
+    let mut at = 0;
+    for needle in [
+        "cargo build --locked --release -p nexus-flow-browser --target wasm32-unknown-unknown",
+        "cargo install wasm-bindgen-cli --version 0.2.130 --locked",
+        "wasm-bindgen --target web --out-dir target/browser-pkg",
+        "node crates/browser/smoke.mjs target/browser-pkg",
+    ] {
+        assert!(
+            step_running(ci_job, needle).is_some(),
+            "ci.yml runs {needle}"
+        );
+        let (i, _) =
+            step_running(job, needle).unwrap_or_else(|| panic!("release.yml runs {needle}"));
+        assert!(i >= at, "{needle} runs in ci.yml's order");
+        at = i;
+    }
+    // The CLI that generates the bindings is the version the lockfile pins for the crate.
+    let lock = read("Cargo.lock");
+    assert!(
+        lock.contains("name = \"wasm-bindgen\"\nversion = \"0.2.130\""),
+        "Cargo.lock pins wasm-bindgen 0.2.130"
+    );
+    let (assemble_at, assemble) = step_running(
+        job,
+        "browser-package.sh assemble target/browser-pkg \"$VERSION\"",
+    )
+    .expect("the package is assembled at the release's version");
+    assert!(assemble_at > at, "after the smoke test");
+    assert!(text(&assemble["run"]).contains("SHA256SUMS"));
+    let (pack_at, _) = step_running(job, "verify-pack").expect("the tarball is checked");
+    assert!(pack_at > assemble_at);
+    let (_, upload) = step_using(job, "actions/upload-artifact").unwrap();
+    assert_eq!(text(&upload["with"]["name"]), "browser-package");
+    assert_eq!(text(&upload["with"]["path"]), "target/browser-pkg");
+}
+
+#[test]
+fn the_browser_package_goes_to_npm_on_its_dist_tag() {
+    let wf = release();
+    let job = &wf["jobs"]["publish-npm"];
+    let needs: Vec<String> = job["needs"]
+        .as_sequence()
+        .expect("publish-npm needs jobs")
+        .iter()
+        .map(text)
+        .collect();
+    for n in ["meta", "publish", "browser-package"] {
+        assert!(
+            needs.contains(&n.to_string()),
+            "publish-npm needs {n}: {needs:?}"
+        );
+    }
+    assert_eq!(
+        text(&job["permissions"]["id-token"]),
+        "write",
+        "npm trusted publishing authenticates with the run's OIDC token"
+    );
+    assert_eq!(text(&job["permissions"]["contents"]), "read");
+    assert!(
+        !serde_yaml::to_string(job).unwrap().contains("NPM_TOKEN"),
+        "no long-lived npm token"
+    );
+    let (_, download) = step_using(job, "actions/download-artifact").unwrap();
+    assert_eq!(text(&download["with"]["name"]), "browser-package");
+
+    let (tag_at, _) = step_running(job, "browser-package.sh dist-tag \"$VERSION\"")
+        .expect("the dist-tag comes from the version");
+    let (publish_at, publish) =
+        step_running(job, "npm stage publish --tag \"$DIST_TAG\"").expect("a staged publish");
+    assert!(tag_at < publish_at);
+    let run = text(&publish["run"]);
+    for flag in ["--tag \"$DIST_TAG\"", "--access public", "--provenance"] {
+        assert!(run.contains(flag), "the publish passes {flag}: {run}");
+    }
+    let cond = text(&publish["if"]);
+    assert!(
+        cond.contains(NOT_DRY) && cond.contains("needs.meta.outputs.is_prod == 'true'"),
+        "only a tag's release publishes: {cond}"
+    );
+    assert!(
+        env_text(&publish).contains("vars.NXF_NPM_PUBLISH_ENABLED"),
+        "the repository variable switches publishing on"
+    );
+
+    // A dry run shows the publish it would run, and publishes nothing.
+    let (dry_at, dry) = steps(job)
+        .into_iter()
+        .enumerate()
+        .find(|(_, s)| text(&s["if"]).contains(DRY))
+        .expect("a dry run has a step of its own");
+    assert!(tag_at < dry_at);
+    let run = text(&dry["run"]);
+    assert!(run.contains("GITHUB_STEP_SUMMARY"), "{run}");
+    assert!(run.contains("would run: npm stage publish"), "{run}");
+    assert!(run.contains("not published"), "{run}");
+    assert!(
+        !run.contains("npm stage publish --tag \"$DIST_TAG\""),
+        "it runs no publish: {run}"
+    );
 }

@@ -34,6 +34,13 @@ name: release
 # in-pipeline self-verify (`.github/scripts/self-verify.sh`: the archive's own `nxs` runs
 # `nxs self-update` on that archive) proves checksum and signature before anything is uploaded.
 #
+# THE BROWSER PACKAGE (NXS-496): every run builds `nexus-flow-browser` for wasm32 as ci.yml does
+# and assembles the npm package `@nexus-flow/browser` at the release's version, with SHA256SUMS
+# over its code (`browser-package`). After `publish`, `publish-npm` stages it on npm under the
+# version's dist-tag, `beta` or `latest`, through npm trusted publishing; a maintainer's 2FA
+# approval makes it live. A dry run and a staging run check the tarball and show the command,
+# and publish nothing.
+#
 # ONE DELIVERY CHAIN (nxsflow.com migration, spec docs/specs/nxsflow-com-migration.md §6 step 9,
 # 6j6v.hy2f): artifacts go to the domain-less `nxs-<env>` origin, fronted by the
 # nxsflow-landing-page distribution under the `/nxs` machine namespace. The old `nxf-<env>` chain
@@ -768,6 +775,68 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The browser package (NXS-496): `nexus-flow-browser` (crates/browser) for wasm32, as ci.yml's
+  # wasm32 job builds it (a release build, wasm-bindgen 0.2.130 `--target web`, the Node smoke
+  # test), then the npm package `@nexus-flow/browser` at the release's version, with SHA256SUMS
+  # over its code (.github/scripts/browser-package.sh). It runs in a dry run too, so the dry run
+  # proves the package; `publish-npm` publishes it.
+  browser-package:
+    needs: [meta, ci-green]
+    # A green gate, or a skipped one in a dry run only.
+    if: >-
+      !cancelled() && needs.meta.result == 'success' &&
+      (needs.ci-green.result == 'success' ||
+       (needs.ci-green.result == 'skipped' && needs.meta.outputs.dry_run == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm32
+      # The package's version is the release's, written into its package.json below; the wasm
+      # carries none, so the build is ci.yml's, against the lockfile as committed.
+      - name: Build nexus-flow-browser for wasm32
+        env:
+          CC_wasm32_unknown_unknown: clang
+          RUSTFLAGS: -D warnings
+        run: cargo build --locked --release -p nexus-flow-browser --target wasm32-unknown-unknown
+      - name: Install wasm-bindgen-cli 0.2.130
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Generate the web package
+        run: >-
+          wasm-bindgen --target web --out-dir target/browser-pkg
+          target/wasm32-unknown-unknown/release/nexus_flow_browser.wasm
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Smoke test of the web package under Node
+        run: node crates/browser/smoke.mjs target/browser-pkg
+      - name: Assemble the npm package (package.json, LICENSE, README, SHA256SUMS)
+        run: |
+          set -euo pipefail
+          ./.github/scripts/browser-package.sh assemble target/browser-pkg "$VERSION"
+          cat target/browser-pkg/SHA256SUMS
+      # What the tarball would hold, checked without a registry: the name, the version and the
+      # files (npm pack --dry-run reads no registry).
+      - name: Check the tarball npm would publish
+        working-directory: target/browser-pkg
+        run: |
+          set -euo pipefail
+          npm pack --dry-run --json > "$RUNNER_TEMP/pack.json"
+          "$GITHUB_WORKSPACE/.github/scripts/browser-package.sh" verify-pack "$RUNNER_TEMP/pack.json" "$VERSION"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: browser-package
+          path: target/browser-pkg
+          if-no-files-found: error
+          retention-days: 7
+
   # Single publish job: collect all tarballs, sign each ONCE with the private key (the only job
   # that touches it), self-verify with the freshly built nxs, then publish to the S3 channel of
   # the tag via the OIDC release role. Prod additionally cuts the GitHub release: a prerelease for
@@ -1012,6 +1081,124 @@ jobs:
             dist/nxf_${VERSION}_*.tar.gz \
             dist/nxf_${VERSION}_*.tar.gz.sha256 \
             dist/nxf_${VERSION}_*.tar.gz.minisig
+
+  # The browser package to npm (NXS-496): `@nexus-flow/browser` at the release's version, a beta
+  # under the dist-tag `beta`, a stable under `latest` (.github/scripts/browser-package.sh
+  # dist-tag). After `publish`, so a release whose archives did not ship publishes no package.
+  #
+  # Auth is npm trusted publishing, as v1's `@nexus-flow/mcp` had it: npm takes the run's OIDC
+  # token in place of a long-lived npm token, and accepts it only from the trusted publisher
+  # configured on the package (this repository, release.yml). A trusted publisher made since
+  # 2026-09-03 may only stage, so `npm stage publish` puts the version on npm unavailable to the
+  # public, and a maintainer's approval with 2FA makes it live (`npm stage approve <id>`). The
+  # repository is public, so `--provenance` is passed and a publish without an attestation fails.
+  #
+  # A dry run and a staging run publish nothing: they check the tarball and show the command a
+  # release runs. On a tag, the repository variable NXF_NPM_PUBLISH_ENABLED must be `true`,
+  # otherwise the job fails and says what is missing; the archives and the GitHub release have
+  # shipped by then, and `commit-back` does not wait for this job.
+  publish-npm:
+    needs: [meta, publish, browser-package]
+    if: >-
+      !cancelled() && needs.publish.result == 'success' && needs.browser-package.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # OIDC: npm trusted publishing mints a short-lived, workflow-scoped credential
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: browser-package
+          path: browser-pkg
+      - uses: actions/setup-node@v5
+        with:
+          # registry-url points the publish at npmjs.org.
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      # Staged publishing needs npm >= 11.15.0; the range keeps a future npm major out of this
+      # credential-minting job.
+      - name: Ensure npm supports staged trusted publishing
+        run: npm install -g "npm@>=11.15.0 <12"
+      - name: The dist-tag and the tarball
+        id: tag
+        run: |
+          set -euo pipefail
+          tag="$(./.github/scripts/browser-package.sh dist-tag "$VERSION")"
+          echo "dist_tag=$tag" >> "$GITHUB_OUTPUT"
+          (cd browser-pkg && sha256sum -c SHA256SUMS && npm pack --dry-run --json) > "$RUNNER_TEMP/pack.json"
+          ./.github/scripts/browser-package.sh verify-pack "$RUNNER_TEMP/pack.json" "$VERSION"
+          echo "@nexus-flow/browser@$VERSION goes out under the dist-tag $tag"
+
+      - name: Dry run or staging — the package is not published
+        if: needs.meta.outputs.dry_run == 'true' || needs.meta.outputs.is_prod != 'true'
+        env:
+          DIST_TAG: ${{ steps.tag.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          msg="@nexus-flow/browser@${VERSION} was built and checked, and not published: a release would run: npm stage publish --tag ${DIST_TAG} --access public --provenance"
+          echo "::notice::$msg"
+          {
+            echo "## npm: @nexus-flow/browser@${VERSION} is not published (dry run or staging run)"
+            echo
+            echo "A release would run, in the package directory:"
+            echo
+            echo '```'
+            echo "npm stage publish --tag ${DIST_TAG} --access public --provenance"
+            echo '```'
+            echo
+            echo "SHA256SUMS of the package:"
+            echo
+            echo '```'
+            cat browser-pkg/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage the package on npm
+        if: needs.meta.outputs.dry_run != 'true' && needs.meta.outputs.is_prod == 'true'
+        working-directory: browser-pkg
+        env:
+          DIST_TAG: ${{ steps.tag.outputs.dist_tag }}
+          NPM_PUBLISH_ENABLED: ${{ vars.NXF_NPM_PUBLISH_ENABLED }}
+        run: |
+          set -euo pipefail
+          if [ "$NPM_PUBLISH_ENABLED" != "true" ]; then
+            echo "::error::npm publishing is not switched on: set the repository variable NXF_NPM_PUBLISH_ENABLED=true once the trusted publisher (this repository, release.yml) is configured on @nexus-flow/browser"
+            exit 1
+          fi
+          # A re-run of the same tag skips a version already live. A version staged and not yet
+          # approved is invisible to `npm view`, and npm then refuses the second stage: approve or
+          # reject the staged version instead of re-running.
+          if npm view "@nexus-flow/browser@${VERSION}" version >/dev/null 2>&1; then
+            echo "@nexus-flow/browser@${VERSION} is already published: nothing to do"
+            exit 0
+          fi
+          npm stage publish --tag "$DIST_TAG" --access public --provenance 2>&1 | tee "$RUNNER_TEMP/stage.log"
+          {
+            echo "## npm: @nexus-flow/browser@${VERSION} is STAGED under ${DIST_TAG}, not live"
+            echo
+            echo "A maintainer approves it with 2FA, on npmjs.com (package, Staged versions) or:"
+            echo
+            echo '```'
+            echo "npm stage list @nexus-flow/browser"
+            echo "npm stage approve <stage-id>"
+            echo '```'
+            echo
+            echo "SHA256SUMS of the package:"
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+            echo
+            echo "npm's own output:"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/stage.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # The commit back to `main` after a published beta or stable (NXS-360), as NoCentralDB's
   # commit-back: `cargo xtask commit-back` writes the entry of the tag into

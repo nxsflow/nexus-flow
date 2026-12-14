@@ -9,8 +9,8 @@ design behind it is `docs/specs/release-management.md` §5.5; the decisions are 
 | Ring   | Tag                | Comes from    | Who tags                                        | Published as                                                                      |
 | ------ | ------------------ | ------------- | ----------------------------------------------- | --------------------------------------------------------------------------------- |
 | alpha  | `vX.Y.Z-alpha.N`   | `main`        | `alpha.yml`, after each merge that ships        | a GitHub prerelease with the archives; no S3 channel, so `nxs self-update` never offers it |
-| beta   | `vX.Y.Z-beta.N`    | `release/X.Y` | `tag-beta.yml`, which pm dispatches after the owner approved the beta's package | S3 channel `beta` and a GitHub prerelease                                         |
-| stable | `vX.Y.Z`           | `release/X.Y` | the owner (admins only), after confirming the stable's notes | S3 channel `stable` and the latest GitHub release                                 |
+| beta   | `vX.Y.Z-beta.N`    | `release/X.Y` | `tag-beta.yml`, which pm dispatches after the owner approved the beta's package | S3 channel `beta`, a GitHub prerelease, and `@nexus-flow/browser` on npm under `beta` |
+| stable | `vX.Y.Z`           | `release/X.Y` | the owner (admins only), after confirming the stable's notes | S3 channel `stable`, the latest GitHub release, and `@nexus-flow/browser` on npm under `latest` |
 
 `main` keeps producing alphas. A minor line `X.Y` is stabilised on its branch `release/X.Y`, so a
 stable holds exactly the product code of its last beta. Every beta and stable is built from its
@@ -59,7 +59,8 @@ The notes of a version are one file, `release-notes/X.Y.Z.md`, from its first be
    never re-tagged.
 9. **pm watches the run** (below) and reports the result on the package's ticket.
 10. **The owner merges the commit-back PR** (below).
-11. **Dogfood.** `nxs self-update --channel beta`.
+11. **The owner approves the browser package on npm** (below).
+12. **Dogfood.** `nxs self-update --channel beta`.
 
 ## A later beta, `X.Y.Z-beta.N`
 
@@ -124,6 +125,7 @@ security backport to an older line is `docs/specs/maintenance-and-backports.md`.
 
 6. **pm watches the run** and reports on the ticket.
 7. **The owner merges the commit-back PR.**
+8. **The owner approves the browser package on npm** (below).
 
 ## What `release.yml` does with a tag
 
@@ -138,7 +140,13 @@ security backport to an older line is `docs/specs/maintenance-and-backports.md`.
 4. **`publish`** uploads to the tag's S3 channel (`download/<channel>/<version>/`,
    `manifests/<channel>.json`), then creates the GitHub release: a prerelease for a beta, the
    latest release for a stable, with `release-notes/X.Y.Z.md` as its body.
-5. **`commit-back`** runs `cargo xtask commit-back --tag <tag> --date <day>` in a checkout of
+5. **`browser-package`** builds `nexus-flow-browser` for wasm32 as ci.yml's wasm32 job does and
+   assembles the npm package `@nexus-flow/browser` at the release's version, with `SHA256SUMS` over
+   its code (`.github/scripts/browser-package.sh`, NXS-496). **`publish-npm`**, after `publish`,
+   stages it on npm under the version's dist-tag (`beta` for a beta, `latest` for a stable)
+   through npm trusted publishing. The staged version is live only once a maintainer approves it
+   (below). A dry run and a staging run check the tarball and print the command instead.
+6. **`commit-back`** runs `cargo xtask commit-back --tag <tag> --date <day>` in a checkout of
    `main`: the tag's entry in `release-notes/index.json`, with the relay it needs read from the
    tag's `Cargo.lock` (NXS-445), `release-notes/X.Y.Z.md` as tagged (a
    beta writes it only when `main`'s copy differs), and for a stable the removal of the fragments
@@ -172,6 +180,22 @@ list the release.
 
 pm hands the PR to the coordinator as a merge card once the run is green. When the `commit-back`
 job fails, pm runs the same command by hand in a fresh checkout of `main` and opens the PR itself.
+
+## Owner step: approve the browser package on npm
+
+`publish-npm` stages `@nexus-flow/browser` and does not publish it: npm makes a staged version live
+only on a maintainer's approval with 2FA. After every beta and stable, the owner approves it on
+npmjs.com (the package's staged versions), or:
+
+```bash
+npm stage list @nexus-flow/browser
+npm stage approve <stage-id>
+```
+
+The run's summary names the version, its dist-tag and the package's `SHA256SUMS`. Publishing needs,
+once: the trusted publisher on `@nexus-flow/browser` (this repository, workflow `release.yml`) and
+the repository variable `NXF_NPM_PUBLISH_ENABLED=true`. Without them `publish-npm` fails and says
+so; the archives and the GitHub release have shipped by then, and `commit-back` does not wait for it.
 
 ## When a release is broken
 

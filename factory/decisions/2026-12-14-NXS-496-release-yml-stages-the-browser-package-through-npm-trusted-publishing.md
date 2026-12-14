@@ -1,0 +1,6 @@
+# 2026-12-14 · NXS-496 · release.yml stages the browser package through npm trusted publishing
+
+- Decided by: coder on NXS-496, reusing v1's npm setup (nexus-flow-76u.15, 6j6v.c7dd, yk2c)
+- Why: v1's `publish-npm` authenticated with the run's OIDC token through a trusted publisher on the package, with no long-lived npm token, ran `npm stage publish` so that only a maintainer's 2FA approval makes a version live, attested provenance once the repository was public, and switched on with the repository variable `NXF_NPM_PUBLISH_ENABLED`. The new `publish-npm` keeps all four. It runs after `publish`, so no package goes out for a release whose archives did not ship; on a tag with publishing not switched on it fails rather than skips, because the owner decided every release carries the package; `commit-back` does not wait for it. A dry run and a staging run build and check the same tarball and print the command a release runs.
+- Instead of: an `NPM_TOKEN` secret, which a compromised run could use to publish on its own; a direct `npm publish`, which a trusted publisher made since 2026-09-03 refuses; skipping the job while publishing is off, which would let a release go out without its package unnoticed.
+- Topics: release, npm, browser

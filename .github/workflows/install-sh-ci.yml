@@ -32,6 +32,10 @@ name: install-sh-ci
 # own `nxs` updates a copy of itself from the just-signed archive. A gate that passes a wrong key or
 # checksum would let release.yml publish bytes no install can verify, so it gets the same treatment.
 #
+# And `.github/scripts/browser-package.sh` (NXS-496), which decides the npm dist-tag release.yml
+# publishes the browser package under and checks the tarball: a wrong answer publishes a beta as
+# `latest`, or a package without its code.
+#
 # And `.github/scripts/model-lock.sh` (NEX-91), CI's model lock step, for shellcheck only: its
 # harness needs the real `ncdb` and Node 24, so ci.yml's lint job runs it after installing both.
 on:
@@ -52,6 +56,8 @@ on:
       - ".github/scripts/proven-tree.sh"
       - "tests/self-verify.test.sh"
       - ".github/scripts/self-verify.sh"
+      - "tests/browser-package.test.sh"
+      - ".github/scripts/browser-package.sh"
       - "tests/model-lock.test.sh"
       - ".github/scripts/model-lock.sh"
       - ".github/workflows/ci.yml"
@@ -72,6 +78,8 @@ on:
       - ".github/scripts/proven-tree.sh"
       - "tests/self-verify.test.sh"
       - ".github/scripts/self-verify.sh"
+      - "tests/browser-package.test.sh"
+      - ".github/scripts/browser-package.sh"
       - "tests/model-lock.test.sh"
       - ".github/scripts/model-lock.sh"
       - ".github/workflows/ci.yml"
@@ -111,6 +119,7 @@ jobs:
           shellcheck .github/scripts/proven-tree.sh tests/proven-tree.test.sh
           shellcheck .github/scripts/model-lock.sh tests/model-lock.test.sh
           shellcheck .github/scripts/self-verify.sh tests/self-verify.test.sh
+          shellcheck .github/scripts/browser-package.sh tests/browser-package.test.sh
 
       # The embedded minisign pubkey IS the authenticity anchor — a typo or a missed rotation
       # would ship an installer whose signature gate can never pass (silent downgrade to
@@ -155,3 +164,7 @@ jobs:
       # release.yml's self-verify (NXS-413), with a stub `nxs` and a throwaway key. Seconds.
       - name: Test the release self-verify (hermetic harness)
         run: tests/self-verify.test.sh
+
+      # The browser package's dist-tag, package.json, checksums and tarball check (NXS-496).
+      - name: Test the browser package for npm (hermetic harness)
+        run: tests/browser-package.test.sh
