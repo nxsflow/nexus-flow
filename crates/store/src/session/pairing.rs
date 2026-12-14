@@ -14,7 +14,6 @@ use nocentraldb::{ErrorCode, PairingAnswer};
 use super::{open_new, Kind, SessionError, Started};
 use crate::data_dir::DataDir;
 use crate::id::SessionId;
-use crate::member_select::SessionFiles;
 use crate::open::InitError;
 use crate::opened::Opened;
 use std::path::Path;
@@ -49,7 +48,7 @@ pub async fn start_pairing(dir: &Path, data: &DataDir) -> Result<PairingStarted,
 /// at all, changes nothing; a role session, or a pm already paired, is not waiting to be paired.
 pub async fn complete_pairing(opened: &Opened, response: &str) -> Result<Started, SessionError> {
     let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
-    if !SessionFiles::of(opened.data(), &session).is_agent() {
+    if !opened.session_files().is_some_and(|files| files.is_agent()) {
         return Err(SessionError::NotWaiting { session });
     }
     let answer: PairingAnswer =

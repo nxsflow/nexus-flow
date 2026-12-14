@@ -25,8 +25,8 @@
 
 use nexus_flow_facade::merge_gate::GitError;
 use nexus_flow_facade::{
-    ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError, Error,
-    GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MigrateError,
+    CaughtUpError, ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError,
+    Error, GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MigrateError,
     PairingRequestsError, Problem, RequestError, RootError, SessionError, StatusError, SyncError,
     TicketError, WrongSpace,
 };
@@ -252,6 +252,11 @@ impl From<Error> for CliError {
             Error::Sync(SyncError::Refused(_)) => Kind::Refused,
             Error::Sync(SyncError::SignInRequired) => Kind::SignInRequired,
             Error::Sync(SyncError::Open(open)) => open_kind(open),
+            Error::CaughtUp(CaughtUpError::TimedOut(_)) => Kind::Timeout,
+            Error::CaughtUp(CaughtUpError::Open(open)) => open_kind(open),
+            Error::CaughtUp(CaughtUpError::Removed { .. } | CaughtUpError::Relay { .. }) => {
+                Kind::Refused
+            }
             Error::Root(root) => root_kind(root),
             Error::Install(_) => Kind::Io,
             Error::Genesis(genesis) => crate::cmd::genesis::genesis_kind(genesis),

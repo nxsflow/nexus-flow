@@ -72,7 +72,7 @@ pub async fn search(opened: &Opened, wanted: &str) -> Result<Vec<Ticket>, Ticket
     }
     let version = search::version(&entries);
     let dir = match me(held).await {
-        Ok(me) => opened.data().derived(&me.to_string()).ok(),
+        Ok(me) => opened.data().and_then(|d| d.derived(&me.to_string()).ok()),
         Err(_) => None,
     };
     let cache = match dir.as_deref().and_then(|d| Cache::load(d, &version)) {
