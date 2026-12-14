@@ -103,6 +103,9 @@ pub enum SessionCommand {
 pub struct Ask<'a> {
     /// Whether a person reads the output in a terminal and can be asked.
     pub person: bool,
+    /// Whether what the person types comes from a terminal, as `nxs member requests` needs to
+    /// accept or decline (RFC 0011, "The person accepts").
+    pub typed: bool,
     /// Where the person's answer comes from.
     pub stdin: &'a mut dyn Read,
     /// Where the question goes, before the command's output.

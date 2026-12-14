@@ -70,7 +70,8 @@ pub fn run(
     args: RequestsArgs,
     ask: Ask<'_>,
 ) -> Result<Printed, CliError> {
-    if args.decline && !ask.person {
+    let person = ask.person && ask.typed;
+    if args.decline && !person {
         return Err(CliError {
             kind: Kind::TerminalRequired,
             msg: "nxs member requests --decline answers a pairing request, which only a person at a terminal does; without a terminal or with --json it only lists the open requests".to_owned(),
@@ -79,7 +80,7 @@ pub fn run(
     let mut engine = crate::run_as::engine(dir, options)?;
     let requests = block_on(engine.pairing_requests(Some(CATCH_UP)))?;
     let open = requests.open();
-    if !ask.person || open.is_empty() {
+    if !person || open.is_empty() {
         return Ok(listed(&open));
     }
     let answered = match args.decline {

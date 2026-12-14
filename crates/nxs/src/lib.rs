@@ -15,7 +15,7 @@
 //! its end.
 
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -162,7 +162,7 @@ where
             args,
             dir,
             options,
-            &mut std::io::stdin(),
+            Stdin::process(&mut std::io::stdin()),
             out,
         )
     })
@@ -187,7 +187,7 @@ where
             args,
             dir,
             options,
-            &mut std::io::stdin(),
+            Stdin::process(&mut std::io::stdin()),
             out,
         )
     })
@@ -213,7 +213,7 @@ where
         args,
         dir,
         options,
-        &mut std::io::stdin(),
+        Stdin::process(&mut std::io::stdin()),
         out,
     )
 }
@@ -230,7 +230,13 @@ where
     T: Into<OsString> + Clone,
 {
     let host = manufaktio::SystemHost::shared();
-    collected(|out| run_on(host, Terminal::NONE, args, dir, options, stdin, out))
+    collected(|out| {
+        let stdin = Stdin {
+            read: stdin,
+            terminal: false,
+        };
+        run_on(host, Terminal::NONE, args, dir, options, stdin, out)
+    })
 }
 
 /// [`run_in`], with `stdin` as what a command reads from stdin, such as the answer to the
@@ -247,7 +253,10 @@ where
     T: Into<OsString> + Clone,
 {
     let host = manufaktio::SystemHost::shared();
-    collected(|out| run_on(host, terminal, args, dir, options, stdin, out))
+    collected(|out| {
+        let stdin = Stdin::simulated(stdin, terminal);
+        run_on(host, terminal, args, dir, options, stdin, out)
+    })
 }
 
 /// [`run_in_with_stdin`], writing the questions a command asks to `out` as they come, so a test
@@ -265,7 +274,32 @@ where
     T: Into<OsString> + Clone,
 {
     let host = manufaktio::SystemHost::shared();
+    let stdin = Stdin::simulated(stdin, terminal);
     run_on(host, terminal, args, dir, options, stdin, out)
+}
+
+/// Where a command reads what a person types, and whether that is a terminal.
+struct Stdin<'a> {
+    read: &'a mut dyn Read,
+    terminal: bool,
+}
+
+impl<'a> Stdin<'a> {
+    /// The process's stdin.
+    fn process(read: &'a mut std::io::Stdin) -> Stdin<'a> {
+        Stdin {
+            terminal: read.is_terminal(),
+            read,
+        }
+    }
+
+    /// A test's stdin, which stands for a terminal when `terminal` prints to one.
+    fn simulated(read: &'a mut dyn Read, terminal: Terminal) -> Stdin<'a> {
+        Stdin {
+            read,
+            terminal: terminal.stdout,
+        }
+    }
 }
 
 /// Runs `run` with a writer for the lines of a command that runs until it is stopped, and puts
@@ -285,7 +319,7 @@ fn run_on<I, T>(
     args: I,
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
-    stdin: &mut dyn Read,
+    stdin: Stdin<'_>,
     out: &mut dyn Write,
 ) -> Outcome
 where
@@ -304,7 +338,8 @@ where
     // A person can be asked only in a terminal, and `--json` asks for output a tool reads.
     let ask = cmd::session::Ask {
         person: terminal.stdout && !cli.json,
-        stdin,
+        typed: stdin.terminal,
+        stdin: stdin.read,
         out,
     };
     let mut outcome = dispatch(host, cli.command, dir, options, format, ask);
@@ -323,7 +358,12 @@ fn dispatch(
     format: Format,
     ask: cmd::session::Ask<'_>,
 ) -> Outcome {
-    let cmd::session::Ask { person, stdin, out } = ask;
+    let cmd::session::Ask {
+        person,
+        typed,
+        stdin,
+        out,
+    } = ask;
     let result = match command {
         Command::Ticket(command) => return cmd::ticket::run(dir, options, command, format, stdin),
         Command::Goal(command) => return cmd::goal::run(dir, options, command, format, stdin),
@@ -337,14 +377,24 @@ fn dispatch(
             cmd::account::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
         Command::Member(command) => {
-            let ask = cmd::session::Ask { person, stdin, out };
+            let ask = cmd::session::Ask {
+                person,
+                typed,
+                stdin,
+                out,
+            };
             cmd::member::run(dir, options, command, ask).map(|r| (format.render(&r), 0))
         }
         Command::Device(command) => {
             cmd::device::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
         Command::Session(command) => {
-            let ask = cmd::session::Ask { person, stdin, out };
+            let ask = cmd::session::Ask {
+                person,
+                typed,
+                stdin,
+                out,
+            };
             cmd::session::run(dir, host, options, command, ask).map(|r| (format.render(&r), 0))
         }
         Command::Sync(args) => {
