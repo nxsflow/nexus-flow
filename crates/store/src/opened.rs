@@ -30,7 +30,7 @@ use crate::config::Config;
 use crate::data_dir::DataDir;
 use crate::device::RelayUrl;
 use crate::id::{SessionId, SpaceId};
-use crate::member_select::RunAs;
+use crate::member_select::{RunAs, SessionFiles};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::open::open_db;
 use crate::open::{
@@ -55,8 +55,9 @@ pub struct Opened {
     /// Kept open for as long as the spaces are: sync runs only while a database is open
     /// (RFC 0001, "Sync").
     db: Db,
-    /// The data directory it lives in, which holds the device's settings.
-    data: DataDir,
+    /// The data directory it lives in, which holds the device's settings; `None` for a database
+    /// in memory (`crate::memory`), which has none.
+    data: Option<DataDir>,
     session: Option<SessionId>,
     /// Where the device member's keys live, for [`Opened::reopen`]; `None` for a session's
     /// database and for a database the store opened for another member.
@@ -145,9 +146,22 @@ impl Opened {
         &self.db
     }
 
-    /// The data directory the database lives in.
-    pub(crate) fn data(&self) -> &DataDir {
-        &self.data
+    /// The data directory the database lives in; `None` for a database in memory.
+    pub(crate) fn data(&self) -> Option<&DataDir> {
+        self.data.as_ref()
+    }
+
+    /// The data directory the database lives in, which a database in memory has not.
+    pub(crate) fn data_dir(&self) -> Result<&DataDir, InitError> {
+        self.data.as_ref().ok_or_else(|| InitError::Database {
+            message: "a database in memory has no data directory".to_owned(),
+        })
+    }
+
+    /// The files of the session whose member's database this is; `None` for the device's member
+    /// and for a database in memory.
+    pub(crate) fn session_files(&self) -> Option<SessionFiles> {
+        Some(SessionFiles::of(self.data.as_ref()?, self.session.as_ref()?))
     }
 
     /// The relay the database syncs through; `None` when it syncs with none.
@@ -166,7 +180,10 @@ impl Opened {
     pub async fn with_relay(self, token: TokenRelay) -> Result<Opened, InitError> {
         let ids = self.spaces.iter().map(|(id, _)| *id).collect();
         let (kinds, checkout, relay) = (self.kinds, self.checkout, self.relay);
-        let (session, keys, data) = (self.session, self.keys, self.data);
+        let (session, keys) = (self.session, self.keys);
+        let data = self.data.ok_or_else(|| InitError::Database {
+            message: "this database cannot be opened again on another relay".to_owned(),
+        })?;
         drop(self.db);
         let db = match (&session, &keys) {
             (Some(session), _) => {
@@ -212,6 +229,17 @@ impl Opened {
         Ok(())
     }
 
+    /// Opens the space `id` beside the others, by id alone: its kind comes from its marker once
+    /// the database holds it. A space already open stays as it is.
+    pub(crate) async fn open_by_id(&mut self, id: SpaceId) -> Result<(), InitError> {
+        if self.held(&id).is_none() {
+            let space = get(&self.db, id).await?;
+            self.spaces.push((id, space));
+            self.mark().await?;
+        }
+        Ok(())
+    }
+
     /// Closes the open space `id`, as a leave does once `nexus-flow.toml` no longer names it.
     pub(crate) fn close(&mut self, id: &SpaceId) {
         self.spaces.retain(|(open, _)| open != id);
@@ -230,7 +258,7 @@ impl Opened {
     ) -> Result<Opened, InitError> {
         let member = Member {
             db,
-            data: &self.data,
+            data: self.data_dir()?,
             session: None,
             keys: None,
             relay,
@@ -257,17 +285,20 @@ impl Opened {
     /// while another handle of the same files syncs can count changes as unconfirmed that the
     /// relay confirmed, until it is opened again. It is removed with NXS-320's fix.
     pub(crate) async fn reopen(&mut self) -> Result<bool, InitError> {
+        let Some(data) = &self.data else {
+            return Ok(false);
+        };
         let db = match (&self.session, &self.keys) {
             (Some(session), _) => {
                 let run_as = RunAs::Session(session.clone());
                 let token = self.token.as_ref();
-                open_member_through(&self.data, run_as, Network::Relay, token)
+                open_member_through(data, run_as, Network::Relay, token)
                     .await?
                     .0
             }
             (None, Some(keys)) => {
                 let (relay, token) = (self.relay.as_ref(), self.token.as_ref());
-                open_device(&self.data, keys.clone(), relay, token).await?
+                open_device(data, keys.clone(), relay, token).await?
             }
             (None, None) => return Ok(false),
         };
@@ -382,6 +413,23 @@ async fn on_repository(
     open(member, ids, kinds, Some(checkout)).await
 }
 
+/// The database in memory `db` (`crate::memory`), syncing through `token`, open on no space yet
+/// and without a checkout: it has no data directory, no settings and no keys outside memory.
+pub(crate) fn in_memory(db: Db, token: TokenRelay) -> Opened {
+    Opened {
+        db,
+        data: None,
+        session: None,
+        keys: None,
+        relay: None,
+        token: Some(token),
+        spaces: Vec::new(),
+        kinds: Vec::new(),
+        marked: Vec::new(),
+        checkout: None,
+    }
+}
+
 /// The device member's database `db`, which has just created the space `id`, open on that space
 /// alone, without a checkout: what `crate::space::init` writes the device's own record through
 /// before `nexus-flow.toml` names the space. Its kind comes from the marker its creation wrote.
@@ -487,7 +535,7 @@ async fn open(
     }
     let mut opened = Opened {
         db: member.db,
-        data: member.data.clone(),
+        data: Some(member.data.clone()),
         session: member.session,
         keys: member.keys,
         relay: member.relay,

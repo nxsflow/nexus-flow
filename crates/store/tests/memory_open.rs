@@ -67,6 +67,7 @@ fn an_in_memory_member_added_as_app_syncs_the_space_and_reads_its_tickets() {
         NewTicket {
             kind: "epic".to_owned(),
             title: "Browser".to_owned(),
+            description: "The web app shows the tickets".to_owned(),
             ..NewTicket::default()
         },
     ))
@@ -76,6 +77,7 @@ fn an_in_memory_member_added_as_app_syncs_the_space_and_reads_its_tickets() {
         NewTicket {
             kind: "feature".to_owned(),
             title: "Show the tickets".to_owned(),
+            description: "A list per epic".to_owned(),
             parent: Some(epic.key.clone()),
             ..NewTicket::default()
         },
@@ -123,7 +125,7 @@ fn an_in_memory_member_added_as_app_syncs_the_space_and_reads_its_tickets() {
     let child = read.items.iter().find(|t| t.kind == "feature").unwrap();
     assert_eq!(child.parent.as_deref(), Some(epic.key.as_str()));
     assert_eq!(child.derived.ready, Some(true));
-    assert_eq!(child.derived.on_main, Some(false), "not done is not on main");
+    assert_eq!(child.derived.on_main, None, "without a checkout, on main is not known");
     drop(browser);
     fs::remove_dir_all(&base).unwrap();
 }

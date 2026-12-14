@@ -278,7 +278,7 @@ fn draw() -> String {
 /// device's member is no session.
 pub async fn invitation(opened: &Opened) -> Result<Started, SessionError> {
     let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
-    let waiting = SessionFiles::of(opened.data(), &session).is_agent()
+    let waiting = opened.session_files().is_some_and(|files| files.is_agent())
         && opened.db().account().identity().is_none();
     if waiting {
         return Err(SessionError::Waiting { session });
@@ -346,7 +346,7 @@ async fn end_with(
     refusals: Refusals,
 ) -> Result<Ended, SessionError> {
     let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
-    let files = SessionFiles::of(opened.data(), &session);
+    let files = opened.session_files().ok_or(SessionError::NotASession)?;
     if opened.relay().is_some() {
         leave(&opened).await?;
         sync::confirm(&mut opened, timeout)

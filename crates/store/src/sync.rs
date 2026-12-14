@@ -344,7 +344,9 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
                 if !refused.is_empty() {
                     return Err(SyncError::Refused(refused));
                 }
-                record(&settings_file(opened))?;
+                if let Some(file) = settings_file(opened) {
+                    record(&file)?;
+                }
                 return report(opened).await;
             }
             Some(behind) if deadline.is_some_and(|d| Instant::now() >= d) => {
@@ -502,7 +504,10 @@ async fn beside(opened: &Opened) -> Result<Vec<SpaceBehind>, InitError> {
 /// The sync state of `opened`, with the settings of its member: the device's, or the session's
 /// own, never the device's for a session.
 pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
-    let settings = DeviceSettings::read_file(&settings_file(opened))?;
+    let settings = match settings_file(opened) {
+        Some(file) => DeviceSettings::read_file(&file)?,
+        None => DeviceSettings::default(),
+    };
     Ok(SyncStatus {
         member: member(opened).await?,
         relay: settings.relay.clone(),
@@ -549,12 +554,14 @@ async fn member(opened: &Opened) -> Result<Option<String>, InitError> {
     Ok(None)
 }
 
-/// The settings file of the member whose database `opened` is.
-fn settings_file(opened: &Opened) -> PathBuf {
-    match opened.session() {
-        None => opened.data().settings(),
-        Some(session) => SessionFiles::of(opened.data(), session).settings,
-    }
+/// The settings file of the member whose database `opened` is; `None` for a database in memory,
+/// which keeps no settings.
+fn settings_file(opened: &Opened) -> Option<PathBuf> {
+    let data = opened.data()?;
+    Some(match opened.session() {
+        None => data.settings(),
+        Some(session) => SessionFiles::of(data, session).settings,
+    })
 }
 
 /// Records now as the time of the last sync, in the settings `file`.
@@ -568,7 +575,8 @@ fn now() -> u64 {
     clock::since_epoch().as_secs()
 }
 
-fn connection(connection: Connection) -> &'static str {
+/// The relay connection as a wait reports it.
+pub(crate) fn connection(connection: Connection) -> &'static str {
     match connection {
         Connection::Connected => "connected",
         Connection::Connecting => "connecting",
