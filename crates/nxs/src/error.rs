@@ -27,8 +27,8 @@ use nexus_flow_facade::merge_gate::GitError;
 use nexus_flow_facade::{
     ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError, Error,
     GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MigrateError,
-    Problem, RequestError, RootError, SessionError, StatusError, SyncError, TicketError,
-    WrongSpace,
+    PairingRequestsError, Problem, RequestError, RootError, SessionError, StatusError, SyncError,
+    TicketError, WrongSpace,
 };
 
 use crate::output::Format;
@@ -61,8 +61,12 @@ pub enum Kind {
     SignInExpired,
     /// The person declined pm's pairing request on a device of the account (RFC 0011).
     PairingDeclined,
-    /// The pairing request is no longer open: it lapsed, or was withdrawn (RFC 0011).
+    /// The pairing request is no longer open: it lapsed, was withdrawn, or another device
+    /// answered it (RFC 0001, "Pairing through the relay"; RFC 0011).
     PairingExpired,
+    /// Accepting or declining a pairing request needs a person at a terminal (RFC 0011, "The
+    /// person accepts").
+    TerminalRequired,
     /// This member may not do it, such as a member that is not an admin adding or removing one.
     Forbidden,
     /// What the command names does not exist, such as a member that is not one.
@@ -143,6 +147,7 @@ impl Kind {
             Kind::SignInExpired => "sign_in_expired",
             Kind::PairingDeclined => "pairing_declined",
             Kind::PairingExpired => "pairing_expired",
+            Kind::TerminalRequired => "terminal_required",
             Kind::Forbidden => "forbidden",
             Kind::NotFound => "not_found",
             Kind::NoFreeTag => "no_free_tag",
@@ -227,6 +232,15 @@ impl From<DataDirError> for CliError {
     }
 }
 
+impl From<PairingRequestsError> for CliError {
+    fn from(e: PairingRequestsError) -> Self {
+        CliError {
+            kind: pairing_requests_kind(&e),
+            msg: e.to_string(),
+        }
+    }
+}
+
 impl From<Error> for CliError {
     fn from(e: Error) -> Self {
         let msg = e.to_string();
@@ -254,6 +268,7 @@ impl From<Error> for CliError {
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
+            Error::PairingRequests(requests) => pairing_requests_kind(requests),
             Error::Migrate(migrate) => migrate_kind(migrate),
         };
         CliError { kind, msg }
@@ -355,6 +370,23 @@ fn session_kind(e: &SessionError) -> Kind {
 /// A device that belongs to an account already is `conflict`, as a pm paired already is: its
 /// state refuses it. A pairing this member may not make is `forbidden`, as for the member
 /// commands (NEX-99).
+/// The account's pairing requests (RFC 0001, "Pairing through the relay"): a database that may
+/// follow no mailbox is `conflict`, a wrong word `validation`, a request no longer open
+/// `pairing_expired`.
+fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
+    match e {
+        PairingRequestsError::NotAllowed { .. } => Kind::Conflict,
+        PairingRequestsError::WrongWord { .. } => Kind::Validation,
+        PairingRequestsError::Expired => Kind::PairingExpired,
+        PairingRequestsError::Sync(SyncError::TimedOut(_)) => Kind::Timeout,
+        PairingRequestsError::Sync(SyncError::NoRelay) => Kind::Conflict,
+        PairingRequestsError::Sync(SyncError::Refused(_)) => Kind::Refused,
+        PairingRequestsError::Sync(SyncError::SignInRequired) => Kind::SignInRequired,
+        PairingRequestsError::Sync(SyncError::Open(open)) => open_kind(open),
+        PairingRequestsError::Database { .. } => Kind::Io,
+    }
+}
+
 fn device_join_kind(e: &DeviceJoinError) -> Kind {
     match e {
         DeviceJoinError::Open(open) => open_kind(open),

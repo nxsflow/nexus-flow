@@ -35,7 +35,8 @@ jiff = { version = "=1.0.3", default-features = false, features = ["std", "tzdb-
 # Native only: it listens on a socket, which the browser build (wasm32, NXS-398) has not.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ncdb-relay-server.workspace = true
-# A runtime for pm's wait on its pairing request (`session::request_pairing`, NXS-458): the SDK's
+# A runtime for pm's wait on its pairing request (`session::request_pairing`, NXS-458) and for the
+# test helper that waits for a pairing request's outcome (`testing::pairing`, NXS-459): the SDK's
 # wait reads Tokio's timers, so it runs on a thread of its own. At the version the lockfile already
 # resolves through the SDK.
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "time", "sync", "macros"] }

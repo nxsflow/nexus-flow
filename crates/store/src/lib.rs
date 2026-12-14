@@ -26,6 +26,7 @@ pub mod migration;
 pub mod model;
 mod open;
 pub mod opened;
+pub mod pairing_requests;
 mod read;
 pub mod repo_root;
 pub mod requests;

@@ -79,6 +79,7 @@ use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
 use nexus_flow_store::opened::{self, Opened};
+use nexus_flow_store::pairing_requests::PairingRequestsError;
 use nexus_flow_store::repo_root::{RepoRoot, RootError};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
 use nexus_flow_store::session::{self, Ended, PairingStarted, SessionError, Started};
@@ -155,6 +156,8 @@ pub enum Error {
     Pairing(SessionError),
     /// A device could not join an account, or not be paired.
     DeviceJoin(DeviceJoinError),
+    /// The account's pairing requests could not be followed, or one not be answered.
+    PairingRequests(PairingRequestsError),
     /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
     /// or the reviews are not the forge's list of reviews.
     MergeGateInput(InputError),
@@ -185,6 +188,7 @@ impl fmt::Display for Error {
             Error::GenesisText(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
+            Error::PairingRequests(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
             #[cfg(not(target_arch = "wasm32"))]
             Error::Migrate(e) => e.fmt(f),
@@ -250,6 +254,15 @@ impl From<SessionError> for Error {
         match e {
             SessionError::Open(e) => Error::Open(e),
             e => Error::SessionEnd(e),
+        }
+    }
+}
+
+impl From<PairingRequestsError> for Error {
+    fn from(e: PairingRequestsError) -> Self {
+        match e {
+            PairingRequestsError::Sync(e) => Error::from(e),
+            e => Error::PairingRequests(e),
         }
     }
 }
