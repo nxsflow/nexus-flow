@@ -13,6 +13,8 @@ mod migrate;
 #[cfg(not(target_arch = "wasm32"))]
 mod migrate_linear;
 pub mod release_notes;
+#[cfg(not(target_arch = "wasm32"))]
+mod request_pairing;
 mod requests;
 mod status;
 mod tickets;
@@ -83,6 +85,8 @@ pub use nexus_flow_store::session::{
     Ended as SessionEnded, PairingStarted as SessionPairingStarted, RefusedChange, SessionError,
     Started as SessionStarted,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use nexus_flow_store::session::{PairingEvent, PairingRequested, PairingWaiting};
 pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};
 pub use nexus_flow_store::space_kind::{SpaceKind, WrongSpace};
 pub use nexus_flow_store::status::draft::{DraftGoal, DraftOptions, StatusDraft, Template};

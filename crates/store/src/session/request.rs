@@ -1,0 +1,260 @@
+//! pm's request without a scan (RFC 0011, "Joining the person's account without a scan";
+//! NoCentralDB RFC 0019, "A request without a scan"): pm's session, waiting to be paired and
+//! syncing through a relay, posts its invitation to the account's pairing mailbox there
+//! (`Account::request_pairing`), shows its fingerprint, and waits until a device of the account
+//! answered. Once it accepted, pm holds the account's certificate, and its invitation carries it,
+//! which the device adds with `nxs member add --role pm`.
+//!
+//! The SDK keeps the open request in this process, not on disk, so the handle [`request`] returns
+//! must live until the request is answered, declined or lapsed. The SDK's wait reads Tokio's
+//! timers, so it runs on a thread with a runtime of its own, whatever runs the caller's futures;
+//! a wait bounded by a timeout that runs out, or a handle dropped while it waits, withdraws the
+//! request at the relay.
+
+use std::time::{Duration, Instant};
+
+use nocentraldb::{ErrorCode, PairingRequest};
+use tokio::sync::oneshot;
+
+use super::{SessionError, Started};
+use crate::id::SessionId;
+use crate::member_select::SessionFiles;
+use crate::open::InitError;
+use crate::opened::Opened;
+
+/// pm's request, posted and waiting for a device of the account (RFC 0011, the `waiting` line).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingWaiting {
+    /// The session's id, as `NXS_SESSION` names it.
+    pub session: SessionId,
+    /// The fingerprint of pm's invitation as 60 digits, in twelve blocks of five.
+    pub fingerprint: String,
+    /// The same fingerprint as its 32 words, two of which the person types on the device.
+    pub fingerprint_words: Vec<String>,
+    /// When the request lapses, by the relay's clock, in RFC 3339 UTC to the second.
+    pub until: String,
+}
+
+/// What becomes of pm's request, in order: [`PairingEvent::Waiting`] at once, then
+/// [`PairingEvent::Paired`] once a device of the account accepted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairingEvent {
+    /// The request is posted, and waits.
+    Waiting(PairingWaiting),
+    /// A device of the account accepted: the session with its invitation, which now carries the
+    /// account's certificate, as `nxs session complete-pairing` gives it.
+    Paired(Started),
+}
+
+/// pm's open request, from [`request`]: the events of what becomes of it, one by one.
+pub struct PairingRequested<'a> {
+    opened: &'a Opened,
+    session: SessionId,
+    waiting: Option<PairingWaiting>,
+    wait: Wait,
+}
+
+impl std::fmt::Debug for PairingRequested<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingRequested")
+            .field("session", &self.session)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Where the request stands between two events.
+enum Wait {
+    /// Posted, and nothing waits for it yet.
+    Posted {
+        request: PairingRequest,
+        deadline: Option<Instant>,
+    },
+    /// The wait runs on its thread: what became of the request arrives on `done`, and dropping
+    /// `cancel` withdraws it.
+    Waiting {
+        done: oneshot::Receiver<Result<(), Outcome>>,
+        _cancel: oneshot::Sender<()>,
+    },
+    /// The last event was given.
+    Over,
+}
+
+/// Why the wait ended without a pairing.
+enum Outcome {
+    /// The SDK's error.
+    Sdk(nocentraldb::Error),
+    /// The timeout ran out, and the request was withdrawn.
+    TimedOut,
+}
+
+/// Posts the invitation of the pm session whose member's database `opened` is to the pairing
+/// mailbox of the account `identity`, 64 hex digits, at the session's relay, and returns the
+/// handle whose events say what becomes of it. `timeout` bounds the wait for an answer, from
+/// the moment the request is posted; once it runs out, the request is withdrawn and the wait
+/// fails with [`SessionError::Expired`].
+///
+/// The device's member is no session, a role session is added by pm and never paired, and a pm
+/// paired already is no longer waiting; each is refused before anything reaches the relay. A
+/// session that syncs through no relay, or whose request is open already, is refused by the SDK.
+pub async fn request<'a>(
+    opened: &'a Opened,
+    identity: &str,
+    timeout: Option<Duration>,
+) -> Result<PairingRequested<'a>, SessionError> {
+    let session = opened.session().cloned().ok_or(SessionError::NotASession)?;
+    if !SessionFiles::of(opened.data(), &session).is_agent() {
+        return Err(SessionError::RoleSession { session });
+    }
+    if opened.db().account().identity().is_some() {
+        return Err(SessionError::NotWaiting { session });
+    }
+    let request = opened
+        .db()
+        .account()
+        .request_pairing(identity)
+        .await
+        .map_err(|e| refused(e, &session))?;
+    let waiting = PairingWaiting {
+        session: session.clone(),
+        fingerprint: request.fingerprint().to_string(),
+        fingerprint_words: request
+            .fingerprint_words()
+            .iter()
+            .map(|w| (*w).to_owned())
+            .collect(),
+        until: rfc3339(request.until().as_millis()),
+    };
+    let deadline = timeout.map(|t| Instant::now() + t);
+    Ok(PairingRequested {
+        opened,
+        session,
+        waiting: Some(waiting),
+        wait: Wait::Posted { request, deadline },
+    })
+}
+
+impl PairingRequested<'_> {
+    /// The next event: [`PairingEvent::Waiting`] first, then [`PairingEvent::Paired`] or the
+    /// reason it was not paired; `None` once the last was given.
+    pub async fn next(&mut self) -> Option<Result<PairingEvent, SessionError>> {
+        if let Some(waiting) = self.waiting.take() {
+            return Some(Ok(PairingEvent::Waiting(waiting)));
+        }
+        match std::mem::replace(&mut self.wait, Wait::Over) {
+            Wait::Over => None,
+            Wait::Posted { request, deadline } => {
+                self.wait = spawn(request, deadline);
+                Some(self.answered().await)
+            }
+            waiting @ Wait::Waiting { .. } => {
+                self.wait = waiting;
+                Some(self.answered().await)
+            }
+        }
+    }
+
+    /// Waits for the wait's thread, and gives the paired session or why it was not paired.
+    async fn answered(&mut self) -> Result<PairingEvent, SessionError> {
+        let Wait::Waiting { done, .. } = &mut self.wait else {
+            unreachable!("the wait runs");
+        };
+        let outcome = done.await;
+        self.wait = Wait::Over;
+        match outcome {
+            Ok(Ok(())) => {}
+            Ok(Err(Outcome::TimedOut)) => return Err(SessionError::Expired),
+            Ok(Err(Outcome::Sdk(e))) => return Err(refused(e, &self.session)),
+            Err(_) => {
+                return Err(SessionError::Open(InitError::Database {
+                    message: "the wait for the pairing request's answer ended without one"
+                        .to_owned(),
+                }))
+            }
+        }
+        let invitation = self.opened.db().invitation().await.to_string();
+        Ok(PairingEvent::Paired(Started {
+            session: self.session.clone(),
+            member: self.opened.db().member().to_string(),
+            invitation,
+        }))
+    }
+}
+
+/// Starts the wait for `request`'s answer on a thread with a runtime of its own, bounded by
+/// `deadline`; the request is withdrawn once the deadline passes or the handle is dropped.
+fn spawn(request: PairingRequest, deadline: Option<Instant>) -> Wait {
+    let (done_tx, done) = oneshot::channel();
+    let (cancel, cancelled) = oneshot::channel::<()>();
+    let started = std::thread::Builder::new()
+        .name("nxs-pairing-request".to_owned())
+        .spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(_) => return,
+            };
+            let outcome = runtime.block_on(wait(&request, deadline, cancelled));
+            let _ = done_tx.send(outcome);
+        });
+    // A thread that did not start dropped the sender with its closure, so the wait ends at once
+    // without an answer.
+    drop(started);
+    Wait::Waiting {
+        done,
+        _cancel: cancel,
+    }
+}
+
+/// Waits for `request`'s answer until `deadline`, or until `cancelled` ends; either withdraws it.
+async fn wait(
+    request: &PairingRequest,
+    deadline: Option<Instant>,
+    cancelled: oneshot::Receiver<()>,
+) -> Result<(), Outcome> {
+    let lapse = async {
+        match deadline {
+            Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        completed = request.completed() => completed.map(|_| ()).map_err(Outcome::Sdk),
+        () = lapse => {
+            let _ = request.withdraw().await;
+            Err(Outcome::TimedOut)
+        }
+        _ = cancelled => {
+            let _ = request.withdraw().await;
+            Err(Outcome::TimedOut)
+        }
+    }
+}
+
+/// The SDK's refusal of pm's request, as the session's error.
+fn refused(e: nocentraldb::Error, session: &SessionId) -> SessionError {
+    match e.code() {
+        ErrorCode::UnknownMailbox => SessionError::NoMailbox,
+        ErrorCode::InvalidCertificate => SessionError::MailboxDoesNotHold {
+            message: e.to_string(),
+        },
+        ErrorCode::PairingDeclined => SessionError::Declined,
+        ErrorCode::PairingExpired => SessionError::Expired,
+        ErrorCode::InvalidValue => SessionError::Pairing {
+            message: e.to_string(),
+        },
+        ErrorCode::NotAllowed => SessionError::NotAllowed {
+            session: session.clone(),
+            message: e.to_string(),
+        },
+        _ => SessionError::Open(InitError::from(e)),
+    }
+}
+
+/// `millis` since the Unix epoch as RFC 3339 UTC, to the second.
+fn rfc3339(millis: i64) -> String {
+    jiff::Timestamp::from_second(millis.div_euclid(1000))
+        .map(|t| t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
+        .unwrap_or_default()
+}
