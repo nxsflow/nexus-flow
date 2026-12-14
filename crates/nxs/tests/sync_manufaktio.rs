@@ -175,9 +175,16 @@ fn an_admission_the_backend_could_not_give_does_not_send_the_person_to_sign_in()
     );
     let status = nxs(&s.host, &s.base, &s.repo, &["sync", "--status"]);
     assert_eq!(json(&status)["refused"][0]["code"], "admission_failed");
-    assert_eq!(
-        json(&status)["admission"],
-        serde_json::json!({"outcome": "refused", "status": 503, "error": "Unavailable"})
+    assert!(
+        json(&status).get("admission").is_none(),
+        "no new key in the JSON (NXS-394): {}",
+        stdout(&status)
+    );
+    let md = nxs(&s.host, &s.base, &s.repo, &["sync", "--status", "--md"]);
+    assert!(
+        stdout(&md).contains("- manufakt.io's relayApi.admission last answered 503 Unavailable\n"),
+        "{}",
+        stdout(&md)
     );
     fs::remove_dir_all(&s.base).unwrap();
 }
@@ -214,13 +221,17 @@ fn a_space_not_admitted_is_admitted_by_the_next_sync_once_the_backend_gives_an_a
     assert_eq!(out.code, 0, "{}", stdout(&out));
     assert_eq!(json(&out)["unconfirmed"], 0);
     assert_eq!(json(&out)["refused"], serde_json::json!([]));
-    assert_eq!(
-        json(&out)["admission"],
-        serde_json::json!({"outcome": "issued", "status": null, "error": null})
+    let md = nxs(&s.host, &s.base, &s.repo, &["sync", "--status", "--md"]);
+    assert!(
+        stdout(&md).contains("- manufakt.io's relayApi.admission last gave an admission\n"),
+        "{}",
+        stdout(&md)
     );
     let settings = fs::read_to_string(s.base.join("data").join("device.toml")).unwrap();
-    assert!(settings.contains("admission = \"issued\""), "{settings}");
-    assert!(!settings.contains("ncdb-admit"), "{settings}");
+    assert!(!settings.contains("admission"), "{settings}");
+    let admission = fs::read_to_string(s.base.join("data").join("admission.toml")).unwrap();
+    assert!(admission.contains("outcome = \"issued\""), "{admission}");
+    assert!(!admission.contains("ncdb-admit"), "{admission}");
     fs::remove_dir_all(&s.base).unwrap();
 }
 

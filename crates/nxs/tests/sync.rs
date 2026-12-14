@@ -133,18 +133,13 @@ fn status_prints_member_relay_unconfirmed_synced_at_and_refused_without_the_netw
         at("member") < at("relay")
             && at("relay") < at("sign_in")
             && at("sign_in") < at("signed_in_until")
-            && at("signed_in_until") < at("admission")
-            && at("admission") < at("unconfirmed")
+            && at("signed_in_until") < at("unconfirmed")
             && at("unconfirmed") < at("synced_at")
             && at("synced_at") < at("refused"),
         "{text}"
     );
-    assert_eq!(status.as_object().unwrap().len(), 8, "{text}");
+    assert_eq!(status.as_object().unwrap().len(), 7, "{text}");
     assert!(status["sign_in"].is_null(), "{status}");
-    assert!(
-        status["admission"].is_null(),
-        "no manufakt.io, no admission: {status}"
-    );
     assert!(
         status["signed_in_until"].is_null(),
         "a device has none: {status}"

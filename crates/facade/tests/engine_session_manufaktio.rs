@@ -64,6 +64,16 @@ fn a_signed_in_session_reports_its_sign_in_from_the_last_renewal_until_it_syncs_
     assert_eq!(required.sign_in, Some(SignIn::Required));
     assert_eq!(signed_in.admission, None, "no admission was asked for yet");
     assert_eq!(required.admission, Some(refused));
+    let member_toml = base
+        .join("data")
+        .join("sessions")
+        .join(started.session.as_str())
+        .join("member.toml");
+    let text = fs::read_to_string(&member_toml).unwrap();
+    assert!(
+        !text.contains("admission"),
+        "member.toml stays as an older nxs reads it: {text}"
+    );
     let moved = moved.unwrap();
     assert_eq!(moved.relay, Some(elsewhere));
     assert_eq!(moved.sign_in, None, "a relay elsewhere has no sign-in");
