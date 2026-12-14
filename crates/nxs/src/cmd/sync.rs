@@ -107,6 +107,9 @@ pub struct Refused {
     code: String,
     /// How many of this member's changes in the space the relay refused.
     changes: u64,
+    /// What the code means, for the markdown and the screen; the JSON has the code alone.
+    #[serde(skip)]
+    reason: Option<&'static str>,
 }
 
 /// Runs `nxs sync` in `dir`.
@@ -307,6 +310,7 @@ impl From<SyncStatus> for Status {
                 .refused
                 .into_iter()
                 .map(|r| Refused {
+                    reason: r.reason(),
                     space: r.space.to_string(),
                     code: r.code,
                     changes: r.changes,
@@ -349,10 +353,11 @@ impl Render for Status {
         };
         let refused = self.refused.iter().map(|r| {
             format!(
-                "space `{}`: the relay refused {}, first with `{}`; {} on this device",
+                "space `{}`: the relay refused {}, first with `{}`{}; {} on this device",
                 r.space,
                 count(r.changes, "change", "changes"),
                 r.code,
+                r.reason.map(|why| format!(" ({why})")).unwrap_or_default(),
                 if r.changes == 1 {
                     "it stays"
                 } else {

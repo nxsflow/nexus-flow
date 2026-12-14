@@ -177,7 +177,9 @@ fn the_screen_says_why_a_new_space_was_not_admitted_and_that_the_next_sync_asks_
     let screen = status(5, vec![admission_failed()]).pretty(&style(false, false));
 
     assert!(
-        screen.contains("1 change, first with admission_failed: no admission could be had for the new space\n"),
+        screen.contains(
+            "1 change, first with admission_failed: no admission could be had for the new space\n"
+        ),
         "{screen}"
     );
     assert!(

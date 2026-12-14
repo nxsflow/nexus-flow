@@ -182,7 +182,9 @@ fn an_admission_text_that_is_no_admission_says_so_in_the_message() {
     assert_eq!(json(&out)["error"]["kind"], "refused", "{}", stdout(&out));
     let msg = message(&out);
     assert!(
-        msg.contains("first with admission_invalid (the admission had for the new space is no admission)"),
+        msg.contains(
+            "first with admission_invalid (the admission had for the new space is no admission)"
+        ),
         "{msg}"
     );
     assert!(!msg.contains("not an admission"), "{msg}");

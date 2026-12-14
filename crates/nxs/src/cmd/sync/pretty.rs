@@ -48,10 +48,14 @@ pub fn status(status: &Status, style: &Style) -> String {
     }
     for refused in &status.refused {
         text.push_str(&format!(
-            "  refused  space {}  {}, first with {}\n",
+            "  refused  space {}  {}, first with {}{}\n",
             space(style, &refused.space),
             count(refused.changes, "change", "changes"),
-            refused.code
+            refused.code,
+            refused
+                .reason
+                .map(|why| format!(": {why}"))
+                .unwrap_or_default()
         ));
         text.push_str(&format!(
             "{UNDER_REFUSED}{}\n",
@@ -87,6 +91,9 @@ fn what_to_do(refused: &Refused) -> String {
     let next = match refused.code.as_str() {
         "not_a_member" => "; ask pm to add this member",
         "not_allowed" => "; add the account to the relay's allowlist: nxs account identity",
+        "admission_failed" | "admission_invalid" | "admission_refused" => {
+            "; the next nxs sync asks for an admission again"
+        }
         _ => "",
     };
     format!("they stay on this device{next}")

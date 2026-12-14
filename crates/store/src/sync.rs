@@ -82,6 +82,35 @@ pub struct SpaceRefused {
     pub changes: u64,
 }
 
+/// The codes of a genesis the relay did not admit: the relay's `not_allowed`, and the reasons
+/// NoCentralDB records when the admission it fetched for the genesis failed (RFC 0015, "In the
+/// SDK"; NOC-984).
+const NOT_ADMITTED: [&str; 4] = [
+    "not_allowed",
+    "admission_failed",
+    "admission_invalid",
+    "admission_refused",
+];
+
+impl SpaceRefused {
+    /// Whether the relay did not admit the space's genesis.
+    pub fn not_admitted(&self) -> bool {
+        NOT_ADMITTED.contains(&self.code.as_str())
+    }
+
+    /// What the code means, for a person; `None` for a code that says enough by itself, or that
+    /// this version does not know.
+    pub fn reason(&self) -> Option<&'static str> {
+        match self.code.as_str() {
+            "not_allowed" => Some("the relay does not let this member create the space"),
+            "admission_failed" => Some("no admission could be had for the new space"),
+            "admission_invalid" => Some("the admission had for the new space is no admission"),
+            "admission_refused" => Some("the relay did not take the admission for the new space"),
+            _ => None,
+        }
+    }
+}
+
 /// What a sync that timed out still waited for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Behind {
@@ -178,6 +207,9 @@ impl fmt::Display for SyncError {
                         "; space {}: {} refused, first with {}",
                         space.space, space.changes, space.code
                     )?;
+                    if let Some(reason) = space.reason() {
+                        write!(f, " ({reason})")?;
+                    }
                 }
                 Ok(())
             }
@@ -377,6 +409,14 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
             Some(RelayError::Unavailable) | None => {}
         }
         let behind = behind(opened).await?;
+        // A genesis the relay did not admit on this connection holds the space's later changes
+        // back, unconfirmed, until the next connection (NOC-984): nothing more comes of waiting.
+        if behind.as_ref().is_some_and(only_unconfirmed) {
+            let refused = refused(opened);
+            if refused.iter().any(SpaceRefused::not_admitted) {
+                return Err(SyncError::Refused(refused));
+            }
+        }
         if stuck.reopen(behind.as_ref()) && opened.reopen().await? {
             stuck = Stuck::default();
             continue;
@@ -563,19 +603,30 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
     })
 }
 
-/// The changes the relay refused, one entry per open space that has any. The code is that of the
-/// space's first refused change, the cause: once a relay refuses a space's genesis with
-/// `not_allowed`, it refuses every later change of the space with `unknown_space`.
+/// Whether all `behind` waits for is the relay's confirmation of this member's changes, on a
+/// connection that holds.
+fn only_unconfirmed(behind: &Behind) -> bool {
+    behind.connection == "connected" && behind.spaces.is_empty()
+}
+
+/// The changes the relay refused, one entry per open space that has any. The code is the cause:
+/// that of a genesis the relay did not admit, when there is one, otherwise that of the space's
+/// first refused change. Once a relay refuses a space's genesis with `not_allowed`, it refuses
+/// every later change of the space with `unknown_space`, and a genesis pushed again on a later
+/// connection is refused after those (NOC-984).
 fn refused(opened: &Opened) -> Vec<SpaceRefused> {
     opened
         .spaces()
         .iter()
         .filter_map(|(id, space)| {
             let refused = space.as_ref()?.status().current().refused;
-            let first = refused.first()?;
+            let cause = refused
+                .iter()
+                .find(|r| NOT_ADMITTED.contains(&r.code.as_str()))
+                .or(refused.first())?;
             Some(SpaceRefused {
                 space: *id,
-                code: first.code.clone(),
+                code: cause.code.clone(),
                 changes: refused.len() as u64,
             })
         })
