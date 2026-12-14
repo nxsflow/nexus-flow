@@ -78,6 +78,7 @@ use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
+use nexus_flow_store::memory::{self, CaughtUpError, Invited};
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::repo_root::{RepoRoot, RootError};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
@@ -120,6 +121,9 @@ pub enum Error {
     Open(InitError),
     /// Sync did not finish: no relay is set, the timeout passed, or the relay refused changes.
     Sync(SyncError),
+    /// An engine in memory did not catch up with its space: the member was removed, the relay
+    /// cannot be used, or the timeout passed (NXS-398).
+    CaughtUp(CaughtUpError),
     /// No `nexus-flow.toml` was found at or above the folder the factory's install was given.
     Root(RootError),
     /// Installing the factory's defaults, or writing `AGENTS.md` or `CLAUDE.md`, could not read
@@ -171,6 +175,7 @@ impl fmt::Display for Error {
             Error::Session(e) => e.fmt(f),
             Error::Open(e) => e.fmt(f),
             Error::Sync(e) => e.fmt(f),
+            Error::CaughtUp(e) => e.fmt(f),
             Error::Root(e) => e.fmt(f),
             Error::Install(e) => e.fmt(f),
             Error::Genesis(e) => e.fmt(f),
@@ -215,6 +220,12 @@ impl From<SessionVarError> for Error {
 impl From<InitError> for Error {
     fn from(e: InitError) -> Self {
         Error::Open(e)
+    }
+}
+
+impl From<CaughtUpError> for Error {
+    fn from(e: CaughtUpError) -> Self {
+        Error::CaughtUp(e)
     }
 }
 
@@ -376,7 +387,8 @@ pub fn set_relay_from_env(relay: &RelayUrl) -> Result<(), Error> {
 #[derive(Debug)]
 pub struct Engine {
     pub(crate) opened: Opened,
-    data: DataDir,
+    /// The data directory, which an engine in memory has not.
+    data: Option<DataDir>,
 }
 
 impl Engine {
@@ -419,11 +431,49 @@ impl Engine {
     /// spaces, and the same checkout. A session that is not running fails, and nothing is
     /// created.
     pub async fn as_session(self, session: SessionId) -> Result<Self, Error> {
-        let opened = self.opened.as_session(&self.data, session).await?;
+        let data = self.data.ok_or_else(|| InitError::Database {
+            message: "a database in memory runs as no session".to_owned(),
+        })?;
+        let opened = self.opened.as_session(&data, session).await?;
         Ok(Engine {
             opened,
-            data: self.data,
+            data: Some(data),
         })
+    }
+
+    /// Opens a member database in memory, for a browser, where the browser is the device
+    /// (NXS-398): a fresh member and account whose keys live in memory only and go with the
+    /// engine, no data directory and no checkout, so "on main" is `null`. It syncs through the
+    /// token-gated relay `url` gives before each connect, with a fresh token in its query string,
+    /// once [`Engine::caught_up`] first asks it to; it writes nothing, so it fetches no admission.
+    /// A person adds it with `nxs member add <invitation> --role app --fingerprint <fingerprint>`,
+    /// from [`Engine::invitation`].
+    pub async fn open_in_memory<U, UF>(url: U) -> Result<Self, Error>
+    where
+        U: Fn() -> UF + Send + Sync + 'static,
+        UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+    {
+        let relay = TokenRelay::new(url, |_identity| async { Err(RelayError::Unavailable) });
+        let opened = memory::open(relay).await?;
+        Ok(Engine { opened, data: None })
+    }
+
+    /// The invitation of the engine's member and its account's fingerprint, which a person passes
+    /// to `nxs member add --fingerprint` together.
+    pub async fn invitation(&self) -> Invited {
+        memory::invitation(&self.opened).await
+    }
+
+    /// Opens the space `space` by id, syncs, and waits until the space is held and nothing of it
+    /// is behind; it waits for the membership to arrive first. With `timeout`, a wait that
+    /// outlasts it fails with what is still behind. The reads then answer from that space, the
+    /// first one an engine in memory caught up with.
+    pub async fn caught_up(
+        &mut self,
+        space: SpaceId,
+        timeout: Option<Duration>,
+    ) -> Result<(), Error> {
+        Ok(memory::caught_up(&mut self.opened, space, timeout).await?)
     }
 
     /// The same engine, syncing through a token-gated relay (RFC 0001, "The library seam",
@@ -782,15 +832,15 @@ impl Engine {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    /// The data directory the engine's database is in.
-    pub(crate) fn data(&self) -> &DataDir {
-        &self.data
+    /// The data directory the engine's database is in; `None` for an engine in memory.
+    pub(crate) fn data(&self) -> Option<&DataDir> {
+        self.data.as_ref()
     }
 
     fn new(opened: Opened, options: Options) -> Self {
         Engine {
             opened,
-            data: options.data,
+            data: Some(options.data),
         }
     }
 }

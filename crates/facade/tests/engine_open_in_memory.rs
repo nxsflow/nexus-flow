@@ -24,7 +24,10 @@ fn an_in_memory_engine_gives_its_invitation_with_the_account_fingerprint() {
     let blocks: Vec<&str> = invited.fingerprint.split_whitespace().collect();
     assert_eq!(blocks.len(), 12, "twelve blocks: {}", invited.fingerprint);
     let again = block_on(engine.invitation());
-    assert_eq!(again, invited, "the same member until the engine is dropped");
+    assert_eq!(
+        again, invited,
+        "the same member until the engine is dropped"
+    );
     let other = block_on(Engine::open_in_memory(nowhere)).unwrap();
     assert_ne!(
         block_on(other.invitation()).fingerprint,

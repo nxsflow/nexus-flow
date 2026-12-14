@@ -72,6 +72,7 @@ pub use nexus_flow_store::members::prime_block::{
     PrimeBlock, PrimeMode, PrimeTickets, RoleFileError, RoleFileErrorCode,
 };
 pub use nexus_flow_store::members::{Member, MemberError, MemberKind, SessionRole, TicketRef};
+pub use nexus_flow_store::memory::{CaughtUpError, Invited};
 pub use nexus_flow_store::repo_root::RootError;
 pub use nexus_flow_store::requests::{
     Coordination, CoordinationError, Direction, NewRequest, NotARequestStatus, Repository, Request,
