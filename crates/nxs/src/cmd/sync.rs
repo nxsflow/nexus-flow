@@ -143,20 +143,40 @@ fn through(
     token: Option<Arc<RelayToken>>,
     args: SyncArgs,
 ) -> Result<Status, CliError> {
-    let engine = match &token {
-        Some(token) => {
-            let (url, admission) = (Arc::clone(token), Arc::clone(token));
-            block_on(engine.with_relay(
-                move || url.url(),
-                move |identity| admission.admission(identity),
-            ))?
-        }
-        None => engine,
-    };
+    let engine = relayed(engine, token.as_ref())?;
     wait(engine, args).map_err(|e| match &token {
         Some(token) if e.kind == Kind::Refused && token.other_identity() => other_identity(e),
         _ => e,
     })
+}
+
+/// `engine`, syncing through the relay function of `token` when there is one.
+fn relayed(engine: Engine, token: Option<&Arc<RelayToken>>) -> Result<Engine, CliError> {
+    let Some(token) = token else {
+        return Ok(engine);
+    };
+    let (url, admission) = (Arc::clone(token), Arc::clone(token));
+    Ok(block_on(engine.with_relay(
+        move || url.url(),
+        move |identity| admission.admission(identity),
+    ))?)
+}
+
+/// The engine of the session `NXS_SESSION` names, from the environment, syncing through its relay
+/// function when it is signed in to manufakt.io and its relay is the stage's, as `nxs session end`
+/// opens it (RFC 0011, "Reaching manufakt.io's relay"); `options` names the data directory of its
+/// sign-in file, and without it the session gets no token.
+pub(crate) fn session_engine(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    options: Option<&Options>,
+) -> Result<Engine, CliError> {
+    let token = match options {
+        Some(options) => session_relay_token(Arc::clone(host), options.clone())?,
+        None => None,
+    };
+    let engine = block_on(Engine::open(dir))?;
+    relayed(engine, token.as_ref())
 }
 
 /// A `refused` whose admission manufakt.io's backend refused with 409
