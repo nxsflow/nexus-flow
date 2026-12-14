@@ -186,3 +186,44 @@ fn undo_without_a_marker_or_a_run_to_undo_is_refused() {
         "{refused:?}"
     );
 }
+
+/// A complete run of the workspace, and this device's copy of it: another replica, never marked.
+fn complete_elsewhere(test: &str) -> (Repo, String) {
+    let repo = Repo::new(test, &log());
+    let moved = repo.migrate().unwrap();
+    marker::undo(&repo.v1.nxs()).unwrap();
+    repo.v1.write(
+        "replica.toml",
+        "site_id = 2\nprefix = \"k2p9\"\nreplica_uuid = \"another-replica\"\n",
+    );
+    (repo, moved.run)
+}
+
+#[test]
+fn undo_refuses_a_complete_run_of_a_v1_workspace_on_a_replica_without_a_marker() {
+    let (repo, id) = complete_elsewhere("unmarked-complete");
+
+    let refused = block_on(undo::undo(&repo.input(), DECIDED_BY)).unwrap_err();
+
+    assert!(
+        matches!(refused, undo::UndoError::Marker(marker::Error::NotMarked)),
+        "{refused:?}"
+    );
+    assert_eq!(state_of(&repo.device(), WORKSPACE, &id), "complete");
+}
+
+#[test]
+fn cli_undo_refuses_a_complete_run_of_a_v1_workspace_on_a_replica_without_a_marker() {
+    let (repo, id) = complete_elsewhere("unmarked-complete-cli");
+
+    let refused = cli_undo(&repo).unwrap_err();
+
+    assert!(
+        matches!(
+            refused,
+            CommandError::Undo(undo::UndoError::Marker(marker::Error::NotMarked))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(state_of(&repo.device(), WORKSPACE, &id), "complete");
+}
