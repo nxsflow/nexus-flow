@@ -766,3 +766,13 @@ jobs:
           node-version: "22"
       - name: Smoke test of the web package under Node
         run: node crates/browser/smoke.mjs target/browser-pkg
+      # The built package for manufakt.io, which pins a commit and takes the package from this
+      # run instead of building it itself; the checksums are in the log and in the artifact.
+      - name: Checksums of the web package
+        working-directory: target/browser-pkg
+        run: sha256sum nexus_flow_browser_bg.wasm nexus_flow_browser.js | tee SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nexus-flow-browser-pkg
+          path: target/browser-pkg
+          retention-days: 30
