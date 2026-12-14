@@ -62,6 +62,9 @@ pub enum Kind {
     /// The pairing request is no longer open: it lapsed, was withdrawn, or another device
     /// answered it (RFC 0001, "Pairing through the relay"; RFC 0011).
     PairingExpired,
+    /// Accepting or declining a pairing request needs a person at a terminal (RFC 0011, "The
+    /// person accepts").
+    TerminalRequired,
     /// This member may not do it, such as a member that is not an admin adding or removing one.
     Forbidden,
     /// What the command names does not exist, such as a member that is not one.
@@ -141,6 +144,7 @@ impl Kind {
             Kind::SignInDenied => "sign_in_denied",
             Kind::SignInExpired => "sign_in_expired",
             Kind::PairingExpired => "pairing_expired",
+            Kind::TerminalRequired => "terminal_required",
             Kind::Forbidden => "forbidden",
             Kind::NotFound => "not_found",
             Kind::NoFreeTag => "no_free_tag",
@@ -220,6 +224,15 @@ impl From<DataDirError> for CliError {
     fn from(e: DataDirError) -> Self {
         CliError {
             kind: Kind::Validation,
+            msg: e.to_string(),
+        }
+    }
+}
+
+impl From<PairingRequestsError> for CliError {
+    fn from(e: PairingRequestsError) -> Self {
+        CliError {
+            kind: pairing_requests_kind(&e),
             msg: e.to_string(),
         }
     }
@@ -350,7 +363,7 @@ fn session_kind(e: &SessionError) -> Kind {
 /// The account's pairing requests (RFC 0001, "Pairing through the relay"): a database that may
 /// follow no mailbox is `conflict`, a wrong word `validation`, a request no longer open
 /// `pairing_expired`.
-pub(crate) fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
+fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
     match e {
         PairingRequestsError::NotAllowed { .. } => Kind::Conflict,
         PairingRequestsError::WrongWord { .. } => Kind::Validation,

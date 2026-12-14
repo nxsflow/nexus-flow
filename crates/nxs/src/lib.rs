@@ -337,7 +337,8 @@ fn dispatch(
             cmd::account::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
         Command::Member(command) => {
-            cmd::member::run(dir, options, command).map(|r| (format.render(&r), 0))
+            let ask = cmd::session::Ask { person, stdin, out };
+            cmd::member::run(dir, options, command, ask).map(|r| (format.render(&r), 0))
         }
         Command::Device(command) => {
             cmd::device::run(dir, options, command).map(|r| (format.render(&r), 0))

@@ -303,7 +303,7 @@ fn end_asking(dir: &Path, timeout: Option<Duration>, ask: Ask<'_>) -> Result<Pri
 }
 
 /// The first line `stdin` holds, without reading past it; empty when it holds none.
-fn answer(stdin: &mut dyn Read) -> String {
+pub(crate) fn answer(stdin: &mut dyn Read) -> String {
     let mut line = Vec::new();
     let mut byte = [0u8; 1];
     while let Ok(1) = stdin.read(&mut byte) {
