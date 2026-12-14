@@ -285,7 +285,7 @@ async fn by_key(opened: &Opened, own: &SpaceId, key: &str) -> Result<Target, Tic
 /// What the database holds of a reference's target.
 enum State {
     /// The target, not deleted, in the collection a reference may name that holds it.
-    Ok(&'static str, Object),
+    Ok(&'static str, Box<Object>),
     /// No copy of the target's space.
     NotAccessible,
     /// A copy of the space, without the target.
@@ -298,7 +298,7 @@ async fn state(opened: &Opened, target: Target) -> Result<State, TicketError> {
     };
     for collection in [TICKETS, GOALS] {
         if let Some(object) = held(&space, collection, target.id).await? {
-            return Ok(State::Ok(collection, object));
+            return Ok(State::Ok(collection, Box::new(object)));
         }
     }
     Ok(State::Missing)
