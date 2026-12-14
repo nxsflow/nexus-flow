@@ -40,10 +40,7 @@ fn a_relay_without_the_accounts_mailbox_is_not_found_and_says_to_open_the_reques
 
     assert_eq!(err["kind"], "not_found", "{err}");
     assert!(
-        err["msg"]
-            .as_str()
-            .unwrap()
-            .contains("nxs member requests"),
+        err["msg"].as_str().unwrap().contains("nxs member requests"),
         "{err}"
     );
     let methods = s.fake.methods();

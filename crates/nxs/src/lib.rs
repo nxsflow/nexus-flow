@@ -324,6 +324,18 @@ fn dispatch(
         Command::Device(command) => {
             cmd::device::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
+        Command::Session(cmd::session::SessionCommand::RequestPairing { timeout }) => {
+            return match options().map_err(CliError::from).and_then(|options| {
+                cmd::session::request_pairing::run(dir, host, options, timeout, out)
+            }) {
+                Ok(()) => Outcome {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    code: 0,
+                },
+                Err(e) => e.outcome(format),
+            };
+        }
         Command::Session(command) => {
             let ask = cmd::session::Ask { person, stdin, out };
             cmd::session::run(dir, host, options, command, ask).map(|r| (format.render(&r), 0))

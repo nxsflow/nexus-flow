@@ -80,6 +80,14 @@ pub enum SessionCommand {
         /// The response `nxs member pair` printed (`ncdb-pair-…`).
         response: String,
     },
+    /// Ask the person's account to pair pm's session NXS_SESSION names, through the account's
+    /// mailbox at manufakt.io's relay; prints JSON lines, waiting and then paired.
+    RequestPairing {
+        /// How long to wait for a device of the account, in seconds; then the request is
+        /// withdrawn. Without it, the request waits until it lapses.
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
     /// Print the invitation of the session NXS_SESSION names again, as start or
     /// complete-pairing printed it.
     Invitation,
@@ -218,6 +226,9 @@ pub fn run(
             let paired: Printed = block_on(engine.session_complete_pairing(&response))?.into();
             Ok(paired.by(Verb::CompletePairing))
         }
+        // `nxs session request-pairing` writes lines as they come, so `dispatch` runs it with
+        // `request_pairing::run` and never passes it here.
+        SessionCommand::RequestPairing { .. } => unreachable!("dispatched on its own"),
         SessionCommand::Invitation => {
             require_session("invitation prints the invitation of")?;
             let engine = block_on(Engine::open(dir))?;
@@ -484,6 +495,8 @@ impl Render for Printed {
         }
     }
 }
+
+pub mod request_pairing;
 
 #[cfg(test)]
 mod tests;
