@@ -1,7 +1,8 @@
 //! Removing a member (RFC 0001, "Ending a session's member"): an admin removes it from every open
 //! space it is a member of. Its `spaceMember` record stays, so that who wrote what stays readable
 //! (RFC 0001, "Who decided"), and a member added again gets its record back with the new role.
-//! A remove that empties the session's ad-hoc space deletes every object in it (NXS-374).
+//! A remove that empties the session's ad-hoc space keeps it, its marker and records included,
+//! for the next session of that role (RFC 0011, "One ad-hoc space per role"; NXS-442).
 
 use std::fs;
 use std::path::PathBuf;
@@ -188,7 +189,7 @@ fn a_member_that_is_not_an_admin_is_refused_and_nothing_changes() {
 }
 
 #[test]
-fn a_remove_that_empties_the_ad_hoc_space_deletes_its_marker_and_records() {
+fn a_remove_that_empties_the_ad_hoc_space_keeps_it_with_its_marker_and_records() {
     let repo = Repo::new("member-remove-ad-hoc");
     let added = repo.add(&repo.agent("coder"), "coder");
     let spaces = repo.ad_hoc();
@@ -198,11 +199,11 @@ fn a_remove_that_empties_the_ad_hoc_space_deletes_its_marker_and_records() {
     let removed = repo.remove(&added.member).unwrap();
 
     assert_eq!(removed, added, "remove reports the member as it was");
-    assert!(repo.ad_hoc().is_empty(), "the ad-hoc space is still one");
-    assert_eq!(repo.objects(&space, "spaceKind", "byKind"), 0, "the marker");
+    assert_eq!(repo.ad_hoc(), vec![space], "the ad-hoc space is gone");
+    assert_eq!(repo.objects(&space, "spaceKind", "byKind"), 1, "the marker");
     assert_eq!(
         repo.objects(&space, "spaceMember", "byTag"),
-        0,
+        1,
         "the record"
     );
 }

@@ -10,6 +10,7 @@ mod owner;
 mod prime_block;
 mod remove;
 mod retag;
+mod reuse;
 mod role_file;
 mod roles;
 mod tagged;
