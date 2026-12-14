@@ -1606,6 +1606,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-flow-browser"
+version = "0.701.0"
+dependencies = [
+ "js-sys",
+ "nexus-flow-facade",
+ "serde",
+ "serde_json",
+ "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "nexus-flow-core"
 version = "0.701.0"
 dependencies = [

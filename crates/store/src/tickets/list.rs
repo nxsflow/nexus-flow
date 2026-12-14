@@ -181,7 +181,7 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         items.sort_by_key(|t| t.derived.focus_goal.as_ref().map(|g| g.position));
     }
     let cache = match me(held).await {
-        Ok(me) => opened.data().derived(&me.to_string()).ok(),
+        Ok(me) => opened.data().and_then(|d| d.derived(&me.to_string()).ok()),
         Err(_) => None,
     }
     .map(|dir| dir.join("pages"));

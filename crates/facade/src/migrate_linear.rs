@@ -66,7 +66,7 @@ impl Engine {
             .ok_or(LinearCommandError::NotAdmin)?;
         Ok(LinearCommand {
             dir,
-            data: self.data().clone(),
+            data: self.data().cloned().ok_or(LinearCommandError::NotAdmin)?,
             keys,
             snapshot: options.snapshot,
             tag: options.tag,

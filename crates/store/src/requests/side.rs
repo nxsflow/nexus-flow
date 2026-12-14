@@ -14,7 +14,6 @@ use super::repositories::{self, Record};
 use super::{CoordinationError, Repository, RequestError};
 use crate::config::Config;
 use crate::id::SpaceId;
-use crate::member_select::SessionFiles;
 use crate::members::record;
 use crate::opened::Opened;
 use crate::repo_root::RepoRoot;
@@ -84,10 +83,10 @@ impl Group<'_> {
 /// Refuses a database that runs as a role session, with its role from its record in the
 /// repository space, when that space is held.
 pub(super) async fn refuse_role_session(opened: &Opened) -> Result<(), RequestError> {
-    let Some(session) = opened.session() else {
+    if opened.session().is_none() {
         return Ok(());
-    };
-    if SessionFiles::of(opened.data(), session).is_agent() {
+    }
+    if opened.session_files().is_some_and(|files| files.is_agent()) {
         return Ok(());
     }
     let mut role = None;

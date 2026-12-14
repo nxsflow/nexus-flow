@@ -725,8 +725,8 @@ jobs:
         run: cargo xtask deps audit
 
   # The browser build of the seam (NXS-398): `nexus-flow-facade` builds for wasm32-unknown-unknown,
-  # for manufakt.io's web app, with no warnings. A build only, of its own, beside the gates above;
-  # the smoke test in a browser comes with the browser open. clang builds the SDK's SQLite for wasm32.
+  # for manufakt.io's web app, with no warnings, and so does the browser package on it, which a
+  # smoke test then opens. clang builds the SDK's SQLite for wasm32.
   wasm-build:
     name: wasm32 build
     needs: lint
@@ -746,3 +746,33 @@ jobs:
           CC_wasm32_unknown_unknown: clang
           RUSTFLAGS: -D warnings
         run: cargo build --locked -p nexus-flow-facade --target wasm32-unknown-unknown
+      # The browser package manufakt.io loads in a Dedicated Worker (NXS-398, slice (b)): built
+      # as wasm-pack builds it for `--target web`, with the wasm-bindgen CLI at the version the
+      # lockfile pins, then opened in memory under Node, which reads its invitation and an empty
+      # board (`crates/browser/smoke.mjs`).
+      - name: Build nexus-flow-browser for wasm32
+        env:
+          CC_wasm32_unknown_unknown: clang
+          RUSTFLAGS: -D warnings
+        run: cargo build --locked --release -p nexus-flow-browser --target wasm32-unknown-unknown
+      - name: Install wasm-bindgen-cli 0.2.130
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Generate the web package
+        run: >-
+          wasm-bindgen --target web --out-dir target/browser-pkg
+          target/wasm32-unknown-unknown/release/nexus_flow_browser.wasm
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Smoke test of the web package under Node
+        run: node crates/browser/smoke.mjs target/browser-pkg
+      # The built package for manufakt.io, which pins a commit and takes the package from this
+      # run instead of building it itself; the checksums are in the log and in the artifact.
+      - name: Checksums of the web package
+        working-directory: target/browser-pkg
+        run: sha256sum nexus_flow_browser_bg.wasm nexus_flow_browser.js | tee SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nexus-flow-browser-pkg
+          path: target/browser-pkg
+          retention-days: 30

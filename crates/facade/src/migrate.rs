@@ -82,7 +82,10 @@ impl Engine {
             .ok_or(Error::Migrate(CommandError::NotAdmin))?;
         Ok(Command {
             dir,
-            data: self.data().clone(),
+            data: self
+                .data()
+                .cloned()
+                .ok_or(Error::Migrate(CommandError::NotAdmin))?,
             keys,
             from: options.from,
             now: time::now(),
