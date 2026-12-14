@@ -1,0 +1,27 @@
+[package]
+name = "nexus-flow-browser"
+version.workspace = true
+edition = "2021"
+description = "The browser package of nexus-flow's seam for manufakt.io (NXS-398): a member database in memory in a Dedicated Worker, which syncs one space and reads its tickets, read-only"
+publish = false
+
+# A cdylib for wasm-pack (`wasm-pack build crates/browser --target web`), and an rlib so that the
+# JSON shapes and the state are tested natively.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# It reaches nexus-flow only through the seam (RFC 0001, "The library seam"), as every embedder
+# does, and computes no nexus-flow rule itself: the derived state comes from the store.
+[dependencies]
+nexus-flow-facade = { path = "../facade" }
+serde.workspace = true
+serde_json.workspace = true
+
+# The bindings for the worker, at the versions the SDK pins for wasm32, so the lockfile gains no
+# second copy. tokio only for its `sync` Mutex, which needs no runtime: a sync and a read of the
+# same engine take turns.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { version = "=0.3.107", default-features = false, features = ["std"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["sync"] }
+wasm-bindgen = { version = "=0.2.130", default-features = false, features = ["std"] }
+wasm-bindgen-futures = { version = "=0.4.80", default-features = false, features = ["std"] }
