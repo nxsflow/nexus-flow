@@ -30,6 +30,8 @@ pub struct Setup {
     pub session: String,
     pub fake: Manufaktio,
     pub host: Arc<FakeHost>,
+    /// The request `nxs session start --role pm --pairing` printed.
+    pub pairing_request: String,
     /// The gate in front of the stages' relay, when the fake has one.
     pub gate: Option<Arc<Gate>>,
     _relay: Option<Arc<Relay>>,
@@ -57,6 +59,7 @@ impl Setup {
         let pairing = ["session", "start", "--role", "pm", "--pairing"];
         let started = ok(&run(&host, &base, &repo, None, &pairing));
         let session = started["session"].as_str().unwrap().to_owned();
+        let pairing_request = started["pairing_request"].as_str().unwrap().to_owned();
         let (gate, relay) = relay.unzip();
         Setup {
             base,
@@ -64,6 +67,7 @@ impl Setup {
             session,
             fake,
             host,
+            pairing_request,
             gate,
             _relay: relay,
         }

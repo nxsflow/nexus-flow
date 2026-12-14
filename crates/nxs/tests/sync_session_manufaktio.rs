@@ -21,6 +21,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use common::{json, stdout};
+use nxs::manufaktio::session::SessionSignIn;
 use session_sign_in::{env, error, ok, Setup};
 
 /// A session signed in to the staging stage, whose relay is the fake's gate.
@@ -176,4 +177,24 @@ fn a_session_that_syncs_elsewhere_has_no_sign_in_and_gets_no_token() {
     assert!(set["sign_in"].is_null(), "{set}");
     assert!(set["signed_in_until"].is_null(), "{set}");
     assert!(token_bearers(&s).is_empty(), "a token was asked for");
+}
+
+#[test]
+fn a_401_after_another_process_refreshed_takes_its_token_without_a_second_refresh() {
+    let _env = env();
+    let s = signed_in("sync-session-manufaktio-refreshed");
+    let rejected = access_token(&s);
+    let sign_in = SessionSignIn::in_folder(&s.folder());
+
+    let first = sign_in
+        .refreshed(s.host.as_ref(), "staging", &rejected)
+        .unwrap();
+    let second = sign_in
+        .refreshed(s.host.as_ref(), "staging", &rejected)
+        .unwrap();
+
+    assert_ne!(first, rejected);
+    assert_eq!(second, first, "the second process refreshed again");
+    assert_eq!(s.fake.token_requests_of("refresh_token").len(), 1);
+    assert_eq!(access_token(&s), first);
 }
