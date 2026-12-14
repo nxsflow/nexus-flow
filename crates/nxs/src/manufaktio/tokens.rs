@@ -2,6 +2,10 @@
 //! key store, the access token only in this process's memory. A backend call that answers 401
 //! renews the access token with the refresh token and is tried once more; a refresh token the
 //! broker refuses, or none in the key store, means the person must sign in again.
+//!
+//! [`Bearer`] is what the relay function needs of a sign-in: calls to the stage's backend with its
+//! access token. A device's is [`Signed`]; a session's, from its sign-in file, is
+//! [`super::session_tokens::SessionSigned`] (RFC 0011, "Reaching manufakt.io's relay").
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -34,6 +38,24 @@ impl fmt::Display for CallError {
             CallError::KeyStore(e) => e.fmt(f),
             CallError::Backend(e) => e.fmt(f),
         }
+    }
+}
+
+/// A sign-in to one stage that calls the stage's backend with its access token.
+pub trait Bearer: Send + Sync {
+    /// The stage it is signed in to.
+    fn stage(&self) -> &Stage;
+    /// Calls `method` at the backend, renewing the access token once on a 401.
+    fn call(&self, method: &str, params: Option<Value>) -> Result<Value, CallError>;
+}
+
+impl Bearer for Signed {
+    fn stage(&self) -> &Stage {
+        Signed::stage(self)
+    }
+
+    fn call(&self, method: &str, params: Option<Value>) -> Result<Value, CallError> {
+        Signed::call(self, method, params)
     }
 }
 
