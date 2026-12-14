@@ -80,6 +80,7 @@ use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
 use nexus_flow_store::memory::{self, CaughtUpError, Invited};
 use nexus_flow_store::opened::{self, Opened};
+use nexus_flow_store::pairing_requests::PairingRequestsError;
 use nexus_flow_store::repo_root::{RepoRoot, RootError};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
 use nexus_flow_store::session::{self, Ended, PairingStarted, SessionError, Started};
@@ -159,6 +160,8 @@ pub enum Error {
     Pairing(SessionError),
     /// A device could not join an account, or not be paired.
     DeviceJoin(DeviceJoinError),
+    /// The account's pairing requests could not be followed, or one not be answered.
+    PairingRequests(PairingRequestsError),
     /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
     /// or the reviews are not the forge's list of reviews.
     MergeGateInput(InputError),
@@ -190,6 +193,7 @@ impl fmt::Display for Error {
             Error::GenesisText(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
+            Error::PairingRequests(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
             #[cfg(not(target_arch = "wasm32"))]
             Error::Migrate(e) => e.fmt(f),
@@ -265,6 +269,15 @@ impl From<SessionError> for Error {
     }
 }
 
+impl From<PairingRequestsError> for Error {
+    fn from(e: PairingRequestsError) -> Self {
+        match e {
+            PairingRequestsError::Sync(e) => Error::from(e),
+            e => Error::PairingRequests(e),
+        }
+    }
+}
+
 impl From<DeviceJoinError> for Error {
     fn from(e: DeviceJoinError) -> Self {
         match e {
@@ -334,8 +347,25 @@ pub fn record_sign_in(options: &Options, sign_in: SignIn) -> Result<(), Error> {
     Ok(sync::record_sign_in(&options.data, sign_in)?)
 }
 
+/// Records what a renewal of the running session `session`'s relay token found, in its folder in
+/// the data directory `options` names, so `Engine::sync_status` reports it as the session's
+/// `sign_in` without the network (RFC 0011, "Reaching manufakt.io's relay"). A session that is not
+/// signed in to manufakt.io keeps its settings as they are; one that is not running is refused.
+pub fn record_session_sign_in(
+    options: &Options,
+    session: &SessionId,
+    sign_in: SignIn,
+) -> Result<(), Error> {
+    Ok(sync::record_session_sign_in(
+        &options.data,
+        session,
+        sign_in,
+    )?)
+}
+
 /// Sets the relay the running session `session`'s member syncs through, in its folder in the data
-/// directory `options` names; the device's relay is left alone. An engine opened on the session
+/// directory `options` names; the device's relay is left alone. A relay other than the one it had
+/// leaves the session with no sign-in to manufakt.io. An engine opened on the session
 /// afterwards syncs through it. A session that is not running is refused, naming it, and nothing
 /// is written.
 pub fn set_session_relay(

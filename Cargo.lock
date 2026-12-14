@@ -1679,6 +1679,7 @@ dependencies = [
  "nocentraldb",
  "pulldown-cmark",
  "serde_yaml",
+ "tokio",
  "toml",
  "wasm-bindgen",
  "wasm-bindgen-futures",

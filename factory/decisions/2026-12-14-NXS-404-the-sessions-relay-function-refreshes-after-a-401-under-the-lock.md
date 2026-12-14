@@ -1,0 +1,6 @@
+# 2026-12-14 · NXS-404 · The session's relay function refreshes after a 401 under the lock, and a sign-in of another stage is SignInRequired
+
+- Decided by: coder on NXS-404
+- Why: RFC 0011 has a 401 refresh once and try again, through the session's serialized refresh. The refresh after a 401 takes the lock on `sign-in.lock` and reads `sign-in.keys` again: when another process already put a newer access token with 60 seconds left there, it uses that one, and refreshes only when the file still holds the token the backend refused, so the session still refreshes once per access token. A second 401 is `SignInRequired`, as on a device. A session whose `member.toml` names a stage whose relay it syncs through, but whose `sign-in.keys` holds no sign-in or one of another stage, gets no token: its relay function answers `SignInRequired`, so `nxs sync` fails at once with `sign_in_required` instead of waiting out its timeout.
+- Instead of: refreshing on every 401 whatever the file holds, which could present a refresh token another process had already rotated and revoke the chain; giving such a session no relay function, which would connect without a token and time out.
+- Topics: sync, manufaktio, sessions, errors

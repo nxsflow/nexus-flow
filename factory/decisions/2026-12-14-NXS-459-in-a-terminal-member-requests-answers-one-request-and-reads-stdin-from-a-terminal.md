@@ -1,0 +1,6 @@
+# 2026-12-14 · NXS-459 · In a terminal, nxs member requests answers one request, and only when stdin and stdout are terminals
+
+- Decided by: coder on NXS-459 (two-way door, in RFC 0001 "Pairing through the relay" and RFC 0011 "The person accepts")
+- Why: the RFCs have the command ask for one request at a time and print one `{member, kind, fingerprint, state}` when it ends. It shows the open requests oldest first, one at a time, with the kind, the fingerprint as digits and both times; an empty line skips a request, and the first one the person types two words for is accepted, after which the command ends. With `--decline` it lists them numbered and declines the one whose number the person types; an empty line declines none. When nothing is answered, or nothing is open, it prints the list. It asks only when stdout is a terminal, `--json` is not given, and stdin is a terminal as well, so an answer piped into stdin never confirms who joins the account; `nxs session end --discard-refused` keeps asking on stdout alone.
+- Instead of: answering every open request in one run; accepting by flags, which the SDK's positions, picked anew per list, do not allow; asking on stdout alone, which reads an answer from a pipe.
+- Topics: pairing, cli, security

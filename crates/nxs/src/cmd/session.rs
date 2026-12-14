@@ -54,6 +54,7 @@ use serde::Serialize;
 use crate::block_on::block_on;
 use crate::cmd::pretty::{fields, short};
 use crate::cmd::sign_in_device;
+use crate::cmd::sync::session_engine;
 use crate::error::{CliError, Kind};
 use crate::manufaktio::Host;
 use crate::output::{Render, Style};
@@ -103,6 +104,9 @@ pub enum SessionCommand {
 pub struct Ask<'a> {
     /// Whether a person reads the output in a terminal and can be asked.
     pub person: bool,
+    /// Whether what the person types comes from a terminal, as `nxs member requests` needs to
+    /// accept or decline (RFC 0011, "The person accepts").
+    pub typed: bool,
     /// Where the person's answer comes from.
     pub stdin: &'a mut dyn Read,
     /// Where the question goes, before the command's output.
@@ -229,10 +233,11 @@ pub fn run(
             ..
         } => {
             require_session("end ends")?;
-            let engine = block_on(Engine::open(dir))?;
-            let revocation = options()
-                .ok()
-                .and_then(|options| sign_in_device::session_revocation(host.as_ref(), &options));
+            let options = options().ok();
+            let engine = session_engine(dir, &host, options.as_ref())?;
+            let revocation = options
+                .as_ref()
+                .and_then(|options| sign_in_device::session_revocation(host.as_ref(), options));
             let timeout = timeout.map(Duration::from_secs);
             let ended: Printed = block_on(engine.session_end(timeout))?.into();
             if let Some(revocation) = revocation {
@@ -252,14 +257,16 @@ pub fn run(
                     msg: "nxs session end --discard-refused drops the session's refused changes for good, so it asks first; with --json or without a terminal it cannot ask, and needs --yes as well".to_owned(),
                 });
             }
-            let revocation = options()
-                .ok()
-                .and_then(|options| sign_in_device::session_revocation(host.as_ref(), &options));
+            let options = options().ok();
+            let revocation = options
+                .as_ref()
+                .and_then(|options| sign_in_device::session_revocation(host.as_ref(), options));
+            let open = || session_engine(dir, &host, options.as_ref());
             let timeout = timeout.map(Duration::from_secs);
             let ended = if yes {
-                end_dropping(dir, timeout)
+                end_dropping(&open, timeout)
             } else {
-                end_asking(dir, timeout, ask)
+                end_asking(&open, timeout, ask)
             }?;
             if let Some(revocation) = revocation {
                 revocation.revoke();
@@ -270,8 +277,8 @@ pub fn run(
 }
 
 /// Ends the session, dropping the changes its relay refused, and prints them.
-fn end_dropping(dir: &Path, timeout: Option<Duration>) -> Result<Printed, CliError> {
-    let engine = block_on(Engine::open(dir))?;
+fn end_dropping(open: &Open<'_>, timeout: Option<Duration>) -> Result<Printed, CliError> {
+    let engine = open()?;
     Ok(dropping(block_on(
         engine.session_end_dropping_refused(timeout),
     )?))
@@ -279,8 +286,12 @@ fn end_dropping(dir: &Path, timeout: Option<Duration>) -> Result<Printed, CliErr
 
 /// Ends the session, and when its relay refused some of its writes, shows them to the person and
 /// drops them only once the person answers `yes`; any other answer keeps the session, refused.
-fn end_asking(dir: &Path, timeout: Option<Duration>, ask: Ask<'_>) -> Result<Printed, CliError> {
-    let engine = block_on(Engine::open(dir))?;
+fn end_asking(
+    open: &Open<'_>,
+    timeout: Option<Duration>,
+    ask: Ask<'_>,
+) -> Result<Printed, CliError> {
+    let engine = open()?;
     let refused = match block_on(engine.session_end(timeout)) {
         Ok(ended) => return Ok(dropping(ended)),
         Err(e @ Error::SessionEnd(SessionError::Refused { .. })) => e,
@@ -299,11 +310,14 @@ fn end_asking(dir: &Path, timeout: Option<Duration>, ask: Ask<'_>) -> Result<Pri
     if asked.is_err() || answer(ask.stdin).trim() != "yes" {
         return Err(refused.into());
     }
-    end_dropping(dir, timeout)
+    end_dropping(open, timeout)
 }
 
+/// Opens the session's engine, through its relay function when it is signed in to manufakt.io.
+type Open<'a> = dyn Fn() -> Result<Engine, CliError> + 'a;
+
 /// The first line `stdin` holds, without reading past it; empty when it holds none.
-fn answer(stdin: &mut dyn Read) -> String {
+pub(crate) fn answer(stdin: &mut dyn Read) -> String {
     let mut line = Vec::new();
     let mut byte = [0u8; 1];
     while let Ok(1) = stdin.read(&mut byte) {
