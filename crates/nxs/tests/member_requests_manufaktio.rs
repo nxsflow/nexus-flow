@@ -118,7 +118,10 @@ fn ok(out: Outcome) -> serde_json::Value {
 fn a_signed_in_device_lists_and_accepts_a_sessions_pairing_through_the_stages_relay() {
     let device = SignedDevice::new("member-requests-manufaktio");
     let settings = fs::read_to_string(device.base.join("data").join("device.toml")).unwrap();
-    assert!(!settings.contains("relay"), "no relay of its own: {settings}");
+    assert!(
+        !settings.contains("relay"),
+        "no relay of its own: {settings}"
+    );
     // Following the requests once puts the account's mailbox record at the relay.
     assert_eq!(
         ok(device.nxs(&["member", "requests"])),
