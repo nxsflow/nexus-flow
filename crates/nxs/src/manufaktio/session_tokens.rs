@@ -49,9 +49,9 @@ impl Bearer for SessionSigned {
             .sign_in
             .refreshed(self.host.as_ref(), &self.stage.name, &access)?;
         match backend::call(&self.stage, &access, method, params) {
-            Err(BackendError::Status(401, _)) => Err(CallError::SignInRequired(
-                "manufakt.io's backend refused the session's renewed sign-in".to_owned(),
-            )),
+            Err(BackendError::Status(401, _)) => Err(CallError::SignInRequired(format!(
+                "manufakt.io's backend answered 401 to {method} again after the session's sign-in was renewed"
+            ))),
             other => other.map_err(CallError::Backend),
         }
     }

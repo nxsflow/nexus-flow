@@ -88,6 +88,12 @@ fn a_relay_token_refused_with_403_fails_the_session_s_sync_at_once_with_sign_in_
     let err = error(&s.session(&["sync", "--timeout", "60"]));
 
     assert_eq!(err["kind"], "sign_in_required", "{err}");
+    // NXS-503: the message names the status and the method that answered it.
+    let msg = err["msg"].as_str().unwrap();
+    assert!(
+        msg.contains("403") && msg.contains("relayApi.token"),
+        "{msg}"
+    );
     assert!(started.elapsed() < Duration::from_secs(30));
     let status = ok(&s.session(&["sync", "--status"]));
     assert_eq!(status["sign_in"], "required");
@@ -133,8 +139,32 @@ fn a_refresh_the_broker_refuses_fails_the_session_s_sync_with_sign_in_required()
     let err = error(&s.session(&["sync", "--timeout", "60"]));
 
     assert_eq!(err["kind"], "sign_in_required", "{err}");
+    // NXS-503: the message names the broker's refusal and its reason.
+    let msg = err["msg"].as_str().unwrap();
+    assert!(
+        msg.contains("the broker refused") && msg.contains("invalid_grant"),
+        "{msg}"
+    );
     let status = ok(&s.session(&["sync", "--status"]));
     assert_eq!(status["sign_in"], "required");
+}
+
+/// NXS-503: a backend that answers `relayApi.token` with 401 again after the session's access
+/// token was refreshed fails the sync with `sign_in_required`, whose message names the second 401.
+#[test]
+fn a_second_401_after_the_session_s_refresh_names_the_status_and_the_method() {
+    let _env = env();
+    let s = signed_in("sync-session-manufaktio-401-twice");
+    s.fake.state.lock().unwrap().token_status = Some(401);
+
+    let err = error(&s.session(&["sync", "--timeout", "60"]));
+
+    assert_eq!(err["kind"], "sign_in_required", "{err}");
+    let msg = err["msg"].as_str().unwrap();
+    assert!(
+        msg.contains("401") && msg.contains("relayApi.token") && msg.contains("renewed"),
+        "{msg}"
+    );
 }
 
 #[test]

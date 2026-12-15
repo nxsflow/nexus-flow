@@ -7,12 +7,14 @@
 //! access token its key store's refresh token renews ([`Signed`]), a session with the one its
 //! sign-in file holds ([`SessionSigned`]); the function is the same.
 //!
-//! A 403 from `relayApi.token`, a refresh the broker refuses, or no sign-in (no refresh token in
-//! the key store, no sign-in file, or a session's sign-in to another stage) means the person must
-//! sign in again: the function answers `SignInRequired`, and it records `sign_in = "required"` in
-//! the member's settings, `device.toml` or the session's `member.toml`, so `nxs sync --status`
-//! reports it without the network. A 503, a 500 or an unreachable backend answers `Unavailable`,
-//! which the SDK tries again after its backoff.
+//! A 403 from `relayApi.token`, a second 401 after a renewal, a refresh the broker refuses, or no
+//! sign-in (no refresh token in the key store, no sign-in file, or a session's sign-in to another
+//! stage) means the person must sign in again: the function answers `SignInRequired` with the
+//! reason, which names the cause (NXS-503), and it records `sign_in = "required"` in the member's
+//! settings, `device.toml` or the session's `member.toml`, so `nxs sync --status` reports it
+//! without the network. A key store that cannot be read answers `KeyStore` with the key store's
+//! reason and records nothing: signing in again does not fix it. A 503, a 500 or an unreachable
+//! backend answers `Unavailable`, which the SDK tries again after its backoff.
 //!
 //! A 409 `RelayAdmissionOtherIdentity` from `relayApi.admission` means the backend knows another
 //! account of the person: the space stays refused, and the token remembers it, so `nxs sync`'s
@@ -42,6 +44,12 @@ use super::{Host, Stage};
 
 /// The name of the backend's 409 for an admission of a second account of the person.
 const OTHER_IDENTITY: &str = "RelayAdmissionOtherIdentity";
+
+/// The backend's method that gives a relay token.
+const TOKEN: &str = "relayApi.token";
+
+/// The backend's method that gives an admission.
+const ADMISSION: &str = "relayApi.admission";
 
 /// How long before its end a relay token is no longer used, in milliseconds.
 const MARGIN_MS: u64 = 60_000;
@@ -107,13 +115,13 @@ impl RelayToken {
         off_thread(move || {
             let answer = token
                 .signed
-                .call("relayApi.admission", Some(json!({ "identity": identity })))
+                .call(ADMISSION, Some(json!({ "identity": identity })))
                 .map_err(|e| {
                     if matches!(&e, CallError::Backend(BackendError::Status(409, name)) if name == OTHER_IDENTITY)
                     {
                         token.other_identity.store(true, Ordering::Relaxed);
                     }
-                    lapse(e)
+                    lapse(ADMISSION, e)
                 })?;
             answer["admission"]
                 .as_str()
@@ -131,8 +139,8 @@ impl RelayToken {
         let answer = self.token();
         let sign_in = match &answer {
             Ok(_) => Some(SignIn::SignedIn),
-            Err(RelayError::SignInRequired) => Some(SignIn::Required),
-            Err(RelayError::Unavailable) => None,
+            Err(RelayError::SignInRequired(_)) => Some(SignIn::Required),
+            Err(RelayError::KeyStore(_) | RelayError::Unavailable) => None,
         };
         if let Some(sign_in) = sign_in {
             (self.record)(sign_in);
@@ -153,7 +161,7 @@ impl RelayToken {
                 return Ok(token);
             }
         }
-        let answer = self.signed.call("relayApi.token", None).map_err(lapse)?;
+        let answer = self.signed.call(TOKEN, None).map_err(|e| lapse(TOKEN, e))?;
         let token = answer["accessToken"]
             .as_str()
             .ok_or(RelayError::Unavailable)?
@@ -169,11 +177,15 @@ fn fresh(ends: u64, now: u64) -> bool {
     now.saturating_add(MARGIN_MS) < ends
 }
 
-/// What a failed call means for the relay: sign in again, or try again later.
-fn lapse(e: CallError) -> RelayError {
+/// What a failed call of `method` means for the relay: sign in again, mend the key store, or try
+/// again later. The reason names the cause (NXS-503).
+fn lapse(method: &str, e: CallError) -> RelayError {
     match e {
-        CallError::SignInRequired(_) | CallError::KeyStore(_) => RelayError::SignInRequired,
-        CallError::Backend(BackendError::Status(403, _)) => RelayError::SignInRequired,
+        CallError::SignInRequired(why) => RelayError::SignInRequired(why),
+        CallError::KeyStore(e) => RelayError::KeyStore(e.to_string()),
+        CallError::Backend(BackendError::Status(403, name)) => RelayError::SignInRequired(format!(
+            "manufakt.io's backend answered 403 {name} to {method}"
+        )),
         CallError::Unavailable(_) | CallError::Backend(_) => RelayError::Unavailable,
     }
 }

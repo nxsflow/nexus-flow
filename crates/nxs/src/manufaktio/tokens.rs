@@ -110,9 +110,9 @@ impl Signed {
         }
         let access = self.renew()?;
         match backend::call(&self.stage, &access, method, params) {
-            Err(BackendError::Status(401, _)) => Err(CallError::SignInRequired(
-                "manufakt.io's backend refused the renewed sign-in".to_owned(),
-            )),
+            Err(BackendError::Status(401, _)) => Err(CallError::SignInRequired(format!(
+                "manufakt.io's backend answered 401 to {method} again after the sign-in was renewed"
+            ))),
             other => other.map_err(CallError::Backend),
         }
     }

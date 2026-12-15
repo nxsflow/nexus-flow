@@ -115,7 +115,11 @@ fn a_session_whose_relay_function_needs_a_sign_in_fails_the_sync_at_once() {
     let device = block_on(Engine::open_with(&repo, setup)).unwrap();
     let session = block_on(device.as_session(started.session)).unwrap();
     let mut session = block_on(session.with_relay(
-        || std::future::ready(Err::<String, _>(RelayError::SignInRequired)),
+        || {
+            std::future::ready(Err::<String, _>(RelayError::SignInRequired(
+                "the broker refused the sign-in (invalid_grant)".to_owned(),
+            )))
+        },
         |_: String| std::future::ready(Err::<String, _>(RelayError::Unavailable)),
     ))
     .unwrap();
@@ -123,9 +127,10 @@ fn a_session_whose_relay_function_needs_a_sign_in_fails_the_sync_at_once() {
     let err = block_on(session.sync(Some(Duration::from_secs(60)))).unwrap_err();
 
     assert!(
-        matches!(err, Error::Sync(SyncError::SignInRequired)),
+        matches!(err, Error::Sync(SyncError::SignInRequired { .. })),
         "{err:?}"
     );
+    assert!(err.to_string().contains("invalid_grant"), "{err}");
     assert!(begun.elapsed() < Duration::from_secs(30));
     fs::remove_dir_all(&base).unwrap();
 }

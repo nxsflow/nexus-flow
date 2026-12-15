@@ -8,8 +8,9 @@
 //!
 //! When the backend refuses the token with 403, or the broker refuses the refresh token, `nxs sync`
 //! fails at once with `sign_in_required`, and `nxs sync --status` then reports `sign_in:
-//! "required"` without the network. A 503 is tried again by the SDK's backoff. A relay other than
-//! the stage's gets no token.
+//! "required"` without the network; the message names which cause ended the sync (NXS-503). A
+//! key store that cannot be read is `no_key_store` instead, since signing in again cannot fix it.
+//! A 503 is tried again by the SDK's backoff. A relay other than the stage's gets no token.
 
 mod common;
 #[path = "common/manufaktio.rs"]
@@ -18,6 +19,7 @@ mod manufaktio;
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,6 +37,14 @@ fn nxs(host: &Arc<FakeHost>, base: &Path, dir: &Path, args: &[&str]) -> Outcome 
     let argv = std::iter::once("nxs").chain(args.iter().copied());
     let host: Arc<dyn nxs::manufaktio::Host> = host.clone();
     nxs::run_hosted(host, argv, dir, || Ok(options(&data)))
+}
+
+/// The message of the error `out` printed.
+fn message(out: &Outcome) -> String {
+    json(out)["error"]["msg"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// A repository with its space, on a device signed in to the fake's staging stage, whose relay
@@ -115,6 +125,12 @@ fn a_relay_token_the_backend_refuses_with_403_fails_the_sync_at_once_with_sign_i
         stdout(&out)
     );
     assert!(stdout(&out).contains("nxs sign-in"), "{}", stdout(&out));
+    // NXS-503: the message names the cause, the status and the method that answered it.
+    assert_eq!(
+        message(&out),
+        "the sign-in to the relay's backend is gone (manufakt.io's backend answered 403 \
+         RelayTokenRefused to relayApi.token), so no relay token can be had: run nxs sign-in again"
+    );
     assert!(started.elapsed() < Duration::from_secs(30));
     let status = nxs(&s.host, &s.base, &s.repo, &["sync", "--status"]);
     assert_eq!(json(&status)["sign_in"], "required");
@@ -162,8 +178,89 @@ fn a_refresh_token_the_broker_refuses_fails_the_sync_with_sign_in_required() {
         "{}",
         stdout(&out)
     );
+    // NXS-503: the message names the broker's refusal and its reason.
+    let msg = message(&out);
+    assert!(
+        msg.contains("the broker refused") && msg.contains("invalid_grant"),
+        "{msg}"
+    );
     let status = nxs(&s.host, &s.base, &s.repo, &["sync", "--status"]);
     assert_eq!(json(&status)["sign_in"], "required");
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
+/// NXS-503: a backend that answers `relayApi.token` with 401 again after the access token was
+/// renewed fails the sync with `sign_in_required`, whose message names the second 401.
+#[test]
+fn a_second_401_after_a_renewal_names_the_status_and_the_method() {
+    let s = signed_in("sync-manufaktio-401-twice");
+    s.fake.state.lock().unwrap().token_status = Some(401);
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "60"]);
+
+    assert_eq!(
+        json(&out)["error"]["kind"],
+        "sign_in_required",
+        "{}",
+        stdout(&out)
+    );
+    let msg = message(&out);
+    assert!(
+        msg.contains("401") && msg.contains("relayApi.token") && msg.contains("renewed"),
+        "{msg}"
+    );
+    assert!(msg.contains("run nxs sign-in again"), "{msg}");
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
+/// NXS-503: a device whose key store holds no refresh token for the stage fails the sync with
+/// `sign_in_required`, whose message names the stage it is not signed in to.
+#[test]
+fn no_refresh_token_for_the_stage_names_the_stage() {
+    let s = signed_in("sync-manufaktio-no-refresh-token");
+    s.host.keys.lock().unwrap().clear();
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "60"]);
+
+    assert_eq!(
+        json(&out)["error"]["kind"],
+        "sign_in_required",
+        "{}",
+        stdout(&out)
+    );
+    let msg = message(&out);
+    assert!(
+        msg.contains("not signed in to manufakt.io's staging stage"),
+        "{msg}"
+    );
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
+/// NXS-503: a key store that cannot be read is not a lapsed sign-in, since signing in again
+/// cannot fix it: the sync fails at once with `no_key_store`, whose message carries the key
+/// store's reason, and the sign-in is not recorded as required.
+#[test]
+fn a_key_store_that_cannot_be_read_fails_the_sync_with_no_key_store_not_sign_in_required() {
+    let s = signed_in("sync-manufaktio-key-store");
+    s.host.no_key_store.store(true, Ordering::SeqCst);
+    let started = Instant::now();
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "60"]);
+
+    assert_eq!(
+        json(&out)["error"]["kind"],
+        "no_key_store",
+        "{}",
+        stdout(&out)
+    );
+    assert_eq!(
+        message(&out),
+        "the platform's key store, where nxs keeps the sign-in's refresh token, cannot be reached: \
+         no key store in this test, so no relay token can be had"
+    );
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let status = nxs(&s.host, &s.base, &s.repo, &["sync", "--status"]);
+    assert_eq!(json(&status)["sign_in"], "signed_in");
     fs::remove_dir_all(&s.base).unwrap();
 }
 
