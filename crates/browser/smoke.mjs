@@ -30,7 +30,27 @@ const refused = await engine.tickets("not a space id").then(
 );
 assert.equal(refused?.kind, "other");
 
+// A sync that cannot reach its relay reports what it waits on after each turn (NXS-509), and a
+// close ends it.
+const statuses = [];
+const waiting = engine
+  .sync({
+    spaceId: "00112233445566778899aabbccddeeff",
+    relayUrl: "ws://127.0.0.1:9",
+    relayToken: async () => "t",
+    onStatus: (status) => statuses.push(status),
+  })
+  .then(() => null, (e) => e);
+while (statuses.length === 0) await new Promise((r) => setTimeout(r, 50));
+assert.deepEqual(Object.keys(statuses[0]).sort(), [
+  "behind", "connection", "error", "errorTurns", "held", "initialSyncComplete", "lastError",
+  "spaceId", "unconfirmed",
+]);
+assert.equal(statuses[0].spaceId, "00112233445566778899aabbccddeeff");
+assert.equal(statuses[0].held, false, "nothing held without a relay");
+
 await engine.close();
+assert.equal((await waiting)?.kind, "other", "a close ends a waiting sync");
 const closed = await engine
   .sync({ spaceId: "00112233445566778899aabbccddeeff", relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" })
   .then(() => null, (e) => e);
