@@ -23,6 +23,13 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # tar unpack it without a C dependency, sha2 and minisign-verify are its two fail-closed gates, toml
 # holds the chosen channel, and ulid mints the install's machine id.
 ureq = "2"
+# The trust of that client (NXS-514): webpki-roots, as ureq has it, and the certificates of
+# `SSL_CERT_FILE` or the platform's store, so a proxy that re-terminates TLS with its own CA is
+# trusted. rustls stays on ring, with the features ureq already turns on, and every version is one
+# Cargo.lock already resolves, so the lockfile gains only edges.
+rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+webpki-roots = "0.26"
+rustls-native-certs = "0.8"
 flate2 = "1"
 tar = "0.4"
 sha2 = "0.10"

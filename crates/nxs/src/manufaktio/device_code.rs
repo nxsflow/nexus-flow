@@ -72,7 +72,7 @@ pub fn authorize(
         ("resource", stage.resource.as_str()),
         ("session_name", session_name),
     ];
-    match ureq::post(endpoint).send_form(&form) {
+    match crate::http::client().post(endpoint).send_form(&form) {
         Ok(response) => super::json(response).map_err(BrokerError::Unreachable),
         Err(ureq::Error::Status(400 | 401, response)) => {
             let body: serde_json::Value = super::json(response).unwrap_or_default();

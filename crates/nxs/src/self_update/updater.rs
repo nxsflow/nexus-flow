@@ -82,7 +82,7 @@ impl Updater {
         let agent = install::agent();
         let url = format!("{}/updater", self.base_url.trim_end_matches('/'));
         let answer = install::get(
-            &agent,
+            agent,
             &url,
             &[
                 ("channel", channel.as_str()),
@@ -128,7 +128,7 @@ impl Updater {
                 expected: self.base_url.clone(),
             });
         }
-        let tarball = install::download(&agent, &offer.url)?;
+        let tarball = install::download(agent, &offer.url)?;
         verify::verify_artifact(&tarball, &offer.sha256, &offer.signature, Some(public_key))?;
         let binary = install::extract(&tarball, BINARY)?;
         install::replace(&self.install_dir.join(BINARY), &binary)?;

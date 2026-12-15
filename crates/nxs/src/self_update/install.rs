@@ -5,7 +5,8 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::time::Duration;
+
+use crate::http::Client;
 
 use super::UpdateError;
 
@@ -21,19 +22,16 @@ const MAX_TARBALL_BYTES: u64 = 100 * 1024 * 1024;
 /// The most the unpacked `nxs` may hold, against a decompression bomb.
 const MAX_BINARY_BYTES: u64 = 512 * 1024 * 1024;
 
-/// An HTTP client with finite timeouts, so a hung origin never wedges `nxs`. It reads no proxy
-/// from the environment.
-pub fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout(Duration::from_secs(60))
-        .build()
+/// The HTTP client every call of `nxs` shares, with finite timeouts and the environment's proxy
+/// ([`crate::http`]).
+pub fn agent() -> &'static Client {
+    crate::http::client()
 }
 
 /// `GET url` with `query`; `Ok(None)` on HTTP 204, the body on any other success, capped at
 /// `max` bytes.
 pub fn get(
-    agent: &ureq::Agent,
+    agent: &Client,
     url: &str,
     query: &[(&str, &str)],
     max: Option<u64>,
@@ -65,7 +63,7 @@ pub fn get(
 }
 
 /// Downloads the release tarball at `url`.
-pub fn download(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, UpdateError> {
+pub fn download(agent: &Client, url: &str) -> Result<Vec<u8>, UpdateError> {
     get(agent, url, &[], Some(MAX_TARBALL_BYTES))?
         .ok_or_else(|| UpdateError::Http(format!("{url} returned no release")))
 }
