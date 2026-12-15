@@ -110,6 +110,51 @@ fn sync_gets_relay_tokens_from_the_backend_and_syncs_through_the_token_gated_rel
 }
 
 #[test]
+fn relay_api_admission_sends_its_argument_as_the_positional_argument_list() {
+    // NXS-506: manufakt.io's backend reads `params` as the argument list, so
+    // `relayApi.admission({identity})` goes on the wire as `"params":[{"identity":"<hex>"}]`, and
+    // a call with no argument (`relayApi.token`) sends no `params`.
+    let s = signed_in("sync-manufaktio-admission-params");
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "30"]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let requests = s.fake.state.lock().unwrap().requests.clone();
+    let admission = requests
+        .iter()
+        .find(|r| r["method"] == "relayApi.admission")
+        .expect("a relayApi.admission call");
+    let identity = admission["params"][0]["identity"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        identity.len() == 64
+            && identity
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "the identity is 64 lowercase hex digits"
+    );
+    assert_eq!(
+        *admission,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "relayApi.admission",
+            "params": [{"identity": identity}],
+        })
+    );
+    let token = requests
+        .iter()
+        .find(|r| r["method"] == "relayApi.token")
+        .expect("a relayApi.token call");
+    assert_eq!(
+        *token,
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "relayApi.token"})
+    );
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
+#[test]
 fn a_relay_token_the_backend_refuses_with_403_fails_the_sync_at_once_with_sign_in_required() {
     let s = signed_in("sync-manufaktio-403");
     s.fake.state.lock().unwrap().token_status = Some(403);
@@ -389,7 +434,7 @@ fn a_backend_call_that_answers_401_renews_the_access_token_and_is_tried_once_mor
     let host: Arc<dyn nxs::manufaktio::Host> = s.host.clone();
     let signed = Signed::signed_in(host, stage, endpoints, "expired".to_owned());
 
-    let answer = signed.call("relayApi.accountIdentity", None).unwrap();
+    let answer = signed.call("relayApi.accountIdentity", &[]).unwrap();
 
     assert_eq!(answer["known"], false);
     let calls = s.fake.state.lock().unwrap().calls.clone();

@@ -46,7 +46,7 @@ pub trait Bearer: Send + Sync {
     /// The stage it is signed in to.
     fn stage(&self) -> &Stage;
     /// Calls `method` at the backend, renewing the access token once on a 401.
-    fn call(&self, method: &str, params: Option<Value>) -> Result<Value, CallError>;
+    fn call(&self, method: &str, args: &[Value]) -> Result<Value, CallError>;
 }
 
 impl Bearer for Signed {
@@ -54,8 +54,8 @@ impl Bearer for Signed {
         Signed::stage(self)
     }
 
-    fn call(&self, method: &str, params: Option<Value>) -> Result<Value, CallError> {
-        Signed::call(self, method, params)
+    fn call(&self, method: &str, args: &[Value]) -> Result<Value, CallError> {
+        Signed::call(self, method, args)
     }
 }
 
@@ -98,18 +98,18 @@ impl Signed {
     }
 
     /// Calls `method` at the backend, renewing the access token once on a 401.
-    pub fn call(&self, method: &str, params: Option<Value>) -> Result<Value, CallError> {
+    pub fn call(&self, method: &str, args: &[Value]) -> Result<Value, CallError> {
         let cached = self.access.lock().unwrap().clone();
         let access = match cached {
             Some(access) => access,
             None => self.renew()?,
         };
-        match backend::call(&self.stage, &access, method, params.clone()) {
+        match backend::call(&self.stage, &access, method, args) {
             Err(BackendError::Status(401, _)) => {}
             other => return other.map_err(CallError::Backend),
         }
         let access = self.renew()?;
-        match backend::call(&self.stage, &access, method, params) {
+        match backend::call(&self.stage, &access, method, args) {
             Err(BackendError::Status(401, _)) => Err(CallError::SignInRequired(format!(
                 "manufakt.io's backend answered 401 to {method} again after the sign-in was renewed"
             ))),

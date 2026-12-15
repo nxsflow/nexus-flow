@@ -30,16 +30,21 @@ impl fmt::Display for BackendError {
     }
 }
 
-/// Calls `method` with `params` at `stage`'s backend as the holder of `access`.
+/// Calls `method` with the arguments `args` at `stage`'s backend as the holder of `access`.
+///
+/// manufakt.io's backend (an @aws-blocks ApiNamespace) reads `params` as the positional argument
+/// list, so `args` goes on the wire as the array `params` (NXS-506): the call
+/// `relayApi.admission({identity})` is `"params":[{"identity":"<hex>"}]`. A call without
+/// arguments sends no `params`.
 pub fn call(
     stage: &Stage,
     access: &str,
     method: &str,
-    params: Option<Value>,
+    args: &[Value],
 ) -> Result<Value, BackendError> {
     let mut request = json!({"jsonrpc": "2.0", "id": 1, "method": method});
-    if let Some(params) = params {
-        request["params"] = params;
+    if !args.is_empty() {
+        request["params"] = Value::Array(args.to_vec());
     }
     let answer: Value = match ureq::post(&stage.backend)
         .set("Authorization", &format!("Bearer {access}"))

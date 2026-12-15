@@ -147,7 +147,7 @@ impl RelayToken {
         off_thread(move || {
             let answer = token
                 .signed
-                .call(ADMISSION, Some(json!({ "identity": identity })));
+                .call(ADMISSION, &[json!({ "identity": identity })]);
             let admission = match &answer {
                 Ok(answer) => answer["admission"].as_str().map(str::to_owned),
                 Err(_) => None,
@@ -203,7 +203,7 @@ impl RelayToken {
                 return Ok(token);
             }
         }
-        let answer = self.signed.call(TOKEN, None).map_err(|e| lapse(TOKEN, e))?;
+        let answer = self.signed.call(TOKEN, &[]).map_err(|e| lapse(TOKEN, e))?;
         let token = answer["accessToken"]
             .as_str()
             .ok_or(RelayError::Unavailable)?

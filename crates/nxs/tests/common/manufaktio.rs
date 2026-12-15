@@ -62,6 +62,8 @@ pub struct State {
     pub token_requests: Vec<BTreeMap<String, String>>,
     /// Every backend call: its method and the bearer token it carried.
     pub calls: Vec<(String, String)>,
+    /// Every backend call's JSON-RPC request, as nxs sent it.
+    pub requests: Vec<Value>,
     pub revoked: Vec<String>,
     /// Whether the revocation endpoint answers 503 and revokes nothing.
     pub revoke_down: bool,
@@ -123,6 +125,7 @@ impl Manufaktio {
             authorize: Vec::new(),
             token_requests: Vec::new(),
             calls: Vec::new(),
+            requests: Vec::new(),
             revoked: Vec::new(),
             revoke_down: false,
             revocations: Vec::new(),
@@ -526,6 +529,7 @@ fn backend(
     let bearer = request.bearer.clone().unwrap_or_default();
     let mut state = state.lock().unwrap();
     state.calls.push((method.clone(), bearer.clone()));
+    state.requests.push(call.clone());
     let error = |status: u16, name: &str| {
         Response::json(
             status,
@@ -556,6 +560,9 @@ fn backend(
                 .as_millis() as u64;
             json!({"accessToken": token, "expiresAt": now + state.token_lifetime_ms})
         }
+        "relayApi.admission" if !is_identity(&input(&call)["identity"]) => {
+            return error(400, "InvalidRelayAdmissionInput");
+        }
         "relayApi.admission" if state.admission_error.is_some() => {
             let (status, name) = state.admission_error.unwrap();
             return error(status, name);
@@ -564,7 +571,8 @@ fn backend(
             json!({"admission": state.admission_text.unwrap()})
         }
         "relayApi.admission" => {
-            let identity = call["params"]["identity"].as_str().unwrap_or_default();
+            let input = input(&call);
+            let identity = input["identity"].as_str().unwrap_or_default();
             match relay.map(|(_, relay)| relay.admission(identity)) {
                 Some(Ok(admission)) => json!({"admission": admission}),
                 _ => return error(409, "RelayAdmissionOtherIdentity"),
@@ -573,6 +581,26 @@ fn backend(
         _ => return error(404, "MethodNotFound"),
     };
     Response::json(200, json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+/// The first argument of a call, read the way manufakt.io's backend (an @aws-blocks
+/// ApiNamespace) reads `params`: as the positional argument list, `args = Array.isArray(params) ?
+/// params : Object.values(params)`, so an object's values are the arguments.
+fn input(call: &Value) -> Value {
+    match &call["params"] {
+        Value::Array(args) => args.first().cloned().unwrap_or(Value::Null),
+        Value::Object(fields) => fields.values().next().cloned().unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
+/// Whether `identity` is an account's identity: 64 lowercase hex digits.
+fn is_identity(identity: &Value) -> bool {
+    identity.as_str().is_some_and(|i| {
+        i.len() == 64
+            && i.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
 }
 
 fn read(stream: &mut TcpStream) -> io::Result<Request> {

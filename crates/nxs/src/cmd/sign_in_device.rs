@@ -202,7 +202,7 @@ pub fn wait(
         &stage,
         &tokens.access_token,
         "relayApi.accountIdentity",
-        None,
+        &[],
     )
     .ok()
     .and_then(|answer| sign_in::known(&answer).ok().flatten());
