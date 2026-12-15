@@ -4,7 +4,7 @@
 //! ```ts
 //! openInMemory(): Promise<BrowserEngine>
 //! engine.invitation(): { invitation: string; fingerprint: string }
-//! engine.sync({ spaceId, relayUrl, relayToken: () => Promise<string> }): Promise<void>
+//! engine.sync({ spaceId, relayUrl, relayToken: () => Promise<string>, onStatus?: (status) => void }): Promise<void>
 //! engine.tickets(spaceId): Promise<{ projects: { id, key, title, tickets }[]; unassigned }>
 //! engine.onChange((spaceId) => void): () => void
 //! engine.close(): Promise<void>
@@ -17,6 +17,13 @@
 //! meanwhile answers from what the database holds. `relayToken` is called before each
 //! connection; its token goes into the relay URL as `access_token`, and a token it fails to give
 //! makes `sync` reject with `relay`.
+//!
+//! `onStatus`, when given, is called after each turn that ended with the space not caught up yet
+//! (NXS-509), with what the sync still waits on: `{ spaceId, connection, error, held,
+//! initialSyncComplete, behind, unconfirmed, lastError, errorTurns }` ([`crate::Status`]). An
+//! error the SDK reports in several turns of the sync keeps `lastError` set and counts up
+//! `errorTurns`, also across the turns between, which report no error while the SDK reconnects.
+//! A callback that throws does not stop the sync.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -33,7 +40,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{future_to_promise, JsFuture};
 
-use crate::{board, failure, other, relay_url, Board, Failure};
+use crate::{board, failure, other, relay_url, Board, Failure, Turns};
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
 const TURN: Duration = Duration::from_millis(250);
@@ -129,7 +136,12 @@ impl Inner {
         }
     }
 
-    async fn sync(&self, space: SpaceId, relay: Relay) -> Result<(), JsValue> {
+    async fn sync(
+        &self,
+        space: SpaceId,
+        relay: Relay,
+        on_status: Option<Function>,
+    ) -> Result<(), JsValue> {
         if let Some(read) = *self.space.borrow() {
             if read != space {
                 return Err(rejected(other(
@@ -138,12 +150,19 @@ impl Inner {
             }
         }
         RELAYS.with(|r| r.borrow_mut().insert(self.id, relay));
+        let mut turns = Turns::default();
         loop {
             let mut guard = self.engine.lock().await;
             let engine = guard.as_mut().ok_or_else(closed)?;
             match engine.caught_up(space, Some(TURN)).await {
                 Ok(()) => break,
-                Err(Error::CaughtUp(CaughtUpError::TimedOut(_))) => continue,
+                Err(Error::CaughtUp(CaughtUpError::TimedOut(behind))) => {
+                    drop(guard);
+                    let status = turns.turn(&behind);
+                    if let Some(on_status) = &on_status {
+                        let _ = on_status.call1(&JsValue::UNDEFINED, &js(&status));
+                    }
+                }
                 Err(error) => return Err(rejected(failure(&error))),
             }
         }
@@ -166,6 +185,45 @@ impl Inner {
         Ok(())
     }
 }
+
+#[wasm_bindgen(typescript_custom_section)]
+const SYNC_TYPES: &str = r#"
+/** What `sync` waits on after a turn the space is not caught up yet (NXS-509). */
+export interface SyncStatus {
+  /** The space the sync waits for; null when the report names none. */
+  spaceId: string | null;
+  /** The relay connection. */
+  connection: "connected" | "connecting" | "offline" | "paused" | "none" | "unknown";
+  /**
+   * The SDK's sync error at the end of this turn, by its code; cleared on each new connection.
+   * Some connections end without any code, such as one whose download of a large entry failed:
+   * the connection then cycles with `error` null.
+   */
+  error: string | null;
+  /** Whether the database holds any of the space yet: it does once the membership arrived. */
+  held: boolean;
+  /** Whether a pull reached the relay's head since the database opened. */
+  initialSyncComplete: boolean;
+  /** Relay positions of the space heard of but not folded yet. */
+  behind: number;
+  /** This member's changes the relay has not confirmed. */
+  unconfirmed: number;
+  /** The last error any turn of this sync reported, kept while later turns report none. */
+  lastError: string | null;
+  /** In how many turns of this sync `lastError` was reported. */
+  errorTurns: number;
+}
+
+/** The options of `sync`. */
+export interface SyncOptions {
+  spaceId: string;
+  relayUrl: string;
+  /** Called before each connection; its token goes into the relay URL as `access_token`. */
+  relayToken: () => Promise<string>;
+  /** Called after each turn the space is not caught up yet, with what the sync waits on. */
+  onStatus?: (status: SyncStatus) => void;
+}
+"#;
 
 /// A member database in memory, open in this worker.
 #[wasm_bindgen]
@@ -226,8 +284,12 @@ impl BrowserEngine {
 
     /// One sync of the space `spaceId` through the relay `relayUrl`, with a token from
     /// `relayToken()` per connection: resolves once the membership arrived and the space is
-    /// caught up.
-    pub fn sync(&self, options: JsValue) -> Promise {
+    /// caught up. `onStatus(status)`, when given, is called after each turn the space is not
+    /// caught up yet, with what the sync waits on.
+    pub fn sync(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "SyncOptions")] options: JsValue,
+    ) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let space = space_id(field(&options, "spaceId")?.as_string())?;
@@ -237,7 +299,15 @@ impl BrowserEngine {
             let token: Function = field(&options, "relayToken")?
                 .dyn_into()
                 .map_err(|_| rejected(other("relayToken is no function")))?;
-            inner.sync(space, Relay { url, token }).await?;
+            let on_status = match field(&options, "onStatus")? {
+                status if status.is_undefined() || status.is_null() => None,
+                status => Some(
+                    status
+                        .dyn_into::<Function>()
+                        .map_err(|_| rejected(other("onStatus is no function")))?,
+                ),
+            };
+            inner.sync(space, Relay { url, token }, on_status).await?;
             Ok(JsValue::UNDEFINED)
         })
     }

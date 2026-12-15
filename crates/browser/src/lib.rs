@@ -7,11 +7,12 @@
 //!
 //! This module holds what the bindings (`wasm`, on wasm32 only) answer, so it is tested
 //! natively: the board [`board`] shapes from the tickets the seam lists, each ticket's [`state`],
-//! the relay URL with its token ([`relay_url`]), and the error a promise rejects with
-//! ([`failure`]). Every value comes from the seam; the state reads the derived state the store
+//! the relay URL with its token ([`relay_url`]), the error a promise rejects with
+//! ([`failure`]), and what `sync` reports after each turn the space is not caught up yet
+//! ([`Turns`], NXS-509). Every value comes from the seam; the state reads the derived state the store
 //! computed and computes none of its own.
 
-use nexus_flow_facade::{CaughtUpError, Error, Ticket};
+use nexus_flow_facade::{Behind, CaughtUpError, Error, Ticket};
 use serde::Serialize;
 
 #[cfg(target_arch = "wasm32")]
@@ -161,5 +162,65 @@ pub fn other(message: &str) -> Failure {
     Failure {
         kind: "other",
         message: message.to_owned(),
+    }
+}
+
+/// What `sync`'s `onStatus` callback gets after each turn the space is not caught up yet: what
+/// the seam's wait reported as still behind, so the page can show why the sync waits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    /// The space the sync waits for; `null` when the report names none.
+    pub space_id: Option<String>,
+    /// The relay connection: `connected`, `connecting`, `offline`, `paused` or `none`.
+    pub connection: &'static str,
+    /// The SDK's sync error at the end of this turn, by its code; never content. The SDK clears
+    /// it on each new connection, and some of its connections end without any code, such as one
+    /// whose download of a large entry failed: the connection then cycles with `error` null.
+    pub error: Option<String>,
+    /// Whether the database holds any of the space yet: it does once the membership arrived.
+    pub held: bool,
+    /// Whether a pull reached the relay's head since the database opened.
+    pub initial_sync_complete: bool,
+    /// How many relay positions of the space the member heard of but has not folded.
+    pub behind: u64,
+    /// This member's changes the relay has not confirmed.
+    pub unconfirmed: u64,
+    /// The last error any turn of this sync reported, kept while later turns report none.
+    pub last_error: Option<String>,
+    /// In how many turns of this sync `last_error` was reported since another error replaced it.
+    pub error_turns: u32,
+}
+
+/// The turns of one sync: makes each turn's [`Status`], counting an error that comes back.
+#[derive(Debug, Default)]
+pub struct Turns {
+    last_error: Option<String>,
+    error_turns: u32,
+}
+
+impl Turns {
+    /// The status of a turn that ended with `behind` still to wait for.
+    pub fn turn(&mut self, behind: &Behind) -> Status {
+        if let Some(error) = &behind.error {
+            if self.last_error.as_ref() == Some(error) {
+                self.error_turns += 1;
+            } else {
+                self.last_error = Some(error.clone());
+                self.error_turns = 1;
+            }
+        }
+        let space = behind.spaces.first();
+        Status {
+            space_id: space.map(|s| s.space.to_string()),
+            connection: behind.connection,
+            error: behind.error.clone(),
+            held: space.is_some_and(|s| s.held),
+            initial_sync_complete: space.is_some_and(|s| s.initial_sync_complete),
+            behind: space.map_or(0, |s| s.behind),
+            unconfirmed: behind.unconfirmed,
+            last_error: self.last_error.clone(),
+            error_turns: self.error_turns,
+        }
     }
 }
