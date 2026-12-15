@@ -37,18 +37,18 @@ impl Bearer for SessionSigned {
         &self.stage
     }
 
-    fn call(&self, method: &str, params: Option<Value>) -> Result<Value, CallError> {
+    fn call(&self, method: &str, args: &[Value]) -> Result<Value, CallError> {
         let access = self
             .sign_in
             .access_token_of(self.host.as_ref(), &self.stage.name)?;
-        match backend::call(&self.stage, &access, method, params.clone()) {
+        match backend::call(&self.stage, &access, method, args) {
             Err(BackendError::Status(401, _)) => {}
             other => return other.map_err(CallError::Backend),
         }
         let access = self
             .sign_in
             .refreshed(self.host.as_ref(), &self.stage.name, &access)?;
-        match backend::call(&self.stage, &access, method, params) {
+        match backend::call(&self.stage, &access, method, args) {
             Err(BackendError::Status(401, _)) => Err(CallError::SignInRequired(format!(
                 "manufakt.io's backend answered 401 to {method} again after the session's sign-in was renewed"
             ))),

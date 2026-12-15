@@ -597,7 +597,9 @@ fn input(call: &Value) -> Value {
 /// Whether `identity` is an account's identity: 64 lowercase hex digits.
 fn is_identity(identity: &Value) -> bool {
     identity.as_str().is_some_and(|i| {
-        i.len() == 64 && i.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        i.len() == 64
+            && i.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     })
 }
 

@@ -124,7 +124,9 @@ fn relay_api_admission_sends_its_argument_as_the_positional_argument_list() {
         .iter()
         .find(|r| r["method"] == "relayApi.admission")
         .expect("a relayApi.admission call");
-    let identity = admission["params"][0]["identity"].as_str().unwrap_or_default();
+    let identity = admission["params"][0]["identity"]
+        .as_str()
+        .unwrap_or_default();
     assert!(
         identity.len() == 64
             && identity
@@ -432,7 +434,7 @@ fn a_backend_call_that_answers_401_renews_the_access_token_and_is_tried_once_mor
     let host: Arc<dyn nxs::manufaktio::Host> = s.host.clone();
     let signed = Signed::signed_in(host, stage, endpoints, "expired".to_owned());
 
-    let answer = signed.call("relayApi.accountIdentity", None).unwrap();
+    let answer = signed.call("relayApi.accountIdentity", &[]).unwrap();
 
     assert_eq!(answer["known"], false);
     let calls = s.fake.state.lock().unwrap().calls.clone();

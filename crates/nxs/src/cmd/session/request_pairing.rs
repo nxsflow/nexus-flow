@@ -159,7 +159,7 @@ fn account_identity(host: &Arc<dyn Host>, files: &SessionFiles) -> Result<String
         SessionSignIn::in_folder(&files.folder),
     );
     let answer = signed
-        .call("relayApi.accountIdentity", None)
+        .call("relayApi.accountIdentity", &[])
         .map_err(|e| match e {
             CallError::SignInRequired(why) => required(&why),
             other => CliError {

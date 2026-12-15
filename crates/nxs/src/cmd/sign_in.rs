@@ -140,7 +140,7 @@ fn browser(
         tokens.access_token,
     );
     let known = signed
-        .call("relayApi.accountIdentity", None)
+        .call("relayApi.accountIdentity", &[])
         .map_err(unreadable)
         .and_then(|answer| known(&answer))?;
     host.keep_refresh_token(&stage.name, &refresh)
