@@ -7,6 +7,7 @@
 //! engine.sync({ spaceId, relayUrl, relayToken: () => Promise<string>, onStatus?: (status) => void }): Promise<void>
 //! engine.tickets(spaceId): Promise<{ projects: { id, key, title, tickets }[]; unassigned }>
 //! engine.onChange((spaceId) => void): () => void
+//! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null }[]>
 //! engine.close(): Promise<void>
 //! ```
 //!
@@ -24,6 +25,11 @@
 //! error the SDK reports in several turns of the sync keeps `lastError` set and counts up
 //! `errorTurns`, also across the turns between, which report no error while the SDK reconnects.
 //! A callback that throws does not stop the sync.
+//!
+//! `spaces()` lists the spaces the database holds that a page reads (NXS-522): those of
+//! nexus-flow's model its member is a member of, without its own account space. `relayUrl` is the
+//! relay URL the page last gave `sync`, without the token, or `null` before a sync: the database
+//! syncs every space through that one relay.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -40,7 +46,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{future_to_promise, JsFuture};
 
-use crate::{board, failure, other, relay_url, Board, Failure, Turns};
+use crate::{board, failure, other, relay_url, spaces, Board, Failure, Held, Turns};
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
 const TURN: Duration = Duration::from_millis(250);
@@ -136,6 +142,15 @@ impl Inner {
         }
     }
 
+    /// The spaces the database holds, each with the relay the engine syncs through.
+    async fn spaces(&self) -> Result<Vec<Held>, JsValue> {
+        let guard = self.engine.lock().await;
+        let engine = guard.as_ref().ok_or_else(closed)?;
+        let held = engine.spaces().await.map_err(|e| rejected(failure(&e)))?;
+        let relay = RELAYS.with(|r| r.borrow().get(&self.id).map(|relay| relay.url.clone()));
+        Ok(spaces(&held, relay.as_deref()))
+    }
+
     async fn sync(
         &self,
         space: SpaceId,
@@ -212,6 +227,13 @@ export interface SyncStatus {
   lastError: string | null;
   /** In how many turns of this sync `lastError` was reported. */
   errorTurns: number;
+}
+
+/** A space `spaces()` lists (NXS-522). */
+export interface HeldSpace {
+  spaceId: string;
+  /** The relay URL the page last gave `sync`, without the token; null before a sync. */
+  relayUrl: string | null;
 }
 
 /** The options of `sync`. */
@@ -320,6 +342,15 @@ impl BrowserEngine {
             let space = space_id(Some(space))?;
             Ok(js(&inner.board(space).await?))
         })
+    }
+
+    /// The spaces the database holds that a page reads: `[{ spaceId, relayUrl }]`, in the order
+    /// of their ids, without the member's own account space. `relayUrl` is the relay URL the page
+    /// last gave `sync`, without the token; `null` before a sync.
+    #[wasm_bindgen(unchecked_return_type = "Promise<HeldSpace[]>")]
+    pub fn spaces(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move { Ok(js(&inner.spaces().await?)) })
     }
 
     /// Calls `listener(spaceId)` after each sync that changed what `tickets()` answers; returns

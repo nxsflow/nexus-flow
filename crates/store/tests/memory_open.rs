@@ -91,6 +91,11 @@ fn an_in_memory_member_added_as_app_syncs_the_space_and_reads_its_tickets() {
     let invited = block_on(memory::invitation(&browser));
     assert!(!invited.invitation.is_empty());
     assert!(!invited.fingerprint.is_empty());
+    assert_eq!(
+        block_on(memory::spaces(&browser)).unwrap(),
+        Vec::<SpaceId>::new(),
+        "a fresh member holds no space a page shows: its own account space is not listed"
+    );
 
     let early = block_on(memory::caught_up(
         &mut browser,
@@ -117,6 +122,11 @@ fn an_in_memory_member_added_as_app_syncs_the_space_and_reads_its_tickets() {
     block_on(sync::sync(&repo, &device, keys(&device), WAIT)).unwrap();
 
     block_on(memory::caught_up(&mut browser, space, WAIT)).expect("caught up");
+    assert_eq!(
+        block_on(memory::spaces(&browser)).unwrap(),
+        vec![space],
+        "the space it was added to and caught up with"
+    );
     let read = block_on(tickets::list(
         browser_on(&browser, space),
         TicketQuery::default(),

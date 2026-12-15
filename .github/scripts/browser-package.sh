@@ -83,7 +83,17 @@ import init, { openInMemory } from "$NAME";
 
 await init();
 const engine = await openInMemory();
+const { invitation, fingerprint } = engine.invitation();
+// nxs member add <invitation> --role app --fingerprint <fingerprint>, on the person's device
+await engine.sync({ spaceId, relayUrl, relayToken: async () => token });
+const board = await engine.tickets(spaceId);
+const spaces = await engine.spaces(); // [{ spaceId, relayUrl }]
 \`\`\`
+
+\`spaces()\` lists the spaces the database holds, without the member's own account space, each
+with the relay URL the page last gave \`sync\` (without the token), or \`null\` before a sync.
+The database lives in memory: its keys and data go with the worker, and a reload needs a new
+pairing.
 
 \`SHA256SUMS\` holds the sha256 of every file of code and types in this package
 (\`sha256sum -c SHA256SUMS\`). Licensed under Apache-2.0.

@@ -2,7 +2,8 @@
 //! database in memory, with a fresh identity whose invitation and account fingerprint a person
 //! passes to `nxs member add --role app`; `Engine::caught_up` syncs one space by id and waits for
 //! the membership to arrive first, and the tickets read answers from what it holds. The full
-//! round through a relay is the store's `memory_open.rs`.
+//! round through a relay is the store's `memory_open.rs`. `Engine::spaces` lists the spaces it
+//! holds (NXS-522): none for a fresh one.
 
 mod common;
 
@@ -52,5 +53,15 @@ fn caught_up_waits_for_the_membership_and_times_out_without_it() {
     assert!(
         matches!(read, Err(Error::Ticket(_))),
         "a space not held reads as not held: {read:?}"
+    );
+}
+
+#[test]
+fn a_fresh_in_memory_engine_holds_no_space() {
+    let engine = block_on(Engine::open_in_memory(nowhere)).unwrap();
+    assert_eq!(
+        block_on(engine.spaces()).unwrap(),
+        Vec::<SpaceId>::new(),
+        "its own account space is no space a page shows"
     );
 }
