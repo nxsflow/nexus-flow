@@ -516,6 +516,13 @@ impl Engine {
         memory::invitation(&self.opened).await
     }
 
+    /// The spaces the engine's database holds that a page reads (NXS-522), in the order of their
+    /// ids: those of nexus-flow's model its member is a member of. Its own account space is not
+    /// listed, nor a space it is still joining or was removed from.
+    pub async fn spaces(&self) -> Result<Vec<SpaceId>, Error> {
+        Ok(memory::spaces(&self.opened).await?)
+    }
+
     /// Opens the space `space` by id, syncs, and waits until the space is held and nothing of it
     /// is behind; it waits for the membership to arrive first. With `timeout`, a wait that
     /// outlasts it fails with what is still behind. The reads then answer from that space, the

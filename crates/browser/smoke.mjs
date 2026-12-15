@@ -1,6 +1,6 @@
 // The browser package's smoke test (NXS-398): loads the web package wasm-bindgen generated for
-// `--target web`, opens a member database in memory, and reads its invitation and the board of
-// a space it does not hold yet. Node stands in for the worker: the in-memory open needs no OPFS
+// `--target web`, opens a member database in memory, and reads its invitation, the spaces it
+// holds (none yet; NXS-522) and the board of a space it does not hold yet. Node stands in for the worker: the in-memory open needs no OPFS
 // and no relay. Usage: node crates/browser/smoke.mjs <package dir>
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -15,6 +15,8 @@ const engine = await pkg.openInMemory();
 const { invitation, fingerprint } = engine.invitation();
 assert.ok(invitation.length > 0, "an invitation");
 assert.equal(fingerprint.split(/\s+/).length, 12, `twelve blocks: ${fingerprint}`);
+
+assert.deepEqual(await engine.spaces(), [], "a fresh engine holds no space");
 
 const board = await engine.tickets("00112233445566778899aabbccddeeff");
 assert.deepEqual(board, { projects: [], unassigned: [] }, "nothing before a sync");
@@ -48,6 +50,7 @@ assert.deepEqual(Object.keys(statuses[0]).sort(), [
 ]);
 assert.equal(statuses[0].spaceId, "00112233445566778899aabbccddeeff");
 assert.equal(statuses[0].held, false, "nothing held without a relay");
+assert.deepEqual(await engine.spaces(), [], "a space not held yet is not listed");
 
 await engine.close();
 assert.equal((await waiting)?.kind, "other", "a close ends a waiting sync");
@@ -55,4 +58,6 @@ const closed = await engine
   .sync({ spaceId: "00112233445566778899aabbccddeeff", relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" })
   .then(() => null, (e) => e);
 assert.equal(closed?.kind, "other", "a closed engine rejects");
+const spacesClosed = await engine.spaces().then(() => null, (e) => e);
+assert.equal(spacesClosed?.kind, "other", "a closed engine lists no spaces");
 console.log("browser package smoke test: ok");

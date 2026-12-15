@@ -12,7 +12,7 @@
 //! ([`Turns`], NXS-509). Every value comes from the seam; the state reads the derived state the store
 //! computed and computes none of its own.
 
-use nexus_flow_facade::{Behind, CaughtUpError, Error, Ticket};
+use nexus_flow_facade::{Behind, CaughtUpError, Error, SpaceId, Ticket};
 use serde::Serialize;
 
 #[cfg(target_arch = "wasm32")]
@@ -109,6 +109,26 @@ pub fn state(ticket: &Ticket) -> &'static str {
         _ if derived.ready == Some(true) => "ready",
         _ => "open",
     }
+}
+
+/// A space `spaces()` lists (NXS-522): its id, and the relay the engine syncs through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Held {
+    pub space_id: String,
+    /// The relay URL the page last gave `sync`, without the token `relayToken` gives; `None`
+    /// while the engine has not synced. The database syncs every space through that one relay.
+    pub relay_url: Option<String>,
+}
+
+/// What `spaces()` answers: each space of `held`, in that order, with the relay `relay`.
+pub fn spaces(held: &[SpaceId], relay: Option<&str>) -> Vec<Held> {
+    held.iter()
+        .map(|space| Held {
+            space_id: space.to_string(),
+            relay_url: relay.map(str::to_owned),
+        })
+        .collect()
 }
 
 /// `url` with the relay token `token` in its query string as `access_token`, as manufakt.io's

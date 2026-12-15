@@ -18,7 +18,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use nocentraldb::{Connection, Db, OpenOptions};
+use nocentraldb::{Connection, Db, OpenOptions, SpaceModel};
 
 use crate::clock::{self, Instant};
 use crate::id::SpaceId;
@@ -99,6 +99,18 @@ pub async fn invitation(opened: &Opened) -> Invited {
         fingerprint: invitation.fingerprint().to_string(),
         invitation: invitation.to_string(),
     }
+}
+
+/// The spaces `opened`'s database holds that a page reads (NXS-522), in the order of their ids:
+/// those of nexus-flow's model the member is a member of. The member's own account space is no
+/// such space, nor is one it is still joining or was removed from.
+pub async fn spaces(opened: &Opened) -> Result<Vec<SpaceId>, InitError> {
+    let listed = opened.db().spaces().list().await?;
+    Ok(listed
+        .into_iter()
+        .filter(|space| space.model == Some(SpaceModel::Ours) && space.role.is_some())
+        .map(|space| SpaceId(space.id))
+        .collect())
 }
 
 /// Opens the space `space` in `opened`, by id, without syncing: what a read of a space the
