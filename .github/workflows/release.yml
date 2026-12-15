@@ -1129,7 +1129,10 @@ jobs:
           set -euo pipefail
           tag="$(./.github/scripts/browser-package.sh dist-tag "$VERSION")"
           echo "dist_tag=$tag" >> "$GITHUB_OUTPUT"
-          (cd browser-pkg && sha256sum -c SHA256SUMS && npm pack --dry-run --json) > "$RUNNER_TEMP/pack.json"
+          # sha256sum -c prints a line per file on stdout: it goes to the log, never into pack.json,
+          # which holds npm's JSON alone (NXS-523). A failed checksum fails the step here.
+          (cd browser-pkg && sha256sum -c SHA256SUMS) >&2
+          (cd browser-pkg && npm pack --dry-run --json) > "$RUNNER_TEMP/pack.json"
           ./.github/scripts/browser-package.sh verify-pack "$RUNNER_TEMP/pack.json" "$VERSION"
           echo "@nexus-flow/browser@$VERSION goes out under the dist-tag $tag"
 
