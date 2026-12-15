@@ -73,7 +73,8 @@ pub fn discover(stage: &Stage) -> Result<Endpoints, BrokerError> {
         "{}/.well-known/openid-configuration",
         stage.issuer.trim_end_matches('/')
     );
-    let response = ureq::get(&url)
+    let response = crate::http::client()
+        .get(&url)
         .call()
         .map_err(|e| BrokerError::Unreachable(e.to_string()))?;
     super::json(response).map_err(BrokerError::Unreachable)
@@ -164,7 +165,8 @@ pub fn revoke_as(endpoints: &Endpoints, client_id: &str, refresh: &str) -> bool 
     let Some(endpoint) = &endpoints.revocation_endpoint else {
         return false;
     };
-    ureq::post(endpoint)
+    crate::http::client()
+        .post(endpoint)
         .send_form(&[
             ("token", refresh),
             ("token_type_hint", "refresh_token"),
@@ -175,7 +177,10 @@ pub fn revoke_as(endpoints: &Endpoints, client_id: &str, refresh: &str) -> bool 
 
 /// Posts `form` to the token endpoint. An OAuth error is [`BrokerError::Refused`] with its code.
 pub(super) fn token(endpoints: &Endpoints, form: &[(&str, &str)]) -> Result<Tokens, BrokerError> {
-    match ureq::post(&endpoints.token_endpoint).send_form(form) {
+    match crate::http::client()
+        .post(&endpoints.token_endpoint)
+        .send_form(form)
+    {
         Ok(response) => super::json(response).map_err(BrokerError::Unreachable),
         Err(ureq::Error::Status(400 | 401, response)) => {
             let body: serde_json::Value = super::json(response).unwrap_or_default();

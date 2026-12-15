@@ -46,7 +46,8 @@ pub fn call(
     if !args.is_empty() {
         request["params"] = Value::Array(args.to_vec());
     }
-    let answer: Value = match ureq::post(&stage.backend)
+    let answer: Value = match crate::http::client()
+        .post(&stage.backend)
         .set("Authorization", &format!("Bearer {access}"))
         .set("Content-Type", "application/json")
         .send_string(&request.to_string())
