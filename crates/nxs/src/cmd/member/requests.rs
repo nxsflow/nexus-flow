@@ -13,6 +13,7 @@
 
 use std::io::Read;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Args;
@@ -24,6 +25,7 @@ use serde::Serialize;
 use crate::block_on::block_on;
 use crate::cmd::session::Ask;
 use crate::error::{CliError, Kind};
+use crate::manufaktio::Host;
 use crate::output::Render;
 
 /// How long the command waits for the device's sync to catch up before it lists.
@@ -63,9 +65,12 @@ pub enum Printed {
     Answered(Answered),
 }
 
-/// Runs `nxs member requests` in `dir`, asking the person through `ask` when it may.
+/// Runs `nxs member requests` in `dir`, asking the person through `ask` when it may; a device
+/// signed in to manufakt.io follows the requests through its stage's relay, with `host` as the
+/// machine its relay function uses (NXS-516).
 pub fn run(
     dir: &Path,
+    host: &Arc<dyn Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: RequestsArgs,
     ask: Ask<'_>,
@@ -77,7 +82,7 @@ pub fn run(
             msg: "nxs member requests --decline answers a pairing request, which only a person at a terminal does; without a terminal or with --json it only lists the open requests".to_owned(),
         });
     }
-    let mut engine = crate::run_as::engine(dir, options)?;
+    let mut engine = crate::run_as::relayed_engine(dir, host, options)?;
     let requests = block_on(engine.pairing_requests(Some(CATCH_UP)))?;
     let open = requests.open();
     if !person || open.is_empty() {

@@ -425,7 +425,7 @@ fn dispatch(
                 stdin,
                 out,
             };
-            cmd::member::run(dir, options, command, ask).map(|r| (format.render(&r), 0))
+            cmd::member::run(dir, &host, options, command, ask).map(|r| (format.render(&r), 0))
         }
         Command::Device(command) => {
             cmd::device::run(dir, options, command).map(|r| (format.render(&r), 0))
