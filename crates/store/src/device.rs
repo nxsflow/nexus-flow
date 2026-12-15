@@ -114,6 +114,86 @@ impl SignIn {
     }
 }
 
+/// How the member's last call of manufakt.io's `relayApi.admission` ended (NXS-502).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdmissionOutcome {
+    /// The backend gave an admission.
+    Issued,
+    /// The backend answered with an error status.
+    Refused,
+    /// The backend could not be reached, or its answer held no admission.
+    Unavailable,
+}
+
+impl AdmissionOutcome {
+    /// The outcome as the settings and `nxs sync --status` write it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AdmissionOutcome::Issued => "issued",
+            AdmissionOutcome::Refused => "refused",
+            AdmissionOutcome::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// The member's last call of manufakt.io's `relayApi.admission`: how it ended, and for a refusal
+/// the backend's HTTP status and error name; never the identity it asked for or the admission's
+/// text (NXS-502).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Admission {
+    pub outcome: AdmissionOutcome,
+    /// The backend's HTTP status, for a refusal.
+    pub status: Option<u16>,
+    /// The backend's error name, such as `RelayAdmissionOtherIdentity`, for a refusal.
+    pub error: Option<String>,
+}
+
+/// The name of the file beside a member's settings that holds its last call of
+/// `relayApi.admission`. It is a file of its own, so that an older nxs, which refuses keys it does
+/// not know in `device.toml` and `member.toml`, still reads the settings (NXS-502).
+pub const ADMISSION_FILE: &str = "admission.toml";
+
+/// The member's last call of `relayApi.admission` in `file`, best effort: a file that is missing,
+/// cannot be read or holds anything this version does not know is no admission, never an error.
+pub fn read_admission(file: &Path) -> Option<Admission> {
+    let table: Table = fs::read_to_string(file).ok()?.parse().ok()?;
+    let outcome = match table.get("outcome")?.as_str()? {
+        "issued" => AdmissionOutcome::Issued,
+        "refused" => AdmissionOutcome::Refused,
+        "unavailable" => AdmissionOutcome::Unavailable,
+        _ => return None,
+    };
+    let status = match table.get("status") {
+        Some(status) => Some(u16::try_from(status.as_integer()?).ok()?),
+        None => None,
+    };
+    let error = match table.get("error") {
+        Some(error) => Some(error.as_str()?.to_owned()),
+        None => None,
+    };
+    Some(Admission {
+        outcome,
+        status,
+        error,
+    })
+}
+
+/// Writes `admission` into `file`, whose folder must exist.
+pub fn write_admission(file: &Path, admission: &Admission) -> io::Result<()> {
+    let mut table = Table::new();
+    table.insert(
+        "outcome".to_owned(),
+        Value::String(admission.outcome.as_str().to_owned()),
+    );
+    if let Some(status) = admission.status {
+        table.insert("status".to_owned(), Value::Integer(status.into()));
+    }
+    if let Some(error) = &admission.error {
+        table.insert("error".to_owned(), Value::String(error.clone()));
+    }
+    fs::write(file, table.to_string())
+}
+
 /// A member's sign-in to manufakt.io, in the `[manufaktio]` table of `device.toml` or of a
 /// session's `member.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,6 +320,7 @@ impl DeviceSettings {
                 let until = i64::try_from(until).unwrap_or(i64::MAX);
                 inner.insert("signed_in_until".to_owned(), Value::Integer(until));
             }
+
             table.insert("manufaktio".to_owned(), Value::Table(inner));
         }
         fs::write(file, table.to_string()).map_err(fail)

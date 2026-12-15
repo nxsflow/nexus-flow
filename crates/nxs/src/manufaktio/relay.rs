@@ -16,6 +16,11 @@
 //! reason and records nothing: signing in again does not fix it. A 503, a 500 or an unreachable
 //! backend answers `Unavailable`, which the SDK tries again after its backoff.
 //!
+//! Each call of `relayApi.admission` records how it ended in `admission.toml` beside the member's
+//! settings, best effort: `issued`, `refused` with the backend's HTTP status and error name, or
+//! `unavailable`; never the identity or the admission's text, so `nxs sync --status` reports it
+//! without the network in its markdown and on its screen, not in its JSON (NXS-502, NXS-394).
+//!
 //! A 409 `RelayAdmissionOtherIdentity` from `relayApi.admission` means the backend knows another
 //! account of the person: the space stays refused, and the token remembers it, so `nxs sync`'s
 //! `refused` says to run `nxs sign-in`, which reports `pair` and `left_behind` (NXS-408).
@@ -32,7 +37,8 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nexus_flow_facade::{
-    record_session_sign_in, record_sign_in, Options, RelayError, SessionId, SignIn,
+    record_admission, record_session_admission, record_session_sign_in, record_sign_in, Admission,
+    AdmissionOutcome, Options, RelayError, SessionId, SignIn,
 };
 use serde_json::json;
 
@@ -57,10 +63,16 @@ const MARGIN_MS: u64 = 60_000;
 /// Records what a renewal of the relay token found in the member's settings.
 type Record = Box<dyn Fn(SignIn) + Send + Sync>;
 
+/// Records how a call of `relayApi.admission` ended in the member's settings.
+type RecordAdmission = Box<dyn Fn(Admission) + Send + Sync>;
+
 /// The relay token of a signed-in device or session, and where to record what its renewal found.
 pub struct RelayToken {
     signed: Box<dyn Bearer>,
     record: Record,
+    record_admission: RecordAdmission,
+    /// How this process's last call of `relayApi.admission` ended.
+    admission: Mutex<Option<Admission>>,
     cached: Mutex<Option<(String, u64)>>,
     /// Whether the backend refused an admission with 409 `RelayAdmissionOtherIdentity`.
     other_identity: AtomicBool,
@@ -69,10 +81,16 @@ pub struct RelayToken {
 impl RelayToken {
     /// The relay token of the device signed in to `stage`, whose settings `options` names.
     pub fn new(host: Arc<dyn Host>, stage: Stage, options: Options) -> Arc<RelayToken> {
+        let admitted = options.clone();
         let record = move |sign_in| {
             let _ = record_sign_in(&options, sign_in);
         };
-        Self::of(Box::new(Signed::new(host, stage)), Box::new(record))
+        let record_admission = move |admission| record_admission(&admitted, admission);
+        Self::of(
+            Box::new(Signed::new(host, stage)),
+            Box::new(record),
+            Box::new(record_admission),
+        )
     }
 
     /// The relay token of the session `session`, signed in to `stage` with the sign-in file
@@ -84,17 +102,31 @@ impl RelayToken {
         options: Options,
         session: SessionId,
     ) -> Arc<RelayToken> {
+        let (admitted, admitted_session) = (options.clone(), session.clone());
         let record = move |sign_in| {
             let _ = record_session_sign_in(&options, &session, sign_in);
         };
+        let record_admission = move |admission| {
+            let _ = record_session_admission(&admitted, &admitted_session, admission);
+        };
         let signed = SessionSigned::new(host, stage, sign_in);
-        Self::of(Box::new(signed), Box::new(record))
+        Self::of(
+            Box::new(signed),
+            Box::new(record),
+            Box::new(record_admission),
+        )
     }
 
-    fn of(signed: Box<dyn Bearer>, record: Record) -> Arc<RelayToken> {
+    fn of(
+        signed: Box<dyn Bearer>,
+        record: Record,
+        record_admission: RecordAdmission,
+    ) -> Arc<RelayToken> {
         Arc::new(RelayToken {
             signed,
             record,
+            record_admission,
+            admission: Mutex::new(None),
             cached: Mutex::new(None),
             other_identity: AtomicBool::new(false),
         })
@@ -115,19 +147,29 @@ impl RelayToken {
         off_thread(move || {
             let answer = token
                 .signed
-                .call(ADMISSION, Some(json!({ "identity": identity })))
-                .map_err(|e| {
-                    if matches!(&e, CallError::Backend(BackendError::Status(409, name)) if name == OTHER_IDENTITY)
-                    {
-                        token.other_identity.store(true, Ordering::Relaxed);
-                    }
-                    lapse(ADMISSION, e)
-                })?;
-            answer["admission"]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or(RelayError::Unavailable)
+                .call(ADMISSION, Some(json!({ "identity": identity })));
+            let admission = match &answer {
+                Ok(answer) => answer["admission"].as_str().map(str::to_owned),
+                Err(_) => None,
+            };
+            if let Some(outcome) = outcome(&answer, admission.is_some()) {
+                (token.record_admission)(outcome.clone());
+                *token.admission.lock().unwrap() = Some(outcome);
+            }
+            let answer = answer.map_err(|e| {
+                if matches!(&e, CallError::Backend(BackendError::Status(409, name)) if name == OTHER_IDENTITY)
+                {
+                    token.other_identity.store(true, Ordering::Relaxed);
+                }
+                lapse(ADMISSION, e)
+            });
+            answer.and(admission.ok_or(RelayError::Unavailable))
         })
+    }
+
+    /// How this process's last call of `relayApi.admission` ended, when it made one.
+    pub fn last_admission(&self) -> Option<Admission> {
+        self.admission.lock().unwrap().clone()
     }
 
     /// Whether the backend refused an admission because it knows another account of the person.
@@ -170,6 +212,40 @@ impl RelayToken {
         *self.cached.lock().unwrap() = Some((token.clone(), ends));
         Ok(token)
     }
+}
+
+/// How a call of `relayApi.admission` that answered `answer` ended, where `admitted` says whether
+/// its answer held an admission: issued, refused with the backend's status and error name, or
+/// unavailable. A call that never reached the backend, for want of a sign-in or a key store,
+/// records nothing: `sign_in` and the sync's error say that (NXS-502).
+fn outcome(answer: &Result<serde_json::Value, CallError>, admitted: bool) -> Option<Admission> {
+    let (outcome, status, error) = match answer {
+        Ok(_) if admitted => (AdmissionOutcome::Issued, None, None),
+        Ok(_) => (AdmissionOutcome::Unavailable, None, None),
+        Err(CallError::Backend(BackendError::Status(status, name))) => (
+            AdmissionOutcome::Refused,
+            Some(*status),
+            Some(error_name(name)),
+        ),
+        Err(CallError::Backend(BackendError::Unreachable(_)) | CallError::Unavailable(_)) => {
+            (AdmissionOutcome::Unavailable, None, None)
+        }
+        Err(CallError::SignInRequired(_) | CallError::KeyStore(_)) => return None,
+    };
+    Some(Admission {
+        outcome,
+        status,
+        error,
+    })
+}
+
+/// The backend's error name as nxs records it: at most 64 of its letters, digits, `_`, `.` and
+/// `-`, so that no text of the backend's beyond a name reaches the settings.
+fn error_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        .take(64)
+        .collect()
 }
 
 /// Whether a token that ends at `ends` holds at `now` for at least [`MARGIN_MS`] more.

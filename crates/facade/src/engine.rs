@@ -71,7 +71,7 @@ use nexus_flow_store::data_dir::{DataDir, DataDirError};
 use nexus_flow_store::decisions::{
     self, Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, NewDecision,
 };
-use nexus_flow_store::device::{RelayUrl, SettingsError, SignIn};
+use nexus_flow_store::device::{Admission, RelayUrl, SettingsError, SignIn};
 use nexus_flow_store::device_join::DeviceJoinError;
 use nexus_flow_store::genesis_text::{self, GenesisTextError};
 use nexus_flow_store::goals::GoalError;
@@ -345,6 +345,28 @@ pub fn clear_manufaktio(options: &Options) -> Result<(), Error> {
 /// names, so `Engine::sync_status` reports it without the network.
 pub fn record_sign_in(options: &Options, sign_in: SignIn) -> Result<(), Error> {
     Ok(sync::record_sign_in(&options.data, sign_in)?)
+}
+
+/// Records how the device's last call of manufakt.io's `relayApi.admission` ended, in a file of
+/// its own in the data directory `options` names, so `Engine::sync_status` reports it without the
+/// network; best effort, a write that fails is dropped (NXS-502).
+pub fn record_admission(options: &Options, admission: Admission) {
+    sync::record_admission(&options.data, admission)
+}
+
+/// Records how the running session `session`'s last call of `relayApi.admission` ended, in its
+/// folder in the data directory `options` names, as [`record_admission`] does for the device. A
+/// session that is not running is refused.
+pub fn record_session_admission(
+    options: &Options,
+    session: &SessionId,
+    admission: Admission,
+) -> Result<(), Error> {
+    Ok(sync::record_session_admission(
+        &options.data,
+        session,
+        admission,
+    )?)
 }
 
 /// Records what a renewal of the running session `session`'s relay token found, in its folder in

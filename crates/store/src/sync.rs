@@ -26,7 +26,10 @@ use nocentraldb::{Connection, SpaceModel};
 
 use crate::clock::{self, Instant};
 use crate::data_dir::DataDir;
-use crate::device::{DeviceSettings, Manufaktio, RelayUrl, SettingsError, SignIn};
+use crate::device::{
+    read_admission, write_admission, Admission, DeviceSettings, Manufaktio, RelayUrl,
+    SettingsError, SignIn, ADMISSION_FILE,
+};
 use crate::genesis_text::{Copied, GenesisTextError};
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::{RunAs, SessionFiles};
@@ -57,6 +60,9 @@ pub struct SyncStatus {
     /// recorded it (RFC 0011, "The 12-hour cap"); `None` on a device and on a session that is not
     /// signed in.
     pub signed_in_until: Option<u64>,
+    /// How the member's last call of manufakt.io's `relayApi.admission` ended, as it recorded it;
+    /// `None` on a member that does not sync through manufakt.io's relay or never asked (NXS-502).
+    pub admission: Option<Admission>,
     /// This member's changes no relay has confirmed yet.
     pub unconfirmed: u64,
     /// When a sync last found nothing behind or unconfirmed, in seconds since the Unix epoch.
@@ -80,6 +86,35 @@ pub struct SpaceRefused {
     pub code: String,
     /// How many of this member's changes in the space the relay refused.
     pub changes: u64,
+}
+
+/// The codes of a genesis the relay did not admit: the relay's `not_allowed`, and the reasons
+/// NoCentralDB records when the admission it fetched for the genesis failed (RFC 0015, "In the
+/// SDK"; NOC-984).
+const NOT_ADMITTED: [&str; 4] = [
+    "not_allowed",
+    "admission_failed",
+    "admission_invalid",
+    "admission_refused",
+];
+
+impl SpaceRefused {
+    /// Whether the relay did not admit the space's genesis.
+    pub fn not_admitted(&self) -> bool {
+        NOT_ADMITTED.contains(&self.code.as_str())
+    }
+
+    /// What the code means, for a person; `None` for a code that says enough by itself, or that
+    /// this version does not know.
+    pub fn reason(&self) -> Option<&'static str> {
+        match self.code.as_str() {
+            "not_allowed" => Some("the relay does not let this member create the space"),
+            "admission_failed" => Some("no admission could be had for the new space"),
+            "admission_invalid" => Some("the admission had for the new space is no admission"),
+            "admission_refused" => Some("the relay did not take the admission for the new space"),
+            _ => None,
+        }
+    }
 }
 
 /// What a sync that timed out still waited for.
@@ -178,6 +213,9 @@ impl fmt::Display for SyncError {
                         "; space {}: {} refused, first with {}",
                         space.space, space.changes, space.code
                     )?;
+                    if let Some(reason) = space.reason() {
+                        write!(f, " ({reason})")?;
+                    }
                 }
                 Ok(())
             }
@@ -239,6 +277,24 @@ pub fn record_sign_in(data: &DataDir, sign_in: SignIn) -> Result<(), SettingsErr
         _ => return Ok(()),
     }
     settings.write(data)
+}
+
+/// Records how the device's last call of `relayApi.admission` ended, in the file of its own
+/// beside its settings in `data`, best effort: written only when it changes, and a write that
+/// fails is dropped, since the record only explains a refusal (NXS-502).
+pub fn record_admission(data: &DataDir, admission: Admission) {
+    if data.open().is_ok() {
+        record_beside(&data.settings(), &admission);
+    }
+}
+
+/// Writes `admission` into the admission file beside the settings file `settings`, when it
+/// changes; a failure is dropped.
+fn record_beside(settings: &Path, admission: &Admission) {
+    let file = settings.with_file_name(ADMISSION_FILE);
+    if read_admission(&file).as_ref() != Some(admission) {
+        let _ = write_admission(&file, admission);
+    }
 }
 
 /// Sets the relay the running session `session`'s member syncs through, in its settings in the
@@ -304,6 +360,19 @@ pub fn record_session_sign_in(
         _ => return Ok(()),
     }
     Ok(settings.write_file(&files.settings)?)
+}
+
+/// Records how the running session `session`'s last call of `relayApi.admission` ended, in the
+/// file of its own beside its settings in the session's folder, as [`record_admission`] does for
+/// the device. A session that is not running is refused.
+pub fn record_session_admission(
+    data: &DataDir,
+    session: &SessionId,
+    admission: Admission,
+) -> Result<(), InitError> {
+    let files = running(data, session)?;
+    record_beside(&files.settings, &admission);
+    Ok(())
 }
 
 /// Removes the running session `session`'s sign-in to manufakt.io from its settings, as `nxs
@@ -377,6 +446,14 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
             Some(RelayError::Unavailable) | None => {}
         }
         let behind = behind(opened).await?;
+        // A genesis the relay did not admit on this connection holds the space's later changes
+        // back, unconfirmed, until the next connection (NOC-984): nothing more comes of waiting.
+        if behind.as_ref().is_some_and(only_unconfirmed) {
+            let refused = refused(opened);
+            if refused.iter().any(SpaceRefused::not_admitted) {
+                return Err(SyncError::Refused(refused));
+            }
+        }
         if stuck.reopen(behind.as_ref()) && opened.reopen().await? {
             stuck = Stuck::default();
             continue;
@@ -556,6 +633,10 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
         relay: settings.relay.clone(),
         sign_in: settings.sign_in(),
         signed_in_until: settings.signed_in_until(),
+        admission: match (settings.sign_in(), settings_file(opened)) {
+            (Some(_), Some(file)) => read_admission(&file.with_file_name(ADMISSION_FILE)),
+            _ => None,
+        },
         unconfirmed: opened.db().sync().current().unconfirmed,
         synced_at: settings.synced_at,
         refused: refused(opened),
@@ -563,19 +644,30 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
     })
 }
 
-/// The changes the relay refused, one entry per open space that has any. The code is that of the
-/// space's first refused change, the cause: once a relay refuses a space's genesis with
-/// `not_allowed`, it refuses every later change of the space with `unknown_space`.
+/// Whether all `behind` waits for is the relay's confirmation of this member's changes, on a
+/// connection that holds.
+fn only_unconfirmed(behind: &Behind) -> bool {
+    behind.connection == "connected" && behind.spaces.is_empty()
+}
+
+/// The changes the relay refused, one entry per open space that has any. The code is the cause:
+/// that of a genesis the relay did not admit, when there is one, otherwise that of the space's
+/// first refused change. Once a relay refuses a space's genesis with `not_allowed`, it refuses
+/// every later change of the space with `unknown_space`, and a genesis pushed again on a later
+/// connection is refused after those (NOC-984).
 fn refused(opened: &Opened) -> Vec<SpaceRefused> {
     opened
         .spaces()
         .iter()
         .filter_map(|(id, space)| {
             let refused = space.as_ref()?.status().current().refused;
-            let first = refused.first()?;
+            let cause = refused
+                .iter()
+                .find(|r| NOT_ADMITTED.contains(&r.code.as_str()))
+                .or(refused.first())?;
             Some(SpaceRefused {
                 space: *id,
-                code: first.code.clone(),
+                code: cause.code.clone(),
                 changes: refused.len() as u64,
             })
         })

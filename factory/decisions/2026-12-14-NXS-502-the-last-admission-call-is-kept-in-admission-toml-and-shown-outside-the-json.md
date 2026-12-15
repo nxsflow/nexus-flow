@@ -1,0 +1,6 @@
+# 2026-12-14 · NXS-502 · The last admission call is kept in admission.toml and shown outside the JSON
+
+- Decided by: pm (on NXS-502, 2026-12-14), built by coder on NXS-502
+- Why: the outcome of nxs's own `relayApi.admission` call (`issued`, `refused` with the backend's HTTP status and error name, or `unavailable`; never the identity or the admission's text) explains a refused new space. It goes into `admission.toml` beside `device.toml`, or beside a session's `member.toml`, best effort: a file that is missing, unreadable or holds what this version does not know gives no admission line and no error, and a write that fails is dropped. The owner runs two nxs versions on one device, and an older nxs refuses keys it does not know in `[manufaktio]`, so the settings files keep their keys. `nxs sync --status` shows the outcome in its markdown and on its screen, and a refused sync adds it to its message; the JSON gains no key, after the owner's rule that reasons go into messages (NXS-394).
+- Instead of: `admission`, `admission_status` and `admission_error` in the `[manufaktio]` table; an `admission` key in `nxs sync --status`'s JSON, which would be an owner decision of its own.
+- Topics: sync, manufaktio, errors

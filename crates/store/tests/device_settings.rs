@@ -8,7 +8,10 @@ mod common;
 use std::fs;
 
 use common::{data_dir, scratch};
-use nexus_flow_store::device::{DeviceSettings, Manufaktio, RelayUrl, SignIn};
+use nexus_flow_store::device::{
+    read_admission, Admission, AdmissionOutcome, DeviceSettings, Manufaktio, RelayUrl, SignIn,
+};
+use nexus_flow_store::sync::record_admission;
 
 #[test]
 fn a_fresh_data_directory_has_no_relay_and_never_synced() {
@@ -152,5 +155,56 @@ fn signed_in_until_must_be_a_whole_number_of_seconds() {
     let err = DeviceSettings::read_file(&file).unwrap_err();
 
     assert!(err.to_string().contains("signed_in_until"), "{err}");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn the_last_admission_call_goes_into_a_file_of_its_own_beside_device_toml() {
+    let base = scratch("settings-admission");
+    let data = data_dir(&base.join("data"));
+    let settings = DeviceSettings {
+        relay: None,
+        synced_at: None,
+        manufaktio: Some(Manufaktio {
+            stage: "staging".to_owned(),
+            sign_in: Some(SignIn::SignedIn),
+            signed_in_until: None,
+        }),
+    };
+    settings.write(&data).unwrap();
+    let before = fs::read_to_string(data.settings()).unwrap();
+    let refused = Admission {
+        outcome: AdmissionOutcome::Refused,
+        status: Some(503),
+        error: Some("Unavailable".to_owned()),
+    };
+
+    record_admission(&data, refused.clone());
+
+    // NXS-502: device.toml stays as an older nxs reads it.
+    assert_eq!(fs::read_to_string(data.settings()).unwrap(), before);
+    let file = data.root().join("admission.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("outcome = \"refused\""), "{text}");
+    assert!(text.contains("status = 503"), "{text}");
+    assert!(text.contains("error = \"Unavailable\""), "{text}");
+    assert_eq!(read_admission(&file), Some(refused));
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn an_admission_file_that_is_missing_or_unreadable_is_no_admission_and_no_error() {
+    let base = scratch("settings-admission-bad");
+    let file = base.join("admission.toml");
+
+    let missing = read_admission(&file);
+    fs::write(&file, "outcome = \"maybe\"\n").unwrap();
+    let unknown = read_admission(&file);
+    fs::write(&file, "not toml [").unwrap();
+    let broken = read_admission(&file);
+
+    assert_eq!(missing, None);
+    assert_eq!(unknown, None);
+    assert_eq!(broken, None);
     fs::remove_dir_all(&base).unwrap();
 }

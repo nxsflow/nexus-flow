@@ -162,6 +162,76 @@ fn an_admission_the_backend_could_not_give_does_not_send_the_person_to_sign_in()
     assert_eq!(json(&out)["error"]["kind"], "refused", "{}", stdout(&out));
     let msg = json(&out)["error"]["msg"].as_str().unwrap().to_owned();
     assert!(!msg.contains("nxs sign-in"), "{msg}");
+    // NXS-502: the SDK's reason for the refusal, and what it means, are in the message.
+    assert!(
+        msg.contains("first with admission_failed (no admission could be had for the new space)"),
+        "{msg}"
+    );
+    // NXS-502: the outcome of nxs's own relayApi.admission call is in the message, and recorded
+    // for `--status`, with no identity and no admission text.
+    assert!(
+        msg.contains("relayApi.admission answered 503 Unavailable"),
+        "{msg}"
+    );
+    let status = nxs(&s.host, &s.base, &s.repo, &["sync", "--status"]);
+    assert_eq!(json(&status)["refused"][0]["code"], "admission_failed");
+    assert!(
+        json(&status).get("admission").is_none(),
+        "no new key in the JSON (NXS-394): {}",
+        stdout(&status)
+    );
+    let md = nxs(&s.host, &s.base, &s.repo, &["sync", "--status", "--md"]);
+    assert!(
+        stdout(&md).contains("- manufakt.io's relayApi.admission last answered 503 Unavailable\n"),
+        "{}",
+        stdout(&md)
+    );
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
+#[test]
+fn an_admission_text_that_is_no_admission_says_so_in_the_message() {
+    let s = signed_in("sync-manufaktio-invalid");
+    s.fake.state.lock().unwrap().admission_text = Some("not an admission");
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "30"]);
+
+    assert_eq!(json(&out)["error"]["kind"], "refused", "{}", stdout(&out));
+    let msg = message(&out);
+    assert!(
+        msg.contains(
+            "first with admission_invalid (the admission had for the new space is no admission)"
+        ),
+        "{msg}"
+    );
+    assert!(!msg.contains("not an admission"), "{msg}");
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
+#[test]
+fn a_space_not_admitted_is_admitted_by_the_next_sync_once_the_backend_gives_an_admission() {
+    let s = signed_in("sync-manufaktio-heal");
+    s.fake.state.lock().unwrap().admission_error = Some((503, "Unavailable"));
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "30"]);
+    assert_eq!(json(&out)["error"]["kind"], "refused", "{}", stdout(&out));
+    s.fake.state.lock().unwrap().admission_error = None;
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "30"]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    assert_eq!(json(&out)["unconfirmed"], 0);
+    assert_eq!(json(&out)["refused"], serde_json::json!([]));
+    let md = nxs(&s.host, &s.base, &s.repo, &["sync", "--status", "--md"]);
+    assert!(
+        stdout(&md).contains("- manufakt.io's relayApi.admission last gave an admission\n"),
+        "{}",
+        stdout(&md)
+    );
+    let settings = fs::read_to_string(s.base.join("data").join("device.toml")).unwrap();
+    assert!(!settings.contains("admission"), "{settings}");
+    let admission = fs::read_to_string(s.base.join("data").join("admission.toml")).unwrap();
+    assert!(admission.contains("outcome = \"issued\""), "{admission}");
+    assert!(!admission.contains("ncdb-admit"), "{admission}");
     fs::remove_dir_all(&s.base).unwrap();
 }
 
