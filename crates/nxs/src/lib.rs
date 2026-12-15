@@ -298,6 +298,24 @@ where
     T: Into<OsString> + Clone,
 {
     let host = manufaktio::SystemHost::shared();
+    run_hosted_in_with_io(host, terminal, args, dir, options, stdin, out)
+}
+
+/// [`run_in_with_io`], with `host` as the machine the relay function on manufakt.io uses, so a
+/// test can answer the questions of a device signed in to a fake stage (NXS-516).
+pub fn run_hosted_in_with_io<I, T>(
+    host: Arc<dyn manufaktio::Host>,
+    terminal: Terminal,
+    args: I,
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+) -> Outcome
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
     let stdin = Stdin::simulated(stdin, terminal);
     run_on(host, terminal, args, dir, options, stdin, out)
 }
