@@ -175,7 +175,8 @@ pub struct Status {
     /// The relay connection: `connected`, `connecting`, `offline`, `paused` or `none`.
     pub connection: &'static str,
     /// The SDK's sync error at the end of this turn, by its code; never content. The SDK clears
-    /// it on each new connection.
+    /// it on each new connection, and some of its connections end without any code, such as one
+    /// whose download of a large entry failed: the connection then cycles with `error` null.
     pub error: Option<String>,
     /// Whether the database holds any of the space yet: it does once the membership arrived.
     pub held: bool,

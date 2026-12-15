@@ -194,7 +194,11 @@ export interface SyncStatus {
   spaceId: string | null;
   /** The relay connection. */
   connection: "connected" | "connecting" | "offline" | "paused" | "none" | "unknown";
-  /** The SDK's sync error at the end of this turn, by its code; cleared on each new connection. */
+  /**
+   * The SDK's sync error at the end of this turn, by its code; cleared on each new connection.
+   * Some connections end without any code, such as one whose download of a large entry failed:
+   * the connection then cycles with `error` null.
+   */
   error: string | null;
   /** Whether the database holds any of the space yet: it does once the membership arrived. */
   held: boolean;
