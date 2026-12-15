@@ -68,7 +68,10 @@ fn an_error_that_keeps_coming_back_is_counted_across_turns() {
     assert_eq!(first.error_turns, 1);
 
     let between = turns.turn(&behind("connecting", None, false, 0));
-    assert_eq!(between.error, None, "this turn's error, as the SDK reports it now");
+    assert_eq!(
+        between.error, None,
+        "this turn's error, as the SDK reports it now"
+    );
     assert_eq!(
         between.last_error.as_deref(),
         Some("pull_failed"),
