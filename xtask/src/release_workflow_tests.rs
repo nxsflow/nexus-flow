@@ -10,8 +10,8 @@
 use serde_yaml::Value;
 
 use crate::workflow_test_helpers::{
-    env_text, read, run_blocks_bash_refuses, step_running, step_using, steps, text, workflow, DRY,
-    NOT_DRY, RELEASE_SECRETS,
+    env_text, read, run_blocks_bash_refuses, run_step, step_named, step_running, step_using, steps,
+    text, workflow, DRY, NOT_DRY, RELEASE_SECRETS,
 };
 
 fn release() -> Value {
@@ -423,4 +423,105 @@ fn the_browser_package_goes_to_npm_on_its_dist_tag() {
         !run.contains("npm stage publish --tag \"$DIST_TAG\""),
         "it runs no publish: {run}"
     );
+}
+
+/// The tarball step of publish-npm, run as GitHub runs it, with the downloaded artifact stood in
+/// for by a package whose SHA256SUMS `browser-package.sh assemble` wrote, and an `npm` on PATH
+/// that prints the listing `npm pack --dry-run --json` would print (NXS-523).
+fn run_tarball_step(tamper: bool) -> crate::workflow_test_helpers::StepRun {
+    let wf = release();
+    let (_, step) = step_named(&wf["jobs"]["publish-npm"], "The dist-tag and the tarball")
+        .expect("publish-npm checks the tarball");
+    let work = tempfile::tempdir().unwrap();
+    let scripts = work.path().join(".github/scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../.github/scripts/browser-package.sh");
+    std::fs::copy(&script, scripts.join("browser-package.sh")).unwrap();
+    let pkg = work.path().join("browser-pkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    for (f, body) in [
+        (
+            "nexus_flow_browser.js",
+            "export default function init() {}\n",
+        ),
+        (
+            "nexus_flow_browser.d.ts",
+            "export default function init(): Promise<void>;\n",
+        ),
+        ("nexus_flow_browser_bg.wasm", "\0asm\x01\0\0\0"),
+        (
+            "nexus_flow_browser_bg.wasm.d.ts",
+            "export const memory: WebAssembly.Memory;\n",
+        ),
+    ] {
+        std::fs::write(pkg.join(f), body).unwrap();
+    }
+    let assembled = std::process::Command::new("bash")
+        .arg(&script)
+        .arg("assemble")
+        .arg(&pkg)
+        .arg("0.701.0-beta.1")
+        .output()
+        .unwrap();
+    assert!(assembled.status.success(), "{assembled:?}");
+    if tamper {
+        std::fs::write(pkg.join("nexus_flow_browser.js"), "tampered\n").unwrap();
+    }
+    let bin = work.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let files: Vec<String> = [
+        "package.json",
+        "LICENSE",
+        "README.md",
+        "SHA256SUMS",
+        "nexus_flow_browser.js",
+        "nexus_flow_browser_bg.wasm",
+        "nexus_flow_browser.d.ts",
+        "nexus_flow_browser_bg.wasm.d.ts",
+    ]
+    .iter()
+    .map(|f| format!("{{\"path\":\"{f}\"}}"))
+    .collect();
+    let npm = bin.join("npm");
+    std::fs::write(
+        &npm,
+        format!(
+            "#!/usr/bin/env bash\n[ \"$*\" = \"pack --dry-run --json\" ] || exit 2\n\
+             echo '[{{\"name\":\"@nexus-flow/browser\",\"version\":\"0.701.0-beta.1\",\"files\":[{}]}}]'\n",
+            files.join(",")
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+    run_step(
+        &step,
+        &[("VERSION", "0.701.0-beta.1")],
+        work.path(),
+        Some(&bin),
+    )
+}
+
+#[test]
+fn the_tarball_listing_holds_only_npms_json() {
+    let run = run_tarball_step(false);
+    assert!(run.ok, "the checked package packs: {}", run.log);
+    assert_eq!(
+        run.outputs.get("dist_tag").map(String::as_str),
+        Some("beta")
+    );
+    assert!(run.log.contains("packs as intended"), "{}", run.log);
+}
+
+#[test]
+fn a_failed_checksum_fails_the_tarball_step() {
+    let run = run_tarball_step(true);
+    assert!(!run.ok, "a tampered file fails the step: {}", run.log);
+    assert!(
+        run.log.contains("FAILED"),
+        "sha256sum names the file: {}",
+        run.log
+    );
+    assert!(!run.log.contains("packs as intended"), "{}", run.log);
 }
