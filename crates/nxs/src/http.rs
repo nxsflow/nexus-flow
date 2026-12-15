@@ -86,6 +86,13 @@ impl Client {
     }
 }
 
+/// The certificates `nxs` trusts: webpki-roots.
+pub fn tls_roots() -> rustls::RootCertStore {
+    rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    }
+}
+
 /// An agent with `nxs`'s timeouts.
 fn builder() -> ureq::AgentBuilder {
     ureq::AgentBuilder::new()

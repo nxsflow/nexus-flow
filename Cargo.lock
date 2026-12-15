@@ -1826,6 +1826,8 @@ dependencies = [
  "minisign",
  "minisign-verify",
  "nexus-flow-facade",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1835,6 +1837,7 @@ dependencies = [
  "ulid",
  "ureq",
  "url",
+ "webpki-roots 0.26.11",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
 ]
