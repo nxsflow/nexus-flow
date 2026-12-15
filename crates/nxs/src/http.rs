@@ -8,12 +8,14 @@
 //!   host that `NO_PROXY` (or `no_proxy`) names is reached directly: an entry is `*`, a host name
 //!   that also covers its subdomains (with or without a leading `.` or `*.`), an IP address, or a
 //!   network in CIDR notation. A loopback host is always reached directly.
+//! - **Trust.** webpki-roots, and the certificates of `SSL_CERT_FILE` or the platform's store
+//!   ([`tls_roots`]), so a proxy that re-terminates TLS with its own CA is trusted.
 //! - **Timeouts.** Finite ones, so a hung origin never wedges `nxs`.
 //!
 //! The environment is read once per process, by the first call.
 
 use std::net::IpAddr;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// How long a connection may take to open.
@@ -46,13 +48,14 @@ impl Client {
                 .map(|value| value.trim().to_owned())
                 .find(|value| !value.is_empty())
         };
+        let tls = tls_config();
         let proxied = |names: &[&str]| {
             var(names)
                 .and_then(|value| ureq::Proxy::new(value).ok())
-                .map(|proxy| builder().proxy(proxy).build())
+                .map(|proxy| builder(&tls).proxy(proxy).build())
         };
         Client {
-            direct: builder().build(),
+            direct: builder(&tls).build(),
             https: proxied(&["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]),
             http: proxied(&["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]),
             no_proxy: NoProxy::parse(&var(&["NO_PROXY", "no_proxy"]).unwrap_or_default()),
@@ -86,18 +89,34 @@ impl Client {
     }
 }
 
-/// The certificates `nxs` trusts: webpki-roots.
+/// The certificates `nxs` trusts: webpki-roots, and those `rustls-native-certs` loads, which are
+/// the ones in `SSL_CERT_FILE` and `SSL_CERT_DIR` where either is set, and the platform's store
+/// otherwise. A certificate that cannot be read or that rustls refuses is left out.
 pub fn tls_roots() -> rustls::RootCertStore {
-    rustls::RootCertStore {
+    let mut roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    }
+    };
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    roots
 }
 
-/// An agent with `nxs`'s timeouts.
-fn builder() -> ureq::AgentBuilder {
+/// The TLS configuration of every agent: rustls on ring, TLS 1.2 and 1.3, with [`tls_roots`].
+fn tls_config() -> Arc<rustls::ClientConfig> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS12, &rustls::version::TLS13])
+        .expect("ring's provider supports TLS 1.2 and 1.3")
+        .with_root_certificates(tls_roots())
+        .with_no_client_auth();
+    Arc::new(config)
+}
+
+/// An agent with `nxs`'s timeouts and `tls`.
+fn builder(tls: &Arc<rustls::ClientConfig>) -> ureq::AgentBuilder {
     ureq::AgentBuilder::new()
         .timeout_connect(CONNECT_TIMEOUT)
         .timeout(TIMEOUT)
+        .tls_config(Arc::clone(tls))
 }
 
 /// The hosts `NO_PROXY` exempts from the proxy.
