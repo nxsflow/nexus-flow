@@ -139,15 +139,17 @@ pub enum Printed {
     Requests(requests::Printed),
 }
 
-/// Runs `nxs member <verb>` in `dir`; `requests` asks the person through `ask`.
+/// Runs `nxs member <verb>` in `dir`; `requests` asks the person through `ask`, and follows the
+/// requests through the relay function `host` serves on a device signed in to manufakt.io.
 pub fn run(
     dir: &Path,
+    host: &std::sync::Arc<dyn crate::manufaktio::Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: MemberCommand,
     ask: crate::cmd::session::Ask<'_>,
 ) -> Result<Printed, CliError> {
     if let MemberCommand::Requests(args) = command {
-        return requests::run(dir, options, args, ask).map(Printed::Requests);
+        return requests::run(dir, host, options, args, ask).map(Printed::Requests);
     }
     let engine = crate::run_as::engine(dir, options)?;
     Ok(match command {

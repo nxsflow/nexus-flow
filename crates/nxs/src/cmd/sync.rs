@@ -176,18 +176,31 @@ pub fn run(
         }
         return Ok(status);
     }
-    let token = relay_token(&host, &options)?;
-    let engine = block_on(Engine::open_with(dir, options))?;
+    let (engine, token) = device_engine(dir, &host, options)?;
     through(engine, token, args)
 }
 
-/// Waits on `engine` as [`wait`] does, through the relay function of `token` when there is one.
+/// The device's engine in `dir`, with the data directory and keys `options` gives, syncing
+/// through the relay function of its stage when it is signed in to manufakt.io and syncs through
+/// that stage's relay, as every device command that reaches the relay opens it (NXS-516); with the
+/// relay token it syncs through, if any.
+pub(crate) fn device_engine(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    options: Options,
+) -> Result<(Engine, Option<Arc<RelayToken>>), CliError> {
+    let token = relay_token(host, &options)?;
+    let engine = block_on(Engine::open_with(dir, options))?;
+    Ok((relayed(engine, token.as_ref())?, token))
+}
+
+/// Waits on `engine`, already syncing through the relay function of `token` when there is one, as
+/// [`wait`] does, and says what manufakt.io answered when the relay refused.
 fn through(
     engine: Engine,
     token: Option<Arc<RelayToken>>,
     args: SyncArgs,
 ) -> Result<Status, CliError> {
-    let engine = relayed(engine, token.as_ref())?;
     wait(engine, args).map_err(|e| match &token {
         Some(token) if e.kind == Kind::Refused => {
             let e = with_admission(e, token.last_admission());
@@ -295,7 +308,7 @@ fn as_session(
         return Ok(block_on(Engine::sync_status(dir))?.into());
     }
     let token = session_relay_token(host, options()?)?;
-    let engine = block_on(Engine::open(dir))?;
+    let engine = relayed(block_on(Engine::open(dir))?, token.as_ref())?;
     through(engine, token, args)
 }
 

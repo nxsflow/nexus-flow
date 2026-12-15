@@ -11,17 +11,17 @@
 //! helper, since nexus-flow's own asking side comes with later tickets.
 
 mod common;
+#[path = "common/terminal.rs"]
+mod terminal;
 
-use std::cell::RefCell;
 use std::fs;
-use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use common::{block_on, json, nxs, options, scratch, stderr, stdout};
 use nexus_flow_facade::testing::pairing::Asking;
 use nexus_flow_facade::testing::relay::Relay;
 use nxs::{Outcome, Terminal};
+use terminal::{positions, typing, Person};
 
 /// A device of an account with a repository space, syncing through a test relay that allows it.
 struct Device {
@@ -91,103 +91,25 @@ impl Device {
     /// Runs `nxs <args>` in a terminal, where `person` answers each question `nxs` asks, and
     /// returns the outcome with every question asked.
     fn in_terminal(&self, args: &[&str], person: Person<'_>) -> (Outcome, String) {
-        let asked = Rc::new(RefCell::new(Vec::new()));
-        let mut out = Shared(Rc::clone(&asked));
-        let mut stdin = Answers {
-            asked: Rc::clone(&asked),
-            answered: 0,
-            pending: Vec::new(),
-            person,
-        };
         let data = self.base.join("data");
-        let argv = std::iter::once("nxs").chain(args.iter().copied());
-        let terminal = Terminal::new(true, Some(100), |_| None);
-        let outcome = nxs::run_in_with_io(
-            terminal,
-            argv,
-            &self.repo,
-            || Ok(options(&data)),
-            &mut stdin,
-            &mut out,
-        );
-        let questions = String::from_utf8_lossy(&asked.borrow()).into_owned();
-        (outcome, questions)
+        terminal::in_terminal(person, |stdin, out| {
+            let argv = std::iter::once("nxs").chain(args.iter().copied());
+            let terminal = Terminal::new(true, Some(100), |_| None);
+            nxs::run_in_with_io(
+                terminal,
+                argv,
+                &self.repo,
+                || Ok(options(&data)),
+                stdin,
+                out,
+            )
+        })
     }
 }
 
 impl Drop for Device {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
-    }
-}
-
-/// What the person types in answer to the question `nxs` asked last.
-type Person<'a> = &'a dyn Fn(&str) -> String;
-
-/// Where `nxs` writes its questions, shared with the person who reads them.
-struct Shared(Rc<RefCell<Vec<u8>>>);
-
-impl Write for Shared {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.borrow_mut().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// stdin: a line from the person each time `nxs` asked something new.
-struct Answers<'a> {
-    asked: Rc<RefCell<Vec<u8>>>,
-    answered: usize,
-    pending: Vec<u8>,
-    person: Person<'a>,
-}
-
-impl Read for Answers<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.pending.is_empty() {
-            let asked = self.asked.borrow();
-            if asked.len() == self.answered {
-                return Ok(0);
-            }
-            let question = String::from_utf8_lossy(&asked[self.answered..]).into_owned();
-            self.answered = asked.len();
-            self.pending = format!("{}\n", (self.person)(&question)).into_bytes();
-            self.pending.reverse();
-        }
-        let mut n = 0;
-        while n < buf.len() {
-            match self.pending.pop() {
-                Some(byte) => {
-                    buf[n] = byte;
-                    n += 1;
-                }
-                None => break,
-            }
-        }
-        Ok(n)
-    }
-}
-
-/// The two positions a question "Type word <n> and word <m> …" asks for.
-fn positions(question: &str) -> [usize; 2] {
-    let after = question.rsplit("Type word ").next().expect("a question");
-    let numbers: Vec<usize> = after
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|s| !s.is_empty())
-        .take(2)
-        .map(|s| s.parse().unwrap())
-        .collect();
-    [numbers[0], numbers[1]]
-}
-
-/// A person who types the words `asking` shows at the positions asked for.
-fn typing(asking: &Asking) -> impl Fn(&str) -> String + '_ {
-    move |question| {
-        let [first, second] = positions(question);
-        format!("{} {}", asking.word(first), asking.word(second))
     }
 }
 
