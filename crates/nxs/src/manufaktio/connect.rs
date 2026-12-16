@@ -102,9 +102,7 @@ impl Run {
 
     /// The `sig` of `signed`, the text before `&sig=`, under the run's `mac`.
     fn sign(&self, signed: &str) -> String {
-        let key = URL_SAFE_NO_PAD.decode(&self.mac).unwrap_or_default();
-        let input = format!("{SIGNED_PREFIX}{signed}");
-        URL_SAFE_NO_PAD.encode(hmac(&key, input.as_bytes()))
+        signature(&self.mac, signed)
     }
 
     /// Waits on the loopback, within `wait`, for the page's `/pair` with the run's state and a
@@ -302,6 +300,14 @@ fn page(mut stream: TcpStream, text: &str) {
         "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
         text.len()
     );
+}
+
+/// The `sig` of `signed`, the text of a message before `&sig=`, under the key `mac` gives
+/// (RFC 0012, "The signed messages").
+pub fn signature(mac: &str, signed: &str) -> String {
+    let key = URL_SAFE_NO_PAD.decode(mac).unwrap_or_default();
+    let input = format!("{SIGNED_PREFIX}{signed}");
+    URL_SAFE_NO_PAD.encode(hmac(&key, input.as_bytes()))
 }
 
 /// HMAC-SHA256 (RFC 2104) of `message` under `key`.

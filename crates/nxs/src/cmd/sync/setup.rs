@@ -235,6 +235,15 @@ fn nxs_joins(
     let request = run
         .pair_request(connect::WAIT)
         .map_err(sign_in::broker_error)?;
+    if request.get("account").is_none() && request.get("invitation").is_some() {
+        // The page is no device of the account either and handed over its own invitation
+        // (RFC 0012, "Neither is a device yet", `join=both`), which this version does not build.
+        request.page("Neither this browser nor nxs is a device of your account yet. nxs paired nothing. You can close this tab.");
+        return Err(CliError {
+            kind: Kind::Validation,
+            msg: "neither this browser nor this machine is a device of your manufakt.io account yet, and nxs does not yet pair both in one run: pair this machine first with nxs device join, then run nxs sync again".to_owned(),
+        });
+    }
     if request.get("account") != Some(identity.as_str()) {
         request.page("This browser holds another account than manufakt.io names. nxs paired nothing. You can close this tab.");
         return Err(CliError {
@@ -323,6 +332,8 @@ fn hand_off(
     let _ = write!(ask.out, "{prompt}:\n\n  {url}\n\n");
     let _ = ask.out.flush();
     if ask.process {
+        // This thread stays blocked on stdin until the process exits when nobody presses Enter,
+        // so a later prompt in the same process would race it for input (accepted for now).
         let url = url.to_owned();
         std::thread::spawn(move || {
             let mut line = String::new();
