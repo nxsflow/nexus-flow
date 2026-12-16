@@ -259,13 +259,16 @@ export interface SyncStatus {
   errorTurns: number;
 }
 
-/** What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no listed epic. */
+/**
+ * What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no
+ * listed epic, each in the `next` order, as `nxs ticket list --sort rank` gives it.
+ */
 export interface Board {
   projects: Project[];
   unassigned: TicketItem[];
 }
 
-/** An epic, with its child tickets. */
+/** An epic, with its child tickets in the `next` order. */
 export interface Project {
   id: string;
   key: string;
@@ -286,6 +289,13 @@ export interface TicketItem {
   resolution?: "done" | "canceled" | "replaced";
   /** Where it stands, read from the store's derived state. */
   state: "in_progress" | "on_main" | "done" | "canceled" | "replaced" | "blocked" | "deferred" | "ready" | "open";
+  /**
+   * Its position in the `next` order, as `nxs ticket list --sort rank` lists every unarchived
+   * ticket of the space, 0 first: status (claimed work first), the goal in focus, priority (unset
+   * after P4), type, due date, key. It counts across the whole space, epics included, so it sorts
+   * the tickets of several projects into one lane; within a project it rises but can skip.
+   */
+  rank: number;
   /** Markdown. */
   description: string;
   design: string;
@@ -488,7 +498,10 @@ impl BrowserEngine {
 
     /// The tickets of the space `spaceId`: `{ projects: [{ id, key, title, tickets }],
     /// unassigned }`, each ticket a `TicketItem` with the fields manufakt.io's board shows;
-    /// empty before a sync caught up with it.
+    /// empty before a sync caught up with it. The projects, each project's tickets and the
+    /// unassigned ones are in the `next` order, as `nxs ticket list --sort rank` gives it (status,
+    /// claimed work first; the goal in focus; priority, an unset one after P4; type; due date;
+    /// key), and each ticket's `rank` is its position in that order across the space, 0 first.
     #[wasm_bindgen(unchecked_return_type = "Promise<Board>")]
     pub fn tickets(&self, space: String) -> Promise {
         let inner = Rc::clone(&self.inner);

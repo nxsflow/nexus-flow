@@ -100,6 +100,13 @@ the browser dropped with \`storage-lost\`: pair the device again under a new nam
 back to memory. \`openInMemory()\` keeps the database in memory: its keys and data go with the
 worker, and a reload needs a new pairing.
 
+\`tickets(spaceId)\` answers \`{ projects, unassigned }\`: the epics as projects, each with its
+tickets, and the tickets of no epic, each a \`TicketItem\` (see \`$STEM.d.ts\`). They come in
+the order \`nxs ticket list --sort rank\` gives, the order \`nxs ticket next\` ranks by: status,
+claimed work first; the goal in focus; priority, an unset one after P4; type; due date; key. Each
+ticket's \`rank\` is its position in that order across the whole space, 0 first, so a page sorts
+the tickets of several projects into one lane by \`rank\`.
+
 \`spaces()\` lists the spaces the database holds, without the member's own account space, each
 with the relay URL the page last gave \`sync\` (without the token), or \`null\` before a sync.
 
