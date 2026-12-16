@@ -32,7 +32,7 @@ export class BrowserEngine {
     /**
      * The identity of the account this database is a device of, 64 lowercase hex digits, the
      * same on every device of the account; `null` while a database opened for pairing waits to
-     * be paired (NXS-535).
+     * be paired.
      * @returns {Promise<string | null>}
      */
     identity() {
@@ -56,6 +56,41 @@ export class BrowserEngine {
      */
     onChange(listener) {
         const ret = wasm.browserengine_onChange(this.__wbg_ptr, listener);
+        return ret;
+    }
+    /**
+     * Pairs the device whose invitation is `invitation`, which waits for an answer from this
+     * database's account, and sends it the answer through the relay; resolves with its member
+     * id, 64 hex digits. NoCentralDB adds it as admin wherever this device is admin. A device
+     * that no longer waits rejects with `pairing-expired`, a text that is no invitation with
+     * `invalid`, and a database that holds no account key with `not-allowed`.
+     * @param {PairThroughRelayOptions} options
+     * @returns {Promise<string>}
+     */
+    pairThroughRelay(options) {
+        const ret = wasm.browserengine_pairThroughRelay(this.__wbg_ptr, options);
+        return ret;
+    }
+    /**
+     * Follows this database's account's pairing mailbox until `close()`: resolves with the
+     * handle whose `open()` lists the requests that arrived. A database that holds no account
+     * key, such as one waiting to be paired, rejects with `not-allowed`.
+     * @param {PairingRelay} options
+     * @returns {Promise<PairingRequests>}
+     */
+    pairingRequests(options) {
+        const ret = wasm.browserengine_pairingRequests(this.__wbg_ptr, options);
+        return ret;
+    }
+    /**
+     * Asks the account `identity` to pair this database, opened for pairing, by two typed
+     * words: resolves with the request, whose 32 `words` the page shows. It rejects as
+     * `waitForPairing` does.
+     * @param {PairingOptions} options
+     * @returns {Promise<PairingRequest>}
+     */
+    requestPairing(options) {
+        const ret = wasm.browserengine_requestPairing(this.__wbg_ptr, options);
         return ret;
     }
     /**
@@ -94,12 +129,11 @@ export class BrowserEngine {
         return ret;
     }
     /**
-     * Tells the relay `relayUrl` that this database, opened for pairing, waits for an answer
-     * from the account `identity`, with a token from `relayToken()` per connection, as `sync`
-     * takes them (NXS-535); resolves with the wait. A second wait while one is open rejects with
-     * `not-allowed`, an identity that is not 64 hex digits with `invalid`, and a relay that
-     * holds no mailbox for the account with `no-mailbox`.
-     * @param {WaitForPairingOptions} options
+     * Tells the relay that this database, opened for pairing, waits for an answer from the
+     * account `identity`; resolves with the wait. A second wait or request while one is open
+     * rejects with `not-allowed`, an identity that is not 64 hex digits with `invalid`, and a
+     * relay that holds no mailbox for the account with `no-mailbox`.
+     * @param {PairingOptions} options
      * @returns {Promise<PairingWait>}
      */
     waitForPairing(options) {
@@ -110,7 +144,260 @@ export class BrowserEngine {
 if (Symbol.dispose) BrowserEngine.prototype[Symbol.dispose] = BrowserEngine.prototype.free;
 
 /**
- * A database's open wait for an answer from an account, from `waitForPairing` (NXS-535).
+ * One open pairing request, as a device of the account shows it.
+ */
+export class IncomingPairingRequest {
+    static __wrap(ptr) {
+        const obj = Object.create(IncomingPairingRequest.prototype);
+        obj.__wbg_ptr = ptr;
+        IncomingPairingRequestFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        IncomingPairingRequestFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_incomingpairingrequest_free(ptr, 0);
+    }
+    /**
+     * Accepts the request with the two words the person typed, in the order of `challenge`, and
+     * pairs the requesting member into the account. A word that does not match rejects with
+     * `invalid` and leaves the request open; a request no longer open with `pairing-expired`.
+     * @param {[string, string]} words
+     * @returns {Promise<void>}
+     */
+    accept(words) {
+        const ret = wasm.incomingpairingrequest_accept(this.__wbg_ptr, words);
+        return ret;
+    }
+    /**
+     * The two positions, counted from 1 and in order, whose words the person types.
+     * @returns {[number, number]}
+     */
+    get challenge() {
+        const ret = wasm.incomingpairingrequest_challenge(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Declines the request, which tells the requesting side.
+     * @returns {Promise<void>}
+     */
+    decline() {
+        const ret = wasm.incomingpairingrequest_decline(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The requesting member's fingerprint as 60 digits, for the person to compare; never its
+     * words, which the person types from the requesting side's screen.
+     * @returns {string}
+     */
+    get fingerprint() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.incomingpairingrequest_fingerprint(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * `device` for a new device of the person, `agent` for a pm session.
+     * @returns {string}
+     */
+    get kind() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.incomingpairingrequest_kind(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The requesting member's id, 64 hex digits.
+     * @returns {string}
+     */
+    get memberId() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.incomingpairingrequest_memberId(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * When the relay took the request.
+     * @returns {string}
+     */
+    get postedAt() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.incomingpairingrequest_postedAt(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * When the request lapses.
+     * @returns {string}
+     */
+    get until() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.incomingpairingrequest_until(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) IncomingPairingRequest.prototype[Symbol.dispose] = IncomingPairingRequest.prototype.free;
+
+/**
+ * A database's open request to an account, by two typed words, from `requestPairing`.
+ */
+export class PairingRequest {
+    static __wrap(ptr) {
+        const obj = Object.create(PairingRequest.prototype);
+        obj.__wbg_ptr = ptr;
+        PairingRequestFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        PairingRequestFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_pairingrequest_free(ptr, 0);
+    }
+    /**
+     * Resolves once a device of the account accepted, and the database is a device of that
+     * account; rejects with `pairing-declined` when it declined, `pairing-expired` when the
+     * request lapsed or was withdrawn.
+     * @returns {Promise<void>}
+     */
+    completed() {
+        const ret = wasm.pairingrequest_completed(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The request's fingerprint as 60 digits in twelve blocks of five, as the accepting device
+     * shows it.
+     * @returns {string}
+     */
+    get fingerprint() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.pairingrequest_fingerprint(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * When the relay lets the request lapse: 10 minutes after it took it.
+     * @returns {string}
+     */
+    get until() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.pairingrequest_until(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Deletes the request at the relay: the account's devices stop showing it, and
+     * `completed()` rejects with `pairing-expired`.
+     * @returns {Promise<void>}
+     */
+    withdraw() {
+        const ret = wasm.pairingrequest_withdraw(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The request's 32 words, in order: the page shows them in eight blocks of four, and the
+     * person types the two a device of the account asks for.
+     * @returns {string[]}
+     */
+    get words() {
+        const ret = wasm.pairingrequest_words(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) PairingRequest.prototype[Symbol.dispose] = PairingRequest.prototype.free;
+
+/**
+ * The account's pairing mailbox, followed until `close()`, from `pairingRequests`.
+ */
+export class PairingRequests {
+    static __wrap(ptr) {
+        const obj = Object.create(PairingRequests.prototype);
+        obj.__wbg_ptr = ptr;
+        PairingRequestsFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        PairingRequestsFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_pairingrequests_free(ptr, 0);
+    }
+    /**
+     * Stops following the mailbox.
+     */
+    close() {
+        wasm.pairingrequests_close(this.__wbg_ptr);
+    }
+    /**
+     * The open requests that arrived, oldest first, each with two positions picked anew; a
+     * request is accepted through the object of the list that asked for its words.
+     * @returns {Promise<IncomingPairingRequest[]>}
+     */
+    open() {
+        const ret = wasm.pairingrequests_open(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) PairingRequests.prototype[Symbol.dispose] = PairingRequests.prototype.free;
+
+/**
+ * A database's open wait for an answer from an account, from `waitForPairing`.
  */
 export class PairingWait {
     static __wrap(ptr) {
@@ -156,7 +443,7 @@ export class PairingWait {
         }
     }
     /**
-     * When the relay lets the wait lapse, in RFC 3339: 10 minutes after it took it.
+     * When the relay lets the wait lapse: 10 minutes after it took it.
      * @returns {string}
      */
     get until() {
@@ -466,8 +753,16 @@ function __wbg_get_imports() {
             const ret = arg0[arg1 >>> 0];
             return ret;
         },
+        __wbg_get_unchecked_e6325ad374eff861: function(arg0, arg1) {
+            const ret = arg0[arg1 >>> 0];
+            return ret;
+        },
         __wbg_headers_5fc0106c076eb731: function(arg0) {
             const ret = arg0.headers;
+            return ret;
+        },
+        __wbg_incomingpairingrequest_new: function(arg0) {
+            const ret = IncomingPairingRequest.__wrap(arg0);
             return ret;
         },
         __wbg_instanceof_ArrayBuffer_12cdaa4161423e6b: function(arg0) {
@@ -568,6 +863,10 @@ function __wbg_get_imports() {
             const ret = arg0.length;
             return ret;
         },
+        __wbg_length_b03a0fabb109b1e9: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
         __wbg_name_7d5a865f2ff82e44: function(arg0, arg1) {
             const ret = arg1.name;
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -585,6 +884,10 @@ function __wbg_get_imports() {
         },
         __wbg_new_13de428334042d26: function(arg0) {
             const ret = new Uint8Array(arg0);
+            return ret;
+        },
+        __wbg_new_37eb45aaf5eeb820: function() {
+            const ret = new Array();
             return ret;
         },
         __wbg_new_3e95cd7386bb9a6c: function(arg0) {
@@ -679,6 +982,14 @@ function __wbg_get_imports() {
             const ret = arg0.open(getStringFromWasm0(arg1, arg2), arg3 >>> 0);
             return ret;
         }, arguments); },
+        __wbg_pairingrequest_new: function(arg0) {
+            const ret = PairingRequest.__wrap(arg0);
+            return ret;
+        },
+        __wbg_pairingrequests_new: function(arg0) {
+            const ret = PairingRequests.__wrap(arg0);
+            return ret;
+        },
         __wbg_pairingwait_new: function(arg0) {
             const ret = PairingWait.__wrap(arg0);
             return ret;
@@ -865,22 +1176,22 @@ function __wbg_get_imports() {
             return ret;
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1287, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1355, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 288, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 352, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 288, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__18);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 352, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__36);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 191, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 211, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_);
             return ret;
         },
@@ -917,8 +1228,8 @@ function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bin
     wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_(arg0, arg1, arg2);
 }
 
-function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__18(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__18(arg0, arg1, arg2);
+function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__36(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__36(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_(arg0, arg1, arg2) {
@@ -943,6 +1254,15 @@ const __wbindgen_enum_RequestRedirect = ["follow", "error", "manual"];
 const BrowserEngineFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_browserengine_free(ptr, 1));
+const IncomingPairingRequestFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_incomingpairingrequest_free(ptr, 1));
+const PairingRequestFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_pairingrequest_free(ptr, 1));
+const PairingRequestsFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_pairingrequests_free(ptr, 1));
 const PairingWaitFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_pairingwait_free(ptr, 1));

@@ -1,6 +1,27 @@
 /* tslint:disable */
 /* eslint-disable */
 
+/** The relay a pairing call reaches, as `sync` takes it (NXS-535). */
+export interface PairingRelay {
+    relayUrl: string;
+    /** Called before each connection; its token goes into the relay URL as `access_token`. */
+    relayToken: () => Promise<string>;
+}
+
+/** The options of `waitForPairing` and `requestPairing`. */
+export interface PairingOptions extends PairingRelay {
+    /** The identity of the account that pairs this database: 64 hex digits. */
+    identity: string;
+}
+
+/** The options of `pairThroughRelay`. */
+export interface PairThroughRelayOptions extends PairingRelay {
+    /** The invitation of the device that waits for this account's answer. */
+    invitation: string;
+}
+
+
+
 /** What `sync` waits on after a turn the space is not caught up yet (NXS-509). */
 export interface SyncStatus {
     /** The space the sync waits for; null when the report names none. */
@@ -113,15 +134,6 @@ export interface HeldSpace {
     relayUrl: string | null;
 }
 
-/** The options of `waitForPairing` (NXS-535). */
-export interface WaitForPairingOptions {
-    /** The identity of the account whose device pairs this database: 64 hex digits. */
-    identity: string;
-    relayUrl: string;
-    /** Called before each connection; its token goes into the relay URL as `access_token`. */
-    relayToken: () => Promise<string>;
-}
-
 /** The options of `sync`. */
 export interface SyncOptions {
     spaceId: string;
@@ -149,7 +161,7 @@ export class BrowserEngine {
     /**
      * The identity of the account this database is a device of, 64 lowercase hex digits, the
      * same on every device of the account; `null` while a database opened for pairing waits to
-     * be paired (NXS-535).
+     * be paired.
      */
     identity(): Promise<string | null>;
     /**
@@ -162,6 +174,26 @@ export class BrowserEngine {
      * the function that unsubscribes it.
      */
     onChange(listener: Function): Function;
+    /**
+     * Pairs the device whose invitation is `invitation`, which waits for an answer from this
+     * database's account, and sends it the answer through the relay; resolves with its member
+     * id, 64 hex digits. NoCentralDB adds it as admin wherever this device is admin. A device
+     * that no longer waits rejects with `pairing-expired`, a text that is no invitation with
+     * `invalid`, and a database that holds no account key with `not-allowed`.
+     */
+    pairThroughRelay(options: PairThroughRelayOptions): Promise<string>;
+    /**
+     * Follows this database's account's pairing mailbox until `close()`: resolves with the
+     * handle whose `open()` lists the requests that arrived. A database that holds no account
+     * key, such as one waiting to be paired, rejects with `not-allowed`.
+     */
+    pairingRequests(options: PairingRelay): Promise<PairingRequests>;
+    /**
+     * Asks the account `identity` to pair this database, opened for pairing, by two typed
+     * words: resolves with the request, whose 32 `words` the page shows. It rejects as
+     * `waitForPairing` does.
+     */
+    requestPairing(options: PairingOptions): Promise<PairingRequest>;
     /**
      * The spaces the database holds that a page reads: `[{ spaceId, relayUrl }]`, in the order
      * of their ids, without the member's own account space. `relayUrl` is the relay URL the page
@@ -182,17 +214,112 @@ export class BrowserEngine {
      */
     tickets(space: string): Promise<Board>;
     /**
-     * Tells the relay `relayUrl` that this database, opened for pairing, waits for an answer
-     * from the account `identity`, with a token from `relayToken()` per connection, as `sync`
-     * takes them (NXS-535); resolves with the wait. A second wait while one is open rejects with
-     * `not-allowed`, an identity that is not 64 hex digits with `invalid`, and a relay that
-     * holds no mailbox for the account with `no-mailbox`.
+     * Tells the relay that this database, opened for pairing, waits for an answer from the
+     * account `identity`; resolves with the wait. A second wait or request while one is open
+     * rejects with `not-allowed`, an identity that is not 64 hex digits with `invalid`, and a
+     * relay that holds no mailbox for the account with `no-mailbox`.
      */
-    waitForPairing(options: WaitForPairingOptions): Promise<PairingWait>;
+    waitForPairing(options: PairingOptions): Promise<PairingWait>;
 }
 
 /**
- * A database's open wait for an answer from an account, from `waitForPairing` (NXS-535).
+ * One open pairing request, as a device of the account shows it.
+ */
+export class IncomingPairingRequest {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Accepts the request with the two words the person typed, in the order of `challenge`, and
+     * pairs the requesting member into the account. A word that does not match rejects with
+     * `invalid` and leaves the request open; a request no longer open with `pairing-expired`.
+     */
+    accept(words: [string, string]): Promise<void>;
+    /**
+     * Declines the request, which tells the requesting side.
+     */
+    decline(): Promise<void>;
+    /**
+     * The two positions, counted from 1 and in order, whose words the person types.
+     */
+    readonly challenge: [number, number];
+    /**
+     * The requesting member's fingerprint as 60 digits, for the person to compare; never its
+     * words, which the person types from the requesting side's screen.
+     */
+    readonly fingerprint: string;
+    /**
+     * `device` for a new device of the person, `agent` for a pm session.
+     */
+    readonly kind: string;
+    /**
+     * The requesting member's id, 64 hex digits.
+     */
+    readonly memberId: string;
+    /**
+     * When the relay took the request.
+     */
+    readonly postedAt: string;
+    /**
+     * When the request lapses.
+     */
+    readonly until: string;
+}
+
+/**
+ * A database's open request to an account, by two typed words, from `requestPairing`.
+ */
+export class PairingRequest {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Resolves once a device of the account accepted, and the database is a device of that
+     * account; rejects with `pairing-declined` when it declined, `pairing-expired` when the
+     * request lapsed or was withdrawn.
+     */
+    completed(): Promise<void>;
+    /**
+     * Deletes the request at the relay: the account's devices stop showing it, and
+     * `completed()` rejects with `pairing-expired`.
+     */
+    withdraw(): Promise<void>;
+    /**
+     * The request's fingerprint as 60 digits in twelve blocks of five, as the accepting device
+     * shows it.
+     */
+    readonly fingerprint: string;
+    /**
+     * When the relay lets the request lapse: 10 minutes after it took it.
+     */
+    readonly until: string;
+    /**
+     * The request's 32 words, in order: the page shows them in eight blocks of four, and the
+     * person types the two a device of the account asks for.
+     */
+    readonly words: string[];
+}
+
+/**
+ * The account's pairing mailbox, followed until `close()`, from `pairingRequests`.
+ */
+export class PairingRequests {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Stops following the mailbox.
+     */
+    close(): void;
+    /**
+     * The open requests that arrived, oldest first, each with two positions picked anew; a
+     * request is accepted through the object of the list that asked for its words.
+     */
+    open(): Promise<IncomingPairingRequest[]>;
+}
+
+/**
+ * A database's open wait for an answer from an account, from `waitForPairing`.
  */
 export class PairingWait {
     private constructor();
@@ -215,7 +342,7 @@ export class PairingWait {
      */
     readonly invitation: string;
     /**
-     * When the relay lets the wait lapse, in RFC 3339: 10 minutes after it took it.
+     * When the relay lets the wait lapse: 10 minutes after it took it.
      */
     readonly until: string;
 }
@@ -246,18 +373,39 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_browserengine_free: (a: number, b: number) => void;
+    readonly __wbg_incomingpairingrequest_free: (a: number, b: number) => void;
+    readonly __wbg_pairingrequest_free: (a: number, b: number) => void;
+    readonly __wbg_pairingrequests_free: (a: number, b: number) => void;
     readonly __wbg_pairingwait_free: (a: number, b: number) => void;
     readonly browserengine_close: (a: number) => any;
     readonly browserengine_identity: (a: number) => any;
     readonly browserengine_invitation: (a: number) => any;
     readonly browserengine_onChange: (a: number, b: any) => any;
+    readonly browserengine_pairThroughRelay: (a: number, b: any) => any;
+    readonly browserengine_pairingRequests: (a: number, b: any) => any;
+    readonly browserengine_requestPairing: (a: number, b: any) => any;
     readonly browserengine_spaces: (a: number) => any;
     readonly browserengine_sync: (a: number, b: any) => any;
     readonly browserengine_tickets: (a: number, b: number, c: number) => any;
     readonly browserengine_waitForPairing: (a: number, b: any) => any;
+    readonly incomingpairingrequest_accept: (a: number, b: any) => any;
+    readonly incomingpairingrequest_challenge: (a: number) => any;
+    readonly incomingpairingrequest_decline: (a: number) => any;
+    readonly incomingpairingrequest_fingerprint: (a: number) => [number, number];
+    readonly incomingpairingrequest_kind: (a: number) => [number, number];
+    readonly incomingpairingrequest_memberId: (a: number) => [number, number];
+    readonly incomingpairingrequest_postedAt: (a: number) => [number, number];
+    readonly incomingpairingrequest_until: (a: number) => [number, number];
     readonly openForPairing: (a: number, b: number) => any;
     readonly openInMemory: () => any;
     readonly openPersistent: (a: number, b: number) => any;
+    readonly pairingrequest_completed: (a: number) => any;
+    readonly pairingrequest_fingerprint: (a: number) => [number, number];
+    readonly pairingrequest_until: (a: number) => [number, number];
+    readonly pairingrequest_withdraw: (a: number) => any;
+    readonly pairingrequest_words: (a: number) => any;
+    readonly pairingrequests_close: (a: number) => void;
+    readonly pairingrequests_open: (a: number) => any;
     readonly pairingwait_completed: (a: number) => any;
     readonly pairingwait_invitation: (a: number) => [number, number];
     readonly pairingwait_until: (a: number) => [number, number];
@@ -280,7 +428,7 @@ export interface InitOutput {
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__18: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__36: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
