@@ -79,6 +79,14 @@ pub enum InitError {
         /// which a device does not take.
         reason: String,
     },
+    /// The macOS keychain holds the device's keys but refuses them to this build (NXS-525). Its
+    /// message names the keychain item and what to do: allow nxs access to it in Keychain Access,
+    /// or run a signed build.
+    KeyStoreAccessDenied {
+        /// Why the keychain refused, as NoCentralDB words it, naming the item, without the SDK's
+        /// advice to open the database at a new path, which a device does not take.
+        reason: String,
+    },
     /// The device's settings in the data directory could not be read.
     Settings(SettingsError),
     /// NoCentralDB refused to open the database or to create the space.
@@ -145,6 +153,11 @@ impl fmt::Display for InitError {
                  run nxs init on your own device; in the session, run nxs session start --role pm --pairing; \
                  on the device, nxs member pair <request>; in the session, nxs session complete-pairing <response>",
             ),
+            InitError::KeyStoreAccessDenied { reason } => write!(
+                f,
+                "{reason}. Hint: allow nxs to use this item in Keychain Access, or run a signed \
+                 release of nxs, which keeps opening the keys an earlier signed release stored",
+            ),
             InitError::Settings(e) => e.fmt(f),
             InitError::Database { message } => {
                 write!(f, "the device's database: {message}")
@@ -193,6 +206,9 @@ pub fn open_error(code: ErrorCode, message: &str) -> InitError {
         ErrorCode::KeyStoreUnavailable => InitError::KeyStoreUnavailable {
             reason: key_store_reason(message),
         },
+        ErrorCode::KeyStoreAccessDenied => InitError::KeyStoreAccessDenied {
+            reason: access_denied_reason(message),
+        },
         code => match storage_reason(code) {
             Some(reason) => InitError::Storage {
                 reason,
@@ -209,6 +225,15 @@ pub fn open_error(code: ErrorCode, message: &str) -> InitError {
 /// can keep its keys in a file: nxs keeps a device's keys only in the key store (NXS-499).
 fn key_store_reason(message: &str) -> String {
     match message.split_once("; name a key file") {
+        Some((reason, _)) => reason.to_owned(),
+        None => message.to_owned(),
+    }
+}
+
+/// The SDK's reason a keychain refused this build, naming the item, without the advice it adds
+/// for an app that can open its database at another path (NXS-525).
+fn access_denied_reason(message: &str) -> String {
+    match message.split_once(". Allow this build") {
         Some((reason, _)) => reason.to_owned(),
         None => message.to_owned(),
     }

@@ -411,7 +411,9 @@ fn open_kind(e: &InitError) -> Kind {
         InitError::Config(config) => config_kind(config),
         InitError::DataDir { .. } => Kind::Io,
         InitError::SpaceId { .. } => Kind::Validation,
-        InitError::KeyStoreUnavailable { .. } => Kind::NoKeyStore,
+        InitError::KeyStoreUnavailable { .. } | InitError::KeyStoreAccessDenied { .. } => {
+            Kind::NoKeyStore
+        }
         InitError::Settings(_) => Kind::Validation,
         InitError::Database { .. } => Kind::Io,
         InitError::Storage { .. } => Kind::Io,

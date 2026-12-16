@@ -42,7 +42,8 @@ fn a_storage_failure_says_what_the_sdk_said() {
 
 /// NoCentralDB 0.6.0-beta.3's words for a macOS keychain that is unlocked and holds the database's
 /// keys, but refuses them to this build (`keyStoreAccessDenied`, NXS-525).
-const ACCESS_DENIED: &str = "the keystore holds this database's keys but refuses them to this build: \
+const ACCESS_DENIED: &str =
+    "the keystore holds this database's keys but refuses them to this build: \
 the macOS keychain item (service nocentraldb, account /Users/a/data/device). Allow this build in \
 Keychain Access, which keeps everything; or open the database at a new path and pair this device \
 again, which is a new device";
@@ -58,6 +59,10 @@ fn a_keychain_that_refuses_this_build_is_its_own_error_and_says_what_to_do() {
         ),
         "neither a database error nor a key store that cannot be reached: {error:?}"
     );
+    assert!(
+        matches!(error, InitError::KeyStoreAccessDenied { .. }),
+        "{error:?}"
+    );
     let msg = error.to_string();
     assert!(
         msg.starts_with("the keystore holds this database's keys but refuses them to this build"),
@@ -65,7 +70,10 @@ fn a_keychain_that_refuses_this_build_is_its_own_error_and_says_what_to_do() {
     );
     assert!(msg.contains("account /Users/a/data/device"), "{msg}");
     assert!(msg.contains("Keychain Access"), "{msg}");
-    assert!(msg.contains("signed"), "a signed build is the other way: {msg}");
+    assert!(
+        msg.contains("signed"),
+        "a signed build is the other way: {msg}"
+    );
     assert!(
         !msg.contains("new path"),
         "no advice nxs does not take: {msg}"
