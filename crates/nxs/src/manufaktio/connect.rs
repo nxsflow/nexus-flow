@@ -365,6 +365,22 @@ fn read_callback(mut stream: TcpStream, state: &str) -> Option<Callback> {
 mod tests {
     use super::*;
 
+    /// The vector manufakt.io checks its side against (RFC 0012, "The signed messages"): a made-up
+    /// key of the bytes 0 to 31 and a made-up answer to the callback, signed over
+    /// "nexus-flow-connect-v1\n" and the text before `&sig=`.
+    #[test]
+    fn a_fixed_message_has_the_contract_s_signature() {
+        let mac = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        let signed = format!(
+            "v=1&dir=to-page&state=c3RhdGUtb2YtdGhlLXJ1bg&step=pair&identity={}&join=browser",
+            "ab".repeat(32)
+        );
+        assert_eq!(
+            signature(mac, &signed),
+            "tyxveqrt-hWpli5Y_aXWq_X8eNJYz6HRhxkXU_kRDyc"
+        );
+    }
+
     /// RFC 4231, test cases 1 and 6 (a key longer than a block).
     #[test]
     fn hmac_is_hmac_sha256() {

@@ -227,6 +227,9 @@ pub struct FakeHost {
     /// HMAC that does not hold), `dir` (signed for the other direction), `v` (another version) or
     /// `state` (another run's), each signed as the contract has it but for the forgery.
     pub forgeries: Mutex<Vec<&'static str>>,
+    /// Whether the browser is no device of the account yet, so that with `join=nxs` the page
+    /// hands over an invitation of its own, as with `join=both`.
+    pub no_device: AtomicBool,
 }
 
 impl FakeHost {
@@ -248,6 +251,7 @@ impl FakeHost {
             browser: Mutex::new(None),
             browser_paired: Arc::new(Mutex::new(None)),
             forgeries: Mutex::new(Vec::new()),
+            no_device: AtomicBool::new(false),
         })
     }
 
@@ -317,6 +321,7 @@ impl Host for FakeHost {
                 database: self.browser.lock().unwrap().clone(),
                 paired: Arc::clone(&self.browser_paired),
                 forgeries: self.forgeries.lock().unwrap().clone(),
+                no_device: self.no_device.load(Ordering::SeqCst),
                 landed: Arc::clone(&self.landed),
             };
             thread::spawn(move || {
@@ -421,6 +426,7 @@ struct Browser {
     database: Option<(std::path::PathBuf, String)>,
     paired: Arc<Mutex<Option<Result<(), String>>>>,
     forgeries: Vec<&'static str>,
+    no_device: bool,
     landed: Arc<Mutex<Vec<Landed>>>,
 }
 
@@ -515,8 +521,27 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
     let Some((folder, url)) = browser.database.clone() else {
         return;
     };
-    if step.get("join").map(String::as_str) == Some("nxs") {
+    if step.get("join").map(String::as_str) == Some("nxs") && !browser.no_device {
         return nxs_joins(run, &step, &folder, &url, browser);
+    }
+    if step.get("join").map(String::as_str) == Some("nxs") {
+        // join=both: the page turns nxs into both and hands over its own invitation.
+        let waiting =
+            crate::common::block_on(nexus_flow_facade::testing::pairing::Waiting::device(
+                &folder.with_extension("both"),
+                &url,
+                &step["identity"],
+            ));
+        let message = to_nxs(run, &[("invitation", waiting.invitation())]);
+        let url = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+        let status = match agent.get(&url).call() {
+            Ok(r) => r.status(),
+            Err(ureq::Error::Status(status, _)) => status,
+            Err(_) => 0,
+        };
+        browser.landed.lock().unwrap().push((status, None));
+        return;
     }
     if step.get("join").map(String::as_str) != Some("browser") {
         return;

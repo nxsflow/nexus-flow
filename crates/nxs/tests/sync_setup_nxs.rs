@@ -80,3 +80,34 @@ fn nxs_joins_no_account_the_backend_names_when_the_page_s_device_holds_another()
     let joined = block_on(Engine::device_account_with(options(&second.data))).unwrap();
     assert_eq!(joined, None, "nxs joined an account");
 }
+
+#[test]
+fn neither_being_a_device_yet_is_refused_at_once_and_pairs_nothing() {
+    // RFC 0012, "Neither is a device yet" (`join=both`): not built in this ticket; nxs says so
+    // at once instead of waiting out the run.
+    let (f, identity) = first_machine("setup-nxs-both");
+    f.fake.state.lock().unwrap().known = Known::Identity(identity);
+    let second = f.second();
+    second
+        .host
+        .no_device
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = std::time::Instant::now();
+
+    let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
+
+    assert_eq!(
+        json(&out)["error"]["kind"],
+        "validation",
+        "{}\n{said}",
+        stdout(&out)
+    );
+    let msg = json(&out)["error"]["msg"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(msg.contains("neither"), "{msg}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(60));
+    let joined = block_on(Engine::device_account_with(options(&second.data))).unwrap();
+    assert_eq!(joined, None, "nxs joined an account");
+}
