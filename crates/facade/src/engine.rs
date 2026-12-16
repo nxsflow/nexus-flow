@@ -79,6 +79,7 @@ use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
 use nexus_flow_store::memory::{self, CaughtUpError, Invited};
+use nexus_flow_store::memory_pairing::PairingError;
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::pairing_requests::PairingRequestsError;
 use nexus_flow_store::repo_root::{RepoRoot, RootError};
@@ -162,6 +163,9 @@ pub enum Error {
     DeviceJoin(DeviceJoinError),
     /// The account's pairing requests could not be followed, or one not be answered.
     PairingRequests(PairingRequestsError),
+    /// A browser's pairing through the relay failed: a wait or request could not be opened or
+    /// ended, or a waiting device could not be paired (NXS-535).
+    RelayPairing(PairingError),
     /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
     /// or the reviews are not the forge's list of reviews.
     MergeGateInput(InputError),
@@ -194,6 +198,7 @@ impl fmt::Display for Error {
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::PairingRequests(e) => e.fmt(f),
+            Error::RelayPairing(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
             #[cfg(not(target_arch = "wasm32"))]
             Error::Migrate(e) => e.fmt(f),
@@ -278,6 +283,12 @@ impl From<PairingRequestsError> for Error {
     }
 }
 
+impl From<PairingError> for Error {
+    fn from(e: PairingError) -> Self {
+        Error::RelayPairing(e)
+    }
+}
+
 impl From<DeviceJoinError> for Error {
     fn from(e: DeviceJoinError) -> Self {
         match e {
@@ -334,6 +345,21 @@ pub fn set_relay(options: &Options, relay: &RelayUrl) -> Result<(), Error> {
 /// the fixed relay is cleared, so a plain open connects to no relay.
 pub fn set_manufaktio(options: &Options, stage: &str) -> Result<(), Error> {
     Ok(sync::set_manufaktio(&options.data, stage)?)
+}
+
+/// The manufakt.io stage the `nexus-flow.toml` of the repository at or above `dir` names in
+/// `[sync] stage`; `None` when it names none (RFC 0012, "Where the choice is stored").
+pub fn repository_stage(dir: &Path) -> Result<Option<String>, Error> {
+    let root = RepoRoot::find(dir).map_err(Error::Root)?;
+    let config = nexus_flow_store::config::Config::read(&root).map_err(InitError::from)?;
+    Ok(config.stage)
+}
+
+/// Writes `[sync] stage = <stage>` into the `nexus-flow.toml` of the repository at or above `dir`
+/// when it names no stage yet, and never overwrites one; whether it wrote.
+pub fn write_repository_stage(dir: &Path, stage: &str) -> Result<bool, Error> {
+    let root = RepoRoot::find(dir).map_err(Error::Root)?;
+    Ok(nexus_flow_store::config::Config::write_stage(&root, stage).map_err(InitError::from)?)
 }
 
 /// Removes the device's sign-in to manufakt.io from the data directory `options` names.
@@ -440,7 +466,7 @@ pub fn set_relay_from_env(relay: &RelayUrl) -> Result<(), Error> {
 pub struct Engine {
     pub(crate) opened: Opened,
     /// The data directory, which an engine in memory has not.
-    data: Option<DataDir>,
+    pub(crate) data: Option<DataDir>,
 }
 
 impl Engine {

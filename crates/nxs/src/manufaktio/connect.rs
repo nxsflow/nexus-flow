@@ -1,0 +1,406 @@
+//! One run of manufakt.io's connect page (RFC 0012, "The connect URL", "Leg 1: the sign-in"):
+//! `nxs` draws a PKCE verifier, a `state` and a `mac` key, listens on a loopback port, and hands
+//! the browser the connect URL, whose fragment carries the run to the page and never reaches a
+//! server. The page signs the person in and sends the browser through the broker's authorization
+//! with `nxs`'s values, which redirects to `http://127.0.0.1:<port>/callback` with `code` and
+//! `state`. The loopback takes the callback only with the run's `state`, answers any other request
+//! with 400 or 404 and keeps listening, and the code is exchanged with the verifier, which never
+//! leaves the process.
+//!
+//! The callback is answered only once the caller knows what to answer with, so the setup can send
+//! the browser on to the pairing ([`Callback`]).
+//!
+//! Every message of leg 2 between the page and the loopback has RFC 0012's signed form ("The signed
+//! messages"): `v=1`, then `dir` (`to-page` for the loopback's fragments, `to-nxs` for the page's
+//! queries), then `state` and the message's values, and `sig` last, the HMAC-SHA256 under the 32
+//! bytes of `mac` of "nexus-flow-connect-v1\n" and the text before `&sig=` as it travels, in
+//! base64url without padding. The loopback checks `sig` in constant time before it decodes any
+//! value, and refuses a `sig` that does not hold, another `v`, another `dir` or another run's
+//! `state` with 400, changing nothing.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use sha2::{Digest, Sha256};
+
+use super::broker::{self, BrokerError, Endpoints, Tokens};
+use super::pkce::{random, Pkce};
+use super::Stage;
+
+/// How long a run waits for the browser to come back: the life of a pairing wait at the relay
+/// (RFC 0012, "The output", `timeout`).
+pub const WAIT: Duration = Duration::from_secs(600);
+
+/// The version of the hand-off the connect URL and every signed message carry as `v`.
+const VERSION: &str = "1";
+
+/// The `dir` of a message the loopback sends the page.
+const TO_PAGE: &str = "to-page";
+
+/// The `dir` of a message the page sends the loopback.
+const TO_NXS: &str = "to-nxs";
+
+/// What the signed input of every message starts with (RFC 0012, "The signed messages").
+const SIGNED_PREFIX: &str = "nexus-flow-connect-v1\n";
+
+/// One run: its PKCE values, its `mac` key and the loopback it listens on.
+pub struct Run {
+    pkce: Pkce,
+    mac: String,
+    listener: TcpListener,
+    port: u16,
+}
+
+impl Run {
+    /// A new run, listening on a free loopback port.
+    pub fn new() -> Result<Run, BrokerError> {
+        let io = |e: std::io::Error| BrokerError::Browser(e.to_string());
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(io)?;
+        let port = listener.local_addr().map_err(io)?.port();
+        Ok(Run {
+            pkce: Pkce::new().map_err(io)?,
+            mac: random().map_err(io)?,
+            listener,
+            port,
+        })
+    }
+
+    /// The connect URL of `stage` for this run, naming `nxs` at its version on `host`.
+    pub fn url(&self, stage: &Stage, host: &str) -> String {
+        let fragment = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("v", VERSION)
+            .append_pair("state", &self.pkce.state)
+            .append_pair("challenge", &self.pkce.challenge)
+            .append_pair("port", &self.port.to_string())
+            .append_pair("mac", &self.mac)
+            .append_pair("client", "nxs")
+            .append_pair("version", env!("CARGO_PKG_VERSION"))
+            .append_pair("host", host)
+            .finish();
+        format!("{}#{fragment}", stage.connect)
+    }
+
+    /// The connect page of `stage` with a message to it in its fragment: `v`, `dir=to-page`, the
+    /// run's state, `pairs`, and their `sig` last.
+    pub fn page(&self, stage: &Stage, pairs: &[(&str, &str)]) -> String {
+        let mut fragment = url::form_urlencoded::Serializer::new(String::new());
+        fragment
+            .append_pair("v", VERSION)
+            .append_pair("dir", TO_PAGE)
+            .append_pair("state", &self.pkce.state);
+        for (key, value) in pairs {
+            fragment.append_pair(key, value);
+        }
+        let signed = fragment.finish();
+        format!("{}#{signed}&sig={}", stage.connect, self.sign(&signed))
+    }
+
+    /// The `sig` of `signed`, the text before `&sig=`, under the run's `mac`.
+    fn sign(&self, signed: &str) -> String {
+        signature(&self.mac, signed)
+    }
+
+    /// Waits on the loopback, within `wait`, for the page's `/pair` with the run's state and a
+    /// `sig` that holds, and gives its other values, with the tab it came in still open.
+    pub fn pair_request(&self, wait: Duration) -> Result<PairRequest, BrokerError> {
+        let deadline = Instant::now() + wait;
+        loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    if let Some(request) = self.read_pair(stream) {
+                        return Ok(request);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        return Err(BrokerError::Browser(format!(
+                            "the browser did not hand over to nxs within {} minutes",
+                            wait.as_secs() / 60
+                        )));
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => return Err(BrokerError::Browser(e.to_string())),
+            }
+        }
+    }
+
+    /// Reads one request: the run's `/pair`, or `None` after answering any other with 404 or 400.
+    fn read_pair(&self, mut stream: TcpStream) -> Option<PairRequest> {
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).ok()?;
+        let target = line.split(' ').nth(1).unwrap_or_default();
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        if path != "/pair" {
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            return None;
+        }
+        let values = query.rsplit_once("&sig=").and_then(|(signed, sig)| {
+            // The HMAC is checked before any value is decoded.
+            if !constant_time_eq(self.sign(signed).as_bytes(), sig.as_bytes()) {
+                return None;
+            }
+            let pairs: Vec<(String, String)> = url::form_urlencoded::parse(signed.as_bytes())
+                .into_owned()
+                .collect();
+            let at = |n: usize| pairs.get(n).map(|(k, v)| (k.as_str(), v.as_str()));
+            let form = at(0) == Some(("v", VERSION))
+                && at(1) == Some(("dir", TO_NXS))
+                && at(2) == Some(("state", self.pkce.state.as_str()));
+            form.then(|| pairs.into_iter().skip(3).collect::<BTreeMap<_, _>>())
+        });
+        let Some(values) = values else {
+            let _ = stream.write_all(
+                b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            return None;
+        };
+        Some(PairRequest { stream, values })
+    }
+
+    /// The redirect URI the broker sends the browser back to.
+    fn redirect(&self) -> String {
+        format!("http://127.0.0.1:{}/callback", self.port)
+    }
+
+    /// Waits until the browser comes back with the run's `state`, within `wait`, and exchanges its
+    /// code at `endpoints` as `stage`'s client. The callback stays open for the caller to answer.
+    pub fn signed_in(
+        &self,
+        stage: &Stage,
+        endpoints: &Endpoints,
+        wait: Duration,
+    ) -> Result<(Tokens, Callback), BrokerError> {
+        let callback = self.callback(wait)?;
+        let code = match &callback.code {
+            Ok(code) => code.clone(),
+            Err(error) => {
+                let error = error.clone();
+                callback.page("The sign-in did not finish. You can close this tab.");
+                return Err(BrokerError::Refused(error));
+            }
+        };
+        let redirect = self.redirect();
+        let tokens = broker::token(
+            endpoints,
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("redirect_uri", &redirect),
+                ("client_id", &stage.client_id),
+                ("code_verifier", &self.pkce.verifier),
+                ("resource", &stage.resource),
+            ],
+        );
+        let tokens = match tokens {
+            Ok(tokens) if tokens.refresh_token.is_some() => tokens,
+            Ok(_) => {
+                callback.page("The sign-in did not finish. You can close this tab.");
+                return Err(BrokerError::Refused(
+                    "the broker granted no refresh token (offline_access)".to_owned(),
+                ));
+            }
+            Err(e) => {
+                callback.page("The sign-in did not finish. You can close this tab.");
+                return Err(e);
+            }
+        };
+        Ok((tokens, callback))
+    }
+
+    /// Waits on the loopback for the browser's request to `/callback` with the run's state.
+    fn callback(&self, wait: Duration) -> Result<Callback, BrokerError> {
+        self.listener
+            .set_nonblocking(true)
+            .map_err(|e| BrokerError::Browser(e.to_string()))?;
+        let deadline = Instant::now() + wait;
+        loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    if let Some(callback) = read_callback(stream, &self.pkce.state) {
+                        return Ok(callback);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        return Err(BrokerError::Browser(format!(
+                            "the browser did not come back within {} minutes",
+                            wait.as_secs() / 60
+                        )));
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => return Err(BrokerError::Browser(e.to_string())),
+            }
+        }
+    }
+}
+
+/// The browser's request to `/callback` with the run's state, not answered yet.
+pub struct Callback {
+    stream: TcpStream,
+    /// The code, or the broker's error.
+    code: Result<String, String>,
+}
+
+impl Callback {
+    /// Answers the browser with a short page of the loopback's own.
+    pub fn page(self, text: &str) {
+        page(self.stream, text);
+    }
+
+    /// Sends the browser on to `location`, such as the connect page with the pairing's step.
+    pub fn redirect(mut self, location: &str) {
+        let _ = write!(
+            self.stream,
+            "HTTP/1.1 303 See Other\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    }
+}
+
+/// The page's `/pair`, with the run's state and a `sig` that held, not answered yet.
+pub struct PairRequest {
+    stream: TcpStream,
+    values: BTreeMap<String, String>,
+}
+
+impl PairRequest {
+    /// The value of `key`, such as `invitation`.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.values.get(key).map(String::as_str)
+    }
+
+    /// Answers the tab with a short page of the loopback's own.
+    pub fn page(self, text: &str) {
+        page(self.stream, text);
+    }
+
+    /// Sends the tab on to `location`, such as the connect page with `step=go`.
+    pub fn redirect(mut self, location: &str) {
+        let _ = write!(
+            self.stream,
+            "HTTP/1.1 303 See Other\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    }
+}
+
+/// Answers `stream` with `text` as a plain page.
+fn page(mut stream: TcpStream, text: &str) {
+    let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+        text.len()
+    );
+}
+
+/// The `sig` of `signed`, the text of a message before `&sig=`, under the key `mac` gives
+/// (RFC 0012, "The signed messages").
+pub fn signature(mac: &str, signed: &str) -> String {
+    let key = URL_SAFE_NO_PAD.decode(mac).unwrap_or_default();
+    let input = format!("{SIGNED_PREFIX}{signed}");
+    URL_SAFE_NO_PAD.encode(hmac(&key, input.as_bytes()))
+}
+
+/// HMAC-SHA256 (RFC 2104) of `message` under `key`.
+pub fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut block = [0u8; 64];
+    if key.len() > 64 {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let pad = |byte: u8| block.map(|b| b ^ byte);
+    let inner = Sha256::new()
+        .chain_update(pad(0x36))
+        .chain_update(message)
+        .finalize();
+    Sha256::new()
+        .chain_update(pad(0x5c))
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
+/// Whether `a` and `b` are equal, in a time that does not depend on where they differ.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Reads one request from the browser: the callback with `state`, or `None` after answering any
+/// other request, such as one for a favicon (404) or a callback whose state is not the run's (400).
+fn read_callback(mut stream: TcpStream, state: &str) -> Option<Callback> {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).ok()?;
+    let target = line.split(' ').nth(1)?;
+    let url = url::Url::parse(&format!("http://127.0.0.1{target}")).ok()?;
+    if url.path() != "/callback" {
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return None;
+    }
+    let get = |name: &str| {
+        url.query_pairs()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.into_owned())
+    };
+    if get("state").as_deref() != Some(state) {
+        let _ = stream.write_all(
+            b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        return None;
+    }
+    let code = match (get("code"), get("error")) {
+        (Some(code), None) => Ok(code),
+        (_, error) => Err(error.unwrap_or_else(|| "no code".to_owned())),
+    };
+    Some(Callback { stream, code })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The vector manufakt.io checks its side against (RFC 0012, "The signed messages"): a made-up
+    /// key of the bytes 0 to 31 and a made-up answer to the callback, signed over
+    /// "nexus-flow-connect-v1\n" and the text before `&sig=`.
+    #[test]
+    fn a_fixed_message_has_the_contract_s_signature() {
+        let mac = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        let signed = format!(
+            "v=1&dir=to-page&state=c3RhdGUtb2YtdGhlLXJ1bg&step=pair&identity={}&join=browser",
+            "ab".repeat(32)
+        );
+        assert_eq!(
+            signature(mac, &signed),
+            "tyxveqrt-hWpli5Y_aXWq_X8eNJYz6HRhxkXU_kRDyc"
+        );
+    }
+
+    /// RFC 4231, test cases 1 and 6 (a key longer than a block).
+    #[test]
+    fn hmac_is_hmac_sha256() {
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(
+            hex(&hmac(&[0x0b; 20], b"Hi There")),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+        assert_eq!(
+            hex(&hmac(
+                &[0xaa; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            )),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+    }
+}

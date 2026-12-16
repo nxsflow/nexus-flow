@@ -100,6 +100,9 @@ pub enum DeviceJoinError {
     /// NoCentralDB does not let this member pair the invitation: it holds no account key, or
     /// the invitation's member already has an account or asks to be paired as an agent.
     NotAllowed { message: String },
+    /// The device of the invitation no longer waits for an answer from this account through the
+    /// relay: its wait lapsed or was withdrawn (RFC 0012, "Leg 2: the pairing").
+    Expired,
 }
 
 impl fmt::Display for DeviceJoinError {
@@ -127,6 +130,9 @@ impl fmt::Display for DeviceJoinError {
                 "the pairing was not completed, and the device still waits to be paired: {message}"
             ),
             DeviceJoinError::NotAllowed { message } => f.write_str(message),
+            DeviceJoinError::Expired => f.write_str(
+                "the device to pair no longer waits for this account: its wait lapsed or was withdrawn; start the pairing again",
+            ),
         }
     }
 }
@@ -259,6 +265,148 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
         state: JoinState::Paired,
         answer: paired.answer.to_string(),
     })
+}
+
+/// Pairs the waiting device of `invitation` into the account of the member `opened` runs as, as
+/// [`pair`] does, and sends it the answer through the relay, sealed to its keys, instead of
+/// returning it (RFC 0012, "Leg 2: the pairing"; NoCentralDB RFC 0019, "One scan, the answer
+/// through the mailbox"). The device of the invitation must wait for an answer from this account;
+/// one that waits no longer is [`DeviceJoinError::Expired`]. This device writes the new device's
+/// records with its own role, as it does for [`pair`].
+pub async fn pair_through_relay(
+    opened: &Opened,
+    invitation: &str,
+) -> Result<DevicePaired, DeviceJoinError> {
+    let parsed: Invitation =
+        invitation
+            .trim()
+            .parse()
+            .map_err(|e: SdkError| DeviceJoinError::NotAnInvitation {
+                message: e.to_string(),
+            })?;
+    let before = members::paired::before(opened).await.map_err(database)?;
+    opened
+        .db()
+        .account()
+        .pair_through_relay(PairKind::Device, &parsed)
+        .await
+        .map_err(|e| match e.code() {
+            ErrorCode::PairingExpired => DeviceJoinError::Expired,
+            ErrorCode::NotAllowed
+            | ErrorCode::InvalidValue
+            | ErrorCode::InvalidCertificate
+            | ErrorCode::UnknownMailbox => DeviceJoinError::NotAllowed {
+                message: e.to_string(),
+            },
+            _ => DeviceJoinError::Open(InitError::from(e)),
+        })?;
+    members::paired::write(opened, &before)
+        .await
+        .map_err(database)?;
+    Ok(DevicePaired {
+        member_id: parsed.member().to_string(),
+        account_fingerprint: Some(opened.db().invitation().await.fingerprint().to_string()),
+        account_identity: opened.db().account().identity(),
+        state: JoinState::Paired,
+        answer: String::new(),
+    })
+}
+
+/// This device's wait for an answer from an account through the relay, from [`wait_for_pairing`]:
+/// the wait runs on a thread with a Tokio runtime of its own, since the SDK's wait reads Tokio's
+/// timers, and dropping the handle withdraws it at the relay. Native only, like pm's wait on its
+/// request (`crate::session`): the browser waits through the browser package.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct RelayWait {
+    /// What became of the wait: `Err(None)` once it was withdrawn.
+    done: tokio::sync::oneshot::Receiver<Result<(), Option<SdkError>>>,
+    _cancel: tokio::sync::oneshot::Sender<()>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl fmt::Debug for RelayWait {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RelayWait").finish_non_exhaustive()
+    }
+}
+
+/// Tells the relay that the database `opened` runs on, waiting to be paired, waits for an answer
+/// from the account `identity` (RFC 0012, "Leg 2: the pairing", `join=nxs`; NoCentralDB RFC 0019,
+/// "One scan, the answer through the mailbox"). It posts nothing to the mailbox. The wait is open
+/// at the relay when this returns.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn wait_for_pairing(
+    opened: &Opened,
+    identity: &str,
+) -> Result<RelayWait, DeviceJoinError> {
+    let wait = opened
+        .db()
+        .account()
+        .wait_for_pairing(identity)
+        .await
+        .map_err(|e| match e.code() {
+            ErrorCode::NotAllowed | ErrorCode::InvalidValue | ErrorCode::UnknownMailbox => {
+                DeviceJoinError::NotAllowed {
+                    message: e.to_string(),
+                }
+            }
+            _ => DeviceJoinError::Open(InitError::from(e)),
+        })?;
+    let (done_tx, done) = tokio::sync::oneshot::channel();
+    let (cancel, cancelled) = tokio::sync::oneshot::channel::<()>();
+    let started = std::thread::Builder::new()
+        .name("nxs-pairing-wait".to_owned())
+        .spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+            else {
+                return;
+            };
+            let outcome = runtime.block_on(async {
+                tokio::select! {
+                    completed = wait.completed() => completed.map(|_| ()).map_err(Some),
+                    _ = cancelled => {
+                        let _ = wait.withdraw().await;
+                        Err(None)
+                    }
+                }
+            });
+            let _ = done_tx.send(outcome);
+        });
+    drop(started);
+    Ok(RelayWait {
+        done,
+        _cancel: cancel,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl RelayWait {
+    /// Waits until a device of the account paired this database and the pairing completed. A wait
+    /// that lapsed or was withdrawn is [`DeviceJoinError::Expired`]; an answer not of the account
+    /// waited for changes nothing and is [`DeviceJoinError::Pairing`].
+    pub async fn completed(self) -> Result<(), DeviceJoinError> {
+        match self.done.await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(None)) | Err(_) => Err(DeviceJoinError::Expired),
+            Ok(Err(Some(e))) => Err(match e.code() {
+                ErrorCode::PairingExpired => DeviceJoinError::Expired,
+                ErrorCode::InvalidCertificate | ErrorCode::InvalidValue => {
+                    DeviceJoinError::Pairing {
+                        message: e.to_string(),
+                    }
+                }
+                _ => DeviceJoinError::Open(InitError::from(e)),
+            }),
+        }
+    }
+}
+
+/// Writes this device's own records in the spaces it was paired into that hold none of it, with
+/// the role another device of its account holds there (NXS-451); how many it wrote.
+pub async fn write_own_records(opened: &Opened) -> Result<usize, DeviceJoinError> {
+    members::own::write(opened).await.map_err(database)
 }
 
 /// Opens the device database at `database` in `data` as one waiting to be paired: creating it

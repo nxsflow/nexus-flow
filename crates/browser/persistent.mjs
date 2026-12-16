@@ -3,7 +3,10 @@
 // on the origin's OPFS through the DevTools protocol. A worker opens the database `name`; a second
 // worker, as a second tab would, is refused while the first holds it; once the first closed and
 // ended, as at a reload, a new worker opens the same name and gets the same member and spaces; a
-// name the SDK does not take is refused, and another name is another member.
+// name the SDK does not take is refused, and another name is another member. A database opened for
+// pairing (NXS-535) has an invitation and no account identity yet, and keeps both across a reload;
+// a wait for an identity that is no identity is refused before anything reaches a relay, and it
+// follows no account's requests before it is paired.
 // Usage: node crates/browser/persistent.mjs <package dir>   (CHROME names the browser binary)
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -27,6 +30,15 @@ onmessage = async ({ data }) => {
     if (data.op === "open") {
       engine = await pkg.openPersistent(data.name);
       ok = engine.invitation();
+    } else if (data.op === "pairing") {
+      engine = await pkg.openForPairing(data.name);
+      ok = { invitation: engine.invitation().invitation, identity: await engine.identity() };
+    } else if (data.op === "wait") {
+      ok = await engine.waitForPairing({
+        identity: data.identity, relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t",
+      });
+    } else if (data.op === "requests") {
+      ok = await engine.pairingRequests({ relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" });
     } else if (data.op === "spaces") {
       ok = await engine.spaces();
     } else if (data.op === "close") {
@@ -68,6 +80,16 @@ const SCENARIO = `(async () => {
   out.other = await other.call({ op: "open", name: "nxs-other" });
   await other.call({ op: "close" });
   other.end();
+  const pairing = worker();
+  out.pairing = await pairing.call({ op: "pairing", name: "nxs-pairing" });
+  out.pairingWait = await pairing.call({ op: "wait", identity: "not hex" });
+  out.pairingRequests = await pairing.call({ op: "requests" });
+  await pairing.call({ op: "close" });
+  pairing.end();
+  const pairingReload = worker();
+  out.pairingReload = await pairingReload.call({ op: "pairing", name: "nxs-pairing" });
+  await pairingReload.call({ op: "close" });
+  pairingReload.end();
   return out;
 })()`;
 
@@ -141,7 +163,10 @@ try {
   await rm(profile, { recursive: true, force: true, maxRetries: 5 });
 }
 
-const { first, firstSpaces, secondTab, firstClose, reload, reloadSpaces, reloadClose, invalid, other } = result;
+const {
+  first, firstSpaces, secondTab, firstClose, reload, reloadSpaces, reloadClose, invalid, other,
+  pairing, pairingWait, pairingRequests, pairingReload,
+} = result;
 assert.ok(first.ok, `the first open: ${JSON.stringify(first)}`);
 assert.equal(first.ok.fingerprint.split(/\s+/).length, 12, "a fingerprint of twelve blocks");
 assert.deepEqual(firstSpaces, { ok: [] }, "a new database holds no space yet");
@@ -155,4 +180,9 @@ assert.deepEqual(reloadClose, { ok: null });
 assert.equal(invalid.error?.kind, "other", `a name the SDK does not take: ${JSON.stringify(invalid)}`);
 assert.ok(other.ok, `another name: ${JSON.stringify(other)}`);
 assert.notEqual(other.ok.fingerprint, first.ok.fingerprint, "another name is another member");
+assert.ok(pairing.ok?.invitation, `a database opened for pairing: ${JSON.stringify(pairing)}`);
+assert.equal(pairing.ok.identity, null, "no account before it is paired");
+assert.equal(pairingWait.error?.kind, "invalid", `no identity: ${JSON.stringify(pairingWait)}`);
+assert.equal(pairingRequests.error?.kind, "not-allowed", `no account: ${JSON.stringify(pairingRequests)}`);
+assert.deepEqual(pairingReload.ok, pairing.ok, "the same member, still unpaired, after a reload");
 console.log("browser package persistent test: ok");

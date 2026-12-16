@@ -4,16 +4,24 @@
 //! ```ts
 //! openInMemory(): Promise<BrowserEngine>
 //! openPersistent(name: string): Promise<BrowserEngine>
+//! openForPairing(name: string): Promise<BrowserEngine>
 //! engine.invitation(): { invitation: string; fingerprint: string }
+//! engine.identity(): Promise<string | null>
+//! engine.waitForPairing({ identity, relayUrl, relayToken }): Promise<PairingWait>
+//! engine.pairThroughRelay({ invitation, relayUrl, relayToken }): Promise<string>
+//! engine.requestPairing({ identity, relayUrl, relayToken }): Promise<PairingRequest>
+//! engine.pairingRequests({ relayUrl, relayToken }): Promise<PairingRequests>
 //! engine.sync({ spaceId, relayUrl, relayToken: () => Promise<string>, onStatus?: (status) => void }): Promise<void>
-//! engine.tickets(spaceId): Promise<{ projects: { id, key, title, tickets }[]; unassigned }>
+//! engine.tickets(spaceId): Promise<Board>
 //! engine.onChange((spaceId) => void): () => void
 //! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null }[]>
 //! engine.close(): Promise<void>
 //! ```
 //!
 //! A promise rejects with `{ kind, message }`, `kind` one of `pairing-refused`, `relay`,
-//! `storage-unavailable`, `storage-failed`, `storage-lost` or `other` ([`crate::Failure`]).
+//! `storage-unavailable`, `storage-failed`, `storage-lost`, `not-allowed`, `pairing-expired`,
+//! `pairing-declined`, `no-mailbox`, `invalid`, `invalid-certificate` or `other`
+//! ([`crate::Failure`]).
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it
@@ -36,6 +44,26 @@
 //! `errorTurns`, also across the turns between, which report no error while the SDK reconnects.
 //! A callback that throws does not stop the sync.
 //!
+//! `openForPairing(name)` (NXS-535; RFC 0012, "What the browser package builds") opens the
+//! database `name` on OPFS as `openPersistent` does, but for pairing: a name not opened before
+//! draws a member key and holds no account, so `identity()` is `null` until a device of the
+//! person's account paired it; one opened before keeps the account it was paired into. Its
+//! invitation is there from the open. `waitForPairing({ identity, relayUrl, relayToken })` tells
+//! the relay that the database waits for an answer from the account `identity`, 64 hex digits,
+//! taking the relay as `sync` does, and resolves with the wait: `wait.invitation` is the
+//! invitation to hand to the device that pairs it, `wait.until` when the relay lets it lapse (10
+//! minutes after it took it), `wait.completed()` resolves once a device of the account paired the
+//! database, and `wait.withdraw()` deletes the wait at the relay at once, after which
+//! `completed()` rejects with `pairing-expired` and a new `waitForPairing` works right away. The
+//! wait lives as long as the page: a second `waitForPairing` on the same database while one is
+//! open rejects with `not-allowed`, also after a reload, until the old wait lapses at the relay.
+//! `identity()` is the account's identity, 64 lowercase hex digits, the same on every device of
+//! the account, or `null` while the database waits to be paired. Without a channel for the
+//! invitation, `requestPairing` posts a request to the account's mailbox and shows its 32 words,
+//! and a device of the account follows its requests with `pairingRequests` and accepts one with
+//! the two words the person types; a device of the account pairs a waiting one with
+//! `pairThroughRelay`. [`pairing`] has them in full.
+//!
 //! `spaces()` lists the spaces the database holds that a page reads (NXS-522): those of
 //! nexus-flow's model its member is a member of, without its own account space. `relayUrl` is the
 //! relay URL the page last gave `sync`, without the token, or `null` before a sync: the database
@@ -55,6 +83,8 @@ use tokio::sync::Mutex;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{future_to_promise, JsFuture};
+
+mod pairing;
 
 use crate::{board, failure, other, relay_url, spaces, Board, Failure, Held, Turns};
 
@@ -145,11 +175,17 @@ impl Inner {
         }
         let guard = self.engine.lock().await;
         let engine = guard.as_ref().ok_or_else(closed)?;
-        match engine.tickets(TicketQuery::default()).await {
-            Ok(page) => Ok(board(page.items)),
-            Err(Error::Ticket(TicketError::NotHeld { .. })) => Ok(empty),
-            Err(error) => Err(rejected(failure(&error))),
-        }
+        let query = TicketQuery {
+            details: true,
+            ..TicketQuery::default()
+        };
+        let tickets = match engine.tickets(query).await {
+            Ok(page) => page.items,
+            Err(Error::Ticket(TicketError::NotHeld { .. })) => return Ok(empty),
+            Err(error) => return Err(rejected(failure(&error))),
+        };
+        let members = engine.members().await.map_err(|e| rejected(failure(&e)))?;
+        Ok(board(tickets, &members))
     }
 
     /// The spaces the database holds, each with the relay the engine syncs through.
@@ -239,6 +275,85 @@ export interface SyncStatus {
   errorTurns: number;
 }
 
+/** What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no listed epic. */
+export interface Board {
+  projects: Project[];
+  unassigned: TicketItem[];
+}
+
+/** An epic, with its child tickets. */
+export interface Project {
+  id: string;
+  key: string;
+  title: string;
+  tickets: TicketItem[];
+}
+
+/**
+ * A ticket as the board shows it (NXS-526), read-only. Every key is there, null or empty when
+ * unset, but `resolution`, which an unresolved ticket leaves out.
+ */
+export interface TicketItem {
+  /** The object id. */
+  id: string;
+  key: string;
+  title: string;
+  status: "open" | "in_progress" | "closed";
+  resolution?: "done" | "canceled" | "replaced";
+  /** Where it stands, read from the store's derived state. */
+  state: "in_progress" | "on_main" | "done" | "canceled" | "replaced" | "blocked" | "deferred" | "ready" | "open";
+  /** Markdown. */
+  description: string;
+  design: string;
+  /** The acceptance criteria. */
+  completionCriterion: string;
+  /** Why it was closed; null while it never was. */
+  closingComment: string | null;
+  labels: string[];
+  /** The ordinal 0 (P0) to 4 (P4). */
+  priority: number | null;
+  assignee: Person | null;
+  /** The key of its epic. */
+  parent: string | null;
+  /** The times, RFC 3339. */
+  due: string | null;
+  deferUntil: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  closedAt: string | null;
+  /** The tickets it depends on, in key order, then those it contributes to. */
+  deps: Link[];
+  /** The tickets that depend on it, in key order, then those that contribute to it. */
+  dependents: Link[];
+  /** Oldest first. */
+  notes: Remark[];
+}
+
+/** Who holds a ticket or wrote a note, by name; never a member id or an account fingerprint. */
+export interface Person {
+  kind: "member" | "person" | "text";
+  /** A member's tag, such as `ka`, or the text v1 kept; null for a person, and for a member with no tag or no longer one of the space. */
+  name: string | null;
+  /** The member's role, such as `coder`; `owner` for the owner's account. */
+  role: string | null;
+}
+
+/** An edge to another ticket: `dependsOn` blocks, `contributesTo` does not. */
+export interface Link {
+  key: string;
+  kind: "dependsOn" | "contributesTo";
+}
+
+/** A note on a ticket. */
+export interface Remark {
+  /** null when the note names no author. */
+  author: Person | null;
+  /** RFC 3339. */
+  createdAt: string | null;
+  /** Markdown. */
+  text: string;
+}
+
 /** A space `spaces()` lists (NXS-522). */
 export interface HeldSpace {
   spaceId: string;
@@ -312,9 +427,33 @@ pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
     Ok(bound(id, engine).await)
 }
 
+/// Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
+/// IndexedDB, as `openPersistent` does; a name not opened before draws a member key and holds no
+/// account until a device of the person's account paired it. One tab of the origin at a time.
+#[wasm_bindgen(js_name = openForPairing)]
+pub async fn open_for_pairing(name: String) -> Result<BrowserEngine, JsValue> {
+    let id = next_id();
+    let engine = Engine::open_browser_for_pairing(&name, move || url_of(id))
+        .await
+        .map_err(|e| rejected(failure(&e)))?;
+    Ok(bound(id, engine).await)
+}
+
 fn field(options: &JsValue, name: &str) -> Result<JsValue, JsValue> {
     Reflect::get(options, &JsValue::from_str(name))
-        .map_err(|_| rejected(other(&format!("sync needs {name}"))))
+        .map_err(|_| rejected(other(&format!("the options need {name}"))))
+}
+
+/// The relay the options `options` name, as `sync` and `waitForPairing` take it: `relayUrl` and
+/// the function `relayToken` that gives a token before each connection.
+fn relay_of(options: &JsValue) -> Result<Relay, JsValue> {
+    let url = field(options, "relayUrl")?
+        .as_string()
+        .ok_or_else(|| rejected(other("relayUrl is no string")))?;
+    let token: Function = field(options, "relayToken")?
+        .dyn_into()
+        .map_err(|_| rejected(other("relayToken is no function")))?;
+    Ok(Relay { url, token })
 }
 
 fn space_id(text: Option<String>) -> Result<SpaceId, JsValue> {
@@ -349,12 +488,7 @@ impl BrowserEngine {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let space = space_id(field(&options, "spaceId")?.as_string())?;
-            let url = field(&options, "relayUrl")?
-                .as_string()
-                .ok_or_else(|| rejected(other("relayUrl is no string")))?;
-            let token: Function = field(&options, "relayToken")?
-                .dyn_into()
-                .map_err(|_| rejected(other("relayToken is no function")))?;
+            let relay = relay_of(&options)?;
             let on_status = match field(&options, "onStatus")? {
                 status if status.is_undefined() || status.is_null() => None,
                 status => Some(
@@ -363,13 +497,15 @@ impl BrowserEngine {
                         .map_err(|_| rejected(other("onStatus is no function")))?,
                 ),
             };
-            inner.sync(space, Relay { url, token }, on_status).await?;
+            inner.sync(space, relay, on_status).await?;
             Ok(JsValue::UNDEFINED)
         })
     }
 
     /// The tickets of the space `spaceId`: `{ projects: [{ id, key, title, tickets }],
-    /// unassigned }`; empty before a sync caught up with it.
+    /// unassigned }`, each ticket a `TicketItem` with the fields manufakt.io's board shows;
+    /// empty before a sync caught up with it.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Board>")]
     pub fn tickets(&self, space: String) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {

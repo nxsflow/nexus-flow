@@ -94,6 +94,7 @@ fn stage(host: &str) -> Stage {
         client_id: "manufaktio-desktop".to_owned(),
         resource: format!("https://{host}/api"),
         backend: format!("https://{host}/aws-blocks/api"),
+        connect: format!("https://{host}/connect"),
         relay: format!("wss://{host}/"),
     }
 }

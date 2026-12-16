@@ -15,11 +15,13 @@ use std::time::{Duration, SystemTime};
 
 pub mod backend;
 pub mod broker;
+pub mod connect;
 pub mod device_code;
 pub mod dpop;
 mod keystore;
-mod pkce;
+pub(crate) mod pkce;
 pub mod relay;
+pub mod ring;
 pub mod session;
 pub mod session_tokens;
 pub mod tokens;
@@ -37,6 +39,9 @@ pub struct Stage {
     pub resource: String,
     /// The backend's JSON-RPC endpoint.
     pub backend: String,
+    /// manufakt.io's connect page, which signs the person in for `nxs` and pairs the browser
+    /// (RFC 0012, "The connect URL").
+    pub connect: String,
     /// The relay, without a path; the relay function adds `?access_token=` to it.
     pub relay: String,
 }
@@ -59,6 +64,7 @@ impl Stage {
             client_id: "manufaktio-desktop".to_owned(),
             resource: format!("https://{app}/api"),
             backend: format!("https://{app}/aws-blocks/api"),
+            connect: format!("https://{app}/connect"),
             relay: format!("wss://{relay}/"),
         })
     }
@@ -92,6 +98,11 @@ pub trait Host: Send + Sync {
     fn keep_refresh_token(&self, stage: &str, token: &str) -> Result<(), KeyStoreError>;
     /// Removes the refresh token of the sign-in to `stage` from the key store.
     fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError>;
+    /// The stages this build offers, in the menu's order, as its release ring has them (RFC 0012,
+    /// "Which endpoints a build offers").
+    fn offered(&self) -> Vec<String> {
+        ring::of_build().into_iter().map(str::to_owned).collect()
+    }
     /// The time now, by the machine's clock.
     fn now(&self) -> SystemTime {
         SystemTime::now()

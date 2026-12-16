@@ -1,0 +1,407 @@
+# RFC 0012: Sync set up in one flow
+
+Status: Decided (2026-12-16)
+
+This RFC designs how a person sets up sync for a workspace in one guided flow: `nxs sync` offers the endpoint, opens manufakt.io's sign-in page, and ends with the local instance paired with the person's manufakt.io account and its spaces syncing, with no command beyond `nxs init` and `nxs sync` and no text copied between screens. It extends RFC 0001 ("Sync", "Pairing through the relay") and leaves RFC 0011 (agent sessions) as it is. It follows `factory/GENESIS.md`, principle 1 (the person confirms what acts for them) and principle 7 (every guarantee names its limits), and serves goal G4, which the owner made the most important goal on 2026-12-16. Once it is decided, coding tickets can build the flow in `nxs` and in the browser package, and manufakt.io (MAN-90) can build its side against the contract in "What manufakt.io builds".
+
+## What it solves
+
+Setting up sync through manufakt.io takes five steps today, across two screens, with text copied between them:
+
+1. `nxs sign-in [--stage staging]` opens the broker in the system browser (PKCE, a loopback redirect to `127.0.0.1`), keeps the refresh token in the key store, asks the backend `relayApi.accountIdentity`, and reports `account`: `created`, `kept`, `same` or `pair`. On `pair` it pairs nothing: it tells the person to run `nxs device join`, whose way through the relay is designed in RFC 0001 ("Pairing through the relay") but not built yet (NXS-386). Today `nxs device join` needs `--request` or `--answer`.
+2. The person signs in to app.staging.manufakt.io in their browser, a second sign-in.
+3. manufakt.io's page `/pair` opens a browser database with a fresh identity (`openPersistent`) and shows its invitation and fingerprint, as the browser package's `engine.invitation()` gives them.
+4. The person copies both into `nxs member add <invitation> --role app --fingerprint <fingerprint>` on their device, which adds the browser to the repository space as a device of another account.
+5. `nxs sync` pushes the membership to the relay, and the person clicks "Koppeln" on the page, which syncs the space into the browser (`engine.sync`).
+
+The owner decided on 2026-12-15 that this must become one guided flow (NXS-510), and on 2026-12-16 made it goal G4. The owner's nine steps:
+
+1. `nxs init` sets up the workspace.
+2. `nxs sync` sets up sync when none is set up yet.
+3. A menu asks for the endpoint: staging.manufakt.io (alpha and beta builds), manufakt.io (stable builds), or "your own URL", which is not supported yet, and the menu says so plainly.
+4. For manufakt.io: "Press Enter to open the browser, or copy this URL". A terminal with no browser works too: the URL is printed and the flow waits.
+5. manufakt.io shows which account the CLI would pair with, or offers to sign in with another account.
+6. If the account has no NoCentralDB account or spaces yet, this sign-in creates them.
+7. If this browser is already paired with the account, manufakt.io starts the pairing with the CLI right away, with no further click.
+8. The callback to the CLI also carries what the CLI needs to pair with the account.
+9. Pairing is complete and sync is set up. Consents (privacy policy, terms) are collected inside this flow, never as a hidden precondition.
+
+What the person and the agents need from this design:
+
+- **Two commands, one browser visit.** `nxs init` and `nxs sync` in a terminal, one sign-in on manufakt.io's page, one confirmation there, and nothing copied.
+- **One account.** `nxs` and the browser end as devices of the person's one NoCentralDB account, as RFC 0001 already designs ("Using manufakt.io's relay"), so NoCentralDB's pairing adds each to the other's spaces and no `nxs member add` is needed.
+- **No weaker pairing.** The flow pairs a device only where RFC 0001 already does: after a scan, or after two typed words (NoCentralDB's owner decision NOC-607). The flow's local browser hand-off takes the place of the camera.
+- **No one in the middle reaches the content.** No party between the person's devices, manufakt.io's backend, its relay and the broker included, gains access to a space's content during the sign-in or the pairing (see "Security goal and threat model").
+- **Access that outlasts a working day.** A pm session that runs for weeks and is compacted again and again keeps its access without a new device code every 12 hours (see "Long-running sessions").
+- **Endpoints the build is made for.** An alpha or beta build offers staging, a stable build offers prod.
+
+Out of scope:
+
+- **How agent sessions sign in and pair.** pm and its role sessions keep RFC 0011's device code and pairing request, and read their default stage from `nexus-flow.toml` (see "Where the choice is stored"). How long their sign-in lasts is in scope (see "Long-running sessions").
+- **Short-lived access for role sessions that pm grants and renews through ad-hoc spaces.** That is goal G5, set by the owner on 2026-12-16 and not prioritised.
+- **"Your own URL" through the flow.** A relay of the team's own with a sign-in of its own is a Q2 ticket. `nxs sync --relay <url>` stays for a relay without a token, as RFC 0001 has it.
+- **How manufakt.io signs a person in, shows accounts and stores consents.** That is manufakt.io's, in MAN-90. This RFC names what `nxs` needs from it.
+- **Building it.** NXS-510 delivers this RFC and the tickets cut from it on both sides.
+
+## The design
+
+### The flow, in order
+
+For a person who runs `nxs init` and then `nxs sync` in a terminal, on a device whose sync is not set up:
+
+1. **`nxs sync` notices that nothing is set up.** The device has no relay of its own (`nxs sync --relay`) and no sign-in to manufakt.io (`[manufaktio]` in `device.toml`). In a terminal, it starts the setup instead of failing with `validation`.
+2. **The menu.** It offers the endpoints of the build's ring (see "Which endpoints a build offers"), with the stage `nexus-flow.toml` names, if any, preselected. A single offered endpoint still shows the menu, with that endpoint selected, so the person sees where their data goes.
+3. **The hand-off.** `nxs` prints "Press Enter to open the browser, or copy this URL" with the connect URL (see "The connect URL"), listens on a loopback port, and at the same time reads a connect code from the terminal. Enter opens the URL in the system browser.
+4. **manufakt.io's page.** It keeps the fragment in the tab's `sessionStorage`, signs the person in (through central-infra's signup when they are not yet a member of manufakt.io), shows the account of the broker's session, which `nxs` will get, and offers another one, collects the consents the account still lacks, and asks for one confirmation: "Connect nxs on `<host>` to this account?". Then it takes the person through the broker's authorization for `nxs` (see "Leg 1: the sign-in").
+5. **The callback.** The broker redirects to `nxs`'s loopback with the authorization code. `nxs` exchanges it with its PKCE verifier, asks the backend for the account's identity, settles the account as RFC 0001 has it (`created`, `kept`, `same` or `pair`), and answers the browser with what the pairing needs (see "Leg 2: the pairing").
+6. **The pairing.** Whichever of the two is a device of the person's account pairs the other through the relay, as RFC 0001's scan does: the waiting side calls `Account::wait_for_pairing`, the other `Account::pair_through_relay` with the waiting side's invitation. When `nxs` joins a browser that is already a device, nothing more is clicked; when the browser joins, the person clicks once more, since a browser opens the tab that hands its invitation to `nxs` only on a click (see "Leg 2: the pairing").
+7. **The first sync.** `nxs` records the stage, syncs as `nxs sync` does, and prints what it set up. The browser shows the spaces it was paired into.
+
+From then on, `nxs sync` syncs as RFC 0001 describes, and the setup does not run again until the person signs out.
+
+### Which endpoints a build offers
+
+The menu has three entries, in this order:
+
+| Entry | Offered by | Stage |
+| --- | --- | --- |
+| staging.manufakt.io | alpha and beta builds | `staging` |
+| manufakt.io | stable builds | `prod` |
+| Your own URL | none yet | |
+
+"Your own URL" is shown on every build, greyed out, with the line "Not supported in this flow yet. `nxs sync --relay <url>` sets a relay without sign-in." It cannot be selected.
+
+A build's ring comes from its own version, as `nxs self-update` already reads it (`self_update::version`): a version with `-alpha.N` or `-beta.N` is the alpha or beta ring, a version without a pre-release is stable. A build from source carries the workspace version without a pre-release, so the version alone would count it as stable. The release workflows therefore set a mark at build time, and a build without that mark, one built from source, offers both stages. Every released build keeps to its ring (decided by the owner (NXS-531, 2026-12-16)).
+
+`nxs sync --stage <stage>` skips the menu and takes the stage directly, for tests and for a person who knows it. On a released build, a stage outside the build's ring is refused with `validation`, which names the stages the build offers. `nxs sign-in --stage` follows the same rule. The default of `--stage` on `nxs sign-in` changes from `prod` to the build's ring: `staging` on an alpha or beta build, `prod` on a stable one. *Not taken:* offering every stage on every build, which lets a stable build reach a staging relay whose data manufakt.io may reset; hiding the endpoints a build does not offer, which leaves a person on a beta wondering where prod went.
+
+### Where the choice is stored
+
+The choice is the machine's, as RFC 0001 has it ("One relay per member database"): the device syncs every space of its one database through one relay, so two repositories on one device cannot sync through two stages. The stage stays where `nxs sign-in` writes it today, `[manufaktio] stage` in `device.toml`. A second repository on a device that is already set up finds sync set up, and `nxs sync` syncs it without a menu.
+
+The team's choice goes into the committed `nexus-flow.toml`, as a stage name and never a URL:
+
+```toml
+[sync]
+stage = "staging"    # optional; the manufakt.io stage this repository's members sign in to
+```
+
+The setup writes it when `nexus-flow.toml` names no stage yet, and never overwrites one (GENESIS.md: never overwrite a team's configuration). It is read in three places: the menu preselects it; `nxs sync` refuses with `conflict` when the device is signed in to another stage, naming both, since a device database syncs through one relay; and a session's `nxs sign-in --device` takes it as its default stage, so pm need not be told the stage. A stage is not a secret and names no private host, which is why RFC 0001 kept relay URLs out of this file and why a stage name may go in (decided by the owner (NXS-531, 2026-12-16)). *Not taken:* the stage only in `device.toml`, which leaves a second machine's menu without a default and a session guessing its stage.
+
+A device signed in to one stage that should sync through another signs out first (`nxs sign-out`), which moves every repository on the device; the setup does not do this on its own.
+
+### The connect URL
+
+The setup opens, or prints for copying, a URL of manufakt.io's connect page:
+
+```
+https://app.<stage>.manufakt.io/connect#v=1&state=<state>&challenge=<code_challenge>&port=<port>&mac=<key>&client=nxs&version=<version>&host=<host>
+```
+
+(`https://app.manufakt.io/connect#…` for prod.) Everything after `#` is the fragment, which the browser never sends to a server, so none of it reaches manufakt.io's servers, a proxy or a log. The page reads it as soon as it loads, keeps it in the tab's `sessionStorage` for the length of the run, and removes it from the address bar and the tab's history at once (`history.replaceState`), because a person who is not signed in leaves `/connect` for the broker's sign-in and comes back without it. The page clears `sessionStorage` when the run ends, succeeded or not:
+
+- `v`: the version of this hand-off, `1`. A page that does not know it says so and stops.
+- `state`: 32 random bytes, base64url, which the broker echoes to the loopback and which ties the page's later steps to this run.
+- `challenge`: the PKCE code challenge (S256) of a verifier that stays in `nxs`'s memory.
+- `port`: the loopback port `nxs` listens on. The URL printed for copying leaves it out (see "Without a browser on this machine").
+- `mac`: 32 random bytes, base64url, a key that never leaves the fragment, this tab's `sessionStorage` for the length of the run, and the `nxs` process. Every message between the page and the loopback carries an HMAC-SHA256 under it (see "Leg 2: the pairing"), so a process that only sees the loopback traffic cannot write a message either side takes.
+- `client`, `version`, `host`: what the page shows the person, `nxs`, its version and the machine's host name, as `nxs sign-in --device` builds `session_name` (RFC 0011). They are shown as `nxs` sent them and prove nothing.
+
+The page needs nothing else from `nxs` before the person confirms. `sessionStorage` belongs to the one tab and to manufakt.io's origin: no other tab, no other site and no server reads it, and a tab that is closed takes it along. What runs in that tab under manufakt.io's origin reads it, as it reads the fragment.
+
+### Leg 1: the sign-in
+
+The page signs the person in to manufakt.io as it signs in its own browsers, shows the account, offers to switch it, and collects the consents the account still lacks. Consents are part of the flow's pages and never a precondition the person meets later as an error. Three requirements on this step:
+
+- **The account shown is the one `nxs` gets.** The web app's own sign-in and `nxs`'s authorization as `manufaktio-desktop` are two authorizations at the broker, and the broker issues `nxs`'s code for whoever its session holds. So the page shows the account of the broker's session, and switching the account on `/connect` switches the broker's session (central-infra's CEN-95), never only the web app's. Otherwise `nxs` could end up in another account than the page showed.
+- **A person who is not yet a member signs up inside the flow.** The broker grants `manufaktio-desktop` the scope `app:api` only to a member of manufakt.io (`manufaktio:member`), which central-infra's signup sets (`/signup/release`). Without it, leg 1 ends in the broker's refusal. So `/connect` sends a person who is not yet a member through the signup and comes back to the run.
+- **Who collects the consents.** central-infra's signup collects the privacy policy and the terms today, and the broker's consent screen collects the consent to `offline_access`, which `nxs` needs for its refresh token (RFC 0001: without `prompt=consent` the broker grants no `offline_access`). Both are steps of the flow; manufakt.io shows nothing the person must have accepted elsewhere first.
+
+After the confirmation, the page sends the browser to the broker's authorization endpoint with `nxs`'s values: `client_id=manufaktio-desktop`, `redirect_uri=http://127.0.0.1:<port>/callback`, `code_challenge` and `code_challenge_method=S256` from the fragment, `state` from the fragment, the scopes and `resource` RFC 0001 names, and `prompt=consent`. The broker already holds the person's session, so it shows at most its consent and redirects to the loopback with `code` and `state`. These are the values `nxs sign-in` sends today; only who opens the authorization URL changes, so the broker's client `manufaktio-desktop` needs no change for this leg.
+
+`nxs` takes the callback only when its `state` is the run's, exchanges the code at the token endpoint with its verifier, keeps the refresh token in the key store, and asks `relayApi.accountIdentity`, as `nxs sign-in` does. The callback carries only `code` and `state`, as OAuth defines them. A code read off the loopback by anyone else is worth nothing without the verifier, which never left the process.
+
+Then `nxs` settles the account as RFC 0001 has it ("Using manufakt.io's relay"):
+
+- **Unknown** (`{known: false}`): the account the device holds becomes the person's (`kept`), or `nxs` creates one (`created`). `nxs` then asks `relayApi.admission` for its identity at once, rather than at the first sync, so the backend records the identity before the page checks it in leg 2.
+- **Known, and the device's own:** `same`.
+- **Known, and another:** `pair`. The device joins the person's account (see "When the device already holds an account" for a device that holds one of its own).
+- **Not readable:** nothing is created or recorded, as today; the setup ends with `io` and says to run `nxs sync` again.
+
+### Leg 2: the pairing
+
+The loopback does not answer the callback with a page of its own. It answers with a redirect (303) back to the connect page, carrying in the fragment what the page needs for the pairing, and an HMAC over it under `mac`:
+
+```
+https://app.<stage>.manufakt.io/connect#v=1&dir=to-page&state=<state>&step=pair&identity=<account identity>&join=<who>&invitation=<invitation>&sig=<hmac>
+```
+
+`identity` is the person's account identity, 64 lowercase hex digits, the one the backend now knows. The page checks it against its own `relayApi.accountIdentity` before it pairs anything, and stops when they differ. `join` says which side joins:
+
+| `nxs` settled | The browser is a device of the account | `join` | Who waits | Who pairs |
+| --- | --- | --- | --- | --- |
+| `created`, `kept` | no | `browser` | the browser | `nxs` |
+| `same` | no | `browser` | the browser | `nxs` |
+| `same` | yes | `none` | nobody | nobody |
+| `pair` | yes | `nxs` | `nxs` | the browser |
+| `pair` | no | `both` | `nxs`, then the browser | another device, then `nxs` |
+
+`nxs` does not know whether the browser is a device of the account; it sends `join=nxs` or `join=browser` from its own side, and the page turns `browser` into `none` when it already is one, and `nxs` into `both` when it is not.
+
+**The browser joins** (`join=browser`). The page opens a database for pairing in the browser, reads its invitation, and starts waiting for an answer from the account (`wait_for_pairing(identity)`). The wait lives only in the page: the SDK holds its handle in memory, and a second wait on the same database is refused until the first lapses. So the page never navigates away while it waits. Once the invitation is there, it shows one button, "Hand over to nxs", and its click handler opens `http://127.0.0.1:<port>/pair?v=1&dir=to-nxs&state=<state>&invitation=<browser invitation>&sig=<hmac>` in a new tab (`window.open` with `noopener`), synchronously, with nothing awaited before it, since a browser opens a tab only in the click's own handler. When the browser blocks it, the page shows the same URL as a link to click. `nxs` takes the request only with the run's `state` and an HMAC that holds, pairs the invitation through the relay (`pair_through_relay`), and writes the browser's `spaceMember` records with its own role in every space the browser was added to (NXS-275). NoCentralDB adds the browser as admin wherever `nxs`'s device is admin, the repository space and the coordination space included. The loopback answers in the new tab with a small page of its own, "Handed over to nxs. You can close this tab.", and never with `/connect`, which would open the browser's database a second time. The first tab learns that the pairing completed from its wait, and shows the spaces.
+
+**`nxs` joins** (`join=nxs`). `invitation` is the invitation of `nxs`'s new database, opened for pairing. The page, a device of the account, first sends the browser to `http://127.0.0.1:<port>/pair?v=1&dir=to-nxs&state=<state>&account=<identity>&sig=<hmac>`, with the identity of the account its own database holds. `nxs` takes the account to join from that message, not from the backend: it goes on only when the page's identity and the backend's agree, and otherwise stops with `conflict` and pairs nothing. It then waits for an answer from that account (`wait_for_pairing(identity)`) and redirects the browser to the page with `#v=1&dir=to-page&state=<state>&step=go&sig=<hmac>`, and the page, which held no wait and lost nothing by navigating, opens its database again and pairs the invitation through the relay (`pair_through_relay`) with no further click (the owner's step 7): the person confirmed once, in leg 1. So the account `nxs` joins is the one a device of the person already holds, and the answer is taken only from that account. NoCentralDB adds `nxs`'s device as admin wherever the browser is admin, and `nxs` writes its own role records there, copying the role another device of the account holds in each space, as RFC 0001 has it for a device an app paired by scan (NXS-451).
+
+**Neither is a device yet** (`join=both`). Neither side can pair the other. `nxs` waits for the account as RFC 0001's "Signing in on a new machine" does: a QR code in the terminal for a phone app of the account to scan, or, with the words offered beside it, a request that `nxs member requests` or manufakt.io's requests page on another device answers with two typed words. The page says "Confirm this computer on one of your devices", opens its own database for pairing, waits, and hands its invitation to the loopback in a new tab as for `join=browser`. `nxs` keeps it until its own pairing completes, then pairs the browser as above. This is the case the owner's step 7 does not cover.
+
+**Why the invitations travel through the browser and the loopback.** An invitation is not secret, but which invitation a device pairs is what NOC-607 protects: without a scan, a device cannot tell the person's request from one posted by someone who knows the account's identity, the relay's operator included. Here an invitation passes only between the `nxs` process and the browser on the same machine, through a navigation or a tab the person started and a fragment no server sees, and never through manufakt.io's backend or the relay. That is what a camera does in the scan. The answer that comes back through the relay is sealed to the new device's keys (`pair_through_relay`), and the certificate in it names the new device's member key, so an answer read on the way pairs no other device. *Not taken:* passing the invitations through manufakt.io's backend, keyed by the run, which would let the operator choose the invitation a device pairs; a pairing request in the account's mailbox accepted without typed words, which NOC-607 rules out.
+
+**What binds the run.** Each step of leg 2 is accepted only with the run's `state` and an HMAC under `mac`, a key that exists only in the URL `nxs` handed the browser, in that tab's `sessionStorage` for the length of the run, and in `nxs`'s memory. The page never sends `mac` anywhere, and the loopback never receives it. The tab that a click opens toward the loopback is opened with `noopener`, so nothing passes between it and the page; it carries only the request the page signed. The loopback keeps listening until the run ends, as `nxs sign-in` does for a callback whose state is not its own.
+
+**The signed messages.** Leg 2 has four messages, each signed the same way:
+
+| Message | Direction | Carried in | Parameters, in this order |
+| --- | --- | --- | --- |
+| The answer to the callback | loopback to page | the fragment of the 303 to `/connect` | `v`, `dir=to-page`, `state`, `step=pair`, `identity`, `join`, `invitation` (only with `join=nxs`), `sig` |
+| The browser's invitation | page to loopback | the query of `/pair` | `v`, `dir=to-nxs`, `state`, `invitation`, `sig` |
+| The page's account | page to loopback | the query of `/pair` | `v`, `dir=to-nxs`, `state`, `account`, `sig` |
+| Go | loopback to page | the fragment of the 303 to `/connect` | `v`, `dir=to-page`, `state`, `step=go`, `sig` |
+
+- **The key** is the 32 bytes that `mac` in the connect URL's fragment gives, base64url-decoded.
+- **The form.** Every message carries `v=1` as its first parameter and `dir` as its second, `to-page` for a fragment the loopback sends to the page and `to-nxs` for a query the page sends to the loopback; the other parameters follow in the order the table lists them, and `sig` is always last. Each value is percent-encoded as a URL requires before the message is signed, so the text signed is the text sent.
+- **The signed input** is the ASCII text `nexus-flow-connect-v1` and a line feed (`"nexus-flow-connect-v1\n"`), followed by the exact UTF-8 text of the fragment or the query string up to, and not including, `&sig=`.
+- **The signature** is `sig`: HMAC-SHA256 under the key over the signed input, base64url without padding.
+- **The receiver** recomputes the HMAC over the text it received, before it decodes any value, and compares it with `sig` in constant time. It refuses a message whose `sig` does not hold, whose `v` is not `1`, whose `dir` is not the one it receives, or whose `state` is not the run's. The loopback answers a refused message with 400, the page shows that the run cannot go on; a refusal changes nothing on either side.
+
+The connect URL itself is not signed: it is how the key reaches the page. The broker's redirect to `/callback` is OAuth's, with `code` and `state` only, and is checked by its `state` and the PKCE verifier (see "Leg 1: the sign-in").
+
+### Without a browser on this machine
+
+When the browser runs on another machine, as on a server reached by SSH, the loopback is out of reach. The person copies the URL that `nxs` prints. That URL carries no `port`, and the page then runs the same two legs without the loopback:
+
+- **Leg 1, pasted back.** The broker redirects to manufakt.io's page `https://app.<stage>.manufakt.io/connect/code` instead of the loopback (a second redirect URI of `manufaktio-desktop`, which central-infra registers), with the code in the fragment (`response_mode=fragment`). The page shows "Paste this code into the terminal" with the code and the run's state, as one string: `nxs1.<state>.<code>`, with `state` and `code` as the broker returned them. `state` is base64url and holds no dot, so `nxs` splits the string at its first two dots and takes everything after the second as the code. `nxs`, which reads the terminal while it waits, takes it only when the prefix is `nxs1` and the state is its own, and exchanges the code with its verifier as above. A code pasted into another terminal is worth nothing without that terminal's verifier.
+- **Leg 2, with two typed words.** No local channel carries an invitation, so the pairing falls back to RFC 0001's way without a camera. When `nxs` joins, it posts a request to the account's mailbox, shows its 32 words, and the person accepts it on the page by typing the two words it asks for. When the browser joins, the page posts the request and shows its words, and `nxs` asks for the two words in the same terminal, as `nxs member requests` does. `join=both` works as above, with the words in place of the scan.
+
+Enter opens the URL with `port`; the printed URL has none. A person who copies the URL into a browser on the same machine therefore takes this path too, which costs a paste and two words but works. *Not taken:* the device authorization grant for `manufaktio-desktop`, which central-infra offers only to `nexus-flow-agent` (RFC 0001, "Signing in to manufakt.io"); it would replace the paste with a code the person types on the broker's page, and still need the words for the pairing. The path without a browser on the machine is part of G4 (decided by the owner (NXS-531, 2026-12-16)). *Not taken:* leaving it to a ticket after G4, as manufakt.io preferred for the date, which would leave a terminal without a local browser, and a browser that cannot reach the loopback, with no way through the flow.
+
+### When the device already holds an account
+
+`nxs init` opens the device's database, which creates an account on its first open, and creates the repository space in it. A device that runs `nxs init` and then `nxs sync` therefore always holds an account by the time the setup asks the backend. When the backend knows another account for the person (`pair`), RFC 0001 refuses to sync that account into manufakt.io's relay and leaves it behind only with `--leave-account` (NXS-402), and manufakt.io's relay never admits a space whose creator is another identity of the person (409 `RelayAdmissionOtherIdentity`).
+
+For the flow, that is the common case on a person's second machine, and it must not end in a refusal. This RFC proposes to re-home a space that nobody else has seen:
+
+- A space of the device's own account is **fresh** when the device is its only member, none of its changes has been confirmed by any relay, and it holds only what `nxs init` wrote: its kind marker, the owner's role record, and the copies `nxs init` writes (the factory's install and GENESIS's copy, RFC 0004).
+- When every space of the device's account is fresh, the setup pairs into the person's account in a new database `device-<n>/` beside the old one (as `--leave-account` does), creates each repository space again under the person's account in the same way `nxs init` does, writes the new space id into `nexus-flow.toml` in place of the old one, and says so: "This repository's space was created again in your manufakt.io account; commit nexus-flow.toml." The old database stays on the device, untouched, as NXS-402 has it.
+- When any space is not fresh, the setup stops before leg 2 with `conflict`, says which spaces would stay behind and how many changes they hold, and names `nxs sync --leave-account`, which runs the setup and pairs beside them as `nxs device join --leave-account` does. Nothing leaves the person's sight without their choice (NXS-402).
+
+A `nexus-flow.toml` that is already committed with the old id must be committed again. The re-homed id differs, so a teammate who pulls the old one first meets a space they cannot reach; that is why only a space the device alone has seen is re-homed (decided by the owner (NXS-531, 2026-12-16)). *Not taken:* `nxs init` running the sync setup before it creates the space, which changes the owner's order and puts the network into `nxs init`; refusing with `conflict` as RFC 0001 does today, which ends the one flow on every second machine.
+
+### When the sign-in lapses
+
+`nxs sync` that fails with `sign_in_required` in a terminal offers "Press Enter to sign in again, or copy this URL", and runs leg 1 only, for the stage `device.toml` names, without the menu and without leg 2: the device is already paired. Without a terminal it fails as today, and its message says to run `nxs sync` in a terminal. RFC 0011's sessions are not changed: a session's sign-in lapses into `sign_in_required` and pm signs in again with a device code.
+
+### What becomes of `nxs sign-in` and `nxs member add`
+
+- **`nxs sync`** runs the setup. It is the command the person runs; the setup is how it gets what it needs.
+- **`nxs sign-in`** stays, as the setup's first leg on its own: the browser sign-in for the stage given or preselected, the account settled, and on `pair` the pairing as RFC 0001's "Signing in on a new machine" has it, with the QR code and the words. It opens the connect page instead of the broker, so the person meets one page either way. `nxs sign-in --device` and its siblings stay as RFC 0011 has them. `nxs sign-in` stays a verb (decided by the owner (NXS-531, 2026-12-16)). *Not taken:* folding it into `nxs sync` as an alias, which changes an output contract scripts read; removing it and moving `nxs sign-in --device` to `nxs session sign-in`, which renames RFC 0011's surface.
+- **`nxs member add <invitation> --role app --fingerprint <fingerprint>`** is no longer how a browser reaches a space: the browser is a device of the person's account and lands in their spaces by pairing. `nxs member add` stays for another developer's device and for pm (RFC 0001, "Adding another developer's device"; R18). The role `app` stays for an app that joins as a member of its own.
+- **manufakt.io's page `/pair`**, with the invitation and the fingerprint to copy, and its "Koppeln" button go once the flow works on staging, not before. The browser package keeps `engine.invitation()` for the pairing database's invitation; how manufakt.io retires `/pair` is MAN-90's.
+
+### The output
+
+The setup needs a terminal: the person reads the menu and confirms in the browser. Without a terminal, `nxs sync` on a device with nothing set up fails with `validation`, as RFC 0001 has it for island mode, and its message now says to run `nxs sync` in a terminal, or `nxs sync --relay <url>` for a relay without sign-in. `nxs sync --stage` without a terminal fails with `terminal_required`.
+
+The menu, the URL, the QR code and the words go to the terminal; when stdout is not a terminal they go to stderr, as RFC 0001 has it for `nxs device join`. Once the first sync ended, stdout carries one JSON object, `nxs sync`'s with a `setup` object added:
+
+```json
+{
+  "member": "<member id>",
+  "relay": "wss://sync.staging.manufakt.io/",
+  "sign_in": "signed_in",
+  "setup": {
+    "stage": "staging",
+    "account": "kept",
+    "account_identity": "<64 lowercase hex digits>",
+    "joined": "browser",
+    "way": "browser",
+    "rehomed": [],
+    "stage_written": true
+  }
+}
+```
+
+- `account`: as `nxs sign-in` prints it, `created`, `kept`, `same` or `pair`.
+- `joined`: who was paired, `browser`, `nxs`, `both` or `none`.
+- `way`: how leg 2 paired, `browser` for the local hand-off, `scan` or `words`.
+- `rehomed`: the spaces created again under the person's account, each `{old, new}`; empty when none.
+- `stage_written`: whether the setup wrote `[sync] stage` into `nexus-flow.toml`.
+
+The other fields are `nxs sync`'s, with their meaning unchanged. A later `nxs sync` prints no `setup`. The fields are a public surface the owner decides with this RFC.
+
+**Errors.** Beside `nxs sync`'s and `nxs sign-in`'s own: `validation` for a stage outside the build's ring; `conflict` for a device signed in to another stage than `nexus-flow.toml` names, for spaces that would stay behind, and when the page's account and the backend's differ; `terminal_required` as above; `timeout` when the person did not come back within 10 minutes, the life of a pairing wait at the relay; `pairing_expired`, `pairing_declined` and `forbidden` as RFC 0001's pairing through the relay has them. A setup that fails after leg 1 keeps the sign-in, as RFC 0001 has it for a lapsed pairing, and `nxs sync` runs leg 2 again in a terminal.
+
+### Security goal and threat model
+
+**The goal.** No party in the middle gains access to a space's content during the sign-in or the pairing: not the network, not a proxy, not central-infra's broker, not manufakt.io's backend, not its relay, and not another process on the person's machine that sees the loopback. The owner made this part of G4 on 2026-12-16 (NXS-529). The person's devices and the agents paired into their account are the endpoints; everything between them is the middle.
+
+**What protects the content.** A space's content is encrypted under its space key, which NoCentralDB seals to the member keys of the space's members, and the relay stores and forwards only what it cannot read (NoCentralDB RFC 0001, RFC 0007). A member key never leaves its device's key store, or its session's key file (RFC 0001, "Members"). So whoever is not a member of a space cannot read it, whatever they hold of the sign-in. The flow's job is that nobody in the middle can make themselves a member: that only the devices the person meant are paired, and that a device pairs only into the person's own account.
+
+**What each of them holds, and what it gives.**
+
+| What | Who sees it on the way | What it gives | Why it gives no content |
+| --- | --- | --- | --- |
+| The connect URL's fragment (`state`, `challenge`, `port`, `mac`) | the `nxs` process and the browser tab, where it stays in the tab's `sessionStorage` for the length of the run; never a server, since a fragment is not sent | the run's binding | none of it is a key of a space or an account |
+| The authorization code | the broker, the loopback, the browser's history | the person's sign-in, once exchanged | only with the PKCE verifier, which stays in `nxs`'s memory |
+| The refresh token and the access token | the broker and `nxs`; the access token also the backend | relay tokens and admissions | a relay token lets a connection in, an admission lets a space be created; neither makes anyone a member of a space |
+| The relay token | the backend, the relay | a connection to the relay | the relay serves only what a member key may read, and only encrypted |
+| An invitation | the `nxs` process and the browser on one machine, through the loopback | which device is paired | it holds only public keys; it is the choice of device that is protected, by passing it only locally (see "Leg 2: the pairing") |
+| The leg 2 messages (`identity`, `join`, `invitation`, `account`) | the browser tab and the loopback | the course of the pairing | each carries an HMAC under `mac`, which only the `nxs` process and the tab hold, so nobody else can write one |
+| The pairing answer | the relay | the new device's certificate and the account's keys | sealed to the new device's keys, which never left it |
+| The account's identity | the backend, the relay, the page | which account the devices pair into | the account `nxs` joins comes from a device of the person, not from the backend alone (see "Leg 2: the pairing") |
+
+**The parties, one by one.**
+
+- **The network and any proxy** see TLS only. A cloud session's proxy, which re-terminates TLS (NXS-514), sees what the session sends to the broker and the backend: tokens, never a key or a space's content.
+- **central-infra's broker** issues the sign-in. It sees no invitation, no answer and no key. A sign-in it issues lets its holder reach the relay as the person, which reads nothing without a member key.
+- **manufakt.io's backend** answers `relayApi.token`, `relayApi.admission` and `relayApi.accountIdentity`. It never receives an invitation or an answer: they travel in the fragment and on the loopback, and through the relay sealed. Its answer on the account's identity is checked against a device of the person wherever the flow can (see "Leg 2: the pairing").
+- **manufakt.io's relay** carries the waits, the sealed answers and the encrypted changes. It cannot make a device pair: a wait posts nothing, an answer is taken only from the account the device waits for, and a request in the mailbox is accepted only with two typed words (NOC-607).
+- **Another process on the machine** that sees the loopback gets a code without its verifier, public invitations, and messages it cannot forge without `mac`. A process that can read `nxs`'s memory, its key store or its folder holds the device itself; that is the device's protection, not the flow's (RFC 0001, "The local data on disk").
+- **The browser** is a device of the person's account, as RFC 0001 has it ("Members"), and an endpoint, not the middle: it holds the account's keys and the space keys like any other device.
+
+**What the flow never does.** It never sends a key, an invitation or an answer to a server in the clear; it never pairs a device on a URL alone, but only after the person's one confirmation (decided by the owner, NXS-531, 2026-12-16); it never takes an answer from another account than the one a device of the person holds; and it writes no token, code or key into a ticket, a decision, a log or the JSON it prints.
+
+### Long-running sessions
+
+A pm session runs for weeks, and its conversation is compacted again and again. Compaction loses what the agent remembers, not what its folder holds: the session's sign-in lives in `sign-in.keys` and its member key in `member.keys` (RFC 0011, "Where the tokens live"), and `nxs sync --status` tells pm when its sign-in ends (`signed_in_until`). What pm cannot keep is the sign-in itself: RFC 0011 caps it at 12 hours from the person's confirmation, absolute, so pm asks the person for a new device code twice a day, and its role sessions' sign-ins end with pm's grant (CEN-75). For a pm that runs for weeks, that is the person's most frequent task, and a missed one stops every lane.
+
+The access must last as long as the pm session runs, bounded so that a copy of its files is not worth more than the session, and revocable by the person at any time. The access lasts as long as the session's container, and no longer: a new container is a new member, with new keys, and signs in and pairs again, and nothing secret leaves a container (decided by the owner, NXS-527, 2026-12-16: "I agree. "A" for now"; RFC 0001, "Starting pm"). *Not taken:* keeping the member key across containers as a secret of the cloud environment, alone or with a longer grant, which would let a key leave the container it was made in.
+
+The owner chose (b) with the longer cap of (a): the grant's refresh is bound to a key the session holds, and the grant lasts 7 days of no use and 30 days in all. If central-infra has not shipped DPoP for `nexus-flow-agent` by 2026-12-20, (a) bridges until it has, with a cap of 7 days in all (decided by the owner (NXS-531, 2026-12-16), "(b) mit (a)"). The options weighed, each with its cost:
+
+- **(a) A longer cap.** central-infra raises the cap of `nexus-flow-agent` grants, for example to 7 days of no use and 30 days in all, with the 12-hour cap gone. Costs: a copy of `sign-in.keys` signs in as the session for up to 30 days instead of 12 hours, and only the file's permissions protect it; central-infra changes a value it decided in CEN-72. Revocation stays at `<issuer>/oidc/agents` and through `nxs sign-out`.
+- **(b) A refresh bound to a key of the session.** The session draws a key pair in its folder (`sign-in.key`, beside `member.keys`, readable by its user alone) when it signs in, and the broker binds the grant's refresh token to that key (DPoP, RFC 9449): every refresh carries a proof signed with the key, and a refresh token without it is refused. With that, the grant lasts as (a) has it. Costs: central-infra builds DPoP for `nexus-flow-agent`'s refresh; `nxs` signs a proof per refresh; the access tokens may stay bearer tokens, so manufakt.io's backend is unchanged. A token that leaks without the key, through a log, a transcript or a proxy, is worth nothing; a copy of the whole folder is still worth as much as the session. Revocation as in (a).
+- **(c) A sign-in from the account.** pm proves to manufakt.io's backend with its NoCentralDB certificate that it is an agent of the person's account, and the backend gives it relay tokens and admissions without the broker. Costs: the backend checks NoCentralDB certificate chains, and learns of a removed agent only when NoCentralDB tells it, which it cannot read from the account space; revocation then means removing pm from the account (`nxs device remove`), which renews the account key, a heavy step for ending one session; the broker's list of agent sign-ins no longer shows pm.
+- **(d) As today.** The 12-hour cap stays, and pm asks the person before it ends. Costs: two confirmations a day per pm, and lanes that stop while the person is away.
+
+Under (a) and (b), a role session's grant stays bounded by pm's (CEN-75): it ends with pm's grant and with its revocation, and pm's 20 session grants keep their cap. `nxs sync --status` keeps `signed_in_until`, which then reads the end of the longer grant, and pm asks the person a day before it. Until central-infra ships the bridge or DPoP, RFC 0011's cap holds. Once decided, RFC 0011's "The 12-hour cap" and "Where the tokens live" change as a decided RFC changes (`docs/rfc/README.md`).
+
+### What the browser package builds
+
+The browser package (`crates/browser`, published as `@nexus-flow/browser`) serves the page's side of leg 2. Today it opens a database with a fresh identity that belongs to no account of the person, gives its invitation for `nxs member add`, and syncs one space. It gains:
+
+- **A database that is a device of the person's account**, opened for pairing (`openForPairing(name)`) under a name of its own, and kept on OPFS like `openPersistent`'s, with its keys in IndexedDB. A name of its own keeps it apart from a database another manufakt.io tab holds open (see "One tab at a time" below).
+- **`engine.waitForPairing(identity)`**, which resolves once a device of the account paired it, and **`engine.pairThroughRelay(invitation)`**, which pairs a waiting device and resolves with its member id. Both take the relay as `sync` does, with `relayToken`. The invitation is there from the open (`engine.invitation()`), before the wait starts, so the page can show its button before anything is awaited.
+- **The wait is not resumable.** It lives as long as the page that started it: the SDK keeps the wait's handle in memory, and a second `waitForPairing` on the same database is refused (`NotAllowed`, a pairing request is open) until the first lapses at the relay after 10 minutes. What survives a reload is the device's keys and the wait the relay still holds, not the page's handle on it. So the page never reloads or navigates while it waits, and hands the invitation to `nxs` in a tab of its own (see "Leg 2: the pairing"). *Not taken:* a wait that survives a reload, which needs a change of the SDK's stored format (an owner decision at NoCentralDB, one to two days and a release branch) or of the relay's protocol, for a flow a second tab already serves.
+- **`wait.withdraw()`**, which ends an open wait at once: the relay deletes it, the wait's `completed()` fails with `pairingExpired`, and a new `waitForPairing` on the same database works right away (the SDK's `PairingWait::withdraw`, in `nocentraldb` 0.6.0-beta.2 and 0.6.0-beta.3). The page withdraws the wait and starts a new one when the new tab was blocked or the person asks to try again, and withdraws it on `pagehide` without awaiting it, so a page that is closed or reloaded leaves no wait behind. A page that reloads before its `pagehide` ran no longer knows its old wait, and a new wait is refused with `NotAllowed` until the old one lapses at the relay, up to 10 minutes.
+- **`engine.requestPairing(identity)`** with the 32 words, and **`engine.pairingRequests()`** with accept by two words, for the path without a browser on the machine.
+- **`engine.spaces()` for every space of the account**, since a device of the account lands in all of them.
+
+The browser writes no `spaceMember` records: `nxs` writes them, as the pairing device (NXS-275) or as the device an app paired (NXS-451).
+
+**The SDK in the browser.** `wait_for_pairing` and `pair_through_relay` build for `wasm32-unknown-unknown` and run in a Dedicated Worker on the database `OpenOptions::browser` opens, with `db.account()` and the device keys in IndexedDB, from `nocentraldb` 0.6.0-beta.2 on (NoCentralDB, 2026-12-16). Their futures are not `Send` on wasm32, so the package runs them with `wasm_bindgen_futures::spawn_local`. The package needs a pin at 0.6.0-beta.2 or later, a pin move the owner approves (RFC 0001, "The dependency on NoCentralDB").
+
+**One tab at a time.** A database on OPFS is held by one tab of the origin (NXS-522): while the board is open in another manufakt.io tab with the browser's device database, `/connect` cannot open that database and gets `storage-failed`. With `join=browser` and `join=both` the page pairs a new database under a name of its own, which no other tab holds, so the board may stay open. With `join=nxs` the page pairs with the browser's device database itself, the one the board holds; when it gets `storage-failed`, it says "Close the other manufakt.io tabs, then continue" and tries again on the person's click. *Not taken:* asking the person to close every other tab before every run, which costs a step where no lock is in the way; letting the board hand its database over between tabs, which the package does not offer and the flow does not need.
+
+### What manufakt.io builds (MAN-90)
+
+manufakt.io builds the connect page and its two companions; `nxs` needs from them exactly what "Leg 1" and "Leg 2" describe:
+
+- **`/connect`**: reads the fragment, keeps it in the tab's `sessionStorage` for the run and removes it from the address bar and history (`history.replaceState`), refuses a `v` it does not know, signs the person in, through central-infra's signup when they are not yet a member, shows the broker session's account with a way to switch it that switches the broker's session (CEN-95), collects the missing consents, asks the one confirmation with `client`, `version` and `host`, and sends the browser to the broker's authorization endpoint with `nxs`'s values. It clears `sessionStorage` when the run ends.
+- **`/connect` after the callback** (`step=pair`): checks the HMAC and `identity` against its own `relayApi.accountIdentity`, then, according to `join`:
+  - `browser` or `both`: opens a pairing database under its own name, reads its invitation, starts the wait, and only then shows the button whose click opens the loopback's `/pair` in a new tab, synchronously in the handler, with `noopener`; when `window.open` returns `null`, it shows the URL as a link. It never navigates away while the wait runs, and learns of the pairing from the wait. A page opened with `noopener` cannot see whether the new tab was closed, so the page offers "Try again", which withdraws the wait (`wait.withdraw()`) and starts a new one with a new button; it withdraws the wait on `pagehide` as well.
+  - `nxs`: sends its own account's identity to the loopback in the same tab, and on `step=go` opens its device database again and pairs `nxs`'s invitation, with no click.
+  - `none`: shows that both are already devices of the account.
+- **No `/connect` in the second tab.** The tab opened toward the loopback shows the loopback's own page, or a static page of manufakt.io that opens no database, never `/connect`, which would meet the first tab's OPFS lock.
+- **`/connect/code`**: shows the code and state to paste, for the path without a browser on the machine.
+- **The accept by two words** on the page, for a request of `nxs` posted to the account's mailbox.
+- **No account of its own when `nxs` holds one.** When the page runs for `nxs`, it creates no NoCentralDB account, and `nxs`'s account becomes the person's (`kept`, `created`). It creates one only when the person starts on manufakt.io without `nxs`, as today.
+- **Retiring `/pair`, "Koppeln"** and the browser databases with a fresh identity (`manufaktio-<n>`, MAN-94, MAN-95) that `nxs member add --role app` added, once the flow works on staging, not before.
+
+central-infra registers `https://app.<stage>.manufakt.io/connect/code` as a second redirect URI of `manufaktio-desktop`, with `response_mode=fragment`.
+
+### What it needs from NoCentralDB
+
+- **The pairing calls on wasm32** (met in `nocentraldb` 0.6.0-beta.2): `wait_for_pairing`, `pair_through_relay` and `PairingWait::withdraw` in a Dedicated Worker, on the browser's database. The package's pin moves to it, as the owner approves.
+- **A test that pairs in a real browser** through a relay, which neither NoCentralDB nor nexus-flow has yet ("Risks to test").
+- **A readable form of the account's own fingerprint**, only if the owner chooses to have the person compare the account on one of their devices after a pairing. Every device already reads the account's identity (`db.account().identity()` in Rust, `db.account.identity` in TypeScript), the same on each of them; digits or words of it for a person to compare do not exist yet. It would be a new public name in NoCentralDB, small, with no change of a stored format.
+
+### Public surfaces this RFC brings
+
+- **Commands:** `nxs sync` runs the setup in a terminal when nothing is set up; `nxs sync --stage <stage>`; `nxs sync --leave-account`; `nxs sign-in` opens the connect page, and its `--stage` defaults to the build's ring.
+- **JSON output:** `nxs sync`'s `setup` object (`stage`, `account`, `account_identity`, `joined`, `way`, `rehomed`, `stage_written`).
+- **Error codes:** no new code; `validation`, `conflict`, `terminal_required`, `timeout`, `pairing_expired`, `pairing_declined` and `forbidden` in the cases above.
+- **Stored formats:** `[sync] stage` in `nexus-flow.toml`; `device.toml` unchanged; `sign-in.key` in a session's folder, once DPoP ships.
+- **The connect URL:** its fragment's keys, the loopback's `/callback` and `/pair`, and the form of the four signed messages ("The signed messages"), a contract with manufakt.io, versioned by `v`.
+- **Browser package:** `openForPairing`, `waitForPairing` with `withdraw`, `pairThroughRelay`, `requestPairing`, `pairingRequests`, and `spaces()` over the whole account.
+- **Library seam:** nothing new beyond the browser package; the setup reaches the SDK's pairing through the seam's existing pairing calls.
+
+### Goal G4: reached when
+
+The owner took these criteria as written (NXS-531, 2026-12-16); they go into `factory/GOALS.md` with a decision file:
+
+1. **First machine.** On a Mac where nexus-flow was never set up, with the newest beta, `nxs init` and then `nxs sync` in a terminal set up sync through manufakt.io's staging relay: the menu offers staging, marks "your own URL" as not supported yet, and offers no prod; Enter opens manufakt.io's page, which shows the account, collects the consents and asks one confirmation, and the browser joins with one click; the run ends with the repository space synced, and the same browser shows the repository's tickets. Nothing is copied and no other command is run.
+2. **Second machine.** On a second Mac of the same person, with the browser already paired, the same two commands end with that machine paired into the person's account and the repository synced, with no click after the confirmation.
+3. **A browser not yet paired.** A person whose account exists, on a new machine and a browser not yet paired, is guided to confirm on one of their devices, and ends with both paired.
+4. **Without a browser on the machine.** Over SSH, the printed URL, a pasted code and two typed words set up sync (part of G4, decided by the owner (NXS-531, 2026-12-16)).
+5. **No one in the middle.** The tests show, for cases 1 to 3, that no invitation, pairing answer or key reaches the fake manufakt.io backend or broker, that a loopback message without a valid HMAC changes nothing, and that `nxs` refuses to join an account the backend names when the page's device holds another.
+6. **A pm that runs for days.** A pm session on staging keeps syncing for at least 72 hours, through compactions, without a new device code, under the bridge or DPoP.
+7. **Proven.** A test in CI runs the setup end to end against a fake manufakt.io and an in-process relay, as the guide's golden test does (NXS-466), for cases 1 to 3 and 5; and the owner runs cases 1, 2 and 6 on staging, cases 1 to 3 on Safari and on Arc (see "Risks to test").
+
+Target date: Sunday, 2026-12-20, set by the owner on 2026-12-16 (NXS-529, `factory/GOALS.md`).
+
+## What it does not do
+
+- **It pairs only where a person confirmed.** The person confirms once on manufakt.io's page; the browser and `nxs` then pair each other without a further click only because the invitation passed between them on the same machine. Every other path keeps the scan or the two typed words.
+- **It serves one stage per device.** A device syncs every repository through one relay; a repository whose `nexus-flow.toml` names another stage is refused with `conflict` until the person signs out.
+- **The browser is a device of the person's account.** It runs manufakt.io's connect page, which holds the fragment and pairs the devices, and it holds the account's keys as every device does (RFC 0001, "Members").
+- **`host` and `version` on the page are what `nxs` sent.** The page cannot check them.
+- **A browser that cannot reach `127.0.0.1`** from manufakt.io's page, such as one whose policy blocks loopback navigation, takes the path without a browser on the machine.
+- **The browser joins with one more click.** A browser opens the tab that hands its invitation to `nxs` only in a click's handler, so `join=browser` and `join=both` take one click beyond the confirmation. `join=nxs`, the owner's step 7, takes none.
+- **One manufakt.io tab holds the browser's device database.** When `nxs` joins and the board is open in another tab, the person closes it first.
+- **Re-homing gives the space a new id.** A `nexus-flow.toml` already pushed with the old id must be pushed again, and a space anyone else has seen is never re-homed.
+- **The first sync is all the setup runs.** Sync keeps running only where `nxs sync --watch` runs, as RFC 0001 has it.
+- **Prod does not exist yet.** A stable build offers it; until manufakt.io's prod is up, the setup there fails at the broker's discovery with `io`.
+- **Agent sessions sign in as RFC 0011 has it.** They keep its device code, and their default stage may come from `nexus-flow.toml`. How long their sign-in lasts changes once central-infra ships the 7-day bridge or DPoP ("Long-running sessions"); until then the 12-hour cap holds.
+- **It does not design G5.** Short-lived access that pm grants and renews for its role sessions through ad-hoc spaces is goal G5, which the owner has not prioritised.
+
+### Risks to test
+
+- **Loopback navigation.** A top-level navigation and a new tab from `https://app.<stage>.manufakt.io` to `http://127.0.0.1` work today in Safari, Chrome and Arc (manufakt.io, 2026-12-16). Chrome's Local Network Access tightens what a public site may reach on the local network and the loopback, and may come to ask the person's permission or to block it. Leg 1's redirect, the same-tab navigation of `join=nxs` and the new tab of `join=browser` are tested on Safari and Arc before G4 counts as reached. The path without a browser on the machine is the fallback when one of them is blocked.
+- **Pairing in a real browser.** NoCentralDB's pairing calls build and run on wasm32, but no test yet pairs end to end in a real browser through a relay: NoCentralDB's TypeScript tests run against a fake core, and its bridge tests run natively. The browser package's first ticket adds such a test against an in-process relay, in a real browser.
+
+## Migration
+
+A device signed in with `nxs sign-in` keeps its sign-in: `device.toml` is unchanged, and `nxs sync` finds sync set up. A repository whose `nexus-flow.toml` names no stage gets one only when a device runs the setup there; nothing writes it otherwise.
+
+A browser that `nxs member add --role app --fingerprint` added before this RFC stays a member of the spaces it was added to, as a device of another account, with its `app` role record. Once the person paired the browser through the flow, the old member is stale: the person removes it with `nxs member remove <member>`, which `nxs member list` shows with role `app`. Nothing removes it on its own, since `nxs` cannot tell whether that browser database is still in use. The browser databases with a fresh identity behind those members (`manufaktio-<n>`, MAN-94, MAN-95) stay in the browser until manufakt.io retires them, once the browser is paired through the flow (MAN-90).
+
+## Open questions
+
+None. The owner answered them on 2026-12-16 (NXS-531), and the answers are written into the text above and listed under "Decisions".
+
+## Decisions
+
+The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5, 7 and 8 in the comment of 11:23 UTC, "1. (a) / 2. ja / 3. ja / 4. ich stimme zu / 5. ja / … / 7. ja / 8. (b) mit (a)", and question 6, once pm had explained the flow, at 11:29 UTC: "Option (a) bei Frage 6".
+
+- **The path without a browser on the machine is part of G4** ("Without a browser on this machine"; question 1, "(a)"). Why: the owner's step 4 names the terminal without a browser, and the path reuses RFC 0001's pairing by words. *Not taken:* a ticket after G4, as manufakt.io preferred for 2026-12-20; the broker's device grant for `manufaktio-desktop`.
+- **`nxs sign-in` stays a verb** ("What becomes of `nxs sign-in` and `nxs member add`"; question 2, "ja"). Why: the person needs only `nxs sync`, scripts keep `nxs sign-in`, and RFC 0011's sessions keep their verbs. *Not taken:* an alias of the setup; removing it.
+- **The stage goes into `nexus-flow.toml` as `[sync] stage`** ("Where the choice is stored"; question 3, "ja"). Why: a stage name holds no secret and no private host, and it keeps a repository's members on one relay. *Not taken:* the stage only in `device.toml`.
+- **A released build keeps to its ring, and a build from source offers both stages** ("Which endpoints a build offers"; question 4, "ich stimme zu"). Why: the owner's rule holds for every released build, and a developer who builds from `main` still reaches staging. *Not taken:* the ring for source builds too; `--stage` taking any stage.
+- **The setup re-homes a space nobody else has seen** ("When the device already holds an account"; question 5, "ja"). Why: it keeps the owner's order of `nxs init` and `nxs sync`, and touches only such a space. *Not taken:* `nxs init` running the setup first; refusing with `conflict`.
+- **The page asks one confirmation before it pairs, even when the browser is already paired** ("Leg 1: the sign-in", "Leg 2: the pairing"; question 6, "Option (a) bei Frage 6"). The page shows "Connect nxs on `<host>` to this account?", and after that click nothing more is clicked when `nxs` joins, the owner's step 7. Why: the person confirms what acts for them (GENESIS.md, principle 1), and a URL alone is not the person's confirmation. *Not taken:* a browser already signed in and paired going from the URL to the pairing without a click.
+- **G4 is reached by the seven criteria as written** ("Goal G4: reached when"; question 7, "ja"), criterion 4 included, since question 1 is (a).
+- **A long-running session's grant is bound to a key of the session (DPoP) and lasts 7 days of no use and 30 days in all; a cap of 7 days in all bridges until DPoP ships, if it is not there by 2026-12-20** ("Long-running sessions"; question 8, "(b) mit (a)"). Why: it ends the twice-daily code and keeps a token that leaks without the key worthless, with revocation where it is today. *Not taken:* a sign-in from the account through pm's certificate; the 12-hour cap.
+
+## History
+
+- 2026-12-16: published as a draft in #530.
+- 2026-12-16: G4's target date, Sunday, 2026-12-20, which the owner set (NXS-529), written into "Goal G4: reached when" and taken out of open question 7, in #530.
+- 2026-12-16: the owner widened G4 (NXS-529): the security goal and its threat model ("Security goal and threat model"), long-running sessions with open question 8 ("Long-running sessions"), the account `nxs` joins taken from the page's device ("Leg 2: the pairing"), two more criteria for G4, and G5 named as out of scope, in #530.
+- 2026-12-16: manufakt.io's review and NoCentralDB's answers written in: the fragment kept in `sessionStorage`, the broker session's account, signup and consents in the flow, the browser's invitation handed over in a new tab while its wait runs, one tab per database, the SDK on wasm32 from 0.6.0-beta.2, risks to test (the relay stays `sync.<stage>.manufakt.io`, as RFC 0001 has it), the retired browser databases, and manufakt.io's preference on open question 1, in #530.
+- 2026-12-16: NoCentralDB's answers written in: an open wait is withdrawn (`wait.withdraw()`) when the new tab was blocked, on "Try again" and on `pagehide`; and "What it needs from NoCentralDB", in #530.
+- 2026-12-16: the owner's answers to open questions 1 to 5, 7 and 8 (NXS-531) written into the text and "Decisions"; question 6 stays open, in #530.
+- 2026-12-16: the owner's answer to open question 6 (one confirmation, NXS-531) written into the text and "Decisions"; no question stays open, in #530.
+- 2026-12-16: the owner's decision that a session's access lasts as long as its container, and a new container is a new member (NXS-527), written into "Long-running sessions", in #530.
+- 2026-12-16: the form of the signed leg 2 messages (key, `v` and `dir`, parameter order, signed input, signature, check), which manufakt.io asked for, written into "Leg 2: the pairing", in #530.
+- 2026-12-16: decided by the owner's merge of #530, b5a02b2.
+- 2026-12-16: the form of the pasted string, `nxs1.<state>.<code>`, which manufakt.io proposed for `/connect/code` (NXS-537, MAN-100), written into "Without a browser on this machine".

@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use nocentraldb::{Db, ErrorCode, OpenOptions, PairingRequest};
+use nocentraldb::{Db, ErrorCode, OpenOptions, PairingRequest, PairingWait};
 
 use crate::model;
 
@@ -71,6 +71,109 @@ impl Asking {
             .expect("a runtime for the wait");
         runtime
             .block_on(self.request.completed())
+            .map(|_| ())
+            .map_err(|e| format!("{:?}", e.code()))
+    }
+}
+
+/// A new database waiting for an answer from an account through the relay, as a browser's
+/// pairing database does once `nxs` is to pair it (RFC 0012, "Leg 2: the pairing", `join=browser`;
+/// NoCentralDB RFC 0019, "One scan, the answer through the mailbox"). It posts nothing to the
+/// mailbox, so the account's devices see no request.
+pub struct Waiting {
+    invitation: String,
+    wait: PairingWait,
+    _db: Db,
+}
+
+impl Waiting {
+    /// A new device in `folder` waits for an answer from the account `identity` at the relay `url`.
+    pub async fn device(folder: &Path, url: &str, identity: &str) -> Waiting {
+        let db = Db::open(options(folder, url))
+            .await
+            .expect("the waiting database");
+        let invitation = db.invitation().await.to_string();
+        let until = Instant::now() + POSTING;
+        loop {
+            match db.account().wait_for_pairing(identity).await {
+                Ok(wait) => {
+                    return Waiting {
+                        invitation,
+                        wait,
+                        _db: db,
+                    }
+                }
+                Err(e) if e.code() == ErrorCode::UnknownMailbox && Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => panic!("the wait is not posted: {e}"),
+            }
+        }
+    }
+
+    /// The waiting database's invitation, which the device of the account pairs.
+    pub fn invitation(&self) -> &str {
+        &self.invitation
+    }
+
+    /// What became of the wait: `Ok` once a device of the account paired it and the pairing
+    /// completed, otherwise the SDK's error code, such as `PairingExpired`. It waits on a runtime
+    /// of its own, since the SDK's wait reads Tokio's timers.
+    pub fn outcome(&self) -> Result<(), String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a runtime for the wait");
+        runtime
+            .block_on(self.wait.completed())
+            .map(|_| ())
+            .map_err(|e| format!("{:?}", e.code()))
+    }
+
+    /// The account the waiting database belongs to once paired: its identity.
+    pub fn account(&self) -> Option<String> {
+        self._db.account().identity()
+    }
+}
+
+/// A database of an account, such as a browser that was paired into it, that pairs a waiting
+/// device through the relay, as the connect page does with `join=nxs` (RFC 0012, "Leg 2").
+pub struct AccountDevice {
+    db: Db,
+}
+
+impl AccountDevice {
+    /// Opens the database in `folder` again, syncing through the relay `url`.
+    pub async fn open(folder: &Path, url: &str) -> AccountDevice {
+        let options = OpenOptions::new(model::LOCK)
+            .path(folder.join("db"))
+            .key_file(folder.join("member.keys"))
+            .relay(url);
+        AccountDevice {
+            db: Db::open(options).await.expect("the account's database"),
+        }
+    }
+
+    /// The identity of the account this database holds.
+    pub fn identity(&self) -> Option<String> {
+        self.db.account().identity()
+    }
+
+    /// Pairs the waiting device of `invitation` through the relay: `Ok`, or the SDK's error code.
+    pub fn pair(&self, invitation: &str) -> Result<(), String> {
+        let invitation: nocentraldb::Invitation = invitation
+            .parse()
+            .map_err(|e: nocentraldb::Error| e.to_string())?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime for the pairing");
+        runtime
+            .block_on(
+                self.db
+                    .account()
+                    .pair_through_relay(nocentraldb::PairKind::Device, &invitation),
+            )
             .map(|_| ())
             .map_err(|e| format!("{:?}", e.code()))
     }

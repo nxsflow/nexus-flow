@@ -127,11 +127,13 @@ macOS and the Secret Service on Linux.
 
 Until it has a relay, the space stays on this device. `nxs sign-in` signs the device in to
 manufakt.io, whose relay syncs the space to your other devices and to your agents' sessions. It
-opens the system browser; once you have confirmed there, it prints:
+signs in to the stage your build of nxs offers, staging.manufakt.io on an alpha or a beta and
+manufakt.io on a stable release, and opens manufakt.io's connect page in the system browser;
+once you have confirmed there, it prints:
 
 ```console
 $ nxs sign-in --md
-- signed in to manufakt.io's prod stage
+- signed in to manufakt.io's staging stage
 - the account this device holds becomes your manufakt.io account at the first sync
 ```
 

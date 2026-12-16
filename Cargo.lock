@@ -1538,9 +1538,9 @@ dependencies = [
 
 [[package]]
 name = "ncdb-core"
-version = "0.6.0-beta.2"
+version = "0.6.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b048000772a0e5daf6f4c3a78690fc4d830e13f67fa017696eb6145aab80776"
+checksum = "717be9b26c07d4b4442f75592f77aa91d54cfb2ca736f7bfbd4a0ddad24fbe5d"
 dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
@@ -1567,18 +1567,18 @@ dependencies = [
 
 [[package]]
 name = "ncdb-plugin"
-version = "0.6.0-beta.2"
+version = "0.6.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0254a11bc0c7e1b8b186968d910701191d73c6c7cf01d19a45af2a764cf5a15"
+checksum = "cf2dc7ccb710056aece1c0fcd260aebf528bfcd981436c03deca6d3c3649e4f4"
 dependencies = [
  "minicbor",
 ]
 
 [[package]]
 name = "ncdb-relay"
-version = "0.6.0-beta.2"
+version = "0.6.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "911bcc78f1e94919bbd1089e98a7ee4d11ed49288820fc00c481daa9442ae393"
+checksum = "9c570f0c66cb8b5703c4151eb1342c91ec0e33d4eb30179d3bcdc1a343973c42"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -1590,9 +1590,9 @@ dependencies = [
 
 [[package]]
 name = "ncdb-relay-server"
-version = "0.6.0-beta.2"
+version = "0.6.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71e6e0535530f54c1caa9afddd6024f7cd4255ebe295d59619a22d90eb42ee75"
+checksum = "be2f05756a02bc2040b4ef66430fb3a7686dacefb2bb38e131abd8d7ed1d49ff"
 dependencies = [
  "ed25519-dalek",
  "futures-util",
@@ -1704,12 +1704,13 @@ dependencies = [
 
 [[package]]
 name = "nocentraldb"
-version = "0.6.0-beta.2"
+version = "0.6.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0cc72d5f404e53b1d30fec1ea5438d7c997defd85831be6c90c9c41c895e0dc3"
+checksum = "b9728824175ca50870619537184efd562ecbfb31dc352394b68a96b4c803d314"
 dependencies = [
  "apple-native-keyring-store",
  "base64",
+ "core-foundation",
  "data-encoding",
  "ed25519-dalek",
  "futures-core",
@@ -1721,6 +1722,7 @@ dependencies = [
  "ncdb-plugin",
  "rustls",
  "rustls-native-certs",
+ "security-framework",
  "sha2 0.11.1",
  "tokio",
  "tokio-rustls",
