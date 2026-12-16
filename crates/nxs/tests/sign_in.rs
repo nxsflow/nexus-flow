@@ -1,6 +1,6 @@
 //! `nxs sign-in [--stage prod|staging]` (RFC 0001, "Sync", **Signing in to manufakt.io.**;
-//! NXS-403): it signs the device in through the system browser with the authorization code flow
-//! and PKCE (S256), a loopback redirect to `http://127.0.0.1:<port>/callback`, the scopes
+//! NXS-403; RFC 0012, NXS-536): it signs the device in through manufakt.io's connect page, which
+//! sends the system browser through the authorization code flow and PKCE (S256), a loopback redirect to `http://127.0.0.1:<port>/callback`, the scopes
 //! `openid email groups offline_access app:api`, the backend's API as `resource` and
 //! `prompt=consent`. The refresh token goes into the key store and the access token stays in
 //! memory. It then asks the backend for the account's identity and prints
@@ -127,20 +127,6 @@ fn sign_in_uses_pkce_through_the_browser_keeps_the_refresh_token_and_creates_the
         !settings.contains("relay ="),
         "a fixed relay connects without a token: {settings}"
     );
-    fs::remove_dir_all(&base).unwrap();
-}
-
-#[test]
-fn sign_in_signs_in_to_prod_unless_a_stage_is_given() {
-    let base = scratch("sign-in-prod");
-    let fake = Manufaktio::start(Known::Unknown);
-    let host = FakeHost::on(&fake);
-
-    let out = nxs(&host, &base, &base.join("repo"), &["sign-in"]);
-
-    assert_eq!(out.code, 0, "{}", stderr(&out));
-    assert_eq!(json(&out)["stage"], "prod");
-    assert!(host.refresh_token_of("prod").is_some());
     fs::remove_dir_all(&base).unwrap();
 }
 

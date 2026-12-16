@@ -162,6 +162,7 @@ impl Manufaktio {
             client_id: "manufaktio-desktop".to_owned(),
             resource: format!("https://app.{name}.example/api"),
             backend: format!("{base}/api"),
+            connect: format!("{base}/{name}/connect"),
             relay: self
                 .gate
                 .as_ref()
@@ -172,6 +173,12 @@ impl Manufaktio {
     /// Makes every access token the broker gave so far invalid, as when they expire.
     pub fn expire_access_tokens(&self) {
         self.state.lock().unwrap().access.clear();
+    }
+
+    /// Makes every refresh token the broker gave so far invalid, as after a revocation; a new
+    /// sign-in gets a new one that holds.
+    pub fn revoke_refresh_tokens(&self) {
+        self.state.lock().unwrap().refresh.clear();
     }
 
     /// Every token request of `grant_type`, as its form.
@@ -203,6 +210,11 @@ pub struct FakeHost {
     pub clock: Mutex<SystemTime>,
     /// Every sleep `nxs` asked for.
     pub sleeps: Mutex<Vec<Duration>>,
+    /// The stages this build offers, as its release ring has them; both, as a build from source.
+    pub offered: Mutex<Vec<String>>,
+    /// What the loopback answered the connect page each time the page reached it: its status and
+    /// `Location`, if any.
+    pub landed: Mutex<Vec<(u16, Option<String>)>>,
 }
 
 impl FakeHost {
@@ -219,7 +231,28 @@ impl FakeHost {
             no_key_store: AtomicBool::new(false),
             clock: Mutex::new(SystemTime::now()),
             sleeps: Mutex::new(Vec::new()),
+            offered: Mutex::new(vec!["staging".to_owned(), "prod".to_owned()]),
+            landed: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Makes this build offer only `stages`, as a released build of a ring does.
+    pub fn offer(&self, stages: &[&str]) {
+        *self.offered.lock().unwrap() = stages.iter().map(|s| (*s).to_owned()).collect();
+    }
+
+    /// The fragment of the connect URL the browser opened last, as its keys and values.
+    pub fn fragment(&self) -> BTreeMap<String, String> {
+        let opened = self.opened.lock().unwrap();
+        let url = opened.last().cloned().unwrap_or_default();
+        let fragment = url.split_once('#').map(|(_, f)| f).unwrap_or_default();
+        form(fragment.as_bytes())
+    }
+
+    /// The stage whose connect page `url` is, if it is one.
+    fn connect_page(&self, url: &str) -> Option<Stage> {
+        let page = url.split_once('#').map(|(page, _)| page)?;
+        self.stages.values().find(|s| s.connect == page).cloned()
     }
 
     /// Moves the host's clock on by `by`, as if that much time passed.
@@ -256,8 +289,18 @@ impl Host for FakeHost {
         self.stages.get(name).cloned()
     }
 
+    fn offered(&self) -> Vec<String> {
+        self.offered.lock().unwrap().clone()
+    }
+
     fn open_browser(&self, url: &str) -> io::Result<()> {
         self.opened.lock().unwrap().push(url.to_owned());
+        if let Some(stage) = self.connect_page(url) {
+            let fragment = form(url.split_once('#').unwrap().1.as_bytes());
+            let landed = connect_page(&stage, &fragment);
+            self.landed.lock().unwrap().push(landed);
+            return Ok(());
+        }
         let url = url.to_owned();
         thread::spawn(move || {
             let agent = ureq::AgentBuilder::new().redirects(0).build();
@@ -309,6 +352,40 @@ impl Host for FakeHost {
 
     fn host_name(&self) -> String {
         "runner-7f3a".to_owned()
+    }
+}
+
+/// manufakt.io's connect page, as RFC 0012 has it for leg 1: it reads the fragment, and after the
+/// person's confirmation sends the browser to the broker's authorization endpoint with `nxs`'s
+/// values, which redirects to the loopback. What the loopback answered is returned.
+fn connect_page(stage: &Stage, fragment: &BTreeMap<String, String>) -> (u16, Option<String>) {
+    let get = |key: &str| fragment.get(key).cloned().unwrap_or_default();
+    let mut authorize = url::Url::parse(&format!("{}/authorize", stage.issuer)).unwrap();
+    authorize
+        .query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", "manufaktio-desktop")
+        .append_pair(
+            "redirect_uri",
+            &format!("http://127.0.0.1:{}/callback", get("port")),
+        )
+        .append_pair("scope", "openid email groups offline_access app:api")
+        .append_pair("state", &get("state"))
+        .append_pair("code_challenge", &get("challenge"))
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("resource", &stage.resource)
+        .append_pair("prompt", "consent");
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let location = |r: &ureq::Response| r.header("Location").map(str::to_owned);
+    let answer = |result: Result<ureq::Response, ureq::Error>| match result {
+        Ok(r) => (r.status(), location(&r)),
+        Err(ureq::Error::Status(status, r)) => (status, location(&r)),
+        Err(_) => (0, None),
+    };
+    let (_, callback) = answer(agent.get(authorize.as_str()).call());
+    match callback {
+        Some(callback) => answer(agent.get(&callback).call()),
+        None => (0, None),
     }
 }
 
