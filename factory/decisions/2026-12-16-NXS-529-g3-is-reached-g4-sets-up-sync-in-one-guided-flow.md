@@ -1,0 +1,17 @@
+# 2026-12-16 · NXS-529 · G3 is reached; G4 sets up sync in one guided flow
+
+- Decided by: Carsten (2026-12-16, in pm's session: "Aus meiner Sicht ist das Ziel tatsächlich erreicht. […] Unser Ziel sollte aber jetzt sein, und da werden wir Manufact.io auch für brauchen, den Kopplungsprozess zu optimieren. […] wenn ich NXS Sync eingebe, dass er mir dann anbietet, über welchen Kanal möchte ich denn synken. Entweder ein eigenes Relay oder die beiden Relays von Manufact.io, also Staging und Prod. […] Und dann komme ich auf die Sign-In-Seite, kann das meine lokale Instanz koppeln mit meinem Manufact.io-Konto, und dann beginnt direkt der Sync. Also dieser ganze Sign-In-Prozess kümmert sich auch darum, dass die Identitäten richtig sind und die Spaces gekoppelt werden. Das wäre jetzt unser wichtigstes Ziel hier im Nexusflow").
+- Why: G3 is reached. watch-bundestag runs on 0.701.0-beta.1, its tickets sync from the owner's Mac into a Claude Code cloud session through manufakt.io's staging relay, and manufakt.io's web app shows them. Showing them in manufakt.io's old board design (boards with their tickets, a list on the phone, in the order `nxs ticket next` gives) is manufakt.io's own work, and the coordinator prioritises it there. Pairing takes too many steps today: `nxs sign-in`, a browser login, `nxs member add` with an invitation and a fingerprint copied by hand, `nxs sync`, and a click in the web app. So the new most important goal for nexus-flow is G4: `nxs sync` sets up sync in one guided flow. It offers the relay (the person's own, or manufakt.io's staging or prod), opens manufakt.io's sign-in, pairs the local instance with the manufakt.io account, gets the identities and spaces right, and starts syncing. manufakt.io's part is needed. Its tickets for G4 may rank above its board UI. The design is NXS-510. The owner set the target date in a follow-up message the same day: "Als Zieldatum streben wir Sonntag an", which is Sunday, 2026-12-20.
+- Instead of: keeping G3 open until manufakt.io's main page matches the old board design; leaving the pairing commands as they are until stable.
+- Topics: roadmap, priorities, goals, sync, pairing, manufaktio
+
+## Follow-up the same day: the scope of G4, and G5
+
+The owner, the same day: "Aus meiner Sicht geht es bei G4 um den Anmeldeprozess und den Kopplungsprozess und die Sicherheit, sodass in diesem Prozess kein Mittelsmann plötzlich Zugriff auf unsere Inhalte bekommen kann. [...] Unsere PM-Sitzungen sind immer sehr, sehr lang. Die laufen über Wochen. Sie werden ständig kompaktiert und brauchen deswegen Tokens, die eigentlich länger gültig sind. Ich würde es deswegen gerne mitbehandeln. Für die Coder-Sitzung brauchen wir einen anderen Ansatz [...] Allerdings ist das kein G4-Ziel, das wird kompliziert genug, dass es einen Fokus für sich braucht. Wir legen dafür jetzt zwar ein Ziel fest, aber es ist kein priorisiertes Ziel, was der Koordinator in einem extra Block verwaltet."
+
+So G4 also covers:
+
+- a sign-in and pairing in which no one in the middle can gain access to the content;
+- how a long-running session (a pm that runs for weeks and is compacted often) gets its access and keeps it.
+
+And a new goal G5, not prioritised: a coder session gets short-lived access only through its pm, in an ad-hoc space. The pm renews it, refuses it when the session has no task left, or asks the owner when unsure, and holds the responsibility. The coordinator keeps G5 in a block of its own.
