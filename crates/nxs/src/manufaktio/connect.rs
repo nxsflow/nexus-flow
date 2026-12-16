@@ -9,11 +9,21 @@
 //!
 //! The callback is answered only once the caller knows what to answer with, so the setup can send
 //! the browser on to the pairing ([`Callback`]).
+//!
+//! Every message of leg 2 between the page and the loopback carries `sig`, last: the HMAC-SHA256
+//! under the 32 bytes of `mac` of the text before `&sig=`, as it travels, in base64url without
+//! padding (RFC 0012, "What binds the run"). The loopback takes a `/pair` only with the run's
+//! state and a `sig` that holds; any other is answered with 400 and changes nothing.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use sha2::{Digest, Sha256};
 
 use super::broker::{self, BrokerError, Endpoints, Tokens};
 use super::pkce::{random, Pkce};
@@ -61,6 +71,81 @@ impl Run {
             .append_pair("host", host)
             .finish();
         format!("{}#{fragment}", stage.connect)
+    }
+
+    /// The connect page of `stage` with `pairs` in its fragment, after `v` and the run's state, and
+    /// their `sig` last.
+    pub fn page(&self, stage: &Stage, pairs: &[(&str, &str)]) -> String {
+        let mut fragment = url::form_urlencoded::Serializer::new(String::new());
+        fragment
+            .append_pair("v", VERSION)
+            .append_pair("state", &self.pkce.state);
+        for (key, value) in pairs {
+            fragment.append_pair(key, value);
+        }
+        let signed = fragment.finish();
+        format!("{}#{signed}&sig={}", stage.connect, self.sign(&signed))
+    }
+
+    /// The `sig` of `signed` under the run's `mac`.
+    fn sign(&self, signed: &str) -> String {
+        let key = URL_SAFE_NO_PAD.decode(&self.mac).unwrap_or_default();
+        URL_SAFE_NO_PAD.encode(hmac(&key, signed.as_bytes()))
+    }
+
+    /// Waits on the loopback, within `wait`, for the page's `/pair` with the run's state and a
+    /// `sig` that holds, and gives its other values, with the tab it came in still open.
+    pub fn pair_request(&self, wait: Duration) -> Result<PairRequest, BrokerError> {
+        let deadline = Instant::now() + wait;
+        loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    if let Some(request) = self.read_pair(stream) {
+                        return Ok(request);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        return Err(BrokerError::Browser(format!(
+                            "the browser did not hand over to nxs within {} minutes",
+                            wait.as_secs() / 60
+                        )));
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => return Err(BrokerError::Browser(e.to_string())),
+            }
+        }
+    }
+
+    /// Reads one request: the run's `/pair`, or `None` after answering any other with 404 or 400.
+    fn read_pair(&self, mut stream: TcpStream) -> Option<PairRequest> {
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).ok()?;
+        let target = line.split(' ').nth(1).unwrap_or_default();
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        if path != "/pair" {
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            return None;
+        }
+        let values = query.rsplit_once("&sig=").and_then(|(signed, sig)| {
+            let holds = constant_time_eq(self.sign(signed).as_bytes(), sig.as_bytes());
+            let values: BTreeMap<String, String> = url::form_urlencoded::parse(signed.as_bytes())
+                .into_owned()
+                .collect();
+            (holds && values.get("state") == Some(&self.pkce.state)).then_some(values)
+        });
+        let Some(values) = values else {
+            let _ = stream.write_all(
+                b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            return None;
+        };
+        Some(PairRequest { stream, values })
     }
 
     /// The redirect URI the broker sends the browser back to.
@@ -150,11 +235,89 @@ pub struct Callback {
 
 impl Callback {
     /// Answers the browser with a short page of the loopback's own.
-    pub fn page(mut self, text: &str) {
+    pub fn page(self, text: &str) {
+        page(self.stream, text);
+    }
+
+    /// Sends the browser on to `location`, such as the connect page with the pairing's step.
+    pub fn redirect(mut self, location: &str) {
         let _ = write!(
             self.stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
-            text.len()
+            "HTTP/1.1 303 See Other\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    }
+}
+
+/// The page's `/pair`, with the run's state and a `sig` that held, not answered yet.
+pub struct PairRequest {
+    stream: TcpStream,
+    values: BTreeMap<String, String>,
+}
+
+impl PairRequest {
+    /// The value of `key`, such as `invitation`.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.values.get(key).map(String::as_str)
+    }
+
+    /// Answers the tab with a short page of the loopback's own.
+    pub fn page(self, text: &str) {
+        page(self.stream, text);
+    }
+}
+
+/// Answers `stream` with `text` as a plain page.
+fn page(mut stream: TcpStream, text: &str) {
+    let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+        text.len()
+    );
+}
+
+/// HMAC-SHA256 (RFC 2104) of `message` under `key`.
+pub fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut block = [0u8; 64];
+    if key.len() > 64 {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let pad = |byte: u8| block.map(|b| b ^ byte);
+    let inner = Sha256::new()
+        .chain_update(pad(0x36))
+        .chain_update(message)
+        .finalize();
+    Sha256::new()
+        .chain_update(pad(0x5c))
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
+/// Whether `a` and `b` are equal, in a time that does not depend on where they differ.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RFC 4231, test cases 1 and 6 (a key longer than a block).
+    #[test]
+    fn hmac_is_hmac_sha256() {
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(
+            hex(&hmac(&[0x0b; 20], b"Hi There")),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+        assert_eq!(
+            hex(&hmac(
+                &[0xaa; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            )),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
         );
     }
 }

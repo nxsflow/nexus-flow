@@ -100,6 +100,9 @@ pub enum DeviceJoinError {
     /// NoCentralDB does not let this member pair the invitation: it holds no account key, or
     /// the invitation's member already has an account or asks to be paired as an agent.
     NotAllowed { message: String },
+    /// The device of the invitation no longer waits for an answer from this account through the
+    /// relay: its wait lapsed or was withdrawn (RFC 0012, "Leg 2: the pairing").
+    Expired,
 }
 
 impl fmt::Display for DeviceJoinError {
@@ -127,6 +130,9 @@ impl fmt::Display for DeviceJoinError {
                 "the pairing was not completed, and the device still waits to be paired: {message}"
             ),
             DeviceJoinError::NotAllowed { message } => f.write_str(message),
+            DeviceJoinError::Expired => f.write_str(
+                "the device to pair no longer waits for this account: its wait lapsed or was withdrawn; start the pairing again",
+            ),
         }
     }
 }
@@ -258,6 +264,51 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
         account_identity: opened.db().account().identity(),
         state: JoinState::Paired,
         answer: paired.answer.to_string(),
+    })
+}
+
+/// Pairs the waiting device of `invitation` into the account of the member `opened` runs as, as
+/// [`pair`] does, and sends it the answer through the relay, sealed to its keys, instead of
+/// returning it (RFC 0012, "Leg 2: the pairing"; NoCentralDB RFC 0019, "One scan, the answer
+/// through the mailbox"). The device of the invitation must wait for an answer from this account;
+/// one that waits no longer is [`DeviceJoinError::Expired`]. This device writes the new device's
+/// records with its own role, as it does for [`pair`].
+pub async fn pair_through_relay(
+    opened: &Opened,
+    invitation: &str,
+) -> Result<DevicePaired, DeviceJoinError> {
+    let parsed: Invitation =
+        invitation
+            .trim()
+            .parse()
+            .map_err(|e: SdkError| DeviceJoinError::NotAnInvitation {
+                message: e.to_string(),
+            })?;
+    let before = members::paired::before(opened).await.map_err(database)?;
+    opened
+        .db()
+        .account()
+        .pair_through_relay(PairKind::Device, &parsed)
+        .await
+        .map_err(|e| match e.code() {
+            ErrorCode::PairingExpired => DeviceJoinError::Expired,
+            ErrorCode::NotAllowed
+            | ErrorCode::InvalidValue
+            | ErrorCode::InvalidCertificate
+            | ErrorCode::UnknownMailbox => DeviceJoinError::NotAllowed {
+                message: e.to_string(),
+            },
+            _ => DeviceJoinError::Open(InitError::from(e)),
+        })?;
+    members::paired::write(opened, &before)
+        .await
+        .map_err(database)?;
+    Ok(DevicePaired {
+        member_id: parsed.member().to_string(),
+        account_fingerprint: Some(opened.db().invitation().await.fingerprint().to_string()),
+        account_identity: opened.db().account().identity(),
+        state: JoinState::Paired,
+        answer: String::new(),
     })
 }
 

@@ -257,7 +257,12 @@ fn through(
     token: Option<Arc<RelayToken>>,
     args: SyncArgs,
 ) -> Result<Status, CliError> {
-    wait(engine, args).map_err(|e| match &token {
+    wait(engine, args).map_err(|e| with_relay_answer(e, token.as_ref()))
+}
+
+/// `e`, with what manufakt.io answered when the relay refused, as [`through`] says it.
+pub(crate) fn with_relay_answer(e: CliError, token: Option<&Arc<RelayToken>>) -> CliError {
+    match token {
         Some(token) if e.kind == Kind::Refused => {
             let e = with_admission(e, token.last_admission());
             match token.other_identity() {
@@ -266,7 +271,7 @@ fn through(
             }
         }
         _ => e,
-    })
+    }
 }
 
 /// A `refused` that also says how this sync's last call of `relayApi.admission` ended, when it

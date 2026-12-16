@@ -22,7 +22,7 @@ use setup::{enter, Fresh};
 
 #[test]
 fn the_browser_joins_the_account_nxs_holds_through_the_relay() {
-    let f = Fresh::new("setup-browser").with_browser();
+    let f = Fresh::new("setup-browser");
 
     let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
 
@@ -61,7 +61,7 @@ fn the_browser_joins_the_account_nxs_holds_through_the_relay() {
 
 #[test]
 fn no_invitation_reaches_the_backend_or_the_broker() {
-    let f = Fresh::new("setup-browser-middle").with_browser();
+    let f = Fresh::new("setup-browser-middle");
 
     let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
 
@@ -83,7 +83,7 @@ fn no_invitation_reaches_the_backend_or_the_broker() {
 
 #[test]
 fn a_pair_request_without_a_valid_hmac_changes_nothing_and_the_loopback_keeps_listening() {
-    let f = Fresh::new("setup-browser-hmac").with_browser();
+    let f = Fresh::new("setup-browser-hmac");
     f.host.tamper.store(true, Ordering::SeqCst);
 
     let (out, said) = f.in_terminal(&["sync", "--json"], &enter);

@@ -399,6 +399,7 @@ fn device_join_kind(e: &DeviceJoinError) -> Kind {
         DeviceJoinError::Open(open) => open_kind(open),
         DeviceJoinError::InAccount { .. } => Kind::Conflict,
         DeviceJoinError::NotAllowed { .. } => Kind::Forbidden,
+        DeviceJoinError::Expired => Kind::PairingExpired,
         DeviceJoinError::NotRequested
         | DeviceJoinError::NotAnInvitation { .. }
         | DeviceJoinError::Pairing { .. } => Kind::Validation,

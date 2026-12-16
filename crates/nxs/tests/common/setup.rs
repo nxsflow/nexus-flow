@@ -45,7 +45,7 @@ impl Fresh {
         };
         let init = fresh.nxs(&["init"]);
         assert_eq!(init.code, 0, "{}", stdout(&init));
-        fresh
+        fresh.with_browser()
     }
 
     /// Runs `nxs <args>` with no terminal.
@@ -99,7 +99,7 @@ pub fn enter(_: &str) -> String {
 impl Fresh {
     /// Gives the browser a pairing database in `base/browser`, syncing through the gate with a
     /// relay token of its own, so the connect page goes on to leg 2.
-    pub fn with_browser(self) -> Fresh {
+    fn with_browser(self) -> Fresh {
         self.gate.accept("browser");
         let url = format!("{}?access_token=browser", self.gate.url());
         *self.host.browser.lock().unwrap() = Some((self.base.join("browser"), url));

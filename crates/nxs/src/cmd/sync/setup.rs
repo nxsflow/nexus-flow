@@ -3,7 +3,10 @@
 //! stages of the build's ring in a menu, with the stage `nexus-flow.toml` names preselected, hands
 //! the browser manufakt.io's connect URL ("Press Enter to open the browser, or copy this URL"),
 //! signs the device in through it ([`sign_in::through_connect`]), records the stage in
-//! `nexus-flow.toml` when that names none, and leaves the first sync to `nxs sync`.
+//! `nexus-flow.toml` when that names none, and pairs the browser (RFC 0012, "Leg 2: the
+//! pairing"): when the device holds the person's account, it syncs once so the relay serves the
+//! account, sends the browser back to the connect page with `join=browser`, and pairs the
+//! invitation the page hands to its loopback's `/pair` through the relay.
 //!
 //! The setup runs only where a person reads and types: stdin and stdout are terminals, as `nxs
 //! member requests` answers only there (NXS-459). The menu and the URL go to the terminal.
@@ -15,10 +18,11 @@ use std::sync::Arc;
 use nexus_flow_facade::{repository_stage, write_repository_stage, DeviceSettings, Error, Options};
 use serde::Serialize;
 
+use crate::block_on::block_on;
 use crate::cmd::session::Ask;
 use crate::cmd::sign_in::{self, SignedIn};
 use crate::error::{CliError, Kind};
-use crate::manufaktio::connect::Callback;
+use crate::manufaktio::connect::{self, Callback, Run};
 use crate::manufaktio::{Host, Stage};
 
 /// What the setup adds to `nxs sync`'s output (RFC 0012, "The output").
@@ -91,24 +95,102 @@ pub fn run(
     if let Some(named) = named.as_deref().filter(|named| *named != stage.name) {
         return Err(other_stage(&stage.name, named));
     }
-    let (signed_in, callback) = sign_in_with(
+    let (signed_in, callback, run) = sign_in_with(
         host,
         options,
-        stage,
+        stage.clone(),
         "Press Enter to open the browser, or copy this URL",
         ask,
     )?;
-    callback.page("You are signed in to manufakt.io. You can close this tab.");
     let stage_written = write_repository_stage(dir, &signed_in.stage)?;
+    let (joined, identity) = match signed_in.account {
+        "pair" => {
+            callback.page("You are signed in to manufakt.io. You can close this tab.");
+            return Err(CliError {
+                kind: Kind::Conflict,
+                msg: "your manufakt.io account is another device's: pair this device into it with nxs device join".to_owned(),
+            });
+        }
+        _ => browser_joins(dir, host, options, &stage, callback, &run)?,
+    };
     Ok(Setup {
         stage: signed_in.stage,
         account: signed_in.account,
-        account_identity: signed_in.account_identity,
-        joined: "none",
+        account_identity: Some(identity),
+        joined,
         way: "browser",
         rehomed: Vec::new(),
         stage_written,
     })
+}
+
+/// Leg 2 when this device holds the person's account (`created`, `kept`, `same`): syncs once so
+/// the relay serves the account, sends the browser back to the connect page with `join=browser`,
+/// and pairs the invitation the page hands over on the loopback through the relay. Gives who
+/// joined and the account's identity.
+fn browser_joins(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    options: &Options,
+    stage: &Stage,
+    callback: Callback,
+    run: &Run,
+) -> Result<(&'static str, String), CliError> {
+    let failed = |callback: Callback, e: CliError| {
+        callback.page("Setting up sync did not finish. You can close this tab.");
+        e
+    };
+    let identity = match block_on(nexus_flow_facade::Engine::device_account_with(
+        options.clone(),
+    )) {
+        Ok(Some(identity)) => identity,
+        Ok(None) => {
+            return Err(failed(
+                callback,
+                CliError {
+                    kind: Kind::Io,
+                    msg: "this device holds no account to pair the browser into".to_owned(),
+                },
+            ))
+        }
+        Err(e) => return Err(failed(callback, e.into())),
+    };
+    let (mut engine, token) = match super::device_engine(dir, host, options.clone()) {
+        Ok(opened) => opened,
+        Err(e) => return Err(failed(callback, e)),
+    };
+    if let Err(e) = block_on(engine.sync(Some(connect::WAIT))) {
+        let e = super::with_relay_answer(e.into(), token.as_ref());
+        return Err(failed(callback, e));
+    }
+    callback.redirect(&run.page(
+        stage,
+        &[
+            ("step", "pair"),
+            ("identity", &identity),
+            ("join", "browser"),
+        ],
+    ));
+    let request = run
+        .pair_request(connect::WAIT)
+        .map_err(sign_in::broker_error)?;
+    let Some(invitation) = request.get("invitation").map(str::to_owned) else {
+        request.page("The browser handed over no invitation. You can close this tab.");
+        return Err(CliError {
+            kind: Kind::Validation,
+            msg: "the connect page handed over no invitation".to_owned(),
+        });
+    };
+    match block_on(engine.device_pair_through_relay(&invitation)) {
+        Ok(_) => {
+            request.page("Handed over to nxs. You can close this tab.");
+            Ok(("browser", identity))
+        }
+        Err(e) => {
+            request.page("nxs could not pair this browser. You can close this tab.");
+            Err(e.into())
+        }
+    }
 }
 
 /// Signs the device in to `stage` again after its sign-in lapsed: leg 1 alone, without the menu
@@ -119,7 +201,7 @@ pub fn sign_in_again(
     stage: Stage,
     ask: &mut Ask<'_>,
 ) -> Result<(), CliError> {
-    let (_, callback) = sign_in_with(
+    let (_, callback, _) = sign_in_with(
         host,
         options,
         stage,
@@ -148,7 +230,7 @@ fn sign_in_with(
     stage: Stage,
     prompt: &str,
     ask: &mut Ask<'_>,
-) -> Result<(SignedIn, Callback), CliError> {
+) -> Result<(SignedIn, Callback, Run), CliError> {
     let opener = Arc::clone(host);
     sign_in::through_connect(Arc::clone(host), options, stage, |url| {
         hand_off(url, prompt, opener, ask)

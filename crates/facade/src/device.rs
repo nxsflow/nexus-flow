@@ -67,6 +67,14 @@ impl Engine {
         Ok(device_join::pair(&self.opened, invitation).await?)
     }
 
+    /// Pairs the waiting device of `invitation` into this device's account and sends it the answer
+    /// through the relay this engine syncs through (RFC 0012, "Leg 2: the pairing"). NoCentralDB
+    /// adds it, as admin, to every space where this device is an admin, and this device writes its
+    /// records there with its own role.
+    pub async fn device_pair_through_relay(&self, invitation: &str) -> Result<DevicePaired, Error> {
+        Ok(device_join::pair_through_relay(&self.opened, invitation).await?)
+    }
+
     /// The identity of the account this device's database holds, in the data directory and with
     /// the keys `options` names, outside any repository; `None` when the device has no database
     /// yet or waits to be paired. It never creates a database.
