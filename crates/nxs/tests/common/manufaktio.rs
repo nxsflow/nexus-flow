@@ -9,6 +9,12 @@
 //!
 //! A relay token the backend gives is accepted by the gate it was given, so a relay that checks
 //! the token sees only tokens the backend issued.
+//!
+//! The token endpoint takes a DPoP proof (RFC 9449; NXS-539, central-infra's CEN-99) as the
+//! broker does for `nexus-flow-agent`: a proof that is not an ES256 `dpop+jwt` for `POST` to the
+//! token endpoint, signed by the key in its header, is `invalid_dpop_proof`; a device code
+//! confirmed with a proof binds its refresh token to the key's thumbprint, and a bound refresh
+//! token is refreshed only with a proof of the same key, otherwise `invalid_grant`.
 
 #![allow(dead_code)]
 
@@ -60,6 +66,8 @@ pub struct State {
     pub token_lifetime_ms: u64,
     pub authorize: Vec<BTreeMap<String, String>>,
     pub token_requests: Vec<BTreeMap<String, String>>,
+    /// The `DPoP` header of every token request, in the order of `token_requests`.
+    pub token_proofs: Vec<Option<String>>,
     /// Every backend call: its method and the bearer token it carried.
     pub calls: Vec<(String, String)>,
     /// Every backend call's JSON-RPC request, as nxs sent it.
@@ -82,10 +90,17 @@ pub struct State {
     device_codes: BTreeSet<String>,
     access: BTreeSet<String>,
     refresh: BTreeSet<String>,
+    /// The thumbprint each bound refresh token is bound to.
+    bound: BTreeMap<String, String>,
     next: u64,
 }
 
 impl State {
+    /// Forgets every binding, as for a sign-in confirmed before the broker bound refresh tokens.
+    pub fn unbind_all(&mut self) {
+        self.bound.clear();
+    }
+
     /// The device code the broker gave last.
     pub fn device_codes_given(&self) -> String {
         self.device_codes.iter().last().cloned().unwrap_or_default()
@@ -124,6 +139,7 @@ impl Manufaktio {
             token_lifetime_ms: 900_000,
             authorize: Vec::new(),
             token_requests: Vec::new(),
+            token_proofs: Vec::new(),
             calls: Vec::new(),
             requests: Vec::new(),
             revoked: Vec::new(),
@@ -137,6 +153,7 @@ impl Manufaktio {
             device_codes: BTreeSet::new(),
             access: BTreeSet::new(),
             refresh: BTreeSet::new(),
+            bound: BTreeMap::new(),
             next: 0,
         }));
         let gate = relay.as_ref().map(|(gate, _)| Arc::clone(gate));
@@ -183,6 +200,23 @@ impl Manufaktio {
             .filter(|r| r.get("grant_type").map(String::as_str) == Some(grant_type))
             .cloned()
             .collect()
+    }
+
+    /// The `DPoP` header of every token request of `grant_type`.
+    pub fn proofs_of(&self, grant_type: &str) -> Vec<Option<String>> {
+        let state = self.state.lock().unwrap();
+        state
+            .token_requests
+            .iter()
+            .zip(&state.token_proofs)
+            .filter(|(r, _)| r.get("grant_type").map(String::as_str) == Some(grant_type))
+            .map(|(_, p)| p.clone())
+            .collect()
+    }
+
+    /// The token endpoint, the `htu` of every proof.
+    pub fn token_endpoint(&self) -> String {
+        format!("http://{}/token", self.addr)
     }
 
     pub fn methods(&self) -> Vec<String> {
@@ -318,6 +352,7 @@ struct Request {
     path: String,
     query: BTreeMap<String, String>,
     bearer: Option<String>,
+    dpop: Option<String>,
     body: Vec<u8>,
 }
 
@@ -395,7 +430,7 @@ fn route(
         }
         ("POST", "/oidc/device/auth") => device(&form(&request.body), state, base),
         ("GET", "/authorize") => authorize(&request.query, state),
-        ("POST", "/token") => token(&form(&request.body), state),
+        ("POST", "/token") => token(&form(&request.body), request.dpop.as_deref(), state, base),
         ("POST", "/oidc/token/revocation") => {
             let form = form(&request.body);
             let mut state = state.lock().unwrap();
@@ -437,9 +472,25 @@ fn authorize(query: &BTreeMap<String, String>, state: &Mutex<State>) -> Response
     }
 }
 
-fn token(form: &BTreeMap<String, String>, state: &Mutex<State>) -> Response {
+fn token(
+    form: &BTreeMap<String, String>,
+    dpop: Option<&str>,
+    state: &Mutex<State>,
+    base: &str,
+) -> Response {
     let mut state = state.lock().unwrap();
     state.token_requests.push(form.clone());
+    state.token_proofs.push(dpop.map(str::to_owned));
+    let jkt = match dpop.map(|proof| check_proof(proof, &format!("{base}/token"))) {
+        Some(Err(why)) => {
+            return Response::json(
+                400,
+                json!({"error": "invalid_dpop_proof", "error_description": why}),
+            )
+        }
+        Some(Ok(proof)) => Some(proof.jkt),
+        None => None,
+    };
     let grant = form.get("grant_type").map(String::as_str);
     let ok = match grant {
         Some("authorization_code") => {
@@ -471,16 +522,26 @@ fn token(form: &BTreeMap<String, String>, state: &Mutex<State>) -> Response {
             true
         }
         Some("refresh_token") => {
-            !state.refuse_refresh
-                && form
-                    .get("refresh_token")
-                    .is_some_and(|r| state.refresh.contains(r))
+            let given = form.get("refresh_token");
+            let live = given.is_some_and(|r| state.refresh.contains(r));
+            let same_key = match given.and_then(|r| state.bound.get(r)) {
+                Some(bound) => jkt.as_ref() == Some(bound),
+                None => true,
+            };
+            !state.refuse_refresh && live && same_key
         }
         _ => false,
     };
     if !ok {
         return Response::json(400, json!({"error": "invalid_grant"}));
     }
+    let binding = match grant {
+        Some("refresh_token") => form
+            .get("refresh_token")
+            .and_then(|r| state.bound.get(r).cloned()),
+        Some("urn:ietf:params:oauth:grant-type:device_code") => jkt,
+        _ => None,
+    };
     state.next += 1;
     let (access, refresh) = (
         format!("access{}", state.next),
@@ -488,6 +549,9 @@ fn token(form: &BTreeMap<String, String>, state: &Mutex<State>) -> Response {
     );
     state.access.insert(access.clone());
     state.refresh.insert(refresh.clone());
+    if let Some(jkt) = binding {
+        state.bound.insert(refresh.clone(), jkt);
+    }
     Response::json(
         200,
         json!({"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 300}),
@@ -620,6 +684,7 @@ fn read(stream: &mut TcpStream) -> io::Result<Request> {
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let mut length = 0;
     let mut bearer = None;
+    let mut dpop = None;
     for line in lines {
         let Some((name, value)) = line.split_once(':') else {
             continue;
@@ -629,6 +694,7 @@ fn read(stream: &mut TcpStream) -> io::Result<Request> {
             "authorization" => {
                 bearer = value.trim().strip_prefix("Bearer ").map(str::to_owned);
             }
+            "dpop" => dpop = Some(value.trim().to_owned()),
             _ => {}
         }
     }
@@ -639,10 +705,69 @@ fn read(stream: &mut TcpStream) -> io::Result<Request> {
         path: path.to_owned(),
         query: form(query.as_bytes()),
         bearer,
+        dpop,
         body,
     })
 }
 
 fn form(body: &[u8]) -> BTreeMap<String, String> {
     url::form_urlencoded::parse(body).into_owned().collect()
+}
+
+/// A DPoP proof the fake took: its header, its claims and its key's RFC 7638 thumbprint.
+#[derive(Debug, Clone)]
+pub struct Proof {
+    pub header: Value,
+    pub claims: Value,
+    pub jkt: String,
+}
+
+/// Checks `proof` as the broker does (RFC 9449, 4.3): a JWT of three parts whose header is
+/// `typ: dpop+jwt`, `alg: ES256` and a public P-256 `jwk`, whose claims are `htm: POST`, `htu`
+/// and a `jti` and an `iat`, and whose signature the header's key verifies.
+pub fn check_proof(proof: &str, htu: &str) -> Result<Proof, String> {
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let parts: Vec<&str> = proof.split('.').collect();
+    let [head, body, signature] = parts[..] else {
+        return Err("not a JWT".to_owned());
+    };
+    let decode = |part: &str| -> Result<Value, String> {
+        let bytes = b64.decode(part).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+    };
+    let (header, claims) = (decode(head)?, decode(body)?);
+    if header["typ"] != "dpop+jwt" || header["alg"] != "ES256" {
+        return Err(format!("header {header}"));
+    }
+    let jwk = &header["jwk"];
+    if jwk["kty"] != "EC" || jwk["crv"] != "P-256" || jwk.get("d").is_some() {
+        return Err(format!("jwk {jwk}"));
+    }
+    if claims["htm"] != "POST" || claims["htu"] != htu {
+        return Err(format!("claims {claims}"));
+    }
+    if !claims["jti"].as_str().is_some_and(|j| j.len() >= 16) || !claims["iat"].is_u64() {
+        return Err(format!("claims {claims}"));
+    }
+    let coordinate = |name: &str| b64.decode(jwk[name].as_str().unwrap_or_default());
+    let (x, y) = (
+        coordinate("x").map_err(|e| e.to_string())?,
+        coordinate("y").map_err(|e| e.to_string())?,
+    );
+    let point = [&[4u8][..], &x, &y].concat();
+    let signature = b64.decode(signature).map_err(|e| e.to_string())?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_FIXED, point)
+        .verify(format!("{head}.{body}").as_bytes(), &signature)
+        .map_err(|_| "the signature does not verify".to_owned())?;
+    let canonical = format!(
+        r#"{{"crv":"P-256","kty":"EC","x":"{}","y":"{}"}}"#,
+        jwk["x"].as_str().unwrap_or_default(),
+        jwk["y"].as_str().unwrap_or_default()
+    );
+    let jkt = b64.encode(Sha256::digest(canonical.as_bytes()));
+    Ok(Proof {
+        header,
+        claims,
+        jkt,
+    })
 }
