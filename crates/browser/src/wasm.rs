@@ -12,7 +12,7 @@
 //! engine.requestPairing({ identity, relayUrl, relayToken }): Promise<PairingRequest>
 //! engine.pairingRequests({ relayUrl, relayToken }): Promise<PairingRequests>
 //! engine.sync({ spaceId, relayUrl, relayToken: () => Promise<string>, onStatus?: (status) => void }): Promise<void>
-//! engine.tickets(spaceId): Promise<{ projects: { id, key, title, tickets }[]; unassigned }>
+//! engine.tickets(spaceId): Promise<Board>
 //! engine.onChange((spaceId) => void): () => void
 //! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null }[]>
 //! engine.close(): Promise<void>
@@ -175,11 +175,17 @@ impl Inner {
         }
         let guard = self.engine.lock().await;
         let engine = guard.as_ref().ok_or_else(closed)?;
-        match engine.tickets(TicketQuery::default()).await {
-            Ok(page) => Ok(board(page.items)),
-            Err(Error::Ticket(TicketError::NotHeld { .. })) => Ok(empty),
-            Err(error) => Err(rejected(failure(&error))),
-        }
+        let query = TicketQuery {
+            details: true,
+            ..TicketQuery::default()
+        };
+        let tickets = match engine.tickets(query).await {
+            Ok(page) => page.items,
+            Err(Error::Ticket(TicketError::NotHeld { .. })) => return Ok(empty),
+            Err(error) => return Err(rejected(failure(&error))),
+        };
+        let members = engine.members().await.map_err(|e| rejected(failure(&e)))?;
+        Ok(board(tickets, &members))
     }
 
     /// The spaces the database holds, each with the relay the engine syncs through.
@@ -267,6 +273,85 @@ export interface SyncStatus {
   lastError: string | null;
   /** In how many turns of this sync `lastError` was reported. */
   errorTurns: number;
+}
+
+/** What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no listed epic. */
+export interface Board {
+  projects: Project[];
+  unassigned: TicketItem[];
+}
+
+/** An epic, with its child tickets. */
+export interface Project {
+  id: string;
+  key: string;
+  title: string;
+  tickets: TicketItem[];
+}
+
+/**
+ * A ticket as the board shows it (NXS-526), read-only. Every key is there, null or empty when
+ * unset, but `resolution`, which an unresolved ticket leaves out.
+ */
+export interface TicketItem {
+  /** The object id. */
+  id: string;
+  key: string;
+  title: string;
+  status: "open" | "in_progress" | "closed";
+  resolution?: "done" | "canceled" | "replaced";
+  /** Where it stands, read from the store's derived state. */
+  state: "in_progress" | "on_main" | "done" | "canceled" | "replaced" | "blocked" | "deferred" | "ready" | "open";
+  /** Markdown. */
+  description: string;
+  design: string;
+  /** The acceptance criteria. */
+  completionCriterion: string;
+  /** Why it was closed; null while it never was. */
+  closingComment: string | null;
+  labels: string[];
+  /** The ordinal 0 (P0) to 4 (P4). */
+  priority: number | null;
+  assignee: Person | null;
+  /** The key of its epic. */
+  parent: string | null;
+  /** The times, RFC 3339. */
+  due: string | null;
+  deferUntil: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  closedAt: string | null;
+  /** The tickets it depends on, in key order, then those it contributes to. */
+  deps: Link[];
+  /** The tickets that depend on it, in key order, then those that contribute to it. */
+  dependents: Link[];
+  /** Oldest first. */
+  notes: Remark[];
+}
+
+/** Who holds a ticket or wrote a note, by name; never a member id or an account fingerprint. */
+export interface Person {
+  kind: "member" | "person" | "text";
+  /** A member's tag, such as `ka`, or the text v1 kept; null for a person, and for a member with no tag or no longer one of the space. */
+  name: string | null;
+  /** The member's role, such as `coder`; `owner` for the owner's account. */
+  role: string | null;
+}
+
+/** An edge to another ticket: `dependsOn` blocks, `contributesTo` does not. */
+export interface Link {
+  key: string;
+  kind: "dependsOn" | "contributesTo";
+}
+
+/** A note on a ticket. */
+export interface Remark {
+  /** null when the note names no author. */
+  author: Person | null;
+  /** RFC 3339. */
+  createdAt: string | null;
+  /** Markdown. */
+  text: string;
 }
 
 /** A space `spaces()` lists (NXS-522). */
@@ -418,7 +503,9 @@ impl BrowserEngine {
     }
 
     /// The tickets of the space `spaceId`: `{ projects: [{ id, key, title, tickets }],
-    /// unassigned }`; empty before a sync caught up with it.
+    /// unassigned }`, each ticket a `TicketItem` with the fields manufakt.io's board shows;
+    /// empty before a sync caught up with it.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Board>")]
     pub fn tickets(&self, space: String) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
