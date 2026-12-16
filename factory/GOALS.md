@@ -36,7 +36,7 @@ A goal changes only when the owner sets, changes or drops it. Each change gets a
 - **Set:** 2026-12-01
 - **Decision:** [2026-12-01 · NXS-302 · The goals are a full move to NoCentralDB and agents that coordinate through nexus-flow](decisions/2026-12-01-NXS-302-the-goals-are-a-full-move-to-nocentraldb-and-agents-that-coordinate-through-nexus-flow.md)
 - **Reached when:** this factory's pm and coders take their tickets, questions and daily note from nexus-flow, and Linear is no longer used for this repository. watch-bundestag is the test environment on the way: first without migration, later with migration. Decided in [2026-12-04 · NXS-303 · G1 and G2 are reached when v2 ships stable and this factory runs on nexus-flow](decisions/2026-12-04-NXS-303-g1-and-g2-are-reached-when-v2-ships-stable-and-this-factory-runs-on-nexus-flow.md).
-- **Target date:** no date.
+- **Target date:** Sunday, 2027-01-03 (the owner, 2026-12-16).
 
 ## G5 · A pm grants and renews short-lived access for its sessions
 
