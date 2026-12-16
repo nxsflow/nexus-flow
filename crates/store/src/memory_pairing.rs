@@ -10,7 +10,10 @@
 //! in this process only; [`Waiting::withdraw`] deletes it at the relay at once, so a new wait
 //! works right away, while a second wait on the same database is refused as long as one is open.
 //!
-//! Both sides resume the database's sync, which the browser open leaves paused: the mailbox is
+//! Without a scan or a local channel for the invitation, the pairing goes by two typed words
+//! instead ([`words`]).
+//!
+//! Every call resumes the database's sync, which the browser open leaves paused: the mailbox is
 //! reached over the relay connection.
 
 use std::fmt;
@@ -21,6 +24,10 @@ use crate::model;
 use crate::open::InitError;
 use crate::opened::{self, Opened};
 use crate::token_relay::TokenRelay;
+
+mod words;
+
+pub use words::{follow, open_requests, request_pairing, Following, Incoming, Requested};
 
 /// Why a pairing call failed.
 #[derive(Debug)]

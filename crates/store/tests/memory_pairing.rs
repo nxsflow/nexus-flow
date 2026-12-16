@@ -255,8 +255,10 @@ fn a_declined_request_rejects_as_declined() {
 
 #[test]
 fn a_database_waiting_to_be_paired_follows_no_mailbox() {
-    let browser =
-        block_on(memory_pairing::open(token_relay("ws://127.0.0.1:9".to_owned()))).unwrap();
+    let browser = block_on(memory_pairing::open(token_relay(
+        "ws://127.0.0.1:9".to_owned(),
+    )))
+    .unwrap();
     let refused = on_runtime(memory_pairing::follow(&browser));
     assert!(
         matches!(refused, Err(PairingError::NotAllowed { .. })),
