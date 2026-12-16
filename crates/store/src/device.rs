@@ -17,8 +17,9 @@
 //! The SDK reports no time of the last sync, so nxs records `synced_at` itself (NEX-102). Its
 //! relay function records `sign_in` after each renewal, so `nxs sync --status` reports it without
 //! the network ("When the sign-in lapses"; NXS-403). A session that signs in with a device code
-//! records when its sign-in ends, 12 hours after the person confirmed it by the session's clock,
-//! in seconds since the Unix epoch, as `synced_at` is (RFC 0011, "The 12-hour cap"; NXS-457).
+//! records when its sign-in ends by the session's clock, in seconds since the Unix epoch, as
+//! `synced_at` is (NXS-457): 7 days after the person confirmed it or after its last refresh, and
+//! at most 30 days after the confirmation (RFC 0012, "Long-running sessions"; NXS-539).
 
 use std::fmt;
 use std::fs;
@@ -202,8 +203,8 @@ pub struct Manufaktio {
     pub stage: String,
     /// What the last renewal found; `None` until one ran.
     pub sign_in: Option<SignIn>,
-    /// When a session's sign-in ends, in seconds since the Unix epoch: `nxs`'s estimate, 12
-    /// hours after the person confirmed it. `None` on a device.
+    /// When a session's sign-in ends, in seconds since the Unix epoch: `nxs`'s estimate, 7 days
+    /// after the confirmation or the last refresh. `None` on a device.
     pub signed_in_until: Option<u64>,
 }
 

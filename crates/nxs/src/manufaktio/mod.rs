@@ -1,7 +1,8 @@
 //! `nxs` on manufakt.io (RFC 0001, "Sync"; NXS-403): signing in through the system browser with
 //! PKCE ([`broker`]), the backend's three calls ([`backend`]), the tokens of a signed-in device
-//! ([`tokens`]), a session's sign-in with a device code ([`session`], [`session_tokens`]), and the
-//! relay function `nxs` passes to `Engine::with_relay` ([`relay`]).
+//! ([`tokens`]), a session's sign-in with a device code ([`session`], [`session_tokens`]) bound to
+//! a key of the session ([`dpop`]), and the relay function `nxs` passes to `Engine::with_relay`
+//! ([`relay`]).
 //!
 //! What touches the machine, the stages' values, the system browser and the platform's key
 //! store, sits behind [`Host`], so a test runs `nxs` against a fake broker and backend with
@@ -16,6 +17,7 @@ pub mod backend;
 pub mod broker;
 pub mod connect;
 pub mod device_code;
+pub mod dpop;
 mod keystore;
 pub(crate) mod pkce;
 pub mod relay;

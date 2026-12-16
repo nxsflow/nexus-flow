@@ -57,8 +57,8 @@ pub struct SyncStatus {
     /// token recorded; `None` on a member that does not sync through manufakt.io's relay.
     pub sign_in: Option<SignIn>,
     /// When a session's sign-in to manufakt.io ends, in seconds since the Unix epoch, as it
-    /// recorded it (RFC 0011, "The 12-hour cap"); `None` on a device and on a session that is not
-    /// signed in.
+    /// recorded it (RFC 0012, "Long-running sessions"); `None` on a device and on a session that
+    /// is not signed in.
     pub signed_in_until: Option<u64>,
     /// How the member's last call of manufakt.io's `relayApi.admission` ended, as it recorded it;
     /// `None` on a member that does not sync through manufakt.io's relay or never asked (NXS-502).

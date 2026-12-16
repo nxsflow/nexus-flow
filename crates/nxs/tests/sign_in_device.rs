@@ -199,7 +199,7 @@ fn wait_polls_until_the_person_confirms_slows_down_and_keeps_the_tokens() {
             "stage": "staging",
             "session": s.session,
             "state": "signed_in",
-            "signed_in_until": rfc3339(confirmed + 12 * 3600),
+            "signed_in_until": rfc3339(confirmed + 7 * 24 * 3600),
             "account_identity": identity,
         })
     );
@@ -232,13 +232,13 @@ fn wait_polls_until_the_person_confirms_slows_down_and_keeps_the_tokens() {
     assert!(member.contains("[manufaktio]"), "{member}");
     assert!(member.contains("stage = \"staging\""), "{member}");
     assert!(
-        member.contains(&format!("signed_in_until = {}", confirmed + 12 * 3600)),
+        member.contains(&format!("signed_in_until = {}", confirmed + 7 * 24 * 3600)),
         "{member}"
     );
     let status = ok(&s.session(&["sync", "--status"]));
     assert_eq!(
         status["signed_in_until"],
-        rfc3339(confirmed + 12 * 3600).as_str()
+        rfc3339(confirmed + 7 * 24 * 3600).as_str()
     );
     let device = ok(&s.device(&["sync", "--status"]));
     assert!(device["signed_in_until"].is_null(), "{device}");
