@@ -169,7 +169,7 @@ pub(crate) async fn on_main(
 
 /// The keys, as `nxs` shows them and in key order, of the tickets the many links `field` of
 /// `object` name that the local copy holds.
-async fn linked_keys(
+pub(super) async fn linked_keys(
     opened: &Opened,
     space: &SpaceId,
     object: &Object,

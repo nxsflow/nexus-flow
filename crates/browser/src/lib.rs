@@ -6,13 +6,16 @@
 //! nothing.
 //!
 //! This module holds what the bindings (`wasm`, on wasm32 only) answer, so it is tested
-//! natively: the board [`board`] shapes from the tickets the seam lists, each ticket's [`state`],
+//! natively: the board [`board`] shapes from the tickets the seam lists, each ticket with the
+//! fields manufakt.io's board shows ([`Item`], NXS-526) and its [`state`],
 //! the relay URL with its token ([`relay_url`]), the error a promise rejects with
 //! ([`failure`]), and what `sync` reports after each turn the space is not caught up yet
 //! ([`Turns`], NXS-509). Every value comes from the seam; the state reads the derived state the store
 //! computed and computes none of its own.
 
-use nexus_flow_facade::{Behind, CaughtUpError, Error, InitError, SpaceId, StorageReason, Ticket};
+use nexus_flow_facade::{
+    Behind, CaughtUpError, Error, Holder, InitError, Member, SpaceId, StorageReason, Ticket,
+};
 use serde::Serialize;
 
 #[cfg(target_arch = "wasm32")]
@@ -35,9 +38,12 @@ pub struct Project {
     pub tickets: Vec<Item>,
 }
 
-/// A ticket as the board shows it: `status` and `resolution` as `nxs ticket list --json` gives
-/// them, and its [`state`].
+/// A ticket as the board shows it (NXS-526), read-only: its fields as the seam's ticket holds
+/// them, `status` and `resolution` as `nxs ticket list --json` gives them, and its [`state`].
+/// Every key is there, with `null` or empty when unset, but `resolution`, which an unresolved
+/// ticket leaves out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Item {
     pub id: String,
     pub key: String,
@@ -46,10 +52,72 @@ pub struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
     pub state: &'static str,
+    /// Markdown.
+    pub description: String,
+    pub design: String,
+    /// The acceptance criteria.
+    pub completion_criterion: String,
+    /// Why it was closed; `None` while it never was.
+    pub closing_comment: Option<String>,
+    /// In byte order.
+    pub labels: Vec<String>,
+    /// The ordinal 0 (P0) to 4 (P4).
+    pub priority: Option<i64>,
+    pub assignee: Option<Person>,
+    /// The key of its epic.
+    pub parent: Option<String>,
+    /// The times, RFC 3339.
+    pub due: Option<String>,
+    pub defer_until: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub closed_at: Option<String>,
+    /// The tickets it depends on, in key order, then those it contributes to.
+    pub deps: Vec<Link>,
+    /// The tickets that depend on it, in key order, then those that contribute to it, in the
+    /// order the seam listed them.
+    pub dependents: Vec<Link>,
+    /// Oldest first.
+    pub notes: Vec<Remark>,
 }
 
-/// The board of `tickets`, in the order the seam listed them.
-pub fn board(tickets: Vec<Ticket>) -> Board {
+/// Who holds a ticket or wrote a note, by name, never by a member id or an account
+/// fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Person {
+    /// `member`, `person` or `text`.
+    pub kind: &'static str,
+    /// A member's tag, such as `ka`, or the text v1 kept as written; `None` for a person, and
+    /// for a member with no tag or no longer one of the space.
+    pub name: Option<String>,
+    /// The member's role, such as `coder`, `owner` for the owner's account; `None` for text and
+    /// for anyone else.
+    pub role: Option<String>,
+}
+
+/// An edge between two tickets: the other ticket's key, and the edge's kind, `dependsOn` (it
+/// blocks) or `contributesTo` (it does not).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Link {
+    pub key: String,
+    pub kind: &'static str,
+}
+
+/// A note on a ticket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Remark {
+    /// `None` when the note names no author.
+    pub author: Option<Person>,
+    /// RFC 3339.
+    pub created_at: Option<String>,
+    /// Markdown.
+    pub text: String,
+}
+
+/// The board of `tickets`, in the order the seam listed them, with `members` the space's current
+/// members, which name the holders and authors.
+pub fn board(tickets: Vec<Ticket>, members: &[Member]) -> Board {
     let mut projects: Vec<Project> = tickets
         .iter()
         .filter(|t| t.kind == EPIC)
@@ -62,7 +130,7 @@ pub fn board(tickets: Vec<Ticket>) -> Board {
         .collect();
     let mut unassigned = Vec::new();
     for ticket in tickets.iter().filter(|t| t.kind != EPIC) {
-        let item = item(ticket);
+        let item = item(ticket, &tickets, members);
         let epic = ticket
             .parent
             .as_deref()
@@ -80,7 +148,37 @@ pub fn board(tickets: Vec<Ticket>) -> Board {
 
 const EPIC: &str = "epic";
 
-fn item(ticket: &Ticket) -> Item {
+const DEPENDS_ON: &str = "dependsOn";
+
+const CONTRIBUTES_TO: &str = "contributesTo";
+
+/// `ticket` as the board shows it, with `tickets` every ticket listed.
+fn item(ticket: &Ticket, tickets: &[Ticket], members: &[Member]) -> Item {
+    let link = |key: &str, kind| Link {
+        key: key.to_owned(),
+        kind,
+    };
+    let deps = ticket
+        .deps
+        .iter()
+        .map(|e| link(&e.key, DEPENDS_ON))
+        .chain(
+            ticket
+                .contributes_to
+                .iter()
+                .map(|k| link(k, CONTRIBUTES_TO)),
+        )
+        .collect();
+    let contributors = tickets
+        .iter()
+        .filter(|t| t.contributes_to.contains(&ticket.key))
+        .map(|t| link(&t.key, CONTRIBUTES_TO));
+    let dependents = ticket
+        .dependents
+        .iter()
+        .map(|e| link(&e.key, DEPENDS_ON))
+        .chain(contributors)
+        .collect();
     Item {
         id: ticket.id.clone(),
         key: ticket.key.clone(),
@@ -88,6 +186,79 @@ fn item(ticket: &Ticket) -> Item {
         status: ticket.status.clone(),
         resolution: ticket.resolution.clone(),
         state: state(ticket),
+        description: ticket.description.clone(),
+        design: ticket.design.clone(),
+        completion_criterion: ticket.completion_criterion.clone(),
+        closing_comment: ticket.closing_comment.clone(),
+        labels: ticket.labels.clone(),
+        priority: ticket.priority,
+        assignee: ticket.assignee.as_ref().map(|h| holder(h, members)),
+        parent: ticket.parent.clone(),
+        due: ticket.due.clone(),
+        defer_until: ticket.defer_until.clone(),
+        created_at: ticket.created_at.clone(),
+        updated_at: ticket.updated_at.clone(),
+        closed_at: ticket.closed_at.clone(),
+        deps,
+        dependents,
+        notes: ticket
+            .notes
+            .iter()
+            .map(|n| Remark {
+                author: n.created_by.as_deref().map(|by| author(by, members)),
+                created_at: n.created_at.clone(),
+                text: n.body.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// The holder `holder` by name.
+fn holder(holder: &Holder, members: &[Member]) -> Person {
+    match holder.kind.as_str() {
+        "member" => member(&holder.id, members),
+        "text" => Person {
+            kind: "text",
+            name: Some(holder.id.clone()),
+            role: None,
+        },
+        _ => Person {
+            kind: "person",
+            name: None,
+            role: holder.role.clone(),
+        },
+    }
+}
+
+/// The member `id` by its tag and role, without either when it is no longer one of `members`.
+fn member(id: &str, members: &[Member]) -> Person {
+    let found = members.iter().find(|m| m.member == id);
+    Person {
+        kind: "member",
+        name: found.and_then(|m| m.tag.clone()),
+        role: found.and_then(|m| m.role.clone()),
+    }
+}
+
+/// The author of a note by name: `by` is the member id the note was written as, or, for a note
+/// moved from v1, its author as v1 kept it.
+fn author(by: &str, members: &[Member]) -> Person {
+    let id = by.strip_prefix("member:").unwrap_or(by);
+    let member_id = id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if member_id {
+        member(id, members)
+    } else if by.starts_with("account:") {
+        Person {
+            kind: "person",
+            name: None,
+            role: None,
+        }
+    } else {
+        Person {
+            kind: "text",
+            name: Some(by.to_owned()),
+            role: None,
+        }
     }
 }
 
