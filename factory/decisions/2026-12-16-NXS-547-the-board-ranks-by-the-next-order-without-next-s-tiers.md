@@ -1,0 +1,6 @@
+# 2026-12-16 · NXS-547 · The board ranks by the next order without next's tiers
+
+- Decided by: coder on NXS-547
+- Why: `tickets()` lists every unarchived ticket of the space, and `rank` on each is its position in the order `nxs ticket list --sort rank` gives, the store's `by_rank` (status, the goal in focus, priority, type, due date, key), which is the order `nxs ticket next` ranks by. `next`'s tiers (`tiered`: claimed closeable first, claimed epics each followed by their open children, then the rest) are defined only over the tickets its lane holds, the ready ones and the claimed ones nothing holds up; the seam gives no tier to a blocked, deferred or closed ticket, so it cannot give the tiered order for every ticket. Getting it would mean a second query of the `next` lane and the browser deciding where every other ticket goes, which is ordering the package would derive itself, and in the browser, with no checkout, a ticket whose dependency is done has no known readiness, so that lane is not the one `nxs ticket next` prints on a machine. The tier that puts an epic's children after it is what the board's projects already show.
+- Instead of: `rank` from `nxs ticket next`'s tiered order, with the tickets outside its lane appended in `by_rank` order
+- Topics: browser, tickets
