@@ -7,6 +7,11 @@
 //! of every workspace member that inherits it in `Cargo.lock` (the `[[package]]` blocks without
 //! a `source`). That is what `cargo update --workspace` would write when only the version
 //! changed, without cargo, a registry index or the network.
+//!
+//! It also marks the build as released: `[env] NXS_RELEASED = "<version>"` in
+//! `.cargo/config.toml`, which `nxs` reads at build time to offer the manufakt.io stages of its
+//! release ring; a build from source, which never runs set-version, offers both (RFC 0012, "Which
+//! endpoints a build offers"; NXS-536).
 
 use std::path::Path;
 
@@ -38,11 +43,31 @@ pub fn set(root: &Path, version: &str, lock: bool) -> Result<()> {
         None
     };
 
+    let cargo_config = released_mark(root, version)?;
+
     write_atomic(&manifest_path, &manifest.to_string())?;
     if let Some(doc) = lock_doc {
         write_atomic(&root.join("Cargo.lock"), &doc.to_string())?;
     }
+    std::fs::create_dir_all(root.join(".cargo")).context("creating .cargo")?;
+    write_atomic(&root.join(".cargo/config.toml"), &cargo_config.to_string())?;
     Ok(())
+}
+
+/// `.cargo/config.toml`, or a new one, with `[env] NXS_RELEASED` set to `version`.
+fn released_mark(root: &Path, version: &str) -> Result<toml_edit::DocumentMut> {
+    let path = root.join(".cargo/config.toml");
+    let mut doc = match path.exists() {
+        true => read_doc(&path)?,
+        false => toml_edit::DocumentMut::new(),
+    };
+    let env = doc
+        .entry("env")
+        .or_insert(toml_edit::table())
+        .as_table_like_mut()
+        .context(".cargo/config.toml has an env that is not a table")?;
+    env.insert("NXS_RELEASED", toml_edit::value(version));
+    Ok(doc)
 }
 
 /// `Cargo.lock` with `version` on every member that inherits the workspace version.

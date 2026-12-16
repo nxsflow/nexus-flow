@@ -174,7 +174,8 @@ fn a_relay_token_the_backend_refuses_with_403_fails_the_sync_at_once_with_sign_i
     assert_eq!(
         message(&out),
         "the sign-in to the relay's backend is gone (manufakt.io's backend answered 403 \
-         RelayTokenRefused to relayApi.token), so no relay token can be had: run nxs sign-in again"
+         RelayTokenRefused to relayApi.token), so no relay token can be had: run nxs sign-in again, \
+         or run nxs sync in a terminal to sign in there"
     );
     assert!(started.elapsed() < Duration::from_secs(30));
     let status = nxs(&s.host, &s.base, &s.repo, &["sync", "--status"]);

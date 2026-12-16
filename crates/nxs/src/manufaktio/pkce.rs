@@ -25,7 +25,7 @@ impl Pkce {
 }
 
 /// 32 random bytes in base64url, without padding: 43 characters.
-fn random() -> std::io::Result<String> {
+pub(super) fn random() -> std::io::Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
