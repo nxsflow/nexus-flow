@@ -13,6 +13,8 @@ mod ci_workflow_tests;
 mod commit_back;
 mod commit_roles;
 mod cut;
+#[cfg(test)]
+mod darwin_signing_workflow_tests;
 mod decisions;
 mod deps;
 mod draft_notes;
