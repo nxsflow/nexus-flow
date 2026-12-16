@@ -1,0 +1,158 @@
+// The browser package's persistent open in a real browser (NXS-522): serves the web package
+// wasm-bindgen generated for `--target web`, starts headless Chrome, and drives Dedicated Workers
+// on the origin's OPFS through the DevTools protocol. A worker opens the database `name`; a second
+// worker, as a second tab would, is refused while the first holds it; once the first closed and
+// ended, as at a reload, a new worker opens the same name and gets the same member and spaces; a
+// name the SDK does not take is refused, and another name is another member.
+// Usage: node crates/browser/persistent.mjs <package dir>   (CHROME names the browser binary)
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, resolve } from "node:path";
+import assert from "node:assert/strict";
+
+const dir = resolve(process.argv[2] ?? "target/browser-pkg");
+const chrome = process.env.CHROME ?? "google-chrome";
+
+// The worker: one engine at a time, driven by messages; a rejection comes back as `error`.
+const WORKER = `
+import init, * as pkg from "/pkg/nexus_flow_browser.js";
+const ready = init({ module_or_path: "/pkg/nexus_flow_browser_bg.wasm" });
+let engine = null;
+onmessage = async ({ data }) => {
+  try {
+    await ready;
+    let ok = null;
+    if (data.op === "open") {
+      engine = await pkg.openPersistent(data.name);
+      ok = engine.invitation();
+    } else if (data.op === "spaces") {
+      ok = await engine.spaces();
+    } else if (data.op === "close") {
+      await engine.close();
+      engine = null;
+    }
+    postMessage({ ok });
+  } catch (e) {
+    postMessage({ error: e instanceof Error ? { kind: "thrown", message: String(e) } : e });
+  }
+};
+`;
+
+// The page: what the test asks of the workers, in order.
+const SCENARIO = `(async () => {
+  const worker = () => {
+    const w = new Worker("/worker.mjs", { type: "module" });
+    const call = (msg) => new Promise((r) => { w.onmessage = (e) => r(e.data); w.postMessage(msg); });
+    return { call, end: () => w.terminate() };
+  };
+  const out = {};
+  const first = worker();
+  out.first = await first.call({ op: "open", name: "nxs-reload" });
+  out.firstSpaces = await first.call({ op: "spaces" });
+  const tab = worker();
+  out.secondTab = await tab.call({ op: "open", name: "nxs-reload" });
+  tab.end();
+  out.firstClose = await first.call({ op: "close" });
+  first.end();
+  const reload = worker();
+  out.reload = await reload.call({ op: "open", name: "nxs-reload" });
+  out.reloadSpaces = await reload.call({ op: "spaces" });
+  out.reloadClose = await reload.call({ op: "close" });
+  reload.end();
+  const bad = worker();
+  out.invalid = await bad.call({ op: "open", name: "Not A Name" });
+  bad.end();
+  const other = worker();
+  out.other = await other.call({ op: "open", name: "nxs-other" });
+  await other.call({ op: "close" });
+  other.end();
+  return out;
+})()`;
+
+const TYPES = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm" };
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, "http://x").pathname;
+  try {
+    let body;
+    let type = "text/html";
+    if (path === "/worker.mjs") [body, type] = [WORKER, TYPES[".mjs"]];
+    else if (path.startsWith("/pkg/") && !path.includes("..")) {
+      body = await readFile(join(dir, path.slice(5)));
+      type = TYPES[extname(path)] ?? "application/octet-stream";
+    } else body = "<!doctype html><title>persistent</title>";
+    res.writeHead(200, { "content-type": type }).end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+const profile = await mkdtemp(join(tmpdir(), "nxs-browser-"));
+const browser = spawn(chrome, [
+  "--headless=new", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
+  "--disable-background-networking", "--disable-component-update",
+  "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank",
+], { stdio: ["ignore", "ignore", "pipe"] });
+
+let result;
+try {
+  const ws = await new Promise((r, fail) => {
+    let text = "";
+    browser.stderr.on("data", (chunk) => {
+      text += chunk;
+      const found = text.match(/DevTools listening on (ws:\/\/\S+)/);
+      if (found) r(found[1]);
+    });
+    browser.on("exit", (code) => fail(new Error(`the browser ended (${code}): ${text}`)));
+  });
+  const port = new URL(ws).port;
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const page = pages.find((t) => t.type === "page");
+  const socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((r) => socket.addEventListener("open", r, { once: true }));
+  let next = 0;
+  const waiting = new Map();
+  socket.addEventListener("message", (e) => {
+    const msg = JSON.parse(e.data);
+    if (waiting.has(msg.id)) waiting.get(msg.id)(msg), waiting.delete(msg.id);
+  });
+  const send = (method, params = {}) =>
+    new Promise((r) => {
+      const id = ++next;
+      waiting.set(id, r);
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  await send("Page.navigate", { url: `${origin}/` });
+  await new Promise((r) => setTimeout(r, 500));
+  const answer = await send("Runtime.evaluate", {
+    expression: SCENARIO, awaitPromise: true, returnByValue: true,
+  });
+  if (answer.result?.exceptionDetails) throw new Error(JSON.stringify(answer.result.exceptionDetails));
+  result = answer.result.result.value;
+  socket.close();
+} finally {
+  const ended = new Promise((r) => browser.once("exit", r));
+  browser.kill();
+  await ended;
+  server.close();
+  await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+}
+
+const { first, firstSpaces, secondTab, firstClose, reload, reloadSpaces, reloadClose, invalid, other } = result;
+assert.ok(first.ok, `the first open: ${JSON.stringify(first)}`);
+assert.equal(first.ok.fingerprint.split(/\s+/).length, 12, "a fingerprint of twelve blocks");
+assert.deepEqual(firstSpaces, { ok: [] }, "a new database holds no space yet");
+assert.equal(secondTab.error?.kind, "storage-failed", `a second tab is refused: ${JSON.stringify(secondTab)}`);
+assert.deepEqual(firstClose, { ok: null });
+assert.ok(reload.ok, `the open after the reload: ${JSON.stringify(reload)}`);
+assert.equal(reload.ok.fingerprint, first.ok.fingerprint, "the same account after a reload");
+assert.equal(reload.ok.invitation, first.ok.invitation, "the same member after a reload");
+assert.deepEqual(reloadSpaces, firstSpaces, "the same spaces after a reload");
+assert.deepEqual(reloadClose, { ok: null });
+assert.equal(invalid.error?.kind, "other", `a name the SDK does not take: ${JSON.stringify(invalid)}`);
+assert.ok(other.ok, `another name: ${JSON.stringify(other)}`);
+assert.notEqual(other.ok.fingerprint, first.ok.fingerprint, "another name is another member");
+console.log("browser package persistent test: ok");
