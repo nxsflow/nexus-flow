@@ -1,6 +1,6 @@
 //! `Engine::tickets` with `details` (NXS-526): one list that also gives each ticket the fields a
 //! board shows from `show` (its description, design, acceptance criteria, closing comment,
-//! dependencies, dependents and notes), each as `Engine::ticket` reads it, from the same walk
+//! dependencies, dependents, the tickets it contributes to and its notes), each as `Engine::ticket` reads it, from the same walk
 //! over the space's tickets. Without `details` those fields stay empty, as `nxs ticket list`
 //! prints them.
 
@@ -39,6 +39,7 @@ type Details = (
     Option<String>,
     Vec<nexus_flow_facade::Edge>,
     Vec<nexus_flow_facade::Edge>,
+    Vec<String>,
     Vec<nexus_flow_facade::Note>,
 );
 
@@ -50,6 +51,7 @@ fn details(ticket: &Ticket) -> Details {
         ticket.closing_comment.clone(),
         ticket.deps.clone(),
         ticket.dependents.clone(),
+        ticket.contributes_to.clone(),
         ticket.notes.clone(),
     )
 }
@@ -75,6 +77,7 @@ fn details_give_each_listed_ticket_the_fields_show_gives_a_board() {
         &third.key,
         TicketUpdate {
             add_dep: vec![first.key.clone(), second.key.clone()],
+            add_contributes: vec![epic.key.clone()],
             ..TicketUpdate::default()
         },
     ))
@@ -118,6 +121,8 @@ fn details_give_each_listed_ticket_the_fields_show_gives_a_board() {
     let second = listed.iter().find(|t| t.key == second.key).unwrap();
     assert_eq!(second.closing_comment.as_deref(), Some("Fixed"));
     assert_eq!(second.deps.len(), 1);
+    let third = listed.iter().find(|t| t.key == third.key).unwrap();
+    assert_eq!(third.contributes_to, [epic.key.clone()]);
     fs::remove_dir_all(&base).unwrap();
 }
 
@@ -144,6 +149,7 @@ fn without_details_the_fields_show_adds_stay_empty() {
                 String::new(),
                 String::new(),
                 None,
+                vec![],
                 vec![],
                 vec![],
                 vec![]
