@@ -334,6 +334,11 @@ pub struct TicketQuery {
     pub paginate: bool,
     /// The token a previous page handed out; needs `paginate`.
     pub token: Option<String>,
+    /// Also give each ticket the fields a board shows from `show`, as `show` reads them: its
+    /// `description`, `design`, `completion_criterion`, `closing_comment`, `deps`, `dependents`
+    /// and `notes`, from the same walk over the space's tickets (NXS-526). The other fields `show`
+    /// adds stay empty.
+    pub details: bool,
 }
 
 /// One page of what a [`TicketQuery`] lists, as v1's `NextPage` is (the owner, NEX-256).
@@ -341,7 +346,8 @@ pub struct TicketQuery {
 #[non_exhaustive]
 pub struct NextPage {
     /// The tickets of the page, in the query's order, each with the fields of `list` and its
-    /// derived state; the fields `show` adds are empty.
+    /// derived state; the fields `show` adds are empty but for those the query's `details` asks
+    /// for.
     pub items: Vec<Ticket>,
     /// How many tickets the whole list holds.
     pub total: usize,

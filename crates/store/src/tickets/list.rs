@@ -8,7 +8,9 @@
 //! blocked epic, as v1's rule 07a does (the owner, NEX-258); the epic itself is in `blocked`.
 //! Each ticket carries its `focus` and `focus_goal` ([`focus`]); `focus` keeps the tickets in
 //! focus, in the order of their goals, and `goal` the tickets that serve one goal, read through
-//! `byTarget` (RFC 0005, "Ranking").
+//! `byTarget` (RFC 0005, "Ranking"). A query with `details` also gives each ticket the fields a
+//! board shows from `show`, read as `show` reads them; its `dependents` come from the other
+//! tickets' dependencies, so it reads every ticket however the filters narrow the list (NXS-526).
 //!
 //! `list` filtered by status or type reads only the unarchived tickets of that status and type,
 //! through `byStatus` and `byType` with `archivedAt` unset (NXS-284). Every other read takes the
@@ -18,7 +20,7 @@
 //! filters leave out. The other filters are walks over what was read, as the label filter stays
 //! until NoCentralDB indexes sets (R14).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use nocentraldb::{Object, ObjectId, Value};
 
@@ -27,11 +29,12 @@ use super::create::{me, repository};
 use super::focus;
 use super::keys::{self, TICKETS};
 use super::lanes::{self, Lane, Row};
+use super::notes;
 use super::pages::{self, Cut};
 use super::show::BY_UPDATED_AT;
-use super::summary::{links, strings, summary, text};
+use super::summary::{by_key, links, strings, summary, text};
 use super::time;
-use super::{NextPage, Ticket, TicketError, TicketQuery};
+use super::{Edge, NextPage, Ticket, TicketError, TicketQuery};
 use crate::derived::on_main::Main;
 use crate::goals::refs as goals;
 use crate::id::SpaceId;
@@ -86,8 +89,10 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
     let order = goals::in_focus(opened).await?;
     // A ticket's focus can come from a ticket the filters leave out, so the walk over a goal in
     // focus needs them all.
+    // The dependents `details` gives can be tickets the filters leave out, so it needs them all.
     let narrowed = lane == Lane::List
         && mentioning.is_none()
+        && !query.details
         && (query.status.is_some() || !query.types.is_empty())
         && order.as_ref().is_none_or(Vec::is_empty);
     let objects: Vec<Object> = if narrowed {
@@ -122,6 +127,15 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
             None => true,
         };
         let mut read = summary(opened, &space, object, &main, &members, now).await?;
+        if query.details {
+            let ticket = &mut read.ticket;
+            ticket.description = text(object, "description")?.unwrap_or_default();
+            ticket.design = text(object, "design")?.unwrap_or_default();
+            ticket.completion_criterion = text(object, "completionCriterion")?.unwrap_or_default();
+            ticket.closing_comment = text(object, "closingComment")?;
+            ticket.deps = read.deps;
+            ticket.notes = notes::list(opened, &space, object.id()).await?;
+        }
         if let Some((focus, goal)) = focuses.as_mut().and_then(|f| f.remove(&object.id())) {
             read.ticket.derived.focus = Some(focus);
             read.ticket.derived.focus_goal = goal;
@@ -136,6 +150,9 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
             actionable: read.actionable,
         };
         all.push((row, passes));
+    }
+    if query.details {
+        dependents(&mut all);
     }
     let blocked: HashSet<&str> = all
         .iter()
@@ -205,6 +222,29 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         token: query.token.as_deref(),
     };
     Ok(pages::cut(cache, &fingerprint, items, cut))
+}
+
+/// Gives each ticket of `all` its `dependents` from the `deps` of the others, as `show` reads
+/// them: each ticket whose dependencies name it, in key order.
+fn dependents(all: &mut [(Row, bool)]) {
+    let mut edges: HashMap<String, Vec<Edge>> = HashMap::new();
+    for (row, _) in all.iter() {
+        let ticket = &row.ticket;
+        for dep in &ticket.deps {
+            edges.entry(dep.key.clone()).or_default().push(Edge {
+                key: ticket.key.clone(),
+                status: ticket.status.clone(),
+                done: ticket.derived.done,
+                on_main: ticket.derived.on_main,
+            });
+        }
+    }
+    for (row, _) in all.iter_mut() {
+        if let Some(mut dependents) = edges.remove(&row.ticket.key) {
+            dependents.sort_by(|a, b| by_key(&a.key, &b.key));
+            row.ticket.dependents = dependents;
+        }
+    }
 }
 
 /// The unarchived tickets of the open space `space` with the status and one of the types `query`
