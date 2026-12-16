@@ -13,100 +13,18 @@
 mod common;
 #[path = "common/manufaktio.rs"]
 mod manufaktio;
+#[path = "common/setup.rs"]
+mod setup;
 #[path = "common/terminal.rs"]
 mod terminal;
 
 use std::fs;
 use std::io::{Read, Write};
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use common::{json, options, scratch, stdout};
-use manufaktio::{FakeHost, Known, Manufaktio};
-use nexus_flow_facade::testing::gate::Gate;
-use nexus_flow_facade::testing::relay::Relay;
-use nxs::{Outcome, Terminal};
-use terminal::{in_terminal, Person};
-
-/// A repository `nxs init` set up, on a device with nothing set up for sync, and a fake
-/// manufakt.io whose relay admits the device's account.
-struct Fresh {
-    base: PathBuf,
-    repo: PathBuf,
-    fake: Manufaktio,
-    host: Arc<FakeHost>,
-    _gate: Arc<Gate>,
-    _relay: Arc<Relay>,
-}
-
-impl Fresh {
-    fn new(test: &str) -> Fresh {
-        let base = scratch(test);
-        let repo = base.join("repo");
-        let relay = Arc::new(Relay::admitting());
-        let gate = Arc::new(Gate::start(&relay.url()));
-        let fake = Manufaktio::with_gate(Known::Unknown, Arc::clone(&gate), Arc::clone(&relay));
-        let host = FakeHost::on(&fake);
-        let fresh = Fresh {
-            base,
-            repo,
-            fake,
-            host,
-            _gate: gate,
-            _relay: relay,
-        };
-        let init = fresh.nxs(&["init"]);
-        assert_eq!(init.code, 0, "{}", stdout(&init));
-        fresh
-    }
-
-    /// Runs `nxs <args>` with no terminal.
-    fn nxs(&self, args: &[&str]) -> Outcome {
-        let data = self.base.join("data");
-        let argv = std::iter::once("nxs").chain(args.iter().copied());
-        let host: Arc<dyn nxs::manufaktio::Host> = self.host.clone();
-        nxs::run_hosted(host, argv, &self.repo, || Ok(options(&data)))
-    }
-
-    /// Runs `nxs <args>` in a terminal, where `person` answers each question, and returns the
-    /// outcome with everything `nxs` wrote to the terminal.
-    fn in_terminal(&self, args: &[&str], person: Person<'_>) -> (Outcome, String) {
-        let data = self.base.join("data");
-        let host: Arc<dyn nxs::manufaktio::Host> = self.host.clone();
-        in_terminal(person, |stdin, out| {
-            let argv = std::iter::once("nxs").chain(args.iter().copied());
-            let terminal = Terminal::new(true, Some(100), |_| None);
-            nxs::run_hosted_in_with_io(
-                host,
-                terminal,
-                argv,
-                &self.repo,
-                || Ok(options(&data)),
-                stdin,
-                out,
-            )
-        })
-    }
-
-    fn toml(&self) -> String {
-        fs::read_to_string(self.repo.join("nexus-flow.toml")).unwrap()
-    }
-
-    fn device_toml(&self) -> String {
-        fs::read_to_string(options(&self.base.join("data")).data.settings()).unwrap_or_default()
-    }
-}
-
-impl Drop for Fresh {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
-    }
-}
-
-/// A person who presses Enter at every question.
-fn enter(_: &str) -> String {
-    String::new()
-}
+use common::{json, stdout};
+use nxs::Outcome;
+use setup::{enter, Fresh};
 
 /// The message of the error `out` printed.
 fn message(out: &Outcome) -> String {

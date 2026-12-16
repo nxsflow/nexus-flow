@@ -218,6 +218,13 @@ pub struct FakeHost {
     /// What the loopback answered the connect page each time the page reached it: its status and
     /// `Location`, if any.
     pub landed: Arc<Mutex<Vec<Landed>>>,
+    /// Where the browser keeps its pairing database, and the relay URL with the relay token it
+    /// syncs through; without it the page stops after leg 1.
+    pub browser: Mutex<Option<(std::path::PathBuf, String)>>,
+    /// What became of the browser's wait once the page handed its invitation to `nxs`.
+    pub browser_paired: Arc<Mutex<Option<Result<(), String>>>>,
+    /// Whether the page first sends the loopback a `/pair` whose HMAC does not hold.
+    pub tamper: AtomicBool,
 }
 
 impl FakeHost {
@@ -236,6 +243,9 @@ impl FakeHost {
             sleeps: Mutex::new(Vec::new()),
             offered: Mutex::new(vec!["staging".to_owned(), "prod".to_owned()]),
             landed: Arc::new(Mutex::new(Vec::new())),
+            browser: Mutex::new(None),
+            browser_paired: Arc::new(Mutex::new(None)),
+            tamper: AtomicBool::new(false),
         })
     }
 
@@ -301,9 +311,18 @@ impl Host for FakeHost {
         if let Some(stage) = self.connect_page(url) {
             let fragment = form(url.split_once('#').unwrap().1.as_bytes());
             let landed = Arc::clone(&self.landed);
+            let browser = Browser {
+                database: self.browser.lock().unwrap().clone(),
+                paired: Arc::clone(&self.browser_paired),
+                tamper: self.tamper.load(Ordering::SeqCst),
+                landed: Arc::clone(&self.landed),
+            };
             thread::spawn(move || {
                 let answer = connect_page(&stage, &fragment);
-                landed.lock().unwrap().push(answer);
+                landed.lock().unwrap().push(answer.clone());
+                if let (_, Some(location)) = answer {
+                    leg_two(&fragment, &location, browser);
+                }
             });
             return Ok(());
         }
@@ -393,6 +412,93 @@ fn connect_page(stage: &Stage, fragment: &BTreeMap<String, String>) -> (u16, Opt
         Some(callback) => answer(agent.get(&callback).call()),
         None => (0, None),
     }
+}
+
+/// The browser's side of leg 2, as the page drives it.
+struct Browser {
+    database: Option<(std::path::PathBuf, String)>,
+    paired: Arc<Mutex<Option<Result<(), String>>>>,
+    tamper: bool,
+    landed: Arc<Mutex<Vec<Landed>>>,
+}
+
+/// HMAC-SHA256 (RFC 2104) of `message` under `key`.
+pub fn hmac(key: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut block = [0u8; 64];
+    if key.len() > 64 {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let pad = |byte: u8| block.iter().map(|b| b ^ byte).collect::<Vec<u8>>();
+    let inner = Sha256::new()
+        .chain_update(pad(0x36))
+        .chain_update(message)
+        .finalize();
+    Sha256::new()
+        .chain_update(pad(0x5c))
+        .chain_update(inner)
+        .finalize()
+        .to_vec()
+}
+
+/// The `sig` of `signed` under the run's `mac`, as the page and `nxs` compute it.
+pub fn sig(mac: &str, signed: &str) -> String {
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    b64.encode(hmac(&b64.decode(mac).unwrap(), signed.as_bytes()))
+}
+
+/// The page after the callback (RFC 0012, "Leg 2: the pairing"): it checks the HMAC of the
+/// fragment `nxs` redirected it with, and with `join=browser` opens its pairing database, waits
+/// for the account, and hands its invitation to the loopback's `/pair` in a new tab.
+fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
+    let Some((_, fragment)) = location.split_once('#') else {
+        return;
+    };
+    let Some((signed, given)) = fragment.rsplit_once("&sig=") else {
+        return;
+    };
+    if sig(&run["mac"], signed) != given {
+        browser
+            .landed
+            .lock()
+            .unwrap()
+            .push((0, Some("bad sig".to_owned())));
+        return;
+    }
+    let step = form(signed.as_bytes());
+    if step.get("step").map(String::as_str) != Some("pair")
+        || step.get("join").map(String::as_str) != Some("browser")
+    {
+        return;
+    }
+    let Some((folder, url)) = browser.database else {
+        return;
+    };
+    let waiting = crate::common::block_on(nexus_flow_facade::testing::pairing::Waiting::device(
+        &folder,
+        &url,
+        &step["identity"],
+    ));
+    let message = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("state", &run["state"])
+        .append_pair("invitation", waiting.invitation())
+        .finish();
+    let pair = |sig: &str| {
+        let url = format!("http://127.0.0.1:{}/pair?{message}&sig={sig}", run["port"]);
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+        let status = match agent.get(&url).call() {
+            Ok(r) => r.status(),
+            Err(ureq::Error::Status(status, _)) => status,
+            Err(_) => 0,
+        };
+        browser.landed.lock().unwrap().push((status, None));
+    };
+    if browser.tamper {
+        pair("AAAA");
+    }
+    pair(&sig(&run["mac"], &message));
+    *browser.paired.lock().unwrap() = Some(waiting.outcome());
 }
 
 /// One HTTP request.
