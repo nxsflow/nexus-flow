@@ -8,9 +8,9 @@
 //! engine.invitation(): { invitation: string; fingerprint: string }
 //! engine.identity(): Promise<string | null>
 //! engine.waitForPairing({ identity, relayUrl, relayToken }): Promise<PairingWait>
-//! wait.invitation: string; wait.until: string
-//! wait.completed(): Promise<void>
-//! wait.withdraw(): Promise<void>
+//! engine.pairThroughRelay({ invitation, relayUrl, relayToken }): Promise<string>
+//! engine.requestPairing({ identity, relayUrl, relayToken }): Promise<PairingRequest>
+//! engine.pairingRequests({ relayUrl, relayToken }): Promise<PairingRequests>
 //! engine.sync({ spaceId, relayUrl, relayToken: () => Promise<string>, onStatus?: (status) => void }): Promise<void>
 //! engine.tickets(spaceId): Promise<{ projects: { id, key, title, tickets }[]; unassigned }>
 //! engine.onChange((spaceId) => void): () => void
@@ -58,7 +58,11 @@
 //! wait lives as long as the page: a second `waitForPairing` on the same database while one is
 //! open rejects with `not-allowed`, also after a reload, until the old wait lapses at the relay.
 //! `identity()` is the account's identity, 64 lowercase hex digits, the same on every device of
-//! the account, or `null` while the database waits to be paired.
+//! the account, or `null` while the database waits to be paired. Without a channel for the
+//! invitation, `requestPairing` posts a request to the account's mailbox and shows its 32 words,
+//! and a device of the account follows its requests with `pairingRequests` and accepts one with
+//! the two words the person types; a device of the account pairs a waiting one with
+//! `pairThroughRelay`. [`pairing`] has them in full.
 //!
 //! `spaces()` lists the spaces the database holds that a page reads (NXS-522): those of
 //! nexus-flow's model its member is a member of, without its own account space. `relayUrl` is the
@@ -80,7 +84,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{future_to_promise, JsFuture};
 
-use nexus_flow_facade::RelayWait;
+mod pairing;
 
 use crate::{board, failure, other, relay_url, spaces, Board, Failure, Held, Turns};
 
@@ -272,15 +276,6 @@ export interface HeldSpace {
   relayUrl: string | null;
 }
 
-/** The options of `waitForPairing` (NXS-535). */
-export interface WaitForPairingOptions {
-  /** The identity of the account whose device pairs this database: 64 hex digits. */
-  identity: string;
-  relayUrl: string;
-  /** Called before each connection; its token goes into the relay URL as `access_token`. */
-  relayToken: () => Promise<string>;
-}
-
 /** The options of `sync`. */
 export interface SyncOptions {
   spaceId: string;
@@ -457,53 +452,6 @@ impl BrowserEngine {
         unsubscribe.into_js_value().unchecked_into()
     }
 
-    /// The identity of the account this database is a device of, 64 lowercase hex digits, the
-    /// same on every device of the account; `null` while a database opened for pairing waits to
-    /// be paired (NXS-535).
-    #[wasm_bindgen(unchecked_return_type = "Promise<string | null>")]
-    pub fn identity(&self) -> Promise {
-        let inner = Rc::clone(&self.inner);
-        future_to_promise(async move {
-            let guard = inner.engine.lock().await;
-            let engine = guard.as_ref().ok_or_else(closed)?;
-            Ok(match engine.account_identity() {
-                Some(identity) => JsValue::from_str(&identity),
-                None => JsValue::NULL,
-            })
-        })
-    }
-
-    /// Tells the relay `relayUrl` that this database, opened for pairing, waits for an answer
-    /// from the account `identity`, with a token from `relayToken()` per connection, as `sync`
-    /// takes them (NXS-535); resolves with the wait. A second wait while one is open rejects with
-    /// `not-allowed`, an identity that is not 64 hex digits with `invalid`, and a relay that
-    /// holds no mailbox for the account with `no-mailbox`.
-    #[wasm_bindgen(js_name = waitForPairing, unchecked_return_type = "Promise<PairingWait>")]
-    pub fn wait_for_pairing(
-        &self,
-        #[wasm_bindgen(unchecked_param_type = "WaitForPairingOptions")] options: JsValue,
-    ) -> Promise {
-        let inner = Rc::clone(&self.inner);
-        future_to_promise(async move {
-            let identity = field(&options, "identity")?
-                .as_string()
-                .ok_or_else(|| rejected(other("identity is no string")))?;
-            let relay = relay_of(&options)?;
-            RELAYS.with(|r| r.borrow_mut().insert(inner.id, relay));
-            let guard = inner.engine.lock().await;
-            let engine = guard.as_ref().ok_or_else(closed)?;
-            let wait = engine
-                .wait_for_pairing(&identity)
-                .await
-                .map_err(|e| rejected(failure(&e)))?;
-            Ok(PairingWait {
-                invitation: inner.invited.invitation.clone(),
-                wait: Rc::new(wait),
-            }
-            .into())
-        })
-    }
-
     /// Closes the database. One in memory takes its keys and data with it; a persistent one keeps
     /// them, and its storage is free for the next open.
     pub fn close(&self) -> Promise {
@@ -512,56 +460,6 @@ impl BrowserEngine {
             inner.engine.lock().await.take();
             RELAYS.with(|r| r.borrow_mut().remove(&inner.id));
             inner.listeners.borrow_mut().clear();
-            Ok(JsValue::UNDEFINED)
-        })
-    }
-}
-
-/// A database's open wait for an answer from an account, from `waitForPairing` (NXS-535).
-#[wasm_bindgen]
-pub struct PairingWait {
-    invitation: String,
-    wait: Rc<RelayWait>,
-}
-
-#[wasm_bindgen]
-impl PairingWait {
-    /// The invitation of the waiting database, to hand to the device of the account that pairs
-    /// it: the same as `engine.invitation().invitation`.
-    #[wasm_bindgen(getter)]
-    pub fn invitation(&self) -> String {
-        self.invitation.clone()
-    }
-
-    /// When the relay lets the wait lapse, in RFC 3339: 10 minutes after it took it.
-    #[wasm_bindgen(getter)]
-    pub fn until(&self) -> String {
-        self.wait.until().to_owned()
-    }
-
-    /// Resolves once a device of the account paired the database, which is then a device of that
-    /// account; rejects with `pairing-expired` once the wait lapsed or was withdrawn.
-    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
-    pub fn completed(&self) -> Promise {
-        let wait = Rc::clone(&self.wait);
-        future_to_promise(async move {
-            wait.completed()
-                .await
-                .map_err(|e| rejected(failure(&e.into())))?;
-            Ok(JsValue::UNDEFINED)
-        })
-    }
-
-    /// Deletes the wait at the relay at once: `completed()` rejects with `pairing-expired`, and a
-    /// new `waitForPairing` on the database works right away. A wait no longer open rejects with
-    /// `pairing-expired`.
-    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
-    pub fn withdraw(&self) -> Promise {
-        let wait = Rc::clone(&self.wait);
-        future_to_promise(async move {
-            wait.withdraw()
-                .await
-                .map_err(|e| rejected(failure(&e.into())))?;
             Ok(JsValue::UNDEFINED)
         })
     }

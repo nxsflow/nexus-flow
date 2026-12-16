@@ -1,0 +1,431 @@
+//! The pairing bindings (NXS-535; RFC 0012, "What the browser package builds"):
+//!
+//! ```ts
+//! engine.identity(): Promise<string | null>
+//! engine.waitForPairing({ identity, relayUrl, relayToken }): Promise<PairingWait>
+//! wait.invitation: string; wait.until: string; wait.completed(): Promise<void>; wait.withdraw(): Promise<void>
+//! engine.pairThroughRelay({ invitation, relayUrl, relayToken }): Promise<string>
+//! engine.requestPairing({ identity, relayUrl, relayToken }): Promise<PairingRequest>
+//! request.words: string[]; request.fingerprint: string; request.until: string;
+//! request.completed(): Promise<void>; request.withdraw(): Promise<void>
+//! engine.pairingRequests({ relayUrl, relayToken }): Promise<PairingRequests>
+//! requests.open(): Promise<IncomingPairingRequest[]>; requests.close(): void
+//! incoming.kind, fingerprint, memberId, postedAt, until, challenge: [number, number];
+//! incoming.accept([word, word]): Promise<void>; incoming.decline(): Promise<void>
+//! ```
+//!
+//! Each call that reaches the relay takes it as `sync` does: `relayUrl`, and `relayToken`, called
+//! before each connection. The browser writes no `spaceMember` record: `nxs` writes its own, as
+//! the device that pairs or is paired.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use js_sys::{Array, Promise};
+use nexus_flow_facade::{
+    AccountPairingRequest, AccountRequest, AccountRequestsFollowing, RelayWait,
+};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::future_to_promise;
+
+use super::{closed, field, rejected, relay_of, BrowserEngine, Inner, RELAYS};
+use crate::{failure, other};
+
+#[wasm_bindgen(typescript_custom_section)]
+const PAIRING_TYPES: &str = r#"
+/** The relay a pairing call reaches, as `sync` takes it (NXS-535). */
+export interface PairingRelay {
+  relayUrl: string;
+  /** Called before each connection; its token goes into the relay URL as `access_token`. */
+  relayToken: () => Promise<string>;
+}
+
+/** The options of `waitForPairing` and `requestPairing`. */
+export interface PairingOptions extends PairingRelay {
+  /** The identity of the account that pairs this database: 64 hex digits. */
+  identity: string;
+}
+
+/** The options of `pairThroughRelay`. */
+export interface PairThroughRelayOptions extends PairingRelay {
+  /** The invitation of the device that waits for this account's answer. */
+  invitation: string;
+}
+"#;
+
+/// A string field of `options`.
+fn text(options: &JsValue, name: &str) -> Result<String, JsValue> {
+    field(options, name)?
+        .as_string()
+        .ok_or_else(|| rejected(other(&format!("{name} is no string"))))
+}
+
+impl Inner {
+    /// Takes the relay of `options` for this engine's next connections.
+    fn take_relay(&self, options: &JsValue) -> Result<(), JsValue> {
+        let relay = relay_of(options)?;
+        RELAYS.with(|r| r.borrow_mut().insert(self.id, relay));
+        Ok(())
+    }
+}
+
+#[wasm_bindgen]
+impl BrowserEngine {
+    /// The identity of the account this database is a device of, 64 lowercase hex digits, the
+    /// same on every device of the account; `null` while a database opened for pairing waits to
+    /// be paired.
+    #[wasm_bindgen(unchecked_return_type = "Promise<string | null>")]
+    pub fn identity(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            Ok(match engine.account_identity() {
+                Some(identity) => JsValue::from_str(&identity),
+                None => JsValue::NULL,
+            })
+        })
+    }
+
+    /// Tells the relay that this database, opened for pairing, waits for an answer from the
+    /// account `identity`; resolves with the wait. A second wait or request while one is open
+    /// rejects with `not-allowed`, an identity that is not 64 hex digits with `invalid`, and a
+    /// relay that holds no mailbox for the account with `no-mailbox`.
+    #[wasm_bindgen(js_name = waitForPairing, unchecked_return_type = "Promise<PairingWait>")]
+    pub fn wait_for_pairing(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "PairingOptions")] options: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let identity = text(&options, "identity")?;
+            inner.take_relay(&options)?;
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            let wait = engine
+                .wait_for_pairing(&identity)
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(PairingWait {
+                invitation: inner.invited.invitation.clone(),
+                wait: Rc::new(wait),
+            }
+            .into())
+        })
+    }
+
+    /// Pairs the device whose invitation is `invitation`, which waits for an answer from this
+    /// database's account, and sends it the answer through the relay; resolves with its member
+    /// id, 64 hex digits. NoCentralDB adds it as admin wherever this device is admin. A device
+    /// that no longer waits rejects with `pairing-expired`, a text that is no invitation with
+    /// `invalid`, and a database that holds no account key with `not-allowed`.
+    #[wasm_bindgen(js_name = pairThroughRelay, unchecked_return_type = "Promise<string>")]
+    pub fn pair_through_relay(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "PairThroughRelayOptions")] options: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let invitation = text(&options, "invitation")?;
+            inner.take_relay(&options)?;
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            let member = engine
+                .pair_through_relay(&invitation)
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(JsValue::from_str(&member))
+        })
+    }
+
+    /// Asks the account `identity` to pair this database, opened for pairing, by two typed
+    /// words: resolves with the request, whose 32 `words` the page shows. It rejects as
+    /// `waitForPairing` does.
+    #[wasm_bindgen(js_name = requestPairing, unchecked_return_type = "Promise<PairingRequest>")]
+    pub fn request_pairing(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "PairingOptions")] options: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let identity = text(&options, "identity")?;
+            inner.take_relay(&options)?;
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            let request = engine
+                .request_account_pairing(&identity)
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(PairingRequest {
+                request: Rc::new(request),
+            }
+            .into())
+        })
+    }
+
+    /// Follows this database's account's pairing mailbox until `close()`: resolves with the
+    /// handle whose `open()` lists the requests that arrived. A database that holds no account
+    /// key, such as one waiting to be paired, rejects with `not-allowed`.
+    #[wasm_bindgen(js_name = pairingRequests, unchecked_return_type = "Promise<PairingRequests>")]
+    pub fn pairing_requests(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "PairingRelay")] options: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            inner.take_relay(&options)?;
+            let following = {
+                let guard = inner.engine.lock().await;
+                let engine = guard.as_ref().ok_or_else(closed)?;
+                engine
+                    .follow_account_requests()
+                    .await
+                    .map_err(|e| rejected(failure(&e)))?
+            };
+            Ok(PairingRequests {
+                inner: Rc::clone(&inner),
+                following: RefCell::new(Some(following)),
+            }
+            .into())
+        })
+    }
+}
+
+/// A database's open wait for an answer from an account, from `waitForPairing`.
+#[wasm_bindgen]
+pub struct PairingWait {
+    invitation: String,
+    wait: Rc<RelayWait>,
+}
+
+#[wasm_bindgen]
+impl PairingWait {
+    /// The invitation of the waiting database, to hand to the device of the account that pairs
+    /// it: the same as `engine.invitation().invitation`.
+    #[wasm_bindgen(getter)]
+    pub fn invitation(&self) -> String {
+        self.invitation.clone()
+    }
+
+    /// When the relay lets the wait lapse: 10 minutes after it took it.
+    #[wasm_bindgen(getter)]
+    pub fn until(&self) -> String {
+        self.wait.until().to_owned()
+    }
+
+    /// Resolves once a device of the account paired the database, which is then a device of that
+    /// account; rejects with `pairing-expired` once the wait lapsed or was withdrawn.
+    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    pub fn completed(&self) -> Promise {
+        let wait = Rc::clone(&self.wait);
+        future_to_promise(async move {
+            wait.completed()
+                .await
+                .map_err(|e| rejected(failure(&e.into())))?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Deletes the wait at the relay at once: `completed()` rejects with `pairing-expired`, and a
+    /// new `waitForPairing` on the database works right away. A wait no longer open rejects with
+    /// `pairing-expired`.
+    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    pub fn withdraw(&self) -> Promise {
+        let wait = Rc::clone(&self.wait);
+        future_to_promise(async move {
+            wait.withdraw()
+                .await
+                .map_err(|e| rejected(failure(&e.into())))?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+}
+
+/// A database's open request to an account, by two typed words, from `requestPairing`.
+#[wasm_bindgen]
+pub struct PairingRequest {
+    request: Rc<AccountPairingRequest>,
+}
+
+#[wasm_bindgen]
+impl PairingRequest {
+    /// The request's 32 words, in order: the page shows them in eight blocks of four, and the
+    /// person types the two a device of the account asks for.
+    #[wasm_bindgen(getter, unchecked_return_type = "string[]")]
+    pub fn words(&self) -> Array {
+        self.request
+            .words()
+            .iter()
+            .map(|w| JsValue::from_str(w))
+            .collect()
+    }
+
+    /// The request's fingerprint as 60 digits in twelve blocks of five, as the accepting device
+    /// shows it.
+    #[wasm_bindgen(getter)]
+    pub fn fingerprint(&self) -> String {
+        self.request.fingerprint().to_owned()
+    }
+
+    /// When the relay lets the request lapse: 10 minutes after it took it.
+    #[wasm_bindgen(getter)]
+    pub fn until(&self) -> String {
+        self.request.until().to_owned()
+    }
+
+    /// Resolves once a device of the account accepted, and the database is a device of that
+    /// account; rejects with `pairing-declined` when it declined, `pairing-expired` when the
+    /// request lapsed or was withdrawn.
+    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    pub fn completed(&self) -> Promise {
+        let request = Rc::clone(&self.request);
+        future_to_promise(async move {
+            request
+                .completed()
+                .await
+                .map_err(|e| rejected(failure(&e.into())))?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Deletes the request at the relay: the account's devices stop showing it, and
+    /// `completed()` rejects with `pairing-expired`.
+    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    pub fn withdraw(&self) -> Promise {
+        let request = Rc::clone(&self.request);
+        future_to_promise(async move {
+            request
+                .withdraw()
+                .await
+                .map_err(|e| rejected(failure(&e.into())))?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+}
+
+/// The account's pairing mailbox, followed until `close()`, from `pairingRequests`.
+#[wasm_bindgen]
+pub struct PairingRequests {
+    inner: Rc<Inner>,
+    following: RefCell<Option<AccountRequestsFollowing>>,
+}
+
+#[wasm_bindgen]
+impl PairingRequests {
+    /// The open requests that arrived, oldest first, each with two positions picked anew; a
+    /// request is accepted through the object of the list that asked for its words.
+    #[wasm_bindgen(unchecked_return_type = "Promise<IncomingPairingRequest[]>")]
+    pub fn open(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        let following = self.following.borrow().is_some();
+        future_to_promise(async move {
+            if !following {
+                return Err(rejected(other("the pairing requests are closed")));
+            }
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            let open = engine
+                .account_requests()
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(open
+                .into_iter()
+                .map(|request| {
+                    JsValue::from(IncomingPairingRequest {
+                        request: Rc::new(request),
+                    })
+                })
+                .collect::<Array>()
+                .into())
+        })
+    }
+
+    /// Stops following the mailbox.
+    pub fn close(&self) {
+        self.following.borrow_mut().take();
+    }
+}
+
+/// One open pairing request, as a device of the account shows it.
+#[wasm_bindgen]
+pub struct IncomingPairingRequest {
+    request: Rc<AccountRequest>,
+}
+
+#[wasm_bindgen]
+impl IncomingPairingRequest {
+    /// `device` for a new device of the person, `agent` for a pm session.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        self.request.kind().to_owned()
+    }
+
+    /// The requesting member's fingerprint as 60 digits, for the person to compare; never its
+    /// words, which the person types from the requesting side's screen.
+    #[wasm_bindgen(getter)]
+    pub fn fingerprint(&self) -> String {
+        self.request.fingerprint().to_owned()
+    }
+
+    /// The requesting member's id, 64 hex digits.
+    #[wasm_bindgen(getter, js_name = memberId)]
+    pub fn member_id(&self) -> String {
+        self.request.member().to_owned()
+    }
+
+    /// When the relay took the request.
+    #[wasm_bindgen(getter, js_name = postedAt)]
+    pub fn posted_at(&self) -> String {
+        self.request.posted_at().to_owned()
+    }
+
+    /// When the request lapses.
+    #[wasm_bindgen(getter)]
+    pub fn until(&self) -> String {
+        self.request.until().to_owned()
+    }
+
+    /// The two positions, counted from 1 and in order, whose words the person types.
+    #[wasm_bindgen(getter, unchecked_return_type = "[number, number]")]
+    pub fn challenge(&self) -> Array {
+        self.request
+            .challenge()
+            .iter()
+            .map(|p| JsValue::from(*p as u32))
+            .collect()
+    }
+
+    /// Accepts the request with the two words the person typed, in the order of `challenge`, and
+    /// pairs the requesting member into the account. A word that does not match rejects with
+    /// `invalid` and leaves the request open; a request no longer open with `pairing-expired`.
+    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    pub fn accept(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "[string, string]")] words: Array,
+    ) -> Promise {
+        let request = Rc::clone(&self.request);
+        future_to_promise(async move {
+            let typed: Vec<String> = words.iter().filter_map(|w| w.as_string()).collect();
+            let [first, second] = typed.as_slice() else {
+                return Err(rejected(other("accept takes the two typed words")));
+            };
+            request
+                .accept([first, second])
+                .await
+                .map_err(|e| rejected(failure(&e.into())))?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Declines the request, which tells the requesting side.
+    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    pub fn decline(&self) -> Promise {
+        let request = Rc::clone(&self.request);
+        future_to_promise(async move {
+            request
+                .decline()
+                .await
+                .map_err(|e| rejected(failure(&e.into())))?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+}
