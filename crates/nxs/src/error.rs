@@ -582,8 +582,8 @@ fn decision_kind(e: &DecisionError) -> Kind {
 #[cfg(test)]
 mod tests {
     use nexus_flow_facade::{
-        DecisionError, Error, GoalError, MemberError, RequestError, SpaceKind, TicketError,
-        WrongSpace,
+        DecisionError, Error, GoalError, InitError, MemberError, RequestError, SpaceKind,
+        TicketError, WrongSpace,
     };
 
     use super::CliError;
@@ -612,6 +612,23 @@ mod tests {
             printed(Error::Member(MemberError::WrongSpace(e))),
             "space_kind_unknown"
         );
+    }
+
+    /// NXS-525: a keychain that refuses this build its keys prints its own kind, so an agent
+    /// tells it from a machine with no key store; a key store that cannot be reached, a locked
+    /// keychain among them, stays `no_key_store`.
+    #[test]
+    fn a_keychain_that_refuses_this_build_prints_key_store_access_denied() {
+        let denied = InitError::KeyStoreAccessDenied {
+            reason: "the keystore holds this database's keys but refuses them to this build"
+                .to_owned(),
+        };
+        let unavailable = InitError::KeyStoreUnavailable {
+            reason: "no platform keystore is reachable (the keychain is locked)".to_owned(),
+        };
+
+        assert_eq!(printed(Error::Open(denied)), "key_store_access_denied");
+        assert_eq!(printed(Error::Open(unavailable)), "no_key_store");
     }
 
     #[test]
