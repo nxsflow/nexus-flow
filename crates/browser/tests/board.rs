@@ -1,11 +1,12 @@
 //! The browser package's shapes (NXS-398, slice (b)), tested natively: the board `tickets()`
-//! answers (`{ projects: [{ id, key, title, tickets }], unassigned }`, each ticket with `id`,
-//! `key`, `title`, `status`, `resolution` as `nxs ticket list --json` gives them and a `state`
-//! read from the store's derived state), the relay URL with its token, and the error kinds.
+//! answers (`{ projects: [{ id, key, title, tickets }], unassigned }`, each ticket with its
+//! `status` and `resolution` as `nxs ticket list --json` gives them and a `state` read from the
+//! store's derived state; `items.rs` tests the other fields of a ticket), the relay URL with its
+//! token, and the error kinds.
 
 use nexus_flow_browser::{board, failure, relay_url, state};
 use nexus_flow_facade::{CaughtUpError, Derived, Error, SpaceId, Ticket};
-use serde_json::json;
+use serde_json::{json, Value};
 
 fn ticket(key: &str, kind: &str, status: &str) -> Ticket {
     Ticket {
@@ -93,39 +94,22 @@ fn the_board_groups_the_tickets_under_their_epics_and_keeps_the_rest_unassigned(
     let mut orphan = ticket("A-4", "bug", "in_progress");
     orphan.parent = Some("A-99".to_owned());
 
-    let shown = serde_json::to_value(board(vec![epic, child, lone, orphan])).unwrap();
+    let shown = serde_json::to_value(board(vec![epic, child, lone, orphan], &[])).unwrap();
 
     assert_eq!(
-        shown,
+        grouped(&shown),
         json!({
             "projects": [{
                 "id": "A-1-id",
                 "key": "A-1",
                 "title": "A-1 title",
-                "tickets": [{
-                    "id": "A-2-id",
-                    "key": "A-2",
-                    "title": "A-2 title",
-                    "status": "open",
-                    "state": "ready"
-                }]
+                "tickets": [
+                    { "key": "A-2", "status": "open", "resolution": null, "state": "ready" }
+                ]
             }],
             "unassigned": [
-                {
-                    "id": "A-3-id",
-                    "key": "A-3",
-                    "title": "A-3 title",
-                    "status": "closed",
-                    "resolution": "done",
-                    "state": "done"
-                },
-                {
-                    "id": "A-4-id",
-                    "key": "A-4",
-                    "title": "A-4 title",
-                    "status": "in_progress",
-                    "state": "in_progress"
-                }
+                { "key": "A-3", "status": "closed", "resolution": "done", "state": "done" },
+                { "key": "A-4", "status": "in_progress", "resolution": null, "state": "in_progress" }
             ]
         }),
         "an epic is a project (RFC 0002: an epic is what Linear called a project); a ticket whose \
@@ -133,9 +117,35 @@ fn the_board_groups_the_tickets_under_their_epics_and_keeps_the_rest_unassigned(
     );
 }
 
+/// The board `shown` with each item cut to its key, status, resolution and state; `items.rs`
+/// tests the rest of an item.
+fn grouped(shown: &Value) -> Value {
+    let cut = |items: &Value| -> Value {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                json!({
+                    "key": i["key"],
+                    "status": i["status"],
+                    "resolution": i.get("resolution").cloned().unwrap_or(Value::Null),
+                    "state": i["state"],
+                })
+            })
+            .collect()
+    };
+    let mut grouped = shown.clone();
+    for project in grouped["projects"].as_array_mut().unwrap() {
+        project["tickets"] = cut(&project["tickets"]);
+    }
+    grouped["unassigned"] = cut(&shown["unassigned"]);
+    grouped
+}
+
 #[test]
 fn an_empty_space_is_an_empty_board() {
-    let shown = serde_json::to_value(board(Vec::new())).unwrap();
+    let shown = serde_json::to_value(board(Vec::new(), &[])).unwrap();
     assert_eq!(shown, json!({ "projects": [], "unassigned": [] }));
 }
 
