@@ -260,7 +260,7 @@ This RFC proposes the criteria the owner decides for G4, to go into `factory/GOA
 4. **Without a browser on the machine.** Over SSH, the printed URL, a pasted code and two typed words set up sync (unless open question 1 moves this out of G4).
 5. **Proven.** A test in CI runs the setup end to end against a fake manufakt.io and an in-process relay, as the guide's golden test does (NXS-466), for cases 1 to 3; and the owner runs cases 1 and 2 on staging.
 
-Target date: the owner's.
+Target date: Sunday, 2026-12-20, set by the owner on 2026-12-16 (NXS-529, `factory/GOALS.md`).
 
 ## What it does not do
 
@@ -322,10 +322,11 @@ A browser that `nxs member add --role app --fingerprint` added before this RFC s
 
    Recommendation: (a). The person confirms what acts for them (GENESIS.md, principle 1), and a URL alone is not the person's confirmation.
 
-7. **G4's criteria and its date.** The criteria in "Goal G4: reached when", and a target date, are the owner's. Recommendation: the five criteria as written, with criterion 4 following open question 1.
+7. **G4's criteria.** The criteria in "Goal G4: reached when" are the owner's. Recommendation: the five criteria as written, with criterion 4 following open question 1.
 
 ## Decisions
 
 ## History
 
 - 2026-12-16: published as a draft in #530.
+- 2026-12-16: G4's target date, Sunday, 2026-12-20, which the owner set (NXS-529), written into "Goal G4: reached when" and taken out of open question 7, in #530.
