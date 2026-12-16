@@ -106,3 +106,53 @@ impl Fresh {
         self
     }
 }
+
+/// A second machine of the same person, with a data directory and a key store of its own, on the
+/// same repository checkout and the same fake manufakt.io, whose browser is the one already paired.
+pub struct Second {
+    pub data: PathBuf,
+    pub host: Arc<FakeHost>,
+    repo: PathBuf,
+}
+
+impl Fresh {
+    /// A second machine beside this one, which has run no `nxs init`.
+    pub fn second(&self) -> Second {
+        let host = FakeHost::on(&self.fake);
+        *host.browser.lock().unwrap() = self.host.browser.lock().unwrap().clone();
+        Second {
+            data: self.base.join("data2"),
+            host,
+            repo: self.repo.clone(),
+        }
+    }
+}
+
+impl Second {
+    /// Runs `nxs <args>` in a terminal on this machine.
+    pub fn in_terminal(&self, args: &[&str], person: Person<'_>) -> (Outcome, String) {
+        let host: Arc<dyn nxs::manufaktio::Host> = self.host.clone();
+        let data = self.data.clone();
+        in_terminal(person, |stdin, out| {
+            let argv = std::iter::once("nxs").chain(args.iter().copied());
+            let terminal = Terminal::new(true, Some(100), |_| None);
+            nxs::run_hosted_in_with_io(
+                host,
+                terminal,
+                argv,
+                &self.repo,
+                || Ok(options(&data)),
+                stdin,
+                out,
+            )
+        })
+    }
+
+    /// Runs `nxs <args>` with no terminal on this machine.
+    pub fn nxs(&self, args: &[&str]) -> Outcome {
+        let argv = std::iter::once("nxs").chain(args.iter().copied());
+        let host: Arc<dyn nxs::manufaktio::Host> = self.host.clone();
+        let data = self.data.clone();
+        nxs::run_hosted(host, argv, &self.repo, || Ok(options(&data)))
+    }
+}

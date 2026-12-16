@@ -467,14 +467,18 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
         return;
     }
     let step = form(signed.as_bytes());
-    if step.get("step").map(String::as_str) != Some("pair")
-        || step.get("join").map(String::as_str) != Some("browser")
-    {
+    if step.get("step").map(String::as_str) != Some("pair") {
         return;
     }
-    let Some((folder, url)) = browser.database else {
+    let Some((folder, url)) = browser.database.clone() else {
         return;
     };
+    if step.get("join").map(String::as_str) == Some("nxs") {
+        return nxs_joins(run, &step, &folder, &url, browser);
+    }
+    if step.get("join").map(String::as_str) != Some("browser") {
+        return;
+    }
     let waiting = crate::common::block_on(nexus_flow_facade::testing::pairing::Waiting::device(
         &folder,
         &url,
@@ -499,6 +503,58 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
     }
     pair(&sig(&run["mac"], &message));
     *browser.paired.lock().unwrap() = Some(waiting.outcome());
+}
+
+/// The page with `join=nxs` (RFC 0012, "Leg 2: the pairing"): a device of the account, here the
+/// browser's database in `folder`, sends its account's identity to the loopback's `/pair` in the
+/// same tab, and once `nxs` waits and sends it on with `step=go`, pairs `nxs`'s invitation through
+/// the relay with no click.
+fn nxs_joins(
+    run: &BTreeMap<String, String>,
+    step: &BTreeMap<String, String>,
+    folder: &std::path::Path,
+    url: &str,
+    browser: Browser,
+) {
+    let device = crate::common::block_on(nexus_flow_facade::testing::pairing::AccountDevice::open(
+        folder, url,
+    ));
+    let message = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("state", &run["state"])
+        .append_pair("account", &device.identity().unwrap_or_default())
+        .finish();
+    let pair = format!(
+        "http://127.0.0.1:{}/pair?{message}&sig={}",
+        run["port"],
+        sig(&run["mac"], &message)
+    );
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let (status, location) = match agent.get(&pair).call() {
+        Ok(r) => (r.status(), r.header("Location").map(str::to_owned)),
+        Err(ureq::Error::Status(status, r)) => (status, r.header("Location").map(str::to_owned)),
+        Err(_) => (0, None),
+    };
+    browser
+        .landed
+        .lock()
+        .unwrap()
+        .push((status, location.clone()));
+    let Some((_, fragment)) = location.as_deref().and_then(|l| l.split_once('#')) else {
+        return;
+    };
+    let Some((signed, given)) = fragment.rsplit_once("&sig=") else {
+        return;
+    };
+    let go = form(signed.as_bytes());
+    if sig(&run["mac"], signed) != given || go.get("step").map(String::as_str) != Some("go") {
+        browser
+            .landed
+            .lock()
+            .unwrap()
+            .push((0, Some("bad go".to_owned())));
+        return;
+    }
+    *browser.paired.lock().unwrap() = Some(device.pair(&step["invitation"]));
 }
 
 /// One HTTP request.

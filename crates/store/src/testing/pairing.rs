@@ -136,6 +136,49 @@ impl Waiting {
     }
 }
 
+/// A database of an account, such as a browser that was paired into it, that pairs a waiting
+/// device through the relay, as the connect page does with `join=nxs` (RFC 0012, "Leg 2").
+pub struct AccountDevice {
+    db: Db,
+}
+
+impl AccountDevice {
+    /// Opens the database in `folder` again, syncing through the relay `url`.
+    pub async fn open(folder: &Path, url: &str) -> AccountDevice {
+        let options = OpenOptions::new(model::LOCK)
+            .path(folder.join("db"))
+            .key_file(folder.join("member.keys"))
+            .relay(url);
+        AccountDevice {
+            db: Db::open(options).await.expect("the account's database"),
+        }
+    }
+
+    /// The identity of the account this database holds.
+    pub fn identity(&self) -> Option<String> {
+        self.db.account().identity()
+    }
+
+    /// Pairs the waiting device of `invitation` through the relay: `Ok`, or the SDK's error code.
+    pub fn pair(&self, invitation: &str) -> Result<(), String> {
+        let invitation: nocentraldb::Invitation = invitation
+            .parse()
+            .map_err(|e: nocentraldb::Error| e.to_string())?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime for the pairing");
+        runtime
+            .block_on(
+                self.db
+                    .account()
+                    .pair_through_relay(nocentraldb::PairKind::Device, &invitation),
+            )
+            .map(|_| ())
+            .map_err(|e| format!("{:?}", e.code()))
+    }
+}
+
 fn options(folder: &Path, url: &str) -> OpenOptions {
     OpenOptions::new(model::LOCK)
         .path(folder.join("db"))
