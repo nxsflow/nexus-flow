@@ -18,6 +18,7 @@ pub mod device_code;
 mod keystore;
 mod pkce;
 pub mod relay;
+pub mod ring;
 pub mod session;
 pub mod session_tokens;
 pub mod tokens;

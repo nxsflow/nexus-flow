@@ -216,7 +216,10 @@ fn marks_the_build_as_released_in_the_cargo_config_and_keeps_what_is_there() {
     set(&root, "0.700.0-beta.2", false).unwrap();
 
     let config: toml_edit::DocumentMut = read(&root, ".cargo/config.toml").parse().unwrap();
-    assert_eq!(config["env"]["NXS_RELEASED"].as_str(), Some("0.700.0-beta.2"));
+    assert_eq!(
+        config["env"]["NXS_RELEASED"].as_str(),
+        Some("0.700.0-beta.2")
+    );
     assert_eq!(
         config["alias"]["xtask"].as_str(),
         Some("run --quiet --package xtask --")
