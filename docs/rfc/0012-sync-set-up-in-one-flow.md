@@ -275,6 +275,7 @@ The browser package (`crates/browser`, published as `@nexus-flow/browser`) serve
 - **A database that is a device of the person's account**, opened for pairing (`openForPairing(name)`) under a name of its own, and kept on OPFS like `openPersistent`'s, with its keys in IndexedDB. A name of its own keeps it apart from a database another manufakt.io tab holds open (see "One tab at a time" below).
 - **`engine.waitForPairing(identity)`**, which resolves once a device of the account paired it, and **`engine.pairThroughRelay(invitation)`**, which pairs a waiting device and resolves with its member id. Both take the relay as `sync` does, with `relayToken`. The invitation is there from the open (`engine.invitation()`), before the wait starts, so the page can show its button before anything is awaited.
 - **The wait is not resumable.** It lives as long as the page that started it: the SDK keeps the wait's handle in memory, and a second `waitForPairing` on the same database is refused (`NotAllowed`, a pairing request is open) until the first lapses at the relay after 10 minutes. What survives a reload is the device's keys and the wait the relay still holds, not the page's handle on it. So the page never reloads or navigates while it waits, and hands the invitation to `nxs` in a tab of its own (see "Leg 2: the pairing"). *Not taken:* a wait that survives a reload, which needs a change of the SDK's stored format (an owner decision at NoCentralDB, one to two days and a release branch) or of the relay's protocol, for a flow a second tab already serves.
+- **`wait.withdraw()`**, which ends an open wait at once: the relay deletes it, the wait's `completed()` fails with `pairingExpired`, and a new `waitForPairing` on the same database works right away (the SDK's `PairingWait::withdraw`, in `nocentraldb` 0.6.0-beta.2 and 0.6.0-beta.3). The page withdraws the wait and starts a new one when the new tab was blocked or the person asks to try again, and withdraws it on `pagehide` without awaiting it, so a page that is closed or reloaded leaves no wait behind. A page that reloads before its `pagehide` ran no longer knows its old wait, and a new wait is refused with `NotAllowed` until the old one lapses at the relay, up to 10 minutes.
 - **`engine.requestPairing(identity)`** with the 32 words, and **`engine.pairingRequests()`** with accept by two words, for the path without a browser on the machine.
 - **`engine.spaces()` for every space of the account**, since a device of the account lands in all of them.
 
@@ -290,7 +291,7 @@ manufakt.io builds the connect page and its two companions; `nxs` needs from the
 
 - **`/connect`**: reads the fragment, keeps it in the tab's `sessionStorage` for the run and removes it from the address bar and history (`history.replaceState`), refuses a `v` it does not know, signs the person in, through central-infra's signup when they are not yet a member, shows the broker session's account with a way to switch it that switches the broker's session (CEN-95), collects the missing consents, asks the one confirmation with `client`, `version` and `host`, and sends the browser to the broker's authorization endpoint with `nxs`'s values. It clears `sessionStorage` when the run ends.
 - **`/connect` after the callback** (`step=pair`): checks the HMAC and `identity` against its own `relayApi.accountIdentity`, then, according to `join`:
-  - `browser` or `both`: opens a pairing database under its own name, reads its invitation, starts the wait, and only then shows the button whose click opens the loopback's `/pair` in a new tab, synchronously in the handler, with `noopener`; when `window.open` returns `null`, it shows the URL as a link. It never navigates away while the wait runs, and learns of the pairing from the wait.
+  - `browser` or `both`: opens a pairing database under its own name, reads its invitation, starts the wait, and only then shows the button whose click opens the loopback's `/pair` in a new tab, synchronously in the handler, with `noopener`; when `window.open` returns `null`, it shows the URL as a link. It never navigates away while the wait runs, and learns of the pairing from the wait. A page opened with `noopener` cannot see whether the new tab was closed, so the page offers "Try again", which withdraws the wait (`wait.withdraw()`) and starts a new one with a new button; it withdraws the wait on `pagehide` as well.
   - `nxs`: sends its own account's identity to the loopback in the same tab, and on `step=go` opens its device database again and pairs `nxs`'s invitation, with no click.
   - `none`: shows that both are already devices of the account.
 - **No `/connect` in the second tab.** The tab opened toward the loopback shows the loopback's own page, or a static page of manufakt.io that opens no database, never `/connect`, which would meet the first tab's OPFS lock.
@@ -301,6 +302,12 @@ manufakt.io builds the connect page and its two companions; `nxs` needs from the
 
 central-infra registers `https://app.<stage>.manufakt.io/connect/code` as a second redirect URI of `manufaktio-desktop`, with `response_mode=fragment`.
 
+### What it needs from NoCentralDB
+
+- **The pairing calls on wasm32** (met in `nocentraldb` 0.6.0-beta.2): `wait_for_pairing`, `pair_through_relay` and `PairingWait::withdraw` in a Dedicated Worker, on the browser's database. The package's pin moves to it, as the owner approves.
+- **A test that pairs in a real browser** through a relay, which neither NoCentralDB nor nexus-flow has yet ("Risks to test").
+- **A readable form of the account's own fingerprint**, only if the owner chooses to have the person compare the account on one of their devices after a pairing. Every device already reads the account's identity (`db.account().identity()` in Rust, `db.account.identity` in TypeScript), the same on each of them; digits or words of it for a person to compare do not exist yet. It would be a new public name in NoCentralDB, small, with no change of a stored format.
+
 ### Public surfaces this RFC brings
 
 - **Commands:** `nxs sync` runs the setup in a terminal when nothing is set up; `nxs sync --stage <stage>`; `nxs sync --leave-account`; `nxs sign-in` opens the connect page, and its `--stage` defaults to the build's ring.
@@ -308,7 +315,7 @@ central-infra registers `https://app.<stage>.manufakt.io/connect/code` as a seco
 - **Error codes:** no new code; `validation`, `conflict`, `terminal_required`, `timeout`, `pairing_expired`, `pairing_declined` and `forbidden` in the cases above.
 - **Stored formats:** `[sync] stage` in `nexus-flow.toml` (open question 3); `device.toml` unchanged; under open question 8 (b), `sign-in.key` in a session's folder.
 - **The connect URL:** its fragment's keys and the loopback's `/callback` and `/pair`, a contract with manufakt.io, versioned by `v`.
-- **Browser package:** `openForPairing`, `waitForPairing`, `pairThroughRelay`, `requestPairing`, `pairingRequests`, and `spaces()` over the whole account.
+- **Browser package:** `openForPairing`, `waitForPairing` with `withdraw`, `pairThroughRelay`, `requestPairing`, `pairingRequests`, and `spaces()` over the whole account.
 - **Library seam:** nothing new beyond the browser package; the setup reaches the SDK's pairing through the seam's existing pairing calls.
 
 ### Goal G4: reached when
@@ -413,3 +420,4 @@ A browser that `nxs member add --role app --fingerprint` added before this RFC s
 - 2026-12-16: G4's target date, Sunday, 2026-12-20, which the owner set (NXS-529), written into "Goal G4: reached when" and taken out of open question 7, in #530.
 - 2026-12-16: the owner widened G4 (NXS-529): the security goal and its threat model ("Security goal and threat model"), long-running sessions with open question 8 ("Long-running sessions"), the account `nxs` joins taken from the page's device ("Leg 2: the pairing"), two more criteria for G4, and G5 named as out of scope, in #530.
 - 2026-12-16: manufakt.io's review and NoCentralDB's answers written in: the fragment kept in `sessionStorage`, the broker session's account, signup and consents in the flow, the browser's invitation handed over in a new tab while its wait runs, one tab per database, the SDK on wasm32 from 0.6.0-beta.2, risks to test (the relay stays `sync.<stage>.manufakt.io`, as RFC 0001 has it), the retired browser databases, and manufakt.io's preference on open question 1, in #530.
+- 2026-12-16: NoCentralDB's answers written in: an open wait is withdrawn (`wait.withdraw()`) when the new tab was blocked, on "Try again" and on `pagehide`; and "What it needs from NoCentralDB", in #530.
