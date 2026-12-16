@@ -14,8 +14,6 @@ mod setup;
 #[path = "common/terminal.rs"]
 mod terminal;
 
-use std::sync::atomic::Ordering;
-
 use common::{block_on, json, options, stdout};
 use nexus_flow_facade::Engine;
 use setup::{enter, Fresh};
@@ -82,15 +80,42 @@ fn no_invitation_reaches_the_backend_or_the_broker() {
 }
 
 #[test]
-fn a_pair_request_without_a_valid_hmac_changes_nothing_and_the_loopback_keeps_listening() {
+fn a_pair_request_that_breaks_the_signed_form_changes_nothing_and_the_loopback_keeps_listening() {
+    // RFC 0012, "The signed messages": the loopback refuses a sig that does not hold, a message
+    // signed for the other direction, another v and another run's state, each with 400.
     let f = Fresh::new("setup-browser-hmac");
-    f.host.tamper.store(true, Ordering::SeqCst);
+    *f.host.forgeries.lock().unwrap() = vec!["sig", "dir", "v", "state"];
 
     let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
     let landed = f.host.landed.lock().unwrap().clone();
-    assert_eq!(landed[1].0, 400, "the forged /pair was taken: {landed:?}");
-    assert_eq!(landed[2].0, 200, "{landed:?}");
+    let statuses: Vec<u16> = landed[1..].iter().map(|(status, _)| *status).collect();
+    assert_eq!(statuses, [400, 400, 400, 400, 200], "{landed:?}");
     assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+}
+
+#[test]
+fn the_answer_to_the_callback_is_signed_for_the_page_as_the_contract_has_it() {
+    let f = Fresh::new("setup-browser-form");
+
+    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
+
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    let landed = f.host.landed.lock().unwrap().clone();
+    let location = landed[0].1.clone().unwrap_or_default();
+    let (page, fragment) = location.split_once('#').unwrap();
+    assert_eq!(page, f.fake.stage("staging").connect);
+    let run = f.host.fragment();
+    let (signed, given) = fragment.rsplit_once("&sig=").unwrap();
+    assert_eq!(given, manufaktio::sig(&run["mac"], signed));
+    let keys: Vec<&str> = signed
+        .split('&')
+        .map(|pair| pair.split('=').next().unwrap())
+        .collect();
+    assert_eq!(keys, ["v", "dir", "state", "step", "identity", "join"]);
+    assert!(signed.starts_with(&format!(
+        "v=1&dir=to-page&state={}&step=pair&",
+        run["state"]
+    )));
 }

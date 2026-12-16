@@ -223,8 +223,10 @@ pub struct FakeHost {
     pub browser: Mutex<Option<(std::path::PathBuf, String)>>,
     /// What became of the browser's wait once the page handed its invitation to `nxs`.
     pub browser_paired: Arc<Mutex<Option<Result<(), String>>>>,
-    /// Whether the page first sends the loopback a `/pair` whose HMAC does not hold.
-    pub tamper: AtomicBool,
+    /// The forged `/pair` requests the page sends the loopback before the real one: `sig` (an
+    /// HMAC that does not hold), `dir` (signed for the other direction), `v` (another version) or
+    /// `state` (another run's), each signed as the contract has it but for the forgery.
+    pub forgeries: Mutex<Vec<&'static str>>,
 }
 
 impl FakeHost {
@@ -245,7 +247,7 @@ impl FakeHost {
             landed: Arc::new(Mutex::new(Vec::new())),
             browser: Mutex::new(None),
             browser_paired: Arc::new(Mutex::new(None)),
-            tamper: AtomicBool::new(false),
+            forgeries: Mutex::new(Vec::new()),
         })
     }
 
@@ -314,7 +316,7 @@ impl Host for FakeHost {
             let browser = Browser {
                 database: self.browser.lock().unwrap().clone(),
                 paired: Arc::clone(&self.browser_paired),
-                tamper: self.tamper.load(Ordering::SeqCst),
+                forgeries: self.forgeries.lock().unwrap().clone(),
                 landed: Arc::clone(&self.landed),
             };
             thread::spawn(move || {
@@ -418,7 +420,7 @@ fn connect_page(stage: &Stage, fragment: &BTreeMap<String, String>) -> (u16, Opt
 struct Browser {
     database: Option<(std::path::PathBuf, String)>,
     paired: Arc<Mutex<Option<Result<(), String>>>>,
-    tamper: bool,
+    forgeries: Vec<&'static str>,
     landed: Arc<Mutex<Vec<Landed>>>,
 }
 
@@ -442,10 +444,50 @@ pub fn hmac(key: &[u8], message: &[u8]) -> Vec<u8> {
         .to_vec()
 }
 
-/// The `sig` of `signed` under the run's `mac`, as the page and `nxs` compute it.
+/// The `sig` of `signed` under the run's `mac`, as RFC 0012's "The signed messages" has it: the
+/// HMAC-SHA256 of "nexus-flow-connect-v1\n" and the text, base64url without padding.
 pub fn sig(mac: &str, signed: &str) -> String {
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    b64.encode(hmac(&b64.decode(mac).unwrap(), signed.as_bytes()))
+    let input = format!("nexus-flow-connect-v1\n{signed}");
+    b64.encode(hmac(&b64.decode(mac).unwrap(), input.as_bytes()))
+}
+
+/// The values of a message `nxs` sent the page, once its `sig`, its `v` and its `dir=to-page`
+/// hold, the HMAC checked before any value is decoded; `None` otherwise.
+fn to_page(run: &BTreeMap<String, String>, fragment: &str) -> Option<BTreeMap<String, String>> {
+    let (signed, given) = fragment.rsplit_once("&sig=")?;
+    if sig(&run["mac"], signed) != given || !signed.starts_with("v=1&dir=to-page&state=") {
+        return None;
+    }
+    let values = form(signed.as_bytes());
+    (values.get("state") == Some(&run["state"])).then_some(values)
+}
+
+/// A message to the loopback: `v=1&dir=to-nxs&state=…`, then `pairs`, and `sig` last.
+fn to_nxs(run: &BTreeMap<String, String>, pairs: &[(&str, &str)]) -> String {
+    let mut message = url::form_urlencoded::Serializer::new(String::new());
+    message
+        .append_pair("v", "1")
+        .append_pair("dir", "to-nxs")
+        .append_pair("state", &run["state"]);
+    for (key, value) in pairs {
+        message.append_pair(key, value);
+    }
+    let message = message.finish();
+    format!("{message}&sig={}", sig(&run["mac"], &message))
+}
+
+/// `message`, a correct one to the loopback, made into the forgery `kind`, signed as the contract
+/// has it unless the forgery is the signature itself.
+fn forged(run: &BTreeMap<String, String>, message: &str, kind: &str) -> String {
+    let (signed, _) = message.rsplit_once("&sig=").unwrap();
+    let signed = match kind {
+        "sig" => return format!("{signed}&sig=AAAA"),
+        "dir" => signed.replacen("dir=to-nxs", "dir=to-page", 1),
+        "v" => signed.replacen("v=1", "v=2", 1),
+        _ => signed.replacen(&format!("state={}", run["state"]), "state=another-run", 1),
+    };
+    format!("{signed}&sig={}", sig(&run["mac"], &signed))
 }
 
 /// The page after the callback (RFC 0012, "Leg 2: the pairing"): it checks the HMAC of the
@@ -484,12 +526,9 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
         &url,
         &step["identity"],
     ));
-    let message = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("state", &run["state"])
-        .append_pair("invitation", waiting.invitation())
-        .finish();
-    let pair = |sig: &str| {
-        let url = format!("http://127.0.0.1:{}/pair?{message}&sig={sig}", run["port"]);
+    let message = to_nxs(run, &[("invitation", waiting.invitation())]);
+    let pair = |message: &str| {
+        let url = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
         let agent = ureq::AgentBuilder::new().redirects(0).build();
         let status = match agent.get(&url).call() {
             Ok(r) => r.status(),
@@ -498,10 +537,10 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
         };
         browser.landed.lock().unwrap().push((status, None));
     };
-    if browser.tamper {
-        pair("AAAA");
+    for kind in &browser.forgeries {
+        pair(&forged(run, &message, kind));
     }
-    pair(&sig(&run["mac"], &message));
+    pair(&message);
     *browser.paired.lock().unwrap() = Some(waiting.outcome());
 }
 
@@ -519,15 +558,8 @@ fn nxs_joins(
     let device = crate::common::block_on(nexus_flow_facade::testing::pairing::AccountDevice::open(
         folder, url,
     ));
-    let message = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("state", &run["state"])
-        .append_pair("account", &device.identity().unwrap_or_default())
-        .finish();
-    let pair = format!(
-        "http://127.0.0.1:{}/pair?{message}&sig={}",
-        run["port"],
-        sig(&run["mac"], &message)
-    );
+    let message = to_nxs(run, &[("account", &device.identity().unwrap_or_default())]);
+    let pair = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
     let agent = ureq::AgentBuilder::new().redirects(0).build();
     let (status, location) = match agent.get(&pair).call() {
         Ok(r) => (r.status(), r.header("Location").map(str::to_owned)),
@@ -542,11 +574,8 @@ fn nxs_joins(
     let Some((_, fragment)) = location.as_deref().and_then(|l| l.split_once('#')) else {
         return;
     };
-    let Some((signed, given)) = fragment.rsplit_once("&sig=") else {
-        return;
-    };
-    let go = form(signed.as_bytes());
-    if sig(&run["mac"], signed) != given || go.get("step").map(String::as_str) != Some("go") {
+    let go = to_page(run, fragment).unwrap_or_default();
+    if go.get("step").map(String::as_str) != Some("go") {
         browser
             .landed
             .lock()
