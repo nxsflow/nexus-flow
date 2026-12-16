@@ -14,7 +14,7 @@ pm and the sessions it starts run in containers such as Claude Code cloud sessio
 
 The owner asked on 2026-12-11 that agent sessions join a person's account without a browser (NXS-442). The parts now exist:
 
-- **central-infra's broker** offers a public client for agent sessions, `nexus-flow-agent`, with the device-code grant only and a sign-in capped at 12 hours (CEN-72, decided by the owner on 2026-12-12, live on prod).
+- **central-infra's broker** offers a public client for agent sessions, `nexus-flow-agent`, with the device-code grant only (CEN-72, decided by the owner on 2026-12-12, live on prod). A sign-in bound to the session's key lasts 7 days of no use and 30 days in all (CEN-99, live on prod since 2026-12-16; RFC 0012, "Long-running sessions").
 - **manufakt.io's backend** accepts that client's bearer at `relayApi.token`, `relayApi.admission` and `relayApi.accountIdentity` (MAN-63, on staging).
 - **NoCentralDB 0.5.0-beta.2**, the version `main` pins, has the request without a scan (NoCentralDB RFC 0019): a database waiting to be paired posts its invitation to the account's mailbox at the relay, and a device of the account accepts it after the person types two of its fingerprint words.
 - **Member expiry** is not there: NoCentralDB's owner planned it for Q2 2027 (NOC-395, decided in NOC-916). Until then, a session that dies leaves its member behind, and someone removes it by hand.
@@ -23,7 +23,7 @@ The owner and the agents need from this design:
 
 - **A session signs in with one confirmation by the person,** who sees on the broker's page which session asks.
 - **No secret travels** between sessions, into the repository, the environment, a ticket or a log (GENESIS.md, "What it must never do").
-- **A sign-in ends on its own,** within 12 hours, and the person can revoke it sooner.
+- **A sign-in ends on its own,** after 7 days of no use and 30 days in all, and the person can revoke it sooner.
 - **pm joins the person's account without copied text,** and holds a certificate, never the account key.
 - **Stale session members can be found,** until NoCentralDB lets them lapse.
 
@@ -105,7 +105,7 @@ Once signed in, `nxs` asks the backend `relayApi.accountIdentity` with the new a
 }
 ```
 
-`account_identity` is the person's account identity as the backend knows it, or `null` when it knows none or could not be read. A session never creates an account, whatever the answer: it is an agent or a sub-agent, and only a device holds an account key (RFC 0001, "Members"). `signed_in_until` is 12 hours after the confirmation, by the session's clock; the broker does not return the cap, so the field is `nxs`'s estimate, and the broker's `invalid_grant` on refresh is what ends the sign-in.
+`account_identity` is the person's account identity as the backend knows it, or `null` when it knows none or could not be read. A session never creates an account, whatever the answer: it is an agent or a sub-agent, and only a device holds an account key (RFC 0001, "Members"). `signed_in_until` is 7 days after the confirmation, by the session's clock, and each refresh moves it to 7 days after that refresh, at most 30 days after the confirmation; the broker does not return the cap, so the field is `nxs`'s estimate, and the broker's `invalid_grant` on refresh is what ends the sign-in.
 
 `nxs sign-in --device` refuses with `conflict` when the session's `member.toml` already names a relay other than the stage's: a member database syncs through one relay (RFC 0001, "One relay per member database"), and spaces synced elsewhere would not be at manufakt.io's.
 
@@ -120,9 +120,9 @@ Once signed in, `nxs` asks the backend `relayApi.accountIdentity` with the new a
 
 So one session refreshes at most once per access token, whatever runs in it. *Not taken:* a refresh in each process with the token it read (two processes would present the same refresh token, and the second would revoke the chain); one long-lived process that holds the tokens for the others (every command would need it running).
 
-**The 12-hour cap.** A sign-in lasts at most 12 hours from the person's confirmation, absolute and not sliding. After that the broker refuses the refresh with `invalid_grant`, and `nxs` treats it as RFC 0001's lapsed sign-in: `nxs sync` fails with `sign_in_required`, and `nxs sync --status` reports `sign_in: "required"`. The session's member, its database and its local work stay as they are. pm runs steps 2 to 4 again, and the person confirms again; a role session's sign-in ends with the pm grant it came from, and pm passes it the new one. `nxs sync --status`, run as a session, also reports `signed_in_until`, so pm can ask the person before a sign-in ends rather than after.
+**How long a sign-in lasts.** `nxs sign-in --device` draws a key pair for the sign-in and binds the grant to it (DPoP, RFC 9449): the token request and every refresh carry a proof signed with that key, and the broker refuses a refresh without one. A bound sign-in lasts 7 days of no use and 30 days in all from the person's confirmation: each refresh moves its end out by 7 days, up to the 30. The access token stays a bearer token of 5 minutes, so manufakt.io's backend is unchanged (CEN-99, NXS-539). After that the broker refuses the refresh with `invalid_grant`, and `nxs` treats it as RFC 0001's lapsed sign-in: `nxs sync` fails with `sign_in_required`, and `nxs sync --status` reports `sign_in: "required"`. The session's member, its database and its local work stay as they are. pm runs steps 2 to 4 again, and the person confirms again; a role session's sign-in ends with the pm grant it came from, and pm passes it the new one. `nxs sync --status`, run as a session, also reports `signed_in_until`, so pm can ask the person before a sign-in ends rather than after.
 
-**Revocation.** The person lists the agent sign-ins, by their session names, and revokes any of them at `<issuer>/oidc/agents`. After a revocation the refresh fails, which `nxs` reports as `sign_in_required`; the access token in hand lasts at most 5 more minutes, and a relay token already fetched at most until its own end (900 seconds). `nxs sign-out`, run as a session, revokes the refresh token at the broker's revocation endpoint (RFC 7009), `POST <issuer>/oidc/token/revocation`, form-urlencoded with `token=<refresh token>`, `token_type_hint=refresh_token` and `client_id=nexus-flow-agent`, and no client secret. It then removes the sign-in file and the `[manufaktio]` table from `member.toml`. `nxs session end` revokes the same way after its last sync, and removes the whole session folder, the sign-in file with it. As RFC 0001's `nxs sign-out` does for a device, a broker it cannot reach, or a revocation that fails, is no error: the local file goes either way, and the 12-hour cap ends the grant. central-infra expects a revoked refresh token to end the whole grant and remove it from `<issuer>/oidc/agents`; that is expected, not yet verified for `nexus-flow-agent`, and central-infra adds a test for it once `nxs sign-out` is built on it.
+**Revocation.** The person lists the agent sign-ins, by their session names, and revokes any of them at `<issuer>/oidc/agents`. After a revocation the refresh fails, which `nxs` reports as `sign_in_required`; the access token in hand lasts at most 5 more minutes, and a relay token already fetched at most until its own end (900 seconds). `nxs sign-out`, run as a session, revokes the refresh token at the broker's revocation endpoint (RFC 7009), `POST <issuer>/oidc/token/revocation`, form-urlencoded with `token=<refresh token>`, `token_type_hint=refresh_token` and `client_id=nexus-flow-agent`, and no client secret. It then removes the sign-in file and the `[manufaktio]` table from `member.toml`. `nxs session end` revokes the same way after its last sync, and removes the whole session folder, the sign-in file with it. As RFC 0001's `nxs sign-out` does for a device, a broker it cannot reach, or a revocation that fails, is no error: the local file goes either way, and the grant ends 7 days after its last refresh. central-infra expects a revoked refresh token to end the whole grant and remove it from `<issuer>/oidc/agents`; that is expected, not yet verified for `nexus-flow-agent`, and central-infra adds a test for it once `nxs sign-out` is built on it.
 
 #### Where the tokens live
 
@@ -133,10 +133,11 @@ sessions/<session id>/
   member.keys    # the member's keys, as RFC 0001 has them
   member.toml    # its relay and last sync, and now [manufaktio] stage and signed_in_until
   sign-in.keys   # the device code while it waits, then the refresh token and the access token with its end
+  sign-in.key    # the private key the grant is bound to (PKCS#8), drawn anew with each device code
   sign-in.lock   # the lock that serializes refreshes; empty
 ```
 
-`sign-in.keys` is created readable by the session's user alone, as the SDK creates `member.keys`, and holds nothing else. It is never written to the repository, the environment, a ticket or a log, and it dies with the container. Whoever reads it holds the person's manufakt.io sign-in for the session until the cap or a revocation, just as whoever reads `member.keys` holds the member key: the file's permissions are the only protection in a container, and the 12-hour cap bounds what a copy is worth. A new `nxs sign-in --device` over a sign-in the file holds first revokes its refresh token at the broker (RFC 7009), best effort, so the replaced grant frees its slot at once; a revocation that fails does not stop the new code, and the output's `previous_revoked` says whether the broker took it (`null` when the file held no sign-in).
+`sign-in.keys` and `sign-in.key` are created readable by the session's user alone, as the SDK creates `member.keys`, and hold nothing else. It is never written to the repository, the environment, a ticket or a log, and it dies with the container. Whoever reads both holds the person's manufakt.io sign-in for the session until it ends or is revoked, just as whoever reads `member.keys` holds the member key: the files' permissions are the only protection in a container, and the grant's end bounds what a copy is worth. A refresh token that leaks without `sign-in.key`, through a log, a transcript or a proxy, is worth nothing. A new `nxs sign-in --device` over a sign-in the file holds first revokes its refresh token at the broker (RFC 7009), best effort, so the replaced grant frees its slot at once; a revocation that fails does not stop the new code, and the output's `previous_revoked` says whether the broker took it (`null` when the file held no sign-in).
 
 *Not taken:* the platform key store where one exists and the file otherwise (two places for the same thing, as RFC 0001 declines for the member keys, NEX-226); only in memory (each `nxs` command is a process of its own); an environment variable (shared by every session of the environment, and a cloud environment holds secrets only as headers its proxy adds).
 
@@ -218,13 +219,13 @@ The person confirms once per pm. pm passes its grant on to the role sessions it 
 
 The role session's grant belongs to the same account as pm's, has at most pm's scopes, and ends no later than pm's grant, and with its revocation. The broker checks the required group (`manufaktio:member`) on every refresh. A pm grant holds at most 20 active session grants. A request past the cap fails with a named OAuth error, which `nxs sign-in --device --grant` reports as `too_many_sessions`. Revoking a session's refresh token (RFC 7009) frees its slot at once, so `nxs sign-out` and `nxs session end` in a role session revoke it, as in "Revocation". `<issuer>/oidc/agents` lists the role sessions under their pm. The person gets one e-mail for each new pm grant, and a daily digest.
 
-When pm signs in again after its 12 hours, its new grant has a new id. pm hands the id to its running role sessions, and they sign in again under it; pm confirms, not the person.
+When pm signs in again after its grant ends, its new grant has a new id. pm hands the id to its running role sessions, and they sign in again under it; pm confirms, not the person.
 
 The parameter that names pm's grant, the two new endpoints and the error past the cap are named in the broker's README for CEN-75. Until then the RFC names them by what they do; their names are filled in from CEN-75's contract. `nxs sign-in --grant` and `--confirm` are `nxs`'s own names. Until CEN-75 ships, a role session does not sync through manufakt.io's relay: its `nxs sync` there fails with `sign_in_required`, so the gap is never silent.
 
 Ad-hoc spaces will play a part in how pm hands its grant on once NoCentralDB provides that function; this RFC designs nothing on top of them.
 
-*Not taken* (decided by the owner): one device code per role session, which the person confirms for each session and again after 12 hours; role sessions kept off manufakt.io's relay.
+*Not taken* (decided by the owner): one device code per role session, which the person confirms for each session and again each time it ends; role sessions kept off manufakt.io's relay.
 
 *Not taken:* pairing every role session into the person's account as an agent of its own (the person would accept a request for each, and RFC 0001's chain person, pm, coder would go); handing pm's bearer or relay token to the sessions it starts (a secret travelling between sessions, and every grant would carry pm's session name).
 
@@ -235,7 +236,7 @@ A session member's certificate does not expire, and NoCentralDB 0.5.0-beta.2 has
 - **A session that ends cleanly removes itself.** `nxs session end` leaves every space its member holds, waits for its last writes, deletes its database and, with this RFC, its sign-in (RFC 0001, "Ending a session's member").
 - **pm removes the role sessions it archives,** with `nxs member remove`, as RFC 0001 has it.
 - **A pm member that died, and a role session pm never archived, stay** until the person removes them by hand with `nxs member remove <member>` on a device that is admin of the space. Nobody can sign as them: their keys died with the container.
-- **Their sign-in ends on its own.** A dead session's broker grant ends 12 hours after its confirmation at the latest, so a stale member cannot reach manufakt.io's relay for longer, even if a copy of its files survived.
+- **Their sign-in ends on its own.** A dead session's broker grant ends 7 days after its last refresh, and 30 days after its confirmation at the latest, so a stale member cannot reach manufakt.io's relay for longer, even if a copy of its files survived.
 
 **Finding stale session members.** `nxs member list --sessions` lists the members of the repository space that are sessions: pm (`agent`) and role sessions (`subAgent`). For each it gives, beside RFC 0001's row:
 
@@ -260,7 +261,7 @@ A session member's certificate does not expire, and NoCentralDB 0.5.0-beta.2 has
 
 **Waits for others:**
 
-- **Member expiry (NOC-395, NoCentralDB R5).** Once a member can be added with an expiry or a lease, `nxs member add` gives session members one, and a session renews it while it runs; then a dead session lapses on its own, and `nxs member list --sessions` and the manual removal become a fallback. How the lease maps to the 12-hour sign-in is designed when NoCentralDB's RFC for NOC-395 is decided, as a change to this RFC.
+- **Member expiry (NOC-395, NoCentralDB R5).** Once a member can be added with an expiry or a lease, `nxs member add` gives session members one, and a session renews it while it runs; then a dead session lapses on its own, and `nxs member list --sessions` and the manual removal become a fallback. How the lease maps to the sign-in's end is designed when NoCentralDB's RFC for NOC-395 is decided, as a change to this RFC.
 - **manufakt.io's relay on `ncdb-relay` 0.5** (a manufakt.io ticket), before pm's ad-hoc spaces are relied on there.
 - **An agent paired through the mailbox lands in spaces (R18).** Until then, pm's certified invitation is copied to the device once.
 - **A grant pm hands on to the sessions it starts** (central-infra's CEN-75, decided on 2026-12-12, being built): the broker's endpoints for pm's grant id and for pm's confirmation, the request's parameter that names pm's grant, and the error past the cap of 20; `nxs sign-in --grant`, `--device --grant` and `--confirm` follow its contract.
@@ -296,7 +297,7 @@ Once this RFC is decided, RFC 0001 changes in these places, each rewritten in a 
 **Met:**
 
 - **A request without a scan** (NoCentralDB RFC 0019, 0.5.0-beta.2): `Account::request_pairing` on a database waiting to be paired, `Account::pairing_requests` with `IncomingPairing::accept` and `decline` on a device that holds the account key, a fingerprint as 60 digits and 32 words, two positions per request, and a lifetime of 10 minutes. The request of a database opened as an agent for pairing carries its kind, and the device pairs it as an agent.
-- **A device-code client for agent sessions** (central-infra, CEN-72): `nexus-flow-agent`, scope `app:api`, `session_name`, codes of 10 minutes, rotating refresh tokens capped at 12 hours, grants listed and revocable at `<issuer>/oidc/agents`.
+- **A device-code client for agent sessions** (central-infra, CEN-72): `nexus-flow-agent`, scope `app:api`, `session_name`, codes of 10 minutes, rotating refresh tokens bound to the session's key by DPoP, lasting 7 days of no use and 30 days in all (CEN-99), grants listed and revocable at `<issuer>/oidc/agents`.
 - **Revoking a grant from the session** (central-infra): `POST <issuer>/oidc/token/revocation` (RFC 7009) takes `nexus-flow-agent`'s refresh token without a client secret. That it ends the whole grant is expected, not yet verified; central-infra adds a test once `nxs sign-out` uses it.
 - **The backend takes the session's bearer** (manufakt.io, MAN-63, on staging): `relayApi.token`, `relayApi.admission` and `relayApi.accountIdentity`.
 - **Admissions for pm's ad-hoc spaces** (manufakt.io): `relayApi.admission` gives a `nexus-flow-agent` bearer the person's admission, and the relay admits pm's ad-hoc spaces under it, since pm creates them under the person's identity. manufakt.io's admission sets a ceiling of 50 spaces the identity may ever create, and lasts 30 days (MAN-44).
@@ -312,14 +313,14 @@ Once this RFC is decided, RFC 0001 changes in these places, each rewritten in a 
 
 ## What it does not do
 
-- **pm cannot sign in without the person.** pm's sign-in needs the person to confirm a code within 10 minutes, and again after 12 hours; a pm that runs for days asks twice a day. Its role sessions' sign-ins end with pm's grant.
+- **pm cannot sign in without the person.** pm's sign-in needs the person to confirm a code within 10 minutes, and again when its grant ends, at the latest 30 days after the confirmation; a pm that runs for weeks asks about once a month. Its role sessions' sign-ins end with pm's grant.
 - **Role sessions do not sync through manufakt.io's relay** until CEN-75 ships at the broker.
-- **A role session that dies holds its slot.** Its refresh token died with it, so nobody revokes it; its slot among pm's 20 frees only when pm's grant ends, at most 12 hours after the person confirmed it, or when the person revokes it at `<issuer>/oidc/agents`.
+- **A role session that dies holds its slot.** Its refresh token died with it, so nobody revokes it; its slot among pm's 20 frees only when pm's grant ends, at most 30 days after the person confirmed it, or when the person revokes it at `<issuer>/oidc/agents`.
 - **The code reaches the person through the session's conversation.** `nxs` does not deliver it. A session that cannot show text to the person cannot sign in.
 - **A copy of `sign-in.keys` signs in as the session** until the cap or a revocation. Only the file's permissions protect it in a container, as they protect `member.keys`.
 - **A process that dies in the middle of a refresh can end the sign-in.** When the broker has rotated the refresh token but the new one was not written yet, the next refresh presents the old one, the broker revokes the chain, and the session must sign in again.
 - **`signed_in_until` is an estimate** by the session's clock. The broker's refusal is what ends the sign-in.
-- **A revocation from the session is expected, not verified, to end the whole grant** until central-infra's test for `nexus-flow-agent` runs. A revocation that fails leaves the grant until its 12-hour cap.
+- **A revocation from the session is expected, not verified, to end the whole grant** until central-infra's test for `nexus-flow-agent` runs. A revocation that fails leaves the grant until it ends, 7 days after its last refresh.
 - **A revocation is not immediate.** After the person or the session revokes a grant, the session keeps the access token it holds for up to 5 minutes and a relay token for up to 900 seconds. How long manufakt.io's relay keeps an open connection after its token ends is manufakt.io's.
 - **pm's certified invitation is still copied once** to the device, until R18.
 - **The first request of an account needs a device that has followed the mailbox.** Until a device of the account has opened its requests on manufakt.io's relay, the relay holds no mailbox, and the request fails with `not_found`.
@@ -360,3 +361,4 @@ None. The owner answered them on 2026-12-12 (NXS-442), and the answers are writt
 - 2026-12-12: decided by the owner (NXS-442), in #476.
 - 2026-12-12: the accepting screen of `nxs member requests` shows the fingerprint as digits only (NOC-607), and the command is the one RFC 0001 also defines, listing anywhere and answering with `terminal_required` without a terminal, written into "The person accepts", "Public surfaces this RFC brings" and "Decisions", in #482 (NXS-448).
 - 2026-12-12: a new `nxs sign-in --device` revokes the sign-in it replaces, with `previous_revoked` in its output (pm, NXS-457), in #488.
+- 2026-12-16: a session's sign-in is bound to a key in `sign-in.key` by DPoP and lasts 7 days of no use and 30 days in all, replacing the 12-hour cap, as RFC 0012 ("Long-running sessions") decided and central-infra shipped (CEN-99), written into "How long a sign-in lasts", "Where the tokens live" and the places that named 12 hours (NXS-539).
