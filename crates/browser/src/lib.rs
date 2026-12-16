@@ -14,7 +14,8 @@
 //! computed and computes none of its own.
 
 use nexus_flow_facade::{
-    Behind, CaughtUpError, Error, Holder, InitError, Member, SpaceId, StorageReason, Ticket,
+    Behind, CaughtUpError, Error, Holder, InitError, Member, PairingError, SpaceId, StorageReason,
+    Ticket,
 };
 use serde::Serialize;
 
@@ -332,7 +333,13 @@ pub struct Failure {
     /// a private window of Firefox or Safari, `storage-failed` when the database's storage failed,
     /// most often because another tab holds it, and `storage-lost` when the browser dropped its
     /// files while it kept its keys, so the device must be paired again under a new name;
-    /// `other` for anything else.
+    /// for the pairing calls (NXS-535), `not-allowed` when the database does not allow the call,
+    /// as a second wait or request while one is open, `pairing-expired` when the wait or request
+    /// lapsed or was withdrawn, or the other device no longer waits, `pairing-declined` when a
+    /// device of the account declined the request, `no-mailbox` when the relay holds no pairing
+    /// mailbox for the account, `invalid` for an identity, invitation or word that is not one,
+    /// and `invalid-certificate` for an answer or mailbox record that does not hold for the
+    /// account; `other` for anything else.
     pub kind: &'static str,
     /// What went wrong, for a person; never a key.
     pub message: String,
@@ -348,6 +355,15 @@ pub fn failure(error: &Error) -> Failure {
             StorageReason::Unavailable => "storage-unavailable",
             StorageReason::Failed => "storage-failed",
             StorageReason::Lost => "storage-lost",
+        },
+        Error::RelayPairing(pairing) => match pairing {
+            PairingError::NotAllowed { .. } => "not-allowed",
+            PairingError::Expired => "pairing-expired",
+            PairingError::Declined => "pairing-declined",
+            PairingError::NoMailbox => "no-mailbox",
+            PairingError::Invalid { .. } => "invalid",
+            PairingError::Certificate { .. } => "invalid-certificate",
+            PairingError::Database { .. } => "other",
         },
         _ => "other",
     };
