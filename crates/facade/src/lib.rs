@@ -84,7 +84,7 @@ pub use nexus_flow_store::members::{Member, MemberError, MemberKind, SessionRole
 pub use nexus_flow_store::memory::{CaughtUpError, Invited};
 pub use nexus_flow_store::memory_pairing::{
     Following as AccountRequestsFollowing, Incoming as AccountRequest, PairingError,
-    Requested as AccountPairingRequest, Waiting as RelayWait,
+    Requested as AccountPairingRequest, Waiting as AccountPairingWait,
 };
 pub use nexus_flow_store::pairing_requests::{
     AnswerState, Answered as PairingAnswered, PairingKind, PairingRequest, PairingRequests,
