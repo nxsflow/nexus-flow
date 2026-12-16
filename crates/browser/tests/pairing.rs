@@ -26,15 +26,15 @@ fn each_pairing_failure_rejects_with_a_kind_of_its_own() {
     assert_eq!(kind(PairingError::Expired), "pairing-expired");
     assert_eq!(kind(PairingError::Declined), "pairing-declined");
     assert_eq!(kind(PairingError::NoMailbox), "no-mailbox");
-    assert_eq!(kind(PairingError::Invalid { message: message() }), "invalid");
+    assert_eq!(
+        kind(PairingError::Invalid { message: message() }),
+        "invalid"
+    );
     assert_eq!(
         kind(PairingError::Certificate { message: message() }),
         "invalid-certificate"
     );
-    assert_eq!(
-        kind(PairingError::Database { message: message() }),
-        "other"
-    );
+    assert_eq!(kind(PairingError::Database { message: message() }), "other");
 }
 
 #[test]
