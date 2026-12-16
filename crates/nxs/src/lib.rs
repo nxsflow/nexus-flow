@@ -259,6 +259,7 @@ where
         let stdin = Stdin {
             read: stdin,
             terminal: false,
+            process: false,
         };
         run_on(host, Terminal::NONE, args, dir, options, stdin, out)
     })
@@ -325,6 +326,8 @@ where
 struct Stdin<'a> {
     read: &'a mut dyn Read,
     terminal: bool,
+    /// Whether it is the process's own stdin, which a thread may read while the command waits.
+    process: bool,
 }
 
 impl<'a> Stdin<'a> {
@@ -332,6 +335,7 @@ impl<'a> Stdin<'a> {
     fn process(read: &'a mut std::io::Stdin) -> Stdin<'a> {
         Stdin {
             terminal: read.is_terminal(),
+            process: true,
             read,
         }
     }
@@ -341,6 +345,7 @@ impl<'a> Stdin<'a> {
         Stdin {
             read,
             terminal: terminal.stdout,
+            process: false,
         }
     }
 }
@@ -382,6 +387,8 @@ where
     let ask = cmd::session::Ask {
         person: terminal.stdout && !cli.json,
         typed: stdin.terminal,
+        screen: terminal.stdout,
+        process: stdin.process,
         stdin: stdin.read,
         out,
     };
@@ -404,6 +411,8 @@ fn dispatch(
     let cmd::session::Ask {
         person,
         typed,
+        screen,
+        process,
         stdin,
         out,
     } = ask;
@@ -423,6 +432,8 @@ fn dispatch(
             let ask = cmd::session::Ask {
                 person,
                 typed,
+                screen,
+                process,
                 stdin,
                 out,
             };
@@ -447,20 +458,30 @@ fn dispatch(
             let ask = cmd::session::Ask {
                 person,
                 typed,
+                screen,
+                process,
                 stdin,
                 out,
             };
             cmd::session::run(dir, host, options, command, ask).map(|r| (format.render(&r), 0))
         }
         Command::Sync(args) => {
-            return match cmd::sync::run(dir, host, options, args) {
+            let ask = cmd::session::Ask {
+                person,
+                typed,
+                screen,
+                process,
+                stdin,
+                out,
+            };
+            return match cmd::sync::run(dir, host, options, args, ask) {
                 Ok(status) => Outcome {
                     stdout: format.render(&status).into_bytes(),
                     stderr: status.warnings(format),
                     code: 0,
                 },
                 Err(e) => e.outcome(format),
-            }
+            };
         }
         Command::SignIn(args) => {
             cmd::sign_in::run(dir, host, options, args).map(|r| (format.render(&r), 0))

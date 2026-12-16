@@ -336,6 +336,21 @@ pub fn set_manufaktio(options: &Options, stage: &str) -> Result<(), Error> {
     Ok(sync::set_manufaktio(&options.data, stage)?)
 }
 
+/// The manufakt.io stage the `nexus-flow.toml` of the repository at or above `dir` names in
+/// `[sync] stage`; `None` when it names none (RFC 0012, "Where the choice is stored").
+pub fn repository_stage(dir: &Path) -> Result<Option<String>, Error> {
+    let root = RepoRoot::find(dir).map_err(Error::Root)?;
+    let config = nexus_flow_store::config::Config::read(&root).map_err(InitError::from)?;
+    Ok(config.stage)
+}
+
+/// Writes `[sync] stage = <stage>` into the `nexus-flow.toml` of the repository at or above `dir`
+/// when it names no stage yet, and never overwrites one; whether it wrote.
+pub fn write_repository_stage(dir: &Path, stage: &str) -> Result<bool, Error> {
+    let root = RepoRoot::find(dir).map_err(Error::Root)?;
+    Ok(nexus_flow_store::config::Config::write_stage(&root, stage).map_err(InitError::from)?)
+}
+
 /// Removes the device's sign-in to manufakt.io from the data directory `options` names.
 pub fn clear_manufaktio(options: &Options) -> Result<(), Error> {
     Ok(sync::clear_manufaktio(&options.data)?)

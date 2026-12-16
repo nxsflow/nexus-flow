@@ -271,6 +271,7 @@ fn the_stages_are_those_of_rfc_0001() {
     assert_eq!(prod.client_id, "manufaktio-desktop");
     assert_eq!(prod.resource, "https://app.manufakt.io/api");
     assert_eq!(prod.backend, "https://app.manufakt.io/aws-blocks/api");
+    assert_eq!(prod.connect, "https://app.manufakt.io/connect");
     assert_eq!(prod.relay, "wss://sync.manufakt.io/");
     let staging = nxs::manufaktio::Stage::named("staging").unwrap();
     assert_eq!(staging.issuer, "https://id.staging.nxsflow.com");
@@ -280,6 +281,7 @@ fn the_stages_are_those_of_rfc_0001() {
         staging.backend,
         "https://app.staging.manufakt.io/aws-blocks/api"
     );
+    assert_eq!(staging.connect, "https://app.staging.manufakt.io/connect");
     assert_eq!(staging.relay, "wss://sync.staging.manufakt.io/");
     assert_eq!(nxs::manufaktio::Stage::named("dev"), None);
 }

@@ -11,6 +11,11 @@
 //! relay function, which gets a relay token from the stage's backend before each connect: the
 //! device with its key store's sign-in (NXS-403), the session with its sign-in file (RFC 0011,
 //! "Reaching manufakt.io's relay"; NXS-404). Any other relay gets no token.
+//!
+//! A device with nothing set up, no relay of its own and no sign-in to manufakt.io, gets the
+//! setup in a terminal, and a device whose sign-in lapsed is offered a new one there (RFC 0012;
+//! NXS-536, [`setup`]). A device signed in to another stage than `nexus-flow.toml` names is
+//! refused with `conflict`.
 
 use std::fmt;
 use std::path::Path;
@@ -28,6 +33,7 @@ use serde::Serialize;
 use crate::block_on::block_on;
 use crate::cmd::genesis_copy;
 use crate::cmd::pretty::count;
+use crate::cmd::session::Ask;
 use crate::error::{CliError, Kind};
 use crate::manufaktio::relay::RelayToken;
 use crate::manufaktio::session::SessionSignIn;
@@ -35,6 +41,7 @@ use crate::manufaktio::{Host, Stage};
 use crate::output::{Format, Render, Style};
 
 mod pretty;
+mod setup;
 
 /// The variable that names the session a command runs as.
 const NXS_SESSION: &str = "NXS_SESSION";
@@ -43,7 +50,7 @@ const NXS_SESSION: &str = "NXS_SESSION";
 const WATCH_STEP: Duration = Duration::from_secs(1);
 
 /// The flags of `nxs sync`.
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
 pub struct SyncArgs {
     /// Keep the database open, and so syncing, until stopped.
     #[arg(long, conflicts_with_all = ["status", "timeout"])]
@@ -58,6 +65,10 @@ pub struct SyncArgs {
     /// names, otherwise this device's.
     #[arg(long, value_name = "url")]
     relay: Option<String>,
+    /// Set up sync through manufakt.io's stage, one this build offers, without the menu; in a
+    /// terminal, on a device with nothing set up.
+    #[arg(long, value_name = "stage", conflicts_with_all = ["relay", "status", "watch"])]
+    stage: Option<String>,
 }
 
 /// What `nxs sync` prints (RFC 0001, "Public surfaces this RFC brings").
@@ -93,6 +104,10 @@ pub struct Status {
     genesis: Option<Option<genesis_copy::Report>>,
     #[serde(skip)]
     warning: Option<String>,
+    /// What the setup set up, when this run set up sync (RFC 0012, "The output"); absent on every
+    /// later sync.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    setup: Option<setup::Setup>,
 }
 
 impl Status {
@@ -159,6 +174,7 @@ pub fn run(
     host: Arc<dyn Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: SyncArgs,
+    mut ask: Ask<'_>,
 ) -> Result<Status, CliError> {
     let relay = args.relay.as_deref().map(relay_url).transpose()?;
     if std::env::var_os(NXS_SESSION).is_some_and(|v| !v.is_empty()) {
@@ -176,8 +192,48 @@ pub fn run(
         }
         return Ok(status);
     }
-    let (engine, token) = device_engine(dir, &host, options)?;
-    through(engine, token, args)
+    let set_up = match relay.is_none() && setup::needed(&options)? {
+        true => Some(setup::run(
+            dir,
+            &host,
+            &options,
+            args.stage.as_deref(),
+            &mut ask,
+        )?),
+        false if args.stage.is_some() => {
+            return Err(CliError {
+                kind: Kind::Conflict,
+                msg: "sync is set up on this device already; --stage chooses the stage only while nothing is set up: run nxs sign-out first to choose another".to_owned(),
+            })
+        }
+        false => None,
+    };
+    if let Some(stage) = signed_in_stage(&host, &options)? {
+        if let Some(named) = nexus_flow_facade::repository_stage(dir).ok().flatten() {
+            if named != stage.name {
+                return Err(setup::other_stage(&stage.name, &named));
+            }
+        }
+    }
+    let (engine, token) = device_engine(dir, &host, options.clone())?;
+    let synced = match through(engine, token, args.clone()) {
+        Err(e) if e.kind == Kind::SignInRequired && setup::in_terminal(&ask) => {
+            let Some(stage) = signed_in_stage(&host, &options)? else {
+                return Err(e);
+            };
+            setup::sign_in_again(&host, &options, stage, &mut ask)?;
+            let (engine, token) = device_engine(dir, &host, options)?;
+            through(engine, token, args)
+        }
+        Err(e) if e.kind == Kind::SignInRequired => Err(CliError {
+            kind: e.kind,
+            msg: format!("{}; run nxs sync in a terminal to sign in again", e.msg),
+        }),
+        other => other,
+    };
+    let mut status = synced?;
+    status.setup = set_up;
+    Ok(status)
 }
 
 /// The device's engine in `dir`, with the data directory and keys `options` gives, syncing
@@ -397,6 +453,7 @@ impl From<SyncStatus> for Status {
                 Some(Err(e)) => Some(format!("GENESIS was not written into the space: {e}")),
                 _ => None,
             },
+            setup: None,
         }
     }
 }

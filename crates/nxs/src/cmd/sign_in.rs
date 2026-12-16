@@ -1,10 +1,13 @@
 //! `nxs sign-in [--stage prod|staging]` (RFC 0001, "Sync", **Signing in to manufakt.io.**;
-//! NXS-403): signs the device in through the system browser with PKCE and a loopback redirect,
-//! keeps the refresh token in the key store and the access token in memory, then asks the
-//! backend for the account's identity and acts on the answer ("Using manufakt.io's relay"):
+//! NXS-403; RFC 0012, "What becomes of `nxs sign-in`"; NXS-536): signs the device in through
+//! manufakt.io's connect page, which takes the browser through the broker with `nxs`'s PKCE
+//! challenge back to its loopback ([`crate::manufaktio::connect`]), keeps the refresh token in the
+//! key store and the access token in memory, then asks the backend for the account's identity and
+//! acts on the answer ("Using manufakt.io's relay"):
 //!
 //! - unknown: the account the device holds becomes the person's (`kept`), or nxs creates one
-//!   (`created`); the first admission the backend signs records its identity;
+//!   (`created`), and asks the backend for its admission at once, so the backend records its
+//!   identity (RFC 0012, "Leg 1: the sign-in");
 //! - known and the device's own: `same`;
 //! - known and another: `pair`, with `left_behind` when the device holds an account of its own;
 //!   the person pairs with `nxs device join`.
@@ -13,6 +16,10 @@
 //! never makes a second account. Once signed in, the stage is kept in `device.toml` as
 //! `[manufaktio] stage`, and the device syncs through the stage's relay, which `nxs sync` reaches
 //! only with a relay token: the fixed relay is cleared, so no other command connects without one.
+//!
+//! The stage is the one `--stage` names, which must be one the build offers (RFC 0012, "Which
+//! endpoints a build offers"); without it, the stage `nexus-flow.toml` names when the build offers
+//! it, otherwise the first the build offers.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -26,14 +33,16 @@ use crate::block_on::block_on;
 use crate::cmd::sign_in_device;
 use crate::error::{CliError, Kind};
 use crate::manufaktio::broker::{self, BrokerError};
+use crate::manufaktio::connect::{self, Callback, Run};
 use crate::manufaktio::tokens::{CallError, Signed};
-use crate::manufaktio::{Host, KeyStoreError};
+use crate::manufaktio::{Host, KeyStoreError, Stage};
 use crate::output::Render;
 
 /// The flags of `nxs sign-in`.
 #[derive(Debug, Args)]
 pub struct SignInArgs {
-    /// manufakt.io's stage to sign in to: prod or staging; prod without it.
+    /// manufakt.io's stage to sign in to, one this build offers: staging on an alpha or a beta,
+    /// prod on a stable build; without it, the stage nexus-flow.toml names, or the build's.
     #[arg(long, value_name = "stage", conflicts_with = "wait")]
     stage: Option<String>,
     /// Sign the session NXS_SESSION names in with a device code, for a machine without a
@@ -74,24 +83,76 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: SignInArgs,
 ) -> Result<Printed, CliError> {
-    let stage = args.stage.as_deref().unwrap_or("prod");
     match (args.device, args.wait) {
         (true, true) => sign_in_device::wait(host, options()?, args.timeout).map(Printed::Session),
-        (true, false) => sign_in_device::code(dir, host, options()?, stage).map(Printed::Waiting),
-        _ => browser(host, options, stage).map(Printed::Device),
+        (true, false) => {
+            let stage = args.stage.unwrap_or_else(|| "prod".to_owned());
+            sign_in_device::code(dir, host, options()?, &stage).map(Printed::Waiting)
+        }
+        _ => {
+            let stage = chosen(dir, &host, args.stage.as_deref())?;
+            let options = options()?;
+            let opener = Arc::clone(&host);
+            let (signed_in, callback) =
+                through_connect(host, &options, stage, move |url| open(&*opener, url))?;
+            callback.page("You are signed in to manufakt.io. You can close this tab.");
+            Ok(Printed::Device(signed_in))
+        }
     }
+}
+
+/// The stage `given` names, which must be one `host`'s build offers; without it, the stage the
+/// `nexus-flow.toml` at or above `dir` names when the build offers it, else the build's first.
+pub(crate) fn chosen(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    given: Option<&str>,
+) -> Result<Stage, CliError> {
+    let offered = host.offered();
+    let name = match given {
+        Some(name) => name.to_owned(),
+        None => nexus_flow_facade::repository_stage(dir)
+            .ok()
+            .flatten()
+            .filter(|named| offered.contains(named))
+            .or_else(|| offered.first().cloned())
+            .unwrap_or_else(|| "prod".to_owned()),
+    };
+    let stage = host.stage(&name).ok_or_else(|| CliError {
+        kind: Kind::Validation,
+        msg: format!("{name:?} is not a stage of manufakt.io: use prod or staging"),
+    })?;
+    if !offered.contains(&name) {
+        return Err(CliError {
+            kind: Kind::Validation,
+            msg: format!(
+                "this build of nxs does not offer manufakt.io's {name} stage; it offers {}",
+                offered.join(" and ")
+            ),
+        });
+    }
+    Ok(stage)
+}
+
+/// Opens `url` in the system browser `host` opens.
+pub(crate) fn open(host: &dyn Host, url: &str) -> Result<(), CliError> {
+    host.open_browser(url).map_err(|e| {
+        broker_error(BrokerError::Browser(format!(
+            "the system browser could not be opened: {e}"
+        )))
+    })
 }
 
 /// What `nxs sign-in` prints (RFC 0001, "Public surfaces this RFC brings").
 #[derive(Debug, Serialize)]
 pub struct SignedIn {
-    stage: String,
+    pub(crate) stage: String,
     /// The person's account identity as the backend knows it; `null` when it knows none.
-    account_identity: Option<String>,
+    pub(crate) account_identity: Option<String>,
     /// `created`, `kept`, `same` or `pair`.
-    account: &'static str,
+    pub(crate) account: &'static str,
     /// Whether the device holds an account of its own that pairing would leave behind.
-    left_behind: bool,
+    pub(crate) left_behind: bool,
 }
 
 impl Render for SignedIn {
@@ -119,19 +180,22 @@ impl Render for SignedIn {
     }
 }
 
-/// Signs the device in through the system browser `host` opens.
-fn browser(
+/// Signs the device in to `stage` through a run of manufakt.io's connect page (RFC 0012, "Leg 1:
+/// the sign-in"): `hand_off` gets the connect URL, to open or to show, and the browser comes back
+/// to the run's loopback. Settles the account, keeps the refresh token and records the stage, and
+/// gives the callback, still open, for the caller to answer.
+pub(crate) fn through_connect(
     host: Arc<dyn Host>,
-    options: impl FnOnce() -> Result<Options, DataDirError>,
-    name: &str,
-) -> Result<SignedIn, CliError> {
-    let stage = host.stage(name).ok_or_else(|| CliError {
-        kind: Kind::Validation,
-        msg: format!("{name:?} is not a stage of manufakt.io: use prod or staging"),
-    })?;
-    let options = options()?;
+    options: &Options,
+    stage: Stage,
+    hand_off: impl FnOnce(&str) -> Result<(), CliError>,
+) -> Result<(SignedIn, Callback), CliError> {
     let endpoints = broker::discover(&stage).map_err(broker_error)?;
-    let tokens = broker::sign_in(host.as_ref(), &stage, &endpoints).map_err(broker_error)?;
+    let run = Run::new().map_err(broker_error)?;
+    hand_off(&run.url(&stage, &host.host_name()))?;
+    let (tokens, callback) = run
+        .signed_in(&stage, &endpoints, connect::WAIT)
+        .map_err(broker_error)?;
     let refresh = tokens.refresh_token.clone().unwrap_or_default();
     let signed = Signed::signed_in(
         Arc::clone(&host),
@@ -139,11 +203,30 @@ fn browser(
         endpoints,
         tokens.access_token,
     );
+    let settled = settle(&host, options, &stage, &signed, &refresh);
+    match settled {
+        Ok(signed_in) => Ok((signed_in, callback)),
+        Err(e) => {
+            callback.page("The sign-in did not finish. You can close this tab.");
+            Err(e)
+        }
+    }
+}
+
+/// Asks the backend which account is the person's, keeps the refresh token, settles the account
+/// as RFC 0001 has it, and records the stage.
+fn settle(
+    host: &Arc<dyn Host>,
+    options: &Options,
+    stage: &Stage,
+    signed: &Signed,
+    refresh: &str,
+) -> Result<SignedIn, CliError> {
     let known = signed
         .call("relayApi.accountIdentity", &[])
         .map_err(unreadable)
         .and_then(|answer| known(&answer))?;
-    host.keep_refresh_token(&stage.name, &refresh)
+    host.keep_refresh_token(&stage.name, refresh)
         .map_err(key_store)?;
     let own = block_on(Engine::device_account_with(options.clone()))?;
     let (account, left_behind) = match (&known, &own) {
@@ -155,9 +238,19 @@ fn browser(
         (Some(identity), Some(own)) if identity == own => ("same", false),
         (Some(_), own) => ("pair", own.is_some()),
     };
-    set_manufaktio(&options, &stage.name)?;
+    if known.is_none() {
+        // The backend records the identity with the admission it gives (RFC 0012, "Leg 1"); one
+        // it does not give now, the first sync asks for again.
+        if let Some(own) = block_on(Engine::device_account_with(options.clone()))? {
+            let _ = signed.call(
+                "relayApi.admission",
+                &[serde_json::json!({ "identity": own })],
+            );
+        }
+    }
+    set_manufaktio(options, &stage.name)?;
     Ok(SignedIn {
-        stage: stage.name,
+        stage: stage.name.clone(),
         account_identity: known,
         account,
         left_behind,
@@ -189,7 +282,7 @@ fn unreadable(e: CallError) -> CliError {
     }
 }
 
-fn broker_error(e: BrokerError) -> CliError {
+pub(crate) fn broker_error(e: BrokerError) -> CliError {
     let kind = match e {
         BrokerError::Refused(_) => Kind::Forbidden,
         BrokerError::Unreachable(_) | BrokerError::Browser(_) => Kind::Io,

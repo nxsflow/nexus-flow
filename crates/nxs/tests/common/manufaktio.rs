@@ -214,7 +214,7 @@ pub struct FakeHost {
     pub offered: Mutex<Vec<String>>,
     /// What the loopback answered the connect page each time the page reached it: its status and
     /// `Location`, if any.
-    pub landed: Mutex<Vec<(u16, Option<String>)>>,
+    pub landed: Arc<Mutex<Vec<(u16, Option<String>)>>>,
 }
 
 impl FakeHost {
@@ -232,7 +232,7 @@ impl FakeHost {
             clock: Mutex::new(SystemTime::now()),
             sleeps: Mutex::new(Vec::new()),
             offered: Mutex::new(vec!["staging".to_owned(), "prod".to_owned()]),
-            landed: Mutex::new(Vec::new()),
+            landed: Arc::new(Mutex::new(Vec::new())),
         })
     }
 
@@ -297,8 +297,11 @@ impl Host for FakeHost {
         self.opened.lock().unwrap().push(url.to_owned());
         if let Some(stage) = self.connect_page(url) {
             let fragment = form(url.split_once('#').unwrap().1.as_bytes());
-            let landed = connect_page(&stage, &fragment);
-            self.landed.lock().unwrap().push(landed);
+            let landed = Arc::clone(&self.landed);
+            thread::spawn(move || {
+                let answer = connect_page(&stage, &fragment);
+                landed.lock().unwrap().push(answer);
+            });
             return Ok(());
         }
         let url = url.to_owned();
