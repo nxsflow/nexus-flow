@@ -14,8 +14,8 @@
 //! computed and computes none of its own.
 
 use nexus_flow_facade::{
-    Behind, CaughtUpError, Error, Holder, InitError, Member, PairingError, SpaceId, StorageReason,
-    Ticket,
+    Behind, CaughtUpError, Engine, Error, Holder, InitError, Member, PairingError, SpaceId,
+    StorageReason, Ticket, TicketError, TicketQuery,
 };
 use serde::Serialize;
 
@@ -23,14 +23,16 @@ use serde::Serialize;
 mod wasm;
 
 /// What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no
-/// listed epic. An epic is what Linear called a project (RFC 0002, "Types").
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// listed epic. An epic is what Linear called a project (RFC 0002, "Types"). The projects, each
+/// project's tickets and the tickets of no epic are in the order `nxs ticket list --sort rank`
+/// gives, the `next` order ([`read`]), and each ticket carries its [`Item::rank`] in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Board {
     pub projects: Vec<Project>,
     pub unassigned: Vec<Item>,
 }
 
-/// An epic, with its child tickets in the order the seam listed them.
+/// An epic, with its child tickets in the `next` order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Project {
     pub id: String,
@@ -53,6 +55,12 @@ pub struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
     pub state: &'static str,
+    /// Its position in the `next` order (status, claimed work first; the goal in focus; priority,
+    /// an unset one after P4; type; due date; key), as `nxs ticket list --sort rank` lists every
+    /// unarchived ticket of the space, 0 first. It counts across the whole space, epics
+    /// included, so a page sorts the tickets of several projects into one lane by it; within a
+    /// project the numbers rise but can skip.
+    pub rank: usize,
     /// Markdown.
     pub description: String,
     pub design: String,
@@ -116,8 +124,31 @@ pub struct Remark {
     pub text: String,
 }
 
-/// The board of `tickets`, in the order the seam listed them, with `members` the space's current
-/// members, which name the holders and authors.
+/// The board of the space `engine` reads, as `tickets()` answers it; empty while the engine
+/// holds no space. Its tickets come in the order `nxs ticket list --sort rank` gives, the `next`
+/// order of the store's `by_rank`: status, claimed work first (`in_progress`, `open`, `closed`);
+/// the position of the goal in focus; priority, an unset one after P4; type (`epic`, `bug`,
+/// `question`, `decision`, `feature`, `chore`); due date, the soonest first; then the key. It
+/// leaves out the tiers `nxs ticket next` puts on top of that order, which hold only the
+/// tickets its lane holds (decision NXS-547).
+pub async fn read(engine: &Engine) -> Result<Board, Error> {
+    let query = TicketQuery {
+        details: true,
+        sort: Some(RANK.to_owned()),
+        ..TicketQuery::default()
+    };
+    let tickets = match engine.tickets(query).await {
+        Ok(page) => page.items,
+        Err(Error::Ticket(TicketError::NotHeld { .. })) => return Ok(Board::default()),
+        Err(error) => return Err(error),
+    };
+    let members = engine.members().await?;
+    Ok(board(tickets, &members))
+}
+
+/// The board of `tickets`, in the order the seam listed them, each ticket ranked by its position
+/// in that list, with `members` the space's current members, which name the holders and
+/// authors.
 pub fn board(tickets: Vec<Ticket>, members: &[Member]) -> Board {
     let mut projects: Vec<Project> = tickets
         .iter()
@@ -130,8 +161,8 @@ pub fn board(tickets: Vec<Ticket>, members: &[Member]) -> Board {
         })
         .collect();
     let mut unassigned = Vec::new();
-    for ticket in tickets.iter().filter(|t| t.kind != EPIC) {
-        let item = item(ticket, &tickets, members);
+    for (rank, ticket) in tickets.iter().enumerate().filter(|(_, t)| t.kind != EPIC) {
+        let item = item(ticket, rank, &tickets, members);
         let epic = ticket
             .parent
             .as_deref()
@@ -149,12 +180,15 @@ pub fn board(tickets: Vec<Ticket>, members: &[Member]) -> Board {
 
 const EPIC: &str = "epic";
 
+/// The sort of `nxs ticket list --sort rank`.
+const RANK: &str = "rank";
+
 const DEPENDS_ON: &str = "dependsOn";
 
 const CONTRIBUTES_TO: &str = "contributesTo";
 
-/// `ticket` as the board shows it, with `tickets` every ticket listed.
-fn item(ticket: &Ticket, tickets: &[Ticket], members: &[Member]) -> Item {
+/// `ticket` as the board shows it, at `rank` among `tickets`, every ticket listed.
+fn item(ticket: &Ticket, rank: usize, tickets: &[Ticket], members: &[Member]) -> Item {
     let link = |key: &str, kind| Link {
         key: key.to_owned(),
         kind,
@@ -187,6 +221,7 @@ fn item(ticket: &Ticket, tickets: &[Ticket], members: &[Member]) -> Item {
         status: ticket.status.clone(),
         resolution: ticket.resolution.clone(),
         state: state(ticket),
+        rank,
         description: ticket.description.clone(),
         design: ticket.design.clone(),
         completion_criterion: ticket.completion_criterion.clone(),

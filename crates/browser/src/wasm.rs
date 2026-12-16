@@ -75,9 +75,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use js_sys::{Function, Promise, Reflect, JSON};
-use nexus_flow_facade::{
-    CaughtUpError, Engine, Error, Invited, RelayError, SpaceId, TicketError, TicketQuery,
-};
+use nexus_flow_facade::{CaughtUpError, Engine, Error, Invited, RelayError, SpaceId};
 use serde::Serialize;
 use tokio::sync::Mutex;
 use wasm_bindgen::prelude::*;
@@ -86,7 +84,7 @@ use wasm_bindgen_futures::{future_to_promise, JsFuture};
 
 mod pairing;
 
-use crate::{board, failure, other, relay_url, spaces, Board, Failure, Held, Turns};
+use crate::{failure, other, read, relay_url, spaces, Board, Failure, Held, Turns};
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
 const TURN: Duration = Duration::from_millis(250);
@@ -160,12 +158,8 @@ struct Inner {
 impl Inner {
     /// The board of the engine's space; empty before a sync caught up with it.
     async fn board(&self, space: SpaceId) -> Result<Board, JsValue> {
-        let empty = Board {
-            projects: Vec::new(),
-            unassigned: Vec::new(),
-        };
         match *self.space.borrow() {
-            None => return Ok(empty),
+            None => return Ok(Board::default()),
             Some(read) if read != space => {
                 return Err(rejected(other(
                     "this engine reads one space, the first it synced; open another engine for another space",
@@ -175,17 +169,7 @@ impl Inner {
         }
         let guard = self.engine.lock().await;
         let engine = guard.as_ref().ok_or_else(closed)?;
-        let query = TicketQuery {
-            details: true,
-            ..TicketQuery::default()
-        };
-        let tickets = match engine.tickets(query).await {
-            Ok(page) => page.items,
-            Err(Error::Ticket(TicketError::NotHeld { .. })) => return Ok(empty),
-            Err(error) => return Err(rejected(failure(&error))),
-        };
-        let members = engine.members().await.map_err(|e| rejected(failure(&e)))?;
-        Ok(board(tickets, &members))
+        read(engine).await.map_err(|e| rejected(failure(&e)))
     }
 
     /// The spaces the database holds, each with the relay the engine syncs through.
@@ -275,13 +259,16 @@ export interface SyncStatus {
   errorTurns: number;
 }
 
-/** What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no listed epic. */
+/**
+ * What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no
+ * listed epic, each in the `next` order, as `nxs ticket list --sort rank` gives it.
+ */
 export interface Board {
   projects: Project[];
   unassigned: TicketItem[];
 }
 
-/** An epic, with its child tickets. */
+/** An epic, with its child tickets in the `next` order. */
 export interface Project {
   id: string;
   key: string;
@@ -302,6 +289,13 @@ export interface TicketItem {
   resolution?: "done" | "canceled" | "replaced";
   /** Where it stands, read from the store's derived state. */
   state: "in_progress" | "on_main" | "done" | "canceled" | "replaced" | "blocked" | "deferred" | "ready" | "open";
+  /**
+   * Its position in the `next` order, as `nxs ticket list --sort rank` lists every unarchived
+   * ticket of the space, 0 first: status (claimed work first), the goal in focus, priority (unset
+   * after P4), type, due date, key. It counts across the whole space, epics included, so it sorts
+   * the tickets of several projects into one lane; within a project it rises but can skip.
+   */
+  rank: number;
   /** Markdown. */
   description: string;
   design: string;
@@ -504,7 +498,10 @@ impl BrowserEngine {
 
     /// The tickets of the space `spaceId`: `{ projects: [{ id, key, title, tickets }],
     /// unassigned }`, each ticket a `TicketItem` with the fields manufakt.io's board shows;
-    /// empty before a sync caught up with it.
+    /// empty before a sync caught up with it. The projects, each project's tickets and the
+    /// unassigned ones are in the `next` order, as `nxs ticket list --sort rank` gives it (status,
+    /// claimed work first; the goal in focus; priority, an unset one after P4; type; due date;
+    /// key), and each ticket's `rank` is its position in that order across the space, 0 first.
     #[wasm_bindgen(unchecked_return_type = "Promise<Board>")]
     pub fn tickets(&self, space: String) -> Promise {
         let inner = Rc::clone(&self.inner);
