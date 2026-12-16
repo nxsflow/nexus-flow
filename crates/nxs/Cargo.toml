@@ -44,6 +44,10 @@ url = "2"
 base64 = "0.22"
 getrandom = "0.4"
 keyring-core = { version = "=1.0.1", default-features = false }
+# The key a session's device-code sign-in is bound to (DPoP, RFC 9449; NXS-539): ring draws the
+# ES256 key pair and signs each proof. It is the version rustls already resolves, so the lockfile
+# gains only an edge.
+ring = "0.17"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "=1.0.2", default-features = false, features = ["keychain"] }

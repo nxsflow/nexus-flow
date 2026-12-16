@@ -82,8 +82,10 @@ pub struct Status {
     /// the last renewal of its relay token recorded; `null` on a member that does not sync
     /// through manufakt.io's relay (NXS-403).
     sign_in: Option<&'static str>,
-    /// When a session's sign-in to manufakt.io ends, in RFC 3339 UTC: `nxs`'s estimate, 12 hours
-    /// after the person confirmed it; `null` on a device and on a session not signed in (RFC 0011).
+    /// When a session's sign-in to manufakt.io ends, in RFC 3339 UTC: `nxs`'s estimate, 7 days
+    /// after the confirmation or the last refresh and at most 30 days after the confirmation;
+    /// `null` on a device and on a session not signed in (RFC 0011; RFC 0012, "Long-running
+    /// sessions").
     signed_in_until: Option<String>,
     /// How the member's last call of manufakt.io's `relayApi.admission` ended, which `nxs` asks
     /// for a new space the relay does not admit; `None` on a member that does not sync through
