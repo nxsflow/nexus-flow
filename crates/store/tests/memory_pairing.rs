@@ -172,3 +172,95 @@ fn a_wait_for_an_identity_that_is_no_identity_is_refused() {
         "{refused:?}"
     );
 }
+
+/// The open requests `following` shows, once one arrived within 30 seconds.
+async fn arrived(opened: &Opened) -> Vec<memory_pairing::Incoming> {
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let open = memory_pairing::open_requests(opened).expect("the device lists its requests");
+        if !open.is_empty() || std::time::Instant::now() >= until {
+            return open;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[test]
+fn a_request_accepted_with_its_two_words_pairs_the_browser_into_the_account() {
+    let base = scratch("memory-pairing-words");
+    let device = Device::new(&base);
+    let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+
+    on_runtime(async {
+        let request = memory_pairing::request_pairing(&browser, &device.identity)
+            .await
+            .expect("the browser asks the account");
+        assert_eq!(request.words().len(), 32, "the request shows its 32 words");
+        assert!(!request.until().is_empty());
+        let opened = device.opened();
+        let _following = memory_pairing::follow(&opened)
+            .await
+            .expect("the device follows its mailbox");
+        let open = arrived(&opened).await;
+        assert_eq!(open.len(), 1, "the browser's request arrived");
+        let incoming = &open[0];
+        assert_eq!(incoming.kind(), "device");
+        assert_eq!(incoming.fingerprint(), request.fingerprint());
+        let [first, second] = incoming.challenge();
+        let wrong = incoming.accept(["wrong", "words"]).await;
+        assert!(
+            matches!(wrong, Err(PairingError::Invalid { .. })),
+            "wrong words are refused: {wrong:?}"
+        );
+        let words = request.words();
+        incoming
+            .accept([&words[first - 1], &words[second - 1]])
+            .await
+            .expect("the person typed the two words");
+        request.completed().await.expect("the request completes");
+    });
+    assert_eq!(
+        members::account_identity(&browser).as_deref(),
+        Some(device.identity.as_str()),
+        "the browser is a device of the person's account"
+    );
+    drop(browser);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_declined_request_rejects_as_declined() {
+    let base = scratch("memory-pairing-declined");
+    let device = Device::new(&base);
+    let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+
+    on_runtime(async {
+        let request = memory_pairing::request_pairing(&browser, &device.identity)
+            .await
+            .unwrap();
+        let opened = device.opened();
+        let _following = memory_pairing::follow(&opened).await.unwrap();
+        let open = arrived(&opened).await;
+        open[0].decline().await.expect("the device declines");
+        let declined = request.completed().await;
+        assert!(
+            matches!(declined, Err(PairingError::Declined)),
+            "{declined:?}"
+        );
+    });
+    assert_eq!(members::account_identity(&browser), None);
+    drop(browser);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_database_waiting_to_be_paired_follows_no_mailbox() {
+    let browser =
+        block_on(memory_pairing::open(token_relay("ws://127.0.0.1:9".to_owned()))).unwrap();
+    let refused = on_runtime(memory_pairing::follow(&browser));
+    assert!(
+        matches!(refused, Err(PairingError::NotAllowed { .. })),
+        "{:?}",
+        refused.map(|_| ())
+    );
+}
