@@ -45,3 +45,34 @@ fn pairing_a_text_that_is_no_invitation_is_refused_as_invalid() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn a_request_for_no_identity_is_refused_as_invalid() {
+    let engine = block_on(Engine::open_for_pairing_in_memory(nowhere)).unwrap();
+    let refused = block_on(engine.request_account_pairing("not hex"));
+    assert!(
+        matches!(
+            refused,
+            Err(Error::RelayPairing(PairingError::Invalid { .. }))
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_engine_waiting_to_be_paired_follows_no_mailbox() {
+    let engine = block_on(Engine::open_for_pairing_in_memory(nowhere)).unwrap();
+    let refused = block_on(engine.follow_account_requests());
+    assert!(
+        matches!(
+            refused,
+            Err(Error::RelayPairing(PairingError::NotAllowed { .. }))
+        ),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    assert!(matches!(
+        engine.account_requests(),
+        Err(Error::RelayPairing(PairingError::NotAllowed { .. }))
+    ));
+}
