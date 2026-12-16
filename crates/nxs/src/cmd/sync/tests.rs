@@ -31,6 +31,7 @@ fn status(unconfirmed: u64, refused: Vec<Refused>) -> Status {
         refused,
         genesis: None,
         warning: None,
+        setup: None,
     }
 }
 
@@ -101,6 +102,7 @@ fn without_a_relay_it_is_an_island_dimmed() {
         refused: Vec::new(),
         genesis: None,
         warning: None,
+        setup: None,
     };
 
     let screen = island.pretty(&style(false, false));
