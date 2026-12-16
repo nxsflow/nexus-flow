@@ -11,10 +11,15 @@
 //!
 //! [git]
 //! base = "main"                             # optional, main when unset
+//!
+//! [sync]
+//! stage = "staging"                         # optional; the manufakt.io stage (RFC 0012)
 //! ```
 //!
 //! Only format 1 is read: another format is refused, never guessed at, and so is a key format 1
-//! does not know. Writing creates the file and never overwrites one that is already there.
+//! does not know. Writing creates the file and never overwrites one that is already there; the
+//! sync setup appends `[sync] stage` to a file that names no stage, and never changes one it names
+//! (RFC 0012, "Where the choice is stored").
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
@@ -47,7 +52,7 @@ pub enum Problem {
     Empty { key: &'static str },
     /// A key that holds a string holds something else.
     NotAString { key: &'static str },
-    /// `space` or `git` is not a table.
+    /// `space`, `git` or `sync` is not a table.
     NotATable { key: &'static str },
     /// A key format 1 does not know.
     UnknownKey { key: String },
@@ -111,6 +116,9 @@ pub struct Config {
     pub coordination: Option<String>,
     /// The team's base branch, which "on main" is checked against.
     pub base: String,
+    /// The manufakt.io stage the repository's members sign in to, such as `staging`; a stage name,
+    /// never a URL (RFC 0012, "Where the choice is stored").
+    pub stage: Option<String>,
 }
 
 impl Config {
@@ -120,6 +128,7 @@ impl Config {
             repository: repository.into(),
             coordination: None,
             base: DEFAULT_BASE.to_owned(),
+            stage: None,
         }
     }
 
@@ -158,7 +167,44 @@ impl Config {
             text.push_str(&format!("coordination = {}\n", quote(coordination)));
         }
         text.push_str(&format!("\n[git]\nbase = {}\n", quote(&self.base)));
+        if let Some(stage) = &self.stage {
+            text.push_str(&format!("\n[sync]\nstage = {}\n", quote(stage)));
+        }
         text
+    }
+
+    /// Appends `[sync] stage = <stage>` to the root's `nexus-flow.toml` when it names no stage yet,
+    /// leaving every byte already there as it was; whether it wrote. A stage the file names
+    /// already is never overwritten, whichever it is (GENESIS.md: never overwrite a team's
+    /// configuration).
+    pub fn write_stage(root: &RepoRoot, stage: &str) -> Result<bool, ConfigError> {
+        let file = root.config_file();
+        let error = |problem| ConfigError {
+            file: file.clone(),
+            problem,
+        };
+        let text = fs::read_to_string(&file).map_err(|e| error(io_problem(&e)))?;
+        let config = Self::parse(&text, &file)?;
+        if config.stage.is_some() {
+            return Ok(false);
+        }
+        let quoted = Value::String(stage.to_owned()).to_string();
+        let separator = match text.ends_with('\n') {
+            true => "",
+            false => "\n",
+        };
+        let edited = format!("{text}{separator}\n[sync]\nstage = {quoted}\n");
+        let expected = Config {
+            stage: Some(stage.to_owned()),
+            ..config
+        };
+        if Self::parse(&edited, &file).ok() != Some(expected) {
+            return Err(error(Problem::UnknownKey {
+                key: "sync".to_owned(),
+            }));
+        }
+        fs::write(&file, edited).map_err(|e| error(io_problem(&e)))?;
+        Ok(true)
     }
 
     /// Writes `nexus-flow.toml` into `dir`, which must not hold one yet. A file that is already
@@ -194,9 +240,13 @@ impl Config {
                 })
             }
         }
-        only_keys(table, "", &["format", "space", "git"])?;
+        only_keys(table, "", &["format", "space", "git", "sync"])?;
         let space = subtable(table, "space")?;
         let git = subtable(table, "git")?;
+        let sync = subtable(table, "sync")?;
+        if let Some(sync) = sync {
+            only_keys(sync, "sync.", &["stage"])?;
+        }
         if let Some(space) = space {
             only_keys(space, "space.", &["repository", "coordination"])?;
         }
@@ -210,10 +260,12 @@ impl Config {
             })?;
         let coordination = string(space, "coordination", "space.coordination")?;
         let base = string(git, "base", "git.base")?.unwrap_or_else(|| DEFAULT_BASE.to_owned());
+        let stage = string(sync, "stage", "sync.stage")?;
         Ok(Config {
             repository,
             coordination,
             base,
+            stage,
         })
     }
 }

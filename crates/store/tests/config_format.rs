@@ -39,6 +39,7 @@ fn the_documented_example_round_trips() {
             repository: "sp_repository_0001".into(),
             coordination: Some("sp_coordination_0002".into()),
             base: "main".into(),
+            stage: None,
         }
     );
     assert_eq!(parse(&config.to_toml()), Ok(config));
@@ -52,6 +53,7 @@ fn every_config_round_trips_through_its_text() {
             repository: "sp \"quoted\" \\ id".into(),
             coordination: Some("sp_coord".into()),
             base: "v2".into(),
+            stage: None,
         },
     ] {
         let text = config.to_toml();
@@ -141,8 +143,10 @@ fn an_unknown_key_is_refused_not_ignored() {
         Problem::NotATable { key: "space" }
     );
     assert_eq!(
-        problem("format = 1\n[space]\nrepository = \"sp\"\n[sync]\n"),
-        Problem::UnknownKey { key: "sync".into() }
+        problem("format = 1\n[space]\nrepository = \"sp\"\n[relay]\n"),
+        Problem::UnknownKey {
+            key: "relay".into()
+        }
     );
 }
 
