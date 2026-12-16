@@ -682,12 +682,14 @@ jobs:
 
           bindir="$(dirname "$BIN")"
           # v2's `nxs` is the only binary; v2 ships no relay (NXS-195) and no persona links.
-          for bin in nxs; do
-            # Hardened runtime (--options runtime) + secure timestamp are notarization
-            # prerequisites; --force re-signs cleanly if a prior ad-hoc sig exists.
-            codesign --force --timestamp --options runtime --sign "$identity" "$bindir/$bin"
-            codesign --verify --deep --strict --verbose=2 "$bindir/$bin"
-          done
+          # Hardened runtime (--options runtime) + secure timestamp are notarization
+          # prerequisites; --force re-signs cleanly if a prior ad-hoc sig exists. The identifier
+          # is fixed and never changes (NXS-525): the macOS keychain opens nxs's device keys for
+          # a signed update only while its identifier and team stay the same, and without `-i`
+          # codesign would take the identifier from the file name.
+          codesign --force --timestamp --options runtime -i com.nxsflow.nxs --sign "$identity" "$bindir/nxs"
+          codesign --verify --deep --strict --verbose=2 "$bindir/nxs"
+          .github/scripts/codesign-identifier.sh "$bindir/nxs" com.nxsflow.nxs
 
           # notarytool needs a zip/pkg/dmg as the upload vehicle (you cannot submit a bare
           # Mach-O). This zip is ONLY the submission carrier — it is never shipped; the
@@ -733,7 +735,7 @@ jobs:
           # deterministic, but a bare CLI binary cannot be stapled — the §5.3 design decision.)
           echo "--- codesign authority (for the record) ---"
           codesign --display --verbose=4 "$bindir/nxs" 2>&1 \
-            | grep -iE "Authority|TeamIdentifier|Timestamp=|Runtime|flags" || true
+            | grep -iE "^Identifier=|Authority|TeamIdentifier|Timestamp=|Runtime|flags" || true
           echo "--- spctl --assess (informational; un-stapled standalone CLI) ---"
           spctl --assess --type exec --verbose=2 "$bindir/nxs" 2>&1 \
             || echo "note: spctl exec assessment is not a reliable signal for an un-stapled standalone CLI; notarization is proven by the Accepted verdict above."

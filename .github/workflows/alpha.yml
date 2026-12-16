@@ -392,8 +392,10 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/{print $2; exit}')"
           [ -n "$identity" ] || { echo "::error::no 'Developer ID Application' identity in the imported certificate"; exit 1; }
-          codesign --force --timestamp --options runtime --sign "$identity" "$BIN"
+          # The identifier is fixed and never changes (NXS-525): see release.yml's signing step.
+          codesign --force --timestamp --options runtime -i com.nxsflow.nxs --sign "$identity" "$BIN"
           codesign --verify --strict --verbose=2 "$BIN"
+          .github/scripts/codesign-identifier.sh "$BIN" com.nxsflow.nxs
           mkdir "$work/notarize"
           cp "$BIN" "$work/notarize/nxs"
           ditto -c -k --keepParent "$work/notarize" "$work/notarize.zip"
