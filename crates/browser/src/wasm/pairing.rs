@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use js_sys::{Array, Promise};
 use nexus_flow_facade::{
-    AccountPairingRequest, AccountRequest, AccountRequestsFollowing, RelayWait,
+    AccountPairingRequest, AccountPairingWait, AccountRequest, AccountRequestsFollowing,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
@@ -195,7 +195,7 @@ impl BrowserEngine {
 #[wasm_bindgen]
 pub struct PairingWait {
     invitation: String,
-    wait: Rc<RelayWait>,
+    wait: Rc<AccountPairingWait>,
 }
 
 #[wasm_bindgen]
