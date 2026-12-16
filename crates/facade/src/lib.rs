@@ -62,8 +62,10 @@ pub use nexus_flow_store::device::{
     Admission, AdmissionOutcome, DeviceSettings, Manufaktio, NotARelayUrl, RelayUrl, SettingsError,
     SignIn,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use nexus_flow_store::device_join::RelayWait;
 pub use nexus_flow_store::device_join::{
-    DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining, RelayWait,
+    DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining,
 };
 pub use nexus_flow_store::genesis_text::{
     Copied as GenesisCopied, Genesis, GenesisFile, GenesisSpace, GenesisTextError,

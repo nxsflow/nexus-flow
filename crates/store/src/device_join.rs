@@ -314,13 +314,16 @@ pub async fn pair_through_relay(
 
 /// This device's wait for an answer from an account through the relay, from [`wait_for_pairing`]:
 /// the wait runs on a thread with a Tokio runtime of its own, since the SDK's wait reads Tokio's
-/// timers, and dropping the handle withdraws it at the relay.
+/// timers, and dropping the handle withdraws it at the relay. Native only, like pm's wait on its
+/// request (`crate::session`): the browser waits through the browser package.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct RelayWait {
     /// What became of the wait: `Err(None)` once it was withdrawn.
     done: tokio::sync::oneshot::Receiver<Result<(), Option<SdkError>>>,
     _cancel: tokio::sync::oneshot::Sender<()>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl fmt::Debug for RelayWait {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RelayWait").finish_non_exhaustive()
@@ -331,6 +334,7 @@ impl fmt::Debug for RelayWait {
 /// from the account `identity` (RFC 0012, "Leg 2: the pairing", `join=nxs`; NoCentralDB RFC 0019,
 /// "One scan, the answer through the mailbox"). It posts nothing to the mailbox. The wait is open
 /// at the relay when this returns.
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn wait_for_pairing(
     opened: &Opened,
     identity: &str,
@@ -377,6 +381,7 @@ pub async fn wait_for_pairing(
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl RelayWait {
     /// Waits until a device of the account paired this database and the pairing completed. A wait
     /// that lapsed or was withdrawn is [`DeviceJoinError::Expired`]; an answer not of the account
