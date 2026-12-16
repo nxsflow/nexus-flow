@@ -283,7 +283,7 @@ The owner chose (b) with the longer cap of (a): the grant's refresh is bound to 
 - **(c) A sign-in from the account.** pm proves to manufakt.io's backend with its NoCentralDB certificate that it is an agent of the person's account, and the backend gives it relay tokens and admissions without the broker. Costs: the backend checks NoCentralDB certificate chains, and learns of a removed agent only when NoCentralDB tells it, which it cannot read from the account space; revocation then means removing pm from the account (`nxs device remove`), which renews the account key, a heavy step for ending one session; the broker's list of agent sign-ins no longer shows pm.
 - **(d) As today.** The 12-hour cap stays, and pm asks the person before it ends. Costs: two confirmations a day per pm, and lanes that stop while the person is away.
 
-Under (a) and (b), a role session's grant stays bounded by pm's (CEN-75): it ends with pm's grant and with its revocation, and pm's 20 session grants keep their cap. `nxs sync --status` keeps `signed_in_until`, which then reads the end of the longer grant, and pm asks the person a day before it. Until central-infra ships the bridge or DPoP, RFC 0011's cap holds. Once decided, RFC 0011's "The 12-hour cap" and "Where the tokens live" change as a decided RFC changes (`docs/rfc/README.md`).
+Under (a) and (b), a role session's grant stays bounded by pm's (CEN-75): it ends with pm's grant and with its revocation, and pm's 20 session grants keep their cap. `nxs sync --status` keeps `signed_in_until`, which then reads the end of the longer grant, and pm asks the person a day before it. central-infra shipped both on 2026-12-16 (CEN-99): a sign-in without a proof lasts 7 days in all, one bound by DPoP 7 days of no use and 30 days in all. RFC 0011's "How long a sign-in lasts" and "Where the tokens live" now say so (NXS-539).
 
 ### What the browser package builds
 
@@ -361,7 +361,7 @@ Target date: Sunday, 2026-12-20, set by the owner on 2026-12-16 (NXS-529, `facto
 - **Re-homing gives the space a new id.** A `nexus-flow.toml` already pushed with the old id must be pushed again, and a space anyone else has seen is never re-homed.
 - **The first sync is all the setup runs.** Sync keeps running only where `nxs sync --watch` runs, as RFC 0001 has it.
 - **Prod does not exist yet.** A stable build offers it; until manufakt.io's prod is up, the setup there fails at the broker's discovery with `io`.
-- **Agent sessions sign in as RFC 0011 has it.** They keep its device code, and their default stage may come from `nexus-flow.toml`. How long their sign-in lasts changes once central-infra ships the 7-day bridge or DPoP ("Long-running sessions"); until then the 12-hour cap holds.
+- **Agent sessions sign in as RFC 0011 has it.** They keep its device code, and their default stage may come from `nexus-flow.toml`. How long their sign-in lasts is in "Long-running sessions": central-infra shipped DPoP for `nexus-flow-agent` (CEN-99, 2026-12-16), and RFC 0011 now has it.
 - **It does not design G5.** Short-lived access that pm grants and renews for its role sessions through ad-hoc spaces is goal G5, which the owner has not prioritised.
 
 ### Risks to test
@@ -404,3 +404,4 @@ The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5
 - 2026-12-16: the owner's decision that a session's access lasts as long as its container, and a new container is a new member (NXS-527), written into "Long-running sessions", in #530.
 - 2026-12-16: the form of the signed leg 2 messages (key, `v` and `dir`, parameter order, signed input, signature, check), which manufakt.io asked for, written into "Leg 2: the pairing", in #530.
 - 2026-12-16: decided by the owner's merge of #530, b5a02b2.
+- 2026-12-16: central-infra's DPoP and 7-day bridge (CEN-99) are live, and RFC 0011 carries the longer sign-in, noted in "Long-running sessions" and "Decisions" (NXS-539).
