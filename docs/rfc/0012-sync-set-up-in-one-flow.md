@@ -1,6 +1,6 @@
 # RFC 0012: Sync set up in one flow
 
-Status: Draft
+Status: Decided (2026-12-16)
 
 This RFC designs how a person sets up sync for a workspace in one guided flow: `nxs sync` offers the endpoint, opens manufakt.io's sign-in page, and ends with the local instance paired with the person's manufakt.io account and its spaces syncing, with no command beyond `nxs init` and `nxs sync` and no text copied between screens. It extends RFC 0001 ("Sync", "Pairing through the relay") and leaves RFC 0011 (agent sessions) as it is. It follows `factory/GENESIS.md`, principle 1 (the person confirms what acts for them) and principle 7 (every guarantee names its limits), and serves goal G4, which the owner made the most important goal on 2026-12-16. Once it is decided, coding tickets can build the flow in `nxs` and in the browser package, and manufakt.io (MAN-90) can build its side against the contract in "What manufakt.io builds".
 
@@ -403,3 +403,4 @@ The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5
 - 2026-12-16: the owner's answer to open question 6 (one confirmation, NXS-531) written into the text and "Decisions"; no question stays open, in #530.
 - 2026-12-16: the owner's decision that a session's access lasts as long as its container, and a new container is a new member (NXS-527), written into "Long-running sessions", in #530.
 - 2026-12-16: the form of the signed leg 2 messages (key, `v` and `dir`, parameter order, signed input, signature, check), which manufakt.io asked for, written into "Leg 2: the pairing", in #530.
+- 2026-12-16: decided by the owner's merge of #530, b5a02b2.
