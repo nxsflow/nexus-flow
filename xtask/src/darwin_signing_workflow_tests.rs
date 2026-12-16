@@ -98,12 +98,15 @@ fn run_check(display: &str, code: i32) -> (bool, String) {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
+    let answer = dir.path().join("display");
+    std::fs::write(&answer, format!("{display}\n")).unwrap();
     let fake = bin.join("codesign");
     std::fs::write(
         &fake,
         format!(
             "#!/usr/bin/env bash\n[ \"$1 $2\" = \"--display --verbose=4\" ] || exit 9\n\
-             printf '%s\\n' {display:?} >&2\nexit {code}\n"
+             cat '{}' >&2\nexit {code}\n",
+            answer.display()
         ),
     )
     .unwrap();
