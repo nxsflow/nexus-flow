@@ -251,7 +251,7 @@ The other fields are `nxs sync`'s, with their meaning unchanged. A later `nxs sy
 - **Another process on the machine** that sees the loopback gets a code without its verifier, public invitations, and messages it cannot forge without `mac`. A process that can read `nxs`'s memory, its key store or its folder holds the device itself; that is the device's protection, not the flow's (RFC 0001, "The local data on disk").
 - **The browser** is a device of the person's account, as RFC 0001 has it ("Members"), and an endpoint, not the middle: it holds the account's keys and the space keys like any other device.
 
-**What the flow never does.** It never sends a key, an invitation or an answer to a server in the clear; it never pairs a device on a URL alone (open question 6); it never takes an answer from another account than the one a device of the person holds; and it writes no token, code or key into a ticket, a decision, a log or the JSON it prints.
+**What the flow never does.** It never sends a key, an invitation or an answer to a server in the clear; it never pairs a device on a URL alone, but only after the person's one confirmation (decided by the owner, NXS-531, 2026-12-16); it never takes an answer from another account than the one a device of the person holds; and it writes no token, code or key into a ticket, a decision, a log or the JSON it prints.
 
 ### Long-running sessions
 
@@ -360,23 +360,18 @@ A browser that `nxs member add --role app --fingerprint` added before this RFC s
 
 ## Open questions
 
-Questions 1 to 5, 7 and 8 the owner answered on 2026-12-16 (NXS-531); the answers are written into the text above and listed under "Decisions". One question stays open, numbered as in NXS-531:
-
-6. **Does the page ask for a confirmation when the browser is already paired?**
-   - (a) Yes, once: "Connect nxs on `<host>` to this account?", after which nothing more is clicked (the owner's step 7 is the pairing with no further click).
-   - (b) No: a browser already signed in and paired goes from the URL to the pairing without a click.
-
-   Recommendation: (a). The person confirms what acts for them (GENESIS.md, principle 1), and a URL alone is not the person's confirmation.
+None. The owner answered them on 2026-12-16 (NXS-531), and the answers are written into the text above and listed under "Decisions".
 
 ## Decisions
 
-The owner answered open questions 1 to 5, 7 and 8 on 2026-12-16 in NXS-531, comment of 11:23 UTC: "1. (a) / 2. ja / 3. ja / 4. ich stimme zu / 5. ja / … / 7. ja / 8. (b) mit (a)".
+The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5, 7 and 8 in the comment of 11:23 UTC, "1. (a) / 2. ja / 3. ja / 4. ich stimme zu / 5. ja / … / 7. ja / 8. (b) mit (a)", and question 6, once pm had explained the flow, at 11:29 UTC: "Option (a) bei Frage 6".
 
 - **The path without a browser on the machine is part of G4** ("Without a browser on this machine"; question 1, "(a)"). Why: the owner's step 4 names the terminal without a browser, and the path reuses RFC 0001's pairing by words. *Not taken:* a ticket after G4, as manufakt.io preferred for 2026-12-20; the broker's device grant for `manufaktio-desktop`.
 - **`nxs sign-in` stays a verb** ("What becomes of `nxs sign-in` and `nxs member add`"; question 2, "ja"). Why: the person needs only `nxs sync`, scripts keep `nxs sign-in`, and RFC 0011's sessions keep their verbs. *Not taken:* an alias of the setup; removing it.
 - **The stage goes into `nexus-flow.toml` as `[sync] stage`** ("Where the choice is stored"; question 3, "ja"). Why: a stage name holds no secret and no private host, and it keeps a repository's members on one relay. *Not taken:* the stage only in `device.toml`.
 - **A released build keeps to its ring, and a build from source offers both stages** ("Which endpoints a build offers"; question 4, "ich stimme zu"). Why: the owner's rule holds for every released build, and a developer who builds from `main` still reaches staging. *Not taken:* the ring for source builds too; `--stage` taking any stage.
 - **The setup re-homes a space nobody else has seen** ("When the device already holds an account"; question 5, "ja"). Why: it keeps the owner's order of `nxs init` and `nxs sync`, and touches only such a space. *Not taken:* `nxs init` running the setup first; refusing with `conflict`.
+- **The page asks one confirmation before it pairs, even when the browser is already paired** ("Leg 1: the sign-in", "Leg 2: the pairing"; question 6, "Option (a) bei Frage 6"). The page shows "Connect nxs on `<host>` to this account?", and after that click nothing more is clicked when `nxs` joins, the owner's step 7. Why: the person confirms what acts for them (GENESIS.md, principle 1), and a URL alone is not the person's confirmation. *Not taken:* a browser already signed in and paired going from the URL to the pairing without a click.
 - **G4 is reached by the seven criteria as written** ("Goal G4: reached when"; question 7, "ja"), criterion 4 included, since question 1 is (a).
 - **A long-running session's grant is bound to a key of the session (DPoP) and lasts 7 days of no use and 30 days in all; a cap of 7 days in all bridges until DPoP ships, if it is not there by 2026-12-20** ("Long-running sessions"; question 8, "(b) mit (a)"). Why: it ends the twice-daily code and keeps a token that leaks without the key worthless, with revocation where it is today. *Not taken:* a sign-in from the account through pm's certificate; the 12-hour cap.
 
@@ -388,3 +383,4 @@ The owner answered open questions 1 to 5, 7 and 8 on 2026-12-16 in NXS-531, comm
 - 2026-12-16: manufakt.io's review and NoCentralDB's answers written in: the fragment kept in `sessionStorage`, the broker session's account, signup and consents in the flow, the browser's invitation handed over in a new tab while its wait runs, one tab per database, the SDK on wasm32 from 0.6.0-beta.2, risks to test (the relay stays `sync.<stage>.manufakt.io`, as RFC 0001 has it), the retired browser databases, and manufakt.io's preference on open question 1, in #530.
 - 2026-12-16: NoCentralDB's answers written in: an open wait is withdrawn (`wait.withdraw()`) when the new tab was blocked, on "Try again" and on `pagehide`; and "What it needs from NoCentralDB", in #530.
 - 2026-12-16: the owner's answers to open questions 1 to 5, 7 and 8 (NXS-531) written into the text and "Decisions"; question 6 stays open, in #530.
+- 2026-12-16: the owner's answer to open question 6 (one confirmation, NXS-531) written into the text and "Decisions"; no question stays open, in #530.
