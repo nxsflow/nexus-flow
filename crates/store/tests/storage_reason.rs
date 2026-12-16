@@ -31,7 +31,9 @@ fn a_storage_failure_says_what_the_sdk_said() {
         message: "the database is held by another tab".to_owned(),
     };
     assert!(
-        error.to_string().contains("the database is held by another tab"),
+        error
+            .to_string()
+            .contains("the database is held by another tab"),
         "{error}"
     );
 }

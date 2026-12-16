@@ -94,7 +94,7 @@ pub use nexus_flow_store::session::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_store::session::{PairingEvent, PairingRequested, PairingWaiting};
-pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, SyncMode};
+pub use nexus_flow_store::space::{DeviceKeys, InitError, InitReport, StorageReason, SyncMode};
 pub use nexus_flow_store::space_kind::{SpaceKind, WrongSpace};
 pub use nexus_flow_store::status::draft::{DraftGoal, DraftOptions, StatusDraft, Template};
 pub use nexus_flow_store::status::health::{Counts, Health, HealthBasis, Verdict};

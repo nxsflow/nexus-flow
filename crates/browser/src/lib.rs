@@ -12,7 +12,7 @@
 //! ([`Turns`], NXS-509). Every value comes from the seam; the state reads the derived state the store
 //! computed and computes none of its own.
 
-use nexus_flow_facade::{Behind, CaughtUpError, Error, SpaceId, Ticket};
+use nexus_flow_facade::{Behind, CaughtUpError, Error, InitError, SpaceId, StorageReason, Ticket};
 use serde::Serialize;
 
 #[cfg(target_arch = "wasm32")]
@@ -157,6 +157,10 @@ fn encode(text: &str) -> String {
 pub struct Failure {
     /// `pairing-refused` when the member is not, or no longer, a member of the space;
     /// `relay` when the relay cannot be used, its token could not be had, or a sync timed out;
+    /// for `openPersistent` (NXS-522), `storage-unavailable` when the browser offers no OPFS, as
+    /// a private window of Firefox or Safari, `storage-failed` when the database's storage failed,
+    /// most often because another tab holds it, and `storage-lost` when the browser dropped its
+    /// files while it kept its keys, so the device must be paired again under a new name;
     /// `other` for anything else.
     pub kind: &'static str,
     /// What went wrong, for a person; never a key.
@@ -169,6 +173,11 @@ pub fn failure(error: &Error) -> Failure {
         Error::CaughtUp(CaughtUpError::Removed { .. }) => "pairing-refused",
         Error::CaughtUp(CaughtUpError::Relay { .. } | CaughtUpError::TimedOut(_))
         | Error::Sync(_) => "relay",
+        Error::Open(InitError::Storage { reason, .. }) => match reason {
+            StorageReason::Unavailable => "storage-unavailable",
+            StorageReason::Failed => "storage-failed",
+            StorageReason::Lost => "storage-lost",
+        },
         _ => "other",
     };
     Failure {

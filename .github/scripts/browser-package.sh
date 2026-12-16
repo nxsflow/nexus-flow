@@ -52,7 +52,7 @@ assemble() { # <dir> <version>
     --argjson code "$(printf '%s\n' "${files[@]}" | jq -R . | jq -s .)" '{
       name: $name,
       version: $version,
-      description: "nexus-flow in the browser: a member database in memory in a Dedicated Worker, which syncs one space and reads its tickets.",
+      description: "nexus-flow in the browser: a member database in a Dedicated Worker, in memory or on OPFS, which syncs one space and reads its tickets.",
       keywords: ["nexus-flow", "wasm", "browser", "local-first"],
       homepage: "https://nxsflow.com/",
       bugs: "https://github.com/nxsflow/nexus-flow/issues",
@@ -75,14 +75,14 @@ assemble() { # <dir> <version>
 
 nexus-flow in the browser, built from the crate \`nexus-flow-browser\`
 ([crates/browser](https://github.com/nxsflow/nexus-flow/tree/main/crates/browser)) with
-\`wasm-bindgen --target web\`. It opens a member database in memory in a Dedicated Worker, syncs
-one space through a relay and reads its tickets, read-only.
+\`wasm-bindgen --target web\`. It opens a member database in a Dedicated Worker, syncs one space
+through a relay and reads its tickets, read-only.
 
 \`\`\`js
-import init, { openInMemory } from "$NAME";
+import init, { openPersistent } from "$NAME";
 
 await init();
-const engine = await openInMemory();
+const engine = await openPersistent("my-app"); // or openInMemory()
 const { invitation, fingerprint } = engine.invitation();
 // nxs member add <invitation> --role app --fingerprint <fingerprint>, on the person's device
 await engine.sync({ spaceId, relayUrl, relayToken: async () => token });
@@ -90,10 +90,18 @@ const board = await engine.tickets(spaceId);
 const spaces = await engine.spaces(); // [{ spaceId, relayUrl }]
 \`\`\`
 
+\`openPersistent(name)\` keeps the database on OPFS and its keys in IndexedDB, both under
+\`name\` (1 to 64 of \`a\`-\`z\`, \`0\`-\`9\`, \`-\` and \`_\`): after a reload the same name opens
+the same member with the spaces and tickets it holds, and needs no new pairing. It opens in one
+tab of the origin at a time: while one tab holds the database, an open in another rejects with
+\`kind: "storage-failed"\`, and \`close()\` gives it back. A browser without OPFS, as a private
+window of Firefox or Safari, rejects with \`storage-unavailable\`, and a database whose files
+the browser dropped with \`storage-lost\`: pair the device again under a new name. Nothing falls
+back to memory. \`openInMemory()\` keeps the database in memory: its keys and data go with the
+worker, and a reload needs a new pairing.
+
 \`spaces()\` lists the spaces the database holds, without the member's own account space, each
 with the relay URL the page last gave \`sync\` (without the token), or \`null\` before a sync.
-The database lives in memory: its keys and data go with the worker, and a reload needs a new
-pairing.
 
 \`SHA256SUMS\` holds the sha256 of every file of code and types in this package
 (\`sha256sum -c SHA256SUMS\`). Licensed under Apache-2.0.

@@ -414,6 +414,7 @@ fn open_kind(e: &InitError) -> Kind {
         InitError::KeyStoreUnavailable { .. } => Kind::NoKeyStore,
         InitError::Settings(_) => Kind::Validation,
         InitError::Database { .. } => Kind::Io,
+        InitError::Storage { .. } => Kind::Io,
         // NXS_SESSION names a session that is not running on this device: a setting nxs refuses.
         InitError::NoSession { .. } => Kind::Validation,
     }

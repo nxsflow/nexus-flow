@@ -416,8 +416,9 @@ async fn on_repository(
     open(member, ids, kinds, Some(checkout)).await
 }
 
-/// The database in memory `db` (`crate::memory`), syncing through `token`, open on no space yet
-/// and without a checkout: it has no data directory, no settings and no keys outside memory.
+/// The browser's database `db` (`crate::memory`), in memory or on OPFS, syncing through `token`,
+/// open on no space yet and without a checkout: it has no data directory and no settings, and its
+/// keys are the SDK's, in memory or in IndexedDB.
 pub(crate) fn in_memory(db: Db, token: TokenRelay) -> Opened {
     Opened {
         db,

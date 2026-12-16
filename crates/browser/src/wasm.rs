@@ -3,6 +3,7 @@
 //!
 //! ```ts
 //! openInMemory(): Promise<BrowserEngine>
+//! openPersistent(name: string): Promise<BrowserEngine>
 //! engine.invitation(): { invitation: string; fingerprint: string }
 //! engine.sync({ spaceId, relayUrl, relayToken: () => Promise<string>, onStatus?: (status) => void }): Promise<void>
 //! engine.tickets(spaceId): Promise<{ projects: { id, key, title, tickets }[]; unassigned }>
@@ -11,7 +12,16 @@
 //! engine.close(): Promise<void>
 //! ```
 //!
-//! A promise rejects with `{ kind: "pairing-refused" | "relay" | "other", message }`.
+//! A promise rejects with `{ kind, message }`, `kind` one of `pairing-refused`, `relay`,
+//! `storage-unavailable`, `storage-failed`, `storage-lost` or `other` ([`crate::Failure`]).
+//!
+//! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
+//! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it
+//! holds, so the page syncs again without a new pairing. A name is 1 to 64 of `a`-`z`, `0`-`9`,
+//! `-` and `_`. One tab of the origin at a time: while one worker holds the database, an open in
+//! another tab rejects with `storage-failed`, and `close()` gives it back. A browser without OPFS
+//! rejects with `storage-unavailable`, and a database whose files the browser dropped with
+//! `storage-lost`; nothing falls back to memory.
 //!
 //! An engine reads one space: the first it syncs. `sync` waits for the membership to arrive,
 //! then until the space is caught up; it takes the engine in short turns, so a `tickets` call
@@ -247,25 +257,25 @@ export interface SyncOptions {
 }
 "#;
 
-/// A member database in memory, open in this worker.
+/// A member database, in memory or on OPFS, open in this worker.
 #[wasm_bindgen]
 pub struct BrowserEngine {
     inner: Rc<Inner>,
 }
 
-/// Opens a member database in memory with a fresh identity, whose keys stay in memory only.
-#[wasm_bindgen(js_name = openInMemory)]
-pub async fn open_in_memory() -> Result<BrowserEngine, JsValue> {
-    let id = NEXT.with(|n| {
+/// The number of the next engine this worker opens.
+fn next_id() -> u32 {
+    NEXT.with(|n| {
         let id = n.get();
         n.set(id.wrapping_add(1));
         id
-    });
-    let engine = Engine::open_in_memory(move || url_of(id))
-        .await
-        .map_err(|e| rejected(failure(&e)))?;
+    })
+}
+
+/// The binding of the engine `engine`, opened as number `id`.
+async fn bound(id: u32, engine: Engine) -> BrowserEngine {
     let invited = engine.invitation().await;
-    Ok(BrowserEngine {
+    BrowserEngine {
         inner: Rc::new(Inner {
             id,
             engine: Mutex::new(Some(engine)),
@@ -275,7 +285,31 @@ pub async fn open_in_memory() -> Result<BrowserEngine, JsValue> {
             listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(0),
         }),
-    })
+    }
+}
+
+/// Opens a member database in memory with a fresh identity, whose keys stay in memory only.
+#[wasm_bindgen(js_name = openInMemory)]
+pub async fn open_in_memory() -> Result<BrowserEngine, JsValue> {
+    let id = next_id();
+    let engine = Engine::open_in_memory(move || url_of(id))
+        .await
+        .map_err(|e| rejected(failure(&e)))?;
+    Ok(bound(id, engine).await)
+}
+
+/// Opens the member database `name` in this browser (NXS-522): on OPFS, with its keys in
+/// IndexedDB, so a reload opens the same member with the spaces and tickets it holds, and needs
+/// no new pairing; a name not opened before is a new database with a fresh identity. One tab of
+/// the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or `storage-lost`,
+/// and never falls back to memory.
+#[wasm_bindgen(js_name = openPersistent)]
+pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
+    let id = next_id();
+    let engine = Engine::open_browser(&name, move || url_of(id))
+        .await
+        .map_err(|e| rejected(failure(&e)))?;
+    Ok(bound(id, engine).await)
 }
 
 fn field(options: &JsValue, name: &str) -> Result<JsValue, JsValue> {
@@ -369,7 +403,8 @@ impl BrowserEngine {
         unsubscribe.into_js_value().unchecked_into()
     }
 
-    /// Closes the database: its keys and data go with it.
+    /// Closes the database. One in memory takes its keys and data with it; a persistent one keeps
+    /// them, and its storage is free for the next open.
     pub fn close(&self) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
