@@ -510,6 +510,27 @@ impl Engine {
         Ok(Engine { opened, data: None })
     }
 
+    /// Opens the database `name` in this browser (NXS-522), for manufakt.io's web app: on OPFS,
+    /// with its keys in IndexedDB under the same name, so a reload opens the same member, with
+    /// the spaces it holds and their tickets, and needs no new pairing. A name not opened before
+    /// is a new database with a fresh member and account, which a person adds as
+    /// [`Engine::open_in_memory`]'s. It syncs as [`Engine::open_in_memory`] does, through the
+    /// relay `url` gives. NoCentralDB opens it in a Dedicated Worker, in one tab of the origin at
+    /// a time, and refuses a name of other than 1 to 64 of `a`-`z`, `0`-`9`, `-` and `_`; a
+    /// browser without OPFS, storage another tab holds and files the browser dropped are each
+    /// [`InitError::Storage`] with its [`StorageReason`](crate::StorageReason), and nothing falls
+    /// back to memory. Dropping the engine gives the storage back.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn open_browser<U, UF>(name: &str, url: U) -> Result<Self, Error>
+    where
+        U: Fn() -> UF + Send + Sync + 'static,
+        UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+    {
+        let relay = TokenRelay::new(url, |_identity| async { Err(RelayError::Unavailable) });
+        let opened = memory::open_browser(name, relay).await?;
+        Ok(Engine { opened, data: None })
+    }
+
     /// The invitation of the engine's member and its account's fingerprint, which a person passes
     /// to `nxs member add --fingerprint` together.
     pub async fn invitation(&self) -> Invited {

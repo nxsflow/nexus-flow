@@ -92,6 +92,20 @@ pub async fn open(relay: TokenRelay) -> Result<Opened, InitError> {
     Ok(opened::in_memory(db, relay))
 }
 
+/// Opens the database `name` in this browser (NXS-522): on OPFS, with its keys in IndexedDB under
+/// the same name, so a reload opens the same member and the spaces it holds; a name not opened
+/// before is a new database with a fresh member and account. It syncs through `relay` once
+/// [`caught_up`] resumes it, and is open on no space. The SDK opens it in a Dedicated Worker, in
+/// one tab of the origin at a time; a browser without OPFS, storage another tab holds and files
+/// the browser dropped are each an [`InitError::Storage`], and nothing falls back to memory.
+#[cfg(target_arch = "wasm32")]
+pub async fn open_browser(name: &str, relay: TokenRelay) -> Result<Opened, InitError> {
+    let options = relay.options(OpenOptions::new(model::LOCK).browser(name));
+    let db = Db::open(options).await?;
+    db.sync().pause().await;
+    Ok(opened::in_memory(db, relay))
+}
+
 /// The invitation of `opened`'s member and its account's fingerprint.
 pub async fn invitation(opened: &Opened) -> Invited {
     let invitation = opened.db().invitation().await;

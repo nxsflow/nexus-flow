@@ -83,8 +83,39 @@ pub enum InitError {
     Settings(SettingsError),
     /// NoCentralDB refused to open the database or to create the space.
     Database { message: String },
+    /// The database's storage could not be used, for `reason` (NXS-522); `message` is what
+    /// NoCentralDB said.
+    Storage {
+        reason: StorageReason,
+        message: String,
+    },
     /// The session a command runs as is not running: its folder holds no database and keys.
     NoSession { session: SessionId, folder: PathBuf },
+}
+
+/// Why a database's storage could not be used (NXS-522), from NoCentralDB's error code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageReason {
+    /// The browser offers no OPFS, as a private window of Firefox or Safari: nothing was opened
+    /// and nothing created (`StorageUnavailable`).
+    Unavailable,
+    /// The storage failed. In a browser that is most often another tab of the origin holding the
+    /// database: the SDK opens a browser database in one tab at a time (`StorageFailed`).
+    Failed,
+    /// The browser dropped the database's files while it kept its keys: nothing opens, and the
+    /// device is paired again under a new database (`StorageLost`).
+    Lost,
+}
+
+/// The storage reason of NoCentralDB's error code `code`; `None` for a code that is no storage
+/// failure.
+pub fn storage_reason(code: ErrorCode) -> Option<StorageReason> {
+    match code {
+        ErrorCode::StorageUnavailable => Some(StorageReason::Unavailable),
+        ErrorCode::StorageFailed => Some(StorageReason::Failed),
+        ErrorCode::StorageLost => Some(StorageReason::Lost),
+        _ => None,
+    }
 }
 
 /// Whether an open database may reach the relay.
@@ -117,6 +148,9 @@ impl fmt::Display for InitError {
             InitError::Settings(e) => e.fmt(f),
             InitError::Database { message } => {
                 write!(f, "the device's database: {message}")
+            }
+            InitError::Storage { message, .. } => {
+                write!(f, "the database's storage: {message}")
             }
             InitError::NoSession { session, folder } => write!(
                 f,
@@ -153,8 +187,14 @@ impl From<nocentraldb::Error> for InitError {
             ErrorCode::KeyStoreUnavailable => InitError::KeyStoreUnavailable {
                 reason: key_store_reason(&e.to_string()),
             },
-            _ => InitError::Database {
-                message: e.to_string(),
+            code => match storage_reason(code) {
+                Some(reason) => InitError::Storage {
+                    reason,
+                    message: e.to_string(),
+                },
+                None => InitError::Database {
+                    message: e.to_string(),
+                },
             },
         }
     }

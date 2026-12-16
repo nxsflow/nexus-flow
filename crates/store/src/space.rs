@@ -28,7 +28,7 @@ use crate::space_marker;
 
 pub mod v1_markers;
 
-pub use crate::open::{DeviceKeys, InitError};
+pub use crate::open::{storage_reason, DeviceKeys, InitError, StorageReason};
 
 /// v1's workspace folder at the repository's root.
 const V1_WORKSPACE: &str = ".nxs";

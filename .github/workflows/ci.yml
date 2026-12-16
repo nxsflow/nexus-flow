@@ -766,6 +766,11 @@ jobs:
           node-version: "22"
       - name: Smoke test of the web package under Node
         run: node crates/browser/smoke.mjs target/browser-pkg
+      # The persistent open on OPFS (NXS-522), in the Chrome the runner image ships: Dedicated
+      # Workers open a database by name, a second one is refused while the first holds it, and
+      # after a close a new worker, as at a reload, gets the same member (`crates/browser/persistent.mjs`).
+      - name: Persistent open of the web package in headless Chrome
+        run: node crates/browser/persistent.mjs target/browser-pkg
       # The built package for manufakt.io, which pins a commit and takes the package from this
       # run instead of building it itself; the checksums are in the log and in the artifact.
       - name: Checksums of the web package
