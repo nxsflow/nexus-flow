@@ -26,6 +26,24 @@ const noIdentity = await engine
   .then(() => null, (e) => e);
 assert.equal(noIdentity?.kind, "invalid", `no identity: ${JSON.stringify(noIdentity)}`);
 
+// The two-words path and the pairing of another device (NXS-535): a request for no identity and
+// an invitation that is none are refused before anything reaches the relay, and an engine of an
+// account follows its mailbox, where nothing waits yet.
+const relay = { relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" };
+const noRequest = await engine
+  .requestPairing({ identity: "not hex", ...relay })
+  .then(() => null, (e) => e);
+assert.equal(noRequest?.kind, "invalid", `a request for no identity: ${JSON.stringify(noRequest)}`);
+const noInvitation = await engine
+  .pairThroughRelay({ invitation: "no invitation", ...relay })
+  .then(() => null, (e) => e);
+assert.equal(noInvitation?.kind, "invalid", `no invitation: ${JSON.stringify(noInvitation)}`);
+const requests = await engine.pairingRequests(relay);
+assert.deepEqual(await requests.open(), [], "no request waits");
+requests.close();
+const closedRequests = await requests.open().then(() => null, (e) => e);
+assert.equal(closedRequests?.kind, "other", "closed requests list nothing");
+
 const board = await engine.tickets("00112233445566778899aabbccddeeff");
 assert.deepEqual(board, { projects: [], unassigned: [] }, "nothing before a sync");
 
