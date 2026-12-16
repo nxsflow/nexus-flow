@@ -75,9 +75,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use js_sys::{Function, Promise, Reflect, JSON};
-use nexus_flow_facade::{
-    CaughtUpError, Engine, Error, Invited, RelayError, SpaceId, TicketError, TicketQuery,
-};
+use nexus_flow_facade::{CaughtUpError, Engine, Error, Invited, RelayError, SpaceId};
 use serde::Serialize;
 use tokio::sync::Mutex;
 use wasm_bindgen::prelude::*;
@@ -86,7 +84,7 @@ use wasm_bindgen_futures::{future_to_promise, JsFuture};
 
 mod pairing;
 
-use crate::{board, failure, other, relay_url, spaces, Board, Failure, Held, Turns};
+use crate::{failure, other, read, relay_url, spaces, Board, Failure, Held, Turns};
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
 const TURN: Duration = Duration::from_millis(250);
@@ -160,12 +158,8 @@ struct Inner {
 impl Inner {
     /// The board of the engine's space; empty before a sync caught up with it.
     async fn board(&self, space: SpaceId) -> Result<Board, JsValue> {
-        let empty = Board {
-            projects: Vec::new(),
-            unassigned: Vec::new(),
-        };
         match *self.space.borrow() {
-            None => return Ok(empty),
+            None => return Ok(Board::default()),
             Some(read) if read != space => {
                 return Err(rejected(other(
                     "this engine reads one space, the first it synced; open another engine for another space",
@@ -175,17 +169,7 @@ impl Inner {
         }
         let guard = self.engine.lock().await;
         let engine = guard.as_ref().ok_or_else(closed)?;
-        let query = TicketQuery {
-            details: true,
-            ..TicketQuery::default()
-        };
-        let tickets = match engine.tickets(query).await {
-            Ok(page) => page.items,
-            Err(Error::Ticket(TicketError::NotHeld { .. })) => return Ok(empty),
-            Err(error) => return Err(rejected(failure(&error))),
-        };
-        let members = engine.members().await.map_err(|e| rejected(failure(&e)))?;
-        Ok(board(tickets, &members))
+        read(engine).await.map_err(|e| rejected(failure(&e)))
     }
 
     /// The spaces the database holds, each with the relay the engine syncs through.

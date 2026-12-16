@@ -14,8 +14,8 @@
 //! computed and computes none of its own.
 
 use nexus_flow_facade::{
-    Behind, CaughtUpError, Error, Holder, InitError, Member, PairingError, SpaceId, StorageReason,
-    Ticket,
+    Behind, CaughtUpError, Engine, Error, Holder, InitError, Member, PairingError, SpaceId,
+    StorageReason, Ticket, TicketError, TicketQuery,
 };
 use serde::Serialize;
 
@@ -24,7 +24,7 @@ mod wasm;
 
 /// What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no
 /// listed epic. An epic is what Linear called a project (RFC 0002, "Types").
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Board {
     pub projects: Vec<Project>,
     pub unassigned: Vec<Item>,
@@ -114,6 +114,22 @@ pub struct Remark {
     pub created_at: Option<String>,
     /// Markdown.
     pub text: String,
+}
+
+/// The board of the space `engine` reads, as `tickets()` answers it; empty while the engine
+/// holds no space.
+pub async fn read(engine: &Engine) -> Result<Board, Error> {
+    let query = TicketQuery {
+        details: true,
+        ..TicketQuery::default()
+    };
+    let tickets = match engine.tickets(query).await {
+        Ok(page) => page.items,
+        Err(Error::Ticket(TicketError::NotHeld { .. })) => return Ok(Board::default()),
+        Err(error) => return Err(error),
+    };
+    let members = engine.members().await?;
+    Ok(board(tickets, &members))
 }
 
 /// The board of `tickets`, in the order the seam listed them, with `members` the space's current
