@@ -328,4 +328,4 @@ A browser that `nxs member add --role app --fingerprint` added before this RFC s
 
 ## History
 
-- 2026-12-16: published as a draft in #<pull request>.
+- 2026-12-16: published as a draft in #530.
