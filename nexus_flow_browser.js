@@ -1,7 +1,7 @@
 /* @ts-self-types="./nexus_flow_browser.d.ts" */
 
 /**
- * A member database in memory, open in this worker.
+ * A member database, in memory or on OPFS, open in this worker.
  */
 export class BrowserEngine {
     static __wrap(ptr) {
@@ -21,7 +21,8 @@ export class BrowserEngine {
         wasm.__wbg_browserengine_free(ptr, 0);
     }
     /**
-     * Closes the database: its keys and data go with it.
+     * Closes the database. One in memory takes its keys and data with it; a persistent one keeps
+     * them, and its storage is free for the next open.
      * @returns {Promise<any>}
      */
     close() {
@@ -48,10 +49,21 @@ export class BrowserEngine {
         return ret;
     }
     /**
+     * The spaces the database holds that a page reads: `[{ spaceId, relayUrl }]`, in the order
+     * of their ids, without the member's own account space. `relayUrl` is the relay URL the page
+     * last gave `sync`, without the token; `null` before a sync.
+     * @returns {Promise<HeldSpace[]>}
+     */
+    spaces() {
+        const ret = wasm.browserengine_spaces(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * One sync of the space `spaceId` through the relay `relayUrl`, with a token from
      * `relayToken()` per connection: resolves once the membership arrived and the space is
-     * caught up.
-     * @param {any} options
+     * caught up. `onStatus(status)`, when given, is called after each turn the space is not
+     * caught up yet, with what the sync waits on.
+     * @param {SyncOptions} options
      * @returns {Promise<any>}
      */
     sync(options) {
@@ -81,9 +93,29 @@ export function openInMemory() {
     const ret = wasm.openInMemory();
     return ret;
 }
+
+/**
+ * Opens the member database `name` in this browser (NXS-522): on OPFS, with its keys in
+ * IndexedDB, so a reload opens the same member with the spaces and tickets it holds, and needs
+ * no new pairing; a name not opened before is a new database with a fresh identity. One tab of
+ * the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or `storage-lost`,
+ * and never falls back to memory.
+ * @param {string} name
+ * @returns {Promise<BrowserEngine>}
+ */
+export function openPersistent(name) {
+    const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.openPersistent(ptr0, len0);
+    return ret;
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
+        __wbg_Error_208446807d0d1e30: function(arg0, arg1) {
+            const ret = Error(getStringFromWasm0(arg0, arg1));
+            return ret;
+        },
         __wbg___wbindgen_boolean_get_4f1baf9a00be3c74: function(arg0) {
             const v = arg0;
             const ret = typeof(v) === 'boolean' ? v : undefined;
@@ -98,6 +130,10 @@ function __wbg_get_imports() {
         },
         __wbg___wbindgen_is_function_741ff2bb612836f5: function(arg0) {
             const ret = typeof(arg0) === 'function';
+            return ret;
+        },
+        __wbg___wbindgen_is_null_c22311b1cc228e3a: function(arg0) {
+            const ret = arg0 === null;
             return ret;
         },
         __wbg___wbindgen_is_object_8b968c3ab8e96595: function(arg0) {
@@ -712,22 +748,22 @@ function __wbg_get_imports() {
             return ret;
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1231, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1245, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 236, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 248, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 236, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__9);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 248, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__11);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 123, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 107, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_);
             return ret;
         },
@@ -764,8 +800,8 @@ function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bin
     wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_(arg0, arg1, arg2);
 }
 
-function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__9(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__9(arg0, arg1, arg2);
+function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__11(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__11(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_(arg0, arg1, arg2) {

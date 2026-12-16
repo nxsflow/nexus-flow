@@ -1,15 +1,61 @@
 /* tslint:disable */
 /* eslint-disable */
 
+/** What `sync` waits on after a turn the space is not caught up yet (NXS-509). */
+export interface SyncStatus {
+    /** The space the sync waits for; null when the report names none. */
+    spaceId: string | null;
+    /** The relay connection. */
+    connection: "connected" | "connecting" | "offline" | "paused" | "none" | "unknown";
+    /**
+     * The SDK's sync error at the end of this turn, by its code; cleared on each new connection.
+     * Some connections end without any code, such as one whose download of a large entry failed:
+     * the connection then cycles with `error` null.
+     */
+    error: string | null;
+    /** Whether the database holds any of the space yet: it does once the membership arrived. */
+    held: boolean;
+    /** Whether a pull reached the relay's head since the database opened. */
+    initialSyncComplete: boolean;
+    /** Relay positions of the space heard of but not folded yet. */
+    behind: number;
+    /** This member's changes the relay has not confirmed. */
+    unconfirmed: number;
+    /** The last error any turn of this sync reported, kept while later turns report none. */
+    lastError: string | null;
+    /** In how many turns of this sync `lastError` was reported. */
+    errorTurns: number;
+}
+
+/** A space `spaces()` lists (NXS-522). */
+export interface HeldSpace {
+    spaceId: string;
+    /** The relay URL the page last gave `sync`, without the token; null before a sync. */
+    relayUrl: string | null;
+}
+
+/** The options of `sync`. */
+export interface SyncOptions {
+    spaceId: string;
+    relayUrl: string;
+    /** Called before each connection; its token goes into the relay URL as `access_token`. */
+    relayToken: () => Promise<string>;
+    /** Called after each turn the space is not caught up yet, with what the sync waits on. */
+    onStatus?: (status: SyncStatus) => void;
+}
+
+
+
 /**
- * A member database in memory, open in this worker.
+ * A member database, in memory or on OPFS, open in this worker.
  */
 export class BrowserEngine {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Closes the database: its keys and data go with it.
+     * Closes the database. One in memory takes its keys and data with it; a persistent one keeps
+     * them, and its storage is free for the next open.
      */
     close(): Promise<any>;
     /**
@@ -23,11 +69,18 @@ export class BrowserEngine {
      */
     onChange(listener: Function): Function;
     /**
+     * The spaces the database holds that a page reads: `[{ spaceId, relayUrl }]`, in the order
+     * of their ids, without the member's own account space. `relayUrl` is the relay URL the page
+     * last gave `sync`, without the token; `null` before a sync.
+     */
+    spaces(): Promise<HeldSpace[]>;
+    /**
      * One sync of the space `spaceId` through the relay `relayUrl`, with a token from
      * `relayToken()` per connection: resolves once the membership arrived and the space is
-     * caught up.
+     * caught up. `onStatus(status)`, when given, is called after each turn the space is not
+     * caught up yet, with what the sync waits on.
      */
-    sync(options: any): Promise<any>;
+    sync(options: SyncOptions): Promise<any>;
     /**
      * The tickets of the space `spaceId`: `{ projects: [{ id, key, title, tickets }],
      * unassigned }`; empty before a sync caught up with it.
@@ -40,6 +93,15 @@ export class BrowserEngine {
  */
 export function openInMemory(): Promise<BrowserEngine>;
 
+/**
+ * Opens the member database `name` in this browser (NXS-522): on OPFS, with its keys in
+ * IndexedDB, so a reload opens the same member with the spaces and tickets it holds, and needs
+ * no new pairing; a name not opened before is a new database with a fresh identity. One tab of
+ * the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or `storage-lost`,
+ * and never falls back to memory.
+ */
+export function openPersistent(name: string): Promise<BrowserEngine>;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -48,9 +110,11 @@ export interface InitOutput {
     readonly browserengine_close: (a: number) => any;
     readonly browserengine_invitation: (a: number) => any;
     readonly browserengine_onChange: (a: number, b: any) => any;
+    readonly browserengine_spaces: (a: number) => any;
     readonly browserengine_sync: (a: number, b: any) => any;
     readonly browserengine_tickets: (a: number, b: number, c: number) => any;
     readonly openInMemory: () => any;
+    readonly openPersistent: (a: number, b: number) => any;
     readonly rust_sqlite_wasm_host_sleep: (a: bigint, b: number) => void;
     readonly rust_sqlite_wasm_abort: () => void;
     readonly rust_sqlite_wasm_assert_fail: (a: number, b: number, c: number, d: number) => void;
@@ -69,7 +133,7 @@ export interface InitOutput {
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__9: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__11: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
