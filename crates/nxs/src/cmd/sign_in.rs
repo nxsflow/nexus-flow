@@ -86,7 +86,10 @@ pub fn run(
     match (args.device, args.wait) {
         (true, true) => sign_in_device::wait(host, options()?, args.timeout).map(Printed::Session),
         (true, false) => {
-            let stage = args.stage.unwrap_or_else(|| "prod".to_owned());
+            let stage = args
+                .stage
+                .or_else(|| nexus_flow_facade::repository_stage(dir).ok().flatten())
+                .unwrap_or_else(|| "prod".to_owned());
             sign_in_device::code(dir, host, options()?, &stage).map(Printed::Waiting)
         }
         _ => {
