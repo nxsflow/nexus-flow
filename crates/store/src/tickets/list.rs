@@ -31,7 +31,7 @@ use super::keys::{self, TICKETS};
 use super::lanes::{self, Lane, Row};
 use super::notes;
 use super::pages::{self, Cut};
-use super::show::BY_UPDATED_AT;
+use super::show::{linked_keys, BY_UPDATED_AT};
 use super::summary::{by_key, links, strings, summary, text};
 use super::time;
 use super::{Edge, NextPage, Ticket, TicketError, TicketQuery};
@@ -134,6 +134,7 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
             ticket.completion_criterion = text(object, "completionCriterion")?.unwrap_or_default();
             ticket.closing_comment = text(object, "closingComment")?;
             ticket.deps = read.deps;
+            ticket.contributes_to = linked_keys(opened, &space, object, "contributesTo").await?;
             ticket.notes = notes::list(opened, &space, object.id()).await?;
         }
         if let Some((focus, goal)) = focuses.as_mut().and_then(|f| f.remove(&object.id())) {

@@ -335,8 +335,8 @@ pub struct TicketQuery {
     /// The token a previous page handed out; needs `paginate`.
     pub token: Option<String>,
     /// Also give each ticket the fields a board shows from `show`, as `show` reads them: its
-    /// `description`, `design`, `completion_criterion`, `closing_comment`, `deps`, `dependents`
-    /// and `notes`, from the same walk over the space's tickets (NXS-526). The other fields `show`
+    /// `description`, `design`, `completion_criterion`, `closing_comment`, `deps`, `dependents`,
+    /// `contributes_to` and `notes`, from the same walk over the space's tickets (NXS-526). The other fields `show`
     /// adds stay empty.
     pub details: bool,
 }
