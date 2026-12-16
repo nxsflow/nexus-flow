@@ -227,7 +227,7 @@ pub fn run(
         }
         Err(e) if e.kind == Kind::SignInRequired => Err(CliError {
             kind: e.kind,
-            msg: format!("{}; run nxs sync in a terminal to sign in again", e.msg),
+            msg: format!("{}, or run nxs sync in a terminal to sign in there", e.msg),
         }),
         other => other,
     };

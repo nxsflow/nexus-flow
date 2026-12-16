@@ -264,6 +264,14 @@ impl PairRequest {
     pub fn page(self, text: &str) {
         page(self.stream, text);
     }
+
+    /// Sends the tab on to `location`, such as the connect page with `step=go`.
+    pub fn redirect(mut self, location: &str) {
+        let _ = write!(
+            self.stream,
+            "HTTP/1.1 303 See Other\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    }
 }
 
 /// Answers `stream` with `text` as a plain page.

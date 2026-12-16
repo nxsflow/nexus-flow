@@ -6,7 +6,12 @@
 //! `nexus-flow.toml` when that names none, and pairs the browser (RFC 0012, "Leg 2: the
 //! pairing"): when the device holds the person's account, it syncs once so the relay serves the
 //! account, sends the browser back to the connect page with `join=browser`, and pairs the
-//! invitation the page hands to its loopback's `/pair` through the relay.
+//! invitation the page hands to its loopback's `/pair` through the relay. When the person's account
+//! is another device's and this device holds none, it opens its database for pairing, sends the
+//! page its invitation with `join=nxs`, takes the account to join from the page's device, and only
+//! when the backend names the same, waits for that account's answer through the relay, sends the
+//! page on with `step=go`, and writes its own records once paired (NXS-451). A device that holds an
+//! account of its own stops before leg 2 with `conflict`.
 //!
 //! The setup runs only where a person reads and types: stdin and stdout are terminals, as `nxs
 //! member requests` answers only there (NXS-459). The menu and the URL go to the terminal.
@@ -15,7 +20,9 @@ use std::io::{BufRead, Read};
 use std::path::Path;
 use std::sync::Arc;
 
-use nexus_flow_facade::{repository_stage, write_repository_stage, DeviceSettings, Error, Options};
+use nexus_flow_facade::{
+    repository_stage, write_repository_stage, DeviceSettings, Engine, Error, Options,
+};
 use serde::Serialize;
 
 use crate::block_on::block_on;
@@ -103,13 +110,16 @@ pub fn run(
         ask,
     )?;
     let stage_written = write_repository_stage(dir, &signed_in.stage)?;
-    let (joined, identity) = match signed_in.account {
-        "pair" => {
-            callback.page("You are signed in to manufakt.io. You can close this tab.");
+    let (joined, identity) = match (signed_in.account, &signed_in.account_identity) {
+        ("pair", _) if signed_in.left_behind => {
+            callback.page("Setting up sync did not finish. You can close this tab.");
             return Err(CliError {
                 kind: Kind::Conflict,
-                msg: "your manufakt.io account is another device's: pair this device into it with nxs device join".to_owned(),
+                msg: "your manufakt.io account is another device's, and this device holds an account of its own, which pairing would leave behind: run nxs device join --request --leave-account to pair beside it".to_owned(),
             });
+        }
+        ("pair", Some(identity)) => {
+            nxs_joins(dir, host, options, &stage, callback, &run, identity.clone())?
         }
         _ => browser_joins(dir, host, options, &stage, callback, &run)?,
     };
@@ -140,9 +150,7 @@ fn browser_joins(
         callback.page("Setting up sync did not finish. You can close this tab.");
         e
     };
-    let identity = match block_on(nexus_flow_facade::Engine::device_account_with(
-        options.clone(),
-    )) {
+    let identity = match block_on(Engine::device_account_with(options.clone())) {
         Ok(Some(identity)) => identity,
         Ok(None) => {
             return Err(failed(
@@ -191,6 +199,72 @@ fn browser_joins(
             Err(e.into())
         }
     }
+}
+
+/// Leg 2 when the person's account is another device's and this device holds none (`pair`):
+/// opens this device's database for pairing, sends the page its invitation with `join=nxs`, and
+/// takes the account to join from the page's device, going on only when it is `identity`, the
+/// backend's. Then waits for that account's answer through the relay, sends the page on with
+/// `step=go`, and once paired syncs and writes this device's own records. Gives who joined and the
+/// account's identity.
+fn nxs_joins(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    options: &Options,
+    stage: &Stage,
+    callback: Callback,
+    run: &Run,
+    identity: String,
+) -> Result<(&'static str, String), CliError> {
+    let joining = match block_on(Engine::device_join_request_with(dir, options.clone())) {
+        Ok(joining) => joining,
+        Err(e) => {
+            callback.page("Setting up sync did not finish. You can close this tab.");
+            return Err(e.into());
+        }
+    };
+    callback.redirect(&run.page(
+        stage,
+        &[
+            ("step", "pair"),
+            ("identity", &identity),
+            ("join", "nxs"),
+            ("invitation", &joining.invitation),
+        ],
+    ));
+    let request = run
+        .pair_request(connect::WAIT)
+        .map_err(sign_in::broker_error)?;
+    if request.get("account") != Some(identity.as_str()) {
+        request.page("This browser holds another account than manufakt.io names. nxs paired nothing. You can close this tab.");
+        return Err(CliError {
+            kind: Kind::Conflict,
+            msg: "the browser's device holds another account than manufakt.io's backend names, so nxs paired nothing: sign in on manufakt.io with the account this browser holds, and run nxs sync again".to_owned(),
+        });
+    }
+    let waited = super::device_engine(dir, host, options.clone()).and_then(|(engine, _)| {
+        let wait = block_on(engine.device_wait_for_pairing(&identity))?;
+        Ok((engine, wait))
+    });
+    let (engine, wait) = match waited {
+        Ok(waited) => waited,
+        Err(e) => {
+            request.page("nxs could not wait for the pairing. You can close this tab.");
+            return Err(e);
+        }
+    };
+    request.redirect(&run.page(stage, &[("step", "go")]));
+    block_on(wait.completed()).map_err(Error::from)?;
+    drop(engine);
+    // The spaces the pairing added reach this device with the first sync; its own records are
+    // written once it holds them.
+    let (mut engine, token) = super::device_engine(dir, host, options.clone())?;
+    block_on(engine.sync(Some(connect::WAIT)))
+        .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
+    drop(engine);
+    let (engine, _) = super::device_engine(dir, host, options.clone())?;
+    block_on(engine.device_write_own_records())?;
+    Ok(("nxs", identity))
 }
 
 /// Signs the device in to `stage` again after its sign-in lapsed: leg 1 alone, without the menu

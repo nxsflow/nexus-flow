@@ -63,7 +63,7 @@ pub use nexus_flow_store::device::{
     SignIn,
 };
 pub use nexus_flow_store::device_join::{
-    DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining,
+    DeviceJoinError, DevicePaired, JoinState, Joining as DeviceJoining, RelayWait,
 };
 pub use nexus_flow_store::genesis_text::{
     Copied as GenesisCopied, Genesis, GenesisFile, GenesisSpace, GenesisTextError,
