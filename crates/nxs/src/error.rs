@@ -2,8 +2,9 @@
 //! `{"error":{"kind":"<code>","msg":"<message>"}}` on stdout with exit code 1, where `kind` is a
 //! stable code an agent matches on and `msg` is for a person. With `--md`, `error: <msg>` goes to
 //! stderr instead, as v1's human output does; in the pretty format, three lines go to stderr:
-//! what failed, what to do, and the code (NXS-330). The codes are v1's, `no_key_store` (NEX-224) and
-//! `timeout` (NEX-102) and
+//! what failed, what to do, and the code (NXS-330). The codes are v1's, `no_key_store` (NEX-224),
+//! `key_store_access_denied` for a macOS keychain that refuses this build the device's keys
+//! (NXS-525), `timeout` (NEX-102) and
 //! `refused` (NXS-228); the member commands use v1's `forbidden` and `not_found` (NEX-99), and
 //! `no_free_tag` from RFC 0002 (NEX-108), and `nxs ticket close` RFC 0002's `close_needs_work` and
 //! `close_needs_replacement` (NEX-113); a retired v1 entry point is `retired_entry_point`
@@ -47,6 +48,9 @@ pub enum Kind {
     Io,
     /// The machine has no key store, where `nxs` keeps the device's keys (NEX-224).
     NoKeyStore,
+    /// The macOS keychain holds the device's keys but refuses them to this build of `nxs`: allow
+    /// it in Keychain Access, or run a signed release (NXS-525).
+    KeyStoreAccessDenied,
     /// `nxs sync --timeout` passed while something was still behind or unconfirmed (NEX-102).
     Timeout,
     /// The relay refused changes of a space, such as a relay that does not allow the space's
@@ -140,6 +144,7 @@ impl Kind {
             Kind::Conflict => "conflict",
             Kind::Io => "io",
             Kind::NoKeyStore => "no_key_store",
+            Kind::KeyStoreAccessDenied => "key_store_access_denied",
             Kind::Timeout => "timeout",
             Kind::Refused => "refused",
             Kind::SignInRequired => "sign_in_required",
@@ -411,9 +416,8 @@ fn open_kind(e: &InitError) -> Kind {
         InitError::Config(config) => config_kind(config),
         InitError::DataDir { .. } => Kind::Io,
         InitError::SpaceId { .. } => Kind::Validation,
-        InitError::KeyStoreUnavailable { .. } | InitError::KeyStoreAccessDenied { .. } => {
-            Kind::NoKeyStore
-        }
+        InitError::KeyStoreUnavailable { .. } => Kind::NoKeyStore,
+        InitError::KeyStoreAccessDenied { .. } => Kind::KeyStoreAccessDenied,
         InitError::Settings(_) => Kind::Validation,
         InitError::Database { .. } => Kind::Io,
         InitError::Storage { .. } => Kind::Io,
