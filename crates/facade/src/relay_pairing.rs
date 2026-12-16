@@ -3,7 +3,7 @@
 //! paired it through the relay, and an engine on a device of the account, which pairs a waiting
 //! device. The browser package reaches the SDK's pairing only through these.
 
-use nexus_flow_store::memory_pairing::{self, Waiting};
+use nexus_flow_store::memory_pairing::{self, Following, Incoming, Requested, Waiting};
 use nexus_flow_store::token_relay::{RelayError, TokenRelay};
 
 use crate::engine::{Engine, Error};
@@ -52,5 +52,27 @@ impl Engine {
     /// adds it as admin wherever this device is admin; this writes no `spaceMember` record.
     pub async fn pair_through_relay(&self, invitation: &str) -> Result<String, Error> {
         Ok(memory_pairing::pair_through_relay(&self.opened, invitation).await?)
+    }
+
+    /// Asks the account `identity`, 64 hex digits, to pair this engine's database, opened for
+    /// pairing, through the account's pairing mailbox at the relay, for the way without a scan or
+    /// a local channel: [`Requested::words`] are the 32 words the page shows, two of which the
+    /// person types on a device of the account, and [`Requested::completed`] resolves once that
+    /// device accepted. The request lives in this process only.
+    pub async fn request_account_pairing(&self, identity: &str) -> Result<Requested, Error> {
+        Ok(memory_pairing::request_pairing(&self.opened, identity).await?)
+    }
+
+    /// Follows the account's pairing mailbox from this engine's database, a device of the
+    /// account, while the returned handle is held; [`Engine::account_requests`] lists what
+    /// arrives. A database that holds no account key is refused.
+    pub async fn follow_account_requests(&self) -> Result<Following, Error> {
+        Ok(memory_pairing::follow(&self.opened).await?)
+    }
+
+    /// The open pairing requests this engine's database last received while it follows the
+    /// mailbox, oldest first, each with the two positions whose words accept it.
+    pub fn account_requests(&self) -> Result<Vec<Incoming>, Error> {
+        Ok(memory_pairing::open_requests(&self.opened)?)
     }
 }
