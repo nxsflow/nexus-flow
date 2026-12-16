@@ -10,10 +10,13 @@
 //! The callback is answered only once the caller knows what to answer with, so the setup can send
 //! the browser on to the pairing ([`Callback`]).
 //!
-//! Every message of leg 2 between the page and the loopback carries `sig`, last: the HMAC-SHA256
-//! under the 32 bytes of `mac` of the text before `&sig=`, as it travels, in base64url without
-//! padding (RFC 0012, "What binds the run"). The loopback takes a `/pair` only with the run's
-//! state and a `sig` that holds; any other is answered with 400 and changes nothing.
+//! Every message of leg 2 between the page and the loopback has RFC 0012's signed form ("The signed
+//! messages"): `v=1`, then `dir` (`to-page` for the loopback's fragments, `to-nxs` for the page's
+//! queries), then `state` and the message's values, and `sig` last, the HMAC-SHA256 under the 32
+//! bytes of `mac` of "nexus-flow-connect-v1\n" and the text before `&sig=` as it travels, in
+//! base64url without padding. The loopback checks `sig` in constant time before it decodes any
+//! value, and refuses a `sig` that does not hold, another `v`, another `dir` or another run's
+//! `state` with 400, changing nothing.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -33,8 +36,17 @@ use super::Stage;
 /// (RFC 0012, "The output", `timeout`).
 pub const WAIT: Duration = Duration::from_secs(600);
 
-/// The version of the hand-off the connect URL carries as `v`.
+/// The version of the hand-off the connect URL and every signed message carry as `v`.
 const VERSION: &str = "1";
+
+/// The `dir` of a message the loopback sends the page.
+const TO_PAGE: &str = "to-page";
+
+/// The `dir` of a message the page sends the loopback.
+const TO_NXS: &str = "to-nxs";
+
+/// What the signed input of every message starts with (RFC 0012, "The signed messages").
+const SIGNED_PREFIX: &str = "nexus-flow-connect-v1\n";
 
 /// One run: its PKCE values, its `mac` key and the loopback it listens on.
 pub struct Run {
@@ -73,12 +85,13 @@ impl Run {
         format!("{}#{fragment}", stage.connect)
     }
 
-    /// The connect page of `stage` with `pairs` in its fragment, after `v` and the run's state, and
-    /// their `sig` last.
+    /// The connect page of `stage` with a message to it in its fragment: `v`, `dir=to-page`, the
+    /// run's state, `pairs`, and their `sig` last.
     pub fn page(&self, stage: &Stage, pairs: &[(&str, &str)]) -> String {
         let mut fragment = url::form_urlencoded::Serializer::new(String::new());
         fragment
             .append_pair("v", VERSION)
+            .append_pair("dir", TO_PAGE)
             .append_pair("state", &self.pkce.state);
         for (key, value) in pairs {
             fragment.append_pair(key, value);
@@ -87,10 +100,11 @@ impl Run {
         format!("{}#{signed}&sig={}", stage.connect, self.sign(&signed))
     }
 
-    /// The `sig` of `signed` under the run's `mac`.
+    /// The `sig` of `signed`, the text before `&sig=`, under the run's `mac`.
     fn sign(&self, signed: &str) -> String {
         let key = URL_SAFE_NO_PAD.decode(&self.mac).unwrap_or_default();
-        URL_SAFE_NO_PAD.encode(hmac(&key, signed.as_bytes()))
+        let input = format!("{SIGNED_PREFIX}{signed}");
+        URL_SAFE_NO_PAD.encode(hmac(&key, input.as_bytes()))
     }
 
     /// Waits on the loopback, within `wait`, for the page's `/pair` with the run's state and a
@@ -133,11 +147,18 @@ impl Run {
             return None;
         }
         let values = query.rsplit_once("&sig=").and_then(|(signed, sig)| {
-            let holds = constant_time_eq(self.sign(signed).as_bytes(), sig.as_bytes());
-            let values: BTreeMap<String, String> = url::form_urlencoded::parse(signed.as_bytes())
+            // The HMAC is checked before any value is decoded.
+            if !constant_time_eq(self.sign(signed).as_bytes(), sig.as_bytes()) {
+                return None;
+            }
+            let pairs: Vec<(String, String)> = url::form_urlencoded::parse(signed.as_bytes())
                 .into_owned()
                 .collect();
-            (holds && values.get("state") == Some(&self.pkce.state)).then_some(values)
+            let at = |n: usize| pairs.get(n).map(|(k, v)| (k.as_str(), v.as_str()));
+            let form = at(0) == Some(("v", VERSION))
+                && at(1) == Some(("dir", TO_NXS))
+                && at(2) == Some(("state", self.pkce.state.as_str()));
+            form.then(|| pairs.into_iter().skip(3).collect::<BTreeMap<_, _>>())
         });
         let Some(values) = values else {
             let _ = stream.write_all(
@@ -308,28 +329,6 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// RFC 4231, test cases 1 and 6 (a key longer than a block).
-    #[test]
-    fn hmac_is_hmac_sha256() {
-        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        assert_eq!(
-            hex(&hmac(&[0x0b; 20], b"Hi There")),
-            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
-        );
-        assert_eq!(
-            hex(&hmac(
-                &[0xaa; 131],
-                b"Test Using Larger Than Block-Size Key - Hash Key First"
-            )),
-            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
-        );
-    }
-}
-
 /// Reads one request from the browser: the callback with `state`, or `None` after answering any
 /// other request, such as one for a favicon (404) or a callback whose state is not the run's (400).
 fn read_callback(mut stream: TcpStream, state: &str) -> Option<Callback> {
@@ -360,4 +359,26 @@ fn read_callback(mut stream: TcpStream, state: &str) -> Option<Callback> {
         (_, error) => Err(error.unwrap_or_else(|| "no code".to_owned())),
     };
     Some(Callback { stream, code })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RFC 4231, test cases 1 and 6 (a key longer than a block).
+    #[test]
+    fn hmac_is_hmac_sha256() {
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(
+            hex(&hmac(&[0x0b; 20], b"Hi There")),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+        assert_eq!(
+            hex(&hmac(
+                &[0xaa; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            )),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+    }
 }
