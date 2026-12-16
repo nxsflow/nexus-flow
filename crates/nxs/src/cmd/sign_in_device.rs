@@ -10,16 +10,21 @@
 //! refresh token, best effort, and `previous_revoked` says whether the broker took it (`null`
 //! when there was no sign-in to replace), so a replaced grant frees its slot at once.
 //!
-//! `--wait` polls the token endpoint every `interval` seconds, five seconds slower after each
-//! `slow_down`, until the person confirms, cancels or the code ends, bounded by `--timeout`; a
-//! timeout keeps the code, so a later `--wait` goes on waiting. Once signed in, it keeps the tokens
-//! in `sign-in.keys`, asks the backend for the person's account identity, records the stage and
-//! `signed_in_until` in the session's `member.toml` and sets the session's relay to the stage's.
-//! A session never creates an account, whatever the backend answers.
+//! `--device` also draws a new key pair for the sign-in and keeps its private key in `sign-in.key`
+//! beside `sign-in.keys` (RFC 0012, "Long-running sessions"; NXS-539). `--wait` polls the token
+//! endpoint every `interval` seconds, five seconds slower after each `slow_down`, with a DPoP proof
+//! of that key on every poll, so the broker binds the grant's refresh token to the key; it waits
+//! until the person confirms, cancels or the code ends, bounded by `--timeout`, and a timeout keeps
+//! the code, so a later `--wait` goes on waiting. A key that is missing, unreadable or another
+//! than the code's fails with `sign_in_required` before any poll. Once signed in, it keeps the
+//! tokens in `sign-in.keys`, asks the backend for the person's account identity, records the stage
+//! and `signed_in_until`, 7 days after the confirmation, in the session's `member.toml`, and sets
+//! the session's relay to the stage's. A session never creates an account, whatever the backend
+//! answers.
 //!
 //! `nxs sign-out` and `nxs session end` as a session revoke the sign-in's refresh token at the
-//! broker (RFC 7009) and remove `sign-in.keys` ([`sign_out`], [`revocation`]); a broker that
-//! cannot be reached is no error, and the 12-hour cap ends the grant.
+//! broker (RFC 7009) and remove `sign-in.keys` and `sign-in.key` ([`sign_out`], [`revocation`]); a
+//! broker that cannot be reached is no error, and the grant ends on its own.
 //!
 //! Both run only as a session: a device signs in with `nxs sign-in` through its browser. A
 //! session whose `member.toml` names a relay other than the stage's is refused with `conflict`,
@@ -41,16 +46,13 @@ use crate::error::{CliError, Kind};
 use crate::manufaktio::backend;
 use crate::manufaktio::broker::{self, BrokerError, Endpoints};
 use crate::manufaktio::device_code::{self, Poll};
-use crate::manufaktio::session::{seconds, SessionSignIn, SignInFile};
+use crate::manufaktio::dpop::DpopKey;
+use crate::manufaktio::session::{seconds, SessionSignIn, SignInFile, IDLE};
 use crate::manufaktio::{Host, Stage};
 use crate::output::Render;
 
 /// The variable that names the session a command runs as.
 const NXS_SESSION: &str = "NXS_SESSION";
-
-/// How long a sign-in lasts from the person's confirmation: the broker's cap, which it does not
-/// return, so `signed_in_until` is `nxs`'s estimate by the session's clock.
-const CAP: u64 = 12 * 60 * 60;
 
 /// How long to wait between two polls when the broker says nothing, and how much longer after
 /// each `slow_down` (RFC 8628, 3.5).
@@ -83,7 +85,7 @@ impl Render for Waiting {
             self.session, self.stage, self.user_code, self.expires_at
         ) + match self.previous_revoked {
             Some(true) => "- the sign-in this code replaces is revoked\n",
-            Some(false) => "- the sign-in this code replaces could not be revoked at the broker; it ends at its 12-hour cap\n",
+            Some(false) => "- the sign-in this code replaces could not be revoked at the broker; it ends on its own\n",
             None => "",
         }
     }
@@ -95,7 +97,8 @@ pub struct SignedIn {
     stage: String,
     session: String,
     state: &'static str,
-    /// When the sign-in ends, in RFC 3339 UTC: 12 hours after the confirmation.
+    /// When the sign-in ends unless it is used, in RFC 3339 UTC: 7 days after the confirmation,
+    /// which each refresh moves (RFC 0012, "Long-running sessions").
     signed_in_until: String,
     /// The person's account identity as the backend knows it; `null` when it knows none or its
     /// answer could not be read.
@@ -135,6 +138,10 @@ pub fn code(
     let endpoints = broker::discover(&stage).map_err(broker_error)?;
     let (role, ticket) = role_of(dir, &session);
     let name = device_code::session_name(role.as_deref(), ticket.as_deref(), &host.host_name());
+    let key = DpopKey::generate().map_err(|e| CliError {
+        kind: Kind::Io,
+        msg: format!("the session's key: {e}"),
+    })?;
     let asked = device_code::authorize(&stage, &endpoints, &name).map_err(broker_error)?;
     let previous_revoked =
         revocation(host.as_ref(), &session.sign_in).map(|revocation| revocation.revoke());
@@ -144,8 +151,9 @@ pub fn code(
         device_code: asked.device_code,
         expires_at,
         interval: asked.interval.unwrap_or(INTERVAL),
+        dpop_jkt: Some(key.thumbprint()),
     };
-    session.sign_in.write(&file).map_err(io)?;
+    session.sign_in.write_with_key(&file, &key).map_err(io)?;
     Ok(Waiting {
         stage: stage.name,
         session: session.id.to_string(),
@@ -170,23 +178,29 @@ pub fn wait(
         device_code,
         expires_at,
         interval,
+        dpop_jkt,
     }) = session.sign_in.read().map_err(io)?
     else {
         return Err(expired("no code waits for this session"));
+    };
+    let key = match &dpop_jkt {
+        Some(jkt) => Some(session.sign_in.bound_key(jkt).map_err(|msg| CliError {
+            kind: Kind::SignInRequired,
+            msg,
+        })?),
+        None => None,
     };
     let stage = stage_named(host.as_ref(), &stage)?;
     one_relay(&session, &stage)?;
     let endpoints = broker::discover(&stage).map_err(broker_error)?;
     let deadline = timeout.map(|t| seconds(host.now()) + t);
-    let tokens = poll(
-        host.as_ref(),
-        &session,
-        &endpoints,
-        &device_code,
+    let code = Code {
+        device_code: &device_code,
         expires_at,
         interval,
-        deadline,
-    )?;
+        key: key.as_ref(),
+    };
+    let tokens = poll(host.as_ref(), &session, &endpoints, code, deadline)?;
     let now = seconds(host.now());
     let refresh = tokens.refresh_token.clone().unwrap_or_default();
     session
@@ -196,6 +210,8 @@ pub fn wait(
             refresh_token: refresh,
             access_token: tokens.access_token.clone(),
             access_expires_at: now + tokens.expires_in.unwrap_or(300),
+            dpop_jkt,
+            confirmed_at: Some(now),
         })
         .map_err(io)?;
     let account_identity = backend::call(
@@ -206,7 +222,7 @@ pub fn wait(
     )
     .ok()
     .and_then(|answer| sign_in::known(&answer).ok().flatten());
-    let until = now + CAP;
+    let until = now + IDLE;
     let relay: RelayUrl = stage
         .relay
         .parse()
@@ -275,26 +291,46 @@ fn revocation(host: &dyn Host, sign_in: &SessionSignIn) -> Option<Revocation> {
     }
 }
 
-/// Polls until the person confirms `device_code`, and gives the tokens. A code the person
-/// cancelled, that ended, or that the broker refuses for a person who is not a member of
-/// manufakt.io is removed from the sign-in file; a `--timeout` that runs out keeps it.
+/// A device code that waits, as `sign-in.keys` holds it, and the key its polls prove.
+struct Code<'a> {
+    device_code: &'a str,
+    expires_at: u64,
+    interval: u64,
+    /// `None` for a code asked for before sign-ins were bound.
+    key: Option<&'a DpopKey>,
+}
+
+/// Polls until the person confirms the code, each poll with a DPoP proof of its key, and gives
+/// the tokens. A code the person cancelled, that ended, or that the broker refuses for a person
+/// who is not a member of manufakt.io is removed from the sign-in file; a `--timeout` that runs
+/// out keeps it.
 fn poll(
     host: &dyn Host,
     session: &Session,
     endpoints: &Endpoints,
-    device_code: &str,
-    expires_at: u64,
-    interval: u64,
+    code: Code<'_>,
     deadline: Option<u64>,
 ) -> Result<broker::Tokens, CliError> {
-    let mut interval = interval;
+    let Code {
+        device_code,
+        expires_at,
+        mut interval,
+        key,
+    } = code;
     let gone = |e: CliError| {
         let _ = session.sign_in.remove();
         e
     };
     loop {
         host.sleep(Duration::from_secs(interval));
-        match device_code::poll(endpoints, device_code).map_err(broker_error)? {
+        let proof = key
+            .map(|key| key.proof("POST", &endpoints.token_endpoint, seconds(host.now())))
+            .transpose()
+            .map_err(|e| CliError {
+                kind: Kind::SignInRequired,
+                msg: format!("the session's key sign-in.key: {e}: run nxs sign-in --device"),
+            })?;
+        match device_code::poll(endpoints, device_code, proof.as_deref()).map_err(broker_error)? {
             Poll::Tokens(tokens) => return Ok(tokens),
             Poll::Pending => {}
             Poll::SlowDown => interval += INTERVAL,

@@ -132,17 +132,19 @@ pub fn sign_in(
 /// A new access token for `refresh`, and the refresh token that replaces it when the broker
 /// rotates it. A refresh token the broker no longer takes is [`BrokerError::Refused`].
 pub fn refresh(stage: &Stage, endpoints: &Endpoints, refresh: &str) -> Result<Tokens, BrokerError> {
-    refresh_as(stage, endpoints, &stage.client_id, refresh)
+    refresh_as(stage, endpoints, &stage.client_id, refresh, None)
 }
 
-/// [`refresh`] as the client `client_id`, such as a session's `nexus-flow-agent`.
+/// [`refresh`] as the client `client_id`, such as a session's `nexus-flow-agent`, with the DPoP
+/// proof `dpop` (RFC 9449) when the refresh token is bound to a key.
 pub fn refresh_as(
     stage: &Stage,
     endpoints: &Endpoints,
     client_id: &str,
     refresh: &str,
+    dpop: Option<&str>,
 ) -> Result<Tokens, BrokerError> {
-    token(
+    token_with(
         endpoints,
         &[
             ("grant_type", "refresh_token"),
@@ -150,6 +152,7 @@ pub fn refresh_as(
             ("client_id", client_id),
             ("resource", &stage.resource),
         ],
+        dpop,
     )
 }
 
@@ -177,10 +180,20 @@ pub fn revoke_as(endpoints: &Endpoints, client_id: &str, refresh: &str) -> bool 
 
 /// Posts `form` to the token endpoint. An OAuth error is [`BrokerError::Refused`] with its code.
 pub(super) fn token(endpoints: &Endpoints, form: &[(&str, &str)]) -> Result<Tokens, BrokerError> {
-    match crate::http::client()
-        .post(&endpoints.token_endpoint)
-        .send_form(form)
-    {
+    token_with(endpoints, form, None)
+}
+
+/// [`token`] with the DPoP proof `dpop` in the `DPoP` header (RFC 9449, 4.1), when there is one.
+pub(super) fn token_with(
+    endpoints: &Endpoints,
+    form: &[(&str, &str)],
+    dpop: Option<&str>,
+) -> Result<Tokens, BrokerError> {
+    let mut request = crate::http::client().post(&endpoints.token_endpoint);
+    if let Some(proof) = dpop {
+        request = request.set("DPoP", proof);
+    }
+    match request.send_form(form) {
         Ok(response) => super::json(response).map_err(BrokerError::Unreachable),
         Err(ureq::Error::Status(400 | 401, response)) => {
             let body: serde_json::Value = super::json(response).unwrap_or_default();

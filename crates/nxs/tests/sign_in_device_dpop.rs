@@ -102,7 +102,10 @@ fn wait_sends_a_proof_of_the_session_s_key_on_every_poll() {
         .collect();
     let thumbprints: BTreeSet<_> = checked.iter().map(|p| p.jkt.clone()).collect();
     assert_eq!(thumbprints.len(), 1, "the polls used different keys");
-    let ids: BTreeSet<_> = checked.iter().map(|p| p.claims["jti"].to_string()).collect();
+    let ids: BTreeSet<_> = checked
+        .iter()
+        .map(|p| p.claims["jti"].to_string())
+        .collect();
     assert_eq!(ids.len(), 2, "a jti was used twice");
     let confirmed = s.host.now_secs();
     assert_eq!(checked[1].claims["iat"], confirmed);

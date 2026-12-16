@@ -83,15 +83,20 @@ pub fn authorize(
     }
 }
 
-/// Asks the token endpoint once whether the person confirmed `device_code`. An OAuth error this
-/// grant does not name is [`BrokerError::Refused`].
-pub fn poll(endpoints: &Endpoints, device_code: &str) -> Result<Poll, BrokerError> {
+/// Asks the token endpoint once whether the person confirmed `device_code`, with the DPoP proof
+/// `dpop` that binds the grant's refresh token to the session's key (RFC 9449; NXS-539). An OAuth
+/// error this grant does not name is [`BrokerError::Refused`].
+pub fn poll(
+    endpoints: &Endpoints,
+    device_code: &str,
+    dpop: Option<&str>,
+) -> Result<Poll, BrokerError> {
     let form = [
         ("grant_type", DEVICE_CODE),
         ("device_code", device_code),
         ("client_id", AGENT_CLIENT),
     ];
-    match broker::token(endpoints, &form) {
+    match broker::token_with(endpoints, &form, dpop) {
         Ok(tokens) if tokens.refresh_token.is_some() => Ok(Poll::Tokens(tokens)),
         Ok(_) => Err(BrokerError::Refused(
             "the broker granted no refresh token".to_owned(),
