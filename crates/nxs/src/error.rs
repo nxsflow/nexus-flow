@@ -27,8 +27,8 @@ use nexus_flow_facade::merge_gate::GitError;
 use nexus_flow_facade::{
     CaughtUpError, ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError,
     Error, GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MigrateError,
-    PairingRequestsError, Problem, RequestError, RootError, SessionError, StatusError, SyncError,
-    TicketError, WrongSpace,
+    PairingError, PairingRequestsError, Problem, RequestError, RootError, SessionError,
+    StatusError, SyncError, TicketError, WrongSpace,
 };
 
 use crate::output::Format;
@@ -275,6 +275,7 @@ impl From<Error> for CliError {
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
             Error::PairingRequests(requests) => pairing_requests_kind(requests),
+            Error::RelayPairing(pairing) => relay_pairing_kind(pairing),
             Error::Migrate(migrate) => migrate_kind(migrate),
         };
         CliError { kind, msg }
@@ -391,6 +392,17 @@ fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
         PairingRequestsError::Sync(SyncError::KeyStore { .. }) => Kind::NoKeyStore,
         PairingRequestsError::Sync(SyncError::Open(open)) => open_kind(open),
         PairingRequestsError::Database { .. } => Kind::Io,
+    }
+}
+
+fn relay_pairing_kind(e: &PairingError) -> Kind {
+    match e {
+        PairingError::NotAllowed { .. } => Kind::Conflict,
+        PairingError::Expired => Kind::PairingExpired,
+        PairingError::Declined => Kind::PairingDeclined,
+        PairingError::NoMailbox | PairingError::Certificate { .. } => Kind::Forbidden,
+        PairingError::Invalid { .. } => Kind::Validation,
+        PairingError::Database { .. } => Kind::Io,
     }
 }
 

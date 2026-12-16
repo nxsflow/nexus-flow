@@ -79,6 +79,7 @@ use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
 use nexus_flow_store::memory::{self, CaughtUpError, Invited};
+use nexus_flow_store::memory_pairing::PairingError;
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::pairing_requests::PairingRequestsError;
 use nexus_flow_store::repo_root::{RepoRoot, RootError};
@@ -162,6 +163,9 @@ pub enum Error {
     DeviceJoin(DeviceJoinError),
     /// The account's pairing requests could not be followed, or one not be answered.
     PairingRequests(PairingRequestsError),
+    /// A browser's pairing through the relay failed: a wait or request could not be opened or
+    /// ended, or a waiting device could not be paired (NXS-535).
+    RelayPairing(PairingError),
     /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
     /// or the reviews are not the forge's list of reviews.
     MergeGateInput(InputError),
@@ -194,6 +198,7 @@ impl fmt::Display for Error {
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::PairingRequests(e) => e.fmt(f),
+            Error::RelayPairing(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
             #[cfg(not(target_arch = "wasm32"))]
             Error::Migrate(e) => e.fmt(f),
@@ -275,6 +280,12 @@ impl From<PairingRequestsError> for Error {
             PairingRequestsError::Sync(e) => Error::from(e),
             e => Error::PairingRequests(e),
         }
+    }
+}
+
+impl From<PairingError> for Error {
+    fn from(e: PairingError) -> Self {
+        Error::RelayPairing(e)
     }
 }
 
@@ -440,7 +451,7 @@ pub fn set_relay_from_env(relay: &RelayUrl) -> Result<(), Error> {
 pub struct Engine {
     pub(crate) opened: Opened,
     /// The data directory, which an engine in memory has not.
-    data: Option<DataDir>,
+    pub(crate) data: Option<DataDir>,
 }
 
 impl Engine {

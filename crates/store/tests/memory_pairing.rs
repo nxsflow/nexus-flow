@@ -92,11 +92,16 @@ impl Device {
 
 #[test]
 fn a_database_opened_for_pairing_holds_no_account_until_it_is_paired() {
-    let browser =
-        block_on(memory_pairing::open(token_relay("ws://127.0.0.1:9".to_owned()))).unwrap();
+    let browser = block_on(memory_pairing::open(token_relay(
+        "ws://127.0.0.1:9".to_owned(),
+    )))
+    .unwrap();
     assert_eq!(members::account_identity(&browser), None);
     let invited = block_on(memory::invitation(&browser));
-    assert!(!invited.invitation.trim().is_empty(), "it has an invitation");
+    assert!(
+        !invited.invitation.trim().is_empty(),
+        "it has an invitation"
+    );
 }
 
 #[test]
@@ -157,8 +162,10 @@ fn a_withdrawn_wait_expires_and_a_new_one_works_at_once() {
 
 #[test]
 fn a_wait_for_an_identity_that_is_no_identity_is_refused() {
-    let browser =
-        block_on(memory_pairing::open(token_relay("ws://127.0.0.1:9".to_owned()))).unwrap();
+    let browser = block_on(memory_pairing::open(token_relay(
+        "ws://127.0.0.1:9".to_owned(),
+    )))
+    .unwrap();
     let refused = on_runtime(memory_pairing::wait_for_pairing(&browser, "not hex"));
     assert!(
         matches!(refused, Err(PairingError::Invalid { .. })),
