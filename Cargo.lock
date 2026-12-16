@@ -1611,6 +1611,7 @@ version = "0.702.0"
 dependencies = [
  "js-sys",
  "nexus-flow-facade",
+ "nexus-flow-store",
  "serde",
  "serde_json",
  "tokio",
