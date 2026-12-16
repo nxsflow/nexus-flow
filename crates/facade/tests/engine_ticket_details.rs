@@ -122,7 +122,7 @@ fn details_give_each_listed_ticket_the_fields_show_gives_a_board() {
     assert_eq!(second.closing_comment.as_deref(), Some("Fixed"));
     assert_eq!(second.deps.len(), 1);
     let third = listed.iter().find(|t| t.key == third.key).unwrap();
-    assert_eq!(third.contributes_to, [epic.key.clone()]);
+    assert_eq!(third.contributes_to, std::slice::from_ref(&epic.key));
     fs::remove_dir_all(&base).unwrap();
 }
 
