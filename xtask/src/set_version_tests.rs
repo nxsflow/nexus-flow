@@ -199,3 +199,36 @@ fn cargo_accepts_the_rewritten_lock_offline() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("\"version\":\"0.700.0-alpha.7\""), "{text}");
 }
+
+/// A released build carries a mark that tells it from a build from source, whose version has no
+/// pre-release either: `nxs` offers the stages of its ring only with it (RFC 0012, "Which
+/// endpoints a build offers"; NXS-536).
+#[test]
+fn marks_the_build_as_released_in_the_cargo_config_and_keeps_what_is_there() {
+    let (_d, root) = scaffold();
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[alias]\nxtask = \"run --quiet --package xtask --\"\n",
+    )
+    .unwrap();
+
+    set(&root, "0.700.0-beta.2", false).unwrap();
+
+    let config: toml_edit::DocumentMut = read(&root, ".cargo/config.toml").parse().unwrap();
+    assert_eq!(config["env"]["NXS_RELEASED"].as_str(), Some("0.700.0-beta.2"));
+    assert_eq!(
+        config["alias"]["xtask"].as_str(),
+        Some("run --quiet --package xtask --")
+    );
+}
+
+#[test]
+fn marks_the_build_as_released_where_no_cargo_config_was() {
+    let (_d, root) = scaffold();
+
+    set(&root, "0.700.0", true).unwrap();
+
+    let config: toml_edit::DocumentMut = read(&root, ".cargo/config.toml").parse().unwrap();
+    assert_eq!(config["env"]["NXS_RELEASED"].as_str(), Some("0.700.0"));
+}
