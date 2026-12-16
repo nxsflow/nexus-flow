@@ -1,9 +1,11 @@
-//! Why a browser database could not be opened (NXS-522): NoCentralDB's storage codes become an
+//! Why a database could not be opened (NXS-522): NoCentralDB's storage codes become an
 //! `InitError::Storage` whose reason a page can show. A missing OPFS, as in a private window, is
 //! `Unavailable`; storage another tab holds, or that failed, is `Failed`; files the browser dropped
-//! while IndexedDB kept the keys are `Lost`. Every other code is no storage failure.
+//! while IndexedDB kept the keys are `Lost`. Every other code is no storage failure. A macOS
+//! keychain that refuses this build its keys is an error of its own, apart from a key store that
+//! cannot be reached (NXS-525).
 
-use nexus_flow_store::space::{storage_reason, InitError, StorageReason};
+use nexus_flow_store::space::{open_error, storage_reason, InitError, StorageReason};
 use nocentraldb::ErrorCode;
 
 #[test]
@@ -36,4 +38,62 @@ fn a_storage_failure_says_what_the_sdk_said() {
             .contains("the database is held by another tab"),
         "{error}"
     );
+}
+
+/// NoCentralDB 0.6.0-beta.3's words for a macOS keychain that is unlocked and holds the database's
+/// keys, but refuses them to this build (`keyStoreAccessDenied`, NXS-525).
+const ACCESS_DENIED: &str =
+    "the keystore holds this database's keys but refuses them to this build: \
+the macOS keychain item (service nocentraldb, account /Users/a/data/device). Allow this build in \
+Keychain Access, which keeps everything; or open the database at a new path and pair this device \
+again, which is a new device";
+
+#[test]
+fn a_keychain_that_refuses_this_build_is_its_own_error_and_says_what_to_do() {
+    let error = open_error(ErrorCode::KeyStoreAccessDenied, ACCESS_DENIED);
+
+    assert!(
+        !matches!(
+            error,
+            InitError::Database { .. } | InitError::KeyStoreUnavailable { .. }
+        ),
+        "neither a database error nor a key store that cannot be reached: {error:?}"
+    );
+    assert!(
+        matches!(error, InitError::KeyStoreAccessDenied { .. }),
+        "{error:?}"
+    );
+    let msg = error.to_string();
+    assert!(
+        msg.starts_with("the keystore holds this database's keys but refuses them to this build"),
+        "the SDK's reason comes first: {msg}"
+    );
+    assert!(msg.contains("account /Users/a/data/device"), "{msg}");
+    assert!(msg.contains("Keychain Access"), "{msg}");
+    assert!(
+        msg.contains("signed"),
+        "a signed build is the other way: {msg}"
+    );
+    assert!(
+        !msg.contains("new path"),
+        "no advice nxs does not take: {msg}"
+    );
+}
+
+#[test]
+fn a_key_store_that_cannot_be_reached_stays_key_store_unavailable() {
+    let error = open_error(
+        ErrorCode::KeyStoreUnavailable,
+        "no platform keystore is reachable (the keychain is locked); name a key file in key_file",
+    );
+
+    match error {
+        InitError::KeyStoreUnavailable { reason } => {
+            assert_eq!(
+                reason,
+                "no platform keystore is reachable (the keychain is locked)"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
 }

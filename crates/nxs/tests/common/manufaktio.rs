@@ -162,6 +162,7 @@ impl Manufaktio {
             client_id: "manufaktio-desktop".to_owned(),
             resource: format!("https://app.{name}.example/api"),
             backend: format!("{base}/api"),
+            connect: format!("{base}/{name}/connect"),
             relay: self
                 .gate
                 .as_ref()
@@ -172,6 +173,12 @@ impl Manufaktio {
     /// Makes every access token the broker gave so far invalid, as when they expire.
     pub fn expire_access_tokens(&self) {
         self.state.lock().unwrap().access.clear();
+    }
+
+    /// Makes every refresh token the broker gave so far invalid, as after a revocation; a new
+    /// sign-in gets a new one that holds.
+    pub fn revoke_refresh_tokens(&self) {
+        self.state.lock().unwrap().refresh.clear();
     }
 
     /// Every token request of `grant_type`, as its form.
@@ -191,6 +198,9 @@ impl Manufaktio {
     }
 }
 
+/// What the loopback answered a request of the connect page: its status and `Location`, if any.
+pub type Landed = (u16, Option<String>);
+
 /// A host whose stages point at a fake, whose key store is a map, and whose browser follows the
 /// broker's redirect.
 pub struct FakeHost {
@@ -203,6 +213,23 @@ pub struct FakeHost {
     pub clock: Mutex<SystemTime>,
     /// Every sleep `nxs` asked for.
     pub sleeps: Mutex<Vec<Duration>>,
+    /// The stages this build offers, as its release ring has them; both, as a build from source.
+    pub offered: Mutex<Vec<String>>,
+    /// What the loopback answered the connect page each time the page reached it: its status and
+    /// `Location`, if any.
+    pub landed: Arc<Mutex<Vec<Landed>>>,
+    /// Where the browser keeps its pairing database, and the relay URL with the relay token it
+    /// syncs through; without it the page stops after leg 1.
+    pub browser: Mutex<Option<(std::path::PathBuf, String)>>,
+    /// What became of the browser's wait once the page handed its invitation to `nxs`.
+    pub browser_paired: Arc<Mutex<Option<Result<(), String>>>>,
+    /// The forged `/pair` requests the page sends the loopback before the real one: `sig` (an
+    /// HMAC that does not hold), `dir` (signed for the other direction), `v` (another version) or
+    /// `state` (another run's), each signed as the contract has it but for the forgery.
+    pub forgeries: Mutex<Vec<&'static str>>,
+    /// Whether the browser is no device of the account yet, so that with `join=nxs` the page
+    /// hands over an invitation of its own, as with `join=both`.
+    pub no_device: AtomicBool,
 }
 
 impl FakeHost {
@@ -219,7 +246,32 @@ impl FakeHost {
             no_key_store: AtomicBool::new(false),
             clock: Mutex::new(SystemTime::now()),
             sleeps: Mutex::new(Vec::new()),
+            offered: Mutex::new(vec!["staging".to_owned(), "prod".to_owned()]),
+            landed: Arc::new(Mutex::new(Vec::new())),
+            browser: Mutex::new(None),
+            browser_paired: Arc::new(Mutex::new(None)),
+            forgeries: Mutex::new(Vec::new()),
+            no_device: AtomicBool::new(false),
         })
+    }
+
+    /// Makes this build offer only `stages`, as a released build of a ring does.
+    pub fn offer(&self, stages: &[&str]) {
+        *self.offered.lock().unwrap() = stages.iter().map(|s| (*s).to_owned()).collect();
+    }
+
+    /// The fragment of the connect URL the browser opened last, as its keys and values.
+    pub fn fragment(&self) -> BTreeMap<String, String> {
+        let opened = self.opened.lock().unwrap();
+        let url = opened.last().cloned().unwrap_or_default();
+        let fragment = url.split_once('#').map(|(_, f)| f).unwrap_or_default();
+        form(fragment.as_bytes())
+    }
+
+    /// The stage whose connect page `url` is, if it is one.
+    fn connect_page(&self, url: &str) -> Option<Stage> {
+        let page = url.split_once('#').map(|(page, _)| page)?;
+        self.stages.values().find(|s| s.connect == page).cloned()
     }
 
     /// Moves the host's clock on by `by`, as if that much time passed.
@@ -256,8 +308,31 @@ impl Host for FakeHost {
         self.stages.get(name).cloned()
     }
 
+    fn offered(&self) -> Vec<String> {
+        self.offered.lock().unwrap().clone()
+    }
+
     fn open_browser(&self, url: &str) -> io::Result<()> {
         self.opened.lock().unwrap().push(url.to_owned());
+        if let Some(stage) = self.connect_page(url) {
+            let fragment = form(url.split_once('#').unwrap().1.as_bytes());
+            let landed = Arc::clone(&self.landed);
+            let browser = Browser {
+                database: self.browser.lock().unwrap().clone(),
+                paired: Arc::clone(&self.browser_paired),
+                forgeries: self.forgeries.lock().unwrap().clone(),
+                no_device: self.no_device.load(Ordering::SeqCst),
+                landed: Arc::clone(&self.landed),
+            };
+            thread::spawn(move || {
+                let answer = connect_page(&stage, &fragment);
+                landed.lock().unwrap().push(answer.clone());
+                if let (_, Some(location)) = answer {
+                    leg_two(&fragment, &location, browser);
+                }
+            });
+            return Ok(());
+        }
         let url = url.to_owned();
         thread::spawn(move || {
             let agent = ureq::AgentBuilder::new().redirects(0).build();
@@ -310,6 +385,230 @@ impl Host for FakeHost {
     fn host_name(&self) -> String {
         "runner-7f3a".to_owned()
     }
+}
+
+/// manufakt.io's connect page, as RFC 0012 has it for leg 1: it reads the fragment, and after the
+/// person's confirmation sends the browser to the broker's authorization endpoint with `nxs`'s
+/// values, which redirects to the loopback. What the loopback answered is returned.
+fn connect_page(stage: &Stage, fragment: &BTreeMap<String, String>) -> (u16, Option<String>) {
+    let get = |key: &str| fragment.get(key).cloned().unwrap_or_default();
+    let mut authorize = url::Url::parse(&format!("{}/authorize", stage.issuer)).unwrap();
+    authorize
+        .query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", "manufaktio-desktop")
+        .append_pair(
+            "redirect_uri",
+            &format!("http://127.0.0.1:{}/callback", get("port")),
+        )
+        .append_pair("scope", "openid email groups offline_access app:api")
+        .append_pair("state", &get("state"))
+        .append_pair("code_challenge", &get("challenge"))
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("resource", &stage.resource)
+        .append_pair("prompt", "consent");
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let location = |r: &ureq::Response| r.header("Location").map(str::to_owned);
+    let answer = |result: Result<ureq::Response, ureq::Error>| match result {
+        Ok(r) => (r.status(), location(&r)),
+        Err(ureq::Error::Status(status, r)) => (status, location(&r)),
+        Err(_) => (0, None),
+    };
+    let (_, callback) = answer(agent.get(authorize.as_str()).call());
+    match callback {
+        Some(callback) => answer(agent.get(&callback).call()),
+        None => (0, None),
+    }
+}
+
+/// The browser's side of leg 2, as the page drives it.
+struct Browser {
+    database: Option<(std::path::PathBuf, String)>,
+    paired: Arc<Mutex<Option<Result<(), String>>>>,
+    forgeries: Vec<&'static str>,
+    no_device: bool,
+    landed: Arc<Mutex<Vec<Landed>>>,
+}
+
+/// HMAC-SHA256 (RFC 2104) of `message` under `key`.
+pub fn hmac(key: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut block = [0u8; 64];
+    if key.len() > 64 {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let pad = |byte: u8| block.iter().map(|b| b ^ byte).collect::<Vec<u8>>();
+    let inner = Sha256::new()
+        .chain_update(pad(0x36))
+        .chain_update(message)
+        .finalize();
+    Sha256::new()
+        .chain_update(pad(0x5c))
+        .chain_update(inner)
+        .finalize()
+        .to_vec()
+}
+
+/// The `sig` of `signed` under the run's `mac`, as RFC 0012's "The signed messages" has it: the
+/// HMAC-SHA256 of "nexus-flow-connect-v1\n" and the text, base64url without padding.
+pub fn sig(mac: &str, signed: &str) -> String {
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let input = format!("nexus-flow-connect-v1\n{signed}");
+    b64.encode(hmac(&b64.decode(mac).unwrap(), input.as_bytes()))
+}
+
+/// The values of a message `nxs` sent the page, once its `sig`, its `v` and its `dir=to-page`
+/// hold, the HMAC checked before any value is decoded; `None` otherwise.
+fn to_page(run: &BTreeMap<String, String>, fragment: &str) -> Option<BTreeMap<String, String>> {
+    let (signed, given) = fragment.rsplit_once("&sig=")?;
+    if sig(&run["mac"], signed) != given || !signed.starts_with("v=1&dir=to-page&state=") {
+        return None;
+    }
+    let values = form(signed.as_bytes());
+    (values.get("state") == Some(&run["state"])).then_some(values)
+}
+
+/// A message to the loopback: `v=1&dir=to-nxs&state=…`, then `pairs`, and `sig` last.
+fn to_nxs(run: &BTreeMap<String, String>, pairs: &[(&str, &str)]) -> String {
+    let mut message = url::form_urlencoded::Serializer::new(String::new());
+    message
+        .append_pair("v", "1")
+        .append_pair("dir", "to-nxs")
+        .append_pair("state", &run["state"]);
+    for (key, value) in pairs {
+        message.append_pair(key, value);
+    }
+    let message = message.finish();
+    format!("{message}&sig={}", sig(&run["mac"], &message))
+}
+
+/// `message`, a correct one to the loopback, made into the forgery `kind`, signed as the contract
+/// has it unless the forgery is the signature itself.
+fn forged(run: &BTreeMap<String, String>, message: &str, kind: &str) -> String {
+    let (signed, _) = message.rsplit_once("&sig=").unwrap();
+    let signed = match kind {
+        "sig" => return format!("{signed}&sig=AAAA"),
+        "dir" => signed.replacen("dir=to-nxs", "dir=to-page", 1),
+        "v" => signed.replacen("v=1", "v=2", 1),
+        _ => signed.replacen(&format!("state={}", run["state"]), "state=another-run", 1),
+    };
+    format!("{signed}&sig={}", sig(&run["mac"], &signed))
+}
+
+/// The page after the callback (RFC 0012, "Leg 2: the pairing"): it checks the HMAC of the
+/// fragment `nxs` redirected it with, and with `join=browser` opens its pairing database, waits
+/// for the account, and hands its invitation to the loopback's `/pair` in a new tab.
+fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
+    let Some((_, fragment)) = location.split_once('#') else {
+        return;
+    };
+    let Some((signed, given)) = fragment.rsplit_once("&sig=") else {
+        return;
+    };
+    if sig(&run["mac"], signed) != given {
+        browser
+            .landed
+            .lock()
+            .unwrap()
+            .push((0, Some("bad sig".to_owned())));
+        return;
+    }
+    let step = form(signed.as_bytes());
+    if step.get("step").map(String::as_str) != Some("pair") {
+        return;
+    }
+    let Some((folder, url)) = browser.database.clone() else {
+        return;
+    };
+    if step.get("join").map(String::as_str) == Some("nxs") && !browser.no_device {
+        return nxs_joins(run, &step, &folder, &url, browser);
+    }
+    if step.get("join").map(String::as_str) == Some("nxs") {
+        // join=both: the page turns nxs into both and hands over its own invitation.
+        let waiting =
+            crate::common::block_on(nexus_flow_facade::testing::pairing::Waiting::device(
+                &folder.with_extension("both"),
+                &url,
+                &step["identity"],
+            ));
+        let message = to_nxs(run, &[("invitation", waiting.invitation())]);
+        let url = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+        let status = match agent.get(&url).call() {
+            Ok(r) => r.status(),
+            Err(ureq::Error::Status(status, _)) => status,
+            Err(_) => 0,
+        };
+        browser.landed.lock().unwrap().push((status, None));
+        return;
+    }
+    if step.get("join").map(String::as_str) != Some("browser") {
+        return;
+    }
+    let waiting = crate::common::block_on(nexus_flow_facade::testing::pairing::Waiting::device(
+        &folder,
+        &url,
+        &step["identity"],
+    ));
+    let message = to_nxs(run, &[("invitation", waiting.invitation())]);
+    let pair = |message: &str| {
+        let url = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
+        let agent = ureq::AgentBuilder::new().redirects(0).build();
+        let status = match agent.get(&url).call() {
+            Ok(r) => r.status(),
+            Err(ureq::Error::Status(status, _)) => status,
+            Err(_) => 0,
+        };
+        browser.landed.lock().unwrap().push((status, None));
+    };
+    for kind in &browser.forgeries {
+        pair(&forged(run, &message, kind));
+    }
+    pair(&message);
+    *browser.paired.lock().unwrap() = Some(waiting.outcome());
+}
+
+/// The page with `join=nxs` (RFC 0012, "Leg 2: the pairing"): a device of the account, here the
+/// browser's database in `folder`, sends its account's identity to the loopback's `/pair` in the
+/// same tab, and once `nxs` waits and sends it on with `step=go`, pairs `nxs`'s invitation through
+/// the relay with no click.
+fn nxs_joins(
+    run: &BTreeMap<String, String>,
+    step: &BTreeMap<String, String>,
+    folder: &std::path::Path,
+    url: &str,
+    browser: Browser,
+) {
+    let device = crate::common::block_on(nexus_flow_facade::testing::pairing::AccountDevice::open(
+        folder, url,
+    ));
+    let message = to_nxs(run, &[("account", &device.identity().unwrap_or_default())]);
+    let pair = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let (status, location) = match agent.get(&pair).call() {
+        Ok(r) => (r.status(), r.header("Location").map(str::to_owned)),
+        Err(ureq::Error::Status(status, r)) => (status, r.header("Location").map(str::to_owned)),
+        Err(_) => (0, None),
+    };
+    browser
+        .landed
+        .lock()
+        .unwrap()
+        .push((status, location.clone()));
+    let Some((_, fragment)) = location.as_deref().and_then(|l| l.split_once('#')) else {
+        return;
+    };
+    let go = to_page(run, fragment).unwrap_or_default();
+    if go.get("step").map(String::as_str) != Some("go") {
+        browser
+            .landed
+            .lock()
+            .unwrap()
+            .push((0, Some("bad go".to_owned())));
+        return;
+    }
+    *browser.paired.lock().unwrap() = Some(device.pair(&step["invitation"]));
 }
 
 /// One HTTP request.

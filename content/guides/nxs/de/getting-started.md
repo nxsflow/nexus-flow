@@ -128,11 +128,14 @@ im Schlüsselbund unter macOS und im Secret Service unter Linux.
 
 Solange er kein Relay hat, bleibt der Space auf diesem Gerät. `nxs sign-in` meldet das Gerät bei
 manufakt.io an, dessen Relay den Space mit deinen anderen Geräten und den Sessions deiner Agenten
-synchronisiert. Es öffnet den Browser des Systems; sobald du dort bestätigt hast, gibt es aus:
+synchronisiert. Es meldet sich bei der Stage an, die dein Build von nxs anbietet,
+staging.manufakt.io bei einer Alpha oder Beta und manufakt.io bei einem stabilen Release, und
+öffnet die Verbinden-Seite von manufakt.io im Browser des Systems; sobald du dort bestätigt hast,
+gibt es aus:
 
 ```console
 $ nxs sign-in --md
-- signed in to manufakt.io's prod stage
+- signed in to manufakt.io's staging stage
 - the account this device holds becomes your manufakt.io account at the first sync
 ```
 

@@ -362,3 +362,18 @@ fn wait_outside_a_session_is_refused_with_validation() {
 
     assert_eq!(err["kind"], "validation");
 }
+
+#[test]
+fn device_signs_in_to_the_stage_nexus_flow_toml_names_unless_one_is_given() {
+    // RFC 0012, "Where the choice is stored": a session reads its default stage from the
+    // repository, so pm need not be told it.
+    let _env = env();
+    let s = Setup::new("sign-in-device-repository-stage");
+    let toml = s.repo.join("nexus-flow.toml");
+    let text = fs::read_to_string(&toml).unwrap();
+    fs::write(&toml, format!("{text}\n[sync]\nstage = \"staging\"\n")).unwrap();
+
+    let printed = ok(&s.session(&["sign-in", "--device"]));
+
+    assert_eq!(printed["stage"], "staging");
+}

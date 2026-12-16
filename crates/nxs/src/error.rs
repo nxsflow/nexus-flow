@@ -2,8 +2,9 @@
 //! `{"error":{"kind":"<code>","msg":"<message>"}}` on stdout with exit code 1, where `kind` is a
 //! stable code an agent matches on and `msg` is for a person. With `--md`, `error: <msg>` goes to
 //! stderr instead, as v1's human output does; in the pretty format, three lines go to stderr:
-//! what failed, what to do, and the code (NXS-330). The codes are v1's, `no_key_store` (NEX-224) and
-//! `timeout` (NEX-102) and
+//! what failed, what to do, and the code (NXS-330). The codes are v1's, `no_key_store` (NEX-224),
+//! `key_store_access_denied` for a macOS keychain that refuses this build the device's keys
+//! (NXS-525), `timeout` (NEX-102) and
 //! `refused` (NXS-228); the member commands use v1's `forbidden` and `not_found` (NEX-99), and
 //! `no_free_tag` from RFC 0002 (NEX-108), and `nxs ticket close` RFC 0002's `close_needs_work` and
 //! `close_needs_replacement` (NEX-113); a retired v1 entry point is `retired_entry_point`
@@ -27,8 +28,8 @@ use nexus_flow_facade::merge_gate::GitError;
 use nexus_flow_facade::{
     CaughtUpError, ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError,
     Error, GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MigrateError,
-    PairingRequestsError, Problem, RequestError, RootError, SessionError, StatusError, SyncError,
-    TicketError, WrongSpace,
+    PairingError, PairingRequestsError, Problem, RequestError, RootError, SessionError,
+    StatusError, SyncError, TicketError, WrongSpace,
 };
 
 use crate::output::Format;
@@ -47,6 +48,9 @@ pub enum Kind {
     Io,
     /// The machine has no key store, where `nxs` keeps the device's keys (NEX-224).
     NoKeyStore,
+    /// The macOS keychain holds the device's keys but refuses them to this build of `nxs`: allow
+    /// it in Keychain Access, or run a signed release (NXS-525).
+    KeyStoreAccessDenied,
     /// `nxs sync --timeout` passed while something was still behind or unconfirmed (NEX-102).
     Timeout,
     /// The relay refused changes of a space, such as a relay that does not allow the space's
@@ -140,6 +144,7 @@ impl Kind {
             Kind::Conflict => "conflict",
             Kind::Io => "io",
             Kind::NoKeyStore => "no_key_store",
+            Kind::KeyStoreAccessDenied => "key_store_access_denied",
             Kind::Timeout => "timeout",
             Kind::Refused => "refused",
             Kind::SignInRequired => "sign_in_required",
@@ -275,6 +280,7 @@ impl From<Error> for CliError {
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
             Error::PairingRequests(requests) => pairing_requests_kind(requests),
+            Error::RelayPairing(pairing) => relay_pairing_kind(pairing),
             Error::Migrate(migrate) => migrate_kind(migrate),
         };
         CliError { kind, msg }
@@ -394,11 +400,23 @@ fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
     }
 }
 
+fn relay_pairing_kind(e: &PairingError) -> Kind {
+    match e {
+        PairingError::NotAllowed { .. } => Kind::Conflict,
+        PairingError::Expired => Kind::PairingExpired,
+        PairingError::Declined => Kind::PairingDeclined,
+        PairingError::NoMailbox | PairingError::Certificate { .. } => Kind::Forbidden,
+        PairingError::Invalid { .. } => Kind::Validation,
+        PairingError::Database { .. } => Kind::Io,
+    }
+}
+
 fn device_join_kind(e: &DeviceJoinError) -> Kind {
     match e {
         DeviceJoinError::Open(open) => open_kind(open),
         DeviceJoinError::InAccount { .. } => Kind::Conflict,
         DeviceJoinError::NotAllowed { .. } => Kind::Forbidden,
+        DeviceJoinError::Expired => Kind::PairingExpired,
         DeviceJoinError::NotRequested
         | DeviceJoinError::NotAnInvitation { .. }
         | DeviceJoinError::Pairing { .. } => Kind::Validation,
@@ -412,6 +430,7 @@ fn open_kind(e: &InitError) -> Kind {
         InitError::DataDir { .. } => Kind::Io,
         InitError::SpaceId { .. } => Kind::Validation,
         InitError::KeyStoreUnavailable { .. } => Kind::NoKeyStore,
+        InitError::KeyStoreAccessDenied { .. } => Kind::KeyStoreAccessDenied,
         InitError::Settings(_) => Kind::Validation,
         InitError::Database { .. } => Kind::Io,
         InitError::Storage { .. } => Kind::Io,
@@ -580,8 +599,8 @@ fn decision_kind(e: &DecisionError) -> Kind {
 #[cfg(test)]
 mod tests {
     use nexus_flow_facade::{
-        DecisionError, Error, GoalError, MemberError, RequestError, SpaceKind, TicketError,
-        WrongSpace,
+        DecisionError, Error, GoalError, InitError, MemberError, RequestError, SpaceKind,
+        TicketError, WrongSpace,
     };
 
     use super::CliError;
@@ -610,6 +629,23 @@ mod tests {
             printed(Error::Member(MemberError::WrongSpace(e))),
             "space_kind_unknown"
         );
+    }
+
+    /// NXS-525: a keychain that refuses this build its keys prints its own kind, so an agent
+    /// tells it from a machine with no key store; a key store that cannot be reached, a locked
+    /// keychain among them, stays `no_key_store`.
+    #[test]
+    fn a_keychain_that_refuses_this_build_prints_key_store_access_denied() {
+        let denied = InitError::KeyStoreAccessDenied {
+            reason: "the keystore holds this database's keys but refuses them to this build"
+                .to_owned(),
+        };
+        let unavailable = InitError::KeyStoreUnavailable {
+            reason: "no platform keystore is reachable (the keychain is locked)".to_owned(),
+        };
+
+        assert_eq!(printed(Error::Open(denied)), "key_store_access_denied");
+        assert_eq!(printed(Error::Open(unavailable)), "no_key_store");
     }
 
     #[test]

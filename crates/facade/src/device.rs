@@ -6,6 +6,8 @@
 use std::path::Path;
 
 use nexus_flow_store::device_account;
+#[cfg(not(target_arch = "wasm32"))]
+use nexus_flow_store::device_join::RelayWait;
 use nexus_flow_store::device_join::{self, DevicePaired, Joining};
 
 use crate::engine::{Engine, Error, Options};
@@ -65,6 +67,30 @@ impl Engine {
     /// device is an admin.
     pub async fn device_pair(&self, invitation: &str) -> Result<DevicePaired, Error> {
         Ok(device_join::pair(&self.opened, invitation).await?)
+    }
+
+    /// Pairs the waiting device of `invitation` into this device's account and sends it the answer
+    /// through the relay this engine syncs through (RFC 0012, "Leg 2: the pairing"). NoCentralDB
+    /// adds it, as admin, to every space where this device is an admin, and this device writes its
+    /// records there with its own role.
+    pub async fn device_pair_through_relay(&self, invitation: &str) -> Result<DevicePaired, Error> {
+        Ok(device_join::pair_through_relay(&self.opened, invitation).await?)
+    }
+
+    /// Tells the relay this engine syncs through that this device, waiting to be paired, waits for
+    /// an answer from the account `identity` (RFC 0012, "Leg 2: the pairing", `join=nxs`). The
+    /// wait is open when this returns; [`RelayWait::completed`] waits for the pairing, and dropping
+    /// it withdraws the wait. Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn device_wait_for_pairing(&self, identity: &str) -> Result<RelayWait, Error> {
+        Ok(device_join::wait_for_pairing(&self.opened, identity).await?)
+    }
+
+    /// Writes this device's own records in the spaces it was paired into that hold none of it,
+    /// with the role another device of its account holds there (decided by the owner, NXS-451);
+    /// how many it wrote.
+    pub async fn device_write_own_records(&self) -> Result<usize, Error> {
+        Ok(device_join::write_own_records(&self.opened).await?)
     }
 
     /// The identity of the account this device's database holds, in the data directory and with
