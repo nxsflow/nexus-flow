@@ -113,6 +113,15 @@ export interface HeldSpace {
     relayUrl: string | null;
 }
 
+/** The options of `waitForPairing` (NXS-535). */
+export interface WaitForPairingOptions {
+    /** The identity of the account whose device pairs this database: 64 hex digits. */
+    identity: string;
+    relayUrl: string;
+    /** Called before each connection; its token goes into the relay URL as `access_token`. */
+    relayToken: () => Promise<string>;
+}
+
 /** The options of `sync`. */
 export interface SyncOptions {
     spaceId: string;
@@ -137,6 +146,12 @@ export class BrowserEngine {
      * them, and its storage is free for the next open.
      */
     close(): Promise<any>;
+    /**
+     * The identity of the account this database is a device of, 64 lowercase hex digits, the
+     * same on every device of the account; `null` while a database opened for pairing waits to
+     * be paired (NXS-535).
+     */
+    identity(): Promise<string | null>;
     /**
      * `{ invitation, fingerprint }`, for `nxs member add <invitation> --role app --fingerprint
      * <fingerprint>` on the person's device.
@@ -166,7 +181,51 @@ export class BrowserEngine {
      * empty before a sync caught up with it.
      */
     tickets(space: string): Promise<Board>;
+    /**
+     * Tells the relay `relayUrl` that this database, opened for pairing, waits for an answer
+     * from the account `identity`, with a token from `relayToken()` per connection, as `sync`
+     * takes them (NXS-535); resolves with the wait. A second wait while one is open rejects with
+     * `not-allowed`, an identity that is not 64 hex digits with `invalid`, and a relay that
+     * holds no mailbox for the account with `no-mailbox`.
+     */
+    waitForPairing(options: WaitForPairingOptions): Promise<PairingWait>;
 }
+
+/**
+ * A database's open wait for an answer from an account, from `waitForPairing` (NXS-535).
+ */
+export class PairingWait {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Resolves once a device of the account paired the database, which is then a device of that
+     * account; rejects with `pairing-expired` once the wait lapsed or was withdrawn.
+     */
+    completed(): Promise<void>;
+    /**
+     * Deletes the wait at the relay at once: `completed()` rejects with `pairing-expired`, and a
+     * new `waitForPairing` on the database works right away. A wait no longer open rejects with
+     * `pairing-expired`.
+     */
+    withdraw(): Promise<void>;
+    /**
+     * The invitation of the waiting database, to hand to the device of the account that pairs
+     * it: the same as `engine.invitation().invitation`.
+     */
+    readonly invitation: string;
+    /**
+     * When the relay lets the wait lapse, in RFC 3339: 10 minutes after it took it.
+     */
+    readonly until: string;
+}
+
+/**
+ * Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
+ * IndexedDB, as `openPersistent` does; a name not opened before draws a member key and holds no
+ * account until a device of the person's account paired it. One tab of the origin at a time.
+ */
+export function openForPairing(name: string): Promise<BrowserEngine>;
 
 /**
  * Opens a member database in memory with a fresh identity, whose keys stay in memory only.
@@ -187,14 +246,22 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_browserengine_free: (a: number, b: number) => void;
+    readonly __wbg_pairingwait_free: (a: number, b: number) => void;
     readonly browserengine_close: (a: number) => any;
+    readonly browserengine_identity: (a: number) => any;
     readonly browserengine_invitation: (a: number) => any;
     readonly browserengine_onChange: (a: number, b: any) => any;
     readonly browserengine_spaces: (a: number) => any;
     readonly browserengine_sync: (a: number, b: any) => any;
     readonly browserengine_tickets: (a: number, b: number, c: number) => any;
+    readonly browserengine_waitForPairing: (a: number, b: any) => any;
+    readonly openForPairing: (a: number, b: number) => any;
     readonly openInMemory: () => any;
     readonly openPersistent: (a: number, b: number) => any;
+    readonly pairingwait_completed: (a: number) => any;
+    readonly pairingwait_invitation: (a: number) => [number, number];
+    readonly pairingwait_until: (a: number) => [number, number];
+    readonly pairingwait_withdraw: (a: number) => any;
     readonly rust_sqlite_wasm_host_sleep: (a: bigint, b: number) => void;
     readonly rust_sqlite_wasm_abort: () => void;
     readonly rust_sqlite_wasm_assert_fail: (a: number, b: number, c: number, d: number) => void;
@@ -213,7 +280,7 @@ export interface InitOutput {
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__11: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__18: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

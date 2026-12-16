@@ -30,6 +30,16 @@ export class BrowserEngine {
         return ret;
     }
     /**
+     * The identity of the account this database is a device of, 64 lowercase hex digits, the
+     * same on every device of the account; `null` while a database opened for pairing waits to
+     * be paired (NXS-535).
+     * @returns {Promise<string | null>}
+     */
+    identity() {
+        const ret = wasm.browserengine_identity(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * `{ invitation, fingerprint }`, for `nxs member add <invitation> --role app --fingerprint
      * <fingerprint>` on the person's device.
      * @returns {any}
@@ -83,8 +93,110 @@ export class BrowserEngine {
         const ret = wasm.browserengine_tickets(this.__wbg_ptr, ptr0, len0);
         return ret;
     }
+    /**
+     * Tells the relay `relayUrl` that this database, opened for pairing, waits for an answer
+     * from the account `identity`, with a token from `relayToken()` per connection, as `sync`
+     * takes them (NXS-535); resolves with the wait. A second wait while one is open rejects with
+     * `not-allowed`, an identity that is not 64 hex digits with `invalid`, and a relay that
+     * holds no mailbox for the account with `no-mailbox`.
+     * @param {WaitForPairingOptions} options
+     * @returns {Promise<PairingWait>}
+     */
+    waitForPairing(options) {
+        const ret = wasm.browserengine_waitForPairing(this.__wbg_ptr, options);
+        return ret;
+    }
 }
 if (Symbol.dispose) BrowserEngine.prototype[Symbol.dispose] = BrowserEngine.prototype.free;
+
+/**
+ * A database's open wait for an answer from an account, from `waitForPairing` (NXS-535).
+ */
+export class PairingWait {
+    static __wrap(ptr) {
+        const obj = Object.create(PairingWait.prototype);
+        obj.__wbg_ptr = ptr;
+        PairingWaitFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        PairingWaitFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_pairingwait_free(ptr, 0);
+    }
+    /**
+     * Resolves once a device of the account paired the database, which is then a device of that
+     * account; rejects with `pairing-expired` once the wait lapsed or was withdrawn.
+     * @returns {Promise<void>}
+     */
+    completed() {
+        const ret = wasm.pairingwait_completed(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The invitation of the waiting database, to hand to the device of the account that pairs
+     * it: the same as `engine.invitation().invitation`.
+     * @returns {string}
+     */
+    get invitation() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.pairingwait_invitation(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * When the relay lets the wait lapse, in RFC 3339: 10 minutes after it took it.
+     * @returns {string}
+     */
+    get until() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.pairingwait_until(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Deletes the wait at the relay at once: `completed()` rejects with `pairing-expired`, and a
+     * new `waitForPairing` on the database works right away. A wait no longer open rejects with
+     * `pairing-expired`.
+     * @returns {Promise<void>}
+     */
+    withdraw() {
+        const ret = wasm.pairingwait_withdraw(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) PairingWait.prototype[Symbol.dispose] = PairingWait.prototype.free;
+
+/**
+ * Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
+ * IndexedDB, as `openPersistent` does; a name not opened before draws a member key and holds no
+ * account until a device of the person's account paired it. One tab of the origin at a time.
+ * @param {string} name
+ * @returns {Promise<BrowserEngine>}
+ */
+export function openForPairing(name) {
+    const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.openForPairing(ptr0, len0);
+    return ret;
+}
 
 /**
  * Opens a member database in memory with a fresh identity, whose keys stay in memory only.
@@ -567,6 +679,10 @@ function __wbg_get_imports() {
             const ret = arg0.open(getStringFromWasm0(arg1, arg2), arg3 >>> 0);
             return ret;
         }, arguments); },
+        __wbg_pairingwait_new: function(arg0) {
+            const ret = PairingWait.__wrap(arg0);
+            return ret;
+        },
         __wbg_parse_c3f72b5a24f83c01: function() { return handleError(function (arg0, arg1) {
             const ret = JSON.parse(getStringFromWasm0(arg0, arg1));
             return ret;
@@ -749,22 +865,22 @@ function __wbg_get_imports() {
             return ret;
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1249, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1287, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 252, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 288, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 252, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__11);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 288, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__18);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 99, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 191, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_);
             return ret;
         },
@@ -801,8 +917,8 @@ function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bin
     wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_(arg0, arg1, arg2);
 }
 
-function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__11(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__11(arg0, arg1, arg2);
+function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__18(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__18(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_(arg0, arg1, arg2) {
@@ -827,6 +943,9 @@ const __wbindgen_enum_RequestRedirect = ["follow", "error", "manual"];
 const BrowserEngineFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_browserengine_free(ptr, 1));
+const PairingWaitFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_pairingwait_free(ptr, 1));
 
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();
