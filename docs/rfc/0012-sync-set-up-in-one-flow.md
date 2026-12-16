@@ -199,7 +199,7 @@ The menu, the URL, the QR code and the words go to the terminal; when stdout is 
 ```json
 {
   "member": "<member id>",
-  "relay": "<the stage's relay, as RFC 0001's table of stages gives it>",
+  "relay": "wss://sync.staging.manufakt.io/",
   "sign_in": "signed_in",
   "setup": {
     "stage": "staging",
@@ -344,7 +344,6 @@ Target date: Sunday, 2026-12-20, set by the owner on 2026-12-16 (NXS-529, `facto
 
 - **Loopback navigation.** A top-level navigation and a new tab from `https://app.<stage>.manufakt.io` to `http://127.0.0.1` work today in Safari, Chrome and Arc (manufakt.io, 2026-12-16). Chrome's Local Network Access tightens what a public site may reach on the local network and the loopback, and may come to ask the person's permission or to block it. Leg 1's redirect, the same-tab navigation of `join=nxs` and the new tab of `join=browser` are tested on Safari and Arc before G4 counts as reached. The path without a browser on the machine is the fallback when one of them is blocked.
 - **Pairing in a real browser.** NoCentralDB's pairing calls build and run on wasm32, but no test yet pairs end to end in a real browser through a relay: NoCentralDB's TypeScript tests run against a fake core, and its bridge tests run natively. The browser package's first ticket adds such a test against an in-process relay, in a real browser.
-- **The relay's host.** manufakt.io names its staging relay `relay.staging.manufakt.io`; RFC 0001's table of stages and `nxs` name `sync.staging.manufakt.io`. Which one the flow uses is settled with manufakt.io before the first build, and RFC 0001's table follows.
 
 ## Migration
 
@@ -413,4 +412,4 @@ A browser that `nxs member add --role app --fingerprint` added before this RFC s
 - 2026-12-16: published as a draft in #530.
 - 2026-12-16: G4's target date, Sunday, 2026-12-20, which the owner set (NXS-529), written into "Goal G4: reached when" and taken out of open question 7, in #530.
 - 2026-12-16: the owner widened G4 (NXS-529): the security goal and its threat model ("Security goal and threat model"), long-running sessions with open question 8 ("Long-running sessions"), the account `nxs` joins taken from the page's device ("Leg 2: the pairing"), two more criteria for G4, and G5 named as out of scope, in #530.
-- 2026-12-16: manufakt.io's review and NoCentralDB's answers written in: the fragment kept in `sessionStorage`, the broker session's account, signup and consents in the flow, the browser's invitation handed over in a new tab while its wait runs, one tab per database, the SDK on wasm32 from 0.6.0-beta.2, risks to test, the retired browser databases, and manufakt.io's preference on open question 1, in #530.
+- 2026-12-16: manufakt.io's review and NoCentralDB's answers written in: the fragment kept in `sessionStorage`, the broker session's account, signup and consents in the flow, the browser's invitation handed over in a new tab while its wait runs, one tab per database, the SDK on wasm32 from 0.6.0-beta.2, risks to test (the relay stays `sync.<stage>.manufakt.io`, as RFC 0001 has it), the retired browser databases, and manufakt.io's preference on open question 1, in #530.
