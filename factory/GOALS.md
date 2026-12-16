@@ -4,13 +4,22 @@ This file lists every goal the owner has set for this factory. Each entry gives 
 
 A goal changes only when the owner sets, changes or drops it. Each change gets a decision file in `factory/decisions/`, and this file links to it. Where the owner has not answered a point yet, the entry says "open" and names the ticket that asks.
 
+## G4 · Sync is set up in one guided flow
+
+- **Goal:** `nxs sync` sets up sync in one guided flow. It asks which relay to use: the person's own relay, or manufakt.io's staging or prod relay. It opens manufakt.io's sign-in page, pairs the local instance with the person's manufakt.io account, makes sure the identities and spaces are paired, and starts syncing. No command with an invitation or a fingerprint typed by hand. The owner made it the most important goal for now. manufakt.io's part is needed.
+- **Set:** 2026-12-16
+- **Decision:** [2026-12-16 · NXS-529 · G3 is reached; G4 sets up sync in one guided flow](decisions/2026-12-16-NXS-529-g3-is-reached-g4-sets-up-sync-in-one-guided-flow.md)
+- **Reached when:** open. The design (NXS-510) proposes the criteria, and the owner sets them.
+- **Target date:** no date.
+
 ## G3 · watch-bundestag runs on the v2 beta through manufakt.io
 
-- **Goal:** the whole chain works for one real repository: watch-bundestag runs on nexus-flow's newest v2 beta, its tickets sync from the owner's Mac into a Claude Code cloud session through manufakt.io, and manufakt.io shows them. The owner made it the most important goal for now.
+- **Goal:** the whole chain works for one real repository: watch-bundestag runs on nexus-flow's newest v2 beta, its tickets sync from the owner's Mac into a Claude Code cloud session through manufakt.io, and manufakt.io shows them. The owner made it the most important goal from 2026-12-14 to 2026-12-16.
 - **Set:** 2026-12-14
 - **Decision:** [2026-12-14 · NXS-494 · G3: watch-bundestag runs on the v2 beta through manufakt.io by 2026-12-15](decisions/2026-12-14-NXS-494-g3-watch-bundestag-runs-on-the-v2-beta-through-manufakt-io-by-2026-12-15.md)
 - **Reached when:** watch-bundestag's v1 workspace has moved to the newest v2 beta and its factory uses `factory/roles`; tickets sync from the owner's Mac into a Claude Code cloud session that joined the space, through manufakt.io's staging relay; and manufakt.io's web app (staging) shows those tickets. Editing them there is not part of this goal.
 - **Target date:** 2026-12-15, morning (Europe/Berlin).
+- **Reached:** 2026-12-16, by the owner's word ([2026-12-16 · NXS-529 · G3 is reached; G4 sets up sync in one guided flow](decisions/2026-12-16-NXS-529-g3-is-reached-g4-sets-up-sync-in-one-guided-flow.md)). The old board design in manufakt.io's web app is manufakt.io's own work.
 
 ## G1 · nexus-flow moves fully to NoCentralDB
 
