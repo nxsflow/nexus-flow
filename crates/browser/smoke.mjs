@@ -1,6 +1,7 @@
 // The browser package's smoke test (NXS-398): loads the web package wasm-bindgen generated for
 // `--target web`, opens a member database in memory, and reads its invitation, the spaces it
-// holds (none yet; NXS-522) and the board of a space it does not hold yet. Node stands in for the worker: the in-memory open needs no OPFS
+// holds (none yet; NXS-522) and the board of a space it does not hold yet, and its account's
+// identity, and refuses a wait for pairing for an identity that is no identity (NXS-535). Node stands in for the worker: the in-memory open needs no OPFS
 // and no relay. Usage: node crates/browser/smoke.mjs <package dir>
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -17,6 +18,13 @@ assert.ok(invitation.length > 0, "an invitation");
 assert.equal(fingerprint.split(/\s+/).length, 12, `twelve blocks: ${fingerprint}`);
 
 assert.deepEqual(await engine.spaces(), [], "a fresh engine holds no space");
+
+assert.equal(typeof pkg.openForPairing, "function", "the package opens a database for pairing");
+assert.match(await engine.identity(), /^[0-9a-f]{64}$/, "an engine in memory has an account");
+const noIdentity = await engine
+  .waitForPairing({ identity: "not hex", relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" })
+  .then(() => null, (e) => e);
+assert.equal(noIdentity?.kind, "invalid", `no identity: ${JSON.stringify(noIdentity)}`);
 
 const board = await engine.tickets("00112233445566778899aabbccddeeff");
 assert.deepEqual(board, { projects: [], unassigned: [] }, "nothing before a sync");
@@ -60,4 +68,6 @@ const closed = await engine
 assert.equal(closed?.kind, "other", "a closed engine rejects");
 const spacesClosed = await engine.spaces().then(() => null, (e) => e);
 assert.equal(spacesClosed?.kind, "other", "a closed engine lists no spaces");
+const identityClosed = await engine.identity().then(() => null, (e) => e);
+assert.equal(identityClosed?.kind, "other", "a closed engine has no identity");
 console.log("browser package smoke test: ok");
