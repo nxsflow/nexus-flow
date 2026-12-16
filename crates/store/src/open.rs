@@ -183,20 +183,25 @@ impl From<SettingsError> for InitError {
 
 impl From<nocentraldb::Error> for InitError {
     fn from(e: nocentraldb::Error) -> Self {
-        match e.code() {
-            ErrorCode::KeyStoreUnavailable => InitError::KeyStoreUnavailable {
-                reason: key_store_reason(&e.to_string()),
+        open_error(e.code(), &e.to_string())
+    }
+}
+
+/// The error of an open NoCentralDB refused with `code` and `message`.
+pub fn open_error(code: ErrorCode, message: &str) -> InitError {
+    match code {
+        ErrorCode::KeyStoreUnavailable => InitError::KeyStoreUnavailable {
+            reason: key_store_reason(message),
+        },
+        code => match storage_reason(code) {
+            Some(reason) => InitError::Storage {
+                reason,
+                message: message.to_owned(),
             },
-            code => match storage_reason(code) {
-                Some(reason) => InitError::Storage {
-                    reason,
-                    message: e.to_string(),
-                },
-                None => InitError::Database {
-                    message: e.to_string(),
-                },
+            None => InitError::Database {
+                message: message.to_owned(),
             },
-        }
+        },
     }
 }
 
