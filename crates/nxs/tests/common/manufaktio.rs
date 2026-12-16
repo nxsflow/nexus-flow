@@ -198,6 +198,9 @@ impl Manufaktio {
     }
 }
 
+/// What the loopback answered a request of the connect page: its status and `Location`, if any.
+pub type Landed = (u16, Option<String>);
+
 /// A host whose stages point at a fake, whose key store is a map, and whose browser follows the
 /// broker's redirect.
 pub struct FakeHost {
@@ -214,7 +217,7 @@ pub struct FakeHost {
     pub offered: Mutex<Vec<String>>,
     /// What the loopback answered the connect page each time the page reached it: its status and
     /// `Location`, if any.
-    pub landed: Arc<Mutex<Vec<(u16, Option<String>)>>>,
+    pub landed: Arc<Mutex<Vec<Landed>>>,
 }
 
 impl FakeHost {
