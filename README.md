@@ -1,26 +1,14 @@
-# nexus-flow browser package, handover for manufakt.io (MAN-99/100, all pairing calls; board fields kept)
+# nexus-flow browser package, handover for manufakt.io (MAN-104: the board in `next` order; pairing calls kept)
 
-A local combination, for manufakt.io's work on /connect before the PRs merge:
-
-- NXS-535 (draft PR #531) at head 494fa0a1ea4bd66e25d6f492729e6e0b19ccbd90;
-- PR #528 (NXS-526, board fields) at head 428943a5557e1839c656cf4484122b7543e9088f, merged in so the board does not lose its fields. The only conflict was the facade import list.
-
-Built on main f95f035's base, SDK nocentraldb 0.6.0-beta.2. Neither PR is merged, so the shape can still change in review.
+Built from NXS-547 (draft PR #540) at head 3a986d0c7a3838cc4b83784d6b4428f15b511e56, on main d165d18. That main already holds the pairing calls (NXS-535, #531), the board fields (NXS-526, #528) and nocentraldb 0.6.0-beta.3 (NXS-525, #533). #540 is not merged yet, so the shape can still change in review.
 
 New in this build (see the d.ts):
 
-- `openForPairing(name)`: an OPFS database under its own name, with no account until it is paired.
-- `engine.identity()`: the account identity, `null` before pairing.
-- `engine.waitForPairing({ identity, relayUrl, relayToken })`, returning a `PairingWait` with `invitation`, `until` (RFC 3339), `completed()` and `withdraw()`.
-- New error kinds: `not-allowed`, `pairing-expired`, `pairing-declined`, `no-mailbox`, `invalid`, `invalid-certificate`.
+- `tickets()` lists each project's tickets, and the tickets of no epic, in the `next` order, as `nxs ticket list --sort rank` gives it. The keys are, in this order: status (in_progress, then open, then closed); the position of the goal in focus (no goal last); priority (P0 first, unset after P4); type (epic, bug, question, decision, feature, chore); due date (soonest first, unset last); then the key.
+- Each item carries `rank`: its position in that order across the whole space, 0 first, epics included. Sort lanes across projects by `rank` and derive nothing yourself.
+- The order is plain rank. It does not include `nxs ticket next`'s tiers (claimed tickets that can be closed first, claimed epics followed by their open children), which exist only for the next lane's tickets (decision on #540).
 
-Also, since the first slice:
-
-- `engine.requestPairing({ identity, relayUrl, relayToken })`, returning a `PairingRequest` with `words` (32), `fingerprint`, `until`, `completed()` and `withdraw()`.
-- `engine.pairingRequests({ relayUrl, relayToken })`, returning a handle with `open()` and `close()`. Each request carries `kind`, `fingerprint`, `memberId`, `postedAt`, `until`, `challenge` [a, b], `accept([w1, w2])` and `decline()`.
-- `engine.pairThroughRelay({ invitation, relayUrl, relayToken })`, resolving with the paired member's id.
-
-`accept()` and `pairThroughRelay` are tested natively against a test relay. A round trip in a real browser waits for NoCentralDB's NOC-993.
+Everything from the earlier handover is unchanged: `openForPairing`, `identity`, `waitForPairing`, `requestPairing`, `pairingRequests`, `pairThroughRelay` and their error kinds.
 
 Build:
 
@@ -28,4 +16,4 @@ Build:
     wasm-bindgen --target web --out-dir target/browser-pkg target/wasm32-unknown-unknown/release/nexus_flow_browser.wasm   # 0.2.130
     node crates/browser/smoke.mjs target/browser-pkg   # browser package smoke test: ok
 
-The `.wasm` embeds the build path. SHA256SUMS lists this build.
+SHA-256 in SHA256SUMS.
