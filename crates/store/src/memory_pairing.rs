@@ -1,0 +1,173 @@
+//! The browser's pairing (NXS-535; RFC 0012, "What the browser package builds", "Leg 2: the
+//! pairing"): a database that becomes a device of the person's account, and a device of the
+//! account that pairs another device, both through the account's pairing mailbox at the relay
+//! (NoCentralDB RFC 0019, "One scan, the answer through the mailbox").
+//!
+//! [`open`] opens a database for pairing: it draws its member key and holds no account, so its
+//! account identity is `None` until a device of the account paired it. [`wait_for_pairing`] tells
+//! the relay that it waits for an answer from one account, and the returned [`Waiting`] completes
+//! once a device of that account paired its invitation with [`pair_through_relay`]. The wait lives
+//! in this process only; [`Waiting::withdraw`] deletes it at the relay at once, so a new wait
+//! works right away, while a second wait on the same database is refused as long as one is open.
+//!
+//! Both sides resume the database's sync, which the browser open leaves paused: the mailbox is
+//! reached over the relay connection.
+
+use std::fmt;
+
+use nocentraldb::{Error as SdkError, ErrorCode, Invitation, OpenOptions, PairKind, PairingWait};
+
+use crate::model;
+use crate::open::InitError;
+use crate::opened::{self, Opened};
+use crate::token_relay::TokenRelay;
+
+/// Why a pairing call failed.
+#[derive(Debug)]
+pub enum PairingError {
+    /// NoCentralDB does not allow the call on this database: a wait or request is already open,
+    /// the database is already of the account, holds no account key to pair with, or syncs with
+    /// no relay.
+    NotAllowed { message: String },
+    /// The wait or request is no longer open: it lapsed after 10 minutes, was withdrawn, or the
+    /// device no longer waits for this account's answer.
+    Expired,
+    /// A device of the account declined the request.
+    Declined,
+    /// The relay holds no pairing mailbox for the account: it does not serve the account, or no
+    /// device of the account followed its mailbox yet.
+    NoMailbox,
+    /// A value is not what the call takes: an identity that is not 64 hex digits, a text that is
+    /// no invitation, or a typed word that does not match.
+    Invalid { message: String },
+    /// An answer or a mailbox record does not hold for the account: it is not of the account
+    /// asked, or not for this database's keys.
+    Certificate { message: String },
+    /// The database failed.
+    Database { message: String },
+}
+
+impl fmt::Display for PairingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PairingError::NotAllowed { message }
+            | PairingError::Invalid { message }
+            | PairingError::Certificate { message }
+            | PairingError::Database { message } => f.write_str(message),
+            PairingError::Expired => f.write_str(
+                "the pairing is no longer open: it lapsed, was withdrawn, or the other device no longer waits",
+            ),
+            PairingError::Declined => f.write_str("a device of the account declined the pairing"),
+            PairingError::NoMailbox => f.write_str(
+                "the relay holds no pairing mailbox for the account: no device of the account follows it there",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PairingError {}
+
+impl From<SdkError> for PairingError {
+    fn from(e: SdkError) -> Self {
+        let message = e.to_string();
+        match e.code() {
+            ErrorCode::NotAllowed => PairingError::NotAllowed { message },
+            ErrorCode::PairingExpired => PairingError::Expired,
+            ErrorCode::PairingDeclined => PairingError::Declined,
+            ErrorCode::UnknownMailbox => PairingError::NoMailbox,
+            ErrorCode::InvalidValue => PairingError::Invalid { message },
+            ErrorCode::InvalidCertificate => PairingError::Certificate { message },
+            _ => PairingError::Database { message },
+        }
+    }
+}
+
+/// Opens a new database in memory for pairing, syncing through `relay` once a pairing call
+/// resumes it: a fresh member key and no account.
+pub async fn open(relay: TokenRelay) -> Result<Opened, InitError> {
+    open_with(relay, OpenOptions::new(model::LOCK).in_memory().pairing()).await
+}
+
+/// Opens the database `name` in this browser for pairing, on OPFS with its keys in IndexedDB, as
+/// [`crate::memory::open_browser`] does: a name not opened before is a new database with a fresh
+/// member key and no account; one opened before keeps the account it was paired into.
+#[cfg(target_arch = "wasm32")]
+pub async fn open_browser(name: &str, relay: TokenRelay) -> Result<Opened, InitError> {
+    open_with(relay, OpenOptions::new(model::LOCK).browser(name).pairing()).await
+}
+
+async fn open_with(relay: TokenRelay, options: OpenOptions) -> Result<Opened, InitError> {
+    let db = nocentraldb::Db::open(relay.options(options)).await?;
+    db.sync().pause().await;
+    Ok(opened::in_memory(db, relay))
+}
+
+/// This database's open wait for an answer from an account, from [`wait_for_pairing`].
+pub struct Waiting {
+    wait: PairingWait,
+    until: String,
+}
+
+impl fmt::Debug for Waiting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Waiting")
+            .field("until", &self.until)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Waiting {
+    /// When the wait lapses, by the relay's clock, in RFC 3339: 10 minutes after the relay
+    /// accepted it.
+    pub fn until(&self) -> &str {
+        &self.until
+    }
+
+    /// Waits until a device of the account paired this database, and completes the pairing: the
+    /// database is then a device of that account. A wait that lapsed or was withdrawn is
+    /// [`PairingError::Expired`]; an answer not of the account waited for is
+    /// [`PairingError::Certificate`] and changes nothing.
+    pub async fn completed(&self) -> Result<(), PairingError> {
+        self.wait.completed().await?;
+        Ok(())
+    }
+
+    /// Withdraws the wait: the relay deletes it, [`Waiting::completed`] fails with
+    /// [`PairingError::Expired`], and a new wait on the database works at once. A wait no longer
+    /// open is [`PairingError::Expired`].
+    pub async fn withdraw(&self) -> Result<(), PairingError> {
+        Ok(self.wait.withdraw().await?)
+    }
+}
+
+/// Tells the relay that `opened`'s database, opened for pairing, waits for an answer from the
+/// account `identity`, 64 hex digits. An identity that is not is [`PairingError::Invalid`]; a
+/// database that is already of an account, or whose wait is still open, is
+/// [`PairingError::NotAllowed`], before anything reaches the relay; a relay that serves no
+/// mailbox for the account is [`PairingError::NoMailbox`]. While the relay cannot be reached, it
+/// waits for it.
+pub async fn wait_for_pairing(opened: &Opened, identity: &str) -> Result<Waiting, PairingError> {
+    opened.db().sync().resume().await;
+    let wait = opened.db().account().wait_for_pairing(identity).await?;
+    Ok(Waiting {
+        until: wait.until().to_string(),
+        wait,
+    })
+}
+
+/// Pairs the device whose invitation is `invitation` into `opened`'s account and sends it the
+/// answer through the relay, sealed to its keys; returns the new device's member id, 64 hex
+/// digits. NoCentralDB adds it as admin wherever this device is admin; this writes no
+/// `spaceMember` record. A device that no longer waits for this account is
+/// [`PairingError::Expired`]; a text that is no invitation is [`PairingError::Invalid`]; a
+/// database that holds no account key, or syncs with no relay, is [`PairingError::NotAllowed`].
+pub async fn pair_through_relay(opened: &Opened, invitation: &str) -> Result<String, PairingError> {
+    let invitation: Invitation = invitation.trim().parse()?;
+    opened.db().sync().resume().await;
+    opened
+        .db()
+        .account()
+        .pair_through_relay(PairKind::Device, &invitation)
+        .await?;
+    Ok(invitation.member().to_string())
+}

@@ -23,6 +23,7 @@ mod member_delete;
 pub mod member_select;
 pub mod members;
 pub mod memory;
+pub mod memory_pairing;
 pub mod migration;
 pub mod model;
 mod open;
