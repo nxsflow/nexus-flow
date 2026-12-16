@@ -9,6 +9,16 @@
         "ncdb_relay": "0.5.0-beta.1",
         "protocol": 1
       }
+    },
+    {
+      "version": "0.701.0-beta.1",
+      "stage": "beta",
+      "tag": "v0.701.0-beta.1",
+      "date": "2026-12-16",
+      "relay": {
+        "ncdb_relay": "0.6.0-beta.1",
+        "protocol": 1
+      }
     }
   ]
 }
