@@ -10,7 +10,7 @@ A goal changes only when the owner sets, changes or drops it. Each change gets a
 - **Set:** 2026-12-16
 - **Decision:** [2026-12-16 · NXS-529 · G3 is reached; G4 sets up sync in one guided flow](decisions/2026-12-16-NXS-529-g3-is-reached-g4-sets-up-sync-in-one-guided-flow.md)
 - **Reached when:** open. The design (NXS-510) proposes the criteria, and the owner sets them.
-- **Target date:** Sunday, 2026-12-20 (the owner, 2026-12-16).
+- **Target date:** Tuesday, 2026-12-22 (the owner, 2026-12-17; first 2026-12-20). The flow is improved first: one tab, one click ([2026-12-17 · NXS-566 · G4 moves to 2026-12-22: one tab, one click](decisions/2026-12-17-NXS-566-g4-moves-to-2026-12-22-one-tab-one-click.md)).
 
 ## G3 · watch-bundestag runs on the v2 beta through manufakt.io
 
