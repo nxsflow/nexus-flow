@@ -12,11 +12,22 @@
 //!
 //! Every message of leg 2 between the page and the loopback has RFC 0012's signed form ("The signed
 //! messages"): `v=1`, then `dir` (`to-page` for the loopback's fragments, `to-nxs` for the page's
-//! queries), then `state` and the message's values, and `sig` last, the HMAC-SHA256 under the 32
-//! bytes of `mac` of "nexus-flow-connect-v1\n" and the text before `&sig=` as it travels, in
-//! base64url without padding. The loopback checks `sig` in constant time before it decodes any
-//! value, and refuses a `sig` that does not hold, another `v`, another `dir` or another run's
-//! `state` with 400, changing nothing.
+//! queries and bodies), then `state` and the message's values, and `sig` last, the HMAC-SHA256
+//! under the 32 bytes of `mac` of "nexus-flow-connect-v1\n" and the text before `&sig=` as it
+//! travels, in base64url without padding. The loopback checks `sig` in constant time before it
+//! decodes any value, and refuses a `sig` that does not hold, another `v`, another `dir` or another
+//! run's `state` with 400, changing nothing.
+//!
+//! The page reaches `/pair` two ways ("The browser joins", "The request to the loopback"; NXS-564):
+//! with `fetch`, a `POST` whose `text/plain` body is the message, or, as the fallback, in a tab
+//! whose `GET` carries it in the query. A `POST` is answered once the pairing ended, 200 when it
+//! paired, 400 when it refused the message, 502 when the pairing failed, with
+//! `Access-Control-Allow-Origin` set to the stage's origin exactly, `Vary: Origin`, and no
+//! `Access-Control-Allow-Credentials`; a preflight (`OPTIONS /pair`) gets 204 with `POST` and
+//! `Content-Type` allowed. A tab gets a short page of the loopback's own. A request whose `Host`
+//! is not `127.0.0.1:<port>`, or a `POST` whose `Origin` is not the stage's, gets 400 and changes
+//! nothing. Since a simple request reaches the loopback before the browser checks CORS, the
+//! loopback relies on the HMAC, never on a request's arrival.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};

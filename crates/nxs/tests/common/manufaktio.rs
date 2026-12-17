@@ -519,7 +519,13 @@ pub fn origin(url: &str) -> String {
 
 /// Sends the loopback on `port` one raw HTTP request, as a browser would: `method` on `target`,
 /// with `headers` and `body`, and reads the answer to its end.
-pub fn raw(port: &str, method: &str, target: &str, headers: &[(&str, &str)], body: &str) -> Fetched {
+pub fn raw(
+    port: &str,
+    method: &str,
+    target: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Fetched {
     let mut request = format!("{method} {target} HTTP/1.1\r\n");
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
@@ -577,7 +583,13 @@ fn hand_over(run: &BTreeMap<String, String>, message: &str, browser: &Browser, f
                 browser.fetched.lock().unwrap().push(answer);
             }
             Probe::Origin => send("POST", "/pair", &host, "https://elsewhere.example", message),
-            Probe::Host => send("POST", "/pair", &format!("localhost:{port}"), origin, message),
+            Probe::Host => send(
+                "POST",
+                "/pair",
+                &format!("localhost:{port}"),
+                origin,
+                message,
+            ),
             Probe::HostTab => send(
                 "GET",
                 &format!("/pair?{message}"),
@@ -585,7 +597,9 @@ fn hand_over(run: &BTreeMap<String, String>, message: &str, browser: &Browser, f
                 origin,
                 "",
             ),
-            Probe::Forged(kind) => send("POST", "/pair", &host, origin, &forged(run, message, kind)),
+            Probe::Forged(kind) => {
+                send("POST", "/pair", &host, origin, &forged(run, message, kind))
+            }
         }
     }
     let message = match fetch.instead {
@@ -664,7 +678,8 @@ fn forged(run: &BTreeMap<String, String>, message: &str, kind: &str) -> String {
 
 /// The page after the callback (RFC 0012, "Leg 2: the pairing"): it checks the HMAC of the
 /// fragment `nxs` redirected it with, and with `join=browser` opens its pairing database, waits
-/// for the account, and hands its invitation to the loopback's `/pair` in a new tab.
+/// for the account, and hands its invitation to the loopback's `/pair` in a new tab, or with
+/// `fetch` when the host says so.
 fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
     let Some((_, fragment)) = location.split_once('#') else {
         return;
