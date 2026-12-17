@@ -45,7 +45,7 @@ mod lines;
 mod menu;
 mod pretty;
 mod raw;
-pub(crate) mod setup;
+mod setup;
 
 use lines::{Lines, Out};
 
@@ -233,16 +233,6 @@ pub fn run(
         }
         false => None,
     };
-    if let Some(set_up) = set_up.as_ref().filter(|s| s.pending()) {
-        // The account this machine paired into waits for its confirmation: no sync before it.
-        let stage = signed_in_stage(&host, &options)?;
-        let mut status = with_stage_relay(
-            block_on(Engine::sync_status_with(dir, options))?.into(),
-            stage,
-        );
-        status.setup = Some(set_up.clone());
-        return Ok(Some(status));
-    }
     let stage = signed_in_stage(&host, &options)?;
     if let Some(stage) = &stage {
         if let Some(named) = nexus_flow_facade::repository_stage(dir).ok().flatten() {
@@ -297,7 +287,6 @@ pub(crate) fn device_engine(
     host: &Arc<dyn Host>,
     options: Options,
 ) -> Result<(Engine, Option<Arc<RelayToken>>), CliError> {
-    crate::account_check::refuse_while_pending(&options)?;
     let token = relay_token(host, &options)?;
     let engine = block_on(Engine::open_with(dir, options))?;
     Ok((relayed(engine, token.as_ref())?, token))

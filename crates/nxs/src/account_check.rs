@@ -1,14 +1,18 @@
-//! Confirming the account after pairing (NXS-540): once `nxs sync`'s setup paired this machine
-//! into the account manufakt.io's backend named, nxs draws three distinct positions of the
-//! account fingerprint at random, from the operating system's random source, and shows each with
-//! its word. The person types them on a device they already use, which compares them with its own
-//! account, and answers here whether it confirmed them.
+//! Confirming the account after pairing (NXS-540), the step the pairing paths call once nxs
+//! joined an account through the account's pairing mailbox: nxs draws three distinct positions of
+//! the account fingerprint at random, from the operating system's random source, and shows each
+//! with its word. The person types them on a device they already use, which compares them with
+//! its own account, and answers whether it confirmed them.
 //!
 //! The check is kept in `account-check.json` in the data directory until it is answered: the
-//! account's identity and the positions drawn for it. While it waits, the machine does not reach
-//! the relay. A yes removes it; a no, or a prompt the person stopped, leaves the account, as `nxs
-//! device join --request --leave-account` does: the database stays on the machine untouched, and
-//! nxs no longer opens it. Positions are drawn once per check and never drawn again for it.
+//! account's identity and the positions drawn for it. A yes removes it; a no, or a prompt the
+//! person stopped, leaves the account, as `nxs device join --request --leave-account` does: the
+//! database stays on the machine untouched, and nxs no longer opens it. Positions are drawn once
+//! per check and never drawn again for it.
+//!
+//! No path calls it yet: the two-words setup (NXS-537) and `nxs session request-pairing` wire it
+//! in once they are built or settled.
+#![allow(dead_code)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -42,15 +46,13 @@ pub struct Word {
     pub word: String,
 }
 
-/// What the setup reports of the check: `confirmed`, or `pending` with the words to type on the
-/// device the person already uses and the command that answers.
+/// What a pairing path reports of the check: `confirmed`, or `pending` with the words to type on
+/// the device the person already uses.
 #[derive(Debug, Clone, Serialize)]
 pub struct Check {
     pub state: &'static str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<Word>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub answer: Option<&'static str>,
 }
 
 impl Check {
@@ -59,16 +61,14 @@ impl Check {
         Check {
             state: "confirmed",
             words: Vec::new(),
-            answer: None,
         }
     }
 
-    /// A check that waits for `nxs account confirm`.
+    /// A check that waits for its answer.
     pub fn pending(words: Vec<Word>) -> Check {
         Check {
             state: "pending",
             words,
-            answer: Some("nxs account confirm --yes|--no"),
         }
     }
 }
@@ -183,27 +183,7 @@ pub fn leave(dir: &Path, options: &Options, how: &str) -> CliError {
     let _ = clear(options);
     CliError {
         kind: Kind::AccountNotConfirmed,
-        msg: format!("{how}, so this machine left the account it paired into: nxs no longer opens it, and nothing of it syncs. To start over, run nxs sign-out, then nxs sync"),
-    }
-}
-
-/// Refuses while a check waits on the device `options` names: the machine does not reach the
-/// relay before the person confirmed its account.
-pub fn refuse_while_pending(options: &Options) -> Result<(), CliError> {
-    match read(options)? {
-        None => Ok(()),
-        Some(pending) => Err(CliError {
-            kind: Kind::AccountNotConfirmed,
-            msg: format!(
-                "this machine's account is not confirmed yet, so it does not sync: type the words at positions {} on a device you already use, then run nxs account confirm --yes if it confirmed them, or nxs account confirm --no if it did not",
-                pending
-                    .positions
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        }),
+        msg: format!("{how}, so this machine left the account it paired into: nxs no longer opens it, and nothing of it syncs"),
     }
 }
 

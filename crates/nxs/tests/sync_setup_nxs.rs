@@ -31,22 +31,13 @@ fn first_machine(test: &str) -> (Fresh, String) {
     (f, identity)
 }
 
-/// A person who answers yes once nxs asks whether the trusted device confirmed the words.
-fn confirming(question: &str) -> String {
-    match question.contains("confirm these words") {
-        true => "y".to_owned(),
-        false => String::new(),
-    }
-}
-
 #[test]
 fn a_second_machine_joins_the_account_the_browser_holds_with_no_click() {
     let (f, identity) = first_machine("setup-nxs-joins");
     f.fake.state.lock().unwrap().known = Known::Identity(identity.clone());
     let second = f.second();
 
-    // The person confirms the account on their trusted device (NXS-540).
-    let (out, said) = second.in_terminal(&["sync", "--json"], &confirming);
+    let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
     let printed = json(&out);

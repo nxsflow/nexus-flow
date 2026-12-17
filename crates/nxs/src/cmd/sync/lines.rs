@@ -55,17 +55,6 @@ pub struct Lines<'a> {
     keys: Option<Receiver<Key>>,
     /// The terminal in raw mode while the keys are read.
     raw: Option<Raw>,
-    /// A question waits for its answer: Ctrl-C answers it instead of ending the process.
-    asking: Arc<AtomicBool>,
-}
-
-/// The person's answer to a question of yes or no.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Answer {
-    Yes,
-    No,
-    /// Ctrl-C, Ctrl-D, Esc, or the input ended.
-    Stopped,
 }
 
 impl<'a> Lines<'a> {
@@ -82,7 +71,6 @@ impl<'a> Lines<'a> {
             ticker: None,
             keys: None,
             raw: None,
-            asking: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -130,12 +118,7 @@ impl<'a> Lines<'a> {
 
     /// The link to open in a browser, on a line of its own.
     pub fn link(&mut self, url: &str) {
-        self.item(url);
-    }
-
-    /// A line set in under the step above it, such as a word to type.
-    pub fn item(&mut self, text: &str) {
-        self.line(&format!("  {text}"));
+        self.line(&format!("  {url}"));
     }
 
     /// The link `c` shows from now on.
@@ -184,51 +167,13 @@ impl<'a> Lines<'a> {
         let (send, receive) = mpsc::channel();
         // This thread stays blocked on stdin until the process exits, once the setup no longer
         // reads keys (accepted, as for the Enter the hand-off waited for before NXS-563).
-        let asking = Arc::clone(&self.asking);
-        thread::spawn(move || read_keys(&send, restore, &asking));
+        thread::spawn(move || read_keys(&send, restore));
         match self.waiting.clone() {
             Some(text) => {
                 self.ticker = Some(Ticker::start(&text, self.link.clone(), receive, self.color))
             }
             None => self.keys = Some(receive),
         }
-    }
-
-    /// Asks `question`, which is answered with `y` or `n`, and waits for the answer with no
-    /// timeout: Ctrl-C, Ctrl-D, Esc or the end of the input is [`Answer::Stopped`]. Only in a
-    /// terminal a person types in.
-    pub fn ask(&mut self, question: &str, stdin: &mut dyn Read) -> Answer {
-        self.clear();
-        self.write(&format!("{question} [y/n] "));
-        let answer = match self.process {
-            true => self.ask_process(stdin),
-            false => ask_stdin(stdin),
-        };
-        self.write("\n");
-        answer
-    }
-
-    /// [`Lines::ask`] in the process's own terminal, through the thread that reads the keys.
-    fn ask_process(&mut self, stdin: &mut dyn Read) -> Answer {
-        if self.keys.is_none() && self.raw.is_none() {
-            self.listen(stdin);
-        }
-        let Some(keys) = self.keys.take() else {
-            return Answer::Stopped;
-        };
-        self.asking.store(true, Ordering::SeqCst);
-        let answer = loop {
-            match keys.recv() {
-                Ok(key) => match answered(key) {
-                    Some(answer) => break answer,
-                    None => continue,
-                },
-                Err(_) => break Answer::Stopped,
-            }
-        };
-        self.asking.store(false, Ordering::SeqCst);
-        self.keys = Some(keys);
-        answer
     }
 
     /// Shows the link in a test's terminal, above the waiting step.
@@ -297,35 +242,9 @@ impl Drop for Lines<'_> {
     }
 }
 
-/// The answer `key` gives to a question of yes or no; `None` for a key that answers nothing.
-fn answered(key: Key) -> Option<Answer> {
-    match key {
-        Key::Char('y' | 'Y') => Some(Answer::Yes),
-        Key::Char('n' | 'N') => Some(Answer::No),
-        Key::Interrupt | Key::Esc => Some(Answer::Stopped),
-        _ => None,
-    }
-}
-
-/// Reads `stdin` until a key answers a question of yes or no, or the input ends.
-fn ask_stdin(stdin: &mut dyn Read) -> Answer {
-    let mut bytes = [0u8; 64];
-    loop {
-        let n = match stdin.read(&mut bytes) {
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Ok(0) | Err(_) => return Answer::Stopped,
-            Ok(n) => n,
-        };
-        if let Some(answer) = keys(&bytes[..n]).into_iter().find_map(answered) {
-            return answer;
-        }
-    }
-}
-
 /// Reads the process's stdin and sends each key; on Ctrl-C, puts the terminal back with
-/// `restore` and ends the process, as the signal would have, unless a question waits for its
-/// answer (`asking`), which Ctrl-C then answers.
-fn read_keys(send: &Sender<Key>, restore: impl Fn(), asking: &AtomicBool) {
+/// `restore` and ends the process, as the signal would have.
+fn read_keys(send: &Sender<Key>, restore: impl Fn()) {
     let mut bytes = [0u8; 64];
     loop {
         let n = match std::io::stdin().lock().read(&mut bytes) {
@@ -333,7 +252,7 @@ fn read_keys(send: &Sender<Key>, restore: impl Fn(), asking: &AtomicBool) {
             Ok(n) => n,
         };
         for key in keys(&bytes[..n]) {
-            if key == Key::Interrupt && !asking.load(Ordering::SeqCst) {
+            if key == Key::Interrupt {
                 restore();
                 let _ = std::io::stdout().write_all(b"\n");
                 let _ = std::io::stdout().flush();

@@ -27,9 +27,8 @@ use nexus_flow_facade::{
 };
 use serde::Serialize;
 
-use super::lines::{Answer, Lines};
+use super::lines::Lines;
 use super::menu::{keys, Menu, Step};
-use crate::account_check::{self, Check};
 use crate::block_on::block_on;
 use crate::cmd::sign_in::{self, SignedIn};
 use crate::error::{CliError, Kind};
@@ -37,7 +36,7 @@ use crate::manufaktio::connect::{self, Callback, Run};
 use crate::manufaktio::{Host, Stage};
 
 /// What the setup adds to `nxs sync`'s output (RFC 0012, "The output").
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct Setup {
     stage: String,
     /// As `nxs sign-in` prints it: `created`, `kept`, `same` or `pair`.
@@ -52,20 +51,6 @@ pub struct Setup {
     rehomed: Vec<serde_json::Value>,
     /// Whether the setup wrote `[sync] stage` into `nexus-flow.toml`.
     stage_written: bool,
-    /// When this machine paired into the account the backend named: whether the person
-    /// confirmed it, or that the check waits for `nxs account confirm` (NXS-540).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    account_check: Option<Check>,
-}
-
-impl Setup {
-    /// Whether the check of the account this machine paired into still waits for its answer,
-    /// so the machine does not sync yet.
-    pub fn pending(&self) -> bool {
-        self.account_check
-            .as_ref()
-            .is_some_and(|check| check.state == "pending")
-    }
 }
 
 /// Whether nothing is set up for sync on the device `options` names: no relay of its own and no
@@ -114,7 +99,6 @@ pub fn run(
     )?;
     lines.done(&signed(&signed_in, "Signed in"));
     let stage_written = write_repository_stage(dir, &signed_in.stage)?;
-    let mut account_check = None;
     let (joined, identity) = match (signed_in.account, &signed_in.account_identity) {
         ("pair", _) if signed_in.left_behind => {
             callback.page("Setting up sync did not finish. You can close this tab.");
@@ -127,11 +111,6 @@ pub fn run(
             lines.wait("Waiting for your browser to add this machine to your account");
             let joined = nxs_joins(dir, host, options, &stage, callback, &run, identity.clone())?;
             lines.done("This machine is a device of your account");
-            let check = confirm(dir, options, stdin, lines)?;
-            if check.state == "confirmed" {
-                finish_join(dir, host, options)?;
-            }
-            account_check = Some(check);
             joined
         }
         _ => {
@@ -155,7 +134,6 @@ pub fn run(
         way: "browser",
         rehomed,
         stage_written,
-        account_check,
     }))
 }
 
@@ -298,64 +276,15 @@ fn nxs_joins(
     request.redirect(&run.page(stage, &[("step", "go")]));
     block_on(wait.completed()).map_err(Error::from)?;
     drop(engine);
-    Ok(("nxs", identity))
-}
-
-/// Confirms the account this machine just paired into (NXS-540): draws three positions of its
-/// fingerprint and shows each with its word, for the person to type on a device they already use.
-/// In a terminal it asks whether that device confirmed them, with no timeout: a yes confirms the
-/// account, a no or a stopped prompt leaves it. Without a terminal the check waits for `nxs
-/// account confirm`.
-fn confirm(
-    dir: &Path,
-    options: &Options,
-    stdin: &mut dyn Read,
-    lines: &mut Lines<'_>,
-) -> Result<Check, CliError> {
-    let words = account_check::start(dir, options)?;
-    if !lines.live() {
-        return Ok(Check::pending(words));
-    }
-    let mut shown = account_check::shown(&words).into_iter();
-    if let Some(first) = shown.next() {
-        lines.note(&first);
-    }
-    for line in shown {
-        lines.item(line.trim_start());
-    }
-    match lines.ask("Did your trusted device confirm these words?", stdin) {
-        Answer::Yes => {
-            account_check::clear(options)?;
-            lines.done("Your account is confirmed");
-            Ok(Check::confirmed())
-        }
-        Answer::No => Err(account_check::leave(
-            dir,
-            options,
-            "your trusted device did not confirm the words",
-        )),
-        Answer::Stopped => Err(account_check::leave(
-            dir,
-            options,
-            "the confirmation was stopped before an answer",
-        )),
-    }
-}
-
-/// Finishes this machine's joining once its account is confirmed: the spaces the pairing added
-/// reach it with the first sync, and its own records are written once it holds them.
-pub(crate) fn finish_join(
-    dir: &Path,
-    host: &Arc<dyn Host>,
-    options: &Options,
-) -> Result<(), CliError> {
+    // The spaces the pairing added reach this device with the first sync; its own records are
+    // written once it holds them.
     let (mut engine, token) = super::device_engine(dir, host, options.clone())?;
     block_on(engine.sync(Some(connect::WAIT)))
         .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
     drop(engine);
     let (engine, _) = super::device_engine(dir, host, options.clone())?;
     block_on(engine.device_write_own_records())?;
-    Ok(())
+    Ok(("nxs", identity))
 }
 
 /// Signs the device in to `stage` again after its sign-in lapsed: leg 1 alone, without the menu
