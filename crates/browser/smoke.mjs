@@ -1,8 +1,9 @@
 // The browser package's smoke test (NXS-398): loads the web package wasm-bindgen generated for
 // `--target web`, opens a member database in memory, and reads its invitation, the spaces it
 // holds (none yet; NXS-522) and the board of a space it does not hold yet, and its account's
-// identity, and refuses a wait for pairing for an identity that is no identity (NXS-535). Node stands in for the worker: the in-memory open needs no OPFS
-// and no relay. Usage: node crates/browser/smoke.mjs <package dir>
+// identity, and refuses a wait for pairing for an identity that is no identity (NXS-535). A sync
+// of every space, without `spaceId` (NXS-551), reports its wait as a sync of one space does. Node
+// stands in for the worker: the in-memory open needs no OPFS and no relay. Usage: node crates/browser/smoke.mjs <package dir>
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -78,8 +79,26 @@ assert.equal(statuses[0].spaceId, "00112233445566778899aabbccddeeff");
 assert.equal(statuses[0].held, false, "nothing held without a relay");
 assert.deepEqual(await engine.spaces(), [], "a space not held yet is not listed");
 
+// A sync of every space the database holds (NXS-551): without a relay it waits to connect, with
+// no space to name yet, while the boards of any two spaces still read.
+const everyStatus = [];
+const waitingForAll = engine
+  .sync({
+    relayUrl: "ws://127.0.0.1:9",
+    relayToken: async () => "t",
+    onStatus: (status) => everyStatus.push(status),
+  })
+  .then(() => null, (e) => e);
+while (everyStatus.length === 0) await new Promise((r) => setTimeout(r, 50));
+assert.equal(everyStatus[0].spaceId, null, "no space to name while it waits to connect");
+assert.equal(everyStatus[0].connection === "connected", false, "no relay, no connection");
+for (const spaceId of ["00112233445566778899aabbccddeeff", "ffeeddccbbaa99887766554433221100"]) {
+  assert.deepEqual(await engine.tickets(spaceId), { projects: [], unassigned: [] }, "any space reads");
+}
+
 await engine.close();
 assert.equal((await waiting)?.kind, "other", "a close ends a waiting sync");
+assert.equal((await waitingForAll)?.kind, "other", "a close ends a waiting sync of every space");
 const closed = await engine
   .sync({ spaceId: "00112233445566778899aabbccddeeff", relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" })
   .then(() => null, (e) => e);

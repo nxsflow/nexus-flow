@@ -35,7 +35,9 @@ pub(crate) async fn in_held(
     opened: &Opened,
     space: &Space,
 ) -> Result<Vec<Repository>, CoordinationError> {
-    let objects = opened.find_in(space, COLLECTION, BY_NAME, Vec::new()).await?;
+    let objects = opened
+        .find_in(space, COLLECTION, BY_NAME, Vec::new())
+        .await?;
     objects
         .iter()
         .map(|object| record(object).map(|r| r.repository))

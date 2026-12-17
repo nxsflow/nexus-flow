@@ -2,7 +2,7 @@
 name = "nexus-flow-browser"
 version.workspace = true
 edition = "2021"
-description = "The browser package of nexus-flow's seam for manufakt.io (NXS-398): a member database in memory in a Dedicated Worker, which syncs one space and reads its tickets, read-only"
+description = "The browser package of nexus-flow's seam for manufakt.io (NXS-398): a member database in memory in a Dedicated Worker, which syncs every space it holds and reads their tickets, read-only"
 publish = false
 
 # A cdylib for wasm-pack (`wasm-pack build crates/browser --target web`), and an rlib so that the

@@ -54,11 +54,12 @@ pub async fn listed(opened: &Opened) -> Result<Vec<Listed>, InitError> {
     let mut names: Vec<(String, String)> = Vec::new();
     for (_, space, kind) in &held {
         if *kind == Some(SpaceKind::Coordination) {
-            let records = repositories::in_held(opened, space)
-                .await
-                .map_err(|e| InitError::Database {
-                    message: e.to_string(),
-                })?;
+            let records =
+                repositories::in_held(opened, space)
+                    .await
+                    .map_err(|e| InitError::Database {
+                        message: e.to_string(),
+                    })?;
             names.extend(
                 records
                     .into_iter()

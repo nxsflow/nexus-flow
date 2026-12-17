@@ -52,7 +52,7 @@ assemble() { # <dir> <version>
     --argjson code "$(printf '%s\n' "${files[@]}" | jq -R . | jq -s .)" '{
       name: $name,
       version: $version,
-      description: "nexus-flow in the browser: a member database in a Dedicated Worker, in memory or on OPFS, which syncs one space and reads its tickets.",
+      description: "nexus-flow in the browser: a member database in a Dedicated Worker, in memory or on OPFS, which syncs every space it holds and reads their tickets.",
       keywords: ["nexus-flow", "wasm", "browser", "local-first"],
       homepage: "https://nxsflow.com/",
       bugs: "https://github.com/nxsflow/nexus-flow/issues",
@@ -75,8 +75,8 @@ assemble() { # <dir> <version>
 
 nexus-flow in the browser, built from the crate \`nexus-flow-browser\`
 ([crates/browser](https://github.com/nxsflow/nexus-flow/tree/main/crates/browser)) with
-\`wasm-bindgen --target web\`. It opens a member database in a Dedicated Worker, syncs one space
-through a relay and reads its tickets, read-only.
+\`wasm-bindgen --target web\`. It opens a member database in a Dedicated Worker, syncs every space
+it holds through a relay and reads their tickets, read-only.
 
 \`\`\`js
 import init, { openPersistent } from "$NAME";
@@ -85,9 +85,10 @@ await init();
 const engine = await openPersistent("my-app"); // or openInMemory()
 const { invitation, fingerprint } = engine.invitation();
 // nxs member add <invitation> --role app --fingerprint <fingerprint>, on the person's device
-await engine.sync({ spaceId, relayUrl, relayToken: async () => token });
-const board = await engine.tickets(spaceId);
-const spaces = await engine.spaces(); // [{ spaceId, relayUrl }]
+await engine.sync({ spaceId, relayUrl, relayToken: async () => token }); // one space
+await engine.sync({ relayUrl, relayToken: async () => token }); // every space it holds
+const spaces = await engine.spaces(); // [{ spaceId, relayUrl, kind, name }]
+const board = await engine.tickets(spaces[0].spaceId);
 \`\`\`
 
 \`openPersistent(name)\` keeps the database on OPFS and its keys in IndexedDB, both under
@@ -107,8 +108,19 @@ claimed work first; the goal in focus; priority, an unset one after P4; type; du
 ticket's \`rank\` is its position in that order across the whole space, 0 first, so a page sorts
 the tickets of several projects into one lane by \`rank\`.
 
+One engine serves every space its database holds: a device of the person's account is a member
+of every space the account's devices administer, and the database syncs all of them through the
+one relay the page gives \`sync\`. \`sync({ spaceId })\` waits for that space's membership to
+arrive, then until it is caught up; \`sync()\` without \`spaceId\` waits until every space the
+relay told the member of is caught up. \`tickets(spaceId)\` reads any space the database holds,
+and \`onChange(listener)\` calls \`listener(spaceId)\` once for each space whose board a sync
+changed.
+
 \`spaces()\` lists the spaces the database holds, without the member's own account space, each
-with the relay URL the page last gave \`sync\` (without the token), or \`null\` before a sync.
+with the relay URL the page last gave \`sync\` (without the token), or \`null\` before a sync;
+its \`kind\`, \`repository\`, \`coordination\` or \`ad-hoc\`, or \`null\` when not known; and its
+\`name\`: a repository space's name as a coordination space the database holds records it, else
+\`null\`.
 
 \`SHA256SUMS\` holds the sha256 of every file of code and types in this package
 (\`sha256sum -c SHA256SUMS\`). Licensed under Apache-2.0.

@@ -2,8 +2,8 @@
 //! crates/browser --target web` and loaded in a Dedicated Worker, where the browser is the
 //! device. It opens a member database in memory with a fresh identity, gives its invitation and
 //! account fingerprint for `nxs member add <invitation> --role app --fingerprint <fingerprint>`,
-//! syncs one space through manufakt.io's token-gated relay, and reads its tickets. It writes
-//! nothing.
+//! syncs every space it holds through manufakt.io's token-gated relay, and reads the tickets of
+//! any of them (NXS-551). It writes nothing.
 //!
 //! This module holds what the bindings (`wasm`, on wasm32 only) answer, so it is tested
 //! natively: the board [`board`] shapes from the tickets the seam lists, each ticket with the
@@ -14,8 +14,8 @@
 //! computed and computes none of its own.
 
 use nexus_flow_facade::{
-    Behind, CaughtUpError, Engine, Error, Holder, InitError, Member, PairingError, SpaceId,
-    StorageReason, Ticket, TicketError, TicketQuery,
+    Behind, CaughtUpError, Engine, Error, Holder, InitError, ListedSpace, Member, PairingError,
+    SpaceId, SpaceKind, StorageReason, Ticket, TicketError, TicketQuery,
 };
 use serde::Serialize;
 
@@ -144,6 +144,14 @@ pub async fn read(engine: &Engine) -> Result<Board, Error> {
     };
     let members = engine.members().await?;
     Ok(board(tickets, &members))
+}
+
+/// The board of the space `space`, as `tickets(spaceId)` answers it (NXS-551): the engine reads
+/// from that space from now on, and [`read`] gives its board; empty for a space the database
+/// does not hold.
+pub async fn read_of(engine: &mut Engine, space: SpaceId) -> Result<Board, Error> {
+    engine.read_space(space).await?;
+    read(engine).await
 }
 
 /// The board of `tickets`, in the order the seam listed them, each ticket ranked by its position
@@ -318,7 +326,8 @@ pub fn state(ticket: &Ticket) -> &'static str {
     }
 }
 
-/// A space `spaces()` lists (NXS-522): its id, and the relay the engine syncs through.
+/// A space `spaces()` lists (NXS-522, NXS-551): its id, the relay the engine syncs through, its
+/// kind and its name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Held {
@@ -326,14 +335,22 @@ pub struct Held {
     /// The relay URL the page last gave `sync`, without the token `relayToken` gives; `None`
     /// while the engine has not synced. The database syncs every space through that one relay.
     pub relay_url: Option<String>,
+    /// `repository`, `coordination` or `ad-hoc`, as the space's marker names it; `None` for a
+    /// space whose kind is not known.
+    pub kind: Option<&'static str>,
+    /// A repository space's name, as a coordination space the database holds records it; `None`
+    /// for every other space, and for a repository space no held coordination space names.
+    pub name: Option<String>,
 }
 
 /// What `spaces()` answers: each space of `held`, in that order, with the relay `relay`.
-pub fn spaces(held: &[SpaceId], relay: Option<&str>) -> Vec<Held> {
+pub fn spaces(held: &[ListedSpace], relay: Option<&str>) -> Vec<Held> {
     held.iter()
-        .map(|space| Held {
-            space_id: space.to_string(),
+        .map(|listed| Held {
+            space_id: listed.space.to_string(),
             relay_url: relay.map(str::to_owned),
+            kind: listed.kind.map(SpaceKind::name),
+            name: listed.name.clone(),
         })
         .collect()
 }

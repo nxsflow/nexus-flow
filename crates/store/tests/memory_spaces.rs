@@ -87,11 +87,19 @@ fn one_member_in_memory_syncs_reads_and_names_every_space_it_was_added_to() {
     let group = block_on(requests::create(&mut opened, Some("alpha"))).unwrap();
     drop(opened);
     let mut opened = block_on(opened::repository(&beta, &device, keys(&device))).unwrap();
-    block_on(requests::join(&mut opened, group.coordination, Some("beta"))).unwrap();
+    block_on(requests::join(
+        &mut opened,
+        group.coordination,
+        Some("beta"),
+    ))
+    .unwrap();
     drop(opened);
     ticket(&alpha, &device, "Alpha's ticket");
     ticket(&beta, &device, "Beta's ticket");
-    let (a, b) = (space_of(&alpha, "repository"), space_of(&beta, "repository"));
+    let (a, b) = (
+        space_of(&alpha, "repository"),
+        space_of(&beta, "repository"),
+    );
 
     let mut browser = block_on(memory::open(token_relay(relay.url().to_owned()))).unwrap();
     let invited = block_on(memory::invitation(&browser));
