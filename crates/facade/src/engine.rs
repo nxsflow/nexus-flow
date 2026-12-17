@@ -80,6 +80,7 @@ use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
 use nexus_flow_store::memory::{self, CaughtUpError, Invited};
 use nexus_flow_store::memory_pairing::PairingError;
+use nexus_flow_store::memory_spaces::{self, Listed as ListedSpace};
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::pairing_requests::PairingRequestsError;
 use nexus_flow_store::repo_root::{RepoRoot, RootError};
@@ -572,14 +573,35 @@ impl Engine {
 
     /// Opens the space `space` by id, syncs, and waits until the space is held and nothing of it
     /// is behind; it waits for the membership to arrive first. With `timeout`, a wait that
-    /// outlasts it fails with what is still behind. The reads then answer from that space, the
-    /// first one an engine in memory caught up with.
+    /// outlasts it fails with what is still behind. The reads answer from the first space an
+    /// engine in memory opened, until [`Engine::read_space`] names another.
     pub async fn caught_up(
         &mut self,
         space: SpaceId,
         timeout: Option<Duration>,
     ) -> Result<(), Error> {
         Ok(memory::caught_up(&mut self.opened, space, timeout).await?)
+    }
+
+    /// Syncs until every space the engine's database holds that a page reads is caught up
+    /// (NXS-551): once it is connected, so the relay told it every space of its member, no space
+    /// is still being joined and none is behind. A space the member was removed from is not
+    /// waited for. With `timeout`, a wait that outlasts it fails with the spaces still behind.
+    pub async fn all_caught_up(&mut self, timeout: Option<Duration>) -> Result<(), Error> {
+        Ok(memory_spaces::all_caught_up(&mut self.opened, timeout).await?)
+    }
+
+    /// Makes the reads answer from the space `space`, by id (NXS-551): the tickets, the members
+    /// and every other read of the repository space. A space the database does not hold reads as
+    /// not held.
+    pub async fn read_space(&mut self, space: SpaceId) -> Result<(), Error> {
+        Ok(memory_spaces::read_from(&mut self.opened, space).await?)
+    }
+
+    /// The spaces [`Engine::spaces`] lists, each with its kind and, for a repository space, the
+    /// name a coordination space the database holds records for it (NXS-551).
+    pub async fn listed_spaces(&self) -> Result<Vec<ListedSpace>, Error> {
+        Ok(memory_spaces::listed(&self.opened).await?)
     }
 
     /// The same engine, syncing through a token-gated relay (RFC 0001, "The library seam",

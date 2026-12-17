@@ -11,10 +11,10 @@
 //! engine.pairThroughRelay({ invitation, relayUrl, relayToken }): Promise<string>
 //! engine.requestPairing({ identity, relayUrl, relayToken }): Promise<PairingRequest>
 //! engine.pairingRequests({ relayUrl, relayToken }): Promise<PairingRequests>
-//! engine.sync({ spaceId, relayUrl, relayToken: () => Promise<string>, onStatus?: (status) => void }): Promise<void>
+//! engine.sync({ spaceId?, relayUrl, relayToken: () => Promise<string>, onStatus?: (status) => void }): Promise<void>
 //! engine.tickets(spaceId): Promise<Board>
 //! engine.onChange((spaceId) => void): () => void
-//! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null }[]>
+//! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; name: string | null }[]>
 //! engine.close(): Promise<void>
 //! ```
 //!
@@ -31,14 +31,22 @@
 //! rejects with `storage-unavailable`, and a database whose files the browser dropped with
 //! `storage-lost`; nothing falls back to memory.
 //!
-//! An engine reads one space: the first it syncs. `sync` waits for the membership to arrive,
-//! then until the space is caught up; it takes the engine in short turns, so a `tickets` call
-//! meanwhile answers from what the database holds. `relayToken` is called before each
-//! connection; its token goes into the relay URL as `access_token`, and a token it fails to give
-//! makes `sync` reject with `relay`.
+//! An engine syncs and reads every space its database holds (NXS-551): a device of the person's
+//! account follows into every space the account's devices administer, so one database holds
+//! several. The database syncs all of them through the one relay the page gives `sync`.
+//! `sync({ spaceId })` waits for the membership of that space to arrive, then until it is caught
+//! up; `sync()` without `spaceId` waits until every space the relay told the member of is caught
+//! up, and resolves at once with nothing to wait for when the member is in no space yet. Either
+//! takes the engine in short turns, so a `tickets` call meanwhile answers from what the database
+//! holds. `tickets(spaceId)` reads any space the database holds, an empty board for one it does
+//! not hold yet. `onChange(listener)` calls `listener(spaceId)` once per space whose board a sync
+//! changed: the space it named, or each space the database holds. `relayToken` is called before
+//! each connection; its token goes into the relay URL as `access_token`, and a token it fails to
+//! give makes `sync` reject with `relay`.
 //!
-//! `onStatus`, when given, is called after each turn that ended with the space not caught up yet
-//! (NXS-509), with what the sync still waits on: `{ spaceId, connection, error, held,
+//! `onStatus`, when given, is called after each turn that ended with a space not caught up yet
+//! (NXS-509), with what the sync still waits on, for the first such space, or with `spaceId`
+//! `null` while a sync of every space waits for the connection: `{ spaceId, connection, error, held,
 //! initialSyncComplete, behind, unconfirmed, lastError, errorTurns }` ([`crate::Status`]). An
 //! error the SDK reports in several turns of the sync keeps `lastError` set and counts up
 //! `errorTurns`, also across the turns between, which report no error while the SDK reconnects.
@@ -67,7 +75,9 @@
 //! `spaces()` lists the spaces the database holds that a page reads (NXS-522): those of
 //! nexus-flow's model its member is a member of, without its own account space. `relayUrl` is the
 //! relay URL the page last gave `sync`, without the token, or `null` before a sync: the database
-//! syncs every space through that one relay.
+//! syncs every space through that one relay. `kind` is `repository`, `coordination` or
+//! `ad-hoc`, or `null` when the space's kind is not known, and `name` a repository space's name as
+//! a coordination space the database holds records it, else `null` (NXS-551).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -84,7 +94,7 @@ use wasm_bindgen_futures::{future_to_promise, JsFuture};
 
 mod pairing;
 
-use crate::{failure, other, read, relay_url, spaces, Board, Failure, Held, Turns};
+use crate::{failure, other, read_of, relay_url, spaces, Board, Failure, Held, Turns};
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
 const TURN: Duration = Duration::from_millis(250);
@@ -147,59 +157,52 @@ struct Inner {
     id: u32,
     engine: Mutex<Option<Engine>>,
     invited: Invited,
-    /// The space this engine reads: the first it synced.
-    space: RefCell<Option<SpaceId>>,
-    /// The board the last sync read, to tell whether a sync changed it.
-    shown: RefCell<Option<Board>>,
+    /// The board the last sync read of each space, to tell whether a sync changed it.
+    shown: RefCell<HashMap<SpaceId, Board>>,
     listeners: RefCell<Vec<(u32, Function)>>,
     next_listener: Cell<u32>,
 }
 
 impl Inner {
-    /// The board of the engine's space; empty before a sync caught up with it.
+    /// The board of the space `space`; empty while the database holds none of it.
     async fn board(&self, space: SpaceId) -> Result<Board, JsValue> {
-        match *self.space.borrow() {
-            None => return Ok(Board::default()),
-            Some(read) if read != space => {
-                return Err(rejected(other(
-                    "this engine reads one space, the first it synced; open another engine for another space",
-                )))
-            }
-            Some(_) => {}
-        }
-        let guard = self.engine.lock().await;
-        let engine = guard.as_ref().ok_or_else(closed)?;
-        read(engine).await.map_err(|e| rejected(failure(&e)))
+        let mut guard = self.engine.lock().await;
+        let engine = guard.as_mut().ok_or_else(closed)?;
+        read_of(engine, space)
+            .await
+            .map_err(|e| rejected(failure(&e)))
     }
 
     /// The spaces the database holds, each with the relay the engine syncs through.
     async fn spaces(&self) -> Result<Vec<Held>, JsValue> {
         let guard = self.engine.lock().await;
         let engine = guard.as_ref().ok_or_else(closed)?;
-        let held = engine.spaces().await.map_err(|e| rejected(failure(&e)))?;
+        let held = engine
+            .listed_spaces()
+            .await
+            .map_err(|e| rejected(failure(&e)))?;
         let relay = RELAYS.with(|r| r.borrow().get(&self.id).map(|relay| relay.url.clone()));
         Ok(spaces(&held, relay.as_deref()))
     }
 
+    /// Syncs the space `space`, or every space the database holds when it is `None`, through
+    /// `relay`, then tells the listeners of each space whose board changed.
     async fn sync(
         &self,
-        space: SpaceId,
+        space: Option<SpaceId>,
         relay: Relay,
         on_status: Option<Function>,
     ) -> Result<(), JsValue> {
-        if let Some(read) = *self.space.borrow() {
-            if read != space {
-                return Err(rejected(other(
-                    "this engine reads one space, the first it synced; open another engine for another space",
-                )));
-            }
-        }
         RELAYS.with(|r| r.borrow_mut().insert(self.id, relay));
         let mut turns = Turns::default();
         loop {
             let mut guard = self.engine.lock().await;
             let engine = guard.as_mut().ok_or_else(closed)?;
-            match engine.caught_up(space, Some(TURN)).await {
+            let waited = match space {
+                Some(space) => engine.caught_up(space, Some(TURN)).await,
+                None => engine.all_caught_up(Some(TURN)).await,
+            };
+            match waited {
                 Ok(()) => break,
                 Err(Error::CaughtUp(CaughtUpError::TimedOut(behind))) => {
                     drop(guard);
@@ -211,31 +214,48 @@ impl Inner {
                 Err(error) => return Err(rejected(failure(&error))),
             }
         }
-        *self.space.borrow_mut() = Some(space);
-        let now = self.board(space).await?;
-        let changed = self.shown.borrow().as_ref() != Some(&now);
-        if changed {
-            *self.shown.borrow_mut() = Some(now);
-            let listeners: Vec<Function> = self
-                .listeners
-                .borrow()
-                .iter()
-                .map(|(_, f)| f.clone())
-                .collect();
-            let id = JsValue::from_str(&space.to_string());
-            for listener in listeners {
-                let _ = listener.call1(&JsValue::UNDEFINED, &id);
+        let synced = match space {
+            Some(space) => vec![space],
+            None => {
+                let guard = self.engine.lock().await;
+                let engine = guard.as_ref().ok_or_else(closed)?;
+                engine.spaces().await.map_err(|e| rejected(failure(&e)))?
+            }
+        };
+        for space in synced {
+            let now = self.board(space).await?;
+            let changed = self.shown.borrow().get(&space) != Some(&now);
+            if changed {
+                self.shown.borrow_mut().insert(space, now);
+                self.changed(space);
             }
         }
         Ok(())
+    }
+
+    /// Calls every listener with the space `space`, whose board changed.
+    fn changed(&self, space: SpaceId) {
+        let listeners: Vec<Function> = self
+            .listeners
+            .borrow()
+            .iter()
+            .map(|(_, f)| f.clone())
+            .collect();
+        let id = JsValue::from_str(&space.to_string());
+        for listener in listeners {
+            let _ = listener.call1(&JsValue::UNDEFINED, &id);
+        }
     }
 }
 
 #[wasm_bindgen(typescript_custom_section)]
 const SYNC_TYPES: &str = r#"
-/** What `sync` waits on after a turn the space is not caught up yet (NXS-509). */
+/** What `sync` waits on after a turn a space is not caught up yet (NXS-509). */
 export interface SyncStatus {
-  /** The space the sync waits for; null when the report names none. */
+  /**
+   * The space the sync waits for: the one it was given, or the first of every space not caught
+   * up yet; null when the report names none, as while a sync of every space waits to connect.
+   */
   spaceId: string | null;
   /** The relay connection. */
   connection: "connected" | "connecting" | "offline" | "paused" | "none" | "unknown";
@@ -348,16 +368,27 @@ export interface Remark {
   text: string;
 }
 
-/** A space `spaces()` lists (NXS-522). */
+/** A space `spaces()` lists (NXS-522, NXS-551). */
 export interface HeldSpace {
   spaceId: string;
   /** The relay URL the page last gave `sync`, without the token; null before a sync. */
   relayUrl: string | null;
+  /** The space's kind, as its marker names it; null when it is not known. */
+  kind: "repository" | "coordination" | "ad-hoc" | null;
+  /**
+   * A repository space's name, as a coordination space the database holds records it; null for
+   * every other space, and for a repository space no held coordination space names.
+   */
+  name: string | null;
 }
 
 /** The options of `sync`. */
 export interface SyncOptions {
-  spaceId: string;
+  /**
+   * The space to wait for, which may not be held yet: the sync waits for its membership to
+   * arrive. Without it, the sync waits for every space the relay told the member of.
+   */
+  spaceId?: string;
   relayUrl: string;
   /** Called before each connection; its token goes into the relay URL as `access_token`. */
   relayToken: () => Promise<string>;
@@ -389,8 +420,7 @@ async fn bound(id: u32, engine: Engine) -> BrowserEngine {
             id,
             engine: Mutex::new(Some(engine)),
             invited,
-            space: RefCell::new(None),
-            shown: RefCell::new(None),
+            shown: RefCell::new(HashMap::new()),
             listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(0),
         }),
@@ -471,17 +501,21 @@ impl BrowserEngine {
         })
     }
 
-    /// One sync of the space `spaceId` through the relay `relayUrl`, with a token from
-    /// `relayToken()` per connection: resolves once the membership arrived and the space is
-    /// caught up. `onStatus(status)`, when given, is called after each turn the space is not
-    /// caught up yet, with what the sync waits on.
+    /// One sync through the relay `relayUrl`, with a token from `relayToken()` per connection:
+    /// of the space `spaceId`, resolved once its membership arrived and it is caught up, or,
+    /// without `spaceId`, of every space the database holds, resolved once each is caught up.
+    /// `onStatus(status)`, when given, is called after each turn a space is not caught up yet,
+    /// with what the sync waits on.
     pub fn sync(
         &self,
         #[wasm_bindgen(unchecked_param_type = "SyncOptions")] options: JsValue,
     ) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
-            let space = space_id(field(&options, "spaceId")?.as_string())?;
+            let space = match field(&options, "spaceId")? {
+                space if space.is_undefined() || space.is_null() => None,
+                space => Some(space_id(space.as_string())?),
+            };
             let relay = relay_of(&options)?;
             let on_status = match field(&options, "onStatus")? {
                 status if status.is_undefined() || status.is_null() => None,
@@ -496,9 +530,9 @@ impl BrowserEngine {
         })
     }
 
-    /// The tickets of the space `spaceId`: `{ projects: [{ id, key, title, tickets }],
-    /// unassigned }`, each ticket a `TicketItem` with the fields manufakt.io's board shows;
-    /// empty before a sync caught up with it. The projects, each project's tickets and the
+    /// The tickets of the space `spaceId`, any space the database holds: `{ projects: [{ id,
+    /// key, title, tickets }], unassigned }`, each ticket a `TicketItem` with the fields
+    /// manufakt.io's board shows; empty while the database holds none of the space. The projects, each project's tickets and the
     /// unassigned ones are in the `next` order, as `nxs ticket list --sort rank` gives it (status,
     /// claimed work first; the goal in focus; priority, an unset one after P4; type; due date;
     /// key), and each ticket's `rank` is its position in that order across the space, 0 first.
@@ -511,16 +545,17 @@ impl BrowserEngine {
         })
     }
 
-    /// The spaces the database holds that a page reads: `[{ spaceId, relayUrl }]`, in the order
-    /// of their ids, without the member's own account space. `relayUrl` is the relay URL the page
-    /// last gave `sync`, without the token; `null` before a sync.
+    /// The spaces the database holds that a page reads: `[{ spaceId, relayUrl, kind, name }]`, in
+    /// the order of their ids, without the member's own account space. `relayUrl` is the relay
+    /// URL the page last gave `sync`, without the token, `null` before a sync; `kind` the space's
+    /// kind and `name` a repository space's name, each `null` when not known.
     #[wasm_bindgen(unchecked_return_type = "Promise<HeldSpace[]>")]
     pub fn spaces(&self) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move { Ok(js(&inner.spaces().await?)) })
     }
 
-    /// Calls `listener(spaceId)` after each sync that changed what `tickets()` answers; returns
+    /// Calls `listener(spaceId)` after each sync, once per space whose board it changed; returns
     /// the function that unsubscribes it.
     #[wasm_bindgen(js_name = onChange)]
     pub fn on_change(&self, listener: Function) -> Function {

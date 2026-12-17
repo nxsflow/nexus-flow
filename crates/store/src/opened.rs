@@ -243,6 +243,15 @@ impl Opened {
         Ok(())
     }
 
+    /// Moves the open space `id` first, so the reads that take the repository space answer from
+    /// it (NXS-551): a browser database reads whichever of its spaces a page asks for.
+    pub(crate) fn read_first(&mut self, id: &SpaceId) {
+        if let Some(at) = self.spaces.iter().position(|(open, _)| open == id) {
+            let space = self.spaces.remove(at);
+            self.spaces.insert(0, space);
+        }
+    }
+
     /// Closes the open space `id`, as a leave does once `nexus-flow.toml` no longer names it.
     pub(crate) fn close(&mut self, id: &SpaceId) {
         self.spaces.retain(|(open, _)| open != id);
