@@ -82,6 +82,7 @@ pub use nexus_flow_store::members::prime_block::{
 };
 pub use nexus_flow_store::members::{Member, MemberError, MemberKind, SessionRole, TicketRef};
 pub use nexus_flow_store::memory::{CaughtUpError, Invited};
+pub use nexus_flow_store::memory_spaces::Listed as ListedSpace;
 pub use nexus_flow_store::memory_pairing::{
     Following as AccountRequestsFollowing, Incoming as AccountRequest, PairingError,
     Requested as AccountPairingRequest, Waiting as AccountPairingWait,
