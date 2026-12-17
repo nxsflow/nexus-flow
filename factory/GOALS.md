@@ -46,6 +46,22 @@ A goal changes only when the owner sets, changes or drops it. Each change gets a
 - **Reached when:** open. The owner sets the criteria when the goal is taken up.
 - **Target date:** no date.
 
+## G6 · More devices join an account
+
+- **Goal:** every kind of device joins the person's account through a device that is already paired, the same way for each: another browser, `nxs` on another computer, and later desktop or native apps. A project has one space per account, identified by its repository's origin URL, which the space records. When the person opens the same project in `nxs` on another computer and pairs it with the same account, the two copies merge: the tickets made there are added, and that copy works in the existing space from then on. The owner set it in manufakt.io and took it over for nexus-flow, where most of its rules live.
+- **Set:** 2026-12-17
+- **Decision:** [2026-12-17 · NXS-550 · G6 and G7: more devices join an account, and public boards](decisions/2026-12-17-NXS-550-g6-and-g7-more-devices-join-an-account-and-public-boards.md)
+- **Reached when:** open. pm proposes criteria with the first tickets, and the owner sets them.
+- **Target date:** 2026-12-31.
+
+## G7 · Public boards
+
+- **Goal:** for a public repository whose tickets the owner wants public, the origin URL identifies the board across accounts. manufakt.io's backend recognises someone who asks to join that repository's board and lets them in; for public boards the backend holds the keys and hands them out itself. The levels of permission are open (manufakt.io's MAN-106; the owner wants to discuss them).
+- **Set:** 2026-12-17
+- **Decision:** [2026-12-17 · NXS-550 · G6 and G7: more devices join an account, and public boards](decisions/2026-12-17-NXS-550-g6-and-g7-more-devices-join-an-account-and-public-boards.md)
+- **Reached when:** open, after the permission levels are discussed.
+- **Target date:** 2027-03-31.
+
 ## Not goals
 
 The later items of the owner's priorities of 2026-11-15 are not goals: what nexflow.it needs to go live and win its first 20 paying users, Kiro CLI support, and manufakt.io for remote coding runs. The goals of 2026-12-01 replace them, and manufakt.io follows on v2 ([2026-12-04 · NXS-303 · G1 and G2 are reached when v2 ships stable and this factory runs on nexus-flow](decisions/2026-12-04-NXS-303-g1-and-g2-are-reached-when-v2-ships-stable-and-this-factory-runs-on-nexus-flow.md)).
