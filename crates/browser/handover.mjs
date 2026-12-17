@@ -50,7 +50,7 @@ onmessage = async ({ data }) => {
 };
 `;
 
-const scenario = (ports, name) => `(async () => {
+const scenario = (ports, name, gated = false) => `(async () => {
   const w = new Worker("/worker.mjs", { type: "module" });
   const call = (msg) => new Promise((r) => { w.onmessage = (e) => r(e.data); w.postMessage(msg); });
   const out = {};
@@ -62,6 +62,13 @@ const scenario = (ports, name) => `(async () => {
   out.failed = await hand(${ports.failed});
   out.noCors = await hand(${ports.noCors});
   out.closed = await hand(${ports.closed});
+  if (${gated}) {
+    const status = await navigator.permissions.query({ name: "loopback-network" });
+    out.permission = status.state;
+    out.direct = await fetch("http://127.0.0.1:${ports.failed}/pair", {
+      method: "POST", body: "x", credentials: "omit", targetAddressSpace: "loopback",
+    }).then((r) => r.status, (e) => String(e));
+  }
   await call({ op: "close" });
   w.terminate();
   return out;
@@ -237,14 +244,18 @@ try {
       .then((r) => assert.ok(!r.error, `set the permission ${value}: ${JSON.stringify(r.error)}`));
 
   const denied = await loopbacks();
-  const { value: refused } = await inChrome(publicPage, scenario(portsOf(denied), "nxs-denied"), setting("denied"));
+  const { value: refused } = await inChrome(publicPage, scenario(portsOf(denied), "nxs-denied", true), setting("denied"));
   end(denied);
   assert.equal(refused.paired.error?.kind, "loopback-blocked", JSON.stringify(refused.paired));
+  assert.equal(refused.permission, "denied", "the browser knows loopback-network");
+  assert.match(String(refused.direct), /TypeError/, `Chrome itself blocks the request: ${refused.direct}`);
   assert.equal(denied.ok.got.length, 0, "nothing is sent while the permission is denied");
+  assert.equal(denied.failed.got.length, 0, "nothing reaches the loopback past the denied permission");
 
   const granted = await loopbacks();
-  const { value: allowed } = await inChrome(publicPage, scenario(portsOf(granted), "nxs-granted"), setting("granted"));
+  const { value: allowed } = await inChrome(publicPage, scenario(portsOf(granted), "nxs-granted", true), setting("granted"));
   end(granted);
+  assert.equal(allowed.permission, "granted");
   assert.deepEqual(allowed.paired, { ok: { status: 200, text: "answered 200" } }, JSON.stringify(allowed.paired));
 
   console.log(`browser package hand-off test: ok (${product})`);
