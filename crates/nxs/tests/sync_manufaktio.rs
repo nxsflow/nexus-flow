@@ -109,6 +109,32 @@ fn sync_gets_relay_tokens_from_the_backend_and_syncs_through_the_token_gated_rel
     fs::remove_dir_all(&s.base).unwrap();
 }
 
+/// NXS-549: a plain sync on a device signed in to a stage, with no relay of its own, reports the
+/// stage's relay, as `--status` does, and not island mode.
+#[test]
+fn a_sync_on_a_device_signed_in_to_a_stage_reports_the_stage_s_relay_not_island() {
+    let s = signed_in("sync-manufaktio-relay");
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "30"]);
+    let md = nxs(
+        &s.host,
+        &s.base,
+        &s.repo,
+        &["sync", "--timeout", "30", "--md"],
+    );
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    assert_eq!(json(&out)["relay"], s.gate.url());
+    assert_eq!(md.code, 0, "{}", stdout(&md));
+    let md = stdout(&md);
+    assert!(
+        md.contains(&format!("- relay `{}`\n", s.gate.url())),
+        "{md}"
+    );
+    assert!(!md.contains("island"), "{md}");
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
 #[test]
 fn relay_api_admission_sends_its_argument_as_the_positional_argument_list() {
     // NXS-506: manufakt.io's backend reads `params` as the argument list, so

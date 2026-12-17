@@ -111,6 +111,14 @@ CONFIG.md names the release process, and `docs/runbooks/release.md` gives its st
 
 Every other PR of a release (the raise of `main`, a fix on `release/X.Y`, the stable notes) waits for the owner under the merge rule.
 
+A PR that carries no code may also be merged without the owner. Check that:
+
+- Every path it changes lies in `docs/` outside `docs/rfc/`, in `factory/decisions/`, or in `release-notes/`.
+- It touches no path in `.github/CODEOWNERS`.
+- Its checks are green on its head.
+
+When all of that holds, say in a PR comment that you merge it as a PR that carries no code, merge as CONFIG.md says, and list it under "Merged without the owner" in the next daily note. When any of it does not hold, or you are unsure, the PR waits for the owner.
+
 ## The daily note
 
 At the time in CONFIG.md, create the note FACTORY.md describes: a new Claude Docs doc, titled `nexus-flow · Tagesnotiz · <YYYY-MM-DD>`, written in German. It replaces the status update on the initiative. Keep it short enough to read on a phone.
