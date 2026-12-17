@@ -18,7 +18,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use nocentraldb::{Connection, Db, OpenOptions, SpaceModel};
+use nocentraldb::{Connection, Db, OpenOptions, SpaceModel, SyncStatus};
 
 use crate::clock::{self, Instant};
 use crate::id::SpaceId;
@@ -83,6 +83,22 @@ const NO_TOKEN: &str = "relay_token_failed";
 /// refused, as an authorizer refuses a token, and a protocol the relay does not speak.
 const RELAY_ERRORS: [&str; 2] = ["connect_refused", "unsupported_version"];
 
+/// Fails when the relay of `opened` cannot be used as it is: its URL function gave no relay
+/// token, or `sync` ended with an error after which the relay cannot be used.
+pub(crate) fn relay_failed(opened: &Opened, sync: &SyncStatus) -> Result<(), CaughtUpError> {
+    if opened.token().is_some_and(|t| t.lapse().is_some()) {
+        return Err(CaughtUpError::Relay {
+            code: NO_TOKEN.to_owned(),
+        });
+    }
+    match sync.error.as_deref().filter(|c| RELAY_ERRORS.contains(c)) {
+        Some(code) => Err(CaughtUpError::Relay {
+            code: code.to_owned(),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// Opens a new database in memory, with a fresh member and account, syncing through `relay`
 /// once [`caught_up`] resumes it, and open on no space.
 pub async fn open(relay: TokenRelay) -> Result<Opened, InitError> {
@@ -145,18 +161,9 @@ pub async fn caught_up(
     opened.db().sync().resume().await;
     let deadline = timeout.map(|t| Instant::now() + t);
     loop {
-        if opened.token().is_some_and(|t| t.lapse().is_some()) {
-            return Err(CaughtUpError::Relay {
-                code: NO_TOKEN.to_owned(),
-            });
-        }
         opened.refresh().await?;
         let sync = opened.db().sync().current();
-        if let Some(code) = sync.error.as_deref().filter(|c| RELAY_ERRORS.contains(c)) {
-            return Err(CaughtUpError::Relay {
-                code: code.to_owned(),
-            });
-        }
+        relay_failed(opened, &sync)?;
         let status = opened
             .spaces()
             .iter()

@@ -1,7 +1,7 @@
 //! The `requestsRepository` records of a coordination space: read through the index `byName`,
 //! every record in name order, and written through the store's one write path.
 
-use nocentraldb::{Object, ObjectId, Value};
+use nocentraldb::{Object, ObjectId, Space, Value};
 
 use super::{CoordinationError, Repository};
 use crate::id::SpaceId;
@@ -27,6 +27,19 @@ pub(crate) async fn all(
 ) -> Result<Vec<Record>, CoordinationError> {
     let objects = opened.find(space, COLLECTION, BY_NAME, Vec::new()).await?;
     objects.iter().map(record).collect()
+}
+
+/// Every repository the held coordination space `space` records, in name order, whether or not
+/// it is open: what a browser database names its repository spaces by (NXS-551).
+pub(crate) async fn in_held(
+    opened: &Opened,
+    space: &Space,
+) -> Result<Vec<Repository>, CoordinationError> {
+    let objects = opened.find_in(space, COLLECTION, BY_NAME, Vec::new()).await?;
+    objects
+        .iter()
+        .map(|object| record(object).map(|r| r.repository))
+        .collect()
 }
 
 fn record(object: &Object) -> Result<Record, CoordinationError> {
