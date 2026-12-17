@@ -12,6 +12,8 @@
 //! requests.open(): Promise<IncomingPairingRequest[]>; requests.close(): void
 //! incoming.kind, fingerprint, memberId, postedAt, until, challenge: [number, number];
 //! incoming.accept([word, word]): Promise<void>; incoming.decline(): Promise<void>
+//! engine.fingerprintWords(): Promise<string[] | null>
+//! engine.fingerprintWordsMatch([{ position, word }]): Promise<boolean>
 //! ```
 //!
 //! Each call that reaches the relay takes it as `sync` does: `relayUrl`, and `relayToken`, called
@@ -29,7 +31,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
 use super::{closed, field, rejected, relay_of, BrowserEngine, Inner, RELAYS};
-use crate::{failure, other};
+use crate::{failure, other, typed_words};
 
 #[wasm_bindgen(typescript_custom_section)]
 const PAIRING_TYPES: &str = r#"
@@ -44,6 +46,12 @@ export interface PairingRelay {
 export interface PairingOptions extends PairingRelay {
   /** The identity of the account that pairs this database: 64 hex digits. */
   identity: string;
+}
+
+/** A word of an account fingerprint, typed at its position, counted from 1 (NXS-540). */
+export interface FingerprintWord {
+  position: number;
+  word: string;
 }
 
 /** The options of `pairThroughRelay`. */
@@ -84,6 +92,56 @@ impl BrowserEngine {
                 Some(identity) => JsValue::from_str(&identity),
                 None => JsValue::NULL,
             })
+        })
+    }
+
+    /// The fingerprint of this database's account as its 32 words, in order (NXS-540); `null`
+    /// while a database opened for pairing waits to be paired.
+    #[wasm_bindgen(js_name = fingerprintWords, unchecked_return_type = "Promise<string[] | null>")]
+    pub fn fingerprint_words(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            Ok(match engine.account_fingerprint_words() {
+                Some(words) => words
+                    .iter()
+                    .map(|w| JsValue::from_str(w))
+                    .collect::<Array>()
+                    .into(),
+                None => JsValue::NULL,
+            })
+        })
+    }
+
+    /// Whether every word is this database's account fingerprint word at its position, counted
+    /// from 1, ignoring case and the spaces around it: the check on the device the person already
+    /// uses, after another device paired into the account (NXS-540). The positions come from the
+    /// other device, drawn at random for this check. Resolves with `false` while the database
+    /// holds no account. Fewer than three words, a position given twice, one outside 1 to 32, or
+    /// anything but a list of `{ position, word }` rejects with `invalid`; the answer never says
+    /// which word did not match.
+    #[wasm_bindgen(js_name = fingerprintWordsMatch, unchecked_return_type = "Promise<boolean>")]
+    pub fn fingerprint_words_match(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "FingerprintWord[]")] words: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let text = js_sys::JSON::stringify(&words)
+                .ok()
+                .and_then(|t| t.as_string())
+                .unwrap_or_default();
+            let value: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+            let typed = typed_words(&value).map_err(rejected)?;
+            let typed: Vec<(usize, &str)> = typed.iter().map(|(p, w)| (*p, w.as_str())).collect();
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            let matched = engine
+                .account_fingerprint_words_match(&typed)
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(JsValue::from_bool(matched))
         })
     }
 
