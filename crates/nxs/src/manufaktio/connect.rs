@@ -19,7 +19,7 @@
 //! `state` with 400, changing nothing.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -106,13 +106,15 @@ impl Run {
     }
 
     /// Waits on the loopback, within `wait`, for the page's `/pair` with the run's state and a
-    /// `sig` that holds, and gives its other values, with the tab it came in still open.
-    pub fn pair_request(&self, wait: Duration) -> Result<PairRequest, BrokerError> {
+    /// `sig` that holds, and gives its other values, with the request still open: a tab's `GET`,
+    /// or the `POST` the page of `stage` sent with `fetch`.
+    pub fn pair_request(&self, stage: &Stage, wait: Duration) -> Result<PairRequest, BrokerError> {
+        let origin = origin(stage);
         let deadline = Instant::now() + wait;
         loop {
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    if let Some(request) = self.read_pair(stream) {
+                    if let Some(request) = self.read_pair(stream, &origin) {
                         return Ok(request);
                     }
                 }
@@ -130,41 +132,85 @@ impl Run {
         }
     }
 
-    /// Reads one request: the run's `/pair`, or `None` after answering any other with 404 or 400.
-    fn read_pair(&self, mut stream: TcpStream) -> Option<PairRequest> {
+    /// Reads one request: the run's `/pair`, or `None` after answering any other. A path other
+    /// than `/pair` gets 404; a `Host` other than the loopback's, a `POST` from another origin
+    /// than `origin`'s, or a message whose `sig`, `v`, `dir` or `state` does not hold gets 400; a
+    /// preflight gets 204.
+    fn read_pair(&self, stream: TcpStream, origin: &str) -> Option<PairRequest> {
         let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-        let mut line = String::new();
-        BufReader::new(&stream).read_line(&mut line).ok()?;
-        let target = line.split(' ').nth(1).unwrap_or_default();
-        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let mut reader = BufReader::new(stream);
+        let head = read_head(&mut reader)?;
+        let mut stream = reader.get_ref().try_clone().ok()?;
+        let (path, query) = head.target.split_once('?').unwrap_or((&head.target, ""));
         if path != "/pair" {
             let _ = stream.write_all(
                 b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             );
             return None;
         }
-        let values = query.rsplit_once("&sig=").and_then(|(signed, sig)| {
-            // The HMAC is checked before any value is decoded.
-            if !constant_time_eq(self.sign(signed).as_bytes(), sig.as_bytes()) {
+        let fetched = head.method != "GET";
+        let cors = if fetched { cors(origin) } else { String::new() };
+        let refuse = |mut stream: TcpStream| {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 400 Bad Request\r\n{cors}Content-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        };
+        if head.header("host") != Some(format!("127.0.0.1:{}", self.port).as_str()) {
+            refuse(stream);
+            return None;
+        }
+        let message = match head.method.as_str() {
+            "GET" => query.to_owned(),
+            "OPTIONS" => {
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 204 No Content\r\n{cors}Access-Control-Allow-Methods: POST\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
                 return None;
             }
-            let pairs: Vec<(String, String)> = url::form_urlencoded::parse(signed.as_bytes())
-                .into_owned()
-                .collect();
-            let at = |n: usize| pairs.get(n).map(|(k, v)| (k.as_str(), v.as_str()));
-            let form = at(0) == Some(("v", VERSION))
-                && at(1) == Some(("dir", TO_NXS))
-                && at(2) == Some(("state", self.pkce.state.as_str()));
-            form.then(|| pairs.into_iter().skip(3).collect::<BTreeMap<_, _>>())
-        });
-        let Some(values) = values else {
-            let _ = stream.write_all(
-                b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
+            "POST" if head.header("origin") == Some(origin) => {
+                match read_body(&mut reader, head.length) {
+                    Some(body) => body,
+                    None => {
+                        refuse(stream);
+                        return None;
+                    }
+                }
+            }
+            _ => {
+                refuse(stream);
+                return None;
+            }
+        };
+        let Some(values) = self.verified(&message) else {
+            refuse(stream);
             return None;
         };
-        Some(PairRequest { stream, values })
+        Some(PairRequest {
+            stream,
+            values,
+            cors: fetched.then_some(cors),
+        })
+    }
+
+    /// The values of `message` after `v`, `dir` and `state`, once its `sig` holds, checked before
+    /// any value is decoded, and `v=1`, `dir=to-nxs` and the run's state lead it; `None`
+    /// otherwise.
+    fn verified(&self, message: &str) -> Option<BTreeMap<String, String>> {
+        let (signed, sig) = message.rsplit_once("&sig=")?;
+        if !constant_time_eq(self.sign(signed).as_bytes(), sig.as_bytes()) {
+            return None;
+        }
+        let pairs: Vec<(String, String)> = url::form_urlencoded::parse(signed.as_bytes())
+            .into_owned()
+            .collect();
+        let at = |n: usize| pairs.get(n).map(|(k, v)| (k.as_str(), v.as_str()));
+        let form = at(0) == Some(("v", VERSION))
+            && at(1) == Some(("dir", TO_NXS))
+            && at(2) == Some(("state", self.pkce.state.as_str()));
+        form.then(|| pairs.into_iter().skip(3).collect())
     }
 
     /// The redirect URI the broker sends the browser back to.
@@ -271,6 +317,8 @@ impl Callback {
 pub struct PairRequest {
     stream: TcpStream,
     values: BTreeMap<String, String>,
+    /// The CORS headers of the answer to a request the page sent with `fetch`; `None` for a tab.
+    cors: Option<String>,
 }
 
 impl PairRequest {
@@ -279,9 +327,32 @@ impl PairRequest {
         self.values.get(key).map(String::as_str)
     }
 
-    /// Answers the tab with a short page of the loopback's own.
-    pub fn page(self, text: &str) {
-        page(self.stream, text);
+    /// Answers that nxs paired: a tab with a short page of the loopback's own, `fetch` with 200
+    /// and `text`.
+    pub fn paired(self, text: &str) {
+        self.answer("200 OK", text);
+    }
+
+    /// Answers that nxs refused the message and changed nothing: 400 to `fetch`.
+    pub fn refused(self, text: &str) {
+        self.answer("400 Bad Request", text);
+    }
+
+    /// Answers that the pairing failed: 502 to `fetch`.
+    pub fn failed(self, text: &str) {
+        self.answer("502 Bad Gateway", text);
+    }
+
+    /// Answers `fetch` with `status` and `text`, and a tab with `text` as a page.
+    fn answer(mut self, status: &str, text: &str) {
+        let Some(cors) = self.cors else {
+            return page(self.stream, text);
+        };
+        let _ = write!(
+            self.stream,
+            "HTTP/1.1 {status}\r\n{cors}Content-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+            text.len()
+        );
     }
 
     /// Sends the tab on to `location`, such as the connect page with `step=go`.
@@ -291,6 +362,80 @@ impl PairRequest {
             "HTTP/1.1 303 See Other\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         );
     }
+}
+
+/// The largest body the loopback reads: a signed invitation is far smaller.
+const MAX_BODY: usize = 64 * 1024;
+
+/// The request line and the headers of one request.
+struct Head {
+    method: String,
+    target: String,
+    /// The headers, their names in lower case.
+    headers: Vec<(String, String)>,
+    /// `Content-Length`, 0 when absent; `None` when it is no number.
+    length: Option<usize>,
+}
+
+impl Head {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Reads the request line and the headers from `reader`.
+fn read_head(reader: &mut BufReader<TcpStream>) -> Option<Head> {
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
+    let mut parts = line.split(' ');
+    let method = parts.next()?.to_owned();
+    let target = parts.next()?.to_owned();
+    let mut headers = Vec::new();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 || line.trim_end().is_empty() {
+            break;
+        }
+        if headers.len() >= 100 {
+            return None;
+        }
+        let (name, value) = line.split_once(':')?;
+        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_owned()));
+    }
+    let length = headers
+        .iter()
+        .find(|(n, _)| n == "content-length")
+        .map_or(Some(0), |(_, v)| v.parse().ok());
+    Some(Head {
+        method,
+        target,
+        headers,
+        length,
+    })
+}
+
+/// Reads a body of `length` bytes, at most [`MAX_BODY`], as UTF-8 text.
+fn read_body(reader: &mut BufReader<TcpStream>, length: Option<usize>) -> Option<String> {
+    let length = length.filter(|n| *n <= MAX_BODY)?;
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    String::from_utf8(body).ok()
+}
+
+/// The origin of `stage`'s connect page: its scheme, host and port.
+fn origin(stage: &Stage) -> String {
+    url::Url::parse(&stage.connect)
+        .map(|url| url.origin().ascii_serialization())
+        .unwrap_or_default()
+}
+
+/// The CORS headers of an answer to the page of `origin`: that origin alone may read it, and
+/// no credentials.
+fn cors(origin: &str) -> String {
+    format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n")
 }
 
 /// Answers `stream` with `text` as a plain page.
