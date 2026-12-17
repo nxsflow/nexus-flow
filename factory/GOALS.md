@@ -44,7 +44,7 @@ A goal changes only when the owner sets, changes or drops it. Each change gets a
 - **Set:** 2026-12-16
 - **Decision:** [2026-12-16 · NXS-529 · G3 is reached; G4 sets up sync in one guided flow](decisions/2026-12-16-NXS-529-g3-is-reached-g4-sets-up-sync-in-one-guided-flow.md)
 - **Reached when:** open. The owner sets the criteria when the goal is taken up.
-- **Target date:** no date.
+- **Target date:** 2027-01-14 (the owner, 2026-12-17, through the coordinator; [2026-12-17 · NXS-550 · G5 is due on 2027-01-14](decisions/2026-12-17-NXS-550-g5-is-due-on-2027-01-14.md)).
 
 ## G6 · More devices join an account
 
