@@ -10,7 +10,7 @@ A goal changes only when the owner sets, changes or drops it. Each change gets a
 - **Set:** 2026-12-16
 - **Decision:** [2026-12-16 · NXS-529 · G3 is reached; G4 sets up sync in one guided flow](decisions/2026-12-16-NXS-529-g3-is-reached-g4-sets-up-sync-in-one-guided-flow.md)
 - **Reached when:** open. The design (NXS-510) proposes the criteria, and the owner sets them.
-- **Target date:** Sunday, 2026-12-20 (the owner, 2026-12-16).
+- **Target date:** Tuesday, 2026-12-22 (the owner, 2026-12-17; first 2026-12-20). The flow is improved first: one tab, one click ([2026-12-17 · NXS-566 · G4 moves to 2026-12-22: one tab, one click](decisions/2026-12-17-NXS-566-g4-moves-to-2026-12-22-one-tab-one-click.md)).
 
 ## G3 · watch-bundestag runs on the v2 beta through manufakt.io
 
@@ -44,7 +44,23 @@ A goal changes only when the owner sets, changes or drops it. Each change gets a
 - **Set:** 2026-12-16
 - **Decision:** [2026-12-16 · NXS-529 · G3 is reached; G4 sets up sync in one guided flow](decisions/2026-12-16-NXS-529-g3-is-reached-g4-sets-up-sync-in-one-guided-flow.md)
 - **Reached when:** open. The owner sets the criteria when the goal is taken up.
-- **Target date:** no date.
+- **Target date:** 2027-01-14 (the owner, 2026-12-17, through the coordinator; [2026-12-17 · NXS-550 · G5 is due on 2027-01-14](decisions/2026-12-17-NXS-550-g5-is-due-on-2027-01-14.md)).
+
+## G6 · More devices join an account
+
+- **Goal:** every kind of device joins the person's account through a device that is already paired, the same way for each: another browser, `nxs` on another computer, and later desktop or native apps. A project has one space per account, identified by its repository's origin URL, which the space records. When the person opens the same project in `nxs` on another computer and pairs it with the same account, the two copies merge: the tickets made there are added, and that copy works in the existing space from then on. The owner set it in manufakt.io and took it over for nexus-flow, where most of its rules live.
+- **Set:** 2026-12-17
+- **Decision:** [2026-12-17 · NXS-550 · G6 and G7: more devices join an account, and public boards](decisions/2026-12-17-NXS-550-g6-and-g7-more-devices-join-an-account-and-public-boards.md)
+- **Reached when:** open. pm proposes criteria with the first tickets, and the owner sets them.
+- **Target date:** 2026-12-31.
+
+## G7 · Public boards
+
+- **Goal:** for a public repository whose tickets the owner wants public, the origin URL identifies the board across accounts. manufakt.io's backend recognises someone who asks to join that repository's board and lets them in; for public boards the backend holds the keys and hands them out itself. The levels of permission are open (manufakt.io's MAN-106; the owner wants to discuss them).
+- **Set:** 2026-12-17
+- **Decision:** [2026-12-17 · NXS-550 · G6 and G7: more devices join an account, and public boards](decisions/2026-12-17-NXS-550-g6-and-g7-more-devices-join-an-account-and-public-boards.md)
+- **Reached when:** open, after the permission levels are discussed.
+- **Target date:** 2027-03-31.
 
 ## Not goals
 

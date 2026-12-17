@@ -188,11 +188,8 @@ pub fn run(
     }
     if args.status {
         let stage = signed_in_stage(&host, &options)?;
-        let mut status: Status = block_on(Engine::sync_status_with(dir, options))?.into();
-        if let (None, Some(stage)) = (&status.relay, stage) {
-            status.relay = Some(stage.relay);
-        }
-        return Ok(status);
+        let status = block_on(Engine::sync_status_with(dir, options))?.into();
+        return Ok(with_stage_relay(status, stage));
     }
     let set_up = match relay.is_none() && setup::needed(&options)? {
         true => Some(setup::run(
@@ -210,7 +207,8 @@ pub fn run(
         }
         false => None,
     };
-    if let Some(stage) = signed_in_stage(&host, &options)? {
+    let stage = signed_in_stage(&host, &options)?;
+    if let Some(stage) = &stage {
         if let Some(named) = nexus_flow_facade::repository_stage(dir).ok().flatten() {
             if named != stage.name {
                 return Err(setup::other_stage(&stage.name, &named));
@@ -233,9 +231,18 @@ pub fn run(
         }),
         other => other,
     };
-    let mut status = synced?;
+    let mut status = with_stage_relay(synced?, stage);
     status.setup = set_up;
     Ok(status)
+}
+
+/// `status`, with the relay of the stage the device signed in to when it has no relay of its own:
+/// the engine knows only the device's own relay setting (NXS-549).
+fn with_stage_relay(mut status: Status, stage: Option<Stage>) -> Status {
+    if let (None, Some(stage)) = (&status.relay, stage) {
+        status.relay = Some(stage.relay);
+    }
+    status
 }
 
 /// The device's engine in `dir`, with the data directory and keys `options` gives, syncing
