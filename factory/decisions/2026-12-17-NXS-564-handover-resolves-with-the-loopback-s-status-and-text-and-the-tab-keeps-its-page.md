@@ -1,0 +1,6 @@
+# 2026-12-17 · NXS-564 · handOver resolves with the loopback's status and text, and the tab keeps its page
+
+- Decided by: coder on NXS-564
+- Why: RFC 0012 says `handOver` "resolves with the loopback's answer" and that the loopback answers a `POST` with 200, 400 or 502 once the pairing ended; the page needs the status to stop waiting early and the text to tell the person, so `handOver` resolves with `{ status, text }` and rejects only for `loopback-blocked` (a request the browser blocked or a denied `loopback-network` permission) and `invalid` (a `mac` that is no 32-byte key). The fallback's tab is a page the person reads, so a `GET /pair` keeps the loopback's own page with 200 whatever the outcome, as before; only an answer the page reads by `fetch` carries 400 or 502 and the CORS headers. The loopback reads a body of at most 64 KiB.
+- Instead of: rejecting `handOver` on a 400 or 502, which would mix "the browser blocked the request" with "nxs refused it" and send the page to the fallback's tab for a message that tab would only repeat; error statuses in the fallback's tab, which a person sees as a browser error page instead of the loopback's line.
+- Topics: sync, manufaktio, pairing
