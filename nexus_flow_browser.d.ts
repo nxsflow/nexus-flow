@@ -22,9 +22,12 @@ export interface PairThroughRelayOptions extends PairingRelay {
 
 
 
-/** What `sync` waits on after a turn the space is not caught up yet (NXS-509). */
+/** What `sync` waits on after a turn a space is not caught up yet (NXS-509). */
 export interface SyncStatus {
-    /** The space the sync waits for; null when the report names none. */
+    /**
+     * The space the sync waits for: the one it was given, or the first of every space not caught
+     * up yet; null when the report names none, as while a sync of every space waits to connect.
+     */
     spaceId: string | null;
     /** The relay connection. */
     connection: "connected" | "connecting" | "offline" | "paused" | "none" | "unknown";
@@ -137,16 +140,27 @@ export interface Remark {
     text: string;
 }
 
-/** A space `spaces()` lists (NXS-522). */
+/** A space `spaces()` lists (NXS-522, NXS-551). */
 export interface HeldSpace {
     spaceId: string;
     /** The relay URL the page last gave `sync`, without the token; null before a sync. */
     relayUrl: string | null;
+    /** The space's kind, as its marker names it; null when it is not known. */
+    kind: "repository" | "coordination" | "ad-hoc" | null;
+    /**
+     * A repository space's name, as a coordination space the database holds records it; null for
+     * every other space, and for a repository space no held coordination space names.
+     */
+    name: string | null;
 }
 
 /** The options of `sync`. */
 export interface SyncOptions {
-    spaceId: string;
+    /**
+     * The space to wait for, which may not be held yet: the sync waits for its membership to
+     * arrive. Without it, the sync waits for every space the relay told the member of.
+     */
+    spaceId?: string;
     relayUrl: string;
     /** Called before each connection; its token goes into the relay URL as `access_token`. */
     relayToken: () => Promise<string>;
@@ -180,7 +194,7 @@ export class BrowserEngine {
      */
     invitation(): any;
     /**
-     * Calls `listener(spaceId)` after each sync that changed what `tickets()` answers; returns
+     * Calls `listener(spaceId)` after each sync, once per space whose board it changed; returns
      * the function that unsubscribes it.
      */
     onChange(listener: Function): Function;
@@ -205,22 +219,24 @@ export class BrowserEngine {
      */
     requestPairing(options: PairingOptions): Promise<PairingRequest>;
     /**
-     * The spaces the database holds that a page reads: `[{ spaceId, relayUrl }]`, in the order
-     * of their ids, without the member's own account space. `relayUrl` is the relay URL the page
-     * last gave `sync`, without the token; `null` before a sync.
+     * The spaces the database holds that a page reads: `[{ spaceId, relayUrl, kind, name }]`, in
+     * the order of their ids, without the member's own account space. `relayUrl` is the relay
+     * URL the page last gave `sync`, without the token, `null` before a sync; `kind` the space's
+     * kind and `name` a repository space's name, each `null` when not known.
      */
     spaces(): Promise<HeldSpace[]>;
     /**
-     * One sync of the space `spaceId` through the relay `relayUrl`, with a token from
-     * `relayToken()` per connection: resolves once the membership arrived and the space is
-     * caught up. `onStatus(status)`, when given, is called after each turn the space is not
-     * caught up yet, with what the sync waits on.
+     * One sync through the relay `relayUrl`, with a token from `relayToken()` per connection:
+     * of the space `spaceId`, resolved once its membership arrived and it is caught up, or,
+     * without `spaceId`, of every space the database holds, resolved once each is caught up.
+     * `onStatus(status)`, when given, is called after each turn a space is not caught up yet,
+     * with what the sync waits on.
      */
     sync(options: SyncOptions): Promise<any>;
     /**
-     * The tickets of the space `spaceId`: `{ projects: [{ id, key, title, tickets }],
-     * unassigned }`, each ticket a `TicketItem` with the fields manufakt.io's board shows;
-     * empty before a sync caught up with it. The projects, each project's tickets and the
+     * The tickets of the space `spaceId`, any space the database holds: `{ projects: [{ id,
+     * key, title, tickets }], unassigned }`, each ticket a `TicketItem` with the fields
+     * manufakt.io's board shows; empty while the database holds none of the space. The projects, each project's tickets and the
      * unassigned ones are in the `next` order, as `nxs ticket list --sort rank` gives it (status,
      * claimed work first; the goal in focus; priority, an unset one after P4; type; due date;
      * key), and each ticket's `rank` is its position in that order across the space, 0 first.

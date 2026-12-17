@@ -1,14 +1,16 @@
-# nexus-flow browser package, handover for manufakt.io (MAN-104: the board in `next` order; pairing calls kept)
+# nexus-flow browser package, handover for manufakt.io (MAN-107: every space; NXS-551)
 
-Built from NXS-547 (draft PR #540) at head 3a986d0c7a3838cc4b83784d6b4428f15b511e56, on main d165d18. That main already holds the pairing calls (NXS-535, #531), the board fields (NXS-526, #528) and nocentraldb 0.6.0-beta.3 (NXS-525, #533). #540 is not merged yet, so the shape can still change in review.
+Built from main ec89c2c (#544 merged, NXS-551). Main already holds everything of the earlier handovers: the pairing calls (NXS-535), the board fields (NXS-526), the `next` order and `rank` (NXS-547), and nocentraldb 0.6.0-beta.3.
 
 New in this build (see the d.ts):
 
-- `tickets()` lists each project's tickets, and the tickets of no epic, in the `next` order, as `nxs ticket list --sort rank` gives it. The keys are, in this order: status (in_progress, then open, then closed); the position of the goal in focus (no goal last); priority (P0 first, unset after P4); type (epic, bug, question, decision, feature, chore); due date (soonest first, unset last); then the key.
-- Each item carries `rank`: its position in that order across the whole space, 0 first, epics included. Sort lanes across projects by `rank` and derive nothing yourself.
-- The order is plain rank. It does not include `nxs ticket next`'s tiers (claimed tickets that can be closed first, claimed epics followed by their open children), which exist only for the next lane's tickets (decision on #540).
+- One engine syncs and reads every space its database holds.
+- `sync()` without `spaceId` waits for every space the relay names. `sync({spaceId, ...})` keeps its shape.
+- `tickets(spaceId)` reads any space. It still takes a space-id string.
+- `onChange` fires once per changed space.
+- `spaces()` gains `kind` and `name`. Show only ticket spaces as projects; the account space and coordination spaces are not projects. The name comes from a held coordination space's repository record.
 
-Everything from the earlier handover is unchanged: `openForPairing`, `identity`, `waitForPairing`, `requestPairing`, `pairingRequests`, `pairThroughRelay` and their error kinds.
+Known limit (NXS-568): `sync()` without `spaceId` waits on a space that never opens until the page stops it. Until that is fixed, pass a timeout or sync the spaces you show one by one.
 
 Build:
 

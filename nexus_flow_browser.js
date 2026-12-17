@@ -49,7 +49,7 @@ export class BrowserEngine {
         return ret;
     }
     /**
-     * Calls `listener(spaceId)` after each sync that changed what `tickets()` answers; returns
+     * Calls `listener(spaceId)` after each sync, once per space whose board it changed; returns
      * the function that unsubscribes it.
      * @param {Function} listener
      * @returns {Function}
@@ -94,9 +94,10 @@ export class BrowserEngine {
         return ret;
     }
     /**
-     * The spaces the database holds that a page reads: `[{ spaceId, relayUrl }]`, in the order
-     * of their ids, without the member's own account space. `relayUrl` is the relay URL the page
-     * last gave `sync`, without the token; `null` before a sync.
+     * The spaces the database holds that a page reads: `[{ spaceId, relayUrl, kind, name }]`, in
+     * the order of their ids, without the member's own account space. `relayUrl` is the relay
+     * URL the page last gave `sync`, without the token, `null` before a sync; `kind` the space's
+     * kind and `name` a repository space's name, each `null` when not known.
      * @returns {Promise<HeldSpace[]>}
      */
     spaces() {
@@ -104,10 +105,11 @@ export class BrowserEngine {
         return ret;
     }
     /**
-     * One sync of the space `spaceId` through the relay `relayUrl`, with a token from
-     * `relayToken()` per connection: resolves once the membership arrived and the space is
-     * caught up. `onStatus(status)`, when given, is called after each turn the space is not
-     * caught up yet, with what the sync waits on.
+     * One sync through the relay `relayUrl`, with a token from `relayToken()` per connection:
+     * of the space `spaceId`, resolved once its membership arrived and it is caught up, or,
+     * without `spaceId`, of every space the database holds, resolved once each is caught up.
+     * `onStatus(status)`, when given, is called after each turn a space is not caught up yet,
+     * with what the sync waits on.
      * @param {SyncOptions} options
      * @returns {Promise<any>}
      */
@@ -116,9 +118,9 @@ export class BrowserEngine {
         return ret;
     }
     /**
-     * The tickets of the space `spaceId`: `{ projects: [{ id, key, title, tickets }],
-     * unassigned }`, each ticket a `TicketItem` with the fields manufakt.io's board shows;
-     * empty before a sync caught up with it. The projects, each project's tickets and the
+     * The tickets of the space `spaceId`, any space the database holds: `{ projects: [{ id,
+     * key, title, tickets }], unassigned }`, each ticket a `TicketItem` with the fields
+     * manufakt.io's board shows; empty while the database holds none of the space. The projects, each project's tickets and the
      * unassigned ones are in the `next` order, as `nxs ticket list --sort rank` gives it (status,
      * claimed work first; the goal in focus; priority, an unset one after P4; type; due date;
      * key), and each ticket's `rank` is its position in that order across the space, 0 first.
@@ -1179,22 +1181,22 @@ function __wbg_get_imports() {
             return ret;
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1355, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1353, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 353, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 351, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 353, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 351, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__36);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 184, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 186, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_);
             return ret;
         },
