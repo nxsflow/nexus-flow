@@ -40,6 +40,7 @@ use crate::manufaktio::session::SessionSignIn;
 use crate::manufaktio::{Host, Stage};
 use crate::output::{Format, Render, Style};
 
+mod menu;
 mod pretty;
 mod setup;
 
