@@ -1609,11 +1609,14 @@ dependencies = [
 name = "nexus-flow-browser"
 version = "0.702.0"
 dependencies = [
+ "base64",
+ "form_urlencoded",
  "js-sys",
  "nexus-flow-facade",
  "nexus-flow-store",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "wasm-bindgen",
  "wasm-bindgen-futures",
