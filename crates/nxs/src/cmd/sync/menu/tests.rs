@@ -26,7 +26,11 @@ fn style(color: bool) -> Style {
 #[test]
 fn a_terminal_s_bytes_become_keys() {
     assert_eq!(keys(b"\x1b[A\x1b[B"), [Key::Up, Key::Down]);
-    assert_eq!(keys(b"\x1bOA\x1bOB"), [Key::Up, Key::Down], "application mode");
+    assert_eq!(
+        keys(b"\x1bOA\x1bOB"),
+        [Key::Up, Key::Down],
+        "application mode"
+    );
     assert_eq!(keys(b"\n"), [Key::Enter]);
     assert_eq!(keys(b"\r"), [Key::Enter]);
     assert_eq!(keys(b"\r\n"), [Key::Enter], "one Enter, not two");

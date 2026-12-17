@@ -40,9 +40,13 @@ use crate::manufaktio::session::SessionSignIn;
 use crate::manufaktio::{Host, Stage};
 use crate::output::{Format, Render, Style};
 
+mod lines;
 mod menu;
 mod pretty;
+mod raw;
 mod setup;
+
+use lines::{Lines, Out};
 
 /// The variable that names the session a command runs as.
 const NXS_SESSION: &str = "NXS_SESSION";
@@ -171,17 +175,17 @@ pub struct Refused {
     reason: Option<&'static str>,
 }
 
-/// Runs `nxs sync` in `dir`.
+/// Runs `nxs sync` in `dir`; `None` when the person cancelled the setup in its menu.
 pub fn run(
     dir: &Path,
     host: Arc<dyn Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: SyncArgs,
-    mut ask: Ask<'_>,
-) -> Result<Status, CliError> {
+    ask: Ask<'_>,
+) -> Result<Option<Status>, CliError> {
     let relay = args.relay.as_deref().map(relay_url).transpose()?;
     if std::env::var_os(NXS_SESSION).is_some_and(|v| !v.is_empty()) {
-        return as_session(dir, host, options, relay, args);
+        return as_session(dir, host, options, relay, args).map(Some);
     }
     let options = options()?;
     if let Some(relay) = &relay {
@@ -190,16 +194,36 @@ pub fn run(
     if args.status {
         let stage = signed_in_stage(&host, &options)?;
         let status = block_on(Engine::sync_status_with(dir, options))?.into();
-        return Ok(with_stage_relay(status, stage));
+        return Ok(Some(with_stage_relay(status, stage)));
     }
+    // The lines of the setup and of a new sign-in go to the terminal, else to stderr (RFC 0012,
+    // "The output").
+    let Ask {
+        typed,
+        screen,
+        color,
+        process,
+        stdin,
+        out,
+        ..
+    } = ask;
+    let out = match screen {
+        true => Out::Screen(out),
+        false => Out::Stderr(host.stderr()),
+    };
+    let mut lines = Lines::new(out, typed && screen, process, color);
     let set_up = match relay.is_none() && setup::needed(&options)? {
-        true => Some(setup::run(
+        true => match setup::run(
             dir,
             &host,
             &options,
             args.stage.as_deref(),
-            &mut ask,
-        )?),
+            stdin,
+            &mut lines,
+        )? {
+            Some(set_up) => Some(set_up),
+            None => return Ok(None),
+        },
         false if args.stage.is_some() => {
             return Err(CliError {
                 kind: Kind::Conflict,
@@ -216,13 +240,16 @@ pub fn run(
             }
         }
     }
+    if set_up.is_some() {
+        lines.wait("Syncing");
+    }
     let (engine, token) = device_engine(dir, &host, options.clone())?;
     let synced = match through(engine, token, args.clone()) {
-        Err(e) if e.kind == Kind::SignInRequired && setup::in_terminal(&ask) => {
+        Err(e) if e.kind == Kind::SignInRequired && lines.live() => {
             let Some(stage) = signed_in_stage(&host, &options)? else {
                 return Err(e);
             };
-            setup::sign_in_again(&host, &options, stage, &mut ask)?;
+            setup::sign_in_again(&host, &options, stage, stdin, &mut lines)?;
             let (engine, token) = device_engine(dir, &host, options)?;
             through(engine, token, args)
         }
@@ -233,8 +260,12 @@ pub fn run(
         other => other,
     };
     let mut status = with_stage_relay(synced?, stage);
+    if set_up.is_some() {
+        let relay = status.relay.as_deref().unwrap_or("the relay");
+        lines.done(&format!("In sync with {relay}"));
+    }
     status.setup = set_up;
-    Ok(status)
+    Ok(Some(status))
 }
 
 /// `status`, with the relay of the stage the device signed in to when it has no relay of its own:

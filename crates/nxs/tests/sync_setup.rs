@@ -48,9 +48,12 @@ fn sync_in_a_terminal_sets_up_sync_through_the_menu_the_connect_page_and_the_fir
     let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    assert!(said.contains("staging.manufakt.io"), "{said}");
-    assert!(said.contains("manufakt.io (stable builds)"), "{said}");
-    assert!(said.contains("Your own URL"), "{said}");
+    assert!(said.contains("\u{276f} staging.manufakt.io\n"), "{said}");
+    assert!(
+        said.contains("\n  manufakt.io\n"),
+        "a build from source offers both stages: {said}"
+    );
+    assert!(said.contains("Your own URL (not supported yet)"), "{said}");
     assert!(said.contains("Enter to choose, Esc to cancel"), "{said}");
     for line in [
         "Sync through manufakt.io staging",
@@ -93,11 +96,11 @@ fn sync_in_a_terminal_sets_up_sync_through_the_menu_the_connect_page_and_the_fir
 fn the_connect_url_carries_the_run_in_its_fragment_and_the_broker_gets_the_challenge() {
     let f = Fresh::new("setup-url");
 
-    let (out, said) = f.in_terminal(&["sync", "--json"], &|asked: &str| {
-        match asked.contains("Press c for the link") {
-            true => "c".to_owned(),
-            false => String::new(),
-        }
+    let (out, said) = f.in_terminal(&["sync", "--json"], &|asked: &str| match asked
+        .contains("Press c for the link")
+    {
+        true => "c".to_owned(),
+        false => String::new(),
     });
 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
@@ -135,10 +138,7 @@ fn the_connect_url_carries_the_run_in_its_fragment_and_the_broker_gets_the_chall
         exchange["redirect_uri"],
         format!("http://127.0.0.1:{}/callback", fragment["port"])
     );
-    assert!(
-        said.contains(&opened[0]),
-        "c shows the URL to copy: {said}"
-    );
+    assert!(said.contains(&opened[0]), "c shows the URL to copy: {said}");
 }
 
 #[test]
@@ -238,7 +238,10 @@ fn esc_in_the_menu_ends_the_setup_with_nothing_written_and_no_json() {
 
     assert_ne!(out.code, 0);
     assert!(out.stdout.is_empty(), "{}", stdout(&out));
-    assert!(said.contains("Where should this repository sync?"), "{said}");
+    assert!(
+        said.contains("Where should this repository sync?"),
+        "{said}"
+    );
     assert_eq!(f.toml(), toml);
     assert!(!f.device_toml().contains("stage"), "{}", f.device_toml());
     assert!(f.host.opened.lock().unwrap().is_empty());
@@ -279,7 +282,10 @@ fn the_menu_marks_a_stage_the_build_does_not_offer_and_takes_only_offered_ones()
 
     let (out, said) = f.in_terminal(&["sync", "--json"], &|asked: &str| {
         // The person first takes prod, which a beta does not offer, then goes back to staging.
-        match (asked.contains("comes with stable builds"), asked.contains("Where should")) {
+        match (
+            asked.contains("comes with stable builds"),
+            asked.contains("Where should"),
+        ) {
             (true, _) => UP.to_owned(),
             (false, true) => DOWN.to_owned(),
             _ => String::new(),
@@ -433,7 +439,10 @@ fn sync_whose_sign_in_lapsed_offers_a_new_sign_in_in_a_terminal() {
         said.contains("Waiting for you to sign in again in the browser"),
         "{said}"
     );
-    assert!(said.contains(&format!("Signed in again as {EMAIL}")), "{said}");
+    assert!(
+        said.contains(&format!("Signed in again as {EMAIL}")),
+        "{said}"
+    );
     assert!(!said.contains("Your own URL"), "no menu: {said}");
     assert_eq!(f.host.opened.lock().unwrap().len(), opened + 1);
     assert_eq!(json(&out)["sign_in"], "signed_in");

@@ -235,6 +235,9 @@ impl Manufaktio {
 /// What the loopback answered a request of the connect page: its status and `Location`, if any.
 pub type Landed = (u16, Option<String>);
 
+/// What runs with the URL before the fake browser goes to it.
+pub type BeforeOpen = Box<dyn Fn(&str) + Send>;
+
 /// A host whose stages point at a fake, whose key store is a map, and whose browser follows the
 /// broker's redirect.
 pub struct FakeHost {
@@ -268,7 +271,7 @@ pub struct FakeHost {
     pub no_browser: AtomicBool,
     /// Runs with the URL before the browser goes to it, such as a request that reaches the
     /// loopback first.
-    pub before_open: Mutex<Option<Box<dyn Fn(&str) + Send>>>,
+    pub before_open: Mutex<Option<BeforeOpen>>,
     /// What `nxs` wrote to stderr, where its lines go when stdout is no terminal.
     pub stderr: Arc<Mutex<Vec<u8>>>,
 }

@@ -142,6 +142,7 @@ impl Menu {
     }
 
     /// The selected entry's place in the menu.
+    #[cfg(test)]
     pub fn selected(&self) -> usize {
         self.selected
     }
@@ -201,7 +202,9 @@ impl Menu {
             };
             match entry.stage.is_some_and(|s| self.offers(s)) {
                 true => lines.push(format!("{mark} {}", entry.shown)),
-                false => lines.push(style.dim(&format!("{mark} {} ({})", entry.shown, entry.builds))),
+                false => {
+                    lines.push(style.dim(&format!("{mark} {} ({})", entry.shown, entry.builds)))
+                }
             }
         }
         lines.push(String::new());

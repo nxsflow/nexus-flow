@@ -58,6 +58,23 @@ pub struct Tokens {
     /// How long the access token lasts, in seconds.
     #[serde(default)]
     pub expires_in: Option<u64>,
+    /// The OpenID ID token, which names the person.
+    #[serde(default)]
+    pub id_token: Option<String>,
+}
+
+impl Tokens {
+    /// The email the ID token names the person by, to show them which account they signed in
+    /// as. The token's signature is not checked: the name is only shown, never trusted.
+    pub fn email(&self) -> Option<String> {
+        use base64::Engine as _;
+        let claims = self.id_token.as_deref()?.split('.').nth(1)?;
+        let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(claims.trim_end_matches('='))
+            .ok()?;
+        let claims: serde_json::Value = serde_json::from_slice(&claims).ok()?;
+        claims.get("email")?.as_str().map(str::to_owned)
+    }
 }
 
 /// The endpoints of `stage`'s broker.

@@ -1830,6 +1830,7 @@ dependencies = [
  "minisign-verify",
  "nexus-flow-facade",
  "ring",
+ "rustix 0.38.44",
  "rustls",
  "rustls-native-certs",
  "serde",
