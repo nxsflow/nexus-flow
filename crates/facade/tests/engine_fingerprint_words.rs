@@ -25,7 +25,9 @@ fn a_device_of_an_account_gives_32_words_and_one_waiting_to_be_paired_none() {
     let device = block_on(Engine::open_in_memory(nowhere)).unwrap();
     let waiting = block_on(Engine::open_for_pairing_in_memory(nowhere)).unwrap();
 
-    let words = device.account_fingerprint_words().expect("it holds an account");
+    let words = device
+        .account_fingerprint_words()
+        .expect("it holds an account");
 
     assert_eq!(words.len(), 32);
     assert!(words.iter().all(|w| !w.trim().is_empty()));
