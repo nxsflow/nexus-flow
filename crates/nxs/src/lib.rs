@@ -22,6 +22,7 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use nexus_flow_facade::{DataDirError, Options};
 
+mod account_check;
 mod block_on;
 mod cmd;
 mod error;
@@ -428,7 +429,7 @@ fn dispatch(
         Command::Status(command) => return cmd::status::run(dir, options, command, format, stdin),
         Command::Init => return cmd::init::run(dir, options, format),
         Command::Account(command) => {
-            cmd::account::run(dir, options, command).map(|r| (format.render(&r), 0))
+            cmd::account::run(dir, host, options, command).map(|r| (format.render(&r), 0))
         }
         Command::Member(command) => {
             let ask = cmd::session::Ask {

@@ -68,6 +68,10 @@ pub enum Kind {
     /// The pairing request is no longer open: it lapsed, was withdrawn, or another device
     /// answered it (RFC 0001, "Pairing through the relay"; RFC 0011).
     PairingExpired,
+    /// The account this machine paired into after the sync setup is not confirmed: the person
+    /// answered no or stopped the prompt, so the machine left it, or the check still waits for
+    /// `nxs account confirm` (NXS-540).
+    AccountNotConfirmed,
     /// Accepting or declining a pairing request needs a person at a terminal (RFC 0011, "The
     /// person accepts").
     TerminalRequired,
@@ -152,6 +156,7 @@ impl Kind {
             Kind::SignInExpired => "sign_in_expired",
             Kind::PairingDeclined => "pairing_declined",
             Kind::PairingExpired => "pairing_expired",
+            Kind::AccountNotConfirmed => "account_not_confirmed",
             Kind::TerminalRequired => "terminal_required",
             Kind::Forbidden => "forbidden",
             Kind::NotFound => "not_found",
