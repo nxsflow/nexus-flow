@@ -122,8 +122,14 @@ fn one_member_in_memory_syncs_reads_and_names_every_space_it_was_added_to() {
         block_on(sync::sync(repo, &device, keys(&device), WAIT)).unwrap();
     }
 
-    block_on(memory_spaces::all_caught_up(&mut browser, WAIT))
-        .expect("every space it was added to is caught up");
+    let waited = block_on(memory_spaces::all_caught_up(&mut browser, WAIT));
+    if let Err(error) = waited {
+        panic!(
+            "every space it was added to is caught up, of alpha {a}, beta {b} and the \
+             coordination space {}: {error:?}",
+            group.coordination
+        );
+    }
     let mut expected = vec![
         Listed {
             space: a,
