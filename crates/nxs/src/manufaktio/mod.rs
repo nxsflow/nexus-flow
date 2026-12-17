@@ -98,6 +98,11 @@ pub trait Host: Send + Sync {
     fn keep_refresh_token(&self, stage: &str, token: &str) -> Result<(), KeyStoreError>;
     /// Removes the refresh token of the sign-in to `stage` from the key store.
     fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError>;
+    /// Where the lines a person reads go when stdout is no terminal: the process's stderr (RFC
+    /// 0012, "The output").
+    fn stderr(&self) -> Box<dyn io::Write + Send> {
+        Box::new(io::stderr())
+    }
     /// The stages this build offers, in the menu's order, as its release ring has them (RFC 0012,
     /// "Which endpoints a build offers").
     fn offered(&self) -> Vec<String> {

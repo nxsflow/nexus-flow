@@ -388,6 +388,7 @@ where
         person: terminal.stdout && !cli.json,
         typed: stdin.terminal,
         screen: terminal.stdout,
+        color: terminal.color,
         process: stdin.process,
         stdin: stdin.read,
         out,
@@ -412,6 +413,7 @@ fn dispatch(
         person,
         typed,
         screen,
+        color,
         process,
         stdin,
         out,
@@ -433,6 +435,7 @@ fn dispatch(
                 person,
                 typed,
                 screen,
+                color,
                 process,
                 stdin,
                 out,
@@ -459,6 +462,7 @@ fn dispatch(
                 person,
                 typed,
                 screen,
+                color,
                 process,
                 stdin,
                 out,
@@ -470,12 +474,20 @@ fn dispatch(
                 person,
                 typed,
                 screen,
+                color,
                 process,
                 stdin,
                 out,
             };
             return match cmd::sync::run(dir, host, options, args, ask) {
-                Ok(status) => Outcome {
+                // The person cancelled the setup: nothing is written and no JSON is printed, as
+                // Ctrl-C ends it (RFC 0012, "Which endpoints a build offers").
+                Ok(None) => Outcome {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    code: 130,
+                },
+                Ok(Some(status)) => Outcome {
                     stdout: format.render(&status).into_bytes(),
                     stderr: status.warnings(format),
                     code: 0,

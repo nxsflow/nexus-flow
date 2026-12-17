@@ -117,6 +117,8 @@ pub struct Ask<'a> {
     pub typed: bool,
     /// Whether stdout is a terminal, whatever format the output takes.
     pub screen: bool,
+    /// Whether colour is on in that terminal.
+    pub color: bool,
     /// Whether `stdin` is the process's own, which a thread may read while the command waits on
     /// something else, such as the browser (RFC 0012, "The flow, in order").
     pub process: bool,
