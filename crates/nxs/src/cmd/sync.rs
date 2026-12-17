@@ -13,8 +13,9 @@
 //! "Reaching manufakt.io's relay"; NXS-404). Any other relay gets no token.
 //!
 //! A device with nothing set up, no relay of its own and no sign-in to manufakt.io, gets the
-//! setup in a terminal, and a device whose sign-in lapsed is offered a new one there (RFC 0012;
-//! NXS-536, [`setup`]). A device signed in to another stage than `nexus-flow.toml` names is
+//! setup: through the menu in a terminal, or for `--stage` also without one, with one line per
+//! step (RFC 0012; NXS-536, NXS-563, [`setup`]). A device whose sign-in lapsed is offered a new
+//! one in a terminal. A device signed in to another stage than `nexus-flow.toml` names is
 //! refused with `conflict`.
 
 use std::fmt;
@@ -70,8 +71,8 @@ pub struct SyncArgs {
     /// names, otherwise this device's.
     #[arg(long, value_name = "url")]
     relay: Option<String>,
-    /// Set up sync through manufakt.io's stage, one this build offers, without the menu; in a
-    /// terminal, on a device with nothing set up.
+    /// Set up sync through manufakt.io's stage, one this build offers, without the menu, on a
+    /// device with nothing set up; also without a terminal.
     #[arg(long, value_name = "stage", conflicts_with_all = ["relay", "status", "watch"])]
     stage: Option<String>,
 }
