@@ -49,6 +49,12 @@ keyring-core = { version = "=1.0.1", default-features = false }
 # gains only an edge.
 ring = "0.17"
 
+# The terminal in raw mode while `nxs sync` reads the arrow keys of its menu (NXS-563): rustix's
+# termios, the version and feature terminal_size already resolves, so the lockfile gains only an
+# edge.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "0.38", default-features = false, features = ["std", "termios"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "=1.0.2", default-features = false, features = ["keychain"] }
 

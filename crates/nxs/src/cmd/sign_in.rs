@@ -156,6 +156,9 @@ pub struct SignedIn {
     pub(crate) account: &'static str,
     /// Whether the device holds an account of its own that pairing would leave behind.
     pub(crate) left_behind: bool,
+    /// The name the sign-in gives for the person, such as their email, which the setup shows.
+    #[serde(skip)]
+    pub(crate) name: Option<String>,
 }
 
 impl Render for SignedIn {
@@ -201,6 +204,7 @@ pub(crate) fn through_connect(
         .signed_in(&stage, &endpoints, connect::WAIT)
         .map_err(broker_error)?;
     let refresh = tokens.refresh_token.clone().unwrap_or_default();
+    let name = tokens.email();
     let signed = Signed::signed_in(
         Arc::clone(&host),
         stage.clone(),
@@ -209,7 +213,7 @@ pub(crate) fn through_connect(
     );
     let settled = settle(&host, options, &stage, &signed, &refresh);
     match settled {
-        Ok(signed_in) => Ok((signed_in, callback, run)),
+        Ok(signed_in) => Ok((SignedIn { name, ..signed_in }, callback, run)),
         Err(e) => {
             callback.page("The sign-in did not finish. You can close this tab.");
             Err(e)
@@ -258,6 +262,7 @@ fn settle(
         account_identity: known,
         account,
         left_behind,
+        name: None,
     })
 }
 

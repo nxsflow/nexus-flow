@@ -235,6 +235,9 @@ impl Manufaktio {
 /// What the loopback answered a request of the connect page: its status and `Location`, if any.
 pub type Landed = (u16, Option<String>);
 
+/// What runs with the URL before the fake browser goes to it.
+pub type BeforeOpen = Box<dyn Fn(&str) + Send>;
+
 /// A host whose stages point at a fake, whose key store is a map, and whose browser follows the
 /// broker's redirect.
 pub struct FakeHost {
@@ -269,6 +272,13 @@ pub struct FakeHost {
     pub fetch: Mutex<Option<Fetch>>,
     /// What the loopback answered each request the page made with `fetch`, a preflight included.
     pub fetched: Arc<Mutex<Vec<Fetched>>>,
+    /// Whether no browser opens on this machine, as on a server reached by SSH.
+    pub no_browser: AtomicBool,
+    /// Runs with the URL before the browser goes to it, such as a request that reaches the
+    /// loopback first.
+    pub before_open: Mutex<Option<BeforeOpen>>,
+    /// What `nxs` wrote to stderr, where its lines go when stdout is no terminal.
+    pub stderr: Arc<Mutex<Vec<u8>>>,
 }
 
 /// The page's hand-off with `fetch` (RFC 0012, "The request to the loopback").
@@ -327,6 +337,9 @@ impl FakeHost {
             no_device: AtomicBool::new(false),
             fetch: Mutex::new(None),
             fetched: Arc::new(Mutex::new(Vec::new())),
+            no_browser: AtomicBool::new(false),
+            before_open: Mutex::new(None),
+            stderr: Arc::new(Mutex::new(Vec::new())),
         })
     }
 
@@ -376,19 +389,15 @@ impl FakeHost {
     pub fn refresh_token_of(&self, stage: &str) -> Option<String> {
         self.keys.lock().unwrap().get(stage).cloned()
     }
-}
 
-impl Host for FakeHost {
-    fn stage(&self, name: &str) -> Option<Stage> {
-        self.stages.get(name).cloned()
+    /// What `nxs` wrote to stderr.
+    pub fn said_on_stderr(&self) -> String {
+        String::from_utf8_lossy(&self.stderr.lock().unwrap()).into_owned()
     }
 
-    fn offered(&self) -> Vec<String> {
-        self.offered.lock().unwrap().clone()
-    }
-
-    fn open_browser(&self, url: &str) -> io::Result<()> {
-        self.opened.lock().unwrap().push(url.to_owned());
+    /// The browser goes to `url`, as a person who opened it there: the connect page, or the
+    /// broker's redirect to the loopback.
+    pub fn visit(&self, url: &str) {
         if let Some(stage) = self.connect_page(url) {
             let fragment = form(url.split_once('#').unwrap().1.as_bytes());
             let landed = Arc::clone(&self.landed);
@@ -409,7 +418,7 @@ impl Host for FakeHost {
                     leg_two(&fragment, &location, browser);
                 }
             });
-            return Ok(());
+            return;
         }
         let url = url.to_owned();
         thread::spawn(move || {
@@ -425,7 +434,45 @@ impl Host for FakeHost {
                 let _ = agent.get(&location).call();
             }
         });
+    }
+}
+
+/// stderr, kept for the test.
+struct Kept(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Kept {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+impl Host for FakeHost {
+    fn stage(&self, name: &str) -> Option<Stage> {
+        self.stages.get(name).cloned()
+    }
+
+    fn offered(&self) -> Vec<String> {
+        self.offered.lock().unwrap().clone()
+    }
+
+    fn open_browser(&self, url: &str) -> io::Result<()> {
+        self.opened.lock().unwrap().push(url.to_owned());
+        if self.no_browser.load(Ordering::SeqCst) {
+            return Err(io::Error::other("no browser on this machine"));
+        }
+        if let Some(before) = self.before_open.lock().unwrap().as_ref() {
+            before(url);
+        }
+        self.visit(url);
+        Ok(())
+    }
+
+    fn stderr(&self) -> Box<dyn Write + Send> {
+        Box::new(Kept(Arc::clone(&self.stderr)))
     }
 
     fn refresh_token(&self, stage: &str) -> Result<Option<String>, KeyStoreError> {
@@ -1007,8 +1054,19 @@ fn token(
     }
     Response::json(
         200,
-        json!({"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 300}),
+        json!({"access_token": access, "refresh_token": refresh, "id_token": id_token(EMAIL), "token_type": "Bearer", "expires_in": 300}),
     )
+}
+
+/// The email the broker's ID tokens name the person by.
+pub const EMAIL: &str = "person@example.com";
+
+/// An ID token that names the person by `email`, unsigned: `nxs` only shows the name.
+fn id_token(email: &str) -> String {
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let header = b64.encode(br#"{"alg":"none"}"#);
+    let claims = b64.encode(json!({ "email": email }).to_string());
+    format!("{header}.{claims}.")
 }
 
 /// A device authorization request (RFC 8628, 3.1): a new device code and its user code.

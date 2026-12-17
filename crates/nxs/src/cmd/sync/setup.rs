@@ -1,8 +1,9 @@
 //! The setup `nxs sync` runs when nothing is set up (RFC 0012, "The flow, in order"; NXS-536):
 //! the device has no relay of its own and no sign-in to manufakt.io. In a terminal it offers the
-//! stages of the build's ring in a menu, with the stage `nexus-flow.toml` names preselected, hands
-//! the browser manufakt.io's connect URL ("Press Enter to open the browser, or copy this URL"),
-//! signs the device in through it ([`sign_in::through_connect`]), records the stage in
+//! endpoints in a menu driven by the arrow keys ([`super::menu`]; NXS-563), with the stage
+//! `nexus-flow.toml` names preselected, or takes the stage `--stage` names, also without a
+//! terminal. It opens manufakt.io's connect URL in the system browser at once, shows the URL on
+//! `c` or when no browser opens, signs the device in through it ([`sign_in::through_connect`]), records the stage in
 //! `nexus-flow.toml` when that names none, and pairs the browser (RFC 0012, "Leg 2: the
 //! pairing"): when the device holds the person's account, it syncs once so the relay serves the
 //! account, sends the browser back to the connect page with `join=browser`, and pairs the
@@ -13,10 +14,11 @@
 //! page on with `step=go`, and writes its own records once paired (NXS-451). A device that holds an
 //! account of its own stops before leg 2 with `conflict`.
 //!
-//! The setup runs only where a person reads and types: stdin and stdout are terminals, as `nxs
-//! member requests` answers only there (NXS-459). The menu and the URL go to the terminal.
+//! The menu is shown only where a person reads and types: stdin and stdout are terminals, as `nxs
+//! member requests` answers only there (NXS-459). Each step is one line ([`super::lines`]); the
+//! move of a space into the account (NXS-538) adds its own line where `rehomed` names one.
 
-use std::io::{BufRead, Read};
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,8 +27,9 @@ use nexus_flow_facade::{
 };
 use serde::Serialize;
 
+use super::lines::Lines;
+use super::menu::{keys, Menu, Step};
 use crate::block_on::block_on;
-use crate::cmd::session::Ask;
 use crate::cmd::sign_in::{self, SignedIn};
 use crate::error::{CliError, Kind};
 use crate::manufaktio::connect::{self, Callback, Run};
@@ -50,17 +53,6 @@ pub struct Setup {
     stage_written: bool,
 }
 
-/// The entries of the menu, in its order: the stage, what the menu shows, and which builds offer
-/// it.
-const ENTRIES: [(&str, &str, &str); 2] = [
-    ("staging", "staging.manufakt.io", "alpha and beta builds"),
-    ("prod", "manufakt.io", "stable builds"),
-];
-
-/// The line the menu shows for "your own URL", which cannot be chosen yet.
-const OWN_URL: &str =
-    "Not supported in this flow yet. `nxs sync --relay <url>` sets a relay without sign-in.";
-
 /// Whether nothing is set up for sync on the device `options` names: no relay of its own and no
 /// sign-in to manufakt.io.
 pub fn needed(options: &Options) -> Result<bool, CliError> {
@@ -68,47 +60,44 @@ pub fn needed(options: &Options) -> Result<bool, CliError> {
     Ok(settings.relay.is_none() && settings.manufaktio.is_none())
 }
 
-/// Whether `ask` reaches a person who reads and types in a terminal.
-pub fn in_terminal(ask: &Ask<'_>) -> bool {
-    ask.typed && ask.screen
-}
-
 /// Sets up sync for the repository at or above `dir`, on the device `options` names: through the
-/// menu, or for `given`, and through the connect page.
+/// menu, whose keys come from `stdin`, or for `given`, and through the connect page, telling each
+/// step on `lines`. `None` when the person cancelled in the menu, with nothing written.
 pub fn run(
     dir: &Path,
     host: &Arc<dyn Host>,
     options: &Options,
     given: Option<&str>,
-    ask: &mut Ask<'_>,
-) -> Result<Setup, CliError> {
-    if !in_terminal(ask) {
-        return Err(match given {
-            Some(_) => CliError {
-                kind: Kind::TerminalRequired,
-                msg: "setting up sync through manufakt.io needs a terminal, where you choose and confirm: run nxs sync --stage in a terminal".to_owned(),
-            },
-            None => CliError {
-                kind: Kind::Validation,
-                msg: "this device has no sync set up yet: run nxs sync in a terminal to set it up through manufakt.io, or nxs sync --relay <url> for a relay without sign-in".to_owned(),
-            },
+    stdin: &mut dyn Read,
+    lines: &mut Lines<'_>,
+) -> Result<Option<Setup>, CliError> {
+    if !lines.live() && given.is_none() {
+        return Err(CliError {
+            kind: Kind::Validation,
+            msg: "this device has no sync set up yet: run nxs sync in a terminal to set it up through manufakt.io, pass --stage <stage>, or run nxs sync --relay <url> for a relay without sign-in".to_owned(),
         });
     }
     let named = repository_stage(dir).ok().flatten();
     let stage = match given {
         Some(_) => sign_in::chosen(dir, host, given)?,
-        None => menu(host, named.as_deref(), ask)?,
+        None => match menu(host, named.as_deref(), stdin, lines)? {
+            Some(stage) => stage,
+            None => return Ok(None),
+        },
     };
     if let Some(named) = named.as_deref().filter(|named| *named != stage.name) {
         return Err(other_stage(&stage.name, named));
     }
+    lines.done(&format!("Sync through {}", Menu::endpoint(&stage.name)));
     let (signed_in, callback, run) = sign_in_with(
         host,
         options,
         stage.clone(),
-        "Press Enter to open the browser, or copy this URL",
-        ask,
+        "Waiting for you in the browser (Ctrl-C cancels)",
+        stdin,
+        lines,
     )?;
+    lines.done(&signed(&signed_in, "Signed in"));
     let stage_written = write_repository_stage(dir, &signed_in.stage)?;
     let (joined, identity) = match (signed_in.account, &signed_in.account_identity) {
         ("pair", _) if signed_in.left_behind => {
@@ -119,19 +108,41 @@ pub fn run(
             });
         }
         ("pair", Some(identity)) => {
-            nxs_joins(dir, host, options, &stage, callback, &run, identity.clone())?
+            lines.wait("Waiting for your browser to add this machine to your account");
+            let joined = nxs_joins(dir, host, options, &stage, callback, &run, identity.clone())?;
+            lines.done("This machine is a device of your account");
+            joined
         }
-        _ => browser_joins(dir, host, options, &stage, callback, &run)?,
+        _ => {
+            lines.wait("Waiting for your browser to join your account");
+            let joined = browser_joins(dir, host, options, &stage, callback, &run)?;
+            lines.done("Your browser is a device of your account");
+            joined
+        }
     };
-    Ok(Setup {
+    // The spaces moved into the person's account (NXS-538), each with a line of its own.
+    let rehomed: Vec<serde_json::Value> = Vec::new();
+    for space in &rehomed {
+        let name = space["name"].as_str().unwrap_or_default();
+        lines.done(&format!("Space {name} moved into your account"));
+    }
+    Ok(Some(Setup {
         stage: signed_in.stage,
         account: signed_in.account,
         account_identity: Some(identity),
         joined,
         way: "browser",
-        rehomed: Vec::new(),
+        rehomed,
         stage_written,
-    })
+    }))
+}
+
+/// The line of a sign-in that is `done`, with the name it gives for the person when it gives one.
+fn signed(signed_in: &SignedIn, done: &str) -> String {
+    match &signed_in.name {
+        Some(name) => format!("{done} as {name}"),
+        None => format!("{done} to manufakt.io"),
+    }
 }
 
 /// Leg 2 when this device holds the person's account (`created`, `kept`, `same`): syncs once so
@@ -282,16 +293,19 @@ pub fn sign_in_again(
     host: &Arc<dyn Host>,
     options: &Options,
     stage: Stage,
-    ask: &mut Ask<'_>,
+    stdin: &mut dyn Read,
+    lines: &mut Lines<'_>,
 ) -> Result<(), CliError> {
-    let (_, callback, _) = sign_in_with(
+    let (signed_in, callback, _) = sign_in_with(
         host,
         options,
         stage,
-        "Press Enter to sign in again, or copy this URL",
-        ask,
+        "Waiting for you to sign in again in the browser (Ctrl-C cancels)",
+        stdin,
+        lines,
     )?;
     callback.page("You are signed in to manufakt.io again. You can close this tab.");
+    lines.done(&signed(&signed_in, "Signed in again"));
     Ok(())
 }
 
@@ -306,116 +320,102 @@ pub fn other_stage(signed: &str, named: &str) -> CliError {
     }
 }
 
-/// Signs in through the connect page, handing the person the URL with `prompt`.
+/// Signs in through the connect page, which [`hand_off`] opens, and then shows the step `waiting`
+/// until the person is back.
 fn sign_in_with(
     host: &Arc<dyn Host>,
     options: &Options,
     stage: Stage,
-    prompt: &str,
-    ask: &mut Ask<'_>,
+    waiting: &str,
+    stdin: &mut dyn Read,
+    lines: &mut Lines<'_>,
 ) -> Result<(SignedIn, Callback, Run), CliError> {
     let opener = Arc::clone(host);
     sign_in::through_connect(Arc::clone(host), options, stage, |url| {
-        hand_off(url, prompt, opener, ask)
+        hand_off(url, waiting, &*opener, stdin, lines)
     })
 }
 
-/// Shows `url` with `prompt`, and opens it in the system browser once the person presses Enter.
-/// The process's own stdin is read on a thread of its own, so the browser that someone opened from
-/// the copied URL comes back while nothing is typed.
+/// Opens `url` in the system browser at once and says so, with `c` for the link; shows the link
+/// on its own when no browser opens, which without a terminal ends the setup, since the person
+/// would paste a code there (RFC 0012, "The output"). Then shows the step `waiting` and listens
+/// for the keys the person presses while it lasts.
 fn hand_off(
     url: &str,
-    prompt: &str,
-    host: Arc<dyn Host>,
-    ask: &mut Ask<'_>,
+    waiting: &str,
+    host: &dyn Host,
+    stdin: &mut dyn Read,
+    lines: &mut Lines<'_>,
 ) -> Result<(), CliError> {
-    let _ = write!(ask.out, "{prompt}:\n\n  {url}\n\n");
-    let _ = ask.out.flush();
-    if ask.process {
-        // This thread stays blocked on stdin until the process exits when nobody presses Enter,
-        // so a later prompt in the same process would race it for input (accepted for now).
-        let url = url.to_owned();
-        std::thread::spawn(move || {
-            let mut line = String::new();
-            if std::io::stdin()
-                .lock()
-                .read_line(&mut line)
-                .is_ok_and(|n| n > 0)
-            {
-                let _ = host.open_browser(&url);
-            }
-        });
-        return Ok(());
-    }
-    read_line(ask.stdin);
-    sign_in::open(&*host, url)
-}
-
-/// Shows the menu of stages and reads the person's choice: Enter takes the preselected one.
-fn menu(host: &Arc<dyn Host>, named: Option<&str>, ask: &mut Ask<'_>) -> Result<Stage, CliError> {
-    let offered = host.offered();
-    let preselected = named
-        .filter(|named| offered.iter().any(|o| o == named))
-        .map(str::to_owned)
-        .or_else(|| offered.first().cloned())
-        .ok_or_else(|| CliError {
-            kind: Kind::Validation,
-            msg: "this build of nxs offers no stage of manufakt.io".to_owned(),
-        })?;
-    let mut text = String::from("Where should this repository sync?\n\n");
-    for (n, (stage, shown, builds)) in ENTRIES.iter().enumerate() {
-        let mark = match (offered.iter().any(|o| o == stage), *stage == preselected) {
-            (true, true) => "  (selected)",
-            (true, false) => "",
-            (false, _) => "  (not offered by this build)",
-        };
-        text.push_str(&format!("  {}) {shown} ({builds}){mark}\n", n + 1));
-    }
-    text.push_str(&format!("  3) Your own URL: {OWN_URL}\n\n"));
-    let shown = |stage: &str| {
-        ENTRIES
-            .iter()
-            .find(|(s, _, _)| *s == stage)
-            .map_or(stage.to_owned(), |(_, shown, _)| (*shown).to_owned())
-    };
-    let question = format!(
-        "Press Enter for {}, or type its number: ",
-        shown(&preselected)
-    );
-    let _ = write!(ask.out, "{text}{question}");
-    let _ = ask.out.flush();
-    let chosen = loop {
-        let Some(line) = read_line(ask.stdin) else {
-            break preselected.clone();
-        };
-        let entry = match line.trim() {
-            "" => break preselected.clone(),
-            "1" => Some("staging"),
-            "2" => Some("prod"),
-            _ => None,
-        };
-        let again = match entry {
-            Some(stage) if offered.iter().any(|o| o == stage) => break stage.to_owned(),
-            Some(stage) => format!("{} is not offered by this build. ", shown(stage)),
-            None if line.trim() == "3" => format!("{OWN_URL} "),
-            None => "That is not an entry of the menu. ".to_owned(),
-        };
-        let _ = write!(ask.out, "{again}{question}");
-        let _ = ask.out.flush();
-    };
-    sign_in::chosen(Path::new("."), host, Some(&chosen))
-}
-
-/// One line the person typed, without its end; `None` at the end of input.
-fn read_line(stdin: &mut dyn Read) -> Option<String> {
-    let mut line = Vec::new();
-    let mut byte = [0u8; 1];
-    loop {
-        match stdin.read(&mut byte) {
-            Ok(0) | Err(_) => break,
-            Ok(_) if byte[0] == b'\n' => return Some(String::from_utf8_lossy(&line).into_owned()),
-            Ok(_) => line.push(byte[0]),
+    match host.open_browser(url) {
+        Ok(()) => {
+            lines.note(&format!("Opened {} in your browser", page_host(url)));
+            lines.hint("No browser here? Press c for the link.");
+            lines.offer(url);
+        }
+        Err(_) if lines.live() => {
+            lines.note("No browser opened here. Open this link in a browser:");
+            lines.link(url);
+        }
+        Err(e) => {
+            return Err(CliError {
+                kind: Kind::TerminalRequired,
+                msg: format!("no browser could be opened on this machine ({e}), and signing in without one needs a terminal: run nxs sync in a terminal"),
+            })
         }
     }
-    (!line.is_empty()).then(|| String::from_utf8_lossy(&line).into_owned())
+    lines.wait(waiting);
+    lines.listen(stdin);
+    Ok(())
+}
+
+/// The host of the page `url` names, as the line that says the browser opened shows it.
+fn page_host(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "manufakt.io".to_owned())
+}
+
+/// Shows the menu of endpoints and reads the person's keys from `stdin` until they choose a
+/// stage the build offers; `None` when they cancel with Esc or Ctrl-C, or the input ends.
+fn menu(
+    host: &Arc<dyn Host>,
+    named: Option<&str>,
+    stdin: &mut dyn Read,
+    lines: &mut Lines<'_>,
+) -> Result<Option<Stage>, CliError> {
+    let mut menu = Menu::new(host.offered(), named).ok_or_else(|| CliError {
+        kind: Kind::Validation,
+        msg: "this build of nxs offers no stage of manufakt.io".to_owned(),
+    })?;
+    let _raw = lines.raw();
+    let style = lines.style();
+    let mut said: Option<String> = None;
+    let mut drawn = 0;
+    loop {
+        let screen = menu.screen(&style, said.as_deref());
+        lines.redraw(drawn, &screen);
+        drawn = screen.len();
+        let mut bytes = [0u8; 64];
+        let n = loop {
+            match stdin.read(&mut bytes) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Ok(0) | Err(_) => return Ok(None),
+                Ok(n) => break n,
+            }
+        };
+        for key in keys(&bytes[..n]) {
+            match menu.press(key) {
+                Step::Chosen(stage) => {
+                    lines.erase(drawn);
+                    return sign_in::chosen(Path::new("."), host, Some(&stage)).map(Some);
+                }
+                Step::Cancelled => return Ok(None),
+                Step::Explained(why) => said = Some(why),
+                Step::Moved => said = None,
+                Step::Ignored => {}
+            }
+        }
+    }
 }
