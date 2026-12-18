@@ -10,8 +10,9 @@
 //! fields manufakt.io's board shows ([`Item`], NXS-526) and its [`state`],
 //! the relay URL with its token ([`relay_url`]), the error a promise rejects with
 //! ([`failure`]), and what `sync` reports after each turn the space is not caught up yet
-//! ([`Turns`], NXS-509). Every value comes from the seam; the state reads the derived state the store
-//! computed and computes none of its own.
+//! ([`Turns`], NXS-509), and the signed hand-off of the invitation to `nxs` on the loopback
+//! ([`hand_over_message`], NXS-564). Every value of the board comes from the seam; the state
+//! reads the derived state the store computed and computes none of its own.
 
 use nexus_flow_facade::{
     Behind, CaughtUpError, Engine, Error, Holder, InitError, ListedSpace, Member, PairingError,
@@ -19,8 +20,11 @@ use nexus_flow_facade::{
 };
 use serde::Serialize;
 
+mod hand_over;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
+
+pub use hand_over::{hand_over_message, loopback_blocked, loopback_url, HandOverAnswer};
 
 /// What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no
 /// listed epic. An epic is what Linear called a project (RFC 0002, "Types"). The projects, each
@@ -391,7 +395,9 @@ pub struct Failure {
     /// device of the account declined the request, `no-mailbox` when the relay holds no pairing
     /// mailbox for the account, `invalid` for an identity, invitation or word that is not one,
     /// and `invalid-certificate` for an answer or mailbox record that does not hold for the
-    /// account; `other` for anything else.
+    /// account; for `handOver` (NXS-564), `loopback-blocked` when the browser blocked the request
+    /// to the loopback or the person denied the permission, and `invalid` for a `mac` that is no
+    /// key; `other` for anything else.
     pub kind: &'static str,
     /// What went wrong, for a person; never a key.
     pub message: String,

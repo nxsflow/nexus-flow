@@ -11,6 +11,7 @@
 //! engine.pairThroughRelay({ invitation, relayUrl, relayToken }): Promise<string>
 //! engine.requestPairing({ identity, relayUrl, relayToken }): Promise<PairingRequest>
 //! engine.pairingRequests({ relayUrl, relayToken }): Promise<PairingRequests>
+//! engine.handOver({ port, state, mac }): Promise<{ status: number; text: string }>
 //! engine.sync({ spaceId?, relayUrl, relayToken: () => Promise<string>, onStatus?: (status) => void }): Promise<void>
 //! engine.tickets(spaceId): Promise<Board>
 //! engine.onChange((spaceId) => void): () => void
@@ -20,8 +21,8 @@
 //!
 //! A promise rejects with `{ kind, message }`, `kind` one of `pairing-refused`, `relay`,
 //! `storage-unavailable`, `storage-failed`, `storage-lost`, `not-allowed`, `pairing-expired`,
-//! `pairing-declined`, `no-mailbox`, `invalid`, `invalid-certificate` or `other`
-//! ([`crate::Failure`]).
+//! `pairing-declined`, `no-mailbox`, `invalid`, `invalid-certificate`, `loopback-blocked` or
+//! `other` ([`crate::Failure`]).
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it
@@ -72,6 +73,14 @@
 //! the two words the person types; a device of the account pairs a waiting one with
 //! `pairThroughRelay`. [`pairing`] has them in full.
 //!
+//! `handOver({ port, state, mac })` (NXS-564; RFC 0012, "The browser joins") hands the database's
+//! invitation to `nxs` on the loopback in the background while the page's wait runs: it signs it
+//! under the run's `mac`, sends it with `fetch` to `http://127.0.0.1:<port>/pair`, and resolves
+//! with the loopback's answer once the pairing ended, `status` 200 when `nxs` paired the browser,
+//! 400 when it refused the message, 502 when the pairing failed. It rejects with
+//! `loopback-blocked` when the browser blocked the request or the person denied the permission,
+//! so the page takes the fallback's new tab. [`hand_over`] has it in full.
+//!
 //! `spaces()` lists the spaces the database holds that a page reads (NXS-522): those of
 //! nexus-flow's model its member is a member of, without its own account space. `relayUrl` is the
 //! relay URL the page last gave `sync`, without the token, or `null` before a sync: the database
@@ -92,6 +101,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{future_to_promise, JsFuture};
 
+mod hand_over;
 mod pairing;
 
 use crate::{failure, other, read_of, relay_url, spaces, Board, Failure, Held, Turns};
