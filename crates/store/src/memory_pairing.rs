@@ -25,7 +25,10 @@ use crate::open::InitError;
 use crate::opened::{self, Opened};
 use crate::token_relay::TokenRelay;
 
+mod fingerprint;
 mod words;
+
+pub use fingerprint::{fingerprint_words, fingerprint_words_match};
 
 pub use words::{follow, open_requests, request_pairing, Following, Incoming, Requested};
 

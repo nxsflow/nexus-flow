@@ -160,6 +160,8 @@ impl AccountDevice {
     }
 
     /// Pairs the waiting device of `invitation` through the relay: `Ok`, or the SDK's error code.
+    /// Returns once the relay confirmed the changes the pairing wrote here, such as the spaces
+    /// it added the new device to, so they reach the new device although this database closes.
     pub fn pair(&self, invitation: &str) -> Result<(), String> {
         let invitation: nocentraldb::Invitation = invitation
             .parse()
@@ -174,8 +176,12 @@ impl AccountDevice {
                     .account()
                     .pair_through_relay(nocentraldb::PairKind::Device, &invitation),
             )
-            .map(|_| ())
-            .map_err(|e| format!("{:?}", e.code()))
+            .map_err(|e| format!("{:?}", e.code()))?;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while self.db.sync().current().unconfirmed > 0 && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        Ok(())
     }
 }
 
