@@ -75,4 +75,23 @@ impl Engine {
     pub fn account_requests(&self) -> Result<Vec<Incoming>, Error> {
         Ok(memory_pairing::open_requests(&self.opened)?)
     }
+
+    /// The fingerprint of this engine's account as its 32 words, in order, which the person
+    /// compares on a device they already use after a pairing (NXS-540); `None` for a database
+    /// that holds no account, such as one waiting to be paired.
+    pub fn account_fingerprint_words(&self) -> Option<Vec<String>> {
+        memory_pairing::fingerprint_words(&self.opened)
+    }
+
+    /// Whether every word is this engine's account fingerprint word at its position, counted
+    /// from 1, ignoring case and the spaces around it: the check on the device the person already
+    /// uses, with the positions the new device drew at random for this check. A database without
+    /// an account matches no words. Fewer than three words, a position given twice, or one outside
+    /// 1 to 32 is [`crate::PairingError::Invalid`]; a failure never says which word did not match.
+    pub fn account_fingerprint_words_match(&self, words: &[(usize, &str)]) -> Result<bool, Error> {
+        Ok(memory_pairing::fingerprint_words_match(
+            &self.opened,
+            words,
+        )?)
+    }
 }

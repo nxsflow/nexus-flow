@@ -431,6 +431,27 @@ pub fn failure(error: &Error) -> Failure {
     }
 }
 
+/// The words `fingerprintWordsMatch` takes (NXS-540): a list of `{ position, word }`, each
+/// position a whole number counted from 1, in the order given. Anything else is `invalid`; how
+/// many words and which positions are allowed the database checks itself.
+pub fn typed_words(value: &serde_json::Value) -> Result<Vec<(usize, String)>, Failure> {
+    let invalid = || Failure {
+        kind: "invalid",
+        message: "the words are not a list of { position, word }".to_owned(),
+    };
+    let list = value.as_array().ok_or_else(invalid)?;
+    list.iter()
+        .map(|typed| {
+            let position = typed.get("position").and_then(serde_json::Value::as_u64);
+            let word = typed.get("word").and_then(serde_json::Value::as_str);
+            match (position.and_then(|p| usize::try_from(p).ok()), word) {
+                (Some(position), Some(word)) => Ok((position, word.to_owned())),
+                _ => Err(invalid()),
+            }
+        })
+        .collect()
+}
+
 /// A failure of the package itself, such as a call after `close()`.
 pub fn other(message: &str) -> Failure {
     Failure {
