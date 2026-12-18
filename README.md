@@ -1,16 +1,13 @@
-# nexus-flow browser package, handover for manufakt.io (MAN-107: every space; NXS-551)
+# nexus-flow browser package, handover for manufakt.io (MAN-118: the hand-off to nxs; NXS-564)
 
-Built from main ec89c2c (#544 merged, NXS-551). Main already holds everything of the earlier handovers: the pairing calls (NXS-535), the board fields (NXS-526), the `next` order and `rank` (NXS-547), and nocentraldb 0.6.0-beta.3.
+Built from main 2e0d10f (#549 merged, NXS-564). Main already holds everything of the earlier handovers, including every space and `spaces()` kind and name (NXS-551). Still nocentraldb 0.6.0-beta.3; the move to beta.4 comes with NXS-540.
 
 New in this build (see the d.ts):
 
-- One engine syncs and reads every space its database holds.
-- `sync()` without `spaceId` waits for every space the relay names. `sync({spaceId, ...})` keeps its shape.
-- `tickets(spaceId)` reads any space. It still takes a space-id string.
-- `onChange` fires once per changed space.
-- `spaces()` gains `kind` and `name`. Show only ticket spaces as projects; the account space and coordination spaces are not projects. The name comes from a held coordination space's repository record.
+- `handOver` sends the browser's invitation to the waiting `nxs` on its loopback port (`POST /pair`), so the page does not leave. It is the step RFC 0012 calls leg 2 for join=browser and join=both.
+- It answers with the loopback's status: 200 paired, 400 refused, 502 pairing failed. It rejects with `loopback-blocked` when the browser blocked the request or the person denied the permission: open the fallback tab then.
 
-Known limit (NXS-568): `sync()` without `spaceId` waits on a space that never opens until the page stops it. Until that is fixed, pass a timeout or sync the spaces you show one by one.
+Not in this build yet: the recovery-code call and the tested first sync of an account-only database (NXS-572, in progress).
 
 Build:
 

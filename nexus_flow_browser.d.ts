@@ -1,6 +1,26 @@
 /* tslint:disable */
 /* eslint-disable */
 
+/** The options of `handOver`: the run's values from the connect URL's fragment (NXS-564). */
+export interface HandOverOptions {
+    /** The loopback's port. */
+    port: number;
+    /** The run's state. */
+    state: string;
+    /** The run's key, base64url; used for the signature only, and kept nowhere. */
+    mac: string;
+}
+
+/** The loopback's answer to the hand-off, once the pairing ended. */
+export interface HandOverAnswer {
+    /** 200 when nxs paired the browser, 400 when it refused the message, 502 when the pairing failed. */
+    status: number;
+    /** What happened, for a person. */
+    text: string;
+}
+
+
+
 /** The relay a pairing call reaches, as `sync` takes it (NXS-535). */
 export interface PairingRelay {
     relayUrl: string;
@@ -182,6 +202,13 @@ export class BrowserEngine {
      * them, and its storage is free for the next open.
      */
     close(): Promise<any>;
+    /**
+     * Hands this database's invitation to `nxs` on the loopback, signed under the run's `mac`,
+     * and resolves with the loopback's answer once the pairing ended. Rejects with
+     * `loopback-blocked` when the browser blocked the request or the person denied the
+     * permission, and with `invalid` for a `mac` that is no key.
+     */
+    handOver(options: HandOverOptions): Promise<HandOverAnswer>;
     /**
      * The identity of the account this database is a device of, 64 lowercase hex digits, the
      * same on every device of the account; `null` while a database opened for pairing waits to
@@ -407,6 +434,7 @@ export interface InitOutput {
     readonly __wbg_pairingrequests_free: (a: number, b: number) => void;
     readonly __wbg_pairingwait_free: (a: number, b: number) => void;
     readonly browserengine_close: (a: number) => any;
+    readonly browserengine_handOver: (a: number, b: any) => any;
     readonly browserengine_identity: (a: number) => any;
     readonly browserengine_invitation: (a: number) => any;
     readonly browserengine_onChange: (a: number, b: any) => any;
@@ -457,7 +485,7 @@ export interface InitOutput {
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__36: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__37: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
