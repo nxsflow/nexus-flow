@@ -28,8 +28,8 @@ use nexus_flow_facade::merge_gate::GitError;
 use nexus_flow_facade::{
     CaughtUpError, ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError,
     Error, GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MigrateError,
-    PairingError, PairingRequestsError, Problem, RequestError, RootError, SessionError,
-    StatusError, SyncError, TicketError, WrongSpace,
+    PairingError, PairingRequestsError, Problem, RecoveryError, RequestError, RootError,
+    SessionError, StatusError, SyncError, TicketError, WrongSpace,
 };
 
 use crate::output::Format;
@@ -281,6 +281,8 @@ impl From<Error> for CliError {
             Error::DeviceJoin(join) => device_join_kind(join),
             Error::PairingRequests(requests) => pairing_requests_kind(requests),
             Error::RelayPairing(pairing) => relay_pairing_kind(pairing),
+            Error::Recovery(RecoveryError::WrongWord { .. }) => Kind::Validation,
+            Error::Recovery(RecoveryError::Database { .. }) => Kind::Io,
             Error::Migrate(migrate) => migrate_kind(migrate),
         };
         CliError { kind, msg }

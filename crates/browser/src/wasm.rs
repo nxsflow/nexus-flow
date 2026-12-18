@@ -94,7 +94,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use js_sys::{Function, Promise, Reflect, JSON};
-use nexus_flow_facade::{CaughtUpError, Engine, Error, Invited, RelayError, SpaceId};
+use nexus_flow_facade::{CaughtUpError, Engine, Error, Invited, RecoveryCode, RelayError, SpaceId};
 use serde::Serialize;
 use tokio::sync::Mutex;
 use wasm_bindgen::prelude::*;
@@ -103,6 +103,7 @@ use wasm_bindgen_futures::{future_to_promise, JsFuture};
 
 mod hand_over;
 mod pairing;
+mod recovery;
 
 use crate::{failure, other, read_of, relay_url, spaces, Board, Failure, Held, Turns};
 
@@ -171,6 +172,9 @@ struct Inner {
     shown: RefCell<HashMap<SpaceId, Board>>,
     listeners: RefCell<Vec<(u32, Function)>>,
     next_listener: Cell<u32>,
+    /// The recovery codes `recoveryCode` gave, which hold the database open: the page's objects
+    /// reach them only weakly, so `close()` drops them with the database (NXS-572).
+    codes: RefCell<Vec<Rc<RecoveryCode>>>,
 }
 
 impl Inner {
@@ -433,6 +437,7 @@ async fn bound(id: u32, engine: Engine) -> BrowserEngine {
             shown: RefCell::new(HashMap::new()),
             listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(0),
+            codes: RefCell::new(Vec::new()),
         }),
     }
 }
@@ -589,6 +594,7 @@ impl BrowserEngine {
             inner.engine.lock().await.take();
             RELAYS.with(|r| r.borrow_mut().remove(&inner.id));
             inner.listeners.borrow_mut().clear();
+            inner.codes.borrow_mut().clear();
             Ok(JsValue::UNDEFINED)
         })
     }
