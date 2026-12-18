@@ -191,10 +191,10 @@ fn browser_joins(
         ],
     ));
     let request = run
-        .pair_request(connect::WAIT)
+        .pair_request(stage, connect::WAIT)
         .map_err(sign_in::broker_error)?;
     let Some(invitation) = request.get("invitation").map(str::to_owned) else {
-        request.page("The browser handed over no invitation. You can close this tab.");
+        request.refused("The browser handed over no invitation. You can close this tab.");
         return Err(CliError {
             kind: Kind::Validation,
             msg: "the connect page handed over no invitation".to_owned(),
@@ -202,11 +202,11 @@ fn browser_joins(
     };
     match block_on(engine.device_pair_through_relay(&invitation)) {
         Ok(_) => {
-            request.page("Handed over to nxs. You can close this tab.");
+            request.paired("Handed over to nxs. You can close this tab.");
             Ok(("browser", identity))
         }
         Err(e) => {
-            request.page("nxs could not pair this browser. You can close this tab.");
+            request.failed("nxs could not pair this browser. You can close this tab.");
             Err(e.into())
         }
     }
@@ -244,19 +244,19 @@ fn nxs_joins(
         ],
     ));
     let request = run
-        .pair_request(connect::WAIT)
+        .pair_request(stage, connect::WAIT)
         .map_err(sign_in::broker_error)?;
     if request.get("account").is_none() && request.get("invitation").is_some() {
         // The page is no device of the account either and handed over its own invitation
         // (RFC 0012, "Neither is a device yet", `join=both`), which this version does not build.
-        request.page("Neither this browser nor nxs is a device of your account yet. nxs paired nothing. You can close this tab.");
+        request.refused("Neither this browser nor nxs is a device of your account yet. nxs paired nothing. You can close this tab.");
         return Err(CliError {
             kind: Kind::Validation,
             msg: "neither this browser nor this machine is a device of your manufakt.io account yet, and nxs does not yet pair both in one run: pair this machine first with nxs device join, then run nxs sync again".to_owned(),
         });
     }
     if request.get("account") != Some(identity.as_str()) {
-        request.page("This browser holds another account than manufakt.io names. nxs paired nothing. You can close this tab.");
+        request.refused("This browser holds another account than manufakt.io names. nxs paired nothing. You can close this tab.");
         return Err(CliError {
             kind: Kind::Conflict,
             msg: "the browser's device holds another account than manufakt.io's backend names, so nxs paired nothing: sign in on manufakt.io with the account this browser holds, and run nxs sync again".to_owned(),
@@ -269,7 +269,7 @@ fn nxs_joins(
     let (engine, wait) = match waited {
         Ok(waited) => waited,
         Err(e) => {
-            request.page("nxs could not wait for the pairing. You can close this tab.");
+            request.failed("nxs could not wait for the pairing. You can close this tab.");
             return Err(e);
         }
     };

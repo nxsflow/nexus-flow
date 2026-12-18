@@ -267,6 +267,11 @@ pub struct FakeHost {
     /// Whether the browser is no device of the account yet, so that with `join=nxs` the page
     /// hands over an invitation of its own, as with `join=both`.
     pub no_device: AtomicBool,
+    /// How the page hands its invitation to the loopback: `None` in a new tab (`GET /pair`, the
+    /// fallback), else with `fetch` (`POST /pair`), after the probes it holds.
+    pub fetch: Mutex<Option<Fetch>>,
+    /// What the loopback answered each request the page made with `fetch`, a preflight included.
+    pub fetched: Arc<Mutex<Vec<Fetched>>>,
     /// Whether no browser opens on this machine, as on a server reached by SSH.
     pub no_browser: AtomicBool,
     /// Runs with the URL before the browser goes to it, such as a request that reaches the
@@ -274,6 +279,40 @@ pub struct FakeHost {
     pub before_open: Mutex<Option<BeforeOpen>>,
     /// What `nxs` wrote to stderr, where its lines go when stdout is no terminal.
     pub stderr: Arc<Mutex<Vec<u8>>>,
+}
+
+/// The page's hand-off with `fetch` (RFC 0012, "The request to the loopback").
+#[derive(Debug, Clone, Default)]
+pub struct Fetch {
+    /// The requests the page sends `/pair` before its hand-off, each answered without ending the
+    /// run.
+    pub probes: Vec<Probe>,
+    /// What the hand-off carries instead of the browser's invitation: `Some("")` for no
+    /// invitation, `Some(text)` for a text that is no invitation, signed as the contract has it.
+    pub instead: Option<&'static str>,
+}
+
+/// A request to `/pair` before the hand-off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    /// `OPTIONS /pair`, a preflight.
+    Preflight,
+    /// The hand-off's `POST` from another origin.
+    Origin,
+    /// The hand-off's `POST` with another `Host`.
+    Host,
+    /// The fallback's `GET` with another `Host`.
+    HostTab,
+    /// The hand-off's `POST`, forged as `forged` has it: `sig`, `dir`, `v` or `state`.
+    Forged(&'static str),
+}
+
+/// The loopback's answer to a request the page made with `fetch`: its status and its headers,
+/// their names in lower case.
+#[derive(Debug, Clone)]
+pub struct Fetched {
+    pub status: u16,
+    pub headers: BTreeMap<String, String>,
 }
 
 impl FakeHost {
@@ -296,6 +335,8 @@ impl FakeHost {
             browser_paired: Arc::new(Mutex::new(None)),
             forgeries: Mutex::new(Vec::new()),
             no_device: AtomicBool::new(false),
+            fetch: Mutex::new(None),
+            fetched: Arc::new(Mutex::new(Vec::new())),
             no_browser: AtomicBool::new(false),
             before_open: Mutex::new(None),
             stderr: Arc::new(Mutex::new(Vec::new())),
@@ -366,6 +407,9 @@ impl FakeHost {
                 forgeries: self.forgeries.lock().unwrap().clone(),
                 no_device: self.no_device.load(Ordering::SeqCst),
                 landed: Arc::clone(&self.landed),
+                fetch: self.fetch.lock().unwrap().clone(),
+                fetched: Arc::clone(&self.fetched),
+                origin: origin(&stage.connect),
             };
             thread::spawn(move || {
                 let answer = connect_page(&stage, &fragment);
@@ -509,6 +553,108 @@ struct Browser {
     forgeries: Vec<&'static str>,
     no_device: bool,
     landed: Arc<Mutex<Vec<Landed>>>,
+    fetch: Option<Fetch>,
+    fetched: Arc<Mutex<Vec<Fetched>>>,
+    /// The connect page's origin, which the page's `fetch` sends as `Origin`.
+    origin: String,
+}
+
+/// The origin of `url`: its scheme, host and port.
+pub fn origin(url: &str) -> String {
+    url::Url::parse(url).unwrap().origin().ascii_serialization()
+}
+
+/// Sends the loopback on `port` one raw HTTP request, as a browser would: `method` on `target`,
+/// with `headers` and `body`, and reads the answer to its end.
+pub fn raw(
+    port: &str,
+    method: &str,
+    target: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Fetched {
+    let mut request = format!("{method} {target} HTTP/1.1\r\n");
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str(&format!(
+        "Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    ));
+    let answer = TcpStream::connect(format!("127.0.0.1:{port}")).and_then(|mut stream| {
+        stream.write_all(request.as_bytes())?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        Ok(answer)
+    });
+    let answer = answer.unwrap_or_default();
+    let head = answer.split("\r\n\r\n").next().unwrap_or_default();
+    let mut lines = head.split("\r\n");
+    let status = lines
+        .next()
+        .and_then(|line| line.split(' ').nth(1))
+        .and_then(|status| status.parse().ok())
+        .unwrap_or(0);
+    let headers = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_owned()))
+        .collect();
+    Fetched { status, headers }
+}
+
+/// The page hands `message` to the loopback with `fetch`, after `fetch`'s probes, and records
+/// each answer.
+fn hand_over(run: &BTreeMap<String, String>, message: &str, browser: &Browser, fetch: &Fetch) {
+    let port = &run["port"];
+    let host = format!("127.0.0.1:{port}");
+    let send = |method: &str, target: &str, host: &str, origin: &str, body: &str| {
+        let headers = [
+            ("Host", host),
+            ("Origin", origin),
+            ("Content-Type", "text/plain;charset=UTF-8"),
+        ];
+        let answer = raw(port, method, target, &headers, body);
+        browser.fetched.lock().unwrap().push(answer);
+    };
+    let origin = browser.origin.as_str();
+    for probe in &fetch.probes {
+        match probe {
+            Probe::Preflight => {
+                let headers = [
+                    ("Host", host.as_str()),
+                    ("Origin", origin),
+                    ("Access-Control-Request-Method", "POST"),
+                    ("Access-Control-Request-Headers", "content-type"),
+                ];
+                let answer = raw(port, "OPTIONS", "/pair", &headers, "");
+                browser.fetched.lock().unwrap().push(answer);
+            }
+            Probe::Origin => send("POST", "/pair", &host, "https://elsewhere.example", message),
+            Probe::Host => send(
+                "POST",
+                "/pair",
+                &format!("localhost:{port}"),
+                origin,
+                message,
+            ),
+            Probe::HostTab => send(
+                "GET",
+                &format!("/pair?{message}"),
+                &format!("rebound.example:{port}"),
+                origin,
+                "",
+            ),
+            Probe::Forged(kind) => {
+                send("POST", "/pair", &host, origin, &forged(run, message, kind))
+            }
+        }
+    }
+    let message = match fetch.instead {
+        None => message.to_owned(),
+        Some("") => to_nxs(run, &[]),
+        Some(text) => to_nxs(run, &[("invitation", text)]),
+    };
+    send("POST", "/pair", &host, origin, &message);
 }
 
 /// HMAC-SHA256 (RFC 2104) of `message` under `key`.
@@ -579,7 +725,8 @@ fn forged(run: &BTreeMap<String, String>, message: &str, kind: &str) -> String {
 
 /// The page after the callback (RFC 0012, "Leg 2: the pairing"): it checks the HMAC of the
 /// fragment `nxs` redirected it with, and with `join=browser` opens its pairing database, waits
-/// for the account, and hands its invitation to the loopback's `/pair` in a new tab.
+/// for the account, and hands its invitation to the loopback's `/pair` in a new tab, or with
+/// `fetch` when the host says so.
 fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
     let Some((_, fragment)) = location.split_once('#') else {
         return;
@@ -633,6 +780,13 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
         &step["identity"],
     ));
     let message = to_nxs(run, &[("invitation", waiting.invitation())]);
+    if let Some(fetch) = &browser.fetch {
+        hand_over(run, &message, &browser, fetch);
+        if fetch.instead.is_none() {
+            *browser.paired.lock().unwrap() = Some(waiting.outcome());
+        }
+        return;
+    }
     let pair = |message: &str| {
         let url = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
         let agent = ureq::AgentBuilder::new().redirects(0).build();

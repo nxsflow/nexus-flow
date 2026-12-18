@@ -16,6 +16,11 @@ crate-type = ["cdylib", "rlib"]
 nexus-flow-facade = { path = "../facade" }
 serde.workspace = true
 serde_json.workspace = true
+# The signed hand-off to the loopback (NXS-564; RFC 0012, "The signed messages"), at the versions
+# nxs signs with, so the lockfile gains no second copy.
+base64 = "0.22"
+form_urlencoded = "1"
+sha2 = "0.10"
 
 # The bindings for the worker, at the versions the SDK pins for wasm32, so the lockfile gains no
 # second copy. tokio only for its `sync` Mutex, which needs no runtime: a sync and a read of the

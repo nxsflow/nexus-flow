@@ -771,6 +771,11 @@ jobs:
       # after a close a new worker, as at a reload, gets the same member (`crates/browser/persistent.mjs`).
       - name: Persistent open of the web package in headless Chrome
         run: node crates/browser/persistent.mjs target/browser-pkg
+      # The hand-off to nxs (NXS-564): handOver POSTs the signed invitation to fake loopbacks and
+      # rejects with loopback-blocked where Chrome blocks it, its loopback-network permission
+      # included (`crates/browser/handover.mjs`).
+      - name: Hand-off of the web package to the loopback in headless Chrome
+        run: node crates/browser/handover.mjs target/browser-pkg
       # The built package for manufakt.io, which pins a commit and takes the package from this
       # run instead of building it itself; the checksums are in the log and in the artifact.
       - name: Checksums of the web package
