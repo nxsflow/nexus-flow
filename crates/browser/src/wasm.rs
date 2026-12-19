@@ -21,9 +21,9 @@
 //! ```
 //!
 //! A promise rejects with `{ kind, message }`, `kind` one of `pairing-refused`, `relay`,
-//! `storage-unavailable`, `storage-failed`, `storage-lost`, `not-allowed`, `pairing-expired`,
-//! `pairing-declined`, `no-mailbox`, `invalid`, `invalid-certificate`, `loopback-blocked` or
-//! `other` ([`crate::Failure`]).
+//! `storage-unavailable`, `storage-failed`, `storage-lost`, `not-for-pairing`, `not-allowed`,
+//! `pairing-expired`, `pairing-declined`, `no-mailbox`, `invalid`, `invalid-certificate`,
+//! `loopback-blocked` or `other` ([`crate::Failure`]).
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it
@@ -41,8 +41,9 @@
 //! remember which opener made it: it reopens the account with its account space and its recovery
 //! code until the person confirmed it, and a pairing database with the account it was paired
 //! into, or still waiting, without creating an account space of its own, also before the
-//! account's account space reached it. Never reopen a name with `openForPairing`: an account
-//! database reopened that way would create no account space when it first pairs another device.
+//! account's account space reached it. `openForPairing` on a database that created or recovered
+//! its account rejects with `not-for-pairing` and changes nothing: reopened for pairing, it would
+//! create no account space when it first pairs another device.
 //! `openPersistent` under a name never opened creates a new account, so the page opens the names
 //! it made. `pairThroughRelay` works on the account's own database: it holds the account key that
 //! pairs another device. A database opened for pairing holds no account key until it was paired,
@@ -491,8 +492,8 @@ pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
 /// Opens a new database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
 /// IndexedDB, as `openPersistent` does; it draws a member key and holds no account until a device
 /// of the person's account paired it. `openPersistent(name)` reopens it later, paired or still
-/// waiting (NXS-579); never reopen a database `openPersistent` made with this opener. One tab of
-/// the origin at a time.
+/// waiting (NXS-579). A database that created or recovered its account rejects with
+/// `not-for-pairing`, and nothing in it changes. One tab of the origin at a time.
 #[wasm_bindgen(js_name = openForPairing)]
 pub async fn open_for_pairing(name: String) -> Result<BrowserEngine, JsValue> {
     let id = next_id();

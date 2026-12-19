@@ -1,7 +1,8 @@
 //! The kinds a persistent open rejects with (NXS-522), tested natively: a page tells a browser
 //! without OPFS (`storage-unavailable`), a database another tab holds or whose storage failed
 //! (`storage-failed`), and one whose files the browser dropped while it kept the keys
-//! (`storage-lost`), each from the others.
+//! (`storage-lost`), each from the others; and an account database `openForPairing` refuses
+//! (`not-for-pairing`, NXS-579).
 
 use nexus_flow_browser::failure;
 use nexus_flow_facade::{Error, InitError, StorageReason};

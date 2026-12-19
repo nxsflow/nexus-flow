@@ -1,7 +1,8 @@
 //! The recovery code of an account the browser created (NXS-572; RFC 0012, "When the browser
 //! creates the account"): the database [`crate::memory::open_browser`] opens for a name not
-//! opened before creates an account with its account space, and with it the account's recovery
-//! code, which manufakt.io shows after the run, as for an account it creates today.
+//! opened before creates an account, and with it the account's recovery code, which manufakt.io
+//! shows after the run, as for an account it creates today. Its account space comes later, when
+//! the database first pairs another device.
 //!
 //! [`recovery_code`] gives the code while the person has not confirmed they stored it: its twelve
 //! words, and the two positions whose words the person types back to [`RecoveryCode::confirm`].

@@ -6,8 +6,8 @@
 //! code.words: string[]; code.challenge: [number, number]; code.confirm([word, word]): Promise<void>
 //! ```
 //!
-//! A database `openPersistent` opened under a name not opened before created an account with its
-//! account space, and with it the account's recovery code: `recoveryCode()` resolves with it
+//! A database `openPersistent` opened under a name not opened before created an account, and with
+//! it the account's recovery code: `recoveryCode()` resolves with it
 //! until the person confirmed it, then with `null`. A database `openForPairing` opened holds none,
 //! and resolves with `null`. manufakt.io shows the code after the run, as for an account it
 //! creates today: `words` are the twelve words, `challenge` the two positions, counted from 1,
