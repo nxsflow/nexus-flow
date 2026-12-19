@@ -35,7 +35,7 @@ use crate::error::{CliError, Kind};
 use crate::manufaktio::broker::{self, BrokerError};
 use crate::manufaktio::connect::{self, Callback, Run};
 use crate::manufaktio::tokens::{CallError, Signed};
-use crate::manufaktio::{Host, KeyStoreError, Stage};
+use crate::manufaktio::{Host, Stage};
 use crate::output::Render;
 
 /// The flags of `nxs sign-in`.
@@ -235,7 +235,7 @@ fn settle(
         .map_err(unreadable)
         .and_then(|answer| known(&answer))?;
     host.keep_refresh_token(&stage.name, refresh)
-        .map_err(key_store)?;
+        .map_err(CliError::from)?;
     let own = block_on(Engine::device_account_with(options.clone()))?;
     let (account, left_behind) = match (&known, &own) {
         (None, Some(_)) => ("kept", false),
@@ -298,13 +298,6 @@ pub(crate) fn broker_error(e: BrokerError) -> CliError {
     };
     CliError {
         kind,
-        msg: e.to_string(),
-    }
-}
-
-fn key_store(e: KeyStoreError) -> CliError {
-    CliError {
-        kind: Kind::NoKeyStore,
         msg: e.to_string(),
     }
 }

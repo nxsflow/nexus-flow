@@ -59,6 +59,11 @@ impl DeviceKeys {
     }
 }
 
+/// What to do about a macOS keychain that holds an item of nxs but refuses it to this build
+/// (NXS-525): the same advice for the device's keys and the sign-in's refresh token (NXS-576).
+pub const KEYCHAIN_ADVICE: &str = "allow nxs to use this item in Keychain Access, or run a signed \
+     release of nxs, which keeps opening the items an earlier signed release stored";
+
 /// Why the device's database could not be opened, or the space not created.
 #[derive(Debug)]
 pub enum InitError {
@@ -153,11 +158,9 @@ impl fmt::Display for InitError {
                  run nxs init on your own device; in the session, run nxs session start --role pm --pairing; \
                  on the device, nxs member pair <request>; in the session, nxs session complete-pairing <response>",
             ),
-            InitError::KeyStoreAccessDenied { reason } => write!(
-                f,
-                "{reason}. Hint: allow nxs to use this item in Keychain Access, or run a signed \
-                 release of nxs, which keeps opening the keys an earlier signed release stored",
-            ),
+            InitError::KeyStoreAccessDenied { reason } => {
+                write!(f, "{reason}. Hint: {KEYCHAIN_ADVICE}")
+            }
             InitError::Settings(e) => e.fmt(f),
             InitError::Database { message } => {
                 write!(f, "the device's database: {message}")

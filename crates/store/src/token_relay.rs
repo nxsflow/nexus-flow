@@ -7,7 +7,8 @@
 //! The SDK drops what a relay function failed with. So that `nxs sync` can fail at once when the
 //! person must sign in again ("When the sign-in lapses"), or when the key store that holds the
 //! sign-in cannot be read, [`TokenRelay`] keeps what the last call of the URL function answered: a
-//! call that answered [`RelayError::SignInRequired`] or [`RelayError::KeyStore`] marks the relay,
+//! call that answered [`RelayError::SignInRequired`], [`RelayError::KeyStore`] or
+//! [`RelayError::KeyStoreAccessDenied`] marks the relay,
 //! with its reason, until a later call gives a URL, and `crate::sync::wait` ends on that mark.
 
 use std::fmt;
@@ -28,6 +29,9 @@ pub enum RelayError {
     /// The key store that holds the sign-in could not be read, for this reason: signing in again
     /// does not help (NXS-503).
     KeyStore(String),
+    /// The key store holds the sign-in but refuses it to this build, for this reason, which names
+    /// the item and what to do; signing in again does not help (NXS-576).
+    KeyStoreAccessDenied(String),
     /// The backend could not be reached or did not answer; the SDK tries again after its backoff.
     Unavailable,
 }
@@ -36,7 +40,9 @@ impl fmt::Display for RelayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RelayError::SignInRequired(reason) => write!(f, "the sign-in is gone: {reason}"),
-            RelayError::KeyStore(reason) => f.write_str(reason),
+            RelayError::KeyStore(reason) | RelayError::KeyStoreAccessDenied(reason) => {
+                f.write_str(reason)
+            }
             RelayError::Unavailable => f.write_str("the backend did not answer"),
         }
     }
@@ -75,7 +81,8 @@ impl TokenRelay {
     }
 
     /// What the last call of the URL function answered, when the person must sign in again or
-    /// the key store cannot be read: [`RelayError::SignInRequired`] or [`RelayError::KeyStore`].
+    /// the key store cannot be read: [`RelayError::SignInRequired`], [`RelayError::KeyStore`] or
+    /// [`RelayError::KeyStoreAccessDenied`].
     pub(crate) fn lapse(&self) -> Option<RelayError> {
         self.lapse.lock().unwrap().clone()
     }
@@ -90,9 +97,11 @@ impl TokenRelay {
                 async move {
                     let answer = answer.await;
                     *mark.lock().unwrap() = match &answer {
-                        Err(e @ (RelayError::SignInRequired(_) | RelayError::KeyStore(_))) => {
-                            Some(e.clone())
-                        }
+                        Err(
+                            e @ (RelayError::SignInRequired(_)
+                            | RelayError::KeyStore(_)
+                            | RelayError::KeyStoreAccessDenied(_)),
+                        ) => Some(e.clone()),
                         _ => None,
                     };
                     answer
