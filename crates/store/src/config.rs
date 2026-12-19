@@ -60,6 +60,9 @@ pub enum Problem {
     AlreadyNamesSpace { repository: String },
     /// Writing found a file that names no repository space.
     AlreadyExists,
+    /// A move of the repository space found the file naming another space than the one moved,
+    /// or naming it more than once (RFC 0012, NXS-538).
+    NotTheMovedSpace { repository: String },
     /// The file could not be read or written.
     Io {
         kind: io::ErrorKind,
@@ -87,6 +90,10 @@ impl fmt::Display for Problem {
                 "already names the repository space {repository}; nxs never overwrites it"
             ),
             Problem::AlreadyExists => write!(f, "already exists; nxs never overwrites it"),
+            Problem::NotTheMovedSpace { repository } => write!(
+                f,
+                "names the repository space {repository}, not only the space nxs moved; nxs left it as it was"
+            ),
             Problem::Io { message, .. } => f.write_str(message),
         }
     }
@@ -205,6 +212,34 @@ impl Config {
         }
         fs::write(&file, edited).map_err(|e| error(io_problem(&e)))?;
         Ok(true)
+    }
+
+    /// Writes `new` as the repository space into the root's `nexus-flow.toml` in place of `old`,
+    /// leaving every other byte as it was (RFC 0012, "When the device already holds an account").
+    /// A file that does not name `old` as its repository space is left as it was, and refused.
+    pub fn write_repository(root: &RepoRoot, old: &str, new: &str) -> Result<(), ConfigError> {
+        let file = root.config_file();
+        let error = |problem| ConfigError {
+            file: file.clone(),
+            problem,
+        };
+        let text = fs::read_to_string(&file).map_err(|e| error(io_problem(&e)))?;
+        let config = Self::parse(&text, &file)?;
+        let quote = |s: &str| Value::String(s.to_owned()).to_string();
+        let expected = Config {
+            repository: new.to_owned(),
+            ..config.clone()
+        };
+        let edited = text.replacen(&quote(old), &quote(new), 1);
+        if config.repository != old
+            || text.matches(&quote(old)).count() != 1
+            || Self::parse(&edited, &file).ok() != Some(expected)
+        {
+            return Err(error(Problem::NotTheMovedSpace {
+                repository: config.repository,
+            }));
+        }
+        fs::write(&file, edited).map_err(|e| error(io_problem(&e)))
     }
 
     /// Writes `nexus-flow.toml` into `dir`, which must not hold one yet. A file that is already

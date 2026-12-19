@@ -28,6 +28,9 @@ pulldown-cmark.workspace = true
 # The day a status note reports on, counted in an IANA time zone (RFC 0007, "Writing a note";
 # NXS-154). The bundled tzdb makes the day depend on the binary, not on the machine, so a draft is
 # the same everywhere.
+# The model's lock read for the indexes of each collection, to tell a space that holds only what
+# `nxs init` wrote (RFC 0012, NXS-538); the workspace's version.
+serde_json.workspace = true
 jiff = { version = "=1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
 
 # NoCentralDB's in-process relay, which the move runs on loopback for each run (RFC 0008, "The

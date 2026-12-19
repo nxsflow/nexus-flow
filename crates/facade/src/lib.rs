@@ -92,6 +92,7 @@ pub use nexus_flow_store::pairing_requests::{
     PairingRequestsError,
 };
 pub use nexus_flow_store::repo_root::RootError;
+pub use nexus_flow_store::space_move::{Moved as MovedSpace, Own};
 pub use nexus_flow_store::requests::{
     Coordination, CoordinationError, Direction, NewRequest, NotARequestStatus, Repository, Request,
     RequestChange, RequestDetail, RequestError, RequestEvent, RequestFilter, RequestGoal,

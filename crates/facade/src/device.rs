@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use nexus_flow_store::device_account;
+use nexus_flow_store::space_move::{self, Moved, Own};
 #[cfg(not(target_arch = "wasm32"))]
 use nexus_flow_store::device_join::RelayWait;
 use nexus_flow_store::device_join::{self, DevicePaired, Joining};
@@ -105,5 +106,26 @@ impl Engine {
     /// account for the person and the device holds none (RFC 0001, "Sync").
     pub async fn device_account_create_with(options: Options) -> Result<Option<String>, Error> {
         Ok(device_account::create(&options.data, options.keys).await?)
+    }
+
+    /// Whether every space of the account this device's database holds is fresh, for the
+    /// repository at or above `repository`, in the data directory and with the keys `options`
+    /// names (RFC 0012, "When the device already holds an account"): the device is its only
+    /// member, no relay can have confirmed a change of it, and it holds only what `nxs init` wrote.
+    /// [`Own::Fresh`] also when the device holds no account. It opens the database off the network
+    /// and never creates one.
+    pub async fn device_own_with(repository: &Path, options: Options) -> Result<Own, Error> {
+        Ok(space_move::own(repository, &options.data, options.keys).await?)
+    }
+
+    /// Creates the repository space of the repository at or above `repository` again under the
+    /// account this device was just paired into beside its old one, as `nxs init` does, and writes
+    /// the new id into `nexus-flow.toml` in place of the old one (RFC 0012, "When the device
+    /// already holds an account"). The old database stays on the device, untouched.
+    pub async fn device_move_space_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<Moved, Error> {
+        Ok(space_move::move_into_account(repository, &options.data, options.keys).await?)
     }
 }

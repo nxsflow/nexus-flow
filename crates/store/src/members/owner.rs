@@ -43,3 +43,28 @@ pub(crate) async fn write(opened: &Opened, id: &SpaceId) -> Result<(), MemberErr
     let tag = taken.choose(None, own.as_deref(), me)?;
     record::write(opened, id, space, me, OWNER, None, Some(&tag)).await
 }
+
+/// Writes, in the open space `id` this member has just created, the record of each other member
+/// NoCentralDB added there with it, the account's other devices (NOC-979), with this member's own
+/// role and one free tag each, as a pairing device writes a new device's record (NXS-275).
+pub(crate) async fn write_others(opened: &Opened, id: &SpaceId) -> Result<(), MemberError> {
+    let Some((_, Some(space))) = opened.spaces().iter().find(|(open, _)| open == id) else {
+        return Ok(());
+    };
+    for other in space
+        .members()
+        .list()
+        .await?
+        .into_iter()
+        .filter(|m| !m.is_self)
+    {
+        if record::read(opened.db(), space, other.id).await?.is_some() {
+            continue;
+        }
+        let tag = Taken::read(opened.db(), [space])
+            .await?
+            .choose(None, None, other.id)?;
+        record::write(opened, id, space, other.id, OWNER, None, Some(&tag)).await?;
+    }
+    Ok(())
+}

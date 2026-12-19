@@ -62,6 +62,7 @@ pub mod tags;
 mod taken;
 
 pub(crate) use owner::write as write_owner;
+pub(crate) use owner::write_others;
 pub use owner::OWNER;
 pub use pair::pair;
 pub use retag::retag;
