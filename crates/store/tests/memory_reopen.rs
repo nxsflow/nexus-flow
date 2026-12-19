@@ -26,6 +26,7 @@ use nexus_flow_store::memory_recovery;
 use nexus_flow_store::memory_spaces;
 use nexus_flow_store::model;
 use nexus_flow_store::opened::Opened;
+use nexus_flow_store::space::InitError;
 use nexus_flow_store::token_relay::{RelayError, TokenRelay};
 use nocentraldb::{Db, OpenOptions};
 
@@ -288,5 +289,92 @@ fn a_waiting_database_reopened_holds_no_account_and_is_paired_through_the_relay(
             Some(identity.as_str())
         );
     });
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn an_account_database_is_refused_for_pairing_and_keeps_what_it_holds() {
+    let base = scratch("memory-reopen-refused-for-pairing");
+    let folder = base.join("browser");
+    let made = persistent(&folder);
+    let identity = members::account_identity(&made).unwrap();
+    drop(made);
+
+    let refused = block_on(memory_pairing::open_persistent(
+        Place::Folder(&folder),
+        nowhere(),
+    ));
+    assert!(
+        matches!(refused, Err(InitError::NotForPairing)),
+        "a database that created its account is not opened for pairing: {:?}",
+        refused.map(|_| ())
+    );
+
+    let mut reopened = persistent(&folder);
+    assert_eq!(
+        members::account_identity(&reopened).as_deref(),
+        Some(identity.as_str()),
+        "the refusal changed nothing: the same account"
+    );
+    assert!(
+        block_on(memory_recovery::recovery_code(&reopened))
+            .unwrap()
+            .is_some(),
+        "and its recovery code"
+    );
+    pair_new(&reopened, &base.join("first"));
+    assert!(
+        unconfirmed(&mut reopened) > 0,
+        "and it still creates its account space when it first pairs a device"
+    );
+    drop(reopened);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_database_that_recovered_its_account_is_refused_for_pairing() {
+    let base = scratch("memory-reopen-recovered-for-pairing");
+    let other = block_on(memory::open(nowhere())).unwrap();
+    let code = block_on(memory_recovery::recovery_code(&other))
+        .unwrap()
+        .unwrap();
+    let folder = base.join("browser");
+    let options = OpenOptions::new(model::LOCK)
+        .path(folder.join("db"))
+        .key_file(folder.join("member.keys"))
+        .recover(&code.words().join(" "));
+    drop(block_on(Db::open(options)).expect("the database recovers the account"));
+
+    let refused = block_on(memory_pairing::open_persistent(
+        Place::Folder(&folder),
+        nowhere(),
+    ));
+    assert!(
+        matches!(refused, Err(InitError::NotForPairing)),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    drop(code);
+    drop(other);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_paired_or_waiting_database_opens_for_pairing_again() {
+    let base = scratch("memory-reopen-pairing-again");
+    let account = persistent(&base.join("account"));
+    let identity = members::account_identity(&account).unwrap();
+    let paired = base.join("paired");
+    pair_new(&account, &paired);
+    let again = for_pairing(&paired);
+    assert_eq!(
+        members::account_identity(&again).as_deref(),
+        Some(identity.as_str())
+    );
+    drop(again);
+    let waiting = base.join("waiting");
+    drop(for_pairing(&waiting));
+    assert_eq!(members::account_identity(&for_pairing(&waiting)), None);
+    drop(account);
     fs::remove_dir_all(&base).unwrap();
 }
