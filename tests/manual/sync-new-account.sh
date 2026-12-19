@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The sync setup end to end, on a fresh test account (NXS-584; RFC 0012).
+# The sync setup end to end, on a fresh test account (NXS-584; goal G4; RFC 0012). Its twin for
+# another device joining an existing account is a separate script (goal G6).
 #
 # A person runs this by hand on their own machine. It takes over every step that does not need
 # them, and tells them the few that do:
@@ -17,7 +18,7 @@
 #      shows the ticket, and writes a summary without codes or keys to paste into a report.
 #
 # Usage:
-#   tests/manual/sync-e2e.sh [--version alpha|beta|<tag>] [--stage staging] [--base <dir>]
+#   tests/manual/sync-new-account.sh [--version alpha|beta|<tag>] [--stage staging] [--base <dir>]
 #                            [--inbox <local part>] [--minutes <n>]
 #
 #   --version  `alpha` (default): the newest alpha; `beta`: the newest beta; or a tag such as
@@ -156,7 +157,7 @@ data="$dir/data"
 mkdir -p "$repo" "$data"
 git -C "$repo" init -q
 cat >"$repo/.envrc" <<EOF
-# Written by tests/manual/sync-e2e.sh, run $run.
+# Written by tests/manual/sync-new-account.sh, run $run.
 PATH_add "$bin"
 export NXS_DATA_DIR="$data"
 export AWS_PROFILE="$profile"
@@ -183,7 +184,7 @@ say "3/6 nxs init and a ticket"
 title="E2E sync test $run"
 if in_repo nxs init; then step_ok "nxs init"; else step_bad "nxs init"; die "nxs init failed"; fi
 if in_repo nxs ticket create --title "$title" --type chore \
-	--description "Created by tests/manual/sync-e2e.sh to check the sync setup end to end."; then
+	--description "Created by tests/manual/sync-new-account.sh to check the sync setup end to end."; then
 	step_ok "ticket created: $title"
 else
 	step_bad "ticket create"
