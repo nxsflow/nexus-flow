@@ -33,14 +33,18 @@
 //! rejects with `storage-unavailable`, and a database whose files the browser dropped with
 //! `storage-lost`; nothing falls back to memory.
 //!
-//! **A database is reopened with the opener that made it** (NXS-572). `openPersistent(name)` under
-//! a name not opened before creates an account with its account space and nothing else: the
-//! browser is that account's first device (RFC 0012, "When the browser creates the account").
-//! `openPersistent` with the same name reopens that account. `openForPairing(name)` makes a
-//! database that waits to be paired into an account another device holds, and `openForPairing`
-//! with the same name reopens it, paired or still waiting. The page keeps the two kinds under
-//! names of their own and never opens a name with the other opener. `pairThroughRelay` works on
-//! the account's own database, the one `openPersistent` opens: it holds the account key that
+//! **`openPersistent` reopens a database of either kind** (NXS-579). `openPersistent(name)` under
+//! a name not opened before creates an account and nothing else: the browser is that account's
+//! first device (RFC 0012, "When the browser creates the account"). `openForPairing(name)` under a
+//! name not opened before makes a database that waits to be paired into an account another device
+//! holds. Every later open of either database is `openPersistent(name)`, so the page need not
+//! remember which opener made it: it reopens the account with its account space and its recovery
+//! code until the person confirmed it, and a pairing database with the account it was paired
+//! into, or still waiting, without creating an account space of its own, also before the
+//! account's account space reached it. Never reopen a name with `openForPairing`: an account
+//! database reopened that way would create no account space when it first pairs another device.
+//! `openPersistent` under a name never opened creates a new account, so the page opens the names
+//! it made. `pairThroughRelay` works on the account's own database: it holds the account key that
 //! pairs another device. A database opened for pairing holds no account key until it was paired,
 //! and is refused with `not-allowed`. `recoveryCode()` gives the code of the account the database
 //! created; [`recovery`] has it in full.
@@ -51,7 +55,7 @@
 //! `sync({ spaceId })` waits for the membership of that space to arrive, then until it is caught
 //! up; `sync()` without `spaceId` waits until every space the relay told the member of is caught
 //! up, and resolves once it is connected when the member is in no space yet. That is the one sync
-//! of an account the browser created, which holds only its account space: afterwards another
+//! of an account the browser created, which holds no space yet: afterwards another
 //! device pairs into the account through the relay (`waitForPairing` there, `pairThroughRelay`
 //! here; NXS-572). Either
 //! takes the engine in short turns, so a `tickets` call meanwhile answers from what the database
@@ -72,8 +76,8 @@
 //! `openForPairing(name)` (NXS-535; RFC 0012, "What the browser package builds") opens the
 //! database `name` on OPFS as `openPersistent` does, but for pairing: a name not opened before
 //! draws a member key and holds no account, so `identity()` is `null` until a device of the
-//! person's account paired it; one opened before keeps the account it was paired into. Its
-//! invitation is there from the open. `waitForPairing({ identity, relayUrl, relayToken })` tells
+//! person's account paired it; `openPersistent(name)` reopens it with the account it was paired
+//! into. Its invitation is there from the open. `waitForPairing({ identity, relayUrl, relayToken })` tells
 //! the relay that the database waits for an answer from the account `identity`, 64 hex digits,
 //! taking the relay as `sync` does, and resolves with the wait: `wait.invitation` is the
 //! invitation to hand to the device that pairs it, `wait.until` when the relay lets it lapse (10
@@ -470,10 +474,11 @@ pub async fn open_in_memory() -> Result<BrowserEngine, JsValue> {
 
 /// Opens the member database `name` in this browser (NXS-522): on OPFS, with its keys in
 /// IndexedDB, so a reload opens the same member with the spaces and tickets it holds, and needs
-/// no new pairing; a name not opened before is a new database that creates an account with its
-/// account space, whose first device the browser is. It reopens only a database it made, never
-/// one `openForPairing` made. One tab of the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or `storage-lost`,
-/// and never falls back to memory.
+/// no new pairing; a name not opened before is a new database that creates an account, whose
+/// first device the browser is. It reopens a database of either kind (NXS-579): one it made, and
+/// one `openForPairing` made, paired or still waiting, which creates no account space of its
+/// own. One tab of the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or
+/// `storage-lost`, and never falls back to memory.
 #[wasm_bindgen(js_name = openPersistent)]
 pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
     let id = next_id();
@@ -483,10 +488,11 @@ pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
     Ok(bound(id, engine).await)
 }
 
-/// Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
-/// IndexedDB, as `openPersistent` does; a name not opened before draws a member key and holds no
-/// account until a device of the person's account paired it. It reopens only a database it made,
-/// paired or still waiting, never one `openPersistent` made. One tab of the origin at a time.
+/// Opens a new database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
+/// IndexedDB, as `openPersistent` does; it draws a member key and holds no account until a device
+/// of the person's account paired it. `openPersistent(name)` reopens it later, paired or still
+/// waiting (NXS-579); never reopen a database `openPersistent` made with this opener. One tab of
+/// the origin at a time.
 #[wasm_bindgen(js_name = openForPairing)]
 pub async fn open_for_pairing(name: String) -> Result<BrowserEngine, JsValue> {
     let id = next_id();

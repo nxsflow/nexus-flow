@@ -552,7 +552,9 @@ impl Engine {
     /// with its keys in IndexedDB under the same name, so a reload opens the same member, with
     /// the spaces it holds and their tickets, and needs no new pairing. A name not opened before
     /// is a new database with a fresh member and account, which a person adds as
-    /// [`Engine::open_in_memory`]'s. It syncs as [`Engine::open_in_memory`] does, through the
+    /// [`Engine::open_in_memory`]'s. It reopens a database of either kind (NXS-579): one it made,
+    /// and one [`Engine::open_browser_for_pairing`] made, paired or still waiting, which creates
+    /// no account space of its own. It syncs as [`Engine::open_in_memory`] does, through the
     /// relay `url` gives. NoCentralDB opens it in a Dedicated Worker, in one tab of the origin at
     /// a time, and refuses a name of other than 1 to 64 of `a`-`z`, `0`-`9`, `-` and `_`; a
     /// browser without OPFS, storage another tab holds and files the browser dropped are each

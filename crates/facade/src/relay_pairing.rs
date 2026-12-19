@@ -23,10 +23,12 @@ impl Engine {
         Ok(Engine { opened, data: None })
     }
 
-    /// Opens the database `name` in this browser for pairing, on OPFS with its keys in
-    /// IndexedDB, as [`Engine::open_browser`] does: a name not opened before is a new database
-    /// with a fresh member key and no account; one opened before keeps the account it was paired
-    /// into. One tab of the origin at a time.
+    /// Opens a new database `name` in this browser for pairing, on OPFS with its keys in
+    /// IndexedDB, as [`Engine::open_browser`] does: a fresh member key and no account.
+    /// [`Engine::open_browser`] reopens it later, paired or still waiting (NXS-579); a database
+    /// [`Engine::open_browser`] made is never reopened with this opener, since it would then
+    /// create no account space when it first pairs another device. One tab of the origin at a
+    /// time.
     #[cfg(target_arch = "wasm32")]
     pub async fn open_browser_for_pairing<U, UF>(name: &str, url: U) -> Result<Self, Error>
     where
