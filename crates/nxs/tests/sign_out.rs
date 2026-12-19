@@ -137,6 +137,11 @@ fn sign_out_clears_the_sign_in_when_the_key_store_cannot_be_reached() {
     );
     host.no_key_store.store(false, Ordering::SeqCst);
     let status = nxs(&host, &base, &base.join("repo"), &["sync", "--status"]);
-    assert_eq!(json(&status)["sign_in"], serde_json::Value::Null, "{}", stdout(&status));
+    assert_eq!(
+        json(&status)["sign_in"],
+        serde_json::Value::Null,
+        "{}",
+        stdout(&status)
+    );
     fs::remove_dir_all(&base).unwrap();
 }

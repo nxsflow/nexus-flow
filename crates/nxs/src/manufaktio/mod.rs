@@ -70,6 +70,14 @@ impl Stage {
     }
 }
 
+/// The service of every key store item nxs writes (RFC 0001, "Public surfaces this RFC brings").
+pub const KEY_STORE_SERVICE: &str = "nexus-flow";
+
+/// The account of the key store item that holds the refresh token of the sign-in to `stage`.
+pub fn key_store_account(stage: &str) -> String {
+    format!("manufaktio-{stage}")
+}
+
 /// The platform's key store could not be reached, or refused access.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyStoreError(pub String);

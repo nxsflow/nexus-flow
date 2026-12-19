@@ -7,10 +7,7 @@ use std::sync::Arc;
 
 use keyring_core::{CredentialStore, Entry, Error};
 
-use super::KeyStoreError;
-
-/// The service of every entry nxs writes.
-const SERVICE: &str = "nexus-flow";
+use super::{key_store_account, KeyStoreError, KEY_STORE_SERVICE};
 
 pub(super) fn get(stage: &str) -> Result<Option<String>, KeyStoreError> {
     match entry(stage)?.get_password() {
@@ -34,7 +31,7 @@ pub(super) fn delete(stage: &str) -> Result<(), KeyStoreError> {
 fn entry(stage: &str) -> Result<Entry, KeyStoreError> {
     store()
         .map_err(failed)?
-        .build(SERVICE, &format!("manufaktio-{stage}"), None)
+        .build(KEY_STORE_SERVICE, &key_store_account(stage), None)
         .map_err(failed)
 }
 
