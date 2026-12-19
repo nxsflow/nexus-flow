@@ -5,7 +5,9 @@
 //! keychain that refuses this build its keys is an error of its own, apart from a key store that
 //! cannot be reached (NXS-525).
 
-use nexus_flow_store::space::{open_error, storage_reason, InitError, StorageReason};
+use nexus_flow_store::space::{
+    open_error, storage_reason, InitError, StorageReason, KEYCHAIN_ADVICE,
+};
 use nocentraldb::ErrorCode;
 
 #[test]
@@ -96,4 +98,28 @@ fn a_key_store_that_cannot_be_reached_stays_key_store_unavailable() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// NXS-576: on a Mac the key store is there, and may only refuse an item another build stored, so
+/// the hint of a key store that cannot be reached gives the keychain's advice first, and calls a
+/// container one case, not the machine it runs on.
+#[test]
+fn a_key_store_that_cannot_be_reached_hints_at_a_refusal_before_a_container() {
+    let msg = open_error(
+        ErrorCode::KeyStoreUnavailable,
+        "no platform keystore is reachable (the platform failed)",
+    )
+    .to_string();
+
+    let hint = &msg[msg.find("Hint:").expect("a hint")..];
+    assert!(hint.contains(KEYCHAIN_ADVICE), "{msg}");
+    assert!(
+        hint.find(KEYCHAIN_ADVICE) < hint.find("container"),
+        "the keychain's advice comes first: {msg}"
+    );
+    assert!(!msg.contains("is never a device"), "{msg}");
+    assert!(
+        hint.contains("nxs session start --role pm --pairing"),
+        "{msg}"
+    );
 }

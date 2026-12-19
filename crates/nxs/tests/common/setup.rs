@@ -112,7 +112,7 @@ impl Fresh {
 pub struct Second {
     pub data: PathBuf,
     pub host: Arc<FakeHost>,
-    repo: PathBuf,
+    pub repo: PathBuf,
 }
 
 impl Fresh {
@@ -128,7 +128,24 @@ impl Fresh {
     }
 }
 
+impl Fresh {
+    /// A second machine beside this one, whose own checkout `repo` it ran `nxs init` in before any
+    /// sign-in, so its database holds an account of its own with that repository's space.
+    pub fn second_with_init(&self, repo: &str) -> Second {
+        let mut second = self.second();
+        second.repo = self.base.join(repo);
+        fs::create_dir_all(&second.repo).unwrap();
+        let init = second.nxs(&["init"]);
+        assert_eq!(init.code, 0, "{}", stdout(&init));
+        second
+    }
+}
+
 impl Second {
+    pub fn toml(&self) -> String {
+        fs::read_to_string(self.repo.join("nexus-flow.toml")).unwrap()
+    }
+
     /// Runs `nxs <args>` in a terminal on this machine.
     pub fn in_terminal(&self, args: &[&str], person: Person<'_>) -> (Outcome, String) {
         let host: Arc<dyn nxs::manufaktio::Host> = self.host.clone();

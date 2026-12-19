@@ -188,6 +188,12 @@ pub enum SyncError {
         /// Why the key store could not be read, in the key store's own words.
         reason: String,
     },
+    /// The key store holds the sign-in to the relay's backend but refuses it to this build, so no
+    /// relay token can be had; signing in again does not help (NXS-576).
+    KeyStoreAccessDenied {
+        /// Which item the key store refused, and what to do.
+        reason: String,
+    },
 }
 
 impl fmt::Display for SyncError {
@@ -202,7 +208,7 @@ impl fmt::Display for SyncError {
                 f,
                 "the sign-in to the relay's backend is gone ({reason}), so no relay token can be had: run nxs sign-in again",
             ),
-            SyncError::KeyStore { reason } => {
+            SyncError::KeyStore { reason } | SyncError::KeyStoreAccessDenied { reason } => {
                 write!(f, "{reason}, so no relay token can be had")
             }
             SyncError::Refused(refused) => {
@@ -443,6 +449,9 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
                 return Err(SyncError::SignInRequired { reason })
             }
             Some(RelayError::KeyStore(reason)) => return Err(SyncError::KeyStore { reason }),
+            Some(RelayError::KeyStoreAccessDenied(reason)) => {
+                return Err(SyncError::KeyStoreAccessDenied { reason })
+            }
             Some(RelayError::Unavailable) | None => {}
         }
         let behind = behind(opened).await?;

@@ -59,6 +59,11 @@ impl DeviceKeys {
     }
 }
 
+/// What to do about a macOS keychain that holds an item of nxs but refuses it to this build
+/// (NXS-525): the same advice for the device's keys and the sign-in's refresh token (NXS-576).
+pub const KEYCHAIN_ADVICE: &str = "allow nxs to use the item in Keychain Access, or run a signed \
+     release of nxs, which keeps opening the items an earlier signed release stored";
+
 /// Why the device's database could not be opened, or the space not created.
 #[derive(Debug)]
 pub enum InitError {
@@ -71,8 +76,9 @@ pub enum InitError {
     /// A space id in `nexus-flow.toml` is not one.
     SpaceId { file: PathBuf, error: NotASpaceId },
     /// The device's keys live in the platform's key store, and this machine has none that can
-    /// be reached (NEX-224). Its message names the key store's own `reason` first (NXS-499), then
-    /// how a cloud session joins instead, as a hint (NXS-288).
+    /// be reached (NEX-224). Its message names the key store's own `reason` first (NXS-499), then,
+    /// as a hint, what to do about a keychain that refuses an item another build stored, which can
+    /// look the same on a Mac (NXS-576), and how a cloud session joins instead (NXS-288).
     KeyStoreUnavailable {
         /// Why the key store could not be reached, as NoCentralDB words it, such as "no platform
         /// keystore is reachable (access was refused)", without its advice to name a key file,
@@ -153,15 +159,15 @@ impl fmt::Display for InitError {
             InitError::KeyStoreUnavailable { reason } => write!(
                 f,
                 "{reason}, and nxs keeps the device's keys only in the platform's key store. \
-                 Hint: a container, such as a cloud session, is never a device and does not run nxs init: \
+                 Hint: where the key store is there but refuses an item another build of nxs stored, \
+                 as the macOS keychain can, {KEYCHAIN_ADVICE}; \
+                 a container, such as a cloud session, has no key store and does not run nxs init: \
                  run nxs init on your own device; in the session, run nxs session start --role pm --pairing; \
                  on the device, nxs member pair <request>; in the session, nxs session complete-pairing <response>",
             ),
-            InitError::KeyStoreAccessDenied { reason } => write!(
-                f,
-                "{reason}. Hint: allow nxs to use this item in Keychain Access, or run a signed \
-                 release of nxs, which keeps opening the keys an earlier signed release stored",
-            ),
+            InitError::KeyStoreAccessDenied { reason } => {
+                write!(f, "{reason}. Hint: {KEYCHAIN_ADVICE}")
+            }
             InitError::Settings(e) => e.fmt(f),
             InitError::Database { message } => {
                 write!(f, "the device's database: {message}")

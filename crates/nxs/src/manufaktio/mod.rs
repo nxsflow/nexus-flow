@@ -13,6 +13,8 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use nexus_flow_facade::KEYCHAIN_ADVICE;
+
 pub mod backend;
 pub mod broker;
 pub mod connect;
@@ -70,17 +72,42 @@ impl Stage {
     }
 }
 
-/// The platform's key store could not be reached, or refused access.
+/// The service of every key store item nxs writes (RFC 0001, "Public surfaces this RFC brings").
+pub const KEY_STORE_SERVICE: &str = "nexus-flow";
+
+/// The account of the key store item that holds the refresh token of the sign-in to `stage`.
+pub fn key_store_account(stage: &str) -> String {
+    format!("manufaktio-{stage}")
+}
+
+/// Why the platform's key store did not give, keep or remove the sign-in's refresh token.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyStoreError(pub String);
+pub enum KeyStoreError {
+    /// The key store could not be reached, for this reason: `no_key_store`.
+    Unreachable(String),
+    /// The key store holds the refresh token of the sign-in to `stage` but refuses it to this
+    /// build, as a macOS keychain refuses an item a build with another signature stored:
+    /// `key_store_access_denied` (NXS-576).
+    Refused {
+        /// The stage whose item the key store refused.
+        stage: String,
+    },
+}
 
 impl fmt::Display for KeyStoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "the platform's key store, where nxs keeps the sign-in's refresh token, cannot be reached: {}",
-            self.0
-        )
+        match self {
+            KeyStoreError::Unreachable(reason) => write!(
+                f,
+                "the platform's key store, where nxs keeps the sign-in's refresh token, cannot be reached: {reason}"
+            ),
+            KeyStoreError::Refused { stage } => write!(
+                f,
+                "the platform's key store holds the sign-in's refresh token but refuses it to this build: \
+                 the item with service {KEY_STORE_SERVICE} and account {}. Hint: {KEYCHAIN_ADVICE}",
+                key_store_account(stage)
+            ),
+        }
     }
 }
 
