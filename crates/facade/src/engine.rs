@@ -80,6 +80,7 @@ use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
 use nexus_flow_store::memory::{self, CaughtUpError, Invited};
 use nexus_flow_store::memory_pairing::PairingError;
+use nexus_flow_store::memory_recovery::RecoveryError;
 use nexus_flow_store::memory_spaces::{self, Listed as ListedSpace};
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::pairing_requests::PairingRequestsError;
@@ -167,6 +168,9 @@ pub enum Error {
     /// A browser's pairing through the relay failed: a wait or request could not be opened or
     /// ended, or a waiting device could not be paired (NXS-535).
     RelayPairing(PairingError),
+    /// The recovery code of an account the browser created could not be read, or a typed word
+    /// did not match it (NXS-572).
+    Recovery(RecoveryError),
     /// The merge gate's inputs cannot be decided on: both the comments and a verdict were given,
     /// or the reviews are not the forge's list of reviews.
     MergeGateInput(InputError),
@@ -200,6 +204,7 @@ impl fmt::Display for Error {
             Error::DeviceJoin(e) => e.fmt(f),
             Error::PairingRequests(e) => e.fmt(f),
             Error::RelayPairing(e) => e.fmt(f),
+            Error::Recovery(e) => e.fmt(f),
             Error::MergeGateInput(e) => e.fmt(f),
             #[cfg(not(target_arch = "wasm32"))]
             Error::Migrate(e) => e.fmt(f),
@@ -287,6 +292,12 @@ impl From<PairingRequestsError> for Error {
 impl From<PairingError> for Error {
     fn from(e: PairingError) -> Self {
         Error::RelayPairing(e)
+    }
+}
+
+impl From<RecoveryError> for Error {
+    fn from(e: RecoveryError) -> Self {
+        Error::Recovery(e)
     }
 }
 
