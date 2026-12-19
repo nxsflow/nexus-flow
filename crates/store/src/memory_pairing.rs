@@ -20,6 +20,7 @@ use std::fmt;
 
 use nocentraldb::{Error as SdkError, ErrorCode, Invitation, OpenOptions, PairKind, PairingWait};
 
+use crate::memory::Place;
 use crate::model;
 use crate::open::InitError;
 use crate::opened::{self, Opened};
@@ -98,12 +99,20 @@ pub async fn open(relay: TokenRelay) -> Result<Opened, InitError> {
     open_with(relay, OpenOptions::new(model::LOCK).in_memory().pairing()).await
 }
 
-/// Opens the database `name` in this browser for pairing, on OPFS with its keys in IndexedDB, as
-/// [`crate::memory::open_browser`] does: a name not opened before is a new database with a fresh
-/// member key and no account; one opened before keeps the account it was paired into.
+/// Opens a new database at `place` for pairing (NXS-579): a fresh member key and no account,
+/// until a device of the person's account paired it. A database opened before keeps what it
+/// holds, but a database [`crate::memory::open_persistent`] made is reopened with that opener, the
+/// one that reopens either kind: reopened for pairing, an account database would create no
+/// account space when it first pairs another device.
+pub async fn open_persistent(place: Place<'_>, relay: TokenRelay) -> Result<Opened, InitError> {
+    open_with(relay, place.options().pairing()).await
+}
+
+/// Opens the database `name` in this browser for pairing, [`open_persistent`] on OPFS with its
+/// keys in IndexedDB, as [`crate::memory::open_browser`] does.
 #[cfg(target_arch = "wasm32")]
 pub async fn open_browser(name: &str, relay: TokenRelay) -> Result<Opened, InitError> {
-    open_with(relay, OpenOptions::new(model::LOCK).browser(name).pairing()).await
+    open_persistent(Place::Browser(name), relay).await
 }
 
 async fn open_with(relay: TokenRelay, options: OpenOptions) -> Result<Opened, InitError> {

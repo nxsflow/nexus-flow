@@ -60,7 +60,11 @@ fn persistent(folder: &Path) -> Opened {
 }
 
 fn for_pairing(folder: &Path) -> Opened {
-    block_on(memory_pairing::open_persistent(Place::Folder(folder), nowhere())).unwrap()
+    block_on(memory_pairing::open_persistent(
+        Place::Folder(folder),
+        nowhere(),
+    ))
+    .unwrap()
 }
 
 /// Pairs a new database in `folder`, made for pairing, into `account`'s account, without a
