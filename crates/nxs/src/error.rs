@@ -452,9 +452,7 @@ fn root_kind(e: &RootError) -> Kind {
 
 fn config_kind(e: &ConfigError) -> Kind {
     match e.problem {
-        Problem::AlreadyNamesSpace { .. }
-        | Problem::AlreadyExists
-        | Problem::NotTheMovedSpace { .. } => Kind::Conflict,
+        Problem::AlreadyNamesSpace { .. } | Problem::AlreadyExists => Kind::Conflict,
         Problem::Io { .. } => Kind::Io,
         _ => Kind::Validation,
     }

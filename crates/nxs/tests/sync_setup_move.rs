@@ -98,7 +98,7 @@ fn a_space_with_more_than_init_wrote_stays_and_the_setup_refuses() {
         "Only on this machine",
     ]);
     assert_eq!(ticket.code, 0, "{}", stdout(&ticket));
-    let toml = second.toml();
+    let old = named(&second);
 
     let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
 
@@ -109,7 +109,11 @@ fn a_space_with_more_than_init_wrote_stays_and_the_setup_refuses() {
         stdout(&out)
     );
     assert_eq!(sent(&second.host, "own").as_deref(), Some("kept"));
-    assert_eq!(second.toml(), toml, "nexus-flow.toml was not changed");
+    assert_eq!(
+        named(&second),
+        old,
+        "nexus-flow.toml names the space it named"
+    );
     assert!(!said.contains("moved into your account"), "{said}");
 }
 

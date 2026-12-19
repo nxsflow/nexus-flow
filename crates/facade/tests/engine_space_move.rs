@@ -84,10 +84,51 @@ fn the_moved_space_is_created_again_and_named_in_nexus_flow_toml() {
     assert_eq!(moved.old, old);
     assert_ne!(moved.new, old);
     let after = fs::read_to_string(repo.join("nexus-flow.toml")).unwrap();
-    assert_eq!(after, before.replace(&old, &moved.new), "only the id changed");
+    assert_eq!(
+        after,
+        before.replace(&old, &moved.new),
+        "only the id changed"
+    );
     let engine = block_on(Engine::open_with(&repo, setup)).unwrap();
     let members = block_on(engine.members()).unwrap();
     assert_eq!(members.len(), 1, "{members:?}");
     assert_eq!(members[0].role.as_deref(), Some("owner"), "{members:?}");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn the_account_s_other_devices_get_their_records_in_the_moved_space() {
+    let base = scratch("space-move-account");
+    let repo = base.join("repo");
+    let setup = options(&base.join("data"));
+    block_on(init_with(&repo, setup.clone())).unwrap();
+    let first = block_on(Engine::open_with(&repo, setup.clone())).unwrap();
+    let requested = block_on(Engine::device_join_request_with(
+        &repo,
+        options(&base.join("new-data")),
+    ))
+    .unwrap();
+    block_on(first.device_pair(&requested.invitation)).unwrap();
+    drop(first);
+    block_on(Engine::device_move_space_with(&repo, setup.clone())).unwrap();
+    let engine = block_on(Engine::open_with(&repo, setup)).unwrap();
+    let before = block_on(engine.members()).unwrap();
+    assert!(
+        before
+            .iter()
+            .any(|m| m.member == requested.member_id && m.role.is_none()),
+        "the other device is in the moved space without a record: {before:?}"
+    );
+
+    let written = block_on(engine.device_write_account_records()).unwrap();
+
+    assert_eq!(written, 1);
+    let members = block_on(engine.members()).unwrap();
+    let other = members
+        .iter()
+        .find(|m| m.member == requested.member_id)
+        .expect("the other device is a member");
+    assert_eq!(other.role.as_deref(), Some("owner"), "{members:?}");
+    assert_eq!(block_on(engine.device_write_account_records()).unwrap(), 0);
     fs::remove_dir_all(&base).unwrap();
 }
