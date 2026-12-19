@@ -55,8 +55,12 @@ ring = "0.17"
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "0.38", default-features = false, features = ["std", "termios"] }
 
+# Whether the keychain is unlocked before nxs searches it for a refused item (NXS-576): the
+# versions apple-native-keyring-store already resolves, so the lockfile gains only edges.
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "=1.0.2", default-features = false, features = ["keychain"] }
+security-framework = "=3.7.0"
+core-foundation = "=0.10.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }

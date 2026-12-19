@@ -32,6 +32,7 @@ use nexus_flow_facade::{
     SessionError, StatusError, SyncError, TicketError, WrongSpace,
 };
 
+use crate::manufaktio::KeyStoreError;
 use crate::output::Format;
 use crate::Outcome;
 
@@ -232,6 +233,21 @@ impl CliError {
     }
 }
 
+/// A key store that refuses the sign-in's refresh token to this build is
+/// `key_store_access_denied`; one that cannot be reached is `no_key_store` (NXS-576).
+impl From<KeyStoreError> for CliError {
+    fn from(e: KeyStoreError) -> Self {
+        let kind = match e {
+            KeyStoreError::Unreachable(_) => Kind::NoKeyStore,
+            KeyStoreError::Refused { .. } => Kind::KeyStoreAccessDenied,
+        };
+        CliError {
+            kind,
+            msg: e.to_string(),
+        }
+    }
+}
+
 impl From<DataDirError> for CliError {
     fn from(e: DataDirError) -> Self {
         CliError {
@@ -261,6 +277,7 @@ impl From<Error> for CliError {
             Error::Sync(SyncError::Refused(_)) => Kind::Refused,
             Error::Sync(SyncError::SignInRequired { .. }) => Kind::SignInRequired,
             Error::Sync(SyncError::KeyStore { .. }) => Kind::NoKeyStore,
+            Error::Sync(SyncError::KeyStoreAccessDenied { .. }) => Kind::KeyStoreAccessDenied,
             Error::Sync(SyncError::Open(open)) => open_kind(open),
             Error::CaughtUp(CaughtUpError::TimedOut(_)) => Kind::Timeout,
             Error::CaughtUp(CaughtUpError::Open(open)) => open_kind(open),
@@ -401,6 +418,9 @@ fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
         PairingRequestsError::Sync(SyncError::Refused(_)) => Kind::Refused,
         PairingRequestsError::Sync(SyncError::SignInRequired { .. }) => Kind::SignInRequired,
         PairingRequestsError::Sync(SyncError::KeyStore { .. }) => Kind::NoKeyStore,
+        PairingRequestsError::Sync(SyncError::KeyStoreAccessDenied { .. }) => {
+            Kind::KeyStoreAccessDenied
+        }
         PairingRequestsError::Sync(SyncError::Open(open)) => open_kind(open),
         PairingRequestsError::Database { .. } => Kind::Io,
     }

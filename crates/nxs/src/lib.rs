@@ -499,7 +499,16 @@ fn dispatch(
         Command::SignIn(args) => {
             cmd::sign_in::run(dir, host, options, args).map(|r| (format.render(&r), 0))
         }
-        Command::SignOut => cmd::sign_out::run(dir, host, options).map(|r| (format.render(&r), 0)),
+        Command::SignOut => {
+            return match cmd::sign_out::run(dir, host, options) {
+                Ok(signed_out) => Outcome {
+                    stdout: format.render(&signed_out).into_bytes(),
+                    stderr: signed_out.warnings(format),
+                    code: 0,
+                },
+                Err(e) => e.outcome(format),
+            };
+        }
         Command::Prime => cmd::prime::run(dir, options).map(|r| (format.render(&r), 0)),
         Command::MergeGate(args) => cmd::merge_gate::run(dir, args, format),
         Command::Genesis(command) => return cmd::genesis::run(dir, options, command, format),

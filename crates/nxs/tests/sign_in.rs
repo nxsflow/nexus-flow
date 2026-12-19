@@ -11,7 +11,9 @@
 //! - known, and the device's own: `same`;
 //! - known, and another: `pair`, with `left_behind` when the device holds an account of its own.
 //!
-//! An answer it cannot read creates nothing and records nothing.
+//! An answer it cannot read creates nothing and records nothing. A key store that holds the
+//! refresh token's item but refuses it to this build is `key_store_access_denied`, which names the
+//! item and gives the advice the device keys get (NXS-576).
 //!
 //! The broker, the backend and the key store are fakes (`common/manufaktio.rs`).
 
@@ -21,11 +23,12 @@ mod manufaktio;
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use common::{block_on, json, options, scratch, stderr, stdout};
 use manufaktio::{FakeHost, Known, Manufaktio};
-use nexus_flow_facade::Engine;
+use nexus_flow_facade::{Engine, KEYCHAIN_ADVICE};
 use nxs::Outcome;
 
 /// Runs `nxs <args>` in `dir` with `host`, with the data directory `base/data`.
@@ -284,4 +287,61 @@ fn the_stages_are_those_of_rfc_0001() {
     assert_eq!(staging.connect, "https://app.staging.manufakt.io/connect");
     assert_eq!(staging.relay, "wss://sync.staging.manufakt.io/");
     assert_eq!(nxs::manufaktio::Stage::named("dev"), None);
+}
+
+/// NXS-576: a key store that refuses the refresh token's item to this build is no missing key
+/// store: the sign-in names the item and says what to do, and records nothing.
+#[test]
+fn a_key_store_that_refuses_the_refresh_token_is_key_store_access_denied() {
+    let base = scratch("sign-in-refused");
+    let fake = Manufaktio::start(Known::Unknown);
+    let host = FakeHost::on(&fake);
+    host.refuses_key_store.store(true, Ordering::SeqCst);
+
+    let out = nxs(
+        &host,
+        &base,
+        &base.join("repo"),
+        &["sign-in", "--stage", "staging"],
+    );
+
+    assert_eq!(out.code, 1, "{}", stdout(&out));
+    let error = &json(&out)["error"];
+    assert_eq!(error["kind"], "key_store_access_denied", "{error}");
+    let msg = error["msg"].as_str().unwrap();
+    assert!(
+        msg.contains("service nexus-flow") && msg.contains("account manufaktio-staging"),
+        "names the item: {msg}"
+    );
+    assert!(
+        msg.ends_with(KEYCHAIN_ADVICE),
+        "the device keys' advice: {msg}"
+    );
+    assert!(!device_toml(&base).contains("manufaktio"));
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// NXS-576: a key store that cannot be reached stays `no_key_store`.
+#[test]
+fn a_key_store_that_cannot_be_reached_stays_no_key_store() {
+    let base = scratch("sign-in-no-key-store");
+    let fake = Manufaktio::start(Known::Unknown);
+    let host = FakeHost::on(&fake);
+    host.no_key_store.store(true, Ordering::SeqCst);
+
+    let out = nxs(
+        &host,
+        &base,
+        &base.join("repo"),
+        &["sign-in", "--stage", "staging"],
+    );
+
+    assert_eq!(
+        json(&out)["error"]["kind"],
+        "no_key_store",
+        "{}",
+        stdout(&out)
+    );
+    assert!(!device_toml(&base).contains("manufaktio"));
+    fs::remove_dir_all(&base).unwrap();
 }
