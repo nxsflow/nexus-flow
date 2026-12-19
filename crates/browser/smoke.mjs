@@ -1,7 +1,8 @@
 // The browser package's smoke test (NXS-398): loads the web package wasm-bindgen generated for
 // `--target web`, opens a member database in memory, and reads its invitation, the spaces it
 // holds (none yet; NXS-522) and the board of a space it does not hold yet, and its account's
-// identity, and refuses a wait for pairing for an identity that is no identity (NXS-535). A sync
+// identity, and refuses a wait for pairing for an identity that is no identity (NXS-535). It gives
+// the recovery code of the account it created, until the code is confirmed (NXS-572). A sync
 // of every space, without `spaceId` (NXS-551), reports its wait as a sync of one space does. Node
 // stands in for the worker: the in-memory open needs no OPFS and no relay. Usage: node crates/browser/smoke.mjs <package dir>
 import { readFile } from "node:fs/promises";
@@ -44,6 +45,19 @@ assert.deepEqual(await requests.open(), [], "no request waits");
 requests.close();
 const closedRequests = await requests.open().then(() => null, (e) => e);
 assert.equal(closedRequests?.kind, "other", "closed requests list nothing");
+
+// The recovery code of the account the database created (NXS-572): twelve words and two
+// positions, kept until two matching words confirm it. The words are the ones the engine drew.
+const code = await engine.recoveryCode();
+assert.equal(code?.words.length, 12, "the account's code has twelve words");
+const [first, second] = code.challenge;
+assert.ok(1 <= first && first < second && second <= 12, `two positions: ${code.challenge}`);
+const wrong = code.words.find((w) => w !== code.words[first - 1]);
+const wrongWord = await code.confirm([wrong, code.words[second - 1]]).then(() => null, (e) => e);
+assert.equal(wrongWord?.kind, "invalid", `a wrong word: ${wrongWord?.kind}`);
+assert.notEqual(await engine.recoveryCode(), null, "a wrong word keeps the code");
+await code.confirm([code.words[first - 1], code.words[second - 1]]);
+assert.equal(await engine.recoveryCode(), null, "a confirmed code is forgotten");
 
 const board = await engine.tickets("00112233445566778899aabbccddeeff");
 assert.deepEqual(board, { projects: [], unassigned: [] }, "nothing before a sync");
@@ -107,4 +121,9 @@ const spacesClosed = await engine.spaces().then(() => null, (e) => e);
 assert.equal(spacesClosed?.kind, "other", "a closed engine lists no spaces");
 const identityClosed = await engine.identity().then(() => null, (e) => e);
 assert.equal(identityClosed?.kind, "other", "a closed engine has no identity");
+// The code the page still holds keeps the database open no longer than close(): it reads empty
+// then, and node exits.
+assert.deepEqual(code.words, [], "a code reads empty after close()");
+const confirmClosed = await code.confirm(["a", "b"]).then(() => null, (e) => e);
+assert.equal(confirmClosed?.kind, "other", "a code confirms nothing after close()");
 console.log("browser package smoke test: ok");

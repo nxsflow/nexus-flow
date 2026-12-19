@@ -174,7 +174,7 @@ impl BrowserEngine {
 
     /// Pairs the device whose invitation is `invitation`, which waits for an answer from this
     /// database's account, and sends it the answer through the relay; resolves with its member
-    /// id, 64 hex digits. NoCentralDB adds it as admin wherever this device is admin. A device
+    /// id, 64 hex digits. It works on the account's own database, the one `openPersistent` opens. NoCentralDB adds it as admin wherever this device is admin. A device
     /// that no longer waits rejects with `pairing-expired`, a text that is no invitation with
     /// `invalid`, and a database that holds no account key with `not-allowed`.
     #[wasm_bindgen(js_name = pairThroughRelay, unchecked_return_type = "Promise<string>")]

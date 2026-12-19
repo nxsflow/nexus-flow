@@ -16,7 +16,7 @@
 
 use nexus_flow_facade::{
     Behind, CaughtUpError, Engine, Error, Holder, InitError, ListedSpace, Member, PairingError,
-    SpaceId, SpaceKind, StorageReason, Ticket, TicketError, TicketQuery,
+    RecoveryError, SpaceId, SpaceKind, StorageReason, Ticket, TicketError, TicketQuery,
 };
 use serde::Serialize;
 
@@ -423,6 +423,7 @@ pub fn failure(error: &Error) -> Failure {
             PairingError::Certificate { .. } => "invalid-certificate",
             PairingError::Database { .. } => "other",
         },
+        Error::Recovery(RecoveryError::WrongWord { .. }) => "invalid",
         _ => "other",
     };
     Failure {

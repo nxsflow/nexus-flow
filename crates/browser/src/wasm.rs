@@ -7,6 +7,7 @@
 //! openForPairing(name: string): Promise<BrowserEngine>
 //! engine.invitation(): { invitation: string; fingerprint: string }
 //! engine.identity(): Promise<string | null>
+//! engine.recoveryCode(): Promise<RecoveryCode | null>
 //! engine.waitForPairing({ identity, relayUrl, relayToken }): Promise<PairingWait>
 //! engine.pairThroughRelay({ invitation, relayUrl, relayToken }): Promise<string>
 //! engine.requestPairing({ identity, relayUrl, relayToken }): Promise<PairingRequest>
@@ -32,12 +33,27 @@
 //! rejects with `storage-unavailable`, and a database whose files the browser dropped with
 //! `storage-lost`; nothing falls back to memory.
 //!
+//! **A database is reopened with the opener that made it** (NXS-572). `openPersistent(name)` under
+//! a name not opened before creates an account with its account space and nothing else: the
+//! browser is that account's first device (RFC 0012, "When the browser creates the account").
+//! `openPersistent` with the same name reopens that account. `openForPairing(name)` makes a
+//! database that waits to be paired into an account another device holds, and `openForPairing`
+//! with the same name reopens it, paired or still waiting. The page keeps the two kinds under
+//! names of their own and never opens a name with the other opener. `pairThroughRelay` works on
+//! the account's own database, the one `openPersistent` opens: it holds the account key that
+//! pairs another device. A database opened for pairing holds no account key until it was paired,
+//! and is refused with `not-allowed`. `recoveryCode()` gives the code of the account the database
+//! created; [`recovery`] has it in full.
+//!
 //! An engine syncs and reads every space its database holds (NXS-551): a device of the person's
 //! account follows into every space the account's devices administer, so one database holds
 //! several. The database syncs all of them through the one relay the page gives `sync`.
 //! `sync({ spaceId })` waits for the membership of that space to arrive, then until it is caught
 //! up; `sync()` without `spaceId` waits until every space the relay told the member of is caught
-//! up, and resolves at once with nothing to wait for when the member is in no space yet. Either
+//! up, and resolves once it is connected when the member is in no space yet. That is the one sync
+//! of an account the browser created, which holds only its account space: afterwards another
+//! device pairs into the account through the relay (`waitForPairing` there, `pairThroughRelay`
+//! here; NXS-572). Either
 //! takes the engine in short turns, so a `tickets` call meanwhile answers from what the database
 //! holds. `tickets(spaceId)` reads any space the database holds, an empty board for one it does
 //! not hold yet. `onChange(listener)` calls `listener(spaceId)` once per space whose board a sync
@@ -94,7 +110,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use js_sys::{Function, Promise, Reflect, JSON};
-use nexus_flow_facade::{CaughtUpError, Engine, Error, Invited, RelayError, SpaceId};
+use nexus_flow_facade::{CaughtUpError, Engine, Error, Invited, RecoveryCode, RelayError, SpaceId};
 use serde::Serialize;
 use tokio::sync::Mutex;
 use wasm_bindgen::prelude::*;
@@ -103,6 +119,7 @@ use wasm_bindgen_futures::{future_to_promise, JsFuture};
 
 mod hand_over;
 mod pairing;
+mod recovery;
 
 use crate::{failure, other, read_of, relay_url, spaces, Board, Failure, Held, Turns};
 
@@ -171,6 +188,9 @@ struct Inner {
     shown: RefCell<HashMap<SpaceId, Board>>,
     listeners: RefCell<Vec<(u32, Function)>>,
     next_listener: Cell<u32>,
+    /// The recovery codes `recoveryCode` gave, which hold the database open: the page's objects
+    /// reach them only weakly, so `close()` drops them with the database (NXS-572).
+    codes: RefCell<Vec<Rc<RecoveryCode>>>,
 }
 
 impl Inner {
@@ -433,6 +453,7 @@ async fn bound(id: u32, engine: Engine) -> BrowserEngine {
             shown: RefCell::new(HashMap::new()),
             listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(0),
+            codes: RefCell::new(Vec::new()),
         }),
     }
 }
@@ -449,8 +470,9 @@ pub async fn open_in_memory() -> Result<BrowserEngine, JsValue> {
 
 /// Opens the member database `name` in this browser (NXS-522): on OPFS, with its keys in
 /// IndexedDB, so a reload opens the same member with the spaces and tickets it holds, and needs
-/// no new pairing; a name not opened before is a new database with a fresh identity. One tab of
-/// the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or `storage-lost`,
+/// no new pairing; a name not opened before is a new database that creates an account with its
+/// account space, whose first device the browser is. It reopens only a database it made, never
+/// one `openForPairing` made. One tab of the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or `storage-lost`,
 /// and never falls back to memory.
 #[wasm_bindgen(js_name = openPersistent)]
 pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
@@ -463,7 +485,8 @@ pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
 
 /// Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
 /// IndexedDB, as `openPersistent` does; a name not opened before draws a member key and holds no
-/// account until a device of the person's account paired it. One tab of the origin at a time.
+/// account until a device of the person's account paired it. It reopens only a database it made,
+/// paired or still waiting, never one `openPersistent` made. One tab of the origin at a time.
 #[wasm_bindgen(js_name = openForPairing)]
 pub async fn open_for_pairing(name: String) -> Result<BrowserEngine, JsValue> {
     let id = next_id();
@@ -589,6 +612,7 @@ impl BrowserEngine {
             inner.engine.lock().await.take();
             RELAYS.with(|r| r.borrow_mut().remove(&inner.id));
             inner.listeners.borrow_mut().clear();
+            inner.codes.borrow_mut().clear();
             Ok(JsValue::UNDEFINED)
         })
     }
