@@ -576,10 +576,11 @@ export class RecoveryCode {
 if (Symbol.dispose) RecoveryCode.prototype[Symbol.dispose] = RecoveryCode.prototype.free;
 
 /**
- * Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
- * IndexedDB, as `openPersistent` does; a name not opened before draws a member key and holds no
- * account until a device of the person's account paired it. It reopens only a database it made,
- * paired or still waiting, never one `openPersistent` made. One tab of the origin at a time.
+ * Opens a new database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
+ * IndexedDB, as `openPersistent` does; it draws a member key and holds no account until a device
+ * of the person's account paired it. `openPersistent(name)` reopens it later, paired or still
+ * waiting (NXS-579). A database that created or recovered its account rejects with
+ * `not-for-pairing`, and nothing in it changes. One tab of the origin at a time.
  * @param {string} name
  * @returns {Promise<BrowserEngine>}
  */
@@ -602,10 +603,11 @@ export function openInMemory() {
 /**
  * Opens the member database `name` in this browser (NXS-522): on OPFS, with its keys in
  * IndexedDB, so a reload opens the same member with the spaces and tickets it holds, and needs
- * no new pairing; a name not opened before is a new database that creates an account with its
- * account space, whose first device the browser is. It reopens only a database it made, never
- * one `openForPairing` made. One tab of the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or `storage-lost`,
- * and never falls back to memory.
+ * no new pairing; a name not opened before is a new database that creates an account, whose
+ * first device the browser is. It reopens a database of either kind (NXS-579): one it made, and
+ * one `openForPairing` made, paired or still waiting, which creates no account space of its
+ * own. One tab of the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or
+ * `storage-lost`, and never falls back to memory.
  * @param {string} name
  * @returns {Promise<BrowserEngine>}
  */
@@ -1294,17 +1296,17 @@ function __wbg_get_imports() {
             return ret;
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1397, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1400, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 442, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 445, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 442, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 445, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__43);
             return ret;
         },

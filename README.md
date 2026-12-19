@@ -1,13 +1,12 @@
-# nexus-flow browser package, handover for manufakt.io (MAN-117 and MAN-118; NXS-572, NXS-540)
+# nexus-flow browser package, handover for manufakt.io (MAN-117 and MAN-118; NXS-579, NXS-572)
 
-Built from main 775113e (#551 merged, NXS-572; contains #550, NXS-540). Main holds everything of the earlier handovers, including `handOver` (NXS-564) and every space and `spaces()` kind and name (NXS-551). Now on nocentraldb 0.6.0-beta.4.
+Built from main 558b26a (#554 merged, NXS-579). Main holds everything of the earlier handovers, including `recoveryCode()` and the first sync of an account-only database (NXS-572), `handOver` (NXS-564) and every space and `spaces()` kind and name (NXS-551). On nocentraldb 0.6.0-beta.4.
 
-New in this build (see the d.ts):
+New in this build (see the d.ts), the answer to MAN-117 (option c, one opener):
 
-- `engine.recoveryCode()` resolves with the account's recovery code, for a database opened with `openPersistent` that created its account, or `null` when there is none (any more). The `RecoveryCode` has the `words` to show, a `challenge` of two positions, and `confirm([word, word])`: two matching words drop the code from the database, and `recoveryCode()` gives `null` from then on. A word that does not match rejects with `invalid` and the code stays.
-- The first sync of a database that holds only its account space (`engine.sync({relayUrl, relayToken})` without `spaceId`) is tested: it connects, resolves, and afterwards another device's pairing finds the account's mailbox.
-- The package docs say which opener reopens which database: `openPersistent` for the account the browser created, `openForPairing` for a pairing database; `pairThroughRelay` works on the account's own database.
-- A recovery error gets its own kind in the facade; see the d.ts for the rejections.
+- `openPersistent(name)` reopens every database the browser holds: the account the browser created or recovered, and a pairing database, paired or still waiting.
+- `openForPairing(name)` on a database that created or recovered its account rejects with `not-for-pairing`, and nothing in that database changes. Breaking for the facade: a page that reopened such a database with `openForPairing` switches to `openPersistent`.
+- A browser-created account gets its account space lazily: at the first space it creates or at the first pairing, not at sign-up.
 
 Build:
 
