@@ -442,6 +442,8 @@ fn open_kind(e: &InitError) -> Kind {
         InitError::Storage { .. } => Kind::Io,
         // NXS_SESSION names a session that is not running on this device: a setting nxs refuses.
         InitError::NoSession { .. } => Kind::Validation,
+        // Only the browser opens a database for pairing by name; nxs never asks for it.
+        InitError::NotForPairing => Kind::Validation,
     }
 }
 
