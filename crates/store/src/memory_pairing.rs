@@ -18,8 +18,11 @@
 
 use std::fmt;
 
-use nocentraldb::{Error as SdkError, ErrorCode, Invitation, OpenOptions, PairKind, PairingWait};
+use nocentraldb::{
+    AccountOrigin, Error as SdkError, ErrorCode, Invitation, OpenOptions, PairKind, PairingWait,
+};
 
+use crate::memory::Place;
 use crate::model;
 use crate::open::InitError;
 use crate::opened::{self, Opened};
@@ -98,17 +101,34 @@ pub async fn open(relay: TokenRelay) -> Result<Opened, InitError> {
     open_with(relay, OpenOptions::new(model::LOCK).in_memory().pairing()).await
 }
 
-/// Opens the database `name` in this browser for pairing, on OPFS with its keys in IndexedDB, as
-/// [`crate::memory::open_browser`] does: a name not opened before is a new database with a fresh
-/// member key and no account; one opened before keeps the account it was paired into.
+/// Opens a new database at `place` for pairing (NXS-579): a fresh member key and no account,
+/// until a device of the person's account paired it. A database opened before that waits to be
+/// paired, or was paired, opens as it is, though [`crate::memory::open_persistent`] reopens it
+/// too. A database that created or recovered its account is [`InitError::NotForPairing`], closed
+/// again with nothing changed: opened for pairing, it would create no account space when it first
+/// pairs another device.
+pub async fn open_persistent(place: Place<'_>, relay: TokenRelay) -> Result<Opened, InitError> {
+    open_with(relay, place.options().pairing()).await
+}
+
+/// Opens the database `name` in this browser for pairing, [`open_persistent`] on OPFS with its
+/// keys in IndexedDB, as [`crate::memory::open_browser`] does.
 #[cfg(target_arch = "wasm32")]
 pub async fn open_browser(name: &str, relay: TokenRelay) -> Result<Opened, InitError> {
-    open_with(relay, OpenOptions::new(model::LOCK).browser(name).pairing()).await
+    open_persistent(Place::Browser(name), relay).await
 }
 
 async fn open_with(relay: TokenRelay, options: OpenOptions) -> Result<Opened, InitError> {
     let db = nocentraldb::Db::open(relay.options(options)).await?;
     db.sync().pause().await;
+    // The account's own database, reopened for pairing, would create no account space when it
+    // first pairs a device (NXS-579): it is closed again before anything is written or synced.
+    if matches!(
+        db.account().origin(),
+        Some(AccountOrigin::Created | AccountOrigin::Recovered)
+    ) {
+        return Err(InitError::NotForPairing);
+    }
     Ok(opened::in_memory(db, relay))
 }
 
