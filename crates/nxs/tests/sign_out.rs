@@ -4,6 +4,10 @@
 //! of, and the device's settings no longer name a sign-in, so `nxs sync --status` reports
 //! `sign_in: null`.
 //!
+//! A key store that cannot give `nxs` the refresh token does not stop it (NXS-576): it skips the
+//! revoke, says in one warning line which key store item to remove, and still removes the sign-in
+//! from the device's settings, so the next `nxs sync` offers the setup again.
+//!
 //! The broker, the backend and the key store are fakes (`common/manufaktio.rs`).
 
 mod common;
@@ -12,6 +16,7 @@ mod manufaktio;
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use common::{block_on, json, options, scratch, stderr, stdout};
@@ -102,5 +107,36 @@ fn sign_out_on_a_device_that_is_not_signed_in_changes_nothing() {
     assert_eq!(json(&out), serde_json::json!({"stage": null}));
     assert!(fake.state.lock().unwrap().revoked.is_empty());
     assert!(!options(&base.join("data")).data.device().exists());
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// NXS-576: a key store that cannot be reached does not leave the device signed in.
+#[test]
+fn sign_out_clears_the_sign_in_when_the_key_store_cannot_be_reached() {
+    let base = scratch("sign-out-no-key-store");
+    let fake = Manufaktio::start(Known::Unknown);
+    let host = signed_in(&base, &fake);
+    host.no_key_store.store(true, Ordering::SeqCst);
+
+    let out = nxs(&host, &base, &base.join("repo"), &["sign-out"]);
+
+    assert_eq!(out.code, 0, "{} {}", stdout(&out), stderr(&out));
+    assert_eq!(json(&out), serde_json::json!({"stage": "staging"}));
+    assert!(
+        fake.state.lock().unwrap().revoked.is_empty(),
+        "nothing to revoke"
+    );
+    assert!(!device_toml(&base).contains("manufaktio"));
+    let warning = stderr(&out);
+    assert_eq!(warning.lines().count(), 1, "one line: {warning}");
+    assert!(warning.starts_with("warning: "), "{warning}");
+    assert!(warning.contains("could not be revoked"), "{warning}");
+    assert!(
+        warning.contains("service nexus-flow") && warning.contains("account manufaktio-staging"),
+        "names the item to remove: {warning}"
+    );
+    host.no_key_store.store(false, Ordering::SeqCst);
+    let status = nxs(&host, &base, &base.join("repo"), &["sync", "--status"]);
+    assert_eq!(json(&status)["sign_in"], serde_json::Value::Null, "{}", stdout(&status));
     fs::remove_dir_all(&base).unwrap();
 }

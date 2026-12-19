@@ -494,6 +494,9 @@ impl Host for FakeHost {
     }
 
     fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError> {
+        if self.no_key_store.load(Ordering::SeqCst) {
+            return Err(KeyStoreError("no key store in this test".to_owned()));
+        }
         self.keys.lock().unwrap().remove(stage);
         Ok(())
     }
