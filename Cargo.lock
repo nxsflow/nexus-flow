@@ -1682,6 +1682,7 @@ dependencies = [
  "ncdb-relay-server",
  "nocentraldb",
  "pulldown-cmark",
+ "serde_json",
  "serde_yaml",
  "tokio",
  "toml",

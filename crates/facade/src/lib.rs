@@ -109,6 +109,7 @@ pub use nexus_flow_store::space::{
     DeviceKeys, InitError, InitReport, StorageReason, SyncMode, KEYCHAIN_ADVICE,
 };
 pub use nexus_flow_store::space_kind::{SpaceKind, WrongSpace};
+pub use nexus_flow_store::space_move::{Moved as MovedSpace, Own};
 pub use nexus_flow_store::status::draft::{DraftGoal, DraftOptions, StatusDraft, Template};
 pub use nexus_flow_store::status::health::{Counts, Health, HealthBasis, Verdict};
 pub use nexus_flow_store::status::lines::{

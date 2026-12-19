@@ -207,6 +207,35 @@ impl Config {
         Ok(true)
     }
 
+    /// Writes `new` as the repository space into the root's `nexus-flow.toml` in place of `old`,
+    /// leaving every other byte as it was (RFC 0012, "When the device already holds an account").
+    /// A file that does not name `old` alone as its repository space is left as it was, and refused
+    /// as one that already names a space, which nxs never overwrites.
+    pub fn write_repository(root: &RepoRoot, old: &str, new: &str) -> Result<(), ConfigError> {
+        let file = root.config_file();
+        let error = |problem| ConfigError {
+            file: file.clone(),
+            problem,
+        };
+        let text = fs::read_to_string(&file).map_err(|e| error(io_problem(&e)))?;
+        let config = Self::parse(&text, &file)?;
+        let quote = |s: &str| Value::String(s.to_owned()).to_string();
+        let expected = Config {
+            repository: new.to_owned(),
+            ..config.clone()
+        };
+        let edited = text.replacen(&quote(old), &quote(new), 1);
+        if config.repository != old
+            || text.matches(&quote(old)).count() != 1
+            || Self::parse(&edited, &file).ok() != Some(expected)
+        {
+            return Err(error(Problem::AlreadyNamesSpace {
+                repository: config.repository,
+            }));
+        }
+        fs::write(&file, edited).map_err(|e| error(io_problem(&e)))
+    }
+
     /// Writes `nexus-flow.toml` into `dir`, which must not hold one yet. A file that is already
     /// there is left byte for byte as it was, and the error says whether it names a repository
     /// space.
