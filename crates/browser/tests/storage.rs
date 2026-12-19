@@ -36,3 +36,10 @@ fn a_storage_failure_keeps_the_sdks_message() {
     );
     assert!(lost.message.contains("what the SDK said"));
 }
+
+#[test]
+fn an_account_database_opened_for_pairing_rejects_as_not_for_pairing() {
+    let refused = failure(&Error::Open(InitError::NotForPairing));
+    assert_eq!(refused.kind, "not-for-pairing");
+    assert!(!refused.message.is_empty());
+}
