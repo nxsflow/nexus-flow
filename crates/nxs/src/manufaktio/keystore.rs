@@ -113,26 +113,45 @@ mod tests {
         Error::PlatformFailure("An internal error has occurred.".into())
     }
 
-    /// NXS-576: a key store that fails a read, a write or a removal while it holds the item
-    /// refuses the item to this build; one that does not hold it cannot be reached.
+    fn refused() -> KeyStoreError {
+        KeyStoreError::Refused {
+            stage: "staging".to_owned(),
+        }
+    }
+
+    /// NXS-576: a key store that fails a read, a write or a removal while it is unlocked and
+    /// holds the item refuses the item to this build; one that does not hold it cannot be
+    /// reached.
     #[test]
     fn a_failure_while_the_store_holds_the_item_is_a_refusal() {
         assert_eq!(
-            failed("staging", platform_failure(), || true),
-            KeyStoreError::Refused {
-                stage: "staging".to_owned()
-            }
+            failed("staging", platform_failure(), || Keychain::Holds),
+            refused()
         );
         assert_eq!(
-            failed("staging", Error::NoStorageAccess("refused".into()), || true),
-            KeyStoreError::Refused {
-                stage: "staging".to_owned()
-            }
+            failed("staging", Error::NoStorageAccess("refused".into()), || {
+                Keychain::Holds
+            }),
+            refused()
         );
         assert!(matches!(
-            failed("staging", platform_failure(), || false),
+            failed("staging", platform_failure(), || Keychain::Lacks),
             KeyStoreError::Unreachable(_)
         ));
+    }
+
+    /// NXS-576: a locked keychain is reported as locked, with how to unlock it, and is never
+    /// taken for a refusal.
+    #[test]
+    fn a_locked_keychain_is_reported_as_locked() {
+        let failure = failed("staging", platform_failure(), || Keychain::Locked);
+        match failure {
+            KeyStoreError::Unreachable(reason) => {
+                assert!(reason.contains("locked"), "{reason}");
+                assert!(reason.contains("unlock"), "{reason}");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
