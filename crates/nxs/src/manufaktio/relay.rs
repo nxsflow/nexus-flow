@@ -46,7 +46,7 @@ use super::backend::BackendError;
 use super::session::SessionSignIn;
 use super::session_tokens::SessionSigned;
 use super::tokens::{Bearer, CallError, Signed};
-use super::{Host, Stage};
+use super::{Host, KeyStoreError, Stage};
 
 /// The name of the backend's 409 for an admission of a second account of the person.
 const OTHER_IDENTITY: &str = "RelayAdmissionOtherIdentity";
@@ -182,7 +182,11 @@ impl RelayToken {
         let sign_in = match &answer {
             Ok(_) => Some(SignIn::SignedIn),
             Err(RelayError::SignInRequired(_)) => Some(SignIn::Required),
-            Err(RelayError::KeyStore(_) | RelayError::Unavailable) => None,
+            Err(
+                RelayError::KeyStore(_)
+                | RelayError::KeyStoreAccessDenied(_)
+                | RelayError::Unavailable,
+            ) => None,
         };
         if let Some(sign_in) = sign_in {
             (self.record)(sign_in);
@@ -258,6 +262,9 @@ fn fresh(ends: u64, now: u64) -> bool {
 fn lapse(method: &str, e: CallError) -> RelayError {
     match e {
         CallError::SignInRequired(why) => RelayError::SignInRequired(why),
+        CallError::KeyStore(e @ KeyStoreError::Refused { .. }) => {
+            RelayError::KeyStoreAccessDenied(e.to_string())
+        }
         CallError::KeyStore(e) => RelayError::KeyStore(e.to_string()),
         CallError::Backend(BackendError::Status(403, name)) => RelayError::SignInRequired(format!(
             "manufakt.io's backend answered 403 {name} to {method}"

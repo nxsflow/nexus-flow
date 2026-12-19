@@ -406,6 +406,34 @@ fn a_key_store_that_cannot_be_read_fails_the_sync_with_no_key_store_not_sign_in_
     fs::remove_dir_all(&s.base).unwrap();
 }
 
+/// NXS-576: a key store that holds the refresh token but refuses it to this build fails the sync
+/// with `key_store_access_denied`, which names the item, and the sign-in is not recorded as
+/// required.
+#[test]
+fn a_key_store_that_refuses_the_refresh_token_fails_the_sync_with_key_store_access_denied() {
+    let s = signed_in("sync-manufaktio-key-store-refused");
+    s.host.refuses_key_store.store(true, Ordering::SeqCst);
+
+    let out = nxs(&s.host, &s.base, &s.repo, &["sync", "--timeout", "60"]);
+
+    assert_eq!(
+        json(&out)["error"]["kind"],
+        "key_store_access_denied",
+        "{}",
+        stdout(&out)
+    );
+    let msg = message(&out);
+    assert!(
+        msg.contains("service nexus-flow") && msg.contains("account manufaktio-staging"),
+        "{msg}"
+    );
+    assert!(msg.contains("Keychain Access"), "{msg}");
+    s.host.refuses_key_store.store(false, Ordering::SeqCst);
+    let status = nxs(&s.host, &s.base, &s.repo, &["sync", "--status"]);
+    assert_eq!(json(&status)["sign_in"], "signed_in");
+    fs::remove_dir_all(&s.base).unwrap();
+}
+
 #[test]
 fn a_backend_that_answers_503_is_tried_again_and_the_sync_times_out_as_usual() {
     let s = signed_in("sync-manufaktio-503");

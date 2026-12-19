@@ -7,39 +7,72 @@ use std::sync::Arc;
 
 use keyring_core::{CredentialStore, Entry, Error};
 
-use super::KeyStoreError;
-
-/// The service of every entry nxs writes.
-const SERVICE: &str = "nexus-flow";
+use super::{key_store_account, KeyStoreError, KEY_STORE_SERVICE};
 
 pub(super) fn get(stage: &str) -> Result<Option<String>, KeyStoreError> {
     match entry(stage)?.get_password() {
         Ok(token) => Ok(Some(token)),
         Err(Error::NoEntry) => Ok(None),
-        Err(e) => Err(failed(e)),
+        Err(e) => Err(failed(stage, e, || holds(stage))),
     }
 }
 
 pub(super) fn set(stage: &str, token: &str) -> Result<(), KeyStoreError> {
-    entry(stage)?.set_password(token).map_err(failed)
+    entry(stage)?
+        .set_password(token)
+        .map_err(|e| failed(stage, e, || holds(stage)))
 }
 
 pub(super) fn delete(stage: &str) -> Result<(), KeyStoreError> {
     match entry(stage)?.delete_credential() {
         Ok(()) | Err(Error::NoEntry) => Ok(()),
-        Err(e) => Err(failed(e)),
+        Err(e) => Err(failed(stage, e, || holds(stage))),
     }
 }
 
 fn entry(stage: &str) -> Result<Entry, KeyStoreError> {
     store()
-        .map_err(failed)?
-        .build(SERVICE, &format!("manufaktio-{stage}"), None)
-        .map_err(failed)
+        .map_err(unreachable)?
+        .build(KEY_STORE_SERVICE, &key_store_account(stage), None)
+        .map_err(unreachable)
 }
 
-fn failed(e: Error) -> KeyStoreError {
-    KeyStoreError(e.to_string())
+/// What a read, a write or a removal of the item of `stage` that failed with `e` means (NXS-576):
+/// a key store that failed it while it holds the item, which `held` asks only after a failure of
+/// the platform's own, refuses the item to this build; any other failure is a key store that
+/// cannot be reached.
+fn failed(stage: &str, e: Error, held: impl FnOnce() -> bool) -> KeyStoreError {
+    let platform = matches!(e, Error::PlatformFailure(_) | Error::NoStorageAccess(_));
+    match platform && held() {
+        true => KeyStoreError::Refused {
+            stage: stage.to_owned(),
+        },
+        false => unreachable(e),
+    }
+}
+
+fn unreachable(e: Error) -> KeyStoreError {
+    KeyStoreError::Unreachable(e.to_string())
+}
+
+/// Whether the macOS keychain holds the item of `stage`, found by its attributes alone, which
+/// never reads the token. Elsewhere a key store that fails is taken as one that cannot be
+/// reached: the Secret Service shows the items of a locked collection, which is no refusal.
+#[cfg(target_os = "macos")]
+fn holds(stage: &str) -> bool {
+    let account = key_store_account(stage);
+    let spec = std::collections::HashMap::from([
+        ("service", KEY_STORE_SERVICE),
+        ("user", account.as_str()),
+    ]);
+    store()
+        .and_then(|store| store.search(&spec))
+        .is_ok_and(|found| !found.is_empty())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn holds(_stage: &str) -> bool {
+    false
 }
 
 #[cfg(target_os = "macos")]
@@ -70,4 +103,46 @@ fn store() -> Result<Arc<CredentialStore>, Error> {
 )))]
 fn store() -> Result<Arc<CredentialStore>, Error> {
     Err(Error::NoDefaultStore)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn platform_failure() -> Error {
+        Error::PlatformFailure("An internal error has occurred.".into())
+    }
+
+    /// NXS-576: a key store that fails a read, a write or a removal while it holds the item
+    /// refuses the item to this build; one that does not hold it cannot be reached.
+    #[test]
+    fn a_failure_while_the_store_holds_the_item_is_a_refusal() {
+        assert_eq!(
+            failed("staging", platform_failure(), || true),
+            KeyStoreError::Refused {
+                stage: "staging".to_owned()
+            }
+        );
+        assert_eq!(
+            failed("staging", Error::NoStorageAccess("refused".into()), || true),
+            KeyStoreError::Refused {
+                stage: "staging".to_owned()
+            }
+        );
+        assert!(matches!(
+            failed("staging", platform_failure(), || false),
+            KeyStoreError::Unreachable(_)
+        ));
+    }
+
+    #[test]
+    fn a_store_that_is_not_there_is_never_asked_for_the_item() {
+        let failure = failed("staging", Error::NoDefaultStore, || {
+            panic!("the store is not searched")
+        });
+        assert!(
+            matches!(failure, KeyStoreError::Unreachable(_)),
+            "{failure:?}"
+        );
+    }
 }
