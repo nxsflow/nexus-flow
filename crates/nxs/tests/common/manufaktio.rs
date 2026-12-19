@@ -246,6 +246,9 @@ pub struct FakeHost {
     pub opened: Mutex<Vec<String>>,
     /// Whether the key store cannot be reached; a test may set it after the sign-in.
     pub no_key_store: AtomicBool,
+    /// The key store holds the refresh token but refuses it to this build, as a macOS keychain
+    /// refuses an item a build with another signature stored (NXS-576).
+    pub refuses_key_store: AtomicBool,
     /// The host's clock: it moves only when `nxs` sleeps.
     pub clock: Mutex<SystemTime>,
     /// Every sleep `nxs` asked for.
@@ -327,6 +330,7 @@ impl FakeHost {
             keys: Mutex::new(BTreeMap::new()),
             opened: Mutex::new(Vec::new()),
             no_key_store: AtomicBool::new(false),
+            refuses_key_store: AtomicBool::new(false),
             clock: Mutex::new(SystemTime::now()),
             sleeps: Mutex::new(Vec::new()),
             offered: Mutex::new(vec!["staging".to_owned(), "prod".to_owned()]),
@@ -476,15 +480,29 @@ impl Host for FakeHost {
     }
 
     fn refresh_token(&self, stage: &str) -> Result<Option<String>, KeyStoreError> {
+        if self.refuses_key_store.load(Ordering::SeqCst) {
+            return Err(KeyStoreError::Refused {
+                stage: stage.to_owned(),
+            });
+        }
         if self.no_key_store.load(Ordering::SeqCst) {
-            return Err(KeyStoreError("no key store in this test".to_owned()));
+            return Err(KeyStoreError::Unreachable(
+                "no key store in this test".to_owned(),
+            ));
         }
         Ok(self.keys.lock().unwrap().get(stage).cloned())
     }
 
     fn keep_refresh_token(&self, stage: &str, token: &str) -> Result<(), KeyStoreError> {
+        if self.refuses_key_store.load(Ordering::SeqCst) {
+            return Err(KeyStoreError::Refused {
+                stage: stage.to_owned(),
+            });
+        }
         if self.no_key_store.load(Ordering::SeqCst) {
-            return Err(KeyStoreError("no key store in this test".to_owned()));
+            return Err(KeyStoreError::Unreachable(
+                "no key store in this test".to_owned(),
+            ));
         }
         self.keys
             .lock()
@@ -494,8 +512,15 @@ impl Host for FakeHost {
     }
 
     fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError> {
+        if self.refuses_key_store.load(Ordering::SeqCst) {
+            return Err(KeyStoreError::Refused {
+                stage: stage.to_owned(),
+            });
+        }
         if self.no_key_store.load(Ordering::SeqCst) {
-            return Err(KeyStoreError("no key store in this test".to_owned()));
+            return Err(KeyStoreError::Unreachable(
+                "no key store in this test".to_owned(),
+            ));
         }
         self.keys.lock().unwrap().remove(stage);
         Ok(())

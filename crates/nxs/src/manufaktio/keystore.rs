@@ -68,3 +68,45 @@ fn store() -> Result<Arc<CredentialStore>, Error> {
 fn store() -> Result<Arc<CredentialStore>, Error> {
     Err(Error::NoDefaultStore)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn platform_failure() -> Error {
+        Error::PlatformFailure("An internal error has occurred.".into())
+    }
+
+    /// NXS-576: a key store that fails a read, a write or a removal while it holds the item
+    /// refuses the item to this build; one that does not hold it cannot be reached.
+    #[test]
+    fn a_failure_while_the_store_holds_the_item_is_a_refusal() {
+        assert_eq!(
+            failed("staging", platform_failure(), || true),
+            KeyStoreError::Refused {
+                stage: "staging".to_owned()
+            }
+        );
+        assert_eq!(
+            failed("staging", Error::NoStorageAccess("refused".into()), || true),
+            KeyStoreError::Refused {
+                stage: "staging".to_owned()
+            }
+        );
+        assert!(matches!(
+            failed("staging", platform_failure(), || false),
+            KeyStoreError::Unreachable(_)
+        ));
+    }
+
+    #[test]
+    fn a_store_that_is_not_there_is_never_asked_for_the_item() {
+        let failure = failed("staging", Error::NoDefaultStore, || {
+            panic!("the store is not searched")
+        });
+        assert!(
+            matches!(failure, KeyStoreError::Unreachable(_)),
+            "{failure:?}"
+        );
+    }
+}

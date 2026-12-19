@@ -145,3 +145,29 @@ fn sign_out_clears_the_sign_in_when_the_key_store_cannot_be_reached() {
     );
     fs::remove_dir_all(&base).unwrap();
 }
+
+/// NXS-576: a key store that refuses the refresh token to this build does not leave the device
+/// signed in either.
+#[test]
+fn sign_out_clears_the_sign_in_when_the_key_store_refuses_the_refresh_token() {
+    let base = scratch("sign-out-refused");
+    let fake = Manufaktio::start(Known::Unknown);
+    let host = signed_in(&base, &fake);
+    host.refuses_key_store.store(true, Ordering::SeqCst);
+
+    let out = nxs(&host, &base, &base.join("repo"), &["sign-out"]);
+
+    assert_eq!(out.code, 0, "{} {}", stdout(&out), stderr(&out));
+    assert_eq!(json(&out), serde_json::json!({"stage": "staging"}));
+    assert!(fake.state.lock().unwrap().revoked.is_empty());
+    assert!(!device_toml(&base).contains("manufaktio"));
+    let warning = stderr(&out);
+    assert_eq!(warning.lines().count(), 1, "one line: {warning}");
+    assert!(
+        warning.contains("could not be revoked")
+            && warning.contains("service nexus-flow")
+            && warning.contains("account manufaktio-staging"),
+        "{warning}"
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
