@@ -25,7 +25,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use clap::Args;
-use nexus_flow_facade::{set_manufaktio, DataDirError, Engine, Options};
+use nexus_flow_facade::{set_manufaktio, DataDirError, Engine, Options, Own};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -96,8 +96,11 @@ pub fn run(
             let stage = chosen(dir, &host, args.stage.as_deref())?;
             let options = options()?;
             let opener = Arc::clone(&host);
+            // `nxs sign-in` moves no space, so the page creates no account for it (RFC 0012).
             let (signed_in, callback, _) =
-                through_connect(host, &options, stage, move |url| open(&*opener, url))?;
+                through_connect(host, &options, stage, Own::Kept, move |url| {
+                    open(&*opener, url)
+                })?;
             callback.page("You are signed in to manufakt.io. You can close this tab.");
             Ok(Printed::Device(signed_in))
         }
@@ -187,19 +190,20 @@ impl Render for SignedIn {
 }
 
 /// Signs the device in to `stage` through a run of manufakt.io's connect page (RFC 0012, "Leg 1:
-/// the sign-in"): `hand_off` gets the connect URL, to open or to show, and the browser comes back
-/// to the run's loopback. Settles the account, keeps the refresh token and records the stage, and
-/// gives the callback, still open, for the caller to answer, with the run, whose loopback still
-/// listens.
+/// the sign-in"): `hand_off` gets the connect URL, whose `own` says what the device's account
+/// holds, to open or to show, and the browser comes back to the run's loopback. Settles the
+/// account, keeps the refresh token and records the stage, and gives the callback, still open, for
+/// the caller to answer, with the run, whose loopback still listens.
 pub(crate) fn through_connect(
     host: Arc<dyn Host>,
     options: &Options,
     stage: Stage,
+    own: Own,
     hand_off: impl FnOnce(&str) -> Result<(), CliError>,
 ) -> Result<(SignedIn, Callback, Run), CliError> {
     let endpoints = broker::discover(&stage).map_err(broker_error)?;
     let run = Run::new().map_err(broker_error)?;
-    hand_off(&run.url(&stage, &host.host_name()))?;
+    hand_off(&run.url(&stage, &host.host_name(), own.as_str()))?;
     let (tokens, callback) = run
         .signed_in(&stage, &endpoints, connect::WAIT)
         .map_err(broker_error)?;

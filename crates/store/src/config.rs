@@ -60,9 +60,6 @@ pub enum Problem {
     AlreadyNamesSpace { repository: String },
     /// Writing found a file that names no repository space.
     AlreadyExists,
-    /// A move of the repository space found the file naming another space than the one moved,
-    /// or naming it more than once (RFC 0012, NXS-538).
-    NotTheMovedSpace { repository: String },
     /// The file could not be read or written.
     Io {
         kind: io::ErrorKind,
@@ -90,10 +87,6 @@ impl fmt::Display for Problem {
                 "already names the repository space {repository}; nxs never overwrites it"
             ),
             Problem::AlreadyExists => write!(f, "already exists; nxs never overwrites it"),
-            Problem::NotTheMovedSpace { repository } => write!(
-                f,
-                "names the repository space {repository}, not only the space nxs moved; nxs left it as it was"
-            ),
             Problem::Io { message, .. } => f.write_str(message),
         }
     }
@@ -216,7 +209,8 @@ impl Config {
 
     /// Writes `new` as the repository space into the root's `nexus-flow.toml` in place of `old`,
     /// leaving every other byte as it was (RFC 0012, "When the device already holds an account").
-    /// A file that does not name `old` as its repository space is left as it was, and refused.
+    /// A file that does not name `old` alone as its repository space is left as it was, and refused
+    /// as one that already names a space, which nxs never overwrites.
     pub fn write_repository(root: &RepoRoot, old: &str, new: &str) -> Result<(), ConfigError> {
         let file = root.config_file();
         let error = |problem| ConfigError {
@@ -235,7 +229,7 @@ impl Config {
             || text.matches(&quote(old)).count() != 1
             || Self::parse(&edited, &file).ok() != Some(expected)
         {
-            return Err(error(Problem::NotTheMovedSpace {
+            return Err(error(Problem::AlreadyNamesSpace {
                 repository: config.repository,
             }));
         }

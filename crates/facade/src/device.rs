@@ -6,10 +6,10 @@
 use std::path::Path;
 
 use nexus_flow_store::device_account;
-use nexus_flow_store::space_move::{self, Moved, Own};
 #[cfg(not(target_arch = "wasm32"))]
 use nexus_flow_store::device_join::RelayWait;
 use nexus_flow_store::device_join::{self, DevicePaired, Joining};
+use nexus_flow_store::space_move::{self, Moved, Own};
 
 use crate::engine::{Engine, Error, Options};
 
@@ -92,6 +92,14 @@ impl Engine {
     /// how many it wrote.
     pub async fn device_write_own_records(&self) -> Result<usize, Error> {
         Ok(device_join::write_own_records(&self.opened).await?)
+    }
+
+    /// Writes the records of the other devices of this device's account in the spaces where this
+    /// device holds a role and they hold none, with that role: the devices NoCentralDB adds to a
+    /// space this device created, such as the repository space it moved into the account (RFC
+    /// 0012, "When the device already holds an account"); how many it wrote.
+    pub async fn device_write_account_records(&self) -> Result<usize, Error> {
+        Ok(device_join::write_account_records(&self.opened).await?)
     }
 
     /// The identity of the account this device's database holds, in the data directory and with

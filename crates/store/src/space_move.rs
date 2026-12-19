@@ -10,9 +10,10 @@
 //!   its kind marker and the device's own `owner` record. The connect page and `nxs` both go by
 //!   it, and `nxs` asks it again before it moves anything.
 //! - [`move_into_account`] runs once the device was paired beside its old account (`device-<n>/`):
-//!   it creates the repository space again under the person's account, as `nxs init` does, writes
-//!   the records of the account's other devices there with the device's own role, and writes the
-//!   new id into `nexus-flow.toml` in place of the old one. The old database stays on the device,
+//!   it creates the repository space again under the person's account, as `nxs init` does, and
+//!   writes the new id into `nexus-flow.toml` in place of the old one. NoCentralDB adds the
+//!   account's other devices once the device syncs, and `crate::device_join::write_account_records`
+//!   writes their records then. The old database stays on the device,
 //!   untouched.
 
 use std::collections::BTreeSet;
@@ -61,6 +62,8 @@ impl Own {
 pub struct Moved {
     pub old: String,
     pub new: String,
+    /// The name of the repository's root folder, by which the terminal names the space.
+    pub name: String,
 }
 
 /// Whether every space of the account the device's database holds is fresh, for the repository
@@ -180,9 +183,8 @@ fn indexes() -> Vec<(String, Vec<String>)> {
 
 /// Creates the repository space of the repository at or above `dir` again, in the device's
 /// database as it is now, the one paired into the person's account, in the same way `nxs init`
-/// does: its kind marker and the device's `owner` record, and the records of the account's other
-/// devices NoCentralDB added, with the same role. Then writes the new id into `nexus-flow.toml` in
-/// place of the old one.
+/// does: its kind marker and the device's `owner` record. Then writes the new id into
+/// `nexus-flow.toml` in place of the old one.
 pub async fn move_into_account(
     dir: &Path,
     data: &DataDir,
@@ -198,10 +200,12 @@ pub async fn move_into_account(
         message: e.to_string(),
     };
     members::write_owner(&opened, &id).await.map_err(database)?;
-    members::write_others(&opened, &id)
-        .await
-        .map_err(database)?;
     let new = id.0.to_string();
     Config::write_repository(&root, &old, &new)?;
-    Ok(Moved { old, new })
+    let name = root
+        .path()
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(Moved { old, new, name })
 }
