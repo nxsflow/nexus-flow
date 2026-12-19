@@ -1,6 +1,6 @@
 //! The browser creates the account (NXS-572; RFC 0012, "When the browser creates the account"):
-//! a database the browser opens with an account of its own holds only its account space, and its
-//! one sync without a space (`all_caught_up`, which `engine.sync()` without `spaceId` runs)
+//! a database the browser opens with an account of its own holds no space yet (NoCentralDB creates
+//! its account space when it first pairs another device), and its one sync without a space (`all_caught_up`, which `engine.sync()` without `spaceId` runs)
 //! connects to the relay and resolves. Afterwards another device pairs into that account through
 //! the relay: its wait finds the account's mailbox, and the browser's database pairs it. Natively,
 //! in memory, against NoCentralDB's in-process test relay, whose allowlist stands in for the

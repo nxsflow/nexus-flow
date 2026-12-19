@@ -1,7 +1,8 @@
 //! The kinds a persistent open rejects with (NXS-522), tested natively: a page tells a browser
 //! without OPFS (`storage-unavailable`), a database another tab holds or whose storage failed
 //! (`storage-failed`), and one whose files the browser dropped while it kept the keys
-//! (`storage-lost`), each from the others.
+//! (`storage-lost`), each from the others; and an account database `openForPairing` refuses
+//! (`not-for-pairing`, NXS-579).
 
 use nexus_flow_browser::failure;
 use nexus_flow_facade::{Error, InitError, StorageReason};
@@ -35,4 +36,11 @@ fn a_storage_failure_keeps_the_sdks_message() {
         json!({ "kind": "storage-lost", "message": lost.message })
     );
     assert!(lost.message.contains("what the SDK said"));
+}
+
+#[test]
+fn an_account_database_opened_for_pairing_rejects_as_not_for_pairing() {
+    let refused = failure(&Error::Open(InitError::NotForPairing));
+    assert_eq!(refused.kind, "not-for-pairing");
+    assert!(!refused.message.is_empty());
 }

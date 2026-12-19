@@ -389,6 +389,8 @@ pub struct Failure {
     /// a private window of Firefox or Safari, `storage-failed` when the database's storage failed,
     /// most often because another tab holds it, and `storage-lost` when the browser dropped its
     /// files while it kept its keys, so the device must be paired again under a new name;
+    /// for `openForPairing` (NXS-579), `not-for-pairing` when the database created or recovered
+    /// its account, which `openPersistent` reopens;
     /// for the pairing calls (NXS-535), `not-allowed` when the database does not allow the call,
     /// as a second wait or request while one is open, `pairing-expired` when the wait or request
     /// lapsed or was withdrawn, or the other device no longer waits, `pairing-declined` when a
@@ -414,6 +416,7 @@ pub fn failure(error: &Error) -> Failure {
             StorageReason::Failed => "storage-failed",
             StorageReason::Lost => "storage-lost",
         },
+        Error::Open(InitError::NotForPairing) => "not-for-pairing",
         Error::RelayPairing(pairing) => match pairing {
             PairingError::NotAllowed { .. } => "not-allowed",
             PairingError::Expired => "pairing-expired",

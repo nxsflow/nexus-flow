@@ -105,6 +105,10 @@ pub enum InitError {
     },
     /// The session a command runs as is not running: its folder holds no database and keys.
     NoSession { session: SessionId, folder: PathBuf },
+    /// A database that created or recovered its account was asked to open for pairing
+    /// (NXS-579): it is reopened with the opener that made it, since opened for pairing it would
+    /// create no account space when it first pairs another device. Nothing was changed.
+    NotForPairing,
 }
 
 /// Why a database's storage could not be used (NXS-522), from NoCentralDB's error code.
@@ -175,6 +179,9 @@ impl fmt::Display for InitError {
                 f,
                 "the session {session} is not running: {} holds no session database and keys; check NXS_SESSION or start the session with nxs session start",
                 folder.display()
+            ),
+            InitError::NotForPairing => f.write_str(
+                "this database created or recovered its account, so it is not opened for pairing: reopen it with the opener that made it",
             ),
         }
     }

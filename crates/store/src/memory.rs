@@ -16,6 +16,7 @@
 //! manufakt.io's relay and NoCentralDB's test relay do.
 
 use std::fmt;
+use std::path::Path;
 use std::time::Duration;
 
 use nocentraldb::{Connection, Db, OpenOptions, SpaceModel, SyncStatus};
@@ -108,18 +109,55 @@ pub async fn open(relay: TokenRelay) -> Result<Opened, InitError> {
     Ok(opened::in_memory(db, relay))
 }
 
-/// Opens the database `name` in this browser (NXS-522): on OPFS, with its keys in IndexedDB under
-/// the same name, so a reload opens the same member and the spaces it holds; a name not opened
-/// before is a new database with a fresh member and account. It syncs through `relay` once
-/// [`caught_up`] resumes it, and is open on no space. The SDK opens it in a Dedicated Worker, in
-/// one tab of the origin at a time; a browser without OPFS, storage another tab holds and files
-/// the browser dropped are each an [`InitError::Storage`], and nothing falls back to memory.
-#[cfg(target_arch = "wasm32")]
-pub async fn open_browser(name: &str, relay: TokenRelay) -> Result<Opened, InitError> {
-    let options = relay.options(OpenOptions::new(model::LOCK).browser(name));
-    let db = Db::open(options).await?;
+/// Where a persistent database lives (NXS-579): on OPFS under a name, in this browser, or in a
+/// folder with its keys in a file there, natively, where the seam's tests open the database the
+/// browser opens.
+#[derive(Debug, Clone, Copy)]
+pub enum Place<'a> {
+    /// The database `name` on OPFS, with its keys in IndexedDB under the same name.
+    #[cfg(target_arch = "wasm32")]
+    Browser(&'a str),
+    /// The database in the folder, at `db`, with its keys in `member.keys`.
+    Folder(&'a Path),
+}
+
+impl Place<'_> {
+    /// The options that open the database here.
+    pub(crate) fn options(self) -> OpenOptions {
+        let options = OpenOptions::new(model::LOCK);
+        match self {
+            #[cfg(target_arch = "wasm32")]
+            Place::Browser(name) => options.browser(name),
+            Place::Folder(folder) => options
+                .path(folder.join("db"))
+                .key_file(folder.join("member.keys")),
+        }
+    }
+}
+
+/// Opens the database at `place`, the one opener that reopens a persistent database of either
+/// kind (NXS-579). A database not opened before is new, with a fresh member and an account of its
+/// own, whose first device it is; it creates its account space when it first pairs another
+/// device. A database opened before is reopened as it is: an account database with its account,
+/// its account space and its recovery code until the person confirmed it; a database
+/// [`crate::memory_pairing::open_persistent`] made with the account it was paired into, or still
+/// waiting to be paired, and either way it creates no account space of its own, since NoCentralDB
+/// keeps beside the log that a paired database joined another device's account, and a waiting
+/// one holds no account key. It syncs through `relay` once [`caught_up`] resumes it, and is open
+/// on no space.
+pub async fn open_persistent(place: Place<'_>, relay: TokenRelay) -> Result<Opened, InitError> {
+    let db = Db::open(relay.options(place.options())).await?;
     db.sync().pause().await;
     Ok(opened::in_memory(db, relay))
+}
+
+/// Opens the database `name` in this browser (NXS-522), [`open_persistent`] on OPFS: a reload
+/// opens the same member and the spaces it holds. The SDK opens it in a Dedicated Worker, in one
+/// tab of the origin at a time; a browser without OPFS, storage another tab holds and files the
+/// browser dropped are each an [`InitError::Storage`], and nothing falls back to memory.
+#[cfg(target_arch = "wasm32")]
+pub async fn open_browser(name: &str, relay: TokenRelay) -> Result<Opened, InitError> {
+    open_persistent(Place::Browser(name), relay).await
 }
 
 /// The invitation of `opened`'s member and its account's fingerprint.
