@@ -96,3 +96,40 @@ fn any_other_existing_file_is_not_overwritten_either() {
 
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_moved_space_replaces_the_old_id_and_leaves_every_other_byte() {
+    let dir = scratch("move");
+    let file = dir.join("nexus-flow.toml");
+    let existing = "# the team's own words\nformat = 1\n\n[space]\nrepository = \"sp_old\"\n\n[git]\nbase = \"develop\"\n";
+    fs::write(&file, existing).unwrap();
+    let root = RepoRoot::find(&dir).unwrap();
+
+    Config::write_repository(&root, "sp_old", "sp_new").expect("the id is replaced");
+
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        existing.replace("sp_old", "sp_new")
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_file_that_names_another_space_than_the_moved_one_is_left_as_it_was() {
+    let dir = scratch("move-other");
+    let file = dir.join("nexus-flow.toml");
+    let existing = "format = 1\n\n[space]\nrepository = \"sp_team\"\n\n[git]\nbase = \"main\"\n";
+    fs::write(&file, existing).unwrap();
+    let root = RepoRoot::find(&dir).unwrap();
+
+    let err = Config::write_repository(&root, "sp_old", "sp_new").unwrap_err();
+
+    assert_eq!(
+        err.problem,
+        Problem::AlreadyNamesSpace {
+            repository: "sp_team".into()
+        }
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), existing);
+    fs::remove_dir_all(&dir).unwrap();
+}

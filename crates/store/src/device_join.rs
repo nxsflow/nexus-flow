@@ -409,6 +409,13 @@ pub async fn write_own_records(opened: &Opened) -> Result<usize, DeviceJoinError
     members::own::write(opened).await.map_err(database)
 }
 
+/// Writes the records of this device's account's other devices in the spaces where this device
+/// holds a role and they hold no record, with that role (NXS-275): the devices NoCentralDB added
+/// to a space this device created; how many it wrote.
+pub async fn write_account_records(opened: &Opened) -> Result<usize, DeviceJoinError> {
+    members::own::write_account(opened).await.map_err(database)
+}
+
 /// Opens the device database at `database` in `data` as one waiting to be paired: creating it
 /// when `create` allows and there is none, and refusing one that belongs to an account.
 async fn open_waiting(
