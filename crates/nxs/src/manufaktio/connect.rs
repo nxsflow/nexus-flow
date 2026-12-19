@@ -81,8 +81,9 @@ impl Run {
         })
     }
 
-    /// The connect URL of `stage` for this run, naming `nxs` at its version on `host`.
-    pub fn url(&self, stage: &Stage, host: &str) -> String {
+    /// The connect URL of `stage` for this run, naming `nxs` at its version on `host`, and with
+    /// `own` what the device's own account holds (`fresh` or `kept`).
+    pub fn url(&self, stage: &Stage, host: &str, own: &str) -> String {
         let fragment = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("v", VERSION)
             .append_pair("state", &self.pkce.state)
@@ -92,6 +93,7 @@ impl Run {
             .append_pair("client", "nxs")
             .append_pair("version", env!("CARGO_PKG_VERSION"))
             .append_pair("host", host)
+            .append_pair("own", own)
             .finish();
         format!("{}#{fragment}", stage.connect)
     }
