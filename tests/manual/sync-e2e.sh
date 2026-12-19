@@ -31,8 +31,10 @@
 #   --minutes  how long the inbox is watched. Default: 20.
 #
 # Environment:
-#   NXS_E2E_AWS_PROFILE      the AWS profile that may invoke email-test-infra's Lambda (default:
-#                            AWS_PROFILE). The inbox stays unwatched without one; the run goes on.
+#   NXS_E2E_AWS_PROFILE      the AWS profile that may invoke email-test-infra's Lambda. Default:
+#                            testmail-infra. The test repository's .envrc exports it as
+#                            AWS_PROFILE. When it is not signed in, the script runs
+#                            `aws sso login` for it.
 #   NXS_E2E_EMAIL_RETRIEVER  the Lambda's name or ARN. Default: found in eu-west-1 by the name
 #                            email-retriever.
 #   NXS_E2E_RELEASES         where releases are unpacked. Default: ~/.nxs-e2e/releases.
@@ -148,6 +150,7 @@ step_ok "$("$bin/nxs" -V)"
 # --- 2. The test repository -----------------------------------------------------------------
 
 say "2/6 The test repository"
+profile="${NXS_E2E_AWS_PROFILE:-testmail-infra}"
 repo="$dir/repo"
 data="$dir/data"
 mkdir -p "$repo" "$data"
@@ -156,6 +159,7 @@ cat >"$repo/.envrc" <<EOF
 # Written by tests/manual/sync-e2e.sh, run $run.
 PATH_add "$bin"
 export NXS_DATA_DIR="$data"
+export AWS_PROFILE="$profile"
 EOF
 direnv allow "$repo"
 in_repo() { (cd "$repo" && direnv exec "$repo" "$@"); }
@@ -189,21 +193,29 @@ fi
 # --- 4. The inbox ---------------------------------------------------------------------------
 
 say "4/6 The inbox $address"
-profile="${NXS_E2E_AWS_PROFILE:-${AWS_PROFILE:-}}"
 retriever="${NXS_E2E_EMAIL_RETRIEVER:-}"
 watcher=""
-aws_() { if [ -n "$profile" ]; then aws --profile "$profile" "$@"; else aws "$@"; fi; }
+aws_() { aws --profile "$profile" "$@"; }
 
 if ! command -v aws >/dev/null 2>&1; then
 	printf '  ! no aws CLI: the inbox is not watched. Read the mail at https://%s instead.\n' "$MAIL_DOMAIN"
 else
+	if ! aws_ sts get-caller-identity >/dev/null 2>&1; then
+		printf '  AWS profile "%s" is not signed in: running aws sso login\n' "$profile"
+		aws sso login --profile "$profile" || true
+	fi
+	if aws_ sts get-caller-identity >/dev/null 2>&1; then
+		step_ok "AWS profile $profile is signed in"
+	else
+		printf '  ! AWS profile "%s" still cannot sign in\n' "$profile"
+	fi
 	if [ -z "$retriever" ]; then
 		retriever="$(aws_ lambda list-functions --region "$MAIL_REGION" \
 			--query "Functions[?contains(FunctionName, 'email-retriever') || contains(FunctionName, 'emailretriever')].FunctionName | [0]" \
 			--output text 2>/dev/null || true)"
 	fi
 	if [ -z "$retriever" ] || [ "$retriever" = "None" ]; then
-		printf '  ! no email-retriever Lambda found in %s with profile "%s":\n' "$MAIL_REGION" "${profile:-default}"
+		printf '  ! no email-retriever Lambda found in %s with profile "%s":\n' "$MAIL_REGION" "$profile"
 		printf '    set NXS_E2E_AWS_PROFILE or NXS_E2E_EMAIL_RETRIEVER. Read the mail at https://%s instead.\n' "$MAIL_DOMAIN"
 		retriever=""
 	fi
