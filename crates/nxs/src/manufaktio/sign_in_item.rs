@@ -6,9 +6,10 @@
 //! to the same stage so keeps its own refresh token, and the default one keeps the name it always
 //! had.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use nexus_flow_facade::{DataDir, Platform};
+use sha2::{Digest, Sha256};
 
 /// The service of every key store item nxs writes (RFC 0001, "Public surfaces this RFC brings").
 pub const KEY_STORE_SERVICE: &str = "nexus-flow";
@@ -36,10 +37,19 @@ impl SignInItem {
     /// The item of the sign-in of the data directory `data` to `stage`, where `default` is the
     /// platform's default data directory, if there is one.
     pub fn beside(stage: &str, data: &DataDir, default: Option<&DataDir>) -> SignInItem {
-        let _ = (data, default);
+        let path = canonical(data.root());
+        let is_default = default.is_some_and(|default| canonical(default.root()) == path);
+        let account = match is_default {
+            true => format!("manufaktio-{stage}"),
+            false => {
+                let digest = Sha256::digest(path.to_string_lossy().as_bytes());
+                let hash: String = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
+                format!("manufaktio-{stage}-{hash}")
+            }
+        };
         SignInItem {
             stage: stage.to_owned(),
-            account: format!("manufaktio-{stage}"),
+            account,
         }
     }
 
@@ -54,9 +64,31 @@ impl SignInItem {
     }
 }
 
-#[allow(dead_code)]
+/// `path` with its deepest existing ancestor resolved by the file system and the rest of it
+/// resolved by its names, so a directory has the same canonical path before it exists and after.
 fn canonical(path: &Path) -> PathBuf {
-    path.to_path_buf()
+    let components: Vec<Component> = path.components().collect();
+    let (resolved, rest) = (1..=components.len())
+        .rev()
+        .find_map(|n| {
+            let prefix: PathBuf = components[..n].iter().collect();
+            prefix.canonicalize().ok().map(|resolved| (resolved, n))
+        })
+        .unwrap_or_default();
+    let mut lexical = PathBuf::new();
+    for component in resolved
+        .components()
+        .chain(components[rest..].iter().copied())
+    {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                lexical.pop();
+            }
+            other => lexical.push(other),
+        }
+    }
+    lexical
 }
 
 #[cfg(test)]

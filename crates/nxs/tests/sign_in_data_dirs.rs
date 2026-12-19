@@ -19,6 +19,7 @@ use common::{json, options, scratch, stderr, stdout};
 use manufaktio::{FakeHost, Known, Manufaktio};
 use nexus_flow_facade::testing::gate::Gate;
 use nexus_flow_facade::testing::relay::Relay;
+use nxs::manufaktio::SignInItem;
 use nxs::Outcome;
 
 /// Runs `nxs <args>` in `dir` with `host`, with the data directory `data`.
@@ -124,5 +125,31 @@ fn sign_out_in_one_data_directory_leaves_the_other_signed_in() {
     assert_eq!(kept(&d.host), BTreeSet::from([two]));
     let status = nxs(&d.host, &d.two, &d.repo, &["sync", "--status"]);
     assert_eq!(json(&status)["sign_in"], "signed_in", "{}", stdout(&status));
+    fs::remove_dir_all(&d.base).unwrap();
+}
+
+/// The warning of a sign-out whose key store refuses the refresh token names the item of the
+/// data directory it ran in, not the stage's alone.
+#[test]
+fn sign_out_names_the_key_store_item_of_its_own_data_directory() {
+    let d = TwoDirs::new("sign-in-data-dirs-warning");
+    d.sign_in(&d.two);
+    d.host
+        .refuses_key_store
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let out = nxs(&d.host, &d.two, &d.repo, &["sign-out"]);
+
+    assert_eq!(out.code, 0, "{} {}", stdout(&out), stderr(&out));
+    let item = SignInItem::of("staging", &options(&d.two).data);
+    assert!(
+        item.account().starts_with("manufaktio-staging-"),
+        "{item:?}"
+    );
+    let warning = stderr(&out);
+    assert!(
+        warning.contains(&format!("account {} ", item.account())),
+        "{warning}"
+    );
     fs::remove_dir_all(&d.base).unwrap();
 }

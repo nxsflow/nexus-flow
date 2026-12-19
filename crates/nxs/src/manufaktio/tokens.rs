@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::backend::{self, BackendError};
 use super::broker::{self, BrokerError, Endpoints};
-use super::{Host, KeyStoreError, Stage};
+use super::{Host, KeyStoreError, SignInItem, Stage};
 
 /// Why a signed-in call could not be made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,31 +63,37 @@ impl Bearer for Signed {
 pub struct Signed {
     host: Arc<dyn Host>,
     stage: Stage,
+    /// The key store item that holds the sign-in's refresh token.
+    item: SignInItem,
     endpoints: Mutex<Option<Endpoints>>,
     access: Mutex<Option<String>>,
 }
 
 impl Signed {
-    /// The sign-in to `stage`, with no access token yet: the first call renews one.
-    pub fn new(host: Arc<dyn Host>, stage: Stage) -> Signed {
+    /// The sign-in to `stage` whose refresh token `item` holds, with no access token yet: the
+    /// first call renews one.
+    pub fn new(host: Arc<dyn Host>, stage: Stage, item: SignInItem) -> Signed {
         Signed {
             host,
             stage,
+            item,
             endpoints: Mutex::new(None),
             access: Mutex::new(None),
         }
     }
 
-    /// The sign-in just made, holding its access token.
+    /// The sign-in just made, whose refresh token goes into `item`, holding its access token.
     pub fn signed_in(
         host: Arc<dyn Host>,
         stage: Stage,
+        item: SignInItem,
         endpoints: Endpoints,
         access: String,
     ) -> Signed {
         Signed {
             host,
             stage,
+            item,
             endpoints: Mutex::new(Some(endpoints)),
             access: Mutex::new(Some(access)),
         }
@@ -95,6 +101,11 @@ impl Signed {
 
     pub fn stage(&self) -> &Stage {
         &self.stage
+    }
+
+    /// The key store item that holds the sign-in's refresh token.
+    pub fn item(&self) -> &SignInItem {
+        &self.item
     }
 
     /// Calls `method` at the backend, renewing the access token once on a 401.
@@ -121,7 +132,7 @@ impl Signed {
     fn renew(&self) -> Result<String, CallError> {
         let refresh = self
             .host
-            .refresh_token(&self.stage.name)
+            .refresh_token(&self.item)
             .map_err(CallError::KeyStore)?
             .ok_or_else(|| {
                 CallError::SignInRequired(format!(
@@ -138,7 +149,7 @@ impl Signed {
         })?;
         if let Some(rotated) = tokens.refresh_token.as_deref().filter(|r| *r != refresh) {
             self.host
-                .keep_refresh_token(&self.stage.name, rotated)
+                .keep_refresh_token(&self.item, rotated)
                 .map_err(CallError::KeyStore)?;
         }
         *self.access.lock().unwrap() = Some(tokens.access_token.clone());

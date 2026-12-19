@@ -35,7 +35,7 @@ use crate::error::{CliError, Kind};
 use crate::manufaktio::broker::{self, BrokerError};
 use crate::manufaktio::connect::{self, Callback, Run};
 use crate::manufaktio::tokens::{CallError, Signed};
-use crate::manufaktio::{Host, Stage};
+use crate::manufaktio::{Host, SignInItem, Stage};
 use crate::output::Render;
 
 /// The flags of `nxs sign-in`.
@@ -212,6 +212,7 @@ pub(crate) fn through_connect(
     let signed = Signed::signed_in(
         Arc::clone(&host),
         stage.clone(),
+        SignInItem::of(&stage.name, &options.data),
         endpoints,
         tokens.access_token,
     );
@@ -238,7 +239,7 @@ fn settle(
         .call("relayApi.accountIdentity", &[])
         .map_err(unreadable)
         .and_then(|answer| known(&answer))?;
-    host.keep_refresh_token(&stage.name, refresh)
+    host.keep_refresh_token(signed.item(), refresh)
         .map_err(CliError::from)?;
     let own = block_on(Engine::device_account_with(options.clone()))?;
     let (account, left_behind) = match (&known, &own) {
