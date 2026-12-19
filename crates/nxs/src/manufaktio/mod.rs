@@ -26,6 +26,7 @@ pub mod relay;
 pub mod ring;
 pub mod session;
 pub mod session_tokens;
+pub mod sign_in_item;
 pub mod tokens;
 
 /// The values of one manufakt.io stage (RFC 0001, "Sync", the table of stages).
