@@ -27,7 +27,7 @@ reach.
 which key store item to remove (service `nexus-flow`, account `manufaktio-<stage>`), and removes the
 sign-in, so the next `nxs sync` offers the setup again. When the keychain holds that item but
 refuses it, `nxs sign-in` and `nxs sync` print `key_store_access_denied`, name the item, and say to
-allow `nxs` to use it in Keychain Access or to run a signed release, as for the device keys. The
+allow `nxs` to use it in Keychain Access or to run a signed release, as for the device keys. A locked keychain still prints `no_key_store`, and says to unlock it. The
 `no_key_store` hint now gives that advice too, before the steps for a cloud session. For an
 embedder of `nexus-flow-facade`, `SyncError` and `RelayError` gain the variant
 `KeyStoreAccessDenied`, and `KEYCHAIN_ADVICE` holds the advice; an exhaustive match on either enum
