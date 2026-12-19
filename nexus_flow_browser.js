@@ -30,6 +30,30 @@ export class BrowserEngine {
         return ret;
     }
     /**
+     * Whether every word is this database's account fingerprint word at its position, counted
+     * from 1, ignoring case and the spaces around it: the check on the device the person already
+     * uses, after another device paired into the account (NXS-540). The positions come from the
+     * other device, drawn at random for this check. Resolves with `false` while the database
+     * holds no account. Fewer than three words, a position given twice, one outside 1 to 32, or
+     * anything but a list of `{ position, word }` rejects with `invalid`; the answer never says
+     * which word did not match.
+     * @param {FingerprintWord[]} words
+     * @returns {Promise<boolean>}
+     */
+    fingerprintWordsMatch(words) {
+        const ret = wasm.browserengine_fingerprintWordsMatch(this.__wbg_ptr, words);
+        return ret;
+    }
+    /**
+     * The fingerprint of this database's account as its 32 words, in order (NXS-540); `null`
+     * while a database opened for pairing waits to be paired.
+     * @returns {Promise<string[] | null>}
+     */
+    fingerprintWords() {
+        const ret = wasm.browserengine_fingerprintWords(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * Hands this database's invitation to `nxs` on the loopback, signed under the run's `mac`,
      * and resolves with the loopback's answer once the pairing ended. Rejects with
      * `loopback-blocked` when the browser blocked the request or the person denied the
@@ -73,7 +97,7 @@ export class BrowserEngine {
     /**
      * Pairs the device whose invitation is `invitation`, which waits for an answer from this
      * database's account, and sends it the answer through the relay; resolves with its member
-     * id, 64 hex digits. NoCentralDB adds it as admin wherever this device is admin. A device
+     * id, 64 hex digits. It works on the account's own database, the one `openPersistent` opens. NoCentralDB adds it as admin wherever this device is admin. A device
      * that no longer waits rejects with `pairing-expired`, a text that is no invitation with
      * `invalid`, and a database that holds no account key with `not-allowed`.
      * @param {PairThroughRelayOptions} options
@@ -92,6 +116,15 @@ export class BrowserEngine {
      */
     pairingRequests(options) {
         const ret = wasm.browserengine_pairingRequests(this.__wbg_ptr, options);
+        return ret;
+    }
+    /**
+     * The recovery code of the account this database created, while the person has not
+     * confirmed they stored it; `null` after, and for a database opened for pairing.
+     * @returns {Promise<RecoveryCode | null>}
+     */
+    recoveryCode() {
+        const ret = wasm.browserengine_recoveryCode(this.__wbg_ptr);
         return ret;
     }
     /**
@@ -489,9 +522,64 @@ export class PairingWait {
 if (Symbol.dispose) PairingWait.prototype[Symbol.dispose] = PairingWait.prototype.free;
 
 /**
+ * The account's recovery code, from `recoveryCode`, which the engine holds until `close()`.
+ */
+export class RecoveryCode {
+    static __wrap(ptr) {
+        const obj = Object.create(RecoveryCode.prototype);
+        obj.__wbg_ptr = ptr;
+        RecoveryCodeFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        RecoveryCodeFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_recoverycode_free(ptr, 0);
+    }
+    /**
+     * The two positions, counted from 1 and in order, whose words the person types back to
+     * `confirm`. They stay the same for this code; the next `recoveryCode()` picks new ones. None
+     * after `close()`.
+     * @returns {[number, number]}
+     */
+    get challenge() {
+        const ret = wasm.recoverycode_challenge(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Confirms that the person stored the code, with the two words typed back in the order of
+     * `challenge`; letter case and spacing do not matter. When both match, the database forgets
+     * the code, and `recoveryCode()` resolves with `null` from then on. A word that does not
+     * match rejects with `invalid`, and the database keeps the code.
+     * @param {[string, string]} words
+     * @returns {Promise<void>}
+     */
+    confirm(words) {
+        const ret = wasm.recoverycode_confirm(this.__wbg_ptr, words);
+        return ret;
+    }
+    /**
+     * The twelve words, in order, for the person to write down or keep in a password manager;
+     * none after `close()`.
+     * @returns {string[]}
+     */
+    get words() {
+        const ret = wasm.recoverycode_words(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) RecoveryCode.prototype[Symbol.dispose] = RecoveryCode.prototype.free;
+
+/**
  * Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
  * IndexedDB, as `openPersistent` does; a name not opened before draws a member key and holds no
- * account until a device of the person's account paired it. One tab of the origin at a time.
+ * account until a device of the person's account paired it. It reopens only a database it made,
+ * paired or still waiting, never one `openPersistent` made. One tab of the origin at a time.
  * @param {string} name
  * @returns {Promise<BrowserEngine>}
  */
@@ -514,8 +602,9 @@ export function openInMemory() {
 /**
  * Opens the member database `name` in this browser (NXS-522): on OPFS, with its keys in
  * IndexedDB, so a reload opens the same member with the spaces and tickets it holds, and needs
- * no new pairing; a name not opened before is a new database with a fresh identity. One tab of
- * the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or `storage-lost`,
+ * no new pairing; a name not opened before is a new database that creates an account with its
+ * account space, whose first device the browser is. It reopens only a database it made, never
+ * one `openForPairing` made. One tab of the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or `storage-lost`,
  * and never falls back to memory.
  * @param {string} name
  * @returns {Promise<BrowserEngine>}
@@ -1049,6 +1138,10 @@ function __wbg_get_imports() {
             const ret = arg0.readyState;
             return ret;
         },
+        __wbg_recoverycode_new: function(arg0) {
+            const ret = RecoveryCode.__wrap(arg0);
+            return ret;
+        },
         __wbg_removeEntry_81c62dd6ae8e3673: function(arg0, arg1, arg2) {
             const ret = arg0.removeEntry(getStringFromWasm0(arg1, arg2));
             return ret;
@@ -1158,6 +1251,10 @@ function __wbg_get_imports() {
             const ret = arg0.storage;
             return ret;
         },
+        __wbg_stringify_0a0fbf2ef722380a: function() { return handleError(function (arg0) {
+            const ret = JSON.stringify(arg0);
+            return ret;
+        }, arguments); },
         __wbg_subtle_28bc23a1c3440ebf: function(arg0) {
             const ret = arg0.subtle;
             return ret;
@@ -1197,22 +1294,22 @@ function __wbg_get_imports() {
             return ret;
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1370, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1397, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 368, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 442, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 368, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__37);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 442, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__43);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 233, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 302, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_);
             return ret;
         },
@@ -1249,8 +1346,8 @@ function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bin
     wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_(arg0, arg1, arg2);
 }
 
-function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__37(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__37(arg0, arg1, arg2);
+function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__43(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__43(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_(arg0, arg1, arg2) {
@@ -1287,6 +1384,9 @@ const PairingRequestsFinalization = (typeof FinalizationRegistry === 'undefined'
 const PairingWaitFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_pairingwait_free(ptr, 1));
+const RecoveryCodeFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_recoverycode_free(ptr, 1));
 
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();

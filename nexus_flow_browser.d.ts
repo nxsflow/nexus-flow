@@ -34,6 +34,12 @@ export interface PairingOptions extends PairingRelay {
     identity: string;
 }
 
+/** A word of an account fingerprint, typed at its position, counted from 1 (NXS-540). */
+export interface FingerprintWord {
+    position: number;
+    word: string;
+}
+
 /** The options of `pairThroughRelay`. */
 export interface PairThroughRelayOptions extends PairingRelay {
     /** The invitation of the device that waits for this account's answer. */
@@ -203,6 +209,21 @@ export class BrowserEngine {
      */
     close(): Promise<any>;
     /**
+     * Whether every word is this database's account fingerprint word at its position, counted
+     * from 1, ignoring case and the spaces around it: the check on the device the person already
+     * uses, after another device paired into the account (NXS-540). The positions come from the
+     * other device, drawn at random for this check. Resolves with `false` while the database
+     * holds no account. Fewer than three words, a position given twice, one outside 1 to 32, or
+     * anything but a list of `{ position, word }` rejects with `invalid`; the answer never says
+     * which word did not match.
+     */
+    fingerprintWordsMatch(words: FingerprintWord[]): Promise<boolean>;
+    /**
+     * The fingerprint of this database's account as its 32 words, in order (NXS-540); `null`
+     * while a database opened for pairing waits to be paired.
+     */
+    fingerprintWords(): Promise<string[] | null>;
+    /**
      * Hands this database's invitation to `nxs` on the loopback, signed under the run's `mac`,
      * and resolves with the loopback's answer once the pairing ended. Rejects with
      * `loopback-blocked` when the browser blocked the request or the person denied the
@@ -228,7 +249,7 @@ export class BrowserEngine {
     /**
      * Pairs the device whose invitation is `invitation`, which waits for an answer from this
      * database's account, and sends it the answer through the relay; resolves with its member
-     * id, 64 hex digits. NoCentralDB adds it as admin wherever this device is admin. A device
+     * id, 64 hex digits. It works on the account's own database, the one `openPersistent` opens. NoCentralDB adds it as admin wherever this device is admin. A device
      * that no longer waits rejects with `pairing-expired`, a text that is no invitation with
      * `invalid`, and a database that holds no account key with `not-allowed`.
      */
@@ -239,6 +260,11 @@ export class BrowserEngine {
      * key, such as one waiting to be paired, rejects with `not-allowed`.
      */
     pairingRequests(options: PairingRelay): Promise<PairingRequests>;
+    /**
+     * The recovery code of the account this database created, while the person has not
+     * confirmed they stored it; `null` after, and for a database opened for pairing.
+     */
+    recoveryCode(): Promise<RecoveryCode | null>;
     /**
      * Asks the account `identity` to pair this database, opened for pairing, by two typed
      * words: resolves with the request, whose 32 `words` the page shows. It rejects as
@@ -404,9 +430,37 @@ export class PairingWait {
 }
 
 /**
+ * The account's recovery code, from `recoveryCode`, which the engine holds until `close()`.
+ */
+export class RecoveryCode {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Confirms that the person stored the code, with the two words typed back in the order of
+     * `challenge`; letter case and spacing do not matter. When both match, the database forgets
+     * the code, and `recoveryCode()` resolves with `null` from then on. A word that does not
+     * match rejects with `invalid`, and the database keeps the code.
+     */
+    confirm(words: [string, string]): Promise<void>;
+    /**
+     * The two positions, counted from 1 and in order, whose words the person types back to
+     * `confirm`. They stay the same for this code; the next `recoveryCode()` picks new ones. None
+     * after `close()`.
+     */
+    readonly challenge: [number, number];
+    /**
+     * The twelve words, in order, for the person to write down or keep in a password manager;
+     * none after `close()`.
+     */
+    readonly words: string[];
+}
+
+/**
  * Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
  * IndexedDB, as `openPersistent` does; a name not opened before draws a member key and holds no
- * account until a device of the person's account paired it. One tab of the origin at a time.
+ * account until a device of the person's account paired it. It reopens only a database it made,
+ * paired or still waiting, never one `openPersistent` made. One tab of the origin at a time.
  */
 export function openForPairing(name: string): Promise<BrowserEngine>;
 
@@ -418,8 +472,9 @@ export function openInMemory(): Promise<BrowserEngine>;
 /**
  * Opens the member database `name` in this browser (NXS-522): on OPFS, with its keys in
  * IndexedDB, so a reload opens the same member with the spaces and tickets it holds, and needs
- * no new pairing; a name not opened before is a new database with a fresh identity. One tab of
- * the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or `storage-lost`,
+ * no new pairing; a name not opened before is a new database that creates an account with its
+ * account space, whose first device the browser is. It reopens only a database it made, never
+ * one `openForPairing` made. One tab of the origin at a time. Rejects with `storage-unavailable`, `storage-failed` or `storage-lost`,
  * and never falls back to memory.
  */
 export function openPersistent(name: string): Promise<BrowserEngine>;
@@ -433,13 +488,17 @@ export interface InitOutput {
     readonly __wbg_pairingrequest_free: (a: number, b: number) => void;
     readonly __wbg_pairingrequests_free: (a: number, b: number) => void;
     readonly __wbg_pairingwait_free: (a: number, b: number) => void;
+    readonly __wbg_recoverycode_free: (a: number, b: number) => void;
     readonly browserengine_close: (a: number) => any;
+    readonly browserengine_fingerprintWords: (a: number) => any;
+    readonly browserengine_fingerprintWordsMatch: (a: number, b: any) => any;
     readonly browserengine_handOver: (a: number, b: any) => any;
     readonly browserengine_identity: (a: number) => any;
     readonly browserengine_invitation: (a: number) => any;
     readonly browserengine_onChange: (a: number, b: any) => any;
     readonly browserengine_pairThroughRelay: (a: number, b: any) => any;
     readonly browserengine_pairingRequests: (a: number, b: any) => any;
+    readonly browserengine_recoveryCode: (a: number) => any;
     readonly browserengine_requestPairing: (a: number, b: any) => any;
     readonly browserengine_spaces: (a: number) => any;
     readonly browserengine_sync: (a: number, b: any) => any;
@@ -467,6 +526,9 @@ export interface InitOutput {
     readonly pairingwait_invitation: (a: number) => [number, number];
     readonly pairingwait_until: (a: number) => [number, number];
     readonly pairingwait_withdraw: (a: number) => any;
+    readonly recoverycode_challenge: (a: number) => any;
+    readonly recoverycode_confirm: (a: number, b: any) => any;
+    readonly recoverycode_words: (a: number) => any;
     readonly rust_sqlite_wasm_host_sleep: (a: bigint, b: number) => void;
     readonly rust_sqlite_wasm_abort: () => void;
     readonly rust_sqlite_wasm_assert_fail: (a: number, b: number, c: number, d: number) => void;
@@ -485,7 +547,7 @@ export interface InitOutput {
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__37: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__43: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

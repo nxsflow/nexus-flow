@@ -1,13 +1,13 @@
-# nexus-flow browser package, handover for manufakt.io (MAN-118: the hand-off to nxs; NXS-564)
+# nexus-flow browser package, handover for manufakt.io (MAN-117 and MAN-118; NXS-572, NXS-540)
 
-Built from main 2e0d10f (#549 merged, NXS-564). Main already holds everything of the earlier handovers, including every space and `spaces()` kind and name (NXS-551). Still nocentraldb 0.6.0-beta.3; the move to beta.4 comes with NXS-540.
+Built from main 775113e (#551 merged, NXS-572; contains #550, NXS-540). Main holds everything of the earlier handovers, including `handOver` (NXS-564) and every space and `spaces()` kind and name (NXS-551). Now on nocentraldb 0.6.0-beta.4.
 
 New in this build (see the d.ts):
 
-- `handOver` sends the browser's invitation to the waiting `nxs` on its loopback port (`POST /pair`), so the page does not leave. It is the step RFC 0012 calls leg 2 for join=browser and join=both.
-- It answers with the loopback's status: 200 paired, 400 refused, 502 pairing failed. It rejects with `loopback-blocked` when the browser blocked the request or the person denied the permission: open the fallback tab then.
-
-Not in this build yet: the recovery-code call and the tested first sync of an account-only database (NXS-572, in progress).
+- `engine.recoveryCode()` resolves with the account's recovery code, for a database opened with `openPersistent` that created its account, or `null` when there is none (any more). The `RecoveryCode` has the `words` to show, a `challenge` of two positions, and `confirm([word, word])`: two matching words drop the code from the database, and `recoveryCode()` gives `null` from then on. A word that does not match rejects with `invalid` and the code stays.
+- The first sync of a database that holds only its account space (`engine.sync({relayUrl, relayToken})` without `spaceId`) is tested: it connects, resolves, and afterwards another device's pairing finds the account's mailbox.
+- The package docs say which opener reopens which database: `openPersistent` for the account the browser created, `openForPairing` for a pairing database; `pairThroughRelay` works on the account's own database.
+- A recovery error gets its own kind in the facade; see the d.ts for the rejections.
 
 Build:
 
