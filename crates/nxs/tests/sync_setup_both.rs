@@ -65,7 +65,7 @@ fn shown_words(said: &str) -> BTreeMap<usize, String> {
         .filter_map(|pair| {
             let position: usize = pair[0].parse().ok()?;
             let word = pair[1];
-            let is_word = !word.is_empty() && word.chars().all(|c| c.is_ascii_lowercase());
+            let is_word = !word.is_empty() && word.chars().all(|c| c.is_ascii_alphabetic());
             ((1..=32).contains(&position) && is_word).then(|| (position, word.to_owned()))
         })
         .collect()

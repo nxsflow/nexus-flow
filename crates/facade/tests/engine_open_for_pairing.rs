@@ -60,6 +60,21 @@ fn a_request_for_no_identity_is_refused_as_invalid() {
 }
 
 #[test]
+fn a_device_s_request_for_no_identity_is_refused_as_invalid() {
+    // `Engine::device_request_pairing` (NXS-573), the native device's request to the account's
+    // mailbox; the full round through a relay is nxs's `sync_setup_both.rs`.
+    let engine = block_on(Engine::open_for_pairing_in_memory(nowhere)).unwrap();
+    let refused = block_on(engine.device_request_pairing("not hex"));
+    assert!(
+        matches!(
+            refused,
+            Err(Error::RelayPairing(PairingError::Invalid { .. }))
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn an_engine_waiting_to_be_paired_follows_no_mailbox() {
     let engine = block_on(Engine::open_for_pairing_in_memory(nowhere)).unwrap();
     let refused = block_on(engine.follow_account_requests());

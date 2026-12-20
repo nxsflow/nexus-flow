@@ -13,8 +13,8 @@
 //! when the backend names the same, waits for that account's answer through the relay, sends the
 //! page on with `step=go`, and writes its own records once paired (NXS-451). When the page is no
 //! device of the account either and hands over its own invitation (`join=both`; NXS-573), it keeps
-//! that hand-off open, waits for the account with its invitation shown for a device of the account
-//! to pair, then pairs the browser through the relay and only then answers the page; Ctrl-C, a
+//! that hand-off open, asks the account through its pairing mailbox, with the words a device of the
+//! account takes two of in `nxs member requests`, then pairs the browser through the relay and only then answers the page; Ctrl-C, a
 //! lapse or a decline of its own pairing answers the page with a failure. A device that holds an
 //! account of its own whose spaces nobody else has seen pairs beside it the same way and moves the
 //! repository space into the person's account (NXS-538; RFC 0012, "When the device already holds an
@@ -32,8 +32,8 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use nexus_flow_facade::{
-    repository_stage, write_repository_stage, DeviceJoinError, DeviceSettings, Engine, Error,
-    MovedSpace, Options, Own, RelayWait,
+    repository_stage, write_repository_stage, DeviceSettings, Engine, Error, MovedSpace, Options,
+    Own, PairingError,
 };
 use serde::Serialize;
 
@@ -269,9 +269,9 @@ struct Leg<'a> {
 /// with `join=nxs`. When the page's device holds the account, it takes the account to join from it,
 /// going on only when it is `identity`, the backend's, waits for that account's answer through the
 /// relay and sends the page on with `step=go`. When the page is no device of the account either and
-/// hands over its own invitation (`join=both`), it keeps that hand-off open and waits for the
-/// account as RFC 0001's "Signing in on a new machine" does, with its invitation shown for a device
-/// of the account to pair. Once paired it moves the repository space when it joined beside, syncs,
+/// hands over its own invitation (`join=both`), it keeps that hand-off open and asks the account to
+/// pair it as RFC 0001's "Signing in on a new machine" does without a scan
+/// ([`confirmed_on_a_device`]). Once paired it moves the repository space when it joined beside, syncs,
 /// and writes this device's own records, and those of the account's other devices in the moved
 /// space; with `join=both` it then pairs the browser through the relay, and only then answers the
 /// page. Gives who joined, the account's identity and the way `nxs` was paired.
@@ -326,12 +326,8 @@ fn nxs_joins(
             msg: "the browser's device holds another account than manufakt.io's backend names, so nxs paired nothing: sign in on manufakt.io with the account this browser holds, and run nxs sync again".to_owned(),
         });
     }
-    let waited = super::device_engine(dir, host, options.clone()).and_then(|(engine, _)| {
-        let wait = block_on(engine.device_wait_for_pairing(&identity))?;
-        Ok((engine, wait))
-    });
-    let (engine, wait) = match waited {
-        Ok(waited) => waited,
+    let engine = match super::device_engine(dir, host, options.clone()) {
+        Ok((engine, _)) => engine,
         Err(e) => {
             request.failed("nxs could not wait for the pairing. You can close this tab.");
             return Err(e);
@@ -339,26 +335,26 @@ fn nxs_joins(
     };
     let (request, way) = match browser {
         None => {
+            let wait = match block_on(engine.device_wait_for_pairing(&identity)) {
+                Ok(wait) => wait,
+                Err(e) => {
+                    request.failed("nxs could not wait for the pairing. You can close this tab.");
+                    return Err(e.into());
+                }
+            };
             request.redirect(&run.page(stage, &[("step", "go")]));
             block_on(wait.completed()).map_err(Error::from)?;
             (None, "browser")
         }
-        Some(_) => {
-            lines.note("Your account already has devices. Confirm this machine on one of them.");
-            lines.hint("When none of them is at hand, nxs device recover brings the account back.");
-            lines.note("This machine's invitation, for a phone app of your account to scan:");
-            lines.link(&joining.invitation);
-            let stop = lines.hold_stop();
-            lines.wait("Waiting for one of your devices to confirm this machine (Ctrl-C stops)");
-            lines.listen(stdin);
-            if let Err(e) = completed_unless_stopped(wait, stop) {
+        Some(_) => match confirmed_on_a_device(&engine, &identity, stdin, lines) {
+            Ok(way) => (Some(request), way),
+            Err(e) => {
                 request.failed(
                     "nxs could not join your account. nxs paired nothing. You can close this tab.",
                 );
                 return Err(e);
             }
-            (Some(request), "scan")
-        }
+        },
     };
     drop(engine);
     lines.done("This machine is a device of your account");
@@ -387,17 +383,57 @@ fn nxs_joins(
     }
 }
 
-/// Waits until this device's pairing completed, unless the person stops it with Ctrl-C first,
-/// which withdraws the wait and fails as a wait that lapsed does.
-fn completed_unless_stopped(wait: RelayWait, stop: Held) -> Result<(), CliError> {
-    let mut completed = std::pin::pin!(wait.completed());
+/// Asks the account `identity` to pair this device, waiting to be paired in `engine`'s database,
+/// as RFC 0001's "Signing in on a new machine" does without a scan: posts a request to the
+/// account's pairing mailbox, shows its fingerprint and its 32 words for the person to type two of
+/// on a device of the account, and waits until that device accepted, unless the person stops it
+/// with Ctrl-C. Gives the way it was paired, `words`; the scan, once a phone app of the account can
+/// read it, is to be offered here beside the words (NXS-386).
+fn confirmed_on_a_device(
+    engine: &Engine,
+    identity: &str,
+    stdin: &mut dyn Read,
+    lines: &mut Lines<'_>,
+) -> Result<&'static str, CliError> {
+    let requested = block_on(engine.device_request_pairing(identity)).map_err(|e| match e {
+        Error::RelayPairing(PairingError::NoMailbox) => CliError {
+            kind: Kind::NotFound,
+            msg: "the relay holds no pairing mailbox for your account yet: open the requests once on a device of the account (nxs member requests, or manufakt.io's requests), then run nxs sync again".to_owned(),
+        },
+        e => e.into(),
+    })?;
+    lines.note("Your account already has devices. On one of them, run nxs member requests and type the two words it asks for.");
+    lines.link(requested.fingerprint());
+    for (block, words) in requested.words().chunks(4).enumerate() {
+        let shown: Vec<String> = words
+            .iter()
+            .enumerate()
+            .map(|(n, word)| format!("{:>2} {word:<10}", block * 4 + n + 1))
+            .collect();
+        lines.link(shown.join(" ").trim_end());
+    }
+    lines.note(&format!("The request lapses at {}", requested.until()));
+    let stop = lines.hold_stop();
+    lines.wait("Waiting for one of your devices to accept this machine (Ctrl-C stops)");
+    lines.listen(stdin);
+    completed_unless_stopped(requested.completed(), stop)?;
+    Ok("words")
+}
+
+/// Waits until `completed`, this device's pairing, resolves, unless the person stops it with
+/// Ctrl-C first, which withdraws the request and fails as a request that lapsed does.
+fn completed_unless_stopped(
+    completed: impl Future<Output = Result<(), PairingError>>,
+    stop: Held,
+) -> Result<(), CliError> {
+    let mut completed = std::pin::pin!(completed);
     let mut stop = std::pin::pin!(stop);
     block_on(std::future::poll_fn(|cx| {
         if let Poll::Ready(done) = completed.as_mut().poll(cx) {
             return Poll::Ready(done.map_err(|e| Error::from(e).into()));
         }
         match stop.as_mut().poll(cx) {
-            Poll::Ready(()) => Poll::Ready(Err(Error::from(DeviceJoinError::Expired).into())),
+            Poll::Ready(()) => Poll::Ready(Err(Error::from(PairingError::Expired).into())),
             Poll::Pending => Poll::Pending,
         }
     }))
