@@ -5,6 +5,7 @@
 //! openInMemory(): Promise<BrowserEngine>
 //! openPersistent(name: string): Promise<BrowserEngine>
 //! openForPairing(name: string): Promise<BrowserEngine>
+//! exists(name: string): Promise<DatabaseKind | null>
 //! engine.invitation(): { invitation: string; fingerprint: string }
 //! engine.identity(): Promise<string | null>
 //! engine.recoveryCode(): Promise<RecoveryCode | null>
@@ -44,8 +45,18 @@
 //! account's account space reached it. `openForPairing` on a database that created or recovered
 //! its account rejects with `not-for-pairing` and changes nothing: reopened for pairing, it would
 //! create no account space when it first pairs another device.
-//! `openPersistent` under a name never opened creates a new account, so the page opens the names
-//! it made. `pairThroughRelay` works on the account's own database: it holds the account key that
+//! `openPersistent` under a name never opened creates a new account, so a page that does not know
+//! what the browser holds asks `exists(name)` first (NXS-586): it resolves with `null` where the
+//! browser holds no database under the name, `"account"` for a database that created or
+//! recovered its account (reopen it with `openPersistent`; `openForPairing` refuses it),
+//! `"paired"` for a pairing database a device of the account paired, and `"waiting"` for one that
+//! still waits to be paired (either opener reopens those two). It answers the same while an engine
+//! of this worker holds the name open, and that engine keeps reading and writing. It creates
+//! nothing and changes nothing: under a name not opened before it opens no database, draws no keys and leaves the
+//! name free for either opener. It takes the origin's storage as an open does, so it rejects with
+//! `storage-unavailable` and `storage-failed` as an open would, and gives the storage back unless
+//! an engine of the worker holds it. A name whose files the browser dropped while it kept the keys
+//! resolves with `null`, and an open of it then rejects with `storage-lost`. `pairThroughRelay` works on the account's own database: it holds the account key that
 //! pairs another device. A database opened for pairing holds no account key until it was paired,
 //! and is refused with `not-allowed`. `recoveryCode()` gives the code of the account the database
 //! created; [`recovery`] has it in full.
@@ -77,8 +88,9 @@
 //! `openForPairing(name)` (NXS-535; RFC 0012, "What the browser package builds") opens the
 //! database `name` on OPFS as `openPersistent` does, but for pairing: a name not opened before
 //! draws a member key and holds no account, so `identity()` is `null` until a device of the
-//! person's account paired it; `openPersistent(name)` reopens it with the account it was paired
-//! into. Its invitation is there from the open. `waitForPairing({ identity, relayUrl, relayToken })` tells
+//! person's account paired it. A pairing database opened before is reopened as it is (NXS-586),
+//! with the same member, still waiting or with the account it was paired into, and
+//! `openPersistent(name)` reopens it the same way. Its invitation is there from the open. `waitForPairing({ identity, relayUrl, relayToken })` tells
 //! the relay that the database waits for an answer from the account `identity`, 64 hex digits,
 //! taking the relay as `sync` does, and resolves with the wait: `wait.invitation` is the
 //! invitation to hand to the device that pairs it, `wait.until` when the relay lets it lapse (10
@@ -126,7 +138,9 @@ mod hand_over;
 mod pairing;
 mod recovery;
 
-use crate::{failure, other, read_of, relay_url, spaces, Board, Failure, Held, Turns};
+use crate::{
+    database_kind, failure, other, read_of, relay_url, spaces, Board, Failure, Held, Turns,
+};
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
 const TURN: Duration = Duration::from_millis(250);
@@ -285,6 +299,17 @@ impl Inner {
 
 #[wasm_bindgen(typescript_custom_section)]
 const SYNC_TYPES: &str = r#"
+/**
+ * What `exists(name)` resolves with for a name the browser holds a database under (NXS-586):
+ * `"account"`, a database that created or recovered its account, which `openPersistent` reopens
+ * and `openForPairing` refuses with `not-for-pairing`; `"paired"`, a database opened for pairing
+ * that a device of the account paired; `"waiting"`, one opened for pairing that holds no account
+ * yet. Either opener reopens a `"paired"` or `"waiting"` database as it is. A name the browser
+ * holds nothing under resolves with `null`: `openPersistent` creates an account there, and
+ * `openForPairing` a database that waits to be paired.
+ */
+export type DatabaseKind = "account" | "paired" | "waiting";
+
 /** What `sync` waits on after a turn a space is not caught up yet (NXS-509). */
 export interface SyncStatus {
   /**
@@ -489,11 +514,13 @@ pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
     Ok(bound(id, engine).await)
 }
 
-/// Opens a new database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
-/// IndexedDB, as `openPersistent` does; it draws a member key and holds no account until a device
-/// of the person's account paired it. `openPersistent(name)` reopens it later, paired or still
-/// waiting (NXS-579). A database that created or recovered its account rejects with
-/// `not-for-pairing`, and nothing in it changes. One tab of the origin at a time.
+/// Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
+/// IndexedDB, as `openPersistent` does. Under a name not opened before it makes a new database,
+/// which draws a member key and holds no account until a device of the person's account paired
+/// it. A pairing database opened before is reopened as it is (NXS-586): the same member, still
+/// waiting or with the account it was paired into; `openPersistent(name)` reopens it the same way
+/// (NXS-579). A database that created or recovered its account rejects with `not-for-pairing`,
+/// and nothing in it changes. One tab of the origin at a time.
 #[wasm_bindgen(js_name = openForPairing)]
 pub async fn open_for_pairing(name: String) -> Result<BrowserEngine, JsValue> {
     let id = next_id();
@@ -501,6 +528,21 @@ pub async fn open_for_pairing(name: String) -> Result<BrowserEngine, JsValue> {
         .await
         .map_err(|e| rejected(failure(&e)))?;
     Ok(bound(id, engine).await)
+}
+
+/// What this browser holds under the name `name` (NXS-586), so that a page chooses its opener
+/// before it opens: `null` where no database was opened under it, `"account"` for one that
+/// created or recovered its account, `"paired"` or `"waiting"` for one opened for pairing, also
+/// while an engine of this worker holds it open. It creates nothing and changes nothing. Rejects with `storage-unavailable` or `storage-failed` as
+/// an open would.
+#[wasm_bindgen(unchecked_return_type = "Promise<DatabaseKind | null>")]
+pub fn exists(name: String) -> Promise {
+    future_to_promise(async move {
+        let kind = Engine::browser_database(&name)
+            .await
+            .map_err(|e| rejected(failure(&e)))?;
+        Ok(js(&database_kind(kind)))
+    })
 }
 
 fn field(options: &JsValue, name: &str) -> Result<JsValue, JsValue> {

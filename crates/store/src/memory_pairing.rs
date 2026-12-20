@@ -101,12 +101,14 @@ pub async fn open(relay: TokenRelay) -> Result<Opened, InitError> {
     open_with(relay, OpenOptions::new(model::LOCK).in_memory().pairing()).await
 }
 
-/// Opens a new database at `place` for pairing (NXS-579): a fresh member key and no account,
-/// until a device of the person's account paired it. A database opened before that waits to be
-/// paired, or was paired, opens as it is, though [`crate::memory::open_persistent`] reopens it
-/// too. A database that created or recovered its account is [`InitError::NotForPairing`], closed
-/// again with nothing changed: opened for pairing, it would create no account space when it first
-/// pairs another device.
+/// Opens the database at `place` for pairing (NXS-579, NXS-586). Where none was opened before,
+/// it makes a new one: a fresh member key and no account, until a device of the person's account
+/// paired it. A pairing database opened before is reopened as it is, with the same member, still
+/// waiting or with the account it was paired into, and nothing created;
+/// [`crate::memory::open_persistent`] reopens it too. A database that created or recovered its
+/// account is [`InitError::NotForPairing`], closed again with nothing changed: opened for
+/// pairing, it would create no account space when it first pairs another device.
+/// [`crate::memory_exists::exists`] tells which a place holds without opening it.
 pub async fn open_persistent(place: Place<'_>, relay: TokenRelay) -> Result<Opened, InitError> {
     open_with(relay, place.options().pairing()).await
 }

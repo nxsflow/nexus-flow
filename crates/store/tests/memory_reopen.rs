@@ -359,22 +359,55 @@ fn a_database_that_recovered_its_account_is_refused_for_pairing() {
     fs::remove_dir_all(&base).unwrap();
 }
 
+/// `openForPairing` on a pairing database that exists reopens it as it is (NXS-586): the same
+/// member, the account it was paired into or none while it waits, and nothing created.
 #[test]
-fn a_paired_or_waiting_database_opens_for_pairing_again() {
+fn a_paired_or_waiting_database_reopens_for_pairing_as_it_is() {
     let base = scratch("memory-reopen-pairing-again");
     let account = persistent(&base.join("account"));
     let identity = members::account_identity(&account).unwrap();
-    let paired = base.join("paired");
-    pair_new(&account, &paired);
-    let again = for_pairing(&paired);
+
+    let waiting = base.join("waiting");
+    let invitation = block_on(memory::invitation(&for_pairing(&waiting))).invitation;
+    let again = for_pairing(&waiting);
     assert_eq!(
-        members::account_identity(&again).as_deref(),
-        Some(identity.as_str())
+        block_on(memory::invitation(&again)).invitation,
+        invitation,
+        "the same member, not a new one"
+    );
+    assert_eq!(
+        members::account_identity(&again),
+        None,
+        "still waiting to be paired"
     );
     drop(again);
-    let waiting = base.join("waiting");
-    drop(for_pairing(&waiting));
-    assert_eq!(members::account_identity(&for_pairing(&waiting)), None);
+
+    let paired = base.join("paired");
+    pair_new(&account, &paired);
+    let member = block_on(memory::invitation(&persistent(&paired))).invitation;
+    let mut again = for_pairing(&paired);
+    assert_eq!(
+        block_on(memory::invitation(&again)).invitation,
+        member,
+        "the same member, not a new one"
+    );
+    assert_eq!(
+        members::account_identity(&again).as_deref(),
+        Some(identity.as_str()),
+        "the account it was paired into"
+    );
+    assert!(
+        block_on(memory_recovery::recovery_code(&again))
+            .unwrap()
+            .is_none(),
+        "a paired database holds no recovery code"
+    );
+    assert_eq!(
+        unconfirmed(&mut again),
+        0,
+        "reopened for pairing, it wrote nothing"
+    );
+    drop(again);
     drop(account);
     fs::remove_dir_all(&base).unwrap();
 }

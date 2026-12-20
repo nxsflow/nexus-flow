@@ -15,8 +15,9 @@
 //! reads the derived state the store computed and computes none of its own.
 
 use nexus_flow_facade::{
-    Behind, CaughtUpError, Engine, Error, Holder, InitError, ListedSpace, Member, PairingError,
-    RecoveryError, SpaceId, SpaceKind, StorageReason, Ticket, TicketError, TicketQuery,
+    Behind, CaughtUpError, DatabaseKind, Engine, Error, Holder, InitError, ListedSpace, Member,
+    PairingError, RecoveryError, SpaceId, SpaceKind, StorageReason, Ticket, TicketError,
+    TicketQuery,
 };
 use serde::Serialize;
 
@@ -357,6 +358,18 @@ pub fn spaces(held: &[ListedSpace], relay: Option<&str>) -> Vec<Held> {
             name: listed.name.clone(),
         })
         .collect()
+}
+
+/// What `exists(name)` resolves with (NXS-586): `None`, shown as `null`, where the browser holds
+/// no database under the name; else `account` for a database that created or recovered its
+/// account, `paired` for one opened for pairing that a device of the account paired, and
+/// `waiting` for one opened for pairing that holds no account yet.
+pub fn database_kind(kind: Option<DatabaseKind>) -> Option<&'static str> {
+    kind.map(|kind| match kind {
+        DatabaseKind::Account => "account",
+        DatabaseKind::Paired => "paired",
+        DatabaseKind::Waiting => "waiting",
+    })
 }
 
 /// `url` with the relay token `token` in its query string as `access_token`, as manufakt.io's
