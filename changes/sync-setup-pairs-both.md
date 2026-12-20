@@ -8,4 +8,4 @@ tickets: [NXS-573]
 On a new machine with a browser that had never been paired, `nxs sync` stopped with a validation error once you signed in, and you had to run `nxs device join` first and then `nxs sync` again.
 
 ## Use
-Run `nxs sync` and sign in as before. When your account already has devices and neither this machine nor the browser is one of them, nxs shows its invitation in the terminal and waits until one of your devices confirms this machine. Then it adds the browser to your account and tells the page, which shows your spaces. Ctrl-C stops the wait; a wait that lapses, is declined or is stopped ends the run with `pairing_expired` or `pairing_declined`, and the page says that nxs paired nothing.
+Run `nxs sync` and sign in as before. When your account already has devices and neither this machine nor the browser is one of them, nxs shows its invitation in the terminal and waits until one of your devices confirms this machine. Then it adds the browser to your account and tells the page, which shows your spaces. Ctrl-C stops the wait; a wait that lapses or is stopped ends the run with `pairing_expired`, and the page says that nxs paired nothing.
