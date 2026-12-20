@@ -133,6 +133,57 @@ impl Place<'_> {
                 .key_file(folder.join("member.keys")),
         }
     }
+
+    /// Whether a database was opened here (NXS-586): whether its file exists, where NoCentralDB
+    /// keeps it, `/<name>/nocentraldb.sqlite` in the SDK's pool on OPFS, or `nocentraldb.sqlite`
+    /// in the database's folder. It opens no database and draws no keys. In the browser it takes
+    /// the worker's pool, as an open does, and gives it back when no database of the worker is
+    /// open; a browser without OPFS and a pool another tab holds are each an
+    /// [`InitError::Storage`].
+    pub(crate) async fn holds_database(self) -> Result<bool, InitError> {
+        match self {
+            #[cfg(target_arch = "wasm32")]
+            Place::Browser(name) => browser_holds(name).await,
+            Place::Folder(folder) => folder
+                .join("db")
+                .join(DATABASE_FILE)
+                .try_exists()
+                .map_err(|e| InitError::Database {
+                    message: e.to_string(),
+                }),
+        }
+    }
+}
+
+/// The file of a database in its folder, or under its name on OPFS, as NoCentralDB names it.
+const DATABASE_FILE: &str = "nocentraldb.sqlite";
+
+/// Whether the database `name` exists on this browser's OPFS, in the pool the SDK opens it in.
+#[cfg(target_arch = "wasm32")]
+async fn browser_holds(name: &str) -> Result<bool, InitError> {
+    use crate::open::StorageReason;
+    use ncdb_core::view::browser::{self, InstallError, Storage};
+
+    let failed = |e: InstallError| match e {
+        InstallError::Opfs(_) => InitError::Storage {
+            reason: StorageReason::Failed,
+            message: e.to_string(),
+        },
+        _ => InitError::Database {
+            message: e.to_string(),
+        },
+    };
+    if browser::install().await.map_err(failed)? == Storage::Memory {
+        return Err(InitError::Storage {
+            reason: StorageReason::Unavailable,
+            message: "this browser offers no Origin Private File System".to_owned(),
+        });
+    }
+    let held = browser::exists(&format!("/{name}/{DATABASE_FILE}")).await;
+    // The pool goes back when no database of the worker is open, as after an open that failed;
+    // with one open, the worker keeps it.
+    let _ = browser::release();
+    held.map_err(failed)
 }
 
 /// Opens the database at `place`, the one opener that reopens a persistent database of either
