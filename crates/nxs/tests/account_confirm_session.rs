@@ -116,7 +116,11 @@ fn typing_the_sessions_words_of_the_same_account_confirms_it() {
             "the device never shows a word: {questions}"
         );
     }
-    assert!(stdout(&outcome).contains("confirmed"), "{}", stdout(&outcome));
+    assert!(
+        stdout(&outcome).contains("confirmed"),
+        "{}",
+        stdout(&outcome)
+    );
 }
 
 #[test]
@@ -127,8 +131,7 @@ fn the_positions_are_drawn_anew_for_every_check() {
 
     let drawn: std::collections::HashSet<[usize; 3]> = (0..6)
         .map(|_| {
-            let (outcome, questions) =
-                device.in_terminal(&["account", "confirm-session"], &person);
+            let (outcome, questions) = device.in_terminal(&["account", "confirm-session"], &person);
             assert_eq!(outcome.code, 0, "{}", stderr(&outcome));
             positions(&questions)
         })
@@ -171,7 +174,11 @@ fn fewer_than_three_words_confirm_nothing() {
     assert_eq!(outcome.code, 1, "{}", stdout(&outcome));
     let message = stderr(&outcome);
     assert!(message.contains("validation"), "{message}");
-    assert!(!stdout(&outcome).contains("confirmed"), "{}", stdout(&outcome));
+    assert!(
+        !stdout(&outcome).contains("confirmed"),
+        "{}",
+        stdout(&outcome)
+    );
 }
 
 #[test]

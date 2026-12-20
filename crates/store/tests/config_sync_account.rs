@@ -39,7 +39,11 @@ fn a_file_with_a_sync_account_names_it() {
 fn a_file_without_one_names_no_account() {
     let config = Config::new("sp_r");
     assert_eq!(config.account, None);
-    assert!(!config.to_toml().contains("account"), "{}", config.to_toml());
+    assert!(
+        !config.to_toml().contains("account"),
+        "{}",
+        config.to_toml()
+    );
 }
 
 #[test]

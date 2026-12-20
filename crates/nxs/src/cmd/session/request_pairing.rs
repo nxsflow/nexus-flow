@@ -1,15 +1,20 @@
 //! `nxs session request-pairing [--timeout <seconds>]` (RFC 0011, "Joining the person's account
-//! without a scan"), through the seam's `Engine::request_pairing`: pm's session, waiting to be
-//! paired and signed in to manufakt.io, learns the person's account identity from the stage's
-//! backend (`relayApi.accountIdentity`, with the session's bearer), posts its invitation to the
-//! account's pairing mailbox at the stage's relay, and waits until a device of the account
-//! answered.
+//! without a scan"; NXS-575), through the seam's `Engine::request_pairing`: pm's session, waiting
+//! to be paired and signed in to manufakt.io, takes the person's account identity from the
+//! repository's committed `nexus-flow.toml` (`[sync] account`), which the owner wrote, and never
+//! from the sign-in, so it seals its request to that account only and can join no other. The
+//! stage's backend (`relayApi.accountIdentity`, with the session's bearer) must name the same
+//! account: one that names another is `forbidden`, and a file that names none `validation`, both
+//! before anything is posted. It then posts its invitation to the account's pairing mailbox at the
+//! stage's relay, and waits until a device of the account answered.
 //!
 //! It writes JSON lines as they come, in every output format, as `nxs request watch` does, since
 //! an agent reads them from a background task: at once `waiting`, with pm's fingerprint as digits
-//! and as words and when the request lapses, and once a device accepted `paired`, with the
-//! session's invitation, which now carries the account's certificate, as `nxs session
-//! complete-pairing` prints it. The SDK keeps the request in this process only, so the command
+//! and as words and when the request lapses; once a device accepted `paired`, with the session's
+//! invitation, which now carries the account's certificate, as `nxs session complete-pairing`
+//! prints it; and then `confirm`, with the fingerprint words of the account the session joined,
+//! numbered (NXS-540's account check), which the person checks once per session with `nxs account
+//! confirm-session` on a device of the account. The SDK keeps the request in this process only, so the command
 //! runs until the request is answered, declined or lapsed, bounded by `--timeout`; a timeout that
 //! runs out withdraws it. Its errors are the RFC's: `pairing_declined`, `pairing_expired`,
 //! `not_found` for a relay that holds no mailbox of the account or a backend that knows no
@@ -26,6 +31,7 @@ use nexus_flow_facade::{
 };
 use serde::Serialize;
 
+use crate::account_check::{self, Word};
 use crate::block_on::block_on;
 use crate::cmd::sign_in;
 use crate::cmd::sync::session_engine;
@@ -55,7 +61,16 @@ pub enum Line {
         member: String,
         invitation: String,
     },
+    Confirm {
+        session: String,
+        state: &'static str,
+        account_words: Vec<Word>,
+        next: &'static str,
+    },
 }
+
+/// What the `confirm` line tells the agent to hand the person.
+const NEXT: &str = "show the person these words: on a device of their account they run nxs account confirm-session and type the words it asks for; if they do not match, the person stops this session and removes it from their account";
 
 impl From<PairingEvent> for Line {
     fn from(event: PairingEvent) -> Self {
@@ -87,7 +102,14 @@ pub fn run(
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let files = pm_session(&options)?;
-    let identity = account_identity(&host, &files)?;
+    let identity = committed_account(dir)?;
+    let signed_in = account_identity(&host, &files)?;
+    if signed_in != identity {
+        return Err(CliError {
+            kind: Kind::Forbidden,
+            msg: "manufakt.io names another account of the person than the repository's nexus-flow.toml does: this session joins only the account nexus-flow.toml names, and asked nothing; check [sync] account in nexus-flow.toml against nxs account identity on a device of your account".to_owned(),
+        });
+    }
     let engine = session_engine(dir, &host, Some(&options))?;
     block_on(async {
         let timeout = timeout.map(Duration::from_secs);
@@ -95,14 +117,58 @@ pub fn run(
             .request_pairing(&identity, timeout)
             .await
             .map_err(CliError::from)?;
+        let mut session = None;
         while let Some(event) = requested.next().await {
             let event = event.map_err(|e| CliError::from(Error::Pairing(e)))?;
-            let mut line = serde_json::to_string(&Line::from(event)).expect("a line serializes");
-            line.push('\n');
-            // A reader that went away still leaves the request to be answered here.
-            let _ = out.write_all(line.as_bytes()).and_then(|()| out.flush());
+            if let PairingEvent::Paired(paired) = &event {
+                session = Some(paired.session.to_string());
+            }
+            write_line(out, &Line::from(event));
+        }
+        drop(requested);
+        if let Some(session) = session {
+            write_line(out, &confirm(&engine, session, &identity)?);
         }
         Ok(())
+    })
+}
+
+/// Writes `line` to `out` as one JSON line.
+fn write_line(out: &mut dyn Write, line: &Line) {
+    let mut line = serde_json::to_string(line).expect("a line serializes");
+    line.push('\n');
+    // A reader that went away still leaves the request to be answered here.
+    let _ = out.write_all(line.as_bytes()).and_then(|()| out.flush());
+}
+
+/// The `confirm` line of the session that just joined the account `identity`: its account's
+/// fingerprint words, numbered. A session that holds another account than the one it asked is
+/// refused, though the sealed request makes that impossible.
+fn confirm(
+    engine: &nexus_flow_facade::Engine,
+    session: String,
+    identity: &str,
+) -> Result<Line, CliError> {
+    if engine.account_identity().as_deref() != Some(identity) {
+        return Err(CliError {
+            kind: Kind::AccountNotConfirmed,
+            msg: "this session holds another account than the one nexus-flow.toml names: stop the session and remove it from your account with nxs member remove".to_owned(),
+        });
+    }
+    Ok(Line::Confirm {
+        session,
+        state: "confirm",
+        account_words: account_check::all(engine)?,
+        next: NEXT,
+    })
+}
+
+/// The account identity the repository's committed `nexus-flow.toml` names in `[sync] account`;
+/// a file that names none is `validation`.
+fn committed_account(dir: &Path) -> Result<String, CliError> {
+    nexus_flow_facade::repository_account(dir)?.ok_or_else(|| CliError {
+        kind: Kind::Validation,
+        msg: "the repository's nexus-flow.toml names no account, and this session joins only the account it names: on a device of your account run nxs account identity, write it into nexus-flow.toml as [sync] account = \"<identity>\", commit it, then ask again".to_owned(),
     })
 }
 

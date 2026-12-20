@@ -175,7 +175,10 @@ fn a_sign_in_that_names_another_account_than_the_committed_one_is_refused_and_po
         "{err}"
     );
     thread::sleep(Duration::from_secs(1));
-    assert!(requests.open().is_empty(), "nothing was posted to the account the sign-in names");
+    assert!(
+        requests.open().is_empty(),
+        "nothing was posted to the account the sign-in names"
+    );
 }
 
 #[test]
@@ -340,7 +343,10 @@ fn a_device_of_the_account_accepts_and_pm_prints_paired_with_its_certified_invit
         .enumerate()
         .map(|(i, w)| (i as u64 + 1, w.as_str()))
         .collect();
-    assert_eq!(shown, expected, "the session shows its account's words, numbered");
+    assert_eq!(
+        shown, expected,
+        "the session shows its account's words, numbered"
+    );
     assert!(
         confirm["next"]
             .as_str()
