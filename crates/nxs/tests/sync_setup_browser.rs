@@ -41,11 +41,11 @@ fn the_browser_joins_the_account_nxs_holds_through_the_relay() {
         .unwrap();
     assert_eq!(setup["account_identity"], own.as_str(), "{setup}");
     assert_eq!(
-        *f.host.browser_paired.lock().unwrap(),
+        f.host.browser_paired(),
         Some(Ok(())),
         "the browser's wait did not complete"
     );
-    let landed = f.host.landed.lock().unwrap().clone();
+    let landed = f.host.landed();
     assert_eq!(landed[0].0, 303, "{landed:?}");
     assert!(
         landed[0]
@@ -97,10 +97,10 @@ fn a_pair_request_that_breaks_the_signed_form_changes_nothing_and_the_loopback_k
     let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    let landed = f.host.landed.lock().unwrap().clone();
+    let landed = f.host.landed();
     let statuses: Vec<u16> = landed[1..].iter().map(|(status, _)| *status).collect();
     assert_eq!(statuses, [400, 400, 400, 400, 200], "{landed:?}");
-    assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+    assert_eq!(f.host.browser_paired(), Some(Ok(())));
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn the_answer_to_the_callback_is_signed_for_the_page_as_the_contract_has_it() {
     let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    let landed = f.host.landed.lock().unwrap().clone();
+    let landed = f.host.landed();
     let location = landed[0].1.clone().unwrap_or_default();
     let (page, fragment) = location.split_once('#').unwrap();
     assert_eq!(page, f.fake.stage("staging").connect);
@@ -230,7 +230,7 @@ fn a_hand_off_on_a_connection_opened_before_the_callback_is_served() {
     let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    let landed = f.host.landed.lock().unwrap().clone();
+    let landed = f.host.landed();
     let statuses: Vec<u16> = landed[1..].iter().map(|(status, _)| *status).collect();
     assert_eq!(statuses, [200], "{landed:?}");
     assert_eq!(

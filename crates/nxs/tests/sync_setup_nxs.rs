@@ -45,7 +45,7 @@ fn a_second_machine_joins_the_account_the_browser_holds_with_no_click() {
     assert_eq!(setup["account"], "pair", "{printed}");
     assert_eq!(setup["joined"], "nxs", "{printed}");
     assert_eq!(setup["account_identity"], identity.as_str(), "{printed}");
-    assert_eq!(*second.host.browser_paired.lock().unwrap(), Some(Ok(())));
+    assert_eq!(second.host.browser_paired(), Some(Ok(())));
     let joined = block_on(Engine::device_account_with(options(&second.data))).unwrap();
     assert_eq!(joined.as_deref(), Some(identity.as_str()));
     assert!(
@@ -76,7 +76,7 @@ fn nxs_joins_no_account_the_backend_names_when_the_page_s_device_holds_another()
         "{}\n{said}",
         stdout(&out)
     );
-    assert_eq!(*second.host.browser_paired.lock().unwrap(), None);
+    assert_eq!(second.host.browser_paired(), None);
     let joined = block_on(Engine::device_account_with(options(&second.data))).unwrap();
     assert_eq!(joined, None, "nxs joined an account");
 }
