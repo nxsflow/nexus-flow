@@ -789,14 +789,33 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
                 &step["identity"],
             ));
         let message = to_nxs(run, &[("invitation", waiting.invitation())]);
-        let url = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
-        let agent = ureq::AgentBuilder::new().redirects(0).build();
-        let status = match agent.get(&url).call() {
-            Ok(r) => r.status(),
-            Err(ureq::Error::Status(status, _)) => status,
-            Err(_) => 0,
+        let status = match &browser.fetch {
+            Some(fetch) => {
+                hand_over(run, &message, &browser, fetch);
+                browser
+                    .fetched
+                    .lock()
+                    .unwrap()
+                    .last()
+                    .map_or(0, |a| a.status)
+            }
+            None => {
+                let url = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
+                let agent = ureq::AgentBuilder::new().redirects(0).build();
+                let status = match agent.get(&url).call() {
+                    Ok(r) => r.status(),
+                    Err(ureq::Error::Status(status, _)) => status,
+                    Err(_) => 0,
+                };
+                browser.landed.lock().unwrap().push((status, None));
+                status
+            }
         };
-        browser.landed.lock().unwrap().push((status, None));
+        // `nxs` answers the hand-off only once it paired the browser, or failed to; a wait it
+        // never answered would only lapse.
+        if status == 200 && browser.fetch.as_ref().is_none_or(|f| f.instead.is_none()) {
+            *browser.paired.lock().unwrap() = Some(waiting.outcome());
+        }
         return;
     }
     if step.get("join").map(String::as_str) != Some("browser") {
