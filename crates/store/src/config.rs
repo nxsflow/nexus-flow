@@ -14,12 +14,15 @@
 //!
 //! [sync]
 //! stage = "staging"                         # optional; the manufakt.io stage (RFC 0012)
+//! account = "<64 lowercase hex digits>"      # optional; the person's account (NXS-575)
 //! ```
 //!
 //! Only format 1 is read: another format is refused, never guessed at, and so is a key format 1
 //! does not know. Writing creates the file and never overwrites one that is already there; the
 //! sync setup appends `[sync] stage` to a file that names no stage, and never changes one it names
-//! (RFC 0012, "Where the choice is stored").
+//! (RFC 0012, "Where the choice is stored"). `[sync] account` is the identity of the person's
+//! account, which the owner commits so that an agent session seals its pairing request to that
+//! account only (NXS-575); nxs reads it and never writes it.
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
@@ -52,6 +55,8 @@ pub enum Problem {
     Empty { key: &'static str },
     /// A key that holds a string holds something else.
     NotAString { key: &'static str },
+    /// An account identity that is not 64 lowercase hex digits.
+    NotAnIdentity { key: &'static str },
     /// `space`, `git` or `sync` is not a table.
     NotATable { key: &'static str },
     /// A key format 1 does not know.
@@ -78,6 +83,10 @@ impl fmt::Display for Problem {
             Problem::Missing { key } => write!(f, "{key} is missing"),
             Problem::Empty { key } => write!(f, "{key} is empty"),
             Problem::NotAString { key } => write!(f, "{key} must be a string"),
+            Problem::NotAnIdentity { key } => write!(
+                f,
+                "{key} must be an account identity, 64 lowercase hex digits, as nxs account identity prints it"
+            ),
             Problem::NotATable { key } => write!(f, "{key} must be a table"),
             Problem::UnknownKey { key } => {
                 write!(f, "{key} is not a key of format {FORMAT}")
@@ -119,6 +128,9 @@ pub struct Config {
     /// The manufakt.io stage the repository's members sign in to, such as `staging`; a stage name,
     /// never a URL (RFC 0012, "Where the choice is stored").
     pub stage: Option<String>,
+    /// The identity of the person's account, 64 lowercase hex digits, which an agent session
+    /// seals its pairing request to (NXS-575).
+    pub account: Option<String>,
 }
 
 impl Config {
@@ -129,6 +141,7 @@ impl Config {
             coordination: None,
             base: DEFAULT_BASE.to_owned(),
             stage: None,
+            account: None,
         }
     }
 
@@ -167,8 +180,14 @@ impl Config {
             text.push_str(&format!("coordination = {}\n", quote(coordination)));
         }
         text.push_str(&format!("\n[git]\nbase = {}\n", quote(&self.base)));
+        if self.stage.is_some() || self.account.is_some() {
+            text.push_str("\n[sync]\n");
+        }
         if let Some(stage) = &self.stage {
-            text.push_str(&format!("\n[sync]\nstage = {}\n", quote(stage)));
+            text.push_str(&format!("stage = {}\n", quote(stage)));
+        }
+        if let Some(account) = &self.account {
+            text.push_str(&format!("account = {}\n", quote(account)));
         }
         text
     }
@@ -274,7 +293,7 @@ impl Config {
         let git = subtable(table, "git")?;
         let sync = subtable(table, "sync")?;
         if let Some(sync) = sync {
-            only_keys(sync, "sync.", &["stage"])?;
+            only_keys(sync, "sync.", &["stage", "account"])?;
         }
         if let Some(space) = space {
             only_keys(space, "space.", &["repository", "coordination"])?;
@@ -290,11 +309,21 @@ impl Config {
         let coordination = string(space, "coordination", "space.coordination")?;
         let base = string(git, "base", "git.base")?.unwrap_or_else(|| DEFAULT_BASE.to_owned());
         let stage = string(sync, "stage", "sync.stage")?;
+        let account = string(sync, "account", "sync.account")?;
+        if let Some(account) = &account {
+            let hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
+            if account.len() != 64 || !account.chars().all(hex) {
+                return Err(Problem::NotAnIdentity {
+                    key: "sync.account",
+                });
+            }
+        }
         Ok(Config {
             repository,
             coordination,
             base,
             stage,
+            account,
         })
     }
 }

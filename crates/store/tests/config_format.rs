@@ -40,6 +40,7 @@ fn the_documented_example_round_trips() {
             coordination: Some("sp_coordination_0002".into()),
             base: "main".into(),
             stage: None,
+            account: None,
         }
     );
     assert_eq!(parse(&config.to_toml()), Ok(config));
@@ -54,6 +55,7 @@ fn every_config_round_trips_through_its_text() {
             coordination: Some("sp_coord".into()),
             base: "v2".into(),
             stage: None,
+            account: None,
         },
     ] {
         let text = config.to_toml();
