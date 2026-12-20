@@ -7,6 +7,11 @@
 //! It reads the identity through `Engine::account_identity`, from the device's database, not from
 //! the space's members: a device paired a moment ago has its account's identity before its copy
 //! of the space lists it.
+//!
+//! `nxs account confirm-session` (NXS-575) checks, on a device of the account, that an agent
+//! session joined it: see [`confirm_session`].
+
+pub mod confirm_session;
 
 use std::path::Path;
 
@@ -23,6 +28,9 @@ use crate::output::Render;
 pub enum AccountCommand {
     /// Print this device's account identity; with --md alone, for a relay's allowlist.
     Identity,
+    /// Check, in a terminal, that an agent session joined this device's account: type the words
+    /// the session shows at the positions this device asks for.
+    ConfirmSession,
 }
 
 /// What `nxs account identity` prints.
@@ -38,13 +46,11 @@ impl Render for Identity {
     }
 }
 
-/// Runs `nxs account <verb>` in `dir`.
-pub fn run(
+/// Runs `nxs account identity` in `dir`.
+pub fn identity(
     dir: &Path,
     options: impl FnOnce() -> Result<Options, DataDirError>,
-    command: AccountCommand,
 ) -> Result<Identity, CliError> {
-    let AccountCommand::Identity = command;
     let engine = block_on(Engine::open_with(dir, options()?))?;
     let account_identity = engine.account_identity().ok_or_else(|| CliError {
         kind: Kind::NotFound,

@@ -1,8 +1,12 @@
 //! `nxs session request-pairing [--timeout <seconds>]` (RFC 0011, "Joining the person's account
-//! without a scan"): pm's session, signed in to manufakt.io, learns the person's account identity
-//! from `relayApi.accountIdentity`, posts its invitation to the account's pairing mailbox at the
-//! stage's relay, and prints JSON lines: `waiting` with its fingerprint as digits and words, then
-//! `paired` with its certified invitation. A relay without the account's mailbox is `not_found`,
+//! without a scan"; NXS-575): pm's session, signed in to manufakt.io, takes the person's account
+//! identity from the repository's committed `nexus-flow.toml` (`[sync] account`), never from the
+//! sign-in, posts its invitation to that account's pairing mailbox at the stage's relay, and
+//! prints JSON lines: `waiting` with its fingerprint as digits and words, `paired` with its
+//! certified invitation, then `confirm` with the account's fingerprint words, numbered, which the
+//! person checks with `nxs account confirm-session` on a device of the account. A file that names
+//! no account is `validation`, and a sign-in that names another account than the file is
+//! `forbidden`, before anything is posted. A relay without the account's mailbox is `not_found`,
 //! a backend that knows no account `not_found` too, a session not signed in `sign_in_required`,
 //! and a role session or no session at all `validation`.
 //!
@@ -15,7 +19,9 @@ mod manufaktio;
 #[path = "common/session_sign_in.rs"]
 mod session_sign_in;
 
+use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -34,10 +40,52 @@ const WAIT: Duration = Duration::from_secs(30);
 /// An account identity the test relay holds no mailbox for.
 const IDENTITY: &str = "abababababababababababababababababababababababababababababababab";
 
+/// A generated account identity, 64 lowercase hex digits, of no account the test relay holds.
+fn generated_identity() -> String {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).unwrap();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Writes `identity` as `[sync] account` into the repository's `nexus-flow.toml`, as the owner
+/// commits it.
+fn commit_account(repo: &Path, identity: &str) {
+    let file = repo.join("nexus-flow.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    let line = format!("account = \"{identity}\"\n");
+    let edited = match text.find("[sync]\n") {
+        Some(at) => {
+            let end = at + "[sync]\n".len();
+            format!("{}{line}{}", &text[..end], &text[end..])
+        }
+        None => format!("{text}\n[sync]\n{line}"),
+    };
+    fs::write(&file, edited).unwrap();
+}
+
+/// The identity of the setup's device's account.
+fn device_identity(s: &Setup) -> String {
+    ok(&s.device(&["account", "identity"]))["account_identity"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// A setup whose device holds the account its backend knows, with that account committed in
+/// `nexus-flow.toml` and pm's session signed in to the staging stage.
+fn committed(test: &str) -> Setup {
+    let s = Setup::with_account(test);
+    commit_account(&s.repo, &device_identity(&s));
+    ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
+    ok(&s.session(&["sign-in", "--device", "--wait"]));
+    s
+}
+
 /// pm's session signed in to the staging stage, whose relay is the fake's gate, with a backend
-/// that knows the person's account `IDENTITY`.
+/// that knows the person's account `IDENTITY`, which `nexus-flow.toml` names too.
 fn signed_in(test: &str) -> Setup {
     let s = Setup::with_gate(test);
+    commit_account(&s.repo, IDENTITY);
     s.fake.state.lock().unwrap().known = Known::Identity(IDENTITY.to_owned());
     ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
     ok(&s.session(&["sign-in", "--device", "--wait"]));
@@ -82,10 +130,55 @@ fn a_backend_that_knows_no_account_is_not_found_and_says_a_device_signs_in_first
 fn a_session_not_signed_in_is_sign_in_required() {
     let _env = env();
     let s = Setup::with_gate("session-request-pairing-not-signed-in");
+    commit_account(&s.repo, IDENTITY);
 
     let err = error(&s.session(&["session", "request-pairing"]));
 
     assert_eq!(err["kind"], "sign_in_required", "{err}");
+}
+
+#[test]
+fn a_repository_whose_nexus_flow_toml_names_no_account_is_refused_with_validation() {
+    let _env = env();
+    let s = Setup::with_account("session-request-pairing-no-committed-account");
+    ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
+    ok(&s.session(&["sign-in", "--device", "--wait"]));
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let err = error(&s.session(&["session", "request-pairing", "--timeout", "30"]));
+
+    assert_eq!(err["kind"], "validation", "{err}");
+    let msg = err["msg"].as_str().unwrap();
+    assert!(msg.contains("nexus-flow.toml"), "{err}");
+    assert!(msg.contains("[sync] account"), "{err}");
+    assert!(msg.contains("nxs account identity"), "{err}");
+    assert!(requests.open().is_empty(), "nothing was posted");
+}
+
+#[test]
+fn a_sign_in_that_names_another_account_than_the_committed_one_is_refused_and_posts_nothing() {
+    let _env = env();
+    let s = Setup::with_account("session-request-pairing-other-account");
+    // The backend names the device's account; the committed file names another one.
+    commit_account(&s.repo, &generated_identity());
+    ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
+    ok(&s.session(&["sign-in", "--device", "--wait"]));
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let err = error(&s.session(&["session", "request-pairing", "--timeout", "30"]));
+
+    assert_eq!(err["kind"], "forbidden", "{err}");
+    assert!(
+        err["msg"].as_str().unwrap().contains("nexus-flow.toml"),
+        "{err}"
+    );
+    thread::sleep(Duration::from_secs(1));
+    assert!(
+        requests.open().is_empty(),
+        "nothing was posted to the account the sign-in names"
+    );
 }
 
 #[test]
@@ -182,9 +275,8 @@ fn request_pairing(
 #[test]
 fn a_device_of_the_account_accepts_and_pm_prints_paired_with_its_certified_invitation() {
     let _env = env();
-    let s = Setup::with_account("session-request-pairing-paired");
-    ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
-    ok(&s.session(&["sign-in", "--device", "--wait"]));
+    let s = committed("session-request-pairing-paired");
+    let account_words = device(&s).account_fingerprint_words().unwrap();
     let mut device = device(&s);
     let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
 
@@ -206,7 +298,7 @@ fn a_device_of_the_account_accepts_and_pm_prints_paired_with_its_certified_invit
     });
 
     assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
-    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines.len(), 3, "{lines:?}");
     let waiting = &lines[0];
     assert_eq!(waiting["session"], s.session.as_str());
     assert_eq!(waiting["state"], "waiting");
@@ -237,6 +329,31 @@ fn a_device_of_the_account_accepts_and_pm_prints_paired_with_its_certified_invit
     assert_eq!(paired["state"], "paired");
     let invitation = paired["invitation"].as_str().unwrap();
     assert!(invitation.starts_with("ncdb-invite-"), "{paired}");
+    let confirm = &lines[2];
+    assert_eq!(confirm["session"], s.session.as_str());
+    assert_eq!(confirm["state"], "confirm");
+    let shown: Vec<(u64, &str)> = confirm["account_words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| (w["position"].as_u64().unwrap(), w["word"].as_str().unwrap()))
+        .collect();
+    let expected: Vec<(u64, &str)> = account_words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| (i as u64 + 1, w.as_str()))
+        .collect();
+    assert_eq!(
+        shown, expected,
+        "the session shows its account's words, numbered"
+    );
+    assert!(
+        confirm["next"]
+            .as_str()
+            .unwrap()
+            .contains("nxs account confirm-session"),
+        "{confirm}"
+    );
     drop(requests);
     let added = block_on(device.member_add(invitation, "pm", None, None, None)).unwrap();
     assert_eq!(added.member, paired["member"].as_str().unwrap());
@@ -246,9 +363,7 @@ fn a_device_of_the_account_accepts_and_pm_prints_paired_with_its_certified_invit
 #[test]
 fn a_declined_request_prints_waiting_and_fails_with_pairing_declined() {
     let _env = env();
-    let s = Setup::with_account("session-request-pairing-declined");
-    ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
-    ok(&s.session(&["sign-in", "--device", "--wait"]));
+    let s = committed("session-request-pairing-declined");
     let mut device = device(&s);
     let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
 
@@ -264,9 +379,7 @@ fn a_declined_request_prints_waiting_and_fails_with_pairing_declined() {
 #[test]
 fn a_timeout_that_runs_out_withdraws_the_request_and_fails_with_pairing_expired() {
     let _env = env();
-    let s = Setup::with_account("session-request-pairing-expired");
-    ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
-    ok(&s.session(&["sign-in", "--device", "--wait"]));
+    let s = committed("session-request-pairing-expired");
     let mut device = device(&s);
     let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
 

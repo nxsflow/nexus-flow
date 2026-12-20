@@ -67,7 +67,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print this device's account identity; with --md alone, for a relay's allowlist.
+    /// Print this device's account identity, or confirm that an agent session joined it.
     #[command(subcommand)]
     Account(cmd::account::AccountCommand),
     /// Write a decision with its topics, tickets and the decisions it supersedes.
@@ -428,8 +428,20 @@ fn dispatch(
         Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
         Command::Status(command) => return cmd::status::run(dir, options, command, format, stdin),
         Command::Init => return cmd::init::run(dir, options, format),
-        Command::Account(command) => {
-            cmd::account::run(dir, options, command).map(|r| (format.render(&r), 0))
+        Command::Account(cmd::account::AccountCommand::Identity) => {
+            cmd::account::identity(dir, options).map(|r| (format.render(&r), 0))
+        }
+        Command::Account(cmd::account::AccountCommand::ConfirmSession) => {
+            let ask = cmd::session::Ask {
+                person,
+                typed,
+                screen,
+                color,
+                process,
+                stdin,
+                out,
+            };
+            cmd::account::confirm_session::run(dir, options, ask).map(|r| (format.render(&r), 0))
         }
         Command::Member(command) => {
             let ask = cmd::session::Ask {

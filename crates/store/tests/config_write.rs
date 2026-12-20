@@ -22,6 +22,7 @@ fn a_new_file_is_written_and_read_back_from_the_root() {
         coordination: None,
         base: "v2".into(),
         stage: None,
+        account: None,
     };
 
     config.write_new(&dir).expect("the file is written");
