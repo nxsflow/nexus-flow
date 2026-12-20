@@ -22,7 +22,8 @@
 //! sync setup appends `[sync] stage` to a file that names no stage, and never changes one it names
 //! (RFC 0012, "Where the choice is stored"). `[sync] account` is the identity of the person's
 //! account, which the owner commits so that an agent session seals its pairing request to that
-//! account only (NXS-575); nxs reads it and never writes it.
+//! account only (NXS-575); the desktop sync setup adds it to a file that names none, and never
+//! changes one it names (NXS-588).
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
@@ -115,6 +116,17 @@ impl fmt::Display for ConfigError {
 }
 
 impl std::error::Error for ConfigError {}
+
+/// What [`Config::write_account`] found and did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountWrite {
+    /// The file named no account, and now names the one given.
+    Written,
+    /// The file names the account given already; nothing changed.
+    Same,
+    /// The file names another account; nothing changed.
+    Other,
+}
 
 /// The contents of `nexus-flow.toml`, format 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,6 +238,51 @@ impl Config {
         Ok(true)
     }
 
+    /// Adds `[sync] account = <account>` to the root's `nexus-flow.toml` when it names no account
+    /// yet, into its `[sync]` table when it has one and in a new table at its end otherwise,
+    /// leaving every byte already there as it was (NXS-588). An account the file names already is
+    /// never overwritten: [`AccountWrite::Same`] when it is `account`, [`AccountWrite::Other`]
+    /// when it is another.
+    pub fn write_account(root: &RepoRoot, account: &str) -> Result<AccountWrite, ConfigError> {
+        let file = root.config_file();
+        let error = |problem| ConfigError {
+            file: file.clone(),
+            problem,
+        };
+        let text = fs::read_to_string(&file).map_err(|e| error(io_problem(&e)))?;
+        let config = Self::parse(&text, &file)?;
+        match config.account.as_deref() {
+            Some(named) if named == account => return Ok(AccountWrite::Same),
+            Some(_) => return Ok(AccountWrite::Other),
+            None => {}
+        }
+        let line = format!("account = {}\n", Value::String(account.to_owned()));
+        let edited = match sync_header_end(&text) {
+            Some(end) if text[..end].ends_with('\n') => {
+                format!("{}{line}{}", &text[..end], &text[end..])
+            }
+            Some(_) => format!("{text}\n{line}"),
+            None => {
+                let separator = match text.ends_with('\n') {
+                    true => "",
+                    false => "\n",
+                };
+                format!("{text}{separator}\n[sync]\n{line}")
+            }
+        };
+        let expected = Config {
+            account: Some(account.to_owned()),
+            ..config
+        };
+        if Self::parse(&edited, &file).ok() != Some(expected) {
+            return Err(error(Problem::UnknownKey {
+                key: "sync".to_owned(),
+            }));
+        }
+        fs::write(&file, edited).map_err(|e| error(io_problem(&e)))?;
+        Ok(AccountWrite::Written)
+    }
+
     /// Writes `new` as the repository space into the root's `nexus-flow.toml` in place of `old`,
     /// leaving every other byte as it was (RFC 0012, "When the device already holds an account").
     /// A file that does not name `old` alone as its repository space is left as it was, and refused
@@ -329,6 +386,21 @@ impl Config {
 }
 
 /// Refuses the first key of `table` that is not in `known`; `prefix` places it in the file.
+/// Where the line after the `[sync]` header of `text` begins, when `text` has one: the place a key
+/// of that table is added without touching another byte.
+fn sync_header_end(text: &str) -> Option<usize> {
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let end = start + line.len();
+        let code = line.split('#').next().unwrap_or_default().trim();
+        if code == "[sync]" {
+            return Some(end);
+        }
+        start = end;
+    }
+    None
+}
+
 fn only_keys(table: &Table, prefix: &str, known: &[&str]) -> Result<(), Problem> {
     match table.keys().find(|key| !known.contains(&key.as_str())) {
         Some(key) => Err(Problem::UnknownKey {
