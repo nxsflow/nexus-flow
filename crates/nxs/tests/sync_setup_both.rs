@@ -77,21 +77,8 @@ fn device_of_the_account(f: &Fresh) -> (std::path::PathBuf, String) {
     f.host.browser.lock().unwrap().clone().unwrap()
 }
 
-/// What became of the browser's wait, waited for within a bound: the fake page records it once
-/// `nxs` answered its hand-off, which can be after `nxs` returned (NXS-581).
-fn browser_outcome(second: &Second) -> Option<Result<(), String>> {
-    let until = Instant::now() + Duration::from_secs(30);
-    loop {
-        let paired = second.host.browser_paired.lock().unwrap().clone();
-        if paired.is_some() || Instant::now() >= until {
-            return paired;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-}
-
-/// The loopback's answers to the page's `fetch`, once there is one, waited for within a bound as
-/// [`browser_outcome`] is.
+/// The loopback's answers to the page's `fetch`, once there is one, waited for within a bound: the
+/// page records them on its own thread, which may end after `nxs` returned (NXS-581).
 fn answers(second: &Second) -> Vec<Fetched> {
     let until = Instant::now() + Duration::from_secs(30);
     loop {
@@ -139,7 +126,10 @@ fn neither_being_a_device_yet_pairs_nxs_first_by_two_typed_words_and_then_the_br
     assert_eq!(setup["account_identity"], identity.as_str(), "{printed}");
     let joined = block_on(Engine::device_account_with(options(&second.data))).unwrap();
     assert_eq!(joined.as_deref(), Some(identity.as_str()));
-    assert_eq!(browser_outcome(&second), Some(Ok(())));
+    assert_eq!(
+        second.host.browser_paired_within(Duration::from_secs(30)),
+        Some(Ok(()))
+    );
     let answers = answers(&second);
     assert_eq!(answers.len(), 1, "{answers:?}");
     assert_eq!(answers[0].status, 200, "{answers:?}");
