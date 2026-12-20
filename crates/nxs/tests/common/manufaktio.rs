@@ -29,7 +29,7 @@ use std::time::{Duration, SystemTime};
 use base64::Engine as _;
 use nexus_flow_facade::testing::gate::Gate;
 use nexus_flow_facade::testing::relay::Relay;
-use nxs::manufaktio::{Host, KeyStoreError, Stage};
+use nxs::manufaktio::{Host, KeyStoreError, SignInItem, Stage};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -242,6 +242,7 @@ pub type BeforeOpen = Box<dyn Fn(&str) + Send>;
 /// broker's redirect.
 pub struct FakeHost {
     stages: BTreeMap<String, Stage>,
+    /// The key store: each refresh token under its item's account.
     pub keys: Mutex<BTreeMap<String, String>>,
     pub opened: Mutex<Vec<String>>,
     /// Whether the key store cannot be reached; a test may set it after the sign-in.
@@ -441,8 +442,18 @@ impl FakeHost {
             .collect()
     }
 
+    /// The refresh token of a sign-in to `stage`, of whichever data directory signed in.
     pub fn refresh_token_of(&self, stage: &str) -> Option<String> {
-        self.keys.lock().unwrap().get(stage).cloned()
+        let account = format!("manufaktio-{stage}");
+        let keys = self.keys.lock().unwrap();
+        keys.iter()
+            .find(|(item, _)| {
+                item.as_str() == account
+                    || item
+                        .strip_prefix(&account)
+                        .is_some_and(|rest| rest.starts_with('-'))
+            })
+            .map(|(_, token)| token.clone())
     }
 
     /// What became of the browser's wait, once the browser recorded it, waiting up to `within`
@@ -544,10 +555,10 @@ impl Host for FakeHost {
         Box::new(Kept(Arc::clone(&self.stderr)))
     }
 
-    fn refresh_token(&self, stage: &str) -> Result<Option<String>, KeyStoreError> {
+    fn refresh_token(&self, item: &SignInItem) -> Result<Option<String>, KeyStoreError> {
         if self.refuses_key_store.load(Ordering::SeqCst) {
             return Err(KeyStoreError::Refused {
-                stage: stage.to_owned(),
+                account: item.account().to_owned(),
             });
         }
         if self.no_key_store.load(Ordering::SeqCst) {
@@ -555,13 +566,13 @@ impl Host for FakeHost {
                 "no key store in this test".to_owned(),
             ));
         }
-        Ok(self.keys.lock().unwrap().get(stage).cloned())
+        Ok(self.keys.lock().unwrap().get(item.account()).cloned())
     }
 
-    fn keep_refresh_token(&self, stage: &str, token: &str) -> Result<(), KeyStoreError> {
+    fn keep_refresh_token(&self, item: &SignInItem, token: &str) -> Result<(), KeyStoreError> {
         if self.refuses_key_store.load(Ordering::SeqCst) {
             return Err(KeyStoreError::Refused {
-                stage: stage.to_owned(),
+                account: item.account().to_owned(),
             });
         }
         if self.no_key_store.load(Ordering::SeqCst) {
@@ -572,14 +583,14 @@ impl Host for FakeHost {
         self.keys
             .lock()
             .unwrap()
-            .insert(stage.to_owned(), token.to_owned());
+            .insert(item.account().to_owned(), token.to_owned());
         Ok(())
     }
 
-    fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError> {
+    fn forget_refresh_token(&self, item: &SignInItem) -> Result<(), KeyStoreError> {
         if self.refuses_key_store.load(Ordering::SeqCst) {
             return Err(KeyStoreError::Refused {
-                stage: stage.to_owned(),
+                account: item.account().to_owned(),
             });
         }
         if self.no_key_store.load(Ordering::SeqCst) {
@@ -587,7 +598,7 @@ impl Host for FakeHost {
                 "no key store in this test".to_owned(),
             ));
         }
-        self.keys.lock().unwrap().remove(stage);
+        self.keys.lock().unwrap().remove(item.account());
         Ok(())
     }
 

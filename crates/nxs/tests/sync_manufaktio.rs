@@ -29,6 +29,7 @@ use manufaktio::{FakeHost, Known, Manufaktio};
 use nexus_flow_facade::testing::gate::Gate;
 use nexus_flow_facade::testing::relay::Relay;
 use nxs::manufaktio::tokens::Signed;
+use nxs::manufaktio::SignInItem;
 use nxs::Outcome;
 
 /// Runs `nxs <args>` in `dir` with `host`, with the data directory `base/data`.
@@ -487,7 +488,8 @@ fn a_backend_call_that_answers_401_renews_the_access_token_and_is_tried_once_mor
     let stage = s.fake.stage("staging");
     let endpoints = nxs::manufaktio::broker::discover(&stage).unwrap();
     let host: Arc<dyn nxs::manufaktio::Host> = s.host.clone();
-    let signed = Signed::signed_in(host, stage, endpoints, "expired".to_owned());
+    let item = SignInItem::of("staging", &options(&s.base.join("data")).data);
+    let signed = Signed::signed_in(host, stage, item, endpoints, "expired".to_owned());
 
     let answer = signed.call("relayApi.accountIdentity", &[]).unwrap();
 
