@@ -367,6 +367,15 @@ pub fn repository_stage(dir: &Path) -> Result<Option<String>, Error> {
     Ok(config.stage)
 }
 
+/// The account identity the `nexus-flow.toml` of the repository at or above `dir` names in
+/// `[sync] account`, which an agent session seals its pairing request to; `None` when it names
+/// none (NXS-575).
+pub fn repository_account(dir: &Path) -> Result<Option<String>, Error> {
+    let root = RepoRoot::find(dir).map_err(Error::Root)?;
+    let config = nexus_flow_store::config::Config::read(&root).map_err(InitError::from)?;
+    Ok(config.account)
+}
+
 /// Writes `[sync] stage = <stage>` into the `nexus-flow.toml` of the repository at or above `dir`
 /// when it names no stage yet, and never overwrites one; whether it wrote.
 pub fn write_repository_stage(dir: &Path, stage: &str) -> Result<bool, Error> {

@@ -10,8 +10,11 @@
 //! database stays on the machine untouched, and nxs no longer opens it. Positions are drawn once
 //! per check and never drawn again for it.
 //!
-//! No path calls it yet: the two-words setup (NXS-537) and `nxs session request-pairing` wire it
-//! in once they are built or settled.
+//! An agent session has no terminal the person reaches, so there the person's own device draws the
+//! positions (NXS-575): `nxs session request-pairing` shows every word of the account the session
+//! joined, numbered, through [`all`], and `nxs account confirm-session` on a device of the account
+//! draws the positions with [`draw`] and compares the words typed. The desktop pairing paths that
+//! keep the check in `account-check.json` wire in the rest once they are built.
 #![allow(dead_code)]
 
 use std::fs;
@@ -147,6 +150,23 @@ pub fn words(engine: &Engine, positions: &[usize; WORDS]) -> Result<Vec<Word>, C
         .map(|&position| Word {
             position,
             word: all[position - 1].clone(),
+        })
+        .collect())
+}
+
+/// Every word of `engine`'s account fingerprint, numbered from 1, for a device of the account to
+/// draw its own positions from (NXS-575).
+pub fn all(engine: &Engine) -> Result<Vec<Word>, CliError> {
+    let all = engine.account_fingerprint_words().ok_or_else(|| CliError {
+        kind: Kind::NotFound,
+        msg: "this session belongs to no account to confirm".to_owned(),
+    })?;
+    Ok(all
+        .into_iter()
+        .enumerate()
+        .map(|(i, word)| Word {
+            position: i + 1,
+            word,
         })
         .collect())
 }
