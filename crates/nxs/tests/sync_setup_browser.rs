@@ -119,3 +119,26 @@ fn the_answer_to_the_callback_is_signed_for_the_page_as_the_contract_has_it() {
         run["state"]
     )));
 }
+
+#[test]
+fn connections_that_send_nothing_do_not_hold_up_the_callback_or_the_hand_off() {
+    // The setup's loopback serves connections concurrently: three connections that send nothing,
+    // opened before the callback and again before the hand-off, wait beside the browser's
+    // requests instead of ahead of them.
+    let f = Fresh::new("setup-browser-idle");
+    f.host
+        .idle
+        .count
+        .store(3, std::sync::atomic::Ordering::SeqCst);
+    let started = std::time::Instant::now();
+
+    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
+
+    let took = started.elapsed();
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+    assert!(
+        took < std::time::Duration::from_secs(8),
+        "the setup took {took:?} beside connections that send nothing"
+    );
+}

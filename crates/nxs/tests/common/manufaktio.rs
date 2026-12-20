@@ -282,6 +282,28 @@ pub struct FakeHost {
     pub before_open: Mutex<Option<BeforeOpen>>,
     /// What `nxs` wrote to stderr, where its lines go when stdout is no terminal.
     pub stderr: Arc<Mutex<Vec<u8>>>,
+    /// Connections to the loopback that send nothing, opened before each request the browser
+    /// sends it, and held open until the test ends.
+    pub idle: Idle,
+}
+
+/// Connections to the loopback that send nothing: `count` of them before each request the
+/// browser sends it, all held open in `held`.
+#[derive(Clone, Default)]
+pub struct Idle {
+    pub count: Arc<std::sync::atomic::AtomicUsize>,
+    held: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl Idle {
+    /// Opens `count` connections to the loopback on `port` and holds them.
+    fn open(&self, port: &str) {
+        for _ in 0..self.count.load(Ordering::SeqCst) {
+            if let Ok(stream) = TcpStream::connect(format!("127.0.0.1:{port}")) {
+                self.held.lock().unwrap().push(stream);
+            }
+        }
+    }
 }
 
 /// The page's hand-off with `fetch` (RFC 0012, "The request to the loopback").
@@ -344,6 +366,7 @@ impl FakeHost {
             no_browser: AtomicBool::new(false),
             before_open: Mutex::new(None),
             stderr: Arc::new(Mutex::new(Vec::new())),
+            idle: Idle::default(),
         })
     }
 
@@ -414,9 +437,10 @@ impl FakeHost {
                 fetch: self.fetch.lock().unwrap().clone(),
                 fetched: Arc::clone(&self.fetched),
                 origin: origin(&stage.connect),
+                idle: self.idle.clone(),
             };
             thread::spawn(move || {
-                let answer = connect_page(&stage, &fragment);
+                let answer = connect_page(&stage, &fragment, &browser.idle);
                 landed.lock().unwrap().push(answer.clone());
                 if let (_, Some(location)) = answer {
                     leg_two(&fragment, &location, browser);
@@ -543,7 +567,11 @@ impl Host for FakeHost {
 /// manufakt.io's connect page, as RFC 0012 has it for leg 1: it reads the fragment, and after the
 /// person's confirmation sends the browser to the broker's authorization endpoint with `nxs`'s
 /// values, which redirects to the loopback. What the loopback answered is returned.
-fn connect_page(stage: &Stage, fragment: &BTreeMap<String, String>) -> (u16, Option<String>) {
+fn connect_page(
+    stage: &Stage,
+    fragment: &BTreeMap<String, String>,
+    idle: &Idle,
+) -> (u16, Option<String>) {
     let get = |key: &str| fragment.get(key).cloned().unwrap_or_default();
     let mut authorize = url::Url::parse(&format!("{}/authorize", stage.issuer)).unwrap();
     authorize
@@ -569,7 +597,10 @@ fn connect_page(stage: &Stage, fragment: &BTreeMap<String, String>) -> (u16, Opt
     };
     let (_, callback) = answer(agent.get(authorize.as_str()).call());
     match callback {
-        Some(callback) => answer(agent.get(&callback).call()),
+        Some(callback) => {
+            idle.open(&get("port"));
+            answer(agent.get(&callback).call())
+        }
         None => (0, None),
     }
 }
@@ -585,6 +616,7 @@ struct Browser {
     fetched: Arc<Mutex<Vec<Fetched>>>,
     /// The connect page's origin, which the page's `fetch` sends as `Origin`.
     origin: String,
+    idle: Idle,
 }
 
 /// The origin of `url`: its scheme, host and port.
@@ -816,6 +848,7 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
         return;
     }
     let pair = |message: &str| {
+        browser.idle.open(&run["port"]);
         let url = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
         let agent = ureq::AgentBuilder::new().redirects(0).build();
         let status = match agent.get(&url).call() {
