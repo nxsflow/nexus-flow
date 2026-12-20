@@ -288,11 +288,14 @@ pub struct FakeHost {
 }
 
 /// Connections to the loopback that send nothing: `count` of them before each request the
-/// browser sends it, all held open in `held`.
+/// browser sends it, all held open in `held`. With `early`, the browser also opens a connection
+/// before the callback and sends its hand-off to `/pair` over it later.
 #[derive(Clone, Default)]
 pub struct Idle {
     pub count: Arc<std::sync::atomic::AtomicUsize>,
     held: Arc<Mutex<Vec<TcpStream>>>,
+    pub early: Arc<AtomicBool>,
+    early_stream: Arc<Mutex<Option<TcpStream>>>,
 }
 
 impl Idle {
@@ -304,6 +307,31 @@ impl Idle {
             }
         }
     }
+
+    /// Opens the early connection to the loopback on `port`, with `early` set.
+    fn open_early(&self, port: &str) {
+        if self.early.load(Ordering::SeqCst) {
+            *self.early_stream.lock().unwrap() =
+                TcpStream::connect(format!("127.0.0.1:{port}")).ok();
+        }
+    }
+
+    /// How many of the held connections are still open: the loopback has not closed them.
+    pub fn open_now(&self) -> usize {
+        let mut held = self.held.lock().unwrap();
+        held.iter_mut().filter(|stream| still_open(stream)).count()
+    }
+}
+
+/// Whether the other end has not closed `stream`.
+pub fn still_open(stream: &TcpStream) -> bool {
+    let _ = stream.set_nonblocking(true);
+    let open = matches!(
+        stream.peek(&mut [0; 1]),
+        Err(ref e) if e.kind() == io::ErrorKind::WouldBlock
+    );
+    let _ = stream.set_nonblocking(false);
+    open
 }
 
 /// The page's hand-off with `fetch` (RFC 0012, "The request to the loopback").
@@ -598,6 +626,7 @@ fn connect_page(
     let (_, callback) = answer(agent.get(authorize.as_str()).call());
     match callback {
         Some(callback) => {
+            idle.open_early(&get("port"));
             idle.open(&get("port"));
             answer(agent.get(&callback).call())
         }
@@ -660,6 +689,21 @@ pub fn raw(
         .map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_owned()))
         .collect();
     Fetched { status, headers }
+}
+
+/// Sends `GET target` to the loopback on `port` over `stream`, and gives the answer's status.
+fn get_on(mut stream: TcpStream, port: &str, target: &str) -> u16 {
+    let request =
+        format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    let mut answer = String::new();
+    let _ = stream
+        .write_all(request.as_bytes())
+        .and_then(|()| stream.read_to_string(&mut answer));
+    answer
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok())
+        .unwrap_or(0)
 }
 
 /// The page hands `message` to the loopback with `fetch`, after `fetch`'s probes, and records
@@ -861,7 +905,18 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
     for kind in &browser.forgeries {
         pair(&forged(run, &message, kind));
     }
-    pair(&message);
+    let early = browser.idle.early_stream.lock().unwrap().take();
+    if let Some(stream) = early {
+        // The tab's GET over the connection opened before the callback; when that is not
+        // answered with 200, the tab tries again over a new one, so the run still ends.
+        let status = get_on(stream, &run["port"], &format!("/pair?{message}"));
+        browser.landed.lock().unwrap().push((status, None));
+        if status != 200 {
+            pair(&message);
+        }
+    } else {
+        pair(&message);
+    }
     *browser.paired.lock().unwrap() = Some(waiting.outcome());
 }
 
