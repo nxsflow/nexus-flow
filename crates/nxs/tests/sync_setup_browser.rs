@@ -14,7 +14,15 @@ mod setup;
 #[path = "common/terminal.rs"]
 mod terminal;
 
+use std::io::Write;
+use std::net::TcpStream;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
 use common::{block_on, json, options, stdout};
+use manufaktio::still_open;
 use nexus_flow_facade::Engine;
 use setup::{enter, Fresh};
 
@@ -118,4 +126,115 @@ fn the_answer_to_the_callback_is_signed_for_the_page_as_the_contract_has_it() {
         "v=1&dir=to-page&state={}&step=pair&",
         run["state"]
     )));
+}
+
+#[test]
+fn connections_that_send_nothing_do_not_hold_up_the_callback_or_the_hand_off() {
+    // The setup's loopback serves connections concurrently: three connections that send nothing,
+    // opened before the callback and again before the hand-off, wait beside the browser's
+    // requests instead of ahead of them.
+    let f = Fresh::new("setup-browser-idle");
+    f.host
+        .idle
+        .count
+        .store(3, std::sync::atomic::Ordering::SeqCst);
+    let started = std::time::Instant::now();
+
+    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
+
+    let took = started.elapsed();
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    assert_eq!(
+        f.host.browser_paired_within(Duration::from_secs(10)),
+        Some(Ok(()))
+    );
+    assert!(
+        took < Duration::from_secs(8),
+        "the setup took {took:?} beside connections that send nothing"
+    );
+}
+
+#[test]
+fn many_connections_at_once_do_not_hold_up_the_callback_or_the_hand_off() {
+    let f = Fresh::new("setup-browser-many");
+    f.host.idle.count.store(24, Ordering::SeqCst);
+    let started = Instant::now();
+
+    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
+
+    let took = started.elapsed();
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    assert_eq!(
+        f.host.browser_paired_within(Duration::from_secs(10)),
+        Some(Ok(()))
+    );
+    assert!(took < Duration::from_secs(8), "the setup took {took:?}");
+    let open = f.host.idle.open_now();
+    assert!(
+        open <= 16,
+        "the loopback kept {open} of 48 connections open"
+    );
+}
+
+#[test]
+fn a_request_that_never_finishes_is_closed() {
+    let f = Fresh::new("setup-browser-drip");
+    let closed: Arc<Mutex<Option<Duration>>> = Arc::default();
+    let seen = Arc::clone(&closed);
+    *f.host.before_open.lock().unwrap() = Some(Box::new(move |url: &str| {
+        let port = url
+            .split_once('#')
+            .and_then(|(_, fragment)| {
+                url::form_urlencoded::parse(fragment.as_bytes())
+                    .find(|(key, _)| key == "port")
+                    .map(|(_, port)| port.into_owned())
+            })
+            .unwrap();
+        let seen = Arc::clone(&seen);
+        thread::spawn(move || {
+            let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+            let opened = Instant::now();
+            let bytes = b"GET /".iter().chain(std::iter::repeat(&b'a'));
+            for byte in bytes {
+                if opened.elapsed() > Duration::from_secs(20) {
+                    return;
+                }
+                if stream.write_all(&[*byte]).is_err() || !still_open(&stream) {
+                    *seen.lock().unwrap() = Some(opened.elapsed());
+                    return;
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+        });
+    }));
+
+    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
+
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    let started = Instant::now();
+    while closed.lock().unwrap().is_none() && started.elapsed() < Duration::from_secs(20) {
+        thread::sleep(Duration::from_millis(100));
+    }
+    let after = *closed.lock().unwrap();
+    assert!(
+        after.is_some_and(|after| after < Duration::from_secs(8)),
+        "the loopback closed the connection after {after:?}"
+    );
+}
+
+#[test]
+fn a_hand_off_on_a_connection_opened_before_the_callback_is_served() {
+    let f = Fresh::new("setup-browser-early");
+    f.host.idle.early.store(true, Ordering::SeqCst);
+
+    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
+
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    let landed = f.host.landed.lock().unwrap().clone();
+    let statuses: Vec<u16> = landed[1..].iter().map(|(status, _)| *status).collect();
+    assert_eq!(statuses, [200], "{landed:?}");
+    assert_eq!(
+        f.host.browser_paired_within(Duration::from_secs(10)),
+        Some(Ok(()))
+    );
 }

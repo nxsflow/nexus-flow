@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::error::CliError;
 use crate::manufaktio::broker;
-use crate::manufaktio::{key_store_account, Host, KEY_STORE_SERVICE};
+use crate::manufaktio::{Host, SignInItem, KEY_STORE_SERVICE};
 use crate::output::{Format, Render};
 
 /// What `nxs sign-out` prints (RFC 0001, "Public surfaces this RFC brings").
@@ -75,16 +75,17 @@ pub fn run(
         });
     };
     let name = manufaktio.stage;
-    let read = host.refresh_token(&name);
+    let item = SignInItem::of(&name, &options.data);
+    let read = host.refresh_token(&item);
     if let (Some(stage), Ok(Some(refresh))) = (host.stage(&name), &read) {
         if let Ok(endpoints) = broker::discover(&stage) {
             broker::revoke(&stage, &endpoints, refresh);
         }
     }
-    let forgot = host.forget_refresh_token(&name);
+    let forgot = host.forget_refresh_token(&item);
     let warning = match (read.is_ok(), forgot.is_ok()) {
         (true, true) => None,
-        (revoked, _) => Some(kept(&name, revoked)),
+        (revoked, _) => Some(kept(&item, revoked)),
     };
     clear_manufaktio(&options)?;
     Ok(SignedOut {
@@ -93,15 +94,15 @@ pub fn run(
     })
 }
 
-/// The one line that says the key store kept the refresh token of `stage`, which `revoked` says
+/// The one line that says the key store kept the refresh token in `item`, which `revoked` says
 /// was revoked or not, and which item to remove.
-fn kept(stage: &str, revoked: bool) -> String {
+fn kept(item: &SignInItem, revoked: bool) -> String {
     let what = match revoked {
         true => "was revoked but could not be removed from the key store",
         false => "could not be revoked, since the key store did not give it to nxs",
     };
     format!(
         "the sign-in's refresh token {what}: remove the key store item with service {KEY_STORE_SERVICE} and account {} yourself, in Keychain Access on a Mac",
-        key_store_account(stage)
+        item.account()
     )
 }

@@ -29,7 +29,7 @@ use std::time::{Duration, SystemTime};
 use base64::Engine as _;
 use nexus_flow_facade::testing::gate::Gate;
 use nexus_flow_facade::testing::relay::Relay;
-use nxs::manufaktio::{Host, KeyStoreError, Stage};
+use nxs::manufaktio::{Host, KeyStoreError, SignInItem, Stage};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -242,6 +242,7 @@ pub type BeforeOpen = Box<dyn Fn(&str) + Send>;
 /// broker's redirect.
 pub struct FakeHost {
     stages: BTreeMap<String, Stage>,
+    /// The key store: each refresh token under its item's account.
     pub keys: Mutex<BTreeMap<String, String>>,
     pub opened: Mutex<Vec<String>>,
     /// Whether the key store cannot be reached; a test may set it after the sign-in.
@@ -282,6 +283,56 @@ pub struct FakeHost {
     pub before_open: Mutex<Option<BeforeOpen>>,
     /// What `nxs` wrote to stderr, where its lines go when stdout is no terminal.
     pub stderr: Arc<Mutex<Vec<u8>>>,
+    /// Connections to the loopback that send nothing, opened before each request the browser
+    /// sends it, and held open until the test ends.
+    pub idle: Idle,
+}
+
+/// Connections to the loopback that send nothing: `count` of them before each request the
+/// browser sends it, all held open in `held`. With `early`, the browser also opens a connection
+/// before the callback and sends its hand-off to `/pair` over it later.
+#[derive(Clone, Default)]
+pub struct Idle {
+    pub count: Arc<std::sync::atomic::AtomicUsize>,
+    held: Arc<Mutex<Vec<TcpStream>>>,
+    pub early: Arc<AtomicBool>,
+    early_stream: Arc<Mutex<Option<TcpStream>>>,
+}
+
+impl Idle {
+    /// Opens `count` connections to the loopback on `port` and holds them.
+    fn open(&self, port: &str) {
+        for _ in 0..self.count.load(Ordering::SeqCst) {
+            if let Ok(stream) = TcpStream::connect(format!("127.0.0.1:{port}")) {
+                self.held.lock().unwrap().push(stream);
+            }
+        }
+    }
+
+    /// Opens the early connection to the loopback on `port`, with `early` set.
+    fn open_early(&self, port: &str) {
+        if self.early.load(Ordering::SeqCst) {
+            *self.early_stream.lock().unwrap() =
+                TcpStream::connect(format!("127.0.0.1:{port}")).ok();
+        }
+    }
+
+    /// How many of the held connections are still open: the loopback has not closed them.
+    pub fn open_now(&self) -> usize {
+        let mut held = self.held.lock().unwrap();
+        held.iter_mut().filter(|stream| still_open(stream)).count()
+    }
+}
+
+/// Whether the other end has not closed `stream`.
+pub fn still_open(stream: &TcpStream) -> bool {
+    let _ = stream.set_nonblocking(true);
+    let open = matches!(
+        stream.peek(&mut [0; 1]),
+        Err(ref e) if e.kind() == io::ErrorKind::WouldBlock
+    );
+    let _ = stream.set_nonblocking(false);
+    open
 }
 
 /// The page's hand-off with `fetch` (RFC 0012, "The request to the loopback").
@@ -344,6 +395,7 @@ impl FakeHost {
             no_browser: AtomicBool::new(false),
             before_open: Mutex::new(None),
             stderr: Arc::new(Mutex::new(Vec::new())),
+            idle: Idle::default(),
         })
     }
 
@@ -390,8 +442,31 @@ impl FakeHost {
             .collect()
     }
 
+    /// The refresh token of a sign-in to `stage`, of whichever data directory signed in.
     pub fn refresh_token_of(&self, stage: &str) -> Option<String> {
-        self.keys.lock().unwrap().get(stage).cloned()
+        let account = format!("manufaktio-{stage}");
+        let keys = self.keys.lock().unwrap();
+        keys.iter()
+            .find(|(item, _)| {
+                item.as_str() == account
+                    || item
+                        .strip_prefix(&account)
+                        .is_some_and(|rest| rest.starts_with('-'))
+            })
+            .map(|(_, token)| token.clone())
+    }
+
+    /// What became of the browser's wait, once the browser recorded it, waiting up to `within`
+    /// for it: the browser records it on its own thread, which may end after `nxs` returned.
+    pub fn browser_paired_within(&self, within: Duration) -> Option<Result<(), String>> {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            let paired = self.browser_paired.lock().unwrap().clone();
+            if paired.is_some() || std::time::Instant::now() >= deadline {
+                return paired;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// What `nxs` wrote to stderr.
@@ -414,9 +489,10 @@ impl FakeHost {
                 fetch: self.fetch.lock().unwrap().clone(),
                 fetched: Arc::clone(&self.fetched),
                 origin: origin(&stage.connect),
+                idle: self.idle.clone(),
             };
             thread::spawn(move || {
-                let answer = connect_page(&stage, &fragment);
+                let answer = connect_page(&stage, &fragment, &browser.idle);
                 landed.lock().unwrap().push(answer.clone());
                 if let (_, Some(location)) = answer {
                     leg_two(&fragment, &location, browser);
@@ -479,10 +555,10 @@ impl Host for FakeHost {
         Box::new(Kept(Arc::clone(&self.stderr)))
     }
 
-    fn refresh_token(&self, stage: &str) -> Result<Option<String>, KeyStoreError> {
+    fn refresh_token(&self, item: &SignInItem) -> Result<Option<String>, KeyStoreError> {
         if self.refuses_key_store.load(Ordering::SeqCst) {
             return Err(KeyStoreError::Refused {
-                stage: stage.to_owned(),
+                account: item.account().to_owned(),
             });
         }
         if self.no_key_store.load(Ordering::SeqCst) {
@@ -490,13 +566,13 @@ impl Host for FakeHost {
                 "no key store in this test".to_owned(),
             ));
         }
-        Ok(self.keys.lock().unwrap().get(stage).cloned())
+        Ok(self.keys.lock().unwrap().get(item.account()).cloned())
     }
 
-    fn keep_refresh_token(&self, stage: &str, token: &str) -> Result<(), KeyStoreError> {
+    fn keep_refresh_token(&self, item: &SignInItem, token: &str) -> Result<(), KeyStoreError> {
         if self.refuses_key_store.load(Ordering::SeqCst) {
             return Err(KeyStoreError::Refused {
-                stage: stage.to_owned(),
+                account: item.account().to_owned(),
             });
         }
         if self.no_key_store.load(Ordering::SeqCst) {
@@ -507,14 +583,14 @@ impl Host for FakeHost {
         self.keys
             .lock()
             .unwrap()
-            .insert(stage.to_owned(), token.to_owned());
+            .insert(item.account().to_owned(), token.to_owned());
         Ok(())
     }
 
-    fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError> {
+    fn forget_refresh_token(&self, item: &SignInItem) -> Result<(), KeyStoreError> {
         if self.refuses_key_store.load(Ordering::SeqCst) {
             return Err(KeyStoreError::Refused {
-                stage: stage.to_owned(),
+                account: item.account().to_owned(),
             });
         }
         if self.no_key_store.load(Ordering::SeqCst) {
@@ -522,7 +598,7 @@ impl Host for FakeHost {
                 "no key store in this test".to_owned(),
             ));
         }
-        self.keys.lock().unwrap().remove(stage);
+        self.keys.lock().unwrap().remove(item.account());
         Ok(())
     }
 
@@ -543,7 +619,11 @@ impl Host for FakeHost {
 /// manufakt.io's connect page, as RFC 0012 has it for leg 1: it reads the fragment, and after the
 /// person's confirmation sends the browser to the broker's authorization endpoint with `nxs`'s
 /// values, which redirects to the loopback. What the loopback answered is returned.
-fn connect_page(stage: &Stage, fragment: &BTreeMap<String, String>) -> (u16, Option<String>) {
+fn connect_page(
+    stage: &Stage,
+    fragment: &BTreeMap<String, String>,
+    idle: &Idle,
+) -> (u16, Option<String>) {
     let get = |key: &str| fragment.get(key).cloned().unwrap_or_default();
     let mut authorize = url::Url::parse(&format!("{}/authorize", stage.issuer)).unwrap();
     authorize
@@ -569,7 +649,11 @@ fn connect_page(stage: &Stage, fragment: &BTreeMap<String, String>) -> (u16, Opt
     };
     let (_, callback) = answer(agent.get(authorize.as_str()).call());
     match callback {
-        Some(callback) => answer(agent.get(&callback).call()),
+        Some(callback) => {
+            idle.open_early(&get("port"));
+            idle.open(&get("port"));
+            answer(agent.get(&callback).call())
+        }
         None => (0, None),
     }
 }
@@ -585,6 +669,7 @@ struct Browser {
     fetched: Arc<Mutex<Vec<Fetched>>>,
     /// The connect page's origin, which the page's `fetch` sends as `Origin`.
     origin: String,
+    idle: Idle,
 }
 
 /// The origin of `url`: its scheme, host and port.
@@ -628,6 +713,21 @@ pub fn raw(
         .map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_owned()))
         .collect();
     Fetched { status, headers }
+}
+
+/// Sends `GET target` to the loopback on `port` over `stream`, and gives the answer's status.
+fn get_on(mut stream: TcpStream, port: &str, target: &str) -> u16 {
+    let request =
+        format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    let mut answer = String::new();
+    let _ = stream
+        .write_all(request.as_bytes())
+        .and_then(|()| stream.read_to_string(&mut answer));
+    answer
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok())
+        .unwrap_or(0)
 }
 
 /// The page hands `message` to the loopback with `fetch`, after `fetch`'s probes, and records
@@ -835,6 +935,7 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
         return;
     }
     let pair = |message: &str| {
+        browser.idle.open(&run["port"]);
         let url = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
         let agent = ureq::AgentBuilder::new().redirects(0).build();
         let status = match agent.get(&url).call() {
@@ -847,7 +948,18 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
     for kind in &browser.forgeries {
         pair(&forged(run, &message, kind));
     }
-    pair(&message);
+    let early = browser.idle.early_stream.lock().unwrap().take();
+    if let Some(stream) = early {
+        // The tab's GET over the connection opened before the callback; when that is not
+        // answered with 200, the tab tries again over a new one, so the run still ends.
+        let status = get_on(stream, &run["port"], &format!("/pair?{message}"));
+        browser.landed.lock().unwrap().push((status, None));
+        if status != 200 {
+            pair(&message);
+        }
+    } else {
+        pair(&message);
+    }
     *browser.paired.lock().unwrap() = Some(waiting.outcome());
 }
 

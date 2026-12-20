@@ -5,7 +5,9 @@
 //! with `nxs`'s values, which redirects to `http://127.0.0.1:<port>/callback` with `code` and
 //! `state`. The loopback takes the callback only with the run's `state`, answers any other request
 //! with 400 or 404 and keeps listening, and the code is exchanged with the verifier, which never
-//! leaves the process.
+//! leaves the process. The loopback serves connections concurrently, each on a thread of its own,
+//! so a connection that sends nothing holds up no other, and serves each request as what the run
+//! waits for when the request arrives.
 //!
 //! The callback is answered only once the caller knows what to answer with, so the setup can send
 //! the browser on to the pairing ([`Callback`]).
@@ -29,9 +31,11 @@
 //! nothing. Since a simple request reaches the loopback before the browser checks CORS, the
 //! loopback relies on the HMAC, never on a request's arrival.
 
-use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -59,12 +63,19 @@ const TO_NXS: &str = "to-nxs";
 /// What the signed input of every message starts with (RFC 0012, "The signed messages").
 const SIGNED_PREFIX: &str = "nexus-flow-connect-v1\n";
 
+/// The most connections the loopback reads at once: one more closes the oldest of them.
+const AT_ONCE: usize = 16;
+
+/// How long a connection has, from the loopback's accepting it, to send a request's head and body.
+const REQUEST_TIME: Duration = Duration::from_secs(5);
+
 /// One run: its PKCE values, its `mac` key and the loopback it listens on.
 pub struct Run {
     pkce: Pkce,
     mac: String,
     listener: TcpListener,
     port: u16,
+    live: Arc<Live>,
 }
 
 impl Run {
@@ -78,6 +89,7 @@ impl Run {
             mac: random().map_err(io)?,
             listener,
             port,
+            live: Arc::default(),
         })
     }
 
@@ -123,38 +135,270 @@ impl Run {
     /// or the `POST` the page of `stage` sent with `fetch`.
     pub fn pair_request(&self, stage: &Stage, wait: Duration) -> Result<PairRequest, BrokerError> {
         let origin = origin(stage);
+        let loopback = self.loopback();
+        self.serve(wait, "hand over to nxs", |taken| Wait::Pair {
+            loopback,
+            origin,
+            taken,
+        })
+    }
+
+    /// What the loopback checks each request against: the run's `mac`, `state` and port.
+    fn loopback(&self) -> Loopback {
+        Loopback {
+            mac: self.mac.clone(),
+            state: self.pkce.state.clone(),
+            port: self.port,
+        }
+    }
+
+    /// Serves the loopback within `wait` until a request is taken as `waiting` has it: each
+    /// connection is read on a thread of its own, so connections are served concurrently.
+    /// `waited_to` names what the browser did not do in time.
+    fn serve<T: Send + 'static>(
+        &self,
+        wait: Duration,
+        waited_to: &str,
+        waiting: impl FnOnce(mpsc::Sender<T>) -> Wait,
+    ) -> Result<T, BrokerError> {
+        self.listener
+            .set_nonblocking(true)
+            .map_err(|e| BrokerError::Browser(e.to_string()))?;
+        let (taken, take) = mpsc::channel();
+        *lock(&self.live.waiting) = Some(waiting(taken));
+        let served = self.accept(&take, wait, waited_to);
+        *lock(&self.live.waiting) = None;
+        served
+    }
+
+    /// Accepts connections within `wait`, each read on a thread of its own, until one of them
+    /// sends what `take` receives.
+    fn accept<T>(
+        &self,
+        take: &mpsc::Receiver<T>,
+        wait: Duration,
+        waited_to: &str,
+    ) -> Result<T, BrokerError> {
         let deadline = Instant::now() + wait;
         loop {
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    if let Some(request) = self.read_pair(stream, &origin) {
+                    let number = self.live.admit(&stream);
+                    let live = Arc::clone(&self.live);
+                    thread::spawn(move || live.read(number, stream));
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if let Ok(request) = take.recv_timeout(Duration::from_millis(50)) {
                         return Ok(request);
                     }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     if Instant::now() >= deadline {
                         return Err(BrokerError::Browser(format!(
-                            "the browser did not hand over to nxs within {} minutes",
+                            "the browser did not {waited_to} within {} minutes",
                             wait.as_secs() / 60
                         )));
                     }
-                    thread::sleep(Duration::from_millis(50));
                 }
                 Err(e) => return Err(BrokerError::Browser(e.to_string())),
             }
         }
     }
 
-    /// Reads one request: the run's `/pair`, or `None` after answering any other. A path other
+    /// The redirect URI the broker sends the browser back to.
+    fn redirect(&self) -> String {
+        format!("http://127.0.0.1:{}/callback", self.port)
+    }
+
+    /// Waits until the browser comes back with the run's `state`, within `wait`, and exchanges its
+    /// code at `endpoints` as `stage`'s client. The callback stays open for the caller to answer.
+    pub fn signed_in(
+        &self,
+        stage: &Stage,
+        endpoints: &Endpoints,
+        wait: Duration,
+    ) -> Result<(Tokens, Callback), BrokerError> {
+        let callback = self.callback(wait)?;
+        let code = match &callback.code {
+            Ok(code) => code.clone(),
+            Err(error) => {
+                let error = error.clone();
+                callback.page("The sign-in did not finish. You can close this tab.");
+                return Err(BrokerError::Refused(error));
+            }
+        };
+        let redirect = self.redirect();
+        let tokens = broker::token(
+            endpoints,
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("redirect_uri", &redirect),
+                ("client_id", &stage.client_id),
+                ("code_verifier", &self.pkce.verifier),
+                ("resource", &stage.resource),
+            ],
+        );
+        let tokens = match tokens {
+            Ok(tokens) if tokens.refresh_token.is_some() => tokens,
+            Ok(_) => {
+                callback.page("The sign-in did not finish. You can close this tab.");
+                return Err(BrokerError::Refused(
+                    "the broker granted no refresh token (offline_access)".to_owned(),
+                ));
+            }
+            Err(e) => {
+                callback.page("The sign-in did not finish. You can close this tab.");
+                return Err(e);
+            }
+        };
+        Ok((tokens, callback))
+    }
+
+    /// Waits on the loopback for the browser's request to `/callback` with the run's state.
+    fn callback(&self, wait: Duration) -> Result<Callback, BrokerError> {
+        let state = self.pkce.state.clone();
+        self.serve(wait, "come back", |taken| Wait::Callback { state, taken })
+    }
+}
+
+/// What the loopback waits for, with where a thread sends the request it took.
+#[derive(Clone)]
+enum Wait {
+    /// The browser's request to `/callback` with the run's state.
+    Callback {
+        state: String,
+        taken: mpsc::Sender<Callback>,
+    },
+    /// The page's `/pair` from `origin`.
+    Pair {
+        loopback: Loopback,
+        origin: String,
+        taken: mpsc::Sender<PairRequest>,
+    },
+}
+
+/// The loopback's connections across the run's waits: what it waits for now, and the connections
+/// still being read, oldest first.
+#[derive(Default)]
+struct Live {
+    /// What the loopback waits for now; `None` between the waits.
+    waiting: Mutex<Option<Wait>>,
+    /// The connections still being read, oldest first, each under its number.
+    reading: Mutex<VecDeque<(u64, TcpStream)>>,
+    next: AtomicU64,
+}
+
+impl Live {
+    /// Counts `stream` among the connections being read, and gives its number. One more than
+    /// [`AT_ONCE`] closes the oldest of them.
+    fn admit(&self, stream: &TcpStream) -> u64 {
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
+        let mut reading = lock(&self.reading);
+        while reading.len() >= AT_ONCE {
+            if let Some((_, oldest)) = reading.pop_front() {
+                let _ = oldest.shutdown(Shutdown::Both);
+            }
+        }
+        if let Ok(stream) = stream.try_clone() {
+            reading.push_back((number, stream));
+        }
+        number
+    }
+
+    /// No longer counts connection `number` among those being read.
+    fn done(&self, number: u64) {
+        lock(&self.reading).retain(|(n, _)| *n != number);
+    }
+
+    /// What the loopback waits for, once it waits for something, until `until`.
+    fn waiting(&self, until: Instant) -> Option<Wait> {
+        loop {
+            if let Some(wait) = lock(&self.waiting).clone() {
+                return Some(wait);
+            }
+            if Instant::now() >= until {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Reads one request from connection `number` within [`REQUEST_TIME`], and serves it as what
+    /// the loopback waits for when its head has arrived.
+    fn read(&self, number: u64, stream: TcpStream) {
+        let _ = stream.set_nonblocking(false);
+        let until = Instant::now() + REQUEST_TIME;
+        let mut reader = BufReader::new(Timed { stream, until });
+        let wait = read_head(&mut reader).and_then(|head| Some((head, self.waiting(until)?)));
+        match wait {
+            Some((head, Wait::Callback { state, taken })) => {
+                if let Some(callback) = read_callback(reader.into_inner().stream, &head, &state) {
+                    self.done(number);
+                    let _ = taken.send(callback);
+                }
+            }
+            Some((
+                head,
+                Wait::Pair {
+                    loopback,
+                    origin,
+                    taken,
+                },
+            )) => {
+                if let Some(request) = loopback.read_pair(reader, head, &origin) {
+                    self.done(number);
+                    let _ = taken.send(request);
+                }
+            }
+            None => {}
+        }
+        self.done(number);
+    }
+}
+
+/// `mutex`'s value, also after a thread panicked holding it.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A connection that reads only until `until`, however the bytes arrive.
+struct Timed {
+    stream: TcpStream,
+    until: Instant,
+}
+
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
+}
+
+/// What the loopback checks each request against, apart from the run, so that each connection can
+/// be read on a thread of its own.
+#[derive(Clone)]
+struct Loopback {
+    mac: String,
+    state: String,
+    port: u16,
+}
+
+impl Loopback {
+    /// Serves one request whose `head` arrived: the run's `/pair`, or `None` after answering any
+    /// other. A path other
     /// than `/pair` gets 404; a `Host` other than the loopback's, a `POST` from another origin
     /// than `origin`'s, or a message whose `sig`, `v`, `dir` or `state` does not hold gets 400; a
     /// preflight gets 204.
-    fn read_pair(&self, stream: TcpStream, origin: &str) -> Option<PairRequest> {
-        let _ = stream.set_nonblocking(false);
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-        let mut reader = BufReader::new(stream);
-        let head = read_head(&mut reader)?;
-        let mut stream = reader.get_ref().try_clone().ok()?;
+    fn read_pair(
+        &self,
+        mut reader: BufReader<Timed>,
+        head: Head,
+        origin: &str,
+    ) -> Option<PairRequest> {
+        let mut stream = reader.get_ref().stream.try_clone().ok()?;
         let (path, query) = head.target.split_once('?').unwrap_or((&head.target, ""));
         if path != "/pair" {
             let _ = stream.write_all(
@@ -213,7 +457,7 @@ impl Run {
     /// otherwise.
     fn verified(&self, message: &str) -> Option<BTreeMap<String, String>> {
         let (signed, sig) = message.rsplit_once("&sig=")?;
-        if !constant_time_eq(self.sign(signed).as_bytes(), sig.as_bytes()) {
+        if !constant_time_eq(signature(&self.mac, signed).as_bytes(), sig.as_bytes()) {
             return None;
         }
         let pairs: Vec<(String, String)> = url::form_urlencoded::parse(signed.as_bytes())
@@ -222,85 +466,8 @@ impl Run {
         let at = |n: usize| pairs.get(n).map(|(k, v)| (k.as_str(), v.as_str()));
         let form = at(0) == Some(("v", VERSION))
             && at(1) == Some(("dir", TO_NXS))
-            && at(2) == Some(("state", self.pkce.state.as_str()));
+            && at(2) == Some(("state", self.state.as_str()));
         form.then(|| pairs.into_iter().skip(3).collect())
-    }
-
-    /// The redirect URI the broker sends the browser back to.
-    fn redirect(&self) -> String {
-        format!("http://127.0.0.1:{}/callback", self.port)
-    }
-
-    /// Waits until the browser comes back with the run's `state`, within `wait`, and exchanges its
-    /// code at `endpoints` as `stage`'s client. The callback stays open for the caller to answer.
-    pub fn signed_in(
-        &self,
-        stage: &Stage,
-        endpoints: &Endpoints,
-        wait: Duration,
-    ) -> Result<(Tokens, Callback), BrokerError> {
-        let callback = self.callback(wait)?;
-        let code = match &callback.code {
-            Ok(code) => code.clone(),
-            Err(error) => {
-                let error = error.clone();
-                callback.page("The sign-in did not finish. You can close this tab.");
-                return Err(BrokerError::Refused(error));
-            }
-        };
-        let redirect = self.redirect();
-        let tokens = broker::token(
-            endpoints,
-            &[
-                ("grant_type", "authorization_code"),
-                ("code", &code),
-                ("redirect_uri", &redirect),
-                ("client_id", &stage.client_id),
-                ("code_verifier", &self.pkce.verifier),
-                ("resource", &stage.resource),
-            ],
-        );
-        let tokens = match tokens {
-            Ok(tokens) if tokens.refresh_token.is_some() => tokens,
-            Ok(_) => {
-                callback.page("The sign-in did not finish. You can close this tab.");
-                return Err(BrokerError::Refused(
-                    "the broker granted no refresh token (offline_access)".to_owned(),
-                ));
-            }
-            Err(e) => {
-                callback.page("The sign-in did not finish. You can close this tab.");
-                return Err(e);
-            }
-        };
-        Ok((tokens, callback))
-    }
-
-    /// Waits on the loopback for the browser's request to `/callback` with the run's state.
-    fn callback(&self, wait: Duration) -> Result<Callback, BrokerError> {
-        self.listener
-            .set_nonblocking(true)
-            .map_err(|e| BrokerError::Browser(e.to_string()))?;
-        let deadline = Instant::now() + wait;
-        loop {
-            match self.listener.accept() {
-                Ok((stream, _)) => {
-                    if let Some(callback) = read_callback(stream, &self.pkce.state) {
-                        return Ok(callback);
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    if Instant::now() >= deadline {
-                        return Err(BrokerError::Browser(format!(
-                            "the browser did not come back within {} minutes",
-                            wait.as_secs() / 60
-                        )));
-                    }
-                    thread::sleep(Duration::from_millis(50));
-                }
-                Err(e) => return Err(BrokerError::Browser(e.to_string())),
-            }
-        }
     }
 }
 
@@ -400,7 +567,7 @@ impl Head {
 }
 
 /// Reads the request line and the headers from `reader`.
-fn read_head(reader: &mut BufReader<TcpStream>) -> Option<Head> {
+fn read_head(reader: &mut BufReader<Timed>) -> Option<Head> {
     let mut line = String::new();
     reader.read_line(&mut line).ok()?;
     let mut parts = line.split(' ');
@@ -431,7 +598,7 @@ fn read_head(reader: &mut BufReader<TcpStream>) -> Option<Head> {
 }
 
 /// Reads a body of `length` bytes, at most [`MAX_BODY`], as UTF-8 text.
-fn read_body(reader: &mut BufReader<TcpStream>, length: Option<usize>) -> Option<String> {
+fn read_body(reader: &mut BufReader<Timed>, length: Option<usize>) -> Option<String> {
     let length = length.filter(|n| *n <= MAX_BODY)?;
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
@@ -493,15 +660,11 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Reads one request from the browser: the callback with `state`, or `None` after answering any
-/// other request, such as one for a favicon (404) or a callback whose state is not the run's (400).
-fn read_callback(mut stream: TcpStream, state: &str) -> Option<Callback> {
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let mut line = String::new();
-    BufReader::new(&stream).read_line(&mut line).ok()?;
-    let target = line.split(' ').nth(1)?;
-    let url = url::Url::parse(&format!("http://127.0.0.1{target}")).ok()?;
+/// Serves one request from the browser whose `head` arrived: the callback with `state`, or `None`
+/// after answering any other request, such as one for a favicon (404) or a callback whose state is
+/// not the run's (400).
+fn read_callback(mut stream: TcpStream, head: &Head, state: &str) -> Option<Callback> {
+    let url = url::Url::parse(&format!("http://127.0.0.1{}", head.target)).ok()?;
     if url.path() != "/callback" {
         let _ = stream
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
