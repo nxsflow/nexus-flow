@@ -9,7 +9,9 @@
 // follows no account's requests before it is paired. `exists(name)` (NXS-586) answers null under a
 // name never opened, creating no database there and no IndexedDB database under the name, and
 // gives the storage back so that another worker opens; "account" for a database openPersistent
-// made, "waiting" for one openForPairing made; and is refused while another tab holds the storage.
+// made, "waiting" for one openForPairing made, also while this worker holds that database open,
+// whose engine still reads and writes afterwards; and is refused while another tab holds the
+// storage.
 // Usage: node crates/browser/persistent.mjs <package dir>   (CHROME names the browser binary)
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -44,6 +46,14 @@ onmessage = async ({ data }) => {
       ok = await engine.pairingRequests({ relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" });
     } else if (data.op === "exists") {
       ok = await pkg.exists(data.name);
+    } else if (data.op === "existsHere") {
+      const kind = await pkg.exists(data.name);
+      ok = { kind, identity: await engine.identity(), invitation: engine.invitation().invitation };
+    } else if (data.op === "confirm") {
+      const code = await engine.recoveryCode();
+      const [first, second] = code.challenge;
+      await code.confirm([code.words[first - 1], code.words[second - 1]]);
+      ok = await engine.recoveryCode();
     } else if (data.op === "idb") {
       ok = (await indexedDB.databases()).map((d) => d.name);
     } else if (data.op === "spaces") {
@@ -75,6 +85,9 @@ const SCENARIO = `(async () => {
   const first = worker();
   out.first = await first.call({ op: "open", name: "nxs-reload" });
   out.firstSpaces = await first.call({ op: "spaces" });
+  out.firstHere = await first.call({ op: "existsHere", name: "nxs-reload" });
+  out.firstSpacesAfter = await first.call({ op: "spaces" });
+  out.firstConfirm = await first.call({ op: "confirm" });
   const tab = worker();
   out.secondTab = await tab.call({ op: "open", name: "nxs-reload" });
   out.secondTabExists = await tab.call({ op: "exists", name: "nxs-reload" });
@@ -98,6 +111,7 @@ const SCENARIO = `(async () => {
   out.pairing = await pairing.call({ op: "pairing", name: "nxs-pairing" });
   out.pairingWait = await pairing.call({ op: "wait", identity: "not hex" });
   out.pairingRequests = await pairing.call({ op: "requests" });
+  out.pairingHere = await pairing.call({ op: "existsHere", name: "nxs-pairing" });
   await pairing.call({ op: "close" });
   pairing.end();
   const pairingReload = worker();
@@ -183,7 +197,15 @@ const {
   first, firstSpaces, secondTab, firstClose, reload, reloadSpaces, reloadClose, invalid, other,
   pairing, pairingWait, pairingRequests, pairingReload,
   freshExists, freshAgain, freshIdb, invalidExists, secondTabExists, accountExists, waitingExists,
+  firstHere, firstSpacesAfter, firstConfirm, pairingHere,
 } = result;
+assert.equal(firstHere.ok?.kind, "account", `a look at the account this worker holds open: ${JSON.stringify(firstHere)}`);
+assert.match(firstHere.ok.identity, /^[0-9a-f]{64}$/, "the open engine still reads its account");
+assert.equal(firstHere.ok.invitation, first.ok.invitation, "the same member");
+assert.deepEqual(firstSpacesAfter, firstSpaces, "the open engine still lists its spaces");
+assert.deepEqual(firstConfirm, { ok: null }, `and still writes: it confirms its recovery code: ${JSON.stringify(firstConfirm)}`);
+assert.equal(pairingHere.ok?.kind, "waiting", `a look at the pairing database this worker holds open: ${JSON.stringify(pairingHere)}`);
+assert.equal(pairingHere.ok.identity, null, "the open engine still waits to be paired");
 assert.deepEqual(freshExists, { ok: null }, `nothing under a name never opened: ${JSON.stringify(freshExists)}`);
 assert.deepEqual(freshAgain, { ok: null }, "the look created no database");
 assert.ok(Array.isArray(freshIdb.ok), `IndexedDB lists its databases: ${JSON.stringify(freshIdb)}`);

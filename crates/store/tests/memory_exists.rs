@@ -9,25 +9,46 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use common::{block_on, scratch};
+use ncdb_relay_server::local::{Options, TestRelay};
 use nexus_flow_store::device_join;
 use nexus_flow_store::members;
-use nexus_flow_store::memory::{self, Place};
+use nexus_flow_store::memory::{self, CaughtUpError, Place};
 use nexus_flow_store::memory_exists::{self, DatabaseKind};
 use nexus_flow_store::memory_pairing;
 use nexus_flow_store::memory_recovery;
+use nexus_flow_store::memory_spaces;
 use nexus_flow_store::model;
 use nexus_flow_store::opened::Opened;
 use nexus_flow_store::token_relay::{RelayError, TokenRelay};
 use nocentraldb::{Db, OpenOptions};
 
-/// A relay nothing listens on.
-fn nowhere() -> TokenRelay {
+const WAIT: Option<Duration> = Some(Duration::from_secs(30));
+
+fn token_relay(url: String) -> TokenRelay {
     TokenRelay::new(
-        || async { Ok("ws://127.0.0.1:9".to_owned()) },
+        move || {
+            let url = url.clone();
+            async move { Ok(url) }
+        },
         |_identity| async { Err(RelayError::Unavailable) },
     )
+}
+
+/// The SDK's waits read Tokio's timers, so they run on a runtime of their own.
+fn on_runtime<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+/// A relay nothing listens on.
+fn nowhere() -> TokenRelay {
+    token_relay("ws://127.0.0.1:9".to_owned())
 }
 
 fn persistent(folder: &Path) -> Opened {
@@ -60,6 +81,18 @@ fn pair_new(account: &Opened, folder: &Path) {
     let waiting = block_on(Db::open(options)).unwrap();
     block_on(waiting.account().complete_pairing(&answer.parse().unwrap()))
         .expect("the new database completes its pairing");
+}
+
+/// The changes `opened` holds that no relay confirmed, as a sync that cannot reach its relay
+/// reports them, as `memory_reopen`'s helper of the same name does.
+fn unconfirmed(opened: &mut Opened) -> u64 {
+    match block_on(memory_spaces::all_caught_up(
+        opened,
+        Some(Duration::from_millis(200)),
+    )) {
+        Err(CaughtUpError::TimedOut(behind)) => behind.unconfirmed,
+        other => panic!("a sync with no relay times out: {other:?}"),
+    }
 }
 
 /// Every file under `folder`, by its path, with its bytes.
@@ -185,5 +218,88 @@ fn an_account_database_looked_at_keeps_its_account_and_its_recovery_code() {
         "the code is still kept"
     );
     drop(reopened);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn an_account_database_open_in_this_process_is_looked_at_without_disturbing_it() {
+    let base = scratch("memory-exists-open-account");
+    let folder = base.join("browser");
+    let mut held = persistent(&folder);
+    let identity = members::account_identity(&held).unwrap();
+
+    let before = files(&folder);
+    assert_eq!(exists(&folder), Some(DatabaseKind::Account));
+    assert_eq!(files(&folder), before, "the look changed no file");
+
+    assert_eq!(
+        members::account_identity(&held).as_deref(),
+        Some(identity.as_str()),
+        "the open engine still reads its account"
+    );
+    pair_new(&held, &base.join("first"));
+    assert!(
+        unconfirmed(&mut held) > 0,
+        "and still writes: its first pairing created the account space"
+    );
+    drop(held);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_waiting_database_open_in_this_process_is_looked_at_without_disturbing_it() {
+    let base = scratch("memory-exists-open-waiting");
+    let account_folder = base.join("account");
+    let made = persistent(&account_folder);
+    let identity = members::account_identity(&made).unwrap();
+    drop(made);
+    let relay = TestRelay::start(Options::new().allow_identity(&identity)).unwrap();
+    let folder = base.join("browser");
+
+    on_runtime(async {
+        let held =
+            memory_pairing::open_persistent(Place::Folder(&folder), token_relay(relay.url()))
+                .await
+                .unwrap();
+        let invitation = memory::invitation(&held).await.invitation;
+
+        let before = files(&folder);
+        assert_eq!(
+            memory_exists::exists(Place::Folder(&folder)).await.unwrap(),
+            Some(DatabaseKind::Waiting)
+        );
+        assert_eq!(files(&folder), before, "the look changed no file");
+
+        assert_eq!(
+            memory::invitation(&held).await.invitation,
+            invitation,
+            "the open engine still reads its member"
+        );
+        let mut account =
+            memory::open_persistent(Place::Folder(&account_folder), token_relay(relay.url()))
+                .await
+                .unwrap();
+        memory_spaces::all_caught_up(&mut account, WAIT)
+            .await
+            .unwrap();
+        let wait = memory_pairing::wait_for_pairing(&held, &identity)
+            .await
+            .expect("the open engine still waits for the account");
+        memory_pairing::pair_through_relay(&account, &invitation)
+            .await
+            .unwrap();
+        wait.completed()
+            .await
+            .expect("and still writes: it completes its pairing");
+        assert_eq!(
+            members::account_identity(&held).as_deref(),
+            Some(identity.as_str())
+        );
+        assert_eq!(
+            memory_exists::exists(Place::Folder(&folder)).await.unwrap(),
+            Some(DatabaseKind::Paired),
+            "a look now answers that it was paired"
+        );
+    });
     fs::remove_dir_all(&base).unwrap();
 }
