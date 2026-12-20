@@ -22,9 +22,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine as _;
 use nexus_flow_facade::testing::gate::Gate;
@@ -32,6 +32,56 @@ use nexus_flow_facade::testing::relay::Relay;
 use nxs::manufaktio::{Host, KeyStoreError, SignInItem, Stage};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+
+/// A lock that a panic elsewhere does not poison for the fake: a test that panics while it holds
+/// one of the fake's locks reports its own failure, not a `PoisonError` of the fake's threads.
+pub trait Held<T> {
+    fn held(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> Held<T> for Mutex<T> {
+    fn held(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// How long a test waits for the browser's threads to end once `nxs` returned.
+const BROWSER_WITHIN: Duration = Duration::from_secs(30);
+
+/// The browser's threads: the page's legs, run beside `nxs`, which may still be recording what
+/// they saw after `nxs` exited. What they record is read only once they ended.
+#[derive(Clone, Default)]
+pub struct BrowserThreads(Arc<Mutex<Vec<thread::JoinHandle<()>>>>);
+
+impl BrowserThreads {
+    /// Runs `work` on a browser thread.
+    pub fn spawn(&self, work: impl FnOnce() + Send + 'static) {
+        self.0.held().push(thread::spawn(work));
+    }
+
+    /// Waits up to `within` for every browser thread to end, a thread they started included, and
+    /// resumes the panic a thread ended with, so that it is the failure the test reports. A thread
+    /// still running then is left to run.
+    pub fn join(&self, within: Duration) {
+        let deadline = Instant::now() + within;
+        loop {
+            let (ended, running): (Vec<_>, Vec<_>) = std::mem::take(&mut *self.0.held())
+                .into_iter()
+                .partition(|handle| handle.is_finished());
+            let idle = running.is_empty();
+            self.0.held().extend(running);
+            for handle in ended {
+                if let Err(panic) = handle.join() {
+                    std::panic::resume_unwind(panic);
+                }
+            }
+            if (idle && self.0.held().is_empty()) || Instant::now() >= deadline {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
 
 /// What the backend answers to `relayApi.accountIdentity`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,18 +239,18 @@ impl Manufaktio {
 
     /// Makes every access token the broker gave so far invalid, as when they expire.
     pub fn expire_access_tokens(&self) {
-        self.state.lock().unwrap().access.clear();
+        self.state.held().access.clear();
     }
 
     /// Makes every refresh token the broker gave so far invalid, as after a revocation; a new
     /// sign-in gets a new one that holds.
     pub fn revoke_refresh_tokens(&self) {
-        self.state.lock().unwrap().refresh.clear();
+        self.state.held().refresh.clear();
     }
 
     /// Every token request of `grant_type`, as its form.
     pub fn token_requests_of(&self, grant_type: &str) -> Vec<BTreeMap<String, String>> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.held();
         state
             .token_requests
             .iter()
@@ -211,7 +261,7 @@ impl Manufaktio {
 
     /// The `DPoP` header of every token request of `grant_type`.
     pub fn proofs_of(&self, grant_type: &str) -> Vec<Option<String>> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.held();
         state
             .token_requests
             .iter()
@@ -227,7 +277,7 @@ impl Manufaktio {
     }
 
     pub fn methods(&self) -> Vec<String> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.held();
         state.calls.iter().map(|(m, _)| m.clone()).collect()
     }
 }
@@ -258,12 +308,12 @@ pub struct FakeHost {
     pub offered: Mutex<Vec<String>>,
     /// What the loopback answered the connect page each time the page reached it: its status and
     /// `Location`, if any.
-    pub landed: Arc<Mutex<Vec<Landed>>>,
+    landed: Arc<Mutex<Vec<Landed>>>,
     /// Where the browser keeps its pairing database, and the relay URL with the relay token it
     /// syncs through; without it the page stops after leg 1.
     pub browser: Mutex<Option<(std::path::PathBuf, String)>>,
     /// What became of the browser's wait once the page handed its invitation to `nxs`.
-    pub browser_paired: Arc<Mutex<Option<Result<(), String>>>>,
+    browser_paired: Arc<Mutex<Option<Result<(), String>>>>,
     /// How long the browser takes, once the hand-off was answered, before it records what became
     /// of its wait, as a slow machine may: `nxs` may have exited by then.
     pub lag: Mutex<Duration>,
@@ -278,7 +328,7 @@ pub struct FakeHost {
     /// fallback), else with `fetch` (`POST /pair`), after the probes it holds.
     pub fetch: Mutex<Option<Fetch>>,
     /// What the loopback answered each request the page made with `fetch`, a preflight included.
-    pub fetched: Arc<Mutex<Vec<Fetched>>>,
+    fetched: Arc<Mutex<Vec<Fetched>>>,
     /// Whether no browser opens on this machine, as on a server reached by SSH.
     pub no_browser: AtomicBool,
     /// Runs with the URL before the browser goes to it, such as a request that reaches the
@@ -289,6 +339,8 @@ pub struct FakeHost {
     /// Connections to the loopback that send nothing, opened before each request the browser
     /// sends it, and held open until the test ends.
     pub idle: Idle,
+    /// The browser's threads, which a read of what the browser recorded waits for.
+    threads: BrowserThreads,
 }
 
 /// Connections to the loopback that send nothing: `count` of them before each request the
@@ -307,7 +359,7 @@ impl Idle {
     fn open(&self, port: &str) {
         for _ in 0..self.count.load(Ordering::SeqCst) {
             if let Ok(stream) = TcpStream::connect(format!("127.0.0.1:{port}")) {
-                self.held.lock().unwrap().push(stream);
+                self.held.held().push(stream);
             }
         }
     }
@@ -315,14 +367,13 @@ impl Idle {
     /// Opens the early connection to the loopback on `port`, with `early` set.
     fn open_early(&self, port: &str) {
         if self.early.load(Ordering::SeqCst) {
-            *self.early_stream.lock().unwrap() =
-                TcpStream::connect(format!("127.0.0.1:{port}")).ok();
+            *self.early_stream.held() = TcpStream::connect(format!("127.0.0.1:{port}")).ok();
         }
     }
 
     /// How many of the held connections are still open: the loopback has not closed them.
     pub fn open_now(&self) -> usize {
-        let mut held = self.held.lock().unwrap();
+        let mut held = self.held.held();
         held.iter_mut().filter(|stream| still_open(stream)).count()
     }
 }
@@ -400,17 +451,18 @@ impl FakeHost {
             before_open: Mutex::new(None),
             stderr: Arc::new(Mutex::new(Vec::new())),
             idle: Idle::default(),
+            threads: BrowserThreads::default(),
         })
     }
 
     /// Makes this build offer only `stages`, as a released build of a ring does.
     pub fn offer(&self, stages: &[&str]) {
-        *self.offered.lock().unwrap() = stages.iter().map(|s| (*s).to_owned()).collect();
+        *self.offered.held() = stages.iter().map(|s| (*s).to_owned()).collect();
     }
 
     /// The fragment of the connect URL the browser opened last, as its keys and values.
     pub fn fragment(&self) -> BTreeMap<String, String> {
-        let opened = self.opened.lock().unwrap();
+        let opened = self.opened.held();
         let url = opened.last().cloned().unwrap_or_default();
         let fragment = url.split_once('#').map(|(_, f)| f).unwrap_or_default();
         form(fragment.as_bytes())
@@ -424,32 +476,26 @@ impl FakeHost {
 
     /// Moves the host's clock on by `by`, as if that much time passed.
     pub fn advance(&self, by: Duration) {
-        *self.clock.lock().unwrap() += by;
+        *self.clock.held() += by;
     }
 
     /// The host's clock, in seconds since the Unix epoch.
     pub fn now_secs(&self) -> u64 {
         self.clock
-            .lock()
-            .unwrap()
+            .held()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_secs()
     }
 
     pub fn slept(&self) -> Vec<u64> {
-        self.sleeps
-            .lock()
-            .unwrap()
-            .iter()
-            .map(Duration::as_secs)
-            .collect()
+        self.sleeps.held().iter().map(Duration::as_secs).collect()
     }
 
     /// The refresh token of a sign-in to `stage`, of whichever data directory signed in.
     pub fn refresh_token_of(&self, stage: &str) -> Option<String> {
         let account = format!("manufaktio-{stage}");
-        let keys = self.keys.lock().unwrap();
+        let keys = self.keys.held();
         keys.iter()
             .find(|(item, _)| {
                 item.as_str() == account
@@ -460,22 +506,42 @@ impl FakeHost {
             .map(|(_, token)| token.clone())
     }
 
-    /// What became of the browser's wait, once the browser recorded it, waiting up to `within`
-    /// for it: the browser records it on its own thread, which may end after `nxs` returned.
+    /// What became of the browser's wait once the page handed its invitation to `nxs`, read once
+    /// the browser's threads ended.
+    pub fn browser_paired(&self) -> Option<Result<(), String>> {
+        self.browser_paired_within(BROWSER_WITHIN)
+    }
+
+    /// What became of the browser's wait, waiting up to `within` for the browser's threads to
+    /// end: the browser records it on its own thread, which may end after `nxs` returned.
     pub fn browser_paired_within(&self, within: Duration) -> Option<Result<(), String>> {
-        let deadline = std::time::Instant::now() + within;
-        loop {
-            let paired = self.browser_paired.lock().unwrap().clone();
-            if paired.is_some() || std::time::Instant::now() >= deadline {
-                return paired;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
+        self.threads.join(within);
+        self.browser_paired.held().clone()
+    }
+
+    /// What the loopback answered the connect page each time the page reached it, read once the
+    /// browser's threads ended.
+    pub fn landed(&self) -> Vec<Landed> {
+        self.threads.join(BROWSER_WITHIN);
+        self.landed.held().clone()
+    }
+
+    /// What the loopback answered each request the page made with `fetch`, read once the
+    /// browser's threads ended.
+    pub fn fetched(&self) -> Vec<Fetched> {
+        self.threads.join(BROWSER_WITHIN);
+        self.fetched.held().clone()
+    }
+
+    /// Where a request a test makes as the browser records what the loopback answered it, and
+    /// the threads it runs on, so that `landed` waits for them too.
+    pub fn browser_side(&self) -> (Arc<Mutex<Vec<Landed>>>, BrowserThreads) {
+        (Arc::clone(&self.landed), self.threads.clone())
     }
 
     /// What `nxs` wrote to stderr.
     pub fn said_on_stderr(&self) -> String {
-        String::from_utf8_lossy(&self.stderr.lock().unwrap()).into_owned()
+        String::from_utf8_lossy(&self.stderr.held()).into_owned()
     }
 
     /// The browser goes to `url`, as a person who opened it there: the connect page, or the
@@ -485,20 +551,20 @@ impl FakeHost {
             let fragment = form(url.split_once('#').unwrap().1.as_bytes());
             let landed = Arc::clone(&self.landed);
             let browser = Browser {
-                database: self.browser.lock().unwrap().clone(),
+                database: self.browser.held().clone(),
                 paired: Arc::clone(&self.browser_paired),
-                lag: *self.lag.lock().unwrap(),
-                forgeries: self.forgeries.lock().unwrap().clone(),
+                lag: *self.lag.held(),
+                forgeries: self.forgeries.held().clone(),
                 no_device: self.no_device.load(Ordering::SeqCst),
                 landed: Arc::clone(&self.landed),
-                fetch: self.fetch.lock().unwrap().clone(),
+                fetch: self.fetch.held().clone(),
                 fetched: Arc::clone(&self.fetched),
                 origin: origin(&stage.connect),
                 idle: self.idle.clone(),
             };
-            thread::spawn(move || {
+            self.threads.spawn(move || {
                 let answer = connect_page(&stage, &fragment, &browser.idle);
-                landed.lock().unwrap().push(answer.clone());
+                landed.held().push(answer.clone());
                 if let (_, Some(location)) = answer {
                     leg_two(&fragment, &location, browser);
                 }
@@ -506,7 +572,7 @@ impl FakeHost {
             return;
         }
         let url = url.to_owned();
-        thread::spawn(move || {
+        self.threads.spawn(move || {
             let agent = ureq::AgentBuilder::new().redirects(0).build();
             let location = match agent.get(&url).call() {
                 Ok(response) => response.header("Location").map(str::to_owned),
@@ -527,7 +593,7 @@ struct Kept(Arc<Mutex<Vec<u8>>>);
 
 impl Write for Kept {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
+        self.0.held().extend_from_slice(buf);
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -541,15 +607,15 @@ impl Host for FakeHost {
     }
 
     fn offered(&self) -> Vec<String> {
-        self.offered.lock().unwrap().clone()
+        self.offered.held().clone()
     }
 
     fn open_browser(&self, url: &str) -> io::Result<()> {
-        self.opened.lock().unwrap().push(url.to_owned());
+        self.opened.held().push(url.to_owned());
         if self.no_browser.load(Ordering::SeqCst) {
             return Err(io::Error::other("no browser on this machine"));
         }
-        if let Some(before) = self.before_open.lock().unwrap().as_ref() {
+        if let Some(before) = self.before_open.held().as_ref() {
             before(url);
         }
         self.visit(url);
@@ -571,7 +637,7 @@ impl Host for FakeHost {
                 "no key store in this test".to_owned(),
             ));
         }
-        Ok(self.keys.lock().unwrap().get(item.account()).cloned())
+        Ok(self.keys.held().get(item.account()).cloned())
     }
 
     fn keep_refresh_token(&self, item: &SignInItem, token: &str) -> Result<(), KeyStoreError> {
@@ -586,8 +652,7 @@ impl Host for FakeHost {
             ));
         }
         self.keys
-            .lock()
-            .unwrap()
+            .held()
             .insert(item.account().to_owned(), token.to_owned());
         Ok(())
     }
@@ -603,16 +668,16 @@ impl Host for FakeHost {
                 "no key store in this test".to_owned(),
             ));
         }
-        self.keys.lock().unwrap().remove(item.account());
+        self.keys.held().remove(item.account());
         Ok(())
     }
 
     fn now(&self) -> SystemTime {
-        *self.clock.lock().unwrap()
+        *self.clock.held()
     }
 
     fn sleep(&self, duration: Duration) {
-        self.sleeps.lock().unwrap().push(duration);
+        self.sleeps.held().push(duration);
         self.advance(duration);
     }
 
@@ -748,7 +813,7 @@ fn hand_over(run: &BTreeMap<String, String>, message: &str, browser: &Browser, f
             ("Content-Type", "text/plain;charset=UTF-8"),
         ];
         let answer = raw(port, method, target, &headers, body);
-        browser.fetched.lock().unwrap().push(answer);
+        browser.fetched.held().push(answer);
     };
     let origin = browser.origin.as_str();
     for probe in &fetch.probes {
@@ -761,7 +826,7 @@ fn hand_over(run: &BTreeMap<String, String>, message: &str, browser: &Browser, f
                     ("Access-Control-Request-Headers", "content-type"),
                 ];
                 let answer = raw(port, "OPTIONS", "/pair", &headers, "");
-                browser.fetched.lock().unwrap().push(answer);
+                browser.fetched.held().push(answer);
             }
             Probe::Origin => send("POST", "/pair", &host, "https://elsewhere.example", message),
             Probe::Host => send(
@@ -869,11 +934,7 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
         return;
     };
     if sig(&run["mac"], signed) != given {
-        browser
-            .landed
-            .lock()
-            .unwrap()
-            .push((0, Some("bad sig".to_owned())));
+        browser.landed.held().push((0, Some("bad sig".to_owned())));
         return;
     }
     let step = form(signed.as_bytes());
@@ -898,12 +959,7 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
         let status = match &browser.fetch {
             Some(fetch) => {
                 hand_over(run, &message, &browser, fetch);
-                browser
-                    .fetched
-                    .lock()
-                    .unwrap()
-                    .last()
-                    .map_or(0, |a| a.status)
+                browser.fetched.held().last().map_or(0, |a| a.status)
             }
             None => {
                 let url = format!("http://127.0.0.1:{}/pair?{message}", run["port"]);
@@ -913,14 +969,14 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
                     Err(ureq::Error::Status(status, _)) => status,
                     Err(_) => 0,
                 };
-                browser.landed.lock().unwrap().push((status, None));
+                browser.landed.held().push((status, None));
                 status
             }
         };
         // `nxs` answers the hand-off only once it paired the browser, or failed to; a wait it
         // never answered would only lapse.
         if status == 200 && browser.fetch.as_ref().is_none_or(|f| f.instead.is_none()) {
-            *browser.paired.lock().unwrap() = Some(waiting.outcome());
+            *browser.paired.held() = Some(waiting.outcome());
         }
         return;
     }
@@ -938,7 +994,7 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
         if fetch.instead.is_none() {
             let outcome = waiting.outcome();
             thread::sleep(browser.lag);
-            *browser.paired.lock().unwrap() = Some(outcome);
+            *browser.paired.held() = Some(outcome);
         }
         return;
     }
@@ -951,24 +1007,24 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
             Err(ureq::Error::Status(status, _)) => status,
             Err(_) => 0,
         };
-        browser.landed.lock().unwrap().push((status, None));
+        browser.landed.held().push((status, None));
     };
     for kind in &browser.forgeries {
         pair(&forged(run, &message, kind));
     }
-    let early = browser.idle.early_stream.lock().unwrap().take();
+    let early = browser.idle.early_stream.held().take();
     if let Some(stream) = early {
         // The tab's GET over the connection opened before the callback; when that is not
         // answered with 200, the tab tries again over a new one, so the run still ends.
         let status = get_on(stream, &run["port"], &format!("/pair?{message}"));
-        browser.landed.lock().unwrap().push((status, None));
+        browser.landed.held().push((status, None));
         if status != 200 {
             pair(&message);
         }
     } else {
         pair(&message);
     }
-    *browser.paired.lock().unwrap() = Some(waiting.outcome());
+    *browser.paired.held() = Some(waiting.outcome());
 }
 
 /// The page with `join=nxs` (RFC 0012, "Leg 2: the pairing"): a device of the account, here the
@@ -993,24 +1049,16 @@ fn nxs_joins(
         Err(ureq::Error::Status(status, r)) => (status, r.header("Location").map(str::to_owned)),
         Err(_) => (0, None),
     };
-    browser
-        .landed
-        .lock()
-        .unwrap()
-        .push((status, location.clone()));
+    browser.landed.held().push((status, location.clone()));
     let Some((_, fragment)) = location.as_deref().and_then(|l| l.split_once('#')) else {
         return;
     };
     let go = to_page(run, fragment).unwrap_or_default();
     if go.get("step").map(String::as_str) != Some("go") {
-        browser
-            .landed
-            .lock()
-            .unwrap()
-            .push((0, Some("bad go".to_owned())));
+        browser.landed.held().push((0, Some("bad go".to_owned())));
         return;
     }
-    *browser.paired.lock().unwrap() = Some(device.pair(&step["invitation"]));
+    *browser.paired.held() = Some(device.pair(&step["invitation"]));
 }
 
 /// One HTTP request.
@@ -1079,7 +1127,7 @@ fn route(
     base: &str,
 ) -> Response {
     match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/.well-known/openid-configuration") if state.lock().unwrap().broker_down => {
+        ("GET", "/.well-known/openid-configuration") if state.held().broker_down => {
             Response::json(503, json!({}))
         }
         ("GET", "/.well-known/openid-configuration") => {
@@ -1089,7 +1137,7 @@ fn route(
                 "token_endpoint": format!("{base}/token"),
                 "revocation_endpoint": format!("{base}/oidc/token/revocation"),
             });
-            if !state.lock().unwrap().no_device_grant {
+            if !state.held().no_device_grant {
                 document["device_authorization_endpoint"] =
                     json!(format!("{base}/oidc/device/auth"));
             }
@@ -1100,7 +1148,7 @@ fn route(
         ("POST", "/token") => token(&form(&request.body), request.dpop.as_deref(), state, base),
         ("POST", "/oidc/token/revocation") => {
             let form = form(&request.body);
-            let mut state = state.lock().unwrap();
+            let mut state = state.held();
             if state.revoke_down {
                 return Response::json(503, json!({}));
             }
@@ -1117,7 +1165,7 @@ fn route(
 }
 
 fn authorize(query: &BTreeMap<String, String>, state: &Mutex<State>) -> Response {
-    let mut state = state.lock().unwrap();
+    let mut state = state.held();
     state.authorize.push(query.clone());
     let redirect = query.get("redirect_uri").cloned().unwrap_or_default();
     let given = query.get("state").cloned().unwrap_or_default();
@@ -1145,7 +1193,7 @@ fn token(
     state: &Mutex<State>,
     base: &str,
 ) -> Response {
-    let mut state = state.lock().unwrap();
+    let mut state = state.held();
     state.token_requests.push(form.clone());
     state.token_proofs.push(dpop.map(str::to_owned));
     let jkt = match dpop.map(|proof| check_proof(proof, &format!("{base}/token"))) {
@@ -1238,7 +1286,7 @@ fn id_token(email: &str) -> String {
 
 /// A device authorization request (RFC 8628, 3.1): a new device code and its user code.
 fn device(form: &BTreeMap<String, String>, state: &Mutex<State>, base: &str) -> Response {
-    let mut state = state.lock().unwrap();
+    let mut state = state.held();
     state.device_requests.push(form.clone());
     if form.get("client_id").map(String::as_str) != Some("nexus-flow-agent") {
         return Response::json(400, json!({"error": "invalid_client"}));
@@ -1269,7 +1317,7 @@ fn backend(
     let id = call["id"].clone();
     let method = call["method"].as_str().unwrap_or_default().to_owned();
     let bearer = request.bearer.clone().unwrap_or_default();
-    let mut state = state.lock().unwrap();
+    let mut state = state.held();
     state.calls.push((method.clone(), bearer.clone()));
     state.requests.push(call.clone());
     let error = |status: u16, name: &str| {

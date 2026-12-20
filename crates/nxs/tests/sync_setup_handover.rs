@@ -30,7 +30,7 @@ fn fetching(test: &str, probes: Vec<Probe>, instead: Option<&'static str>) -> Fr
 }
 
 fn fetched(f: &Fresh) -> Vec<Fetched> {
-    f.host.fetched.lock().unwrap().clone()
+    f.host.fetched()
 }
 
 fn stage_origin(f: &Fresh) -> String {
@@ -61,7 +61,7 @@ fn the_page_hands_over_with_fetch_and_reads_the_answer_for_its_origin_only() {
 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
     assert_eq!(json(&out)["setup"]["joined"], "browser");
-    assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+    assert_eq!(f.host.browser_paired(), Some(Ok(())));
     let answers = fetched(&f);
     assert_eq!(answers.len(), 1, "{answers:?}");
     assert_eq!(answers[0].status, 200, "{answers:?}");
@@ -83,7 +83,7 @@ fn a_preflight_is_answered_with_204_for_the_stage_s_origin() {
     assert_eq!(header("access-control-allow-methods"), Some("POST"));
     assert_eq!(header("access-control-allow-headers"), Some("Content-Type"));
     assert_eq!(answers[1].status, 200, "{answers:?}");
-    assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+    assert_eq!(f.host.browser_paired(), Some(Ok(())));
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn the_browser_s_wait_is_read_after_a_browser_that_records_it_late() {
     let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+    assert_eq!(f.host.browser_paired(), Some(Ok(())));
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn another_origin_or_another_host_is_refused_and_the_loopback_keeps_listening() 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
     let statuses: Vec<u16> = fetched(&f).iter().map(|a| a.status).collect();
     assert_eq!(statuses, [400, 400, 400, 200]);
-    assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+    assert_eq!(f.host.browser_paired(), Some(Ok(())));
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn a_post_that_breaks_the_signed_form_is_refused_with_400_and_changes_nothing() 
     for answer in &answers {
         for_the_stage_only(&f, answer);
     }
-    assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+    assert_eq!(f.host.browser_paired(), Some(Ok(())));
 }
 
 #[test]
