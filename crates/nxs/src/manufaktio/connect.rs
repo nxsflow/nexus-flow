@@ -5,7 +5,8 @@
 //! with `nxs`'s values, which redirects to `http://127.0.0.1:<port>/callback` with `code` and
 //! `state`. The loopback takes the callback only with the run's `state`, answers any other request
 //! with 400 or 404 and keeps listening, and the code is exchanged with the verifier, which never
-//! leaves the process.
+//! leaves the process. The loopback serves connections concurrently, each on a thread of its own,
+//! so a connection that sends nothing holds up no other.
 //!
 //! The callback is answered only once the caller knows what to answer with, so the setup can send
 //! the browser on to the pairing ([`Callback`]).
@@ -32,6 +33,8 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -123,28 +126,131 @@ impl Run {
     /// or the `POST` the page of `stage` sent with `fetch`.
     pub fn pair_request(&self, stage: &Stage, wait: Duration) -> Result<PairRequest, BrokerError> {
         let origin = origin(stage);
+        let loopback = self.loopback();
+        self.serve(wait, "hand over to nxs", move |stream| {
+            loopback.read_pair(stream, &origin)
+        })
+    }
+
+    /// What the loopback checks each request against: the run's `mac`, `state` and port.
+    fn loopback(&self) -> Loopback {
+        Loopback {
+            mac: self.mac.clone(),
+            state: self.pkce.state.clone(),
+            port: self.port,
+        }
+    }
+
+    /// Serves the loopback within `wait` until `read` takes a request: each connection is read on
+    /// a thread of its own, so connections are served concurrently. `waited_to` names what the
+    /// browser did not do in time.
+    fn serve<T: Send + 'static>(
+        &self,
+        wait: Duration,
+        waited_to: &str,
+        read: impl Fn(TcpStream) -> Option<T> + Send + Sync + 'static,
+    ) -> Result<T, BrokerError> {
+        self.listener
+            .set_nonblocking(true)
+            .map_err(|e| BrokerError::Browser(e.to_string()))?;
+        let read = Arc::new(read);
+        let (taken, take) = mpsc::channel();
         let deadline = Instant::now() + wait;
         loop {
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    if let Some(request) = self.read_pair(stream, &origin) {
-                        return Ok(request);
-                    }
+                    let read = Arc::clone(&read);
+                    let taken = taken.clone();
+                    thread::spawn(move || {
+                        if let Some(request) = read(stream) {
+                            let _ = taken.send(request);
+                        }
+                    });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if let Ok(request) = take.recv_timeout(Duration::from_millis(50)) {
+                        return Ok(request);
+                    }
                     if Instant::now() >= deadline {
                         return Err(BrokerError::Browser(format!(
-                            "the browser did not hand over to nxs within {} minutes",
+                            "the browser did not {waited_to} within {} minutes",
                             wait.as_secs() / 60
                         )));
                     }
-                    thread::sleep(Duration::from_millis(50));
                 }
                 Err(e) => return Err(BrokerError::Browser(e.to_string())),
             }
         }
     }
 
+    /// The redirect URI the broker sends the browser back to.
+    fn redirect(&self) -> String {
+        format!("http://127.0.0.1:{}/callback", self.port)
+    }
+
+    /// Waits until the browser comes back with the run's `state`, within `wait`, and exchanges its
+    /// code at `endpoints` as `stage`'s client. The callback stays open for the caller to answer.
+    pub fn signed_in(
+        &self,
+        stage: &Stage,
+        endpoints: &Endpoints,
+        wait: Duration,
+    ) -> Result<(Tokens, Callback), BrokerError> {
+        let callback = self.callback(wait)?;
+        let code = match &callback.code {
+            Ok(code) => code.clone(),
+            Err(error) => {
+                let error = error.clone();
+                callback.page("The sign-in did not finish. You can close this tab.");
+                return Err(BrokerError::Refused(error));
+            }
+        };
+        let redirect = self.redirect();
+        let tokens = broker::token(
+            endpoints,
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("redirect_uri", &redirect),
+                ("client_id", &stage.client_id),
+                ("code_verifier", &self.pkce.verifier),
+                ("resource", &stage.resource),
+            ],
+        );
+        let tokens = match tokens {
+            Ok(tokens) if tokens.refresh_token.is_some() => tokens,
+            Ok(_) => {
+                callback.page("The sign-in did not finish. You can close this tab.");
+                return Err(BrokerError::Refused(
+                    "the broker granted no refresh token (offline_access)".to_owned(),
+                ));
+            }
+            Err(e) => {
+                callback.page("The sign-in did not finish. You can close this tab.");
+                return Err(e);
+            }
+        };
+        Ok((tokens, callback))
+    }
+
+    /// Waits on the loopback for the browser's request to `/callback` with the run's state.
+    fn callback(&self, wait: Duration) -> Result<Callback, BrokerError> {
+        let state = self.pkce.state.clone();
+        self.serve(wait, "come back", move |stream| {
+            read_callback(stream, &state)
+        })
+    }
+}
+
+/// What the loopback checks each request against, apart from the run, so that each connection can
+/// be read on a thread of its own.
+struct Loopback {
+    mac: String,
+    state: String,
+    port: u16,
+}
+
+impl Loopback {
     /// Reads one request: the run's `/pair`, or `None` after answering any other. A path other
     /// than `/pair` gets 404; a `Host` other than the loopback's, a `POST` from another origin
     /// than `origin`'s, or a message whose `sig`, `v`, `dir` or `state` does not hold gets 400; a
@@ -213,7 +319,7 @@ impl Run {
     /// otherwise.
     fn verified(&self, message: &str) -> Option<BTreeMap<String, String>> {
         let (signed, sig) = message.rsplit_once("&sig=")?;
-        if !constant_time_eq(self.sign(signed).as_bytes(), sig.as_bytes()) {
+        if !constant_time_eq(signature(&self.mac, signed).as_bytes(), sig.as_bytes()) {
             return None;
         }
         let pairs: Vec<(String, String)> = url::form_urlencoded::parse(signed.as_bytes())
@@ -222,85 +328,8 @@ impl Run {
         let at = |n: usize| pairs.get(n).map(|(k, v)| (k.as_str(), v.as_str()));
         let form = at(0) == Some(("v", VERSION))
             && at(1) == Some(("dir", TO_NXS))
-            && at(2) == Some(("state", self.pkce.state.as_str()));
+            && at(2) == Some(("state", self.state.as_str()));
         form.then(|| pairs.into_iter().skip(3).collect())
-    }
-
-    /// The redirect URI the broker sends the browser back to.
-    fn redirect(&self) -> String {
-        format!("http://127.0.0.1:{}/callback", self.port)
-    }
-
-    /// Waits until the browser comes back with the run's `state`, within `wait`, and exchanges its
-    /// code at `endpoints` as `stage`'s client. The callback stays open for the caller to answer.
-    pub fn signed_in(
-        &self,
-        stage: &Stage,
-        endpoints: &Endpoints,
-        wait: Duration,
-    ) -> Result<(Tokens, Callback), BrokerError> {
-        let callback = self.callback(wait)?;
-        let code = match &callback.code {
-            Ok(code) => code.clone(),
-            Err(error) => {
-                let error = error.clone();
-                callback.page("The sign-in did not finish. You can close this tab.");
-                return Err(BrokerError::Refused(error));
-            }
-        };
-        let redirect = self.redirect();
-        let tokens = broker::token(
-            endpoints,
-            &[
-                ("grant_type", "authorization_code"),
-                ("code", &code),
-                ("redirect_uri", &redirect),
-                ("client_id", &stage.client_id),
-                ("code_verifier", &self.pkce.verifier),
-                ("resource", &stage.resource),
-            ],
-        );
-        let tokens = match tokens {
-            Ok(tokens) if tokens.refresh_token.is_some() => tokens,
-            Ok(_) => {
-                callback.page("The sign-in did not finish. You can close this tab.");
-                return Err(BrokerError::Refused(
-                    "the broker granted no refresh token (offline_access)".to_owned(),
-                ));
-            }
-            Err(e) => {
-                callback.page("The sign-in did not finish. You can close this tab.");
-                return Err(e);
-            }
-        };
-        Ok((tokens, callback))
-    }
-
-    /// Waits on the loopback for the browser's request to `/callback` with the run's state.
-    fn callback(&self, wait: Duration) -> Result<Callback, BrokerError> {
-        self.listener
-            .set_nonblocking(true)
-            .map_err(|e| BrokerError::Browser(e.to_string()))?;
-        let deadline = Instant::now() + wait;
-        loop {
-            match self.listener.accept() {
-                Ok((stream, _)) => {
-                    if let Some(callback) = read_callback(stream, &self.pkce.state) {
-                        return Ok(callback);
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    if Instant::now() >= deadline {
-                        return Err(BrokerError::Browser(format!(
-                            "the browser did not come back within {} minutes",
-                            wait.as_secs() / 60
-                        )));
-                    }
-                    thread::sleep(Duration::from_millis(50));
-                }
-                Err(e) => return Err(BrokerError::Browser(e.to_string())),
-            }
-        }
     }
 }
 
