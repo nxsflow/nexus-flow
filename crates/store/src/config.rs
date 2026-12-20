@@ -204,8 +204,9 @@ impl Config {
         text
     }
 
-    /// Appends `[sync] stage = <stage>` to the root's `nexus-flow.toml` when it names no stage yet,
-    /// leaving every byte already there as it was; whether it wrote. A stage the file names
+    /// Adds `[sync] stage = <stage>` to the root's `nexus-flow.toml` when it names no stage yet,
+    /// into its `[sync]` table when it has one and in a new table at its end otherwise, leaving
+    /// every byte already there as it was; whether it wrote. A stage the file names
     /// already is never overwritten, whichever it is (GENESIS.md: never overwrite a team's
     /// configuration).
     pub fn write_stage(root: &RepoRoot, stage: &str) -> Result<bool, ConfigError> {
@@ -219,12 +220,7 @@ impl Config {
         if config.stage.is_some() {
             return Ok(false);
         }
-        let quoted = Value::String(stage.to_owned()).to_string();
-        let separator = match text.ends_with('\n') {
-            true => "",
-            false => "\n",
-        };
-        let edited = format!("{text}{separator}\n[sync]\nstage = {quoted}\n");
+        let edited = with_sync_key(&text, "stage", stage);
         let expected = Config {
             stage: Some(stage.to_owned()),
             ..config
@@ -256,20 +252,7 @@ impl Config {
             Some(_) => return Ok(AccountWrite::Other),
             None => {}
         }
-        let line = format!("account = {}\n", Value::String(account.to_owned()));
-        let edited = match sync_header_end(&text) {
-            Some(end) if text[..end].ends_with('\n') => {
-                format!("{}{line}{}", &text[..end], &text[end..])
-            }
-            Some(_) => format!("{text}\n{line}"),
-            None => {
-                let separator = match text.ends_with('\n') {
-                    true => "",
-                    false => "\n",
-                };
-                format!("{text}{separator}\n[sync]\n{line}")
-            }
-        };
+        let edited = with_sync_key(&text, "account", account);
         let expected = Config {
             account: Some(account.to_owned()),
             ..config
@@ -386,19 +369,38 @@ impl Config {
 }
 
 /// Refuses the first key of `table` that is not in `known`; `prefix` places it in the file.
-/// Where the line after the `[sync]` header of `text` begins, when `text` has one: the place a key
-/// of that table is added without touching another byte.
-fn sync_header_end(text: &str) -> Option<usize> {
+/// `text` with `<key> = <value>` added to its `[sync]` table: after the table's last line that
+/// holds more than a comment when it has one, in a new table at its end otherwise. No other byte
+/// changes; the caller checks that the result reads as the key added and nothing else.
+fn with_sync_key(text: &str, key: &str, value: &str) -> String {
+    let line = format!("{key} = {}\n", Value::String(value.to_owned()));
+    let code = |line: &str| line.split('#').next().unwrap_or_default().trim().to_owned();
     let mut start = 0;
-    for line in text.split_inclusive('\n') {
-        let end = start + line.len();
-        let code = line.split('#').next().unwrap_or_default().trim();
-        if code == "[sync]" {
-            return Some(end);
+    let mut last = None;
+    for current in text.split_inclusive('\n') {
+        let end = start + current.len();
+        let code = code(current);
+        match &last {
+            None if code == "[sync]" => last = Some(end),
+            Some(_) if code.starts_with('[') => break,
+            Some(_) if !code.is_empty() => last = Some(end),
+            _ => {}
         }
         start = end;
     }
-    None
+    match last {
+        Some(end) if text[..end].ends_with('\n') => {
+            format!("{}{line}{}", &text[..end], &text[end..])
+        }
+        Some(end) => format!("{}\n{line}{}", &text[..end], &text[end..]),
+        None => {
+            let separator = match text.ends_with('\n') || text.is_empty() {
+                true => "",
+                false => "\n",
+            };
+            format!("{text}{separator}\n[sync]\n{line}")
+        }
+    }
 }
 
 fn only_keys(table: &Table, prefix: &str, known: &[&str]) -> Result<(), Problem> {

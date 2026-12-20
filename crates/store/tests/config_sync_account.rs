@@ -107,6 +107,13 @@ fn the_account_joins_the_sync_table_that_names_the_stage() {
     let written = Config::write_account(&root, &account).expect("the account is written");
 
     assert_eq!(written, AccountWrite::Written);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains(&format!(
+            "[sync]\nstage = \"staging\"\naccount = \"{account}\"\n\n[git]"
+        )),
+        "{text}"
+    );
     let config = Config::read(&root).unwrap();
     assert_eq!(config.account, Some(account));
     assert_eq!(config.stage.as_deref(), Some("staging"));

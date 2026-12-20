@@ -19,7 +19,10 @@
 //! account of its own whose spaces nobody else has seen pairs beside it the same way and moves the
 //! repository space into the person's account (NXS-538; RFC 0012, "When the device already holds an
 //! account"); one whose space holds more stops before leg 2 with `conflict`. The connect URL says
-//! which of the two the device is with `own=fresh` or `own=kept`.
+//! which of the two the device is with `own=fresh` or `own=kept`. Once the device is in the
+//! person's account, the setup writes that account into `nexus-flow.toml` as `[sync] account` when
+//! the file names none and tells the person to commit it; a file that names another account is
+//! left as it was, and the setup stops with `conflict` (NXS-588).
 //!
 //! The menu is shown only where a person reads and types: stdin and stdout are terminals, as `nxs
 //! member requests` answers only there (NXS-459). Each step is one line ([`super::lines`]); the
@@ -32,8 +35,8 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use nexus_flow_facade::{
-    repository_stage, write_repository_stage, DeviceSettings, Engine, Error, MovedSpace, Options,
-    Own, PairingError,
+    repository_account, repository_stage, write_repository_account, write_repository_stage,
+    DeviceSettings, Engine, Error, MovedSpace, Options, Own, PairingError, RepositoryAccount,
 };
 use serde::Serialize;
 
@@ -111,6 +114,10 @@ pub fn run(
         lines,
     )?;
     lines.done(&signed(&signed_in, "Signed in"));
+    if names_another_account(dir, options, &signed_in)? {
+        callback.page("Setting up sync did not finish. You can close this tab.");
+        return Err(other_account());
+    }
     let stage_written = write_repository_stage(dir, &signed_in.stage)?;
     let mut rehomed = Vec::new();
     let (joined, identity, way) = match (signed_in.account, &signed_in.account_identity) {
@@ -150,6 +157,11 @@ pub fn run(
     if !rehomed.is_empty() {
         lines.note("nexus-flow.toml names the new space id: commit it");
     }
+    match block_on(write_repository_account(dir, options.clone()))? {
+        RepositoryAccount::Written => lines.note("nexus-flow.toml names your account: commit it"),
+        RepositoryAccount::Other => return Err(other_account()),
+        RepositoryAccount::Same | RepositoryAccount::NoAccount => {}
+    }
     let rehomed = rehomed
         .iter()
         .map(|space| serde_json::json!({ "old": space.old, "new": space.new }))
@@ -163,6 +175,35 @@ pub fn run(
         rehomed,
         stage_written,
     }))
+}
+
+/// Whether `nexus-flow.toml` names another account than the person's, asked before the setup
+/// writes anything into it, so that the file stays as it was (NXS-588): the person's account is
+/// the one the backend names, or else the one the device holds when it keeps its own. Only a
+/// hint: what the setup writes at the end is the account the device is in once paired.
+fn names_another_account(
+    dir: &Path,
+    options: &Options,
+    signed_in: &SignedIn,
+) -> Result<bool, CliError> {
+    let Some(named) = repository_account(dir)? else {
+        return Ok(false);
+    };
+    let person = match (&signed_in.account_identity, signed_in.account) {
+        (Some(identity), _) => Some(identity.clone()),
+        (None, "pair") => None,
+        (None, _) => block_on(Engine::device_account_with(options.clone()))?,
+    };
+    Ok(person.is_some_and(|person| person != named))
+}
+
+/// The refusal when `nexus-flow.toml` names another account than the one this device is in, which
+/// nxs never overwrites (NXS-588).
+fn other_account() -> CliError {
+    CliError {
+        kind: Kind::Conflict,
+        msg: "nexus-flow.toml names another account than the one this device is in, so nxs left the file as it was: agent sessions of this repository join the account it names. If it should name yours, replace [sync] account with what nxs account identity prints, and commit the file".to_owned(),
+    }
 }
 
 /// The line of a sign-in that is `done`, with the name it gives for the person when it gives one.
