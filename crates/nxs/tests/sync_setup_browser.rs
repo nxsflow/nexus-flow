@@ -144,7 +144,10 @@ fn connections_that_send_nothing_do_not_hold_up_the_callback_or_the_hand_off() {
 
     let took = started.elapsed();
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+    assert_eq!(
+        f.host.browser_paired_within(Duration::from_secs(10)),
+        Some(Ok(()))
+    );
     assert!(
         took < Duration::from_secs(8),
         "the setup took {took:?} beside connections that send nothing"
@@ -161,7 +164,10 @@ fn many_connections_at_once_do_not_hold_up_the_callback_or_the_hand_off() {
 
     let took = started.elapsed();
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+    assert_eq!(
+        f.host.browser_paired_within(Duration::from_secs(10)),
+        Some(Ok(()))
+    );
     assert!(took < Duration::from_secs(8), "the setup took {took:?}");
     let open = f.host.idle.open_now();
     assert!(
@@ -227,5 +233,8 @@ fn a_hand_off_on_a_connection_opened_before_the_callback_is_served() {
     let landed = f.host.landed.lock().unwrap().clone();
     let statuses: Vec<u16> = landed[1..].iter().map(|(status, _)| *status).collect();
     assert_eq!(statuses, [200], "{landed:?}");
-    assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+    assert_eq!(
+        f.host.browser_paired_within(Duration::from_secs(10)),
+        Some(Ok(()))
+    );
 }

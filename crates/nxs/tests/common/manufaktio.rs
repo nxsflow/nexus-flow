@@ -445,6 +445,19 @@ impl FakeHost {
         self.keys.lock().unwrap().get(stage).cloned()
     }
 
+    /// What became of the browser's wait, once the browser recorded it, waiting up to `within`
+    /// for it: the browser records it on its own thread, which may end after `nxs` returned.
+    pub fn browser_paired_within(&self, within: Duration) -> Option<Result<(), String>> {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            let paired = self.browser_paired.lock().unwrap().clone();
+            if paired.is_some() || std::time::Instant::now() >= deadline {
+                return paired;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// What `nxs` wrote to stderr.
     pub fn said_on_stderr(&self) -> String {
         String::from_utf8_lossy(&self.stderr.lock().unwrap()).into_owned()
