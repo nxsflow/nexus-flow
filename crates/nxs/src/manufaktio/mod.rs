@@ -26,7 +26,10 @@ pub mod relay;
 pub mod ring;
 pub mod session;
 pub mod session_tokens;
+mod sign_in_item;
 pub mod tokens;
+
+pub use sign_in_item::{SignInItem, KEY_STORE_SERVICE};
 
 /// The values of one manufakt.io stage (RFC 0001, "Sync", the table of stages).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,25 +75,17 @@ impl Stage {
     }
 }
 
-/// The service of every key store item nxs writes (RFC 0001, "Public surfaces this RFC brings").
-pub const KEY_STORE_SERVICE: &str = "nexus-flow";
-
-/// The account of the key store item that holds the refresh token of the sign-in to `stage`.
-pub fn key_store_account(stage: &str) -> String {
-    format!("manufaktio-{stage}")
-}
-
 /// Why the platform's key store did not give, keep or remove the sign-in's refresh token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyStoreError {
     /// The key store could not be reached, for this reason: `no_key_store`.
     Unreachable(String),
-    /// The key store holds the refresh token of the sign-in to `stage` but refuses it to this
-    /// build, as a macOS keychain refuses an item a build with another signature stored:
+    /// The key store holds the refresh token of a sign-in but refuses it to this build, as a
+    /// macOS keychain refuses an item a build with another signature stored:
     /// `key_store_access_denied` (NXS-576).
     Refused {
-        /// The stage whose item the key store refused.
-        stage: String,
+        /// The account of the item the key store refused (NXS-583).
+        account: String,
     },
 }
 
@@ -101,11 +96,10 @@ impl fmt::Display for KeyStoreError {
                 f,
                 "the platform's key store, where nxs keeps the sign-in's refresh token, cannot be reached: {reason}"
             ),
-            KeyStoreError::Refused { stage } => write!(
+            KeyStoreError::Refused { account } => write!(
                 f,
                 "the platform's key store holds the sign-in's refresh token but refuses it to this build: \
-                 the item with service {KEY_STORE_SERVICE} and account {}. Hint: {KEYCHAIN_ADVICE}",
-                key_store_account(stage)
+                 the item with service {KEY_STORE_SERVICE} and account {account}. Hint: {KEYCHAIN_ADVICE}"
             ),
         }
     }
@@ -119,12 +113,12 @@ pub trait Host: Send + Sync {
     fn stage(&self, name: &str) -> Option<Stage>;
     /// Opens `url` in the system browser.
     fn open_browser(&self, url: &str) -> io::Result<()>;
-    /// The refresh token of the sign-in to `stage`, from the key store; `None` when there is none.
-    fn refresh_token(&self, stage: &str) -> Result<Option<String>, KeyStoreError>;
-    /// Keeps `token` as the refresh token of the sign-in to `stage`, in the key store.
-    fn keep_refresh_token(&self, stage: &str, token: &str) -> Result<(), KeyStoreError>;
-    /// Removes the refresh token of the sign-in to `stage` from the key store.
-    fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError>;
+    /// The refresh token in the key store item `item`; `None` when there is none.
+    fn refresh_token(&self, item: &SignInItem) -> Result<Option<String>, KeyStoreError>;
+    /// Keeps `token` as the refresh token in the key store item `item`.
+    fn keep_refresh_token(&self, item: &SignInItem, token: &str) -> Result<(), KeyStoreError>;
+    /// Removes the key store item `item` and the refresh token it holds.
+    fn forget_refresh_token(&self, item: &SignInItem) -> Result<(), KeyStoreError>;
     /// Where the lines a person reads go when stdout is no terminal: the process's stderr (RFC
     /// 0012, "The output").
     fn stderr(&self) -> Box<dyn io::Write + Send> {
@@ -172,7 +166,7 @@ fn system_host_name() -> String {
 }
 
 /// The machine `nxs` runs on: RFC 0001's stages, the system browser, and the platform's key store
-/// (service `nexus-flow`, account `manufaktio-<stage>`).
+/// (service `nexus-flow`, an account per stage and data directory: [`SignInItem`]).
 pub struct SystemHost;
 
 impl SystemHost {
@@ -206,16 +200,16 @@ impl Host for SystemHost {
             .map(|_| ())
     }
 
-    fn refresh_token(&self, stage: &str) -> Result<Option<String>, KeyStoreError> {
-        keystore::get(stage)
+    fn refresh_token(&self, item: &SignInItem) -> Result<Option<String>, KeyStoreError> {
+        keystore::get(item.account())
     }
 
-    fn keep_refresh_token(&self, stage: &str, token: &str) -> Result<(), KeyStoreError> {
-        keystore::set(stage, token)
+    fn keep_refresh_token(&self, item: &SignInItem, token: &str) -> Result<(), KeyStoreError> {
+        keystore::set(item.account(), token)
     }
 
-    fn forget_refresh_token(&self, stage: &str) -> Result<(), KeyStoreError> {
-        keystore::delete(stage)
+    fn forget_refresh_token(&self, item: &SignInItem) -> Result<(), KeyStoreError> {
+        keystore::delete(item.account())
     }
 }
 

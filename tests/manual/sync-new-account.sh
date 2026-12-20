@@ -42,10 +42,10 @@
 #
 # Needs: bash, git, curl, shasum, tar, jq, direnv; aws for the inbox.
 #
-# Until NXS-583 the sign-in's keychain item is one per stage, not per data directory: signing the
-# test account in replaces the sign-in that the machine's main nxs holds for the same stage. The
-# script says so and asks before it starts; afterwards, `nxs sign-in` in a main workspace restores
-# that one.
+# A release without NXS-583 keeps the sign-in's keychain item per stage, not per data directory:
+# with it, signing the test account in replaces the sign-in that the machine's main nxs holds for
+# the same stage. The script says so and asks before it starts; afterwards, `nxs sign-in` in a main
+# workspace restores that one. A release with NXS-583 keeps the test data directory's sign-in apart.
 set -euo pipefail
 
 REPO="nxsflow/nexus-flow"
@@ -172,9 +172,10 @@ step_ok "direnv puts $tag on PATH and NXS_DATA_DIR=$data"
 
 cat <<EOF
 
-  Until NXS-583, nxs keeps ONE sign-in per stage on this machine, whatever the data directory.
-  Signing the test account in to $stage replaces the sign-in your main nxs holds for $stage
-  (for example in watch-bundestag). Afterwards, run \`nxs sign-in --stage $stage\` there.
+  A release without NXS-583 keeps ONE sign-in per stage on this machine, whatever the data
+  directory. If $tag is one, signing the test account in to $stage replaces the sign-in your main
+  nxs holds for $stage (for example in watch-bundestag). Afterwards, run
+  \`nxs sign-in --stage $stage\` there.
 EOF
 ask "Go on? [y/N]" n || die "stopped before anything was signed in"
 

@@ -46,7 +46,7 @@ use super::backend::BackendError;
 use super::session::SessionSignIn;
 use super::session_tokens::SessionSigned;
 use super::tokens::{Bearer, CallError, Signed};
-use super::{Host, KeyStoreError, Stage};
+use super::{Host, KeyStoreError, SignInItem, Stage};
 
 /// The name of the backend's 409 for an admission of a second account of the person.
 const OTHER_IDENTITY: &str = "RelayAdmissionOtherIdentity";
@@ -85,9 +85,10 @@ impl RelayToken {
         let record = move |sign_in| {
             let _ = record_sign_in(&options, sign_in);
         };
+        let item = SignInItem::of(&stage.name, &admitted.data);
         let record_admission = move |admission| record_admission(&admitted, admission);
         Self::of(
-            Box::new(Signed::new(host, stage)),
+            Box::new(Signed::new(host, stage, item)),
             Box::new(record),
             Box::new(record_admission),
         )
