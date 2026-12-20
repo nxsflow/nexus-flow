@@ -15,6 +15,8 @@ mod setup;
 #[path = "common/terminal.rs"]
 mod terminal;
 
+use std::time::Duration;
+
 use common::{json, stdout};
 use manufaktio::{origin, Fetch, Fetched, Probe};
 use setup::{enter, Fresh};
@@ -81,6 +83,19 @@ fn a_preflight_is_answered_with_204_for_the_stage_s_origin() {
     assert_eq!(header("access-control-allow-methods"), Some("POST"));
     assert_eq!(header("access-control-allow-headers"), Some("Content-Type"));
     assert_eq!(answers[1].status, 200, "{answers:?}");
+    assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
+}
+
+#[test]
+fn the_browser_s_wait_is_read_after_a_browser_that_records_it_late() {
+    // NXS-581: the browser records what became of its wait on its own thread, which may end
+    // after `nxs` exited; the test reads it only once the browser is done.
+    let f = fetching("handover-late", vec![], None);
+    *f.host.lag.lock().unwrap() = Duration::from_millis(500);
+
+    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
+
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
     assert_eq!(*f.host.browser_paired.lock().unwrap(), Some(Ok(())));
 }
 

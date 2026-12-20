@@ -264,6 +264,9 @@ pub struct FakeHost {
     pub browser: Mutex<Option<(std::path::PathBuf, String)>>,
     /// What became of the browser's wait once the page handed its invitation to `nxs`.
     pub browser_paired: Arc<Mutex<Option<Result<(), String>>>>,
+    /// How long the browser takes, once the hand-off was answered, before it records what became
+    /// of its wait, as a slow machine may: `nxs` may have exited by then.
+    pub lag: Mutex<Duration>,
     /// The forged `/pair` requests the page sends the loopback before the real one: `sig` (an
     /// HMAC that does not hold), `dir` (signed for the other direction), `v` (another version) or
     /// `state` (another run's), each signed as the contract has it but for the forgery.
@@ -388,6 +391,7 @@ impl FakeHost {
             landed: Arc::new(Mutex::new(Vec::new())),
             browser: Mutex::new(None),
             browser_paired: Arc::new(Mutex::new(None)),
+            lag: Mutex::new(Duration::ZERO),
             forgeries: Mutex::new(Vec::new()),
             no_device: AtomicBool::new(false),
             fetch: Mutex::new(None),
@@ -483,6 +487,7 @@ impl FakeHost {
             let browser = Browser {
                 database: self.browser.lock().unwrap().clone(),
                 paired: Arc::clone(&self.browser_paired),
+                lag: *self.lag.lock().unwrap(),
                 forgeries: self.forgeries.lock().unwrap().clone(),
                 no_device: self.no_device.load(Ordering::SeqCst),
                 landed: Arc::clone(&self.landed),
@@ -662,6 +667,7 @@ fn connect_page(
 struct Browser {
     database: Option<(std::path::PathBuf, String)>,
     paired: Arc<Mutex<Option<Result<(), String>>>>,
+    lag: Duration,
     forgeries: Vec<&'static str>,
     no_device: bool,
     landed: Arc<Mutex<Vec<Landed>>>,
@@ -930,7 +936,9 @@ fn leg_two(run: &BTreeMap<String, String>, location: &str, browser: Browser) {
     if let Some(fetch) = &browser.fetch {
         hand_over(run, &message, &browser, fetch);
         if fetch.instead.is_none() {
-            *browser.paired.lock().unwrap() = Some(waiting.outcome());
+            let outcome = waiting.outcome();
+            thread::sleep(browser.lag);
+            *browser.paired.lock().unwrap() = Some(outcome);
         }
         return;
     }
