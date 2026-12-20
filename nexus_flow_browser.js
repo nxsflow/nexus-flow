@@ -576,11 +576,29 @@ export class RecoveryCode {
 if (Symbol.dispose) RecoveryCode.prototype[Symbol.dispose] = RecoveryCode.prototype.free;
 
 /**
- * Opens a new database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
- * IndexedDB, as `openPersistent` does; it draws a member key and holds no account until a device
- * of the person's account paired it. `openPersistent(name)` reopens it later, paired or still
- * waiting (NXS-579). A database that created or recovered its account rejects with
- * `not-for-pairing`, and nothing in it changes. One tab of the origin at a time.
+ * What this browser holds under the name `name` (NXS-586), so that a page chooses its opener
+ * before it opens: `null` where no database was opened under it, `"account"` for one that
+ * created or recovered its account, `"paired"` or `"waiting"` for one opened for pairing, also
+ * while an engine of this worker holds it open. It creates nothing and changes nothing. Rejects with `storage-unavailable` or `storage-failed` as
+ * an open would.
+ * @param {string} name
+ * @returns {Promise<DatabaseKind | null>}
+ */
+export function exists(name) {
+    const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.exists(ptr0, len0);
+    return ret;
+}
+
+/**
+ * Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
+ * IndexedDB, as `openPersistent` does. Under a name not opened before it makes a new database,
+ * which draws a member key and holds no account until a device of the person's account paired
+ * it. A pairing database opened before is reopened as it is (NXS-586): the same member, still
+ * waiting or with the account it was paired into; `openPersistent(name)` reopens it the same way
+ * (NXS-579). A database that created or recovered its account rejects with `not-for-pairing`,
+ * and nothing in it changes. One tab of the origin at a time.
  * @param {string} name
  * @returns {Promise<BrowserEngine>}
  */
@@ -1296,22 +1314,22 @@ function __wbg_get_imports() {
             return ret;
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1400, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 1404, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 445, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 449, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 445, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__43);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 449, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__44);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 302, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 309, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_);
             return ret;
         },
@@ -1348,8 +1366,8 @@ function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bin
     wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_(arg0, arg1, arg2);
 }
 
-function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__43(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__43(arg0, arg1, arg2);
+function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__44(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__44(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_(arg0, arg1, arg2) {

@@ -1,52 +1,16 @@
 /* tslint:disable */
 /* eslint-disable */
 
-/** The options of `handOver`: the run's values from the connect URL's fragment (NXS-564). */
-export interface HandOverOptions {
-    /** The loopback's port. */
-    port: number;
-    /** The run's state. */
-    state: string;
-    /** The run's key, base64url; used for the signature only, and kept nowhere. */
-    mac: string;
-}
-
-/** The loopback's answer to the hand-off, once the pairing ended. */
-export interface HandOverAnswer {
-    /** 200 when nxs paired the browser, 400 when it refused the message, 502 when the pairing failed. */
-    status: number;
-    /** What happened, for a person. */
-    text: string;
-}
-
-
-
-/** The relay a pairing call reaches, as `sync` takes it (NXS-535). */
-export interface PairingRelay {
-    relayUrl: string;
-    /** Called before each connection; its token goes into the relay URL as `access_token`. */
-    relayToken: () => Promise<string>;
-}
-
-/** The options of `waitForPairing` and `requestPairing`. */
-export interface PairingOptions extends PairingRelay {
-    /** The identity of the account that pairs this database: 64 hex digits. */
-    identity: string;
-}
-
-/** A word of an account fingerprint, typed at its position, counted from 1 (NXS-540). */
-export interface FingerprintWord {
-    position: number;
-    word: string;
-}
-
-/** The options of `pairThroughRelay`. */
-export interface PairThroughRelayOptions extends PairingRelay {
-    /** The invitation of the device that waits for this account's answer. */
-    invitation: string;
-}
-
-
+/**
+ * What `exists(name)` resolves with for a name the browser holds a database under (NXS-586):
+ * `"account"`, a database that created or recovered its account, which `openPersistent` reopens
+ * and `openForPairing` refuses with `not-for-pairing`; `"paired"`, a database opened for pairing
+ * that a device of the account paired; `"waiting"`, one opened for pairing that holds no account
+ * yet. Either opener reopens a `"paired"` or `"waiting"` database as it is. A name the browser
+ * holds nothing under resolves with `null`: `openPersistent` creates an account there, and
+ * `openForPairing` a database that waits to be paired.
+ */
+export type DatabaseKind = "account" | "paired" | "waiting";
 
 /** What `sync` waits on after a turn a space is not caught up yet (NXS-509). */
 export interface SyncStatus {
@@ -192,6 +156,53 @@ export interface SyncOptions {
     relayToken: () => Promise<string>;
     /** Called after each turn the space is not caught up yet, with what the sync waits on. */
     onStatus?: (status: SyncStatus) => void;
+}
+
+
+
+/** The options of `handOver`: the run's values from the connect URL's fragment (NXS-564). */
+export interface HandOverOptions {
+    /** The loopback's port. */
+    port: number;
+    /** The run's state. */
+    state: string;
+    /** The run's key, base64url; used for the signature only, and kept nowhere. */
+    mac: string;
+}
+
+/** The loopback's answer to the hand-off, once the pairing ended. */
+export interface HandOverAnswer {
+    /** 200 when nxs paired the browser, 400 when it refused the message, 502 when the pairing failed. */
+    status: number;
+    /** What happened, for a person. */
+    text: string;
+}
+
+
+
+/** The relay a pairing call reaches, as `sync` takes it (NXS-535). */
+export interface PairingRelay {
+    relayUrl: string;
+    /** Called before each connection; its token goes into the relay URL as `access_token`. */
+    relayToken: () => Promise<string>;
+}
+
+/** The options of `waitForPairing` and `requestPairing`. */
+export interface PairingOptions extends PairingRelay {
+    /** The identity of the account that pairs this database: 64 hex digits. */
+    identity: string;
+}
+
+/** A word of an account fingerprint, typed at its position, counted from 1 (NXS-540). */
+export interface FingerprintWord {
+    position: number;
+    word: string;
+}
+
+/** The options of `pairThroughRelay`. */
+export interface PairThroughRelayOptions extends PairingRelay {
+    /** The invitation of the device that waits for this account's answer. */
+    invitation: string;
 }
 
 
@@ -457,11 +468,22 @@ export class RecoveryCode {
 }
 
 /**
- * Opens a new database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
- * IndexedDB, as `openPersistent` does; it draws a member key and holds no account until a device
- * of the person's account paired it. `openPersistent(name)` reopens it later, paired or still
- * waiting (NXS-579). A database that created or recovered its account rejects with
- * `not-for-pairing`, and nothing in it changes. One tab of the origin at a time.
+ * What this browser holds under the name `name` (NXS-586), so that a page chooses its opener
+ * before it opens: `null` where no database was opened under it, `"account"` for one that
+ * created or recovered its account, `"paired"` or `"waiting"` for one opened for pairing, also
+ * while an engine of this worker holds it open. It creates nothing and changes nothing. Rejects with `storage-unavailable` or `storage-failed` as
+ * an open would.
+ */
+export function exists(name: string): Promise<DatabaseKind | null>;
+
+/**
+ * Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
+ * IndexedDB, as `openPersistent` does. Under a name not opened before it makes a new database,
+ * which draws a member key and holds no account until a device of the person's account paired
+ * it. A pairing database opened before is reopened as it is (NXS-586): the same member, still
+ * waiting or with the account it was paired into; `openPersistent(name)` reopens it the same way
+ * (NXS-579). A database that created or recovered its account rejects with `not-for-pairing`,
+ * and nothing in it changes. One tab of the origin at a time.
  */
 export function openForPairing(name: string): Promise<BrowserEngine>;
 
@@ -506,6 +528,7 @@ export interface InitOutput {
     readonly browserengine_sync: (a: number, b: any) => any;
     readonly browserengine_tickets: (a: number, b: number, c: number) => any;
     readonly browserengine_waitForPairing: (a: number, b: any) => any;
+    readonly exists: (a: number, b: number) => any;
     readonly incomingpairingrequest_accept: (a: number, b: any) => any;
     readonly incomingpairingrequest_challenge: (a: number) => any;
     readonly incomingpairingrequest_decline: (a: number) => any;
@@ -549,7 +572,7 @@ export interface InitOutput {
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined___js_sys_dda1d361d3521da7___Function_fn_wasm_bindgen_a92686c0eb73a5bf___JsValue_____wasm_bindgen_a92686c0eb73a5bf___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_a92686c0eb73a5bf___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__43: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke___wasm_bindgen_a92686c0eb73a5bf___JsValue______true__44: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_a92686c0eb73a5bf___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
