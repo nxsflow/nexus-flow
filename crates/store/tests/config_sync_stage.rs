@@ -80,3 +80,23 @@ fn a_stage_the_file_names_already_is_never_overwritten() {
     assert_eq!(fs::read_to_string(&file).unwrap(), existing);
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_stage_joins_the_sync_table_that_names_the_account() {
+    let dir = scratch("beside-account");
+    let file = dir.join("nexus-flow.toml");
+    let account = "0123456789abcdef".repeat(4);
+    let existing = format!(
+        "format = 1\n\n[space]\nrepository = \"sp_team\"\n\n[sync]\naccount = \"{account}\"\n"
+    );
+    fs::write(&file, &existing).unwrap();
+    let root = RepoRoot::find(&dir).unwrap();
+
+    let written = Config::write_stage(&root, "staging").expect("the stage is written");
+
+    assert!(written);
+    let config = Config::read(&root).unwrap();
+    assert_eq!(config.stage.as_deref(), Some("staging"));
+    assert_eq!(config.account, Some(account));
+    fs::remove_dir_all(&dir).unwrap();
+}
