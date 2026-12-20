@@ -44,7 +44,8 @@ impl Engine {
     /// `None` where no database was opened under it, else its [`DatabaseKind`](crate::DatabaseKind),
     /// an account database [`Engine::open_browser`] reopens and
     /// [`Engine::open_browser_for_pairing`] refuses, or a pairing database, paired or waiting,
-    /// that either reopens. It creates nothing and changes nothing: under a name not opened
+    /// that either reopens, also while an engine of this process holds it open, which keeps
+    /// working. It creates nothing and changes nothing: under a name not opened
     /// before it opens no database and draws no keys. A browser without OPFS and storage another
     /// tab holds are each [`InitError::Storage`](crate::InitError), as at an open.
     #[cfg(target_arch = "wasm32")]

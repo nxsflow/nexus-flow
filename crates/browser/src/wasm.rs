@@ -50,8 +50,9 @@
 //! browser holds no database under the name, `"account"` for a database that created or
 //! recovered its account (reopen it with `openPersistent`; `openForPairing` refuses it),
 //! `"paired"` for a pairing database a device of the account paired, and `"waiting"` for one that
-//! still waits to be paired (either opener reopens those two). It creates nothing and changes
-//! nothing: under a name not opened before it opens no database, draws no keys and leaves the
+//! still waits to be paired (either opener reopens those two). It answers the same while an engine
+//! of this worker holds the name open, and that engine keeps reading and writing. It creates
+//! nothing and changes nothing: under a name not opened before it opens no database, draws no keys and leaves the
 //! name free for either opener. It takes the origin's storage as an open does, so it rejects with
 //! `storage-unavailable` and `storage-failed` as an open would, and gives the storage back unless
 //! an engine of the worker holds it. A name whose files the browser dropped while it kept the keys
@@ -531,8 +532,8 @@ pub async fn open_for_pairing(name: String) -> Result<BrowserEngine, JsValue> {
 
 /// What this browser holds under the name `name` (NXS-586), so that a page chooses its opener
 /// before it opens: `null` where no database was opened under it, `"account"` for one that
-/// created or recovered its account, `"paired"` or `"waiting"` for one opened for pairing. It
-/// creates nothing and changes nothing. Rejects with `storage-unavailable` or `storage-failed` as
+/// created or recovered its account, `"paired"` or `"waiting"` for one opened for pairing, also
+/// while an engine of this worker holds it open. It creates nothing and changes nothing. Rejects with `storage-unavailable` or `storage-failed` as
 /// an open would.
 #[wasm_bindgen(unchecked_return_type = "Promise<DatabaseKind | null>")]
 pub fn exists(name: String) -> Promise {

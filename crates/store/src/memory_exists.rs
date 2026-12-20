@@ -27,7 +27,9 @@ pub enum DatabaseKind {
 }
 
 /// What `place` holds: `None` when no database was opened there, else the database's kind. It
-/// creates nothing and changes nothing. A browser without OPFS, and OPFS another tab holds, are
+/// creates nothing and changes nothing, also while this process holds the database open: the
+/// open engine keeps reading and writing, and the look answers its kind at that moment, `Paired`
+/// once a waiting engine completed its pairing. A browser without OPFS, and OPFS another tab holds, are
 /// each an [`InitError::Storage`], as at an open.
 pub async fn exists(place: Place<'_>) -> Result<Option<DatabaseKind>, InitError> {
     if !place.holds_database().await? {
