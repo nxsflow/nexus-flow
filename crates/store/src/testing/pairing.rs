@@ -185,6 +185,66 @@ impl AccountDevice {
     }
 }
 
+impl AccountDevice {
+    /// Accepts the first request in the account's pairing mailbox with the words `word` gives for
+    /// its two positions, as `nxs member requests` does when the person types them: `Ok`, or the
+    /// SDK's error code. Returns once the relay confirmed the changes the pairing wrote here.
+    pub fn accept(&self, word: impl Fn(usize) -> String) -> Result<(), String> {
+        self.answer(|incoming| async move {
+            let [first, second] = incoming.challenge();
+            let (first, second) = (word(first), word(second));
+            incoming
+                .accept([first.as_str(), second.as_str()])
+                .await
+                .map(|_| ())
+        })
+    }
+
+    /// Declines the first request in the account's pairing mailbox: `Ok`, or the SDK's error code.
+    pub fn decline(&self) -> Result<(), String> {
+        self.answer(|incoming| async move { incoming.decline().await })
+    }
+
+    /// Follows the account's mailbox until a request arrives, within [`POSTING`], answers it with
+    /// `answer`, and waits until the relay confirmed what that wrote here.
+    fn answer<F, A>(&self, answer: A) -> Result<(), String>
+    where
+        A: FnOnce(nocentraldb::IncomingPairing) -> F,
+        F: std::future::Future<Output = Result<(), nocentraldb::Error>>,
+    {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime for the answer");
+        runtime.block_on(async {
+            let account = self.db.account();
+            let requests = account
+                .pairing_requests()
+                .map_err(|e| format!("{:?}", e.code()))?;
+            let _following = Box::pin(requests.subscribe());
+            self.db.sync().resume().await;
+            let until = Instant::now() + POSTING;
+            let incoming = loop {
+                if let Some(incoming) = requests.current().into_iter().next() {
+                    break incoming;
+                }
+                if Instant::now() >= until {
+                    return Err("no request arrived".to_owned());
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            };
+            answer(incoming)
+                .await
+                .map_err(|e| format!("{:?}", e.code()))
+        })?;
+        let until = Instant::now() + POSTING;
+        while self.db.sync().current().unconfirmed > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+}
+
 fn options(folder: &Path, url: &str) -> OpenOptions {
     OpenOptions::new(model::LOCK)
         .path(folder.join("db"))

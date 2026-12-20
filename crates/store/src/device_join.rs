@@ -32,6 +32,11 @@ use crate::open::{DeviceKeys, InitError};
 use crate::opened::Opened;
 use crate::repo_root::RepoRoot;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod words;
+#[cfg(not(target_arch = "wasm32"))]
+pub use words::{request_pairing, RelayRequest};
+
 /// Where the device stands in joining an account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JoinState {

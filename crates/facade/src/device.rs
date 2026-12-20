@@ -6,9 +6,9 @@
 use std::path::Path;
 
 use nexus_flow_store::device_account;
-#[cfg(not(target_arch = "wasm32"))]
-use nexus_flow_store::device_join::RelayWait;
 use nexus_flow_store::device_join::{self, DevicePaired, Joining};
+#[cfg(not(target_arch = "wasm32"))]
+use nexus_flow_store::device_join::{RelayRequest, RelayWait};
 use nexus_flow_store::space_move::{self, Moved, Own};
 
 use crate::engine::{Engine, Error, Options};
@@ -85,6 +85,16 @@ impl Engine {
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn device_wait_for_pairing(&self, identity: &str) -> Result<RelayWait, Error> {
         Ok(device_join::wait_for_pairing(&self.opened, identity).await?)
+    }
+
+    /// Posts this device's invitation, waiting to be paired, to the pairing mailbox of the account
+    /// `identity` at the relay this engine syncs through, for a device of the account to accept
+    /// with two typed words (RFC 0001, "Pairing through the relay"; RFC 0012, "Neither is a device
+    /// yet"). The request is open when this returns; [`RelayRequest::completed`] waits for the
+    /// pairing, and dropping it withdraws the request. Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn device_request_pairing(&self, identity: &str) -> Result<RelayRequest, Error> {
+        Ok(nexus_flow_store::device_join::request_pairing(&self.opened, identity).await?)
     }
 
     /// Writes this device's own records in the spaces it was paired into that hold none of it,
