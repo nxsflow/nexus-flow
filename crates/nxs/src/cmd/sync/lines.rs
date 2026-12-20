@@ -7,7 +7,7 @@
 //! In the process's own terminal a thread draws the spinner and answers `c`, and another reads the
 //! keys in raw mode and ends the process on Ctrl-C once the terminal is put back. A test's
 //! terminal gets the spinner's first frame, and the keys the person typed are read once a wait
-//! begins.
+//! begins. While the setup holds Ctrl-C ([`Lines::hold_stop`]), Ctrl-C asks it to stop instead.
 
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use super::menu::{keys, Key};
 use super::raw::Raw;
+use super::stop::{Held, Stop};
 use crate::output::Style;
 
 /// The frames of the spinner.
@@ -55,6 +56,8 @@ pub struct Lines<'a> {
     keys: Option<Receiver<Key>>,
     /// The terminal in raw mode while the keys are read.
     raw: Option<Raw>,
+    /// Ctrl-C, while the setup holds it.
+    stop: Arc<Stop>,
 }
 
 impl<'a> Lines<'a> {
@@ -71,6 +74,7 @@ impl<'a> Lines<'a> {
             ticker: None,
             keys: None,
             raw: None,
+            stop: Arc::default(),
         }
     }
 
@@ -144,9 +148,15 @@ impl<'a> Lines<'a> {
         }
     }
 
+    /// Holds Ctrl-C until the guard drops: the guard resolves once the person pressed it, and the
+    /// process no longer ends on it meanwhile.
+    pub fn hold_stop(&self) -> Held {
+        self.stop.hold()
+    }
+
     /// Reads the keys the person types while the setup waits: `c` shows the link, and Ctrl-C
-    /// ends the process once the terminal is put back. In a test's terminal, what the person
-    /// typed so far is read once.
+    /// ends the process once the terminal is put back, or stops what the setup holds it for. In a
+    /// test's terminal, what the person typed so far is read once.
     pub fn listen(&mut self, stdin: &mut dyn Read) {
         if !self.live || self.raw.is_some() {
             return;
@@ -154,8 +164,12 @@ impl<'a> Lines<'a> {
         if !self.process {
             let mut bytes = [0u8; 64];
             let n = stdin.read(&mut bytes).unwrap_or(0);
-            if keys(&bytes[..n]).contains(&Key::Char('c')) {
+            let typed = keys(&bytes[..n]);
+            if typed.contains(&Key::Char('c')) {
                 self.show_link();
+            }
+            if typed.contains(&Key::Interrupt) {
+                self.stop.take();
             }
             return;
         }
@@ -167,7 +181,8 @@ impl<'a> Lines<'a> {
         let (send, receive) = mpsc::channel();
         // This thread stays blocked on stdin until the process exits, once the setup no longer
         // reads keys (accepted, as for the Enter the hand-off waited for before NXS-563).
-        thread::spawn(move || read_keys(&send, restore));
+        let stop = Arc::clone(&self.stop);
+        thread::spawn(move || read_keys(&send, &stop, restore));
         match self.waiting.clone() {
             Some(text) => {
                 self.ticker = Some(Ticker::start(&text, self.link.clone(), receive, self.color))
@@ -242,9 +257,10 @@ impl Drop for Lines<'_> {
     }
 }
 
-/// Reads the process's stdin and sends each key; on Ctrl-C, puts the terminal back with
-/// `restore` and ends the process, as the signal would have.
-fn read_keys(send: &Sender<Key>, restore: impl Fn()) {
+/// Reads the process's stdin and sends each key; on Ctrl-C, asks `stop` to stop while the setup
+/// holds it, and otherwise puts the terminal back with `restore` and ends the process, as the
+/// signal would have.
+fn read_keys(send: &Sender<Key>, stop: &Stop, restore: impl Fn()) {
     let mut bytes = [0u8; 64];
     loop {
         let n = match std::io::stdin().lock().read(&mut bytes) {
@@ -252,6 +268,9 @@ fn read_keys(send: &Sender<Key>, restore: impl Fn()) {
             Ok(n) => n,
         };
         for key in keys(&bytes[..n]) {
+            if key == Key::Interrupt && stop.take() {
+                continue;
+            }
             if key == Key::Interrupt {
                 restore();
                 let _ = std::io::stdout().write_all(b"\n");

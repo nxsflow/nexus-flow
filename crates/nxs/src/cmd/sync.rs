@@ -46,6 +46,7 @@ mod menu;
 mod pretty;
 mod raw;
 mod setup;
+mod stop;
 
 use lines::{Lines, Out};
 

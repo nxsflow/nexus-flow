@@ -11,7 +11,11 @@
 //! is another device's and this device holds none, it opens its database for pairing, sends the
 //! page its invitation with `join=nxs`, takes the account to join from the page's device, and only
 //! when the backend names the same, waits for that account's answer through the relay, sends the
-//! page on with `step=go`, and writes its own records once paired (NXS-451). A device that holds an
+//! page on with `step=go`, and writes its own records once paired (NXS-451). When the page is no
+//! device of the account either and hands over its own invitation (`join=both`; NXS-573), it keeps
+//! that hand-off open, waits for the account with its invitation shown for a device of the account
+//! to pair, then pairs the browser through the relay and only then answers the page; Ctrl-C, a
+//! lapse or a decline of its own pairing answers the page with a failure. A device that holds an
 //! account of its own whose spaces nobody else has seen pairs beside it the same way and moves the
 //! repository space into the person's account (NXS-538; RFC 0012, "When the device already holds an
 //! account"); one whose space holds more stops before leg 2 with `conflict`. The connect URL says
@@ -21,18 +25,21 @@
 //! member requests` answers only there (NXS-459). Each step is one line ([`super::lines`]); the
 //! move of a space into the account (NXS-538) adds its own line where `rehomed` names one.
 
+use std::future::Future;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
+use std::task::Poll;
 
 use nexus_flow_facade::{
-    repository_stage, write_repository_stage, DeviceSettings, Engine, Error, MovedSpace, Options,
-    Own,
+    repository_stage, write_repository_stage, DeviceJoinError, DeviceSettings, Engine, Error,
+    MovedSpace, Options, Own, RelayWait,
 };
 use serde::Serialize;
 
 use super::lines::Lines;
 use super::menu::{keys, Menu, Step};
+use super::stop::Held;
 use crate::block_on::block_on;
 use crate::cmd::sign_in::{self, SignedIn};
 use crate::error::{CliError, Kind};
@@ -106,7 +113,7 @@ pub fn run(
     lines.done(&signed(&signed_in, "Signed in"));
     let stage_written = write_repository_stage(dir, &signed_in.stage)?;
     let mut rehomed = Vec::new();
-    let (joined, identity) = match (signed_in.account, &signed_in.account_identity) {
+    let (joined, identity, way) = match (signed_in.account, &signed_in.account_identity) {
         ("pair", _) if signed_in.left_behind && !still_fresh(dir, options, own)? => {
             callback.page("Setting up sync did not finish. You can close this tab.");
             return Err(CliError {
@@ -120,24 +127,20 @@ pub fn run(
                 beside: signed_in.left_behind,
                 moved: &mut rehomed,
             };
-            let joined = nxs_joins(
+            let leg = Leg {
                 dir,
                 host,
                 options,
-                &stage,
-                callback,
-                &run,
-                identity.clone(),
-                joining,
-            )?;
-            lines.done("This machine is a device of your account");
-            joined
+                stage: &stage,
+                run: &run,
+            };
+            nxs_joins(&leg, callback, identity.clone(), joining, stdin, lines)?
         }
         _ => {
             lines.wait("Waiting for your browser to join your account");
-            let joined = browser_joins(dir, host, options, &stage, callback, &run)?;
+            let (joined, identity) = browser_joins(dir, host, options, &stage, callback, &run)?;
             lines.done("Your browser is a device of your account");
-            joined
+            (joined, identity, "browser")
         }
     };
     // The spaces moved into the person's account (NXS-538), each with a line of its own.
@@ -156,7 +159,7 @@ pub fn run(
         account: signed_in.account,
         account_identity: Some(identity),
         joined,
-        way: "browser",
+        way,
         rehomed,
         stage_written,
     }))
@@ -252,24 +255,41 @@ struct Joins<'a> {
     moved: &'a mut Vec<MovedSpace>,
 }
 
+/// What every step of leg 2 runs in: the repository, the host, the device, the stage and the run.
+struct Leg<'a> {
+    dir: &'a Path,
+    host: &'a Arc<dyn Host>,
+    options: &'a Options,
+    stage: &'a Stage,
+    run: &'a Run,
+}
+
 /// Leg 2 when the person's account is another device's (`pair`): opens this device's database for
-/// pairing, beside the account it holds when `joins` says so, sends the page its invitation with
-/// `join=nxs`, and takes the account to join from the page's device, going on only when it is
-/// `identity`, the backend's. Then waits for that account's answer through the relay, sends the
-/// page on with `step=go`, and once paired moves the repository space when it joined beside, syncs,
+/// pairing, beside the account it holds when `joins` says so, and sends the page its invitation
+/// with `join=nxs`. When the page's device holds the account, it takes the account to join from it,
+/// going on only when it is `identity`, the backend's, waits for that account's answer through the
+/// relay and sends the page on with `step=go`. When the page is no device of the account either and
+/// hands over its own invitation (`join=both`), it keeps that hand-off open and waits for the
+/// account as RFC 0001's "Signing in on a new machine" does, with its invitation shown for a device
+/// of the account to pair. Once paired it moves the repository space when it joined beside, syncs,
 /// and writes this device's own records, and those of the account's other devices in the moved
-/// space. Gives who joined and the account's identity.
-#[allow(clippy::too_many_arguments)]
+/// space; with `join=both` it then pairs the browser through the relay, and only then answers the
+/// page. Gives who joined, the account's identity and the way `nxs` was paired.
 fn nxs_joins(
-    dir: &Path,
-    host: &Arc<dyn Host>,
-    options: &Options,
-    stage: &Stage,
+    leg: &Leg<'_>,
     callback: Callback,
-    run: &Run,
     identity: String,
     joins: Joins<'_>,
-) -> Result<(&'static str, String), CliError> {
+    stdin: &mut dyn Read,
+    lines: &mut Lines<'_>,
+) -> Result<(&'static str, String, &'static str), CliError> {
+    let Leg {
+        dir,
+        host,
+        options,
+        stage,
+        run,
+    } = *leg;
     let requested = match joins.beside {
         true => block_on(Engine::device_join_leave_account_with(dir, options.clone())),
         false => block_on(Engine::device_join_request_with(dir, options.clone())),
@@ -293,16 +313,13 @@ fn nxs_joins(
     let request = run
         .pair_request(stage, connect::WAIT)
         .map_err(sign_in::broker_error)?;
-    if request.get("account").is_none() && request.get("invitation").is_some() {
-        // The page is no device of the account either and handed over its own invitation
-        // (RFC 0012, "Neither is a device yet", `join=both`), which this version does not build.
-        request.refused("Neither this browser nor nxs is a device of your account yet. nxs paired nothing. You can close this tab.");
-        return Err(CliError {
-            kind: Kind::Validation,
-            msg: "neither this browser nor this machine is a device of your manufakt.io account yet, and nxs does not yet pair both in one run: pair this machine first with nxs device join, then run nxs sync again".to_owned(),
-        });
-    }
-    if request.get("account") != Some(identity.as_str()) {
+    // The page is no device of the account either when it hands over its own invitation instead
+    // of its account (RFC 0012, "Neither is a device yet", `join=both`).
+    let browser = match (request.get("account"), request.get("invitation")) {
+        (None, Some(invitation)) => Some(invitation.to_owned()),
+        _ => None,
+    };
+    if browser.is_none() && request.get("account") != Some(identity.as_str()) {
         request.refused("This browser holds another account than manufakt.io names. nxs paired nothing. You can close this tab.");
         return Err(CliError {
             kind: Kind::Conflict,
@@ -320,9 +337,81 @@ fn nxs_joins(
             return Err(e);
         }
     };
-    request.redirect(&run.page(stage, &[("step", "go")]));
-    block_on(wait.completed()).map_err(Error::from)?;
+    let (request, way) = match browser {
+        None => {
+            request.redirect(&run.page(stage, &[("step", "go")]));
+            block_on(wait.completed()).map_err(Error::from)?;
+            (None, "browser")
+        }
+        Some(_) => {
+            lines.note("Your account already has devices. Confirm this machine on one of them.");
+            lines.hint("When none of them is at hand, nxs device recover brings the account back.");
+            lines.note("This machine's invitation, for a phone app of your account to scan:");
+            lines.link(&joining.invitation);
+            let stop = lines.hold_stop();
+            lines.wait("Waiting for one of your devices to confirm this machine (Ctrl-C stops)");
+            lines.listen(stdin);
+            if let Err(e) = completed_unless_stopped(wait, stop) {
+                request.failed(
+                    "nxs could not join your account. nxs paired nothing. You can close this tab.",
+                );
+                return Err(e);
+            }
+            (Some(request), "scan")
+        }
+    };
     drop(engine);
+    lines.done("This machine is a device of your account");
+    let records = joined_records(dir, host, options, joins);
+    let (request, browser) = match (request, browser) {
+        (Some(request), Some(browser)) => (request, browser),
+        _ => return records.map(|()| ("nxs", identity, way)),
+    };
+    if let Err(e) = records {
+        request.failed("nxs could not finish joining your account. nxs paired nothing. You can close this tab.");
+        return Err(e);
+    }
+    lines.wait("Adding your browser to your account");
+    let paired = super::device_engine(dir, host, options.clone())
+        .and_then(|(engine, _)| Ok(block_on(engine.device_pair_through_relay(&browser))?));
+    match paired {
+        Ok(_) => {
+            request.paired("Handed over to nxs. You can close this tab.");
+            lines.done("Your browser is a device of your account");
+            Ok(("both", identity, way))
+        }
+        Err(e) => {
+            request.failed("nxs could not pair this browser. You can close this tab.");
+            Err(e)
+        }
+    }
+}
+
+/// Waits until this device's pairing completed, unless the person stops it with Ctrl-C first,
+/// which withdraws the wait and fails as a wait that lapsed does.
+fn completed_unless_stopped(wait: RelayWait, stop: Held) -> Result<(), CliError> {
+    let mut completed = std::pin::pin!(wait.completed());
+    let mut stop = std::pin::pin!(stop);
+    block_on(std::future::poll_fn(|cx| {
+        if let Poll::Ready(done) = completed.as_mut().poll(cx) {
+            return Poll::Ready(done.map_err(|e| Error::from(e).into()));
+        }
+        match stop.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(Err(Error::from(DeviceJoinError::Expired).into())),
+            Poll::Pending => Poll::Pending,
+        }
+    }))
+}
+
+/// Once this device was paired: moves the repository space when it joined beside the account it
+/// held, syncs, and writes this device's own records, and those of the account's other devices in
+/// the moved space.
+fn joined_records(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    options: &Options,
+    joins: Joins<'_>,
+) -> Result<(), CliError> {
     if joins.beside {
         // `nexus-flow.toml` names the old space until it moves, which the database paired beside
         // the old one does not hold, so the space moves before the first sync waits for it.
@@ -342,7 +431,7 @@ fn nxs_joins(
         // device synced; their records are written with the device's role (NXS-275).
         block_on(engine.device_write_account_records())?;
     }
-    Ok(("nxs", identity))
+    Ok(())
 }
 
 /// Signs the device in to `stage` again after its sign-in lapsed: leg 1 alone, without the menu
