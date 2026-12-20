@@ -144,13 +144,15 @@ impl Place<'_> {
         match self {
             #[cfg(target_arch = "wasm32")]
             Place::Browser(name) => browser_holds(name).await,
-            Place::Folder(folder) => folder
-                .join("db")
-                .join(DATABASE_FILE)
-                .try_exists()
-                .map_err(|e| InitError::Database {
-                    message: e.to_string(),
-                }),
+            Place::Folder(folder) => {
+                folder
+                    .join("db")
+                    .join(DATABASE_FILE)
+                    .try_exists()
+                    .map_err(|e| InitError::Database {
+                        message: e.to_string(),
+                    })
+            }
         }
     }
 }
@@ -164,6 +166,14 @@ async fn browser_holds(name: &str) -> Result<bool, InitError> {
     use crate::open::StorageReason;
     use ncdb_core::view::browser::{self, InstallError, Storage};
 
+    // The SDK's rule for a name, checked first, so that a name an open refuses is refused here
+    // too, before anything touches the storage.
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
+    if name.is_empty() || name.len() > 64 || !name.chars().all(allowed) {
+        return Err(InitError::Database {
+            message: "a database name is 1 to 64 of a-z, 0-9, - and _".to_owned(),
+        });
+    }
     let failed = |e: InstallError| match e {
         InstallError::Opfs(_) => InitError::Storage {
             reason: StorageReason::Failed,

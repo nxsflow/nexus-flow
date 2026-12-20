@@ -6,7 +6,10 @@
 // name the SDK does not take is refused, and another name is another member. A database opened for
 // pairing (NXS-535) has an invitation and no account identity yet, and keeps both across a reload;
 // a wait for an identity that is no identity is refused before anything reaches a relay, and it
-// follows no account's requests before it is paired.
+// follows no account's requests before it is paired. `exists(name)` (NXS-586) answers null under a
+// name never opened, creating no database there and no IndexedDB database under the name, and
+// gives the storage back so that another worker opens; "account" for a database openPersistent
+// made, "waiting" for one openForPairing made; and is refused while another tab holds the storage.
 // Usage: node crates/browser/persistent.mjs <package dir>   (CHROME names the browser binary)
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -39,6 +42,10 @@ onmessage = async ({ data }) => {
       });
     } else if (data.op === "requests") {
       ok = await engine.pairingRequests({ relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" });
+    } else if (data.op === "exists") {
+      ok = await pkg.exists(data.name);
+    } else if (data.op === "idb") {
+      ok = (await indexedDB.databases()).map((d) => d.name);
     } else if (data.op === "spaces") {
       ok = await engine.spaces();
     } else if (data.op === "close") {
@@ -60,11 +67,17 @@ const SCENARIO = `(async () => {
     return { call, end: () => w.terminate() };
   };
   const out = {};
+  const look = worker();
+  out.freshExists = await look.call({ op: "exists", name: "nxs-reload" });
+  out.freshAgain = await look.call({ op: "exists", name: "nxs-reload" });
+  out.freshIdb = await look.call({ op: "idb" });
+  out.invalidExists = await look.call({ op: "exists", name: "Not A Name" });
   const first = worker();
   out.first = await first.call({ op: "open", name: "nxs-reload" });
   out.firstSpaces = await first.call({ op: "spaces" });
   const tab = worker();
   out.secondTab = await tab.call({ op: "open", name: "nxs-reload" });
+  out.secondTabExists = await tab.call({ op: "exists", name: "nxs-reload" });
   tab.end();
   out.firstClose = await first.call({ op: "close" });
   first.end();
@@ -73,6 +86,7 @@ const SCENARIO = `(async () => {
   out.reloadSpaces = await reload.call({ op: "spaces" });
   out.reloadClose = await reload.call({ op: "close" });
   reload.end();
+  out.accountExists = await look.call({ op: "exists", name: "nxs-reload" });
   const bad = worker();
   out.invalid = await bad.call({ op: "open", name: "Not A Name" });
   bad.end();
@@ -90,6 +104,8 @@ const SCENARIO = `(async () => {
   out.pairingReload = await pairingReload.call({ op: "pairing", name: "nxs-pairing" });
   await pairingReload.call({ op: "close" });
   pairingReload.end();
+  out.waitingExists = await look.call({ op: "exists", name: "nxs-pairing" });
+  look.end();
   return out;
 })()`;
 
@@ -166,7 +182,19 @@ try {
 const {
   first, firstSpaces, secondTab, firstClose, reload, reloadSpaces, reloadClose, invalid, other,
   pairing, pairingWait, pairingRequests, pairingReload,
+  freshExists, freshAgain, freshIdb, invalidExists, secondTabExists, accountExists, waitingExists,
 } = result;
+assert.deepEqual(freshExists, { ok: null }, `nothing under a name never opened: ${JSON.stringify(freshExists)}`);
+assert.deepEqual(freshAgain, { ok: null }, "the look created no database");
+assert.ok(Array.isArray(freshIdb.ok), `IndexedDB lists its databases: ${JSON.stringify(freshIdb)}`);
+assert.ok(!freshIdb.ok.includes("nxs-reload"), `the look created no keys: ${JSON.stringify(freshIdb)}`);
+assert.equal(invalidExists.error?.kind, "other", `a name the SDK does not take: ${JSON.stringify(invalidExists)}`);
+assert.equal(
+  secondTabExists.error?.kind, "storage-failed",
+  `a look while another tab holds the storage: ${JSON.stringify(secondTabExists)}`,
+);
+assert.deepEqual(accountExists, { ok: "account" }, `openPersistent made an account: ${JSON.stringify(accountExists)}`);
+assert.deepEqual(waitingExists, { ok: "waiting" }, `openForPairing made a waiting one: ${JSON.stringify(waitingExists)}`);
 assert.ok(first.ok, `the first open: ${JSON.stringify(first)}`);
 assert.equal(first.ok.fingerprint.split(/\s+/).length, 12, "a fingerprint of twelve blocks");
 assert.deepEqual(firstSpaces, { ok: [] }, "a new database holds no space yet");

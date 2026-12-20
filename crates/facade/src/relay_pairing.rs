@@ -40,6 +40,18 @@ impl Engine {
         Ok(Engine { opened, data: None })
     }
 
+    /// What this browser holds under the name `name` (NXS-586), before a page chooses its opener:
+    /// `None` where no database was opened under it, else its [`DatabaseKind`](crate::DatabaseKind),
+    /// an account database [`Engine::open_browser`] reopens and
+    /// [`Engine::open_browser_for_pairing`] refuses, or a pairing database, paired or waiting,
+    /// that either reopens. It creates nothing and changes nothing: under a name not opened
+    /// before it opens no database and draws no keys. A browser without OPFS and storage another
+    /// tab holds are each [`InitError::Storage`](crate::InitError), as at an open.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn browser_database(name: &str) -> Result<Option<crate::DatabaseKind>, Error> {
+        Ok(nexus_flow_store::memory_exists::exists_browser(name).await?)
+    }
+
     /// Tells the relay that this engine's database, opened for pairing, waits for an answer from
     /// the account `identity`, 64 hex digits, and returns the wait: [`Waiting::completed`]
     /// resolves once a device of the account paired it, [`Waiting::withdraw`] ends it at once.

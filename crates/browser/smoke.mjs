@@ -3,7 +3,8 @@
 // holds (none yet; NXS-522) and the board of a space it does not hold yet, and its account's
 // identity, and refuses a wait for pairing for an identity that is no identity (NXS-535). It gives
 // the recovery code of the account it created, until the code is confirmed (NXS-572). A sync
-// of every space, without `spaceId` (NXS-551), reports its wait as a sync of one space does. Node
+// of every space, without `spaceId` (NXS-551), reports its wait as a sync of one space does.
+// `exists` is there and rejects outside a worker (NXS-586). Node
 // stands in for the worker: the in-memory open needs no OPFS and no relay. Usage: node crates/browser/smoke.mjs <package dir>
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -22,6 +23,14 @@ assert.equal(fingerprint.split(/\s+/).length, 12, `twelve blocks: ${fingerprint}
 assert.deepEqual(await engine.spaces(), [], "a fresh engine holds no space");
 
 assert.equal(typeof pkg.openForPairing, "function", "the package opens a database for pairing");
+// `exists(name)` (NXS-586) looks at OPFS, which only a Dedicated Worker reaches: outside one it
+// rejects with `{ kind, message }` like an open, and creates nothing. persistent.mjs looks in a
+// real browser.
+assert.equal(typeof pkg.exists, "function", "the package looks at a name before an open");
+const noWorker = await pkg.exists("nxs-smoke").then(() => null, (e) => e);
+assert.equal(noWorker?.kind, "other", `no worker, no OPFS: ${JSON.stringify(noWorker)}`);
+const badName = await pkg.exists("Not A Name").then(() => null, (e) => e);
+assert.equal(badName?.kind, "other", `a name the SDK does not take: ${JSON.stringify(badName)}`);
 assert.match(await engine.identity(), /^[0-9a-f]{64}$/, "an engine in memory has an account");
 const noIdentity = await engine
   .waitForPairing({ identity: "not hex", relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" })
