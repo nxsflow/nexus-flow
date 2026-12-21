@@ -278,20 +278,31 @@ cat <<EOF
 
          $address
 
-     Addresses @$MAIL_DOMAIN skip the waitlist on $stage.
+     If manufakt.io answers "Sign-up is currently limited to invited addresses", enter the
+     same address in the waitlist form on https://$stage.manufakt.io first: for addresses on
+     @$MAIL_DOMAIN the access mail comes at once and shows up here. Then sign up.
   3. A code or link from the mail appears here as soon as it arrives.
   4. Confirm in the browser whatever manufakt.io asks; nxs finishes in this terminal.
 
 EOF
 ask "Ready to start nxs sync? [Y/n]" y || die "stopped before nxs sync"
-if in_repo nxs sync; then step_ok "nxs sync (setup)"; else step_bad "nxs sync (setup), exit $?"; fi
+synced=yes
+if in_repo nxs sync; then step_ok "nxs sync (setup)"; else
+	rc=$?
+	synced=""
+	step_bad "nxs sync (setup), exit $rc"
+fi
 
 # --- 6. The result --------------------------------------------------------------------------
 
 say "6/6 The result"
 if in_repo nxs sync --status; then step_ok "nxs sync --status"; else step_bad "nxs sync --status"; fi
 in_repo nxs ticket next || true
-if ask "Does manufakt.io ($stage) show the space with the ticket \"$title\"? [y/n]" n; then
+if [ -z "$synced" ]; then
+	# No sync was set up, so there is nothing for manufakt.io to show: no question to ask.
+	printf '  - nxs sync did not finish, so manufakt.io is not asked about the ticket\n'
+	record "skip  manufakt.io shows the ticket (nxs sync did not finish)"
+elif ask "Does manufakt.io ($stage) show the space with the ticket \"$title\"? [y/n]" n; then
 	step_ok "manufakt.io shows the ticket"
 else
 	step_bad "manufakt.io shows the ticket"
