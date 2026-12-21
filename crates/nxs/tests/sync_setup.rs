@@ -179,6 +179,7 @@ fn sync_with_a_stage_and_no_terminal_sets_up_sync_and_tells_each_step_on_stderr(
              \u{2192} Opened {} in your browser\n\
              \u{2713} Signed in as {EMAIL}\n\
              \u{2713} Your browser is a device of your account\n\
+             \u{2192} nexus-flow.toml names your account: commit it\n\
              \u{2713} In sync with {relay}\n",
             page.host_str().unwrap()
         ),
@@ -311,7 +312,12 @@ fn the_menu_preselects_the_stage_nexus_flow_toml_names_and_the_setup_keeps_it() 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
     assert_eq!(json(&out)["setup"]["stage"], "prod");
     assert_eq!(json(&out)["setup"]["stage_written"], false);
-    assert_eq!(f.toml(), toml);
+    assert!(f.toml().starts_with(&toml), "{}", f.toml());
+    assert!(
+        f.toml().contains("[sync]\nstage = \"prod\"\naccount = "),
+        "{}",
+        f.toml()
+    );
 }
 
 #[test]

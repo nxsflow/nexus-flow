@@ -67,6 +67,7 @@ use nexus_flow_merge_gate::decide::InputError;
 use nexus_flow_merge_gate::rules::GitError;
 #[cfg(not(target_arch = "wasm32"))]
 use nexus_flow_migrate::command::CommandError as MigrateError;
+use nexus_flow_store::config::AccountWrite;
 use nexus_flow_store::data_dir::{DataDir, DataDirError};
 use nexus_flow_store::decisions::{
     self, Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, NewDecision,
@@ -381,6 +382,43 @@ pub fn repository_account(dir: &Path) -> Result<Option<String>, Error> {
 pub fn write_repository_stage(dir: &Path, stage: &str) -> Result<bool, Error> {
     let root = RepoRoot::find(dir).map_err(Error::Root)?;
     Ok(nexus_flow_store::config::Config::write_stage(&root, stage).map_err(InitError::from)?)
+}
+
+/// What [`write_repository_account`] found and did (NXS-588).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryAccount {
+    /// `nexus-flow.toml` named no account, and now names the one this device is in.
+    Written,
+    /// `nexus-flow.toml` names the account this device is in already; nothing changed.
+    Same,
+    /// `nexus-flow.toml` names another account than the one this device is in; nothing changed.
+    Other,
+    /// This device is in no account yet; nothing changed.
+    NoAccount,
+}
+
+/// Writes `[sync] account` into the `nexus-flow.toml` of the repository at or above `dir` as the
+/// identity of the account the device's own database holds, in the data directory and with the
+/// keys `options` names, when the file names no account yet; it never overwrites one (NXS-588).
+/// It opens the database off the network and never creates one.
+pub async fn write_repository_account(
+    dir: &Path,
+    options: Options,
+) -> Result<RepositoryAccount, Error> {
+    let root = RepoRoot::find(dir).map_err(Error::Root)?;
+    let Some(account) = nexus_flow_store::device_account::identity(&options.data, options.keys)
+        .await
+        .map_err(Error::Open)?
+    else {
+        return Ok(RepositoryAccount::NoAccount);
+    };
+    let written = nexus_flow_store::config::Config::write_account(&root, &account)
+        .map_err(InitError::from)?;
+    Ok(match written {
+        AccountWrite::Written => RepositoryAccount::Written,
+        AccountWrite::Same => RepositoryAccount::Same,
+        AccountWrite::Other => RepositoryAccount::Other,
+    })
 }
 
 /// Removes the device's sign-in to manufakt.io from the data directory `options` names.

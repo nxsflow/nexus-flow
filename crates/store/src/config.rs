@@ -22,7 +22,8 @@
 //! sync setup appends `[sync] stage` to a file that names no stage, and never changes one it names
 //! (RFC 0012, "Where the choice is stored"). `[sync] account` is the identity of the person's
 //! account, which the owner commits so that an agent session seals its pairing request to that
-//! account only (NXS-575); nxs reads it and never writes it.
+//! account only (NXS-575); the desktop sync setup adds it to a file that names none, and never
+//! changes one it names (NXS-588).
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
@@ -116,6 +117,17 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+/// What [`Config::write_account`] found and did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountWrite {
+    /// The file named no account, and now names the one given.
+    Written,
+    /// The file names the account given already; nothing changed.
+    Same,
+    /// The file names another account; nothing changed.
+    Other,
+}
+
 /// The contents of `nexus-flow.toml`, format 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -192,8 +204,9 @@ impl Config {
         text
     }
 
-    /// Appends `[sync] stage = <stage>` to the root's `nexus-flow.toml` when it names no stage yet,
-    /// leaving every byte already there as it was; whether it wrote. A stage the file names
+    /// Adds `[sync] stage = <stage>` to the root's `nexus-flow.toml` when it names no stage yet,
+    /// into its `[sync]` table when it has one and in a new table at its end otherwise, leaving
+    /// every byte already there as it was; whether it wrote. A stage the file names
     /// already is never overwritten, whichever it is (GENESIS.md: never overwrite a team's
     /// configuration).
     pub fn write_stage(root: &RepoRoot, stage: &str) -> Result<bool, ConfigError> {
@@ -207,12 +220,7 @@ impl Config {
         if config.stage.is_some() {
             return Ok(false);
         }
-        let quoted = Value::String(stage.to_owned()).to_string();
-        let separator = match text.ends_with('\n') {
-            true => "",
-            false => "\n",
-        };
-        let edited = format!("{text}{separator}\n[sync]\nstage = {quoted}\n");
+        let edited = with_sync_key(&text, "stage", stage);
         let expected = Config {
             stage: Some(stage.to_owned()),
             ..config
@@ -224,6 +232,38 @@ impl Config {
         }
         fs::write(&file, edited).map_err(|e| error(io_problem(&e)))?;
         Ok(true)
+    }
+
+    /// Adds `[sync] account = <account>` to the root's `nexus-flow.toml` when it names no account
+    /// yet, into its `[sync]` table when it has one and in a new table at its end otherwise,
+    /// leaving every byte already there as it was (NXS-588). An account the file names already is
+    /// never overwritten: [`AccountWrite::Same`] when it is `account`, [`AccountWrite::Other`]
+    /// when it is another.
+    pub fn write_account(root: &RepoRoot, account: &str) -> Result<AccountWrite, ConfigError> {
+        let file = root.config_file();
+        let error = |problem| ConfigError {
+            file: file.clone(),
+            problem,
+        };
+        let text = fs::read_to_string(&file).map_err(|e| error(io_problem(&e)))?;
+        let config = Self::parse(&text, &file)?;
+        match config.account.as_deref() {
+            Some(named) if named == account => return Ok(AccountWrite::Same),
+            Some(_) => return Ok(AccountWrite::Other),
+            None => {}
+        }
+        let edited = with_sync_key(&text, "account", account);
+        let expected = Config {
+            account: Some(account.to_owned()),
+            ..config
+        };
+        if Self::parse(&edited, &file).ok() != Some(expected) {
+            return Err(error(Problem::UnknownKey {
+                key: "sync".to_owned(),
+            }));
+        }
+        fs::write(&file, edited).map_err(|e| error(io_problem(&e)))?;
+        Ok(AccountWrite::Written)
     }
 
     /// Writes `new` as the repository space into the root's `nexus-flow.toml` in place of `old`,
@@ -329,6 +369,40 @@ impl Config {
 }
 
 /// Refuses the first key of `table` that is not in `known`; `prefix` places it in the file.
+/// `text` with `<key> = <value>` added to its `[sync]` table: after the table's last line that
+/// holds more than a comment when it has one, in a new table at its end otherwise. No other byte
+/// changes; the caller checks that the result reads as the key added and nothing else.
+fn with_sync_key(text: &str, key: &str, value: &str) -> String {
+    let line = format!("{key} = {}\n", Value::String(value.to_owned()));
+    let code = |line: &str| line.split('#').next().unwrap_or_default().trim().to_owned();
+    let mut start = 0;
+    let mut last = None;
+    for current in text.split_inclusive('\n') {
+        let end = start + current.len();
+        let code = code(current);
+        match &last {
+            None if code == "[sync]" => last = Some(end),
+            Some(_) if code.starts_with('[') => break,
+            Some(_) if !code.is_empty() => last = Some(end),
+            _ => {}
+        }
+        start = end;
+    }
+    match last {
+        Some(end) if text[..end].ends_with('\n') => {
+            format!("{}{line}{}", &text[..end], &text[end..])
+        }
+        Some(end) => format!("{}\n{line}{}", &text[..end], &text[end..]),
+        None => {
+            let separator = match text.ends_with('\n') || text.is_empty() {
+                true => "",
+                false => "\n",
+            };
+            format!("{text}{separator}\n[sync]\n{line}")
+        }
+    }
+}
+
 fn only_keys(table: &Table, prefix: &str, known: &[&str]) -> Result<(), Problem> {
     match table.keys().find(|key| !known.contains(&key.as_str())) {
         Some(key) => Err(Problem::UnknownKey {
