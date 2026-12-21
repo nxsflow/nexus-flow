@@ -27,7 +27,8 @@
 #              offers it. Default: staging.
 #   --base     where the run's folder goes. Default: ~/nxs-e2e. Each run gets <base>/<run id>/
 #              with `repo/` (the test repository) and `data/` (its nxs data directory).
-#   --inbox    the local part of the test address. Default: nxs-e2e-<run id>. A new one per run,
+#   --inbox    the local part of the test address. Default: the run id, today's date and five
+#              random characters (20261221-k3f9x). A new one per run,
 #              so the account is new and the inbox holds no older mail.
 #   --minutes  how long the inbox is watched. Default: 20.
 #
@@ -85,8 +86,13 @@ for tool in git curl shasum tar jq direnv; do
 	command -v "$tool" >/dev/null 2>&1 || die "this script needs $tool on PATH"
 done
 
-run="$(date +%Y%m%d-%H%M%S)"
-inbox="${inbox:-nxs-e2e-$run}"
+# The run id is today's date and five random characters, e.g. 20261221-k3f9x. It names the run's
+# folder and, unless --inbox says otherwise, the test address.
+alphabet=abcdefghijklmnopqrstuvwxyz0123456789
+suffix=""
+for _ in 1 2 3 4 5; do suffix+="${alphabet:RANDOM%36:1}"; done
+run="$(date +%Y%m%d)-$suffix"
+inbox="${inbox:-$run}"
 grep -Eq '^[a-zA-Z0-9._%+-]{1,64}$' <<<"$inbox" ||
 	die "the inbox '$inbox' is no local part the inbox can hold (letters, digits, . _ % + -)"
 address="$inbox@$MAIL_DOMAIN"
