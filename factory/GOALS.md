@@ -6,11 +6,12 @@ A goal changes only when the owner sets, changes or drops it. Each change gets a
 
 ## G4 · Sync is set up in one guided flow
 
-- **Goal:** `nxs sync` sets up sync in one guided flow. It asks which relay to use: the person's own relay, or manufakt.io's staging or prod relay. It opens manufakt.io's sign-in page, pairs the local instance with the person's manufakt.io account, makes sure the identities and spaces are paired, and starts syncing. No command with an invitation or a fingerprint typed by hand. The sign-in and the pairing are safe: no one in the middle can gain access to the space's content on the way. The goal also covers how a long-running session, such as a pm session that runs for weeks and is compacted again and again, gets its access and keeps it without a new sign-in every few hours. The owner made it the most important goal for now. manufakt.io's part is needed.
+- **Goal:** `nxs sync` sets up sync in one guided flow. It asks which relay to use: the person's own relay, or manufakt.io's staging or prod relay. It opens manufakt.io's sign-in page, pairs the local instance with the person's manufakt.io account, makes sure the identities and spaces are paired, and starts syncing. No command with an invitation or a fingerprint typed by hand. The sign-in and the pairing are safe: no one in the middle can gain access to the space's content on the way. The goal also covers how a long-running session, such as a pm session that runs for weeks and is compacted again and again, gets its access and keeps it without a new sign-in every few hours. The owner made it the most important goal from 2026-12-16 to 2026-12-21. manufakt.io's part is needed.
 - **Set:** 2026-12-16
 - **Decision:** [2026-12-16 · NXS-529 · G3 is reached; G4 sets up sync in one guided flow](decisions/2026-12-16-NXS-529-g3-is-reached-g4-sets-up-sync-in-one-guided-flow.md)
-- **Reached when:** open. The design (NXS-510) proposes the criteria, and the owner sets them.
+- **Reached when:** the owner's word after a green end-to-end run (NXS-590).
 - **Target date:** Tuesday, 2026-12-22 (the owner, 2026-12-17; first 2026-12-20). The flow is improved first: one tab, one click ([2026-12-17 · NXS-566 · G4 moves to 2026-12-22: one tab, one click](decisions/2026-12-17-NXS-566-g4-moves-to-2026-12-22-one-tab-one-click.md)).
+- **Reached:** 2026-12-21, by the owner's word, after a green end-to-end run with a new account against manufakt.io's staging ([2026-12-21 · NXS-590 · G4 is reached](decisions/2026-12-21-NXS-590-g4-is-reached.md)).
 
 ## G3 · watch-bundestag runs on the v2 beta through manufakt.io
 
