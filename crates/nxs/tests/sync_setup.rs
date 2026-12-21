@@ -334,7 +334,7 @@ fn a_callback_with_another_state_changes_nothing_and_the_loopback_keeps_listenin
     let f = Fresh::new("setup-state");
     let fake_base = f.fake.stage("staging").issuer.clone();
 
-    let landed = Arc::clone(&f.host.landed);
+    let (landed, browser) = f.host.browser_side();
     *f.host.before_open.lock().unwrap() = Some(Box::new(move |url: &str| {
         // Someone else reaches the loopback first, with a code and a state of their own.
         let port = url
@@ -352,7 +352,7 @@ fn a_callback_with_another_state_changes_nothing_and_the_loopback_keeps_listenin
         )
         .unwrap();
         let landed = Arc::clone(&landed);
-        std::thread::spawn(move || {
+        browser.spawn(move || {
             let mut answer = String::new();
             let _ = stream.read_to_string(&mut answer);
             let status = answer
@@ -367,7 +367,7 @@ fn a_callback_with_another_state_changes_nothing_and_the_loopback_keeps_listenin
     let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    let landed = f.host.landed.lock().unwrap().clone();
+    let landed = f.host.landed();
     assert!(
         landed.iter().any(|(status, _)| *status == 400),
         "{landed:?}"

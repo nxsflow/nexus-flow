@@ -20,7 +20,7 @@ mod terminal;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use common::{block_on, json, options, stdout};
 use manufaktio::{Fetch, Fetched, Known};
@@ -77,17 +77,10 @@ fn device_of_the_account(f: &Fresh) -> (std::path::PathBuf, String) {
     f.host.browser.lock().unwrap().clone().unwrap()
 }
 
-/// The loopback's answers to the page's `fetch`, once there is one, waited for within a bound: the
-/// page records them on its own thread, which may end after `nxs` returned (NXS-581).
+/// The loopback's answers to the page's `fetch`, read once the page's thread ended, which may be
+/// after `nxs` returned (NXS-581).
 fn answers(second: &Second) -> Vec<Fetched> {
-    let until = Instant::now() + Duration::from_secs(30);
-    loop {
-        let fetched = second.host.fetched.lock().unwrap().clone();
-        if !fetched.is_empty() || Instant::now() >= until {
-            return fetched;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
+    second.host.fetched()
 }
 
 #[test]
@@ -172,7 +165,7 @@ fn a_request_declined_on_a_device_of_the_account_ends_the_run_with_its_code() {
     let answers = answers(&second);
     assert_eq!(answers.len(), 1, "{answers:?}");
     assert_eq!(answers[0].status, 502, "{answers:?}");
-    assert_eq!(*second.host.browser_paired.lock().unwrap(), None);
+    assert_eq!(second.host.browser_paired(), None);
     let joined = block_on(Engine::device_account_with(options(&second.data))).unwrap();
     assert_eq!(joined, None, "nxs joined an account");
 }
@@ -203,7 +196,7 @@ fn a_pairing_the_person_stops_ends_the_run_with_its_code_and_pairs_the_browser_i
     let answers = answers(&second);
     assert_eq!(answers.len(), 1, "{answers:?}");
     assert_eq!(answers[0].status, 502, "{answers:?}");
-    assert_eq!(*second.host.browser_paired.lock().unwrap(), None);
+    assert_eq!(second.host.browser_paired(), None);
     let joined = block_on(Engine::device_account_with(options(&second.data))).unwrap();
     assert_eq!(joined, None, "nxs joined an account");
 }
