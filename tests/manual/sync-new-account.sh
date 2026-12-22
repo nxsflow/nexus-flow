@@ -278,9 +278,6 @@ cat <<EOF
 
          $address
 
-     If manufakt.io answers "Sign-up is currently limited to invited addresses", enter the
-     same address in the waitlist form on https://$stage.manufakt.io first: for addresses on
-     @$MAIL_DOMAIN the access mail comes at once and shows up here. Then sign up.
   3. A code or link from the mail appears here as soon as it arrives.
   4. Confirm in the browser whatever manufakt.io asks; nxs finishes in this terminal.
 
