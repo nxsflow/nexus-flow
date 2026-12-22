@@ -16,8 +16,8 @@ use nocentraldb::{ObjectId, Space, Transaction, Value, Written};
 use crate::id::SpaceId;
 use crate::migration::{self, MoveOnly};
 use crate::opened::Opened;
-use crate::space_kind::{self, SpaceKind, WrongSpace};
 use crate::origin::{self, OriginWrite};
+use crate::space_kind::{self, SpaceKind, WrongSpace};
 use crate::space_marker::{self, Marked, MarkerWrite};
 use crate::write_once::{self, Change, WriteOnce};
 

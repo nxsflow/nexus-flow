@@ -132,7 +132,11 @@ pub async fn read(opened: &Opened) -> Result<Option<Origin>, nocentraldb::Error>
     let Some((id, Some(_))) = opened.spaces().first() else {
         return Ok(None);
     };
-    Ok(first(&opened.find(id, COLLECTION, BY_CREATED_AT, Vec::new()).await?))
+    Ok(first(
+        &opened
+            .find(id, COLLECTION, BY_CREATED_AT, Vec::new())
+            .await?,
+    ))
 }
 
 /// The origin of the held space `space`, whether or not it is open.
@@ -152,7 +156,12 @@ fn first(objects: &[Object]) -> Option<Origin> {
     objects
         .iter()
         .filter(|o| !o.deleted())
-        .min_by_key(|o| (field(o, "createdAt").unwrap_or_default(), o.id().to_string()))
+        .min_by_key(|o| {
+            (
+                field(o, "createdAt").unwrap_or_default(),
+                o.id().to_string(),
+            )
+        })
         .and_then(|o| {
             Some(Origin {
                 host: field(o, "host")?,
@@ -204,13 +213,21 @@ pub async fn record(opened: &Opened) -> Result<bool, OriginError> {
     let Some((id, Some(space))) = opened.spaces().first() else {
         return Ok(false);
     };
-    if !first(&opened.find(id, COLLECTION, BY_CREATED_AT, Vec::new()).await?).is_none() {
+    let held = opened
+        .find(id, COLLECTION, BY_CREATED_AT, Vec::new())
+        .await?;
+    if first(&held).is_some() {
         return Ok(false);
     }
     let members = list_in(opened.db(), space)
         .await
         .map_err(|e| OriginError(e.to_string()))?;
-    let me = space.members().list().await?.into_iter().find(|m| m.is_self);
+    let me = space
+        .members()
+        .list()
+        .await?
+        .into_iter()
+        .find(|m| m.is_self);
     let Some(me) = me.map(|m| m.id.to_string()) else {
         return Ok(false);
     };
@@ -271,7 +288,11 @@ impl From<nocentraldb::Error> for OriginError {
 
 impl fmt::Display for OriginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the repository's origin could not be recorded: {}", self.0)
+        write!(
+            f,
+            "the repository's origin could not be recorded: {}",
+            self.0
+        )
     }
 }
 

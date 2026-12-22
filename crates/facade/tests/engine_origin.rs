@@ -47,7 +47,12 @@ fn init_records_the_remote_origin_as_host_org_and_repo() {
     git(&repo, &["init", "-q"]);
     git(
         &repo,
-        &["remote", "add", "origin", "git@GitHub.com:NxsFlow/Nexus-Flow.git"],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "git@GitHub.com:NxsFlow/Nexus-Flow.git",
+        ],
     );
     let setup = options(&base.join("data"));
 
@@ -75,7 +80,10 @@ fn a_repository_without_a_remote_origin_records_none() {
     let base = scratch("origin-none");
     let repo = base.join("repo");
     git(&repo, &["init", "-q"]);
-    git(&repo, &["remote", "add", "upstream", "https://github.com/a/b"]);
+    git(
+        &repo,
+        &["remote", "add", "upstream", "https://github.com/a/b"],
+    );
     let setup = options(&base.join("data"));
 
     block_on(init_with(&repo, setup.clone())).unwrap();
@@ -96,7 +104,12 @@ fn a_space_without_an_origin_receives_it_at_the_devices_next_sync() {
     block_on(init_with(&repo, setup.clone())).unwrap();
     git(
         &repo,
-        &["remote", "add", "origin", "https://github.com/nxsflow/nexus-flow"],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/nxsflow/nexus-flow",
+        ],
     );
     let relay = block_on(Relay::allowing(&setup.data, setup.keys.clone()));
     let url: RelayUrl = relay.url().parse().unwrap();
@@ -120,7 +133,10 @@ fn a_space_keeps_the_origin_first_written_when_the_remote_changes() {
     let base = scratch("origin-kept");
     let repo = base.join("repo");
     git(&repo, &["init", "-q"]);
-    git(&repo, &["remote", "add", "origin", "git@github.com:old/name.git"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", "git@github.com:old/name.git"],
+    );
     let setup = options(&base.join("data"));
     block_on(init_with(&repo, setup.clone())).unwrap();
     git(

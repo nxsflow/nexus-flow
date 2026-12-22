@@ -98,9 +98,14 @@ fn the_ssh_and_https_forms_and_case_compare_equal_by_key() {
     .iter()
     .map(|url| Origin::parse(url).unwrap().key())
     .collect();
-    assert!(keys.iter().all(|k| k == "github.com/nxsflow/nexus-flow"), "{keys:?}");
+    assert!(
+        keys.iter().all(|k| k == "github.com/nxsflow/nexus-flow"),
+        "{keys:?}"
+    );
     assert_ne!(
-        Origin::parse("git@github.com:nxsflow/other.git").unwrap().key(),
+        Origin::parse("git@github.com:nxsflow/other.git")
+            .unwrap()
+            .key(),
         keys[0]
     );
 }

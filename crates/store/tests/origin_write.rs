@@ -31,7 +31,12 @@ fn a_write_of_the_origin_through_the_write_path_is_refused() {
         assert!(out.status.success(), "git {args:?}");
     };
     git(&["init", "-q"]);
-    git(&["remote", "add", "origin", "https://github.com/nxsflow/nexus-flow"]);
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/nxsflow/nexus-flow",
+    ]);
     let report = block_on(init(&repo, &data, keys(&data))).unwrap();
     let space: SpaceId = report.space.parse().unwrap();
     let opened = block_on(opened::repository(&repo, &data, keys(&data))).unwrap();
@@ -61,7 +66,10 @@ fn a_write_of_the_origin_through_the_write_path_is_refused() {
         assert!(matches!(err, WriteError::Origin(_)), "{err:?}");
     }
     let kept = block_on(origin::read(&opened)).unwrap().unwrap();
-    assert_eq!((kept.host.as_str(), kept.org.as_str()), ("github.com", "nxsflow"));
+    assert_eq!(
+        (kept.host.as_str(), kept.org.as_str()),
+        ("github.com", "nxsflow")
+    );
     drop(opened);
     fs::remove_dir_all(&base).unwrap();
 }

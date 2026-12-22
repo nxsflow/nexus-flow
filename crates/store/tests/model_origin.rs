@@ -19,10 +19,15 @@ fn a_space_origin_holds_host_org_repo_author_and_created_at() {
         ("author", "9b2d"),
         ("createdAt", "2026-12-22T09:41:10Z"),
     ];
-    let id = block_on(space.create(
-        "spaceOrigin",
-        fields.iter().map(|(k, v)| (*k, Value::from(*v))).collect::<Vec<_>>(),
-    ))
+    let id = block_on(
+        space.create(
+            "spaceOrigin",
+            fields
+                .iter()
+                .map(|(k, v)| (*k, Value::from(*v)))
+                .collect::<Vec<_>>(),
+        ),
+    )
     .unwrap_or_else(|e| panic!("spaceOrigin is a collection of the model: {e}"))
     .ids[0];
     let read = block_on(space.get("spaceOrigin", id)).unwrap().unwrap();
