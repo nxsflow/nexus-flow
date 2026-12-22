@@ -4,9 +4,11 @@
 //! without the token `relayToken` gives; `null` while the engine has not synced. `kind` is
 //! `repository`, `coordination` or `ad-hoc`, or `null` for a space whose kind is not known, and
 //! `name` a repository space's name, as a coordination space the database holds records it.
+//! `host`, `org` and `repo` are a repository space's origin (NXS-553; RFC 0012, "The repository's
+//! origin in the space"), all three `null` for a space without one, never empty strings.
 
 use nexus_flow_browser::spaces;
-use nexus_flow_facade::{ListedSpace, SpaceId, SpaceKind};
+use nexus_flow_facade::{ListedSpace, RepositoryOrigin, SpaceId, SpaceKind};
 use serde_json::json;
 
 fn space(id: &str) -> SpaceId {
@@ -18,6 +20,7 @@ fn listed(id: &str, kind: Option<SpaceKind>, name: Option<&str>) -> ListedSpace 
         space: space(id),
         kind,
         name: name.map(str::to_owned),
+        origin: None,
     }
 }
 
@@ -44,12 +47,18 @@ fn each_space_is_listed_with_its_kind_its_name_and_the_relay_the_engine_syncs_th
                 "relayUrl": "wss://relay.example/sync",
                 "kind": "repository",
                 "name": "nexus-flow",
+                "host": null,
+                "org": null,
+                "repo": null,
             },
             {
                 "spaceId": "ffeeddccbbaa99887766554433221100",
                 "relayUrl": "wss://relay.example/sync",
                 "kind": "coordination",
                 "name": null,
+                "host": null,
+                "org": null,
+                "repo": null,
             },
         ])
     );
@@ -65,6 +74,9 @@ fn a_space_of_no_known_kind_and_no_name_lists_both_as_null() {
             "relayUrl": null,
             "kind": null,
             "name": null,
+            "host": null,
+            "org": null,
+            "repo": null,
         }])
     );
 }
@@ -86,4 +98,22 @@ fn an_engine_that_holds_no_space_lists_none() {
         serde_json::to_value(spaces(&[], Some("wss://relay.example/sync"))).unwrap(),
         json!([])
     );
+}
+
+#[test]
+fn a_repository_space_with_an_origin_lists_its_host_org_and_repo() {
+    let mut space = listed(
+        "00112233445566778899aabbccddeeff",
+        Some(SpaceKind::Repository),
+        None,
+    );
+    space.origin = Some(RepositoryOrigin {
+        host: "gitlab.com".to_owned(),
+        org: "Group/Sub".to_owned(),
+        repo: "Project".to_owned(),
+    });
+    let value = serde_json::to_value(spaces(&[space], None)).unwrap();
+    assert_eq!(value[0]["host"], "gitlab.com");
+    assert_eq!(value[0]["org"], "Group/Sub");
+    assert_eq!(value[0]["repo"], "Project");
 }
