@@ -408,7 +408,7 @@ The counts are what the merge will copy (see "What moves"). The line on shared k
 - **Who sees the copy afterwards.** The copy's tickets become readable to every member of the account's space: the person's devices, and the sessions and agents the person added there. The question names the space, and the copy never leaves the person's account.
 - **No one in the middle.** The merge sends nothing to manufakt.io's backend or the broker. The relay receives the account space's changes encrypted, as for any write.
 
-**How it is proven on staging.** Mode 2 of `tests/manual/sync-another-device.sh`, `--mode merge`, refused today, runs it with the same release, run folder, direnv and summary as mode 1:
+**How it is proven on staging.** Mode 2 of `tests/manual/sync-another-device.sh`, `--mode merge`, runs it with the same release, run folder, direnv and summary as mode 1:
 
 1. It clones the project, whose `nexus-flow.toml` names a space the account already syncs, keeps that file's space id, and moves the file aside, so that `nxs init` creates the copy as on a computer that started before the push.
 2. It runs `nxs init` in the clone, checks that `nexus-flow.toml` now names another space, and creates two tickets in it, the second depending on the first, with a note on the first. It keeps both keys.
