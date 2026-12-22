@@ -533,6 +533,24 @@
       },
       "since": 1
     },
+    "spaceOrigin": {
+      "fields": {
+        "author": { "rule": 1, "since": 17, "type": "ncdb/string" },
+        "createdAt": { "rule": 1, "since": 17, "type": "ncdb/string" },
+        "host": { "rule": 1, "since": 17, "type": "ncdb/string" },
+        "org": { "rule": 1, "since": 17, "type": "ncdb/string" },
+        "repo": { "rule": 1, "since": 17, "type": "ncdb/string" }
+      },
+      "indexes": {
+        "byCreatedAt": {
+          "equal": 0,
+          "fields": [{ "direction": "asc", "field": "createdAt" }],
+          "scope": "space",
+          "since": 17
+        }
+      },
+      "since": 17
+    },
     "statusGoal": {
       "fields": {
         "blocked": { "rule": 1, "since": 6, "type": "ncdb/int" },
@@ -1027,9 +1045,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:5078f530b5593d53f791d256ce8dcc020aed4ed582a6a35e72612eebbf559f65",
+    "hash": "sha256:38495cd7c5dc8a110ebdf22df10253fcaa850380f24a9bfbbe0fe7780cfff4df",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 16
+    "version": 17
   },
   "plugins": {}
 }

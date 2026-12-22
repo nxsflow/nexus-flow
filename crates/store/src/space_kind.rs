@@ -7,7 +7,8 @@
 //! in an ad-hoc space only copies of requests and `spaceMember` records (RFC 0009, "Members and
 //! roles"). `spaceMember`, the frame's own, goes into each space nexus-flow uses, the ad-hoc space
 //! pm writes a session's record into too (decided by the owner, NXS-225). `spaceKind`, the marker
-//! that names a space's kind, goes into every kind of space.
+//! that names a space's kind, goes into every kind of space, and `spaceOrigin`, the repository's
+//! origin, into the repository space only (RFC 0012).
 //!
 //! The store knows a space's kind from its marker (`crate::space_marker`), or, for a space
 //! without one, from `nexus-flow.toml`. A space whose kind it does not know, such as an unmarked
@@ -52,6 +53,7 @@ impl SpaceKind {
 pub const KINDS: &[(&str, &[SpaceKind])] = &[
     ("spaceMember", &SpaceKind::ALL),
     ("spaceKind", &SpaceKind::ALL),
+    ("spaceOrigin", &[SpaceKind::Repository]),
     ("ticketsTicket", &[SpaceKind::Repository]),
     ("ticketsNote", &[SpaceKind::Repository]),
     ("ticketsWork", &[SpaceKind::Repository]),
