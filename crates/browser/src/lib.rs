@@ -331,8 +331,8 @@ pub fn state(ticket: &Ticket) -> &'static str {
     }
 }
 
-/// A space `spaces()` lists (NXS-522, NXS-551): its id, the relay the engine syncs through, its
-/// kind and its name.
+/// A space `spaces()` lists (NXS-522, NXS-551, NXS-553): its id, the relay the engine syncs
+/// through, its kind, its name and its repository's origin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Held {
@@ -346,6 +346,14 @@ pub struct Held {
     /// A repository space's name, as a coordination space the database holds records it; `None`
     /// for every other space, and for a repository space no held coordination space names.
     pub name: Option<String>,
+    /// A repository space's origin (RFC 0012, "The repository's origin in the space"): its host,
+    /// in lower case, such as `github.com`; `None` for a space without an origin, every other
+    /// kind of space included. `host`, `org` and `repo` are all set or all `None`.
+    pub host: Option<String>,
+    /// Every path segment of the origin but the last, such as `nxsflow` or `group/subgroup`.
+    pub org: Option<String>,
+    /// The repository's name, without `.git`.
+    pub repo: Option<String>,
 }
 
 /// What `spaces()` answers: each space of `held`, in that order, with the relay `relay`.
@@ -356,6 +364,9 @@ pub fn spaces(held: &[ListedSpace], relay: Option<&str>) -> Vec<Held> {
             relay_url: relay.map(str::to_owned),
             kind: listed.kind.map(SpaceKind::name),
             name: listed.name.clone(),
+            host: listed.origin.as_ref().map(|o| o.host.clone()),
+            org: listed.origin.as_ref().map(|o| o.org.clone()),
+            repo: listed.origin.as_ref().map(|o| o.repo.clone()),
         })
         .collect()
 }
