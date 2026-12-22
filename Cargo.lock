@@ -1607,7 +1607,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-browser"
-version = "0.702.0"
+version = "0.703.0"
 dependencies = [
  "base64",
  "form_urlencoded",
@@ -1624,7 +1624,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-core"
-version = "0.702.0"
+version = "0.703.0"
 dependencies = [
  "automerge",
  "nxs-foundation",
@@ -1635,7 +1635,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-facade"
-version = "0.702.0"
+version = "0.703.0"
 dependencies = [
  "nexus-flow-merge-gate",
  "nexus-flow-migrate",
@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-merge-gate"
-version = "0.702.0"
+version = "0.703.0"
 dependencies = [
  "boon",
  "pulldown-cmark",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-migrate"
-version = "0.702.0"
+version = "0.703.0"
 dependencies = [
  "nexus-flow-core",
  "nexus-flow-store",
@@ -1673,7 +1673,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-flow-store"
-version = "0.702.0"
+version = "0.703.0"
 dependencies = [
  "futures-core",
  "jiff",
@@ -1692,7 +1692,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-memory"
-version = "0.702.0"
+version = "0.703.0"
 dependencies = [
  "libc",
  "nexus-flow-core",
@@ -1821,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "nxs"
-version = "0.702.0"
+version = "0.703.0"
 dependencies = [
  "apple-native-keyring-store",
  "base64",
@@ -1855,7 +1855,7 @@ dependencies = [
 
 [[package]]
 name = "nxs-foundation"
-version = "0.702.0"
+version = "0.703.0"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -1870,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "nxs-test-support"
-version = "0.702.0"
+version = "0.703.0"
 dependencies = [
  "syn 2.0.117",
  "tempfile",
