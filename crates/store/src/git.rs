@@ -3,7 +3,14 @@
 //! the machine has, only with commands that read the local repository, and with lazy fetches of
 //! a partial clone turned off, so it never touches the network. Every answer is `None` when git
 //! cannot give it: no git, or a checkout that is no git repository.
+//!
+//! One read runs git a fixed number of times however many work links it derives (NXS-595): the
+//! branches once when it opens, and the commits reachable from the base branch once, on first
+//! use; whether a commit or a branch is reachable is then looked up in memory. Only a commit that
+//! is neither a branch nor found by its object id among the reachable ones is asked of git.
 
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -13,6 +20,10 @@ pub(crate) struct Git {
     dir: PathBuf,
     /// The commits `refs/heads/<base>` and every `refs/remotes/*/<base>` name.
     tips: Vec<String>,
+    /// The commit each local and remote-tracking branch names, by its full ref name.
+    branches: BTreeMap<String, String>,
+    /// The full object ids of the commits reachable from the base branch, read on first use.
+    reachable: OnceCell<Option<BTreeSet<String>>>,
 }
 
 impl Git {
@@ -23,12 +34,15 @@ impl Git {
         if !probe.status.success() {
             return None;
         }
-        let git = Git {
+        let mut git = Git {
             dir: dir.to_path_buf(),
             tips: Vec::new(),
+            branches: BTreeMap::new(),
+            reachable: OnceCell::new(),
         };
-        let tips = git.tips(base)?;
-        Some(Git { tips, ..git })
+        git.branches = git.branches()?;
+        git.tips = git.tips(base);
+        Some(git)
     }
 
     /// The titles of every commit reachable from the base branch, as git's `%s` writes them.
@@ -78,29 +92,27 @@ impl Git {
     }
 
     /// Whether the commit `rev` names is reachable from the base branch; `false` when the local
-    /// git has no such commit.
+    /// git has no such commit. A branch's full ref name, or an object id of at least seven hex
+    /// digits that names exactly one reachable commit, is looked up in memory; any other `rev` is
+    /// resolved by git.
     pub(crate) fn reaches(&self, rev: &str) -> Option<bool> {
+        let reachable = self.reachable()?;
+        if let Some(commit) = self.branches.get(rev) {
+            return Some(reachable.contains(commit));
+        }
+        if rev.len() >= 7 && rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let prefix = rev.to_ascii_lowercase();
+            let mut found = reachable
+                .range(prefix.clone()..)
+                .take_while(|c| c.starts_with(&prefix));
+            if let (Some(_), None) = (found.next(), found.next()) {
+                return Some(true);
+            }
+        }
         let Some(commit) = self.commit(rev)? else {
             return Some(false);
         };
-        for tip in &self.tips {
-            let out = git(
-                &self.dir,
-                &[
-                    "merge-base",
-                    "--is-ancestor",
-                    "--end-of-options",
-                    &commit,
-                    tip,
-                ],
-            )?;
-            match out.status.code() {
-                Some(0) => return Some(true),
-                Some(1) => {}
-                _ => return None,
-            }
-        }
-        Some(false)
+        Some(reachable.contains(&commit))
     }
 
     /// Whether the tip of the branch `name` is reachable from the base branch: the local branch,
@@ -108,11 +120,11 @@ impl Git {
     /// git has neither.
     pub(crate) fn reaches_branch(&self, name: &str) -> Option<bool> {
         let local = format!("refs/heads/{name}");
-        if self.commit(&local)?.is_some() {
+        if self.branches.contains_key(&local) {
             return self.reaches(&local);
         }
-        for tip in self.remote_refs(name)? {
-            if self.reaches(&tip)? {
+        for tip in self.remote_refs(name) {
+            if self.reaches(tip)? {
                 return Some(true);
             }
         }
@@ -120,31 +132,70 @@ impl Git {
     }
 
     /// The commits the base branch `base` names, locally and on every remote, each once.
-    fn tips(&self, base: &str) -> Option<Vec<String>> {
-        let mut refs = vec![format!("refs/heads/{base}")];
-        refs.extend(self.remote_refs(base)?);
-        let mut tips = Vec::new();
-        for reference in refs {
-            if let Some(commit) = self.commit(&reference)? {
-                if !tips.contains(&commit) {
-                    tips.push(commit);
+    fn tips(&self, base: &str) -> Vec<String> {
+        let local = format!("refs/heads/{base}");
+        let mut tips: Vec<String> = Vec::new();
+        for reference in std::iter::once(local.as_str()).chain(self.remote_refs(base)) {
+            if let Some(commit) = self.branches.get(reference) {
+                if !tips.contains(commit) {
+                    tips.push(commit.clone());
                 }
             }
         }
-        Some(tips)
+        tips
     }
 
-    /// Every `refs/remotes/<remote>/<name>`.
-    fn remote_refs(&self, name: &str) -> Option<Vec<String>> {
-        let pattern = format!("refs/remotes/*/{name}");
-        let out = self.run(&["for-each-ref", "--format=%(refname)", &pattern])?;
-        Some(
-            String::from_utf8_lossy(&out)
-                .lines()
-                .filter(|l| !l.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        )
+    /// Every `refs/remotes/<remote>/<name>`, as git's pattern `refs/remotes/*/<name>` finds it.
+    fn remote_refs<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.branches.keys().map(String::as_str).filter(move |r| {
+            r.strip_prefix("refs/remotes/")
+                .and_then(|rest| rest.strip_suffix(name))
+                .and_then(|rest| rest.strip_suffix('/'))
+                .is_some_and(|remote| !remote.is_empty())
+        })
+    }
+
+    /// The commit each local and remote-tracking branch names, peeled, by its full ref name.
+    fn branches(&self) -> Option<BTreeMap<String, String>> {
+        let format =
+            "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)";
+        let out = self.run(&["for-each-ref", format, "refs/heads", "refs/remotes"])?;
+        let text = String::from_utf8_lossy(&out);
+        let mut branches = BTreeMap::new();
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split('\0').collect();
+            let [name, kind, object, peeled_kind, peeled] = fields[..] else {
+                continue;
+            };
+            let commit = match (kind, peeled_kind) {
+                ("commit", _) => object,
+                (_, "commit") => peeled,
+                _ => continue,
+            };
+            branches.insert(name.to_owned(), commit.to_owned());
+        }
+        Some(branches)
+    }
+
+    /// The full object ids of the commits reachable from the base branch.
+    fn reachable(&self) -> Option<&BTreeSet<String>> {
+        self.reachable
+            .get_or_init(|| {
+                if self.tips.is_empty() {
+                    return Some(BTreeSet::new());
+                }
+                let mut args = vec!["rev-list", "--end-of-options"];
+                args.extend(self.tips.iter().map(String::as_str));
+                let out = self.run(&args)?;
+                Some(
+                    String::from_utf8_lossy(&out)
+                        .lines()
+                        .filter(|l| !l.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                )
+            })
+            .as_ref()
     }
 
     /// The full object id of the commit `rev` names; `Some(None)` when it names none.
@@ -176,6 +227,8 @@ impl Git {
 /// Runs git in `dir`, with messages in English, no prompt, no optional lock and no lazy fetch;
 /// `None` when git cannot be started.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<Output> {
+    #[cfg(any(test, feature = "test-support"))]
+    crate::testing::work::git();
     Command::new("git")
         .arg("-C")
         .arg(dir)

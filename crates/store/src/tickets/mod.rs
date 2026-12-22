@@ -23,6 +23,7 @@ mod mentions;
 mod notes;
 mod pages;
 mod rank;
+pub(crate) mod reading;
 mod refs;
 pub(crate) mod request;
 pub(crate) mod requested;

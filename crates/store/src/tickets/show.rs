@@ -14,6 +14,7 @@ use super::create::repository;
 use super::focus;
 use super::keys::{self, TICKETS};
 use super::notes;
+use super::reading::Reading;
 use super::refs;
 use super::summary::{by_key, derive, linked, links, shown_key, summary, text, Summary};
 use super::time;
@@ -54,28 +55,37 @@ pub(super) async fn read(
         .ok_or_else(|| TicketError::Database {
             message: format!("the ticket {id} is not in the local copy"),
         })?;
-    let main = Main::of(opened);
+    let reading = Reading::of(opened);
     let members = members::list(opened).await?;
     let Summary {
         mut ticket,
         deps,
         work,
         ..
-    } = summary(opened, space, &object, &main, &members, time::now_seconds()).await?;
+    } = summary(
+        opened,
+        space,
+        &object,
+        &reading,
+        &members,
+        time::now_seconds(),
+    )
+    .await?;
     let every: Vec<Object> = opened
         .find(space, TICKETS, BY_UPDATED_AT, Vec::new())
         .await?
         .into_iter()
         .filter(|t| !t.deleted())
         .collect();
+    reading.hold(&every);
     let held: Vec<&Object> = every.iter().collect();
-    if let Some(mut focuses) = focus::read(opened, space, &held, &main).await? {
+    if let Some(mut focuses) = focus::read(opened, space, &held, &reading).await? {
         if let Some((focus, goal)) = focuses.remove(&id) {
             ticket.derived.focus = Some(focus);
             ticket.derived.focus_goal = goal;
         }
     }
-    let (dependents, mentioned_by) = reverse(opened, space, id, &main).await?;
+    let (dependents, mentioned_by) = reverse(opened, space, id, &reading).await?;
     let mut children = Vec::new();
     for child in opened
         .find(space, TICKETS, BY_PARENT, vec![Value::from(id)])
@@ -117,7 +127,7 @@ async fn reverse(
     opened: &Opened,
     space: &SpaceId,
     id: ObjectId,
-    main: &Main,
+    reading: &Reading,
 ) -> Result<(Vec<Edge>, Vec<String>), TicketError> {
     let mut edges = Vec::new();
     let mut mentioned_by = Vec::new();
@@ -129,14 +139,14 @@ async fn reverse(
             continue;
         }
         if links(&ticket, "mentions")?.contains(&id) {
-            mentioned_by.push(shown_key(opened, space, &ticket).await?);
+            mentioned_by.push(reading.key(opened, space, &ticket).await?);
         }
         if !links(&ticket, "dependsOn")?.contains(&id) {
             continue;
         }
-        let (done, on_main, _, _) = derive(opened, space, &ticket, main).await?;
+        let (done, on_main, _, _) = reading.derived(opened, space, &ticket).await?;
         edges.push(Edge {
-            key: shown_key(opened, space, &ticket).await?,
+            key: reading.key(opened, space, &ticket).await?,
             status: text(&ticket, "status")?.unwrap_or_default(),
             done: Some(done),
             on_main,

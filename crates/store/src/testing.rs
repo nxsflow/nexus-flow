@@ -28,6 +28,8 @@ pub mod pairing;
 #[cfg(feature = "test-support")]
 pub mod relay;
 pub mod status;
+#[cfg(any(test, feature = "test-support"))]
+pub mod work;
 
 /// Opens a new member's database in `folder`, with its keys in a file there.
 fn options(folder: &Path) -> OpenOptions {

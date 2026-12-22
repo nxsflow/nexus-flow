@@ -20,11 +20,11 @@ use super::create::{me, repository};
 use super::keys::TICKETS;
 use super::lanes;
 use super::notes::{BY_TICKET, NOTES};
+use super::reading::Reading;
 use super::show::BY_UPDATED_AT;
 use super::summary::{summary, text};
 use super::time;
 use super::{Ticket, TicketError};
-use crate::derived::on_main::Main;
 use crate::derived::search::{self, Cache, Entry};
 use crate::members;
 use crate::opened::Opened;
@@ -86,7 +86,8 @@ pub async fn search(opened: &Opened, wanted: &str) -> Result<Vec<Ticket>, Ticket
         }
     };
     let matching = cache.matching(wanted);
-    let main = Main::of(opened);
+    let reading = Reading::of(opened);
+    reading.hold(&objects);
     let members = members::list(opened).await?;
     let now = time::now_seconds();
     let mut groups: [Vec<Ticket>; 5] = Default::default();
@@ -94,7 +95,7 @@ pub async fn search(opened: &Opened, wanted: &str) -> Result<Vec<Ticket>, Ticket
         .iter()
         .filter(|o| matching.contains(&o.id().to_string().as_str()))
     {
-        let read = summary(opened, &space, object, &main, &members, now).await?;
+        let read = summary(opened, &space, object, &reading, &members, now).await?;
         let ticket = read.ticket;
         if ticket.archived_at.is_some() {
             continue;
@@ -102,7 +103,7 @@ pub async fn search(opened: &Opened, wanted: &str) -> Result<Vec<Ticket>, Ticket
         let under_blocked = match object.get::<ObjectId>("parent")? {
             Some(parent) => match objects.iter().find(|o| o.id() == parent) {
                 Some(epic) => {
-                    summary(opened, &space, epic, &main, &members, now)
+                    summary(opened, &space, epic, &reading, &members, now)
                         .await?
                         .ticket
                         .derived

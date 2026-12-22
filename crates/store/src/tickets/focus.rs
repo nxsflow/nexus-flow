@@ -10,11 +10,11 @@ use nocentraldb::{Object, ObjectId, Reference as Target, Value};
 
 use super::create::repository;
 use super::keys::TICKETS;
+use super::reading::Reading;
 use super::refs::{REFERENCES, SERVES};
-use super::summary::{derive, links, text};
+use super::summary::{links, text};
 use super::{Focus, FocusGoal, TicketError};
 use crate::derived::focus::{self, Links};
-use crate::derived::on_main::Main;
 use crate::derived::readiness;
 use crate::goals::refs as goals;
 use crate::id::SpaceId;
@@ -32,12 +32,14 @@ pub(super) async fn read(
     opened: &Opened,
     space: &SpaceId,
     tickets: &[&Object],
-    main: &Main,
+    reading: &Reading,
 ) -> Result<Option<HashMap<ObjectId, TicketFocus>>, TicketError> {
     let Some(order) = goals::in_focus(opened).await? else {
         return Ok(None);
     };
-    walked(opened, space, tickets, main, &order).await.map(Some)
+    walked(opened, space, tickets, reading, &order)
+        .await
+        .map(Some)
 }
 
 /// The focus of each of `tickets`, as [`read`] gives it, with `order` the goals in focus in their
@@ -47,7 +49,7 @@ pub(super) async fn walked(
     opened: &Opened,
     space: &SpaceId,
     tickets: &[&Object],
-    main: &Main,
+    reading: &Reading,
     order: &[goals::Focused],
 ) -> Result<HashMap<ObjectId, TicketFocus>, TicketError> {
     let held: HashMap<ObjectId, &Object> = tickets.iter().map(|t| (t.id(), *t)).collect();
@@ -59,7 +61,7 @@ pub(super) async fn walked(
                 // A deleted dependency is resolved; one the copy does not hold is not walked.
                 continue;
             };
-            if resolved(opened, space, dep_object, main).await? != Some(true) {
+            if resolved(opened, space, dep_object, reading).await? != Some(true) {
                 unresolved.push(dep);
             }
         }
@@ -138,12 +140,12 @@ async fn resolved(
     opened: &Opened,
     space: &SpaceId,
     object: &Object,
-    main: &Main,
+    reading: &Reading,
 ) -> Result<Option<bool>, TicketError> {
     let status = text(object, "status")?;
     let resolution = text(object, "resolution")?;
     let on_main = if resolution.as_deref() == Some("done") {
-        derive(opened, space, object, main).await?.1
+        reading.derived(opened, space, object).await?.1
     } else {
         None
     };

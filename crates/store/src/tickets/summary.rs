@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 use nocentraldb::{Object, ObjectId, Value};
 
 use super::keys::{shown, Key, BY_KEY, TICKETS};
+use super::reading::Reading;
 use super::request;
 use super::time;
 use super::work;
@@ -39,23 +40,27 @@ pub(super) struct Summary {
 /// The stored ticket `object` of the open space `space` with the fields of `list` and its derived
 /// state at `now`, seconds after the epoch, with `members` the space's current members; besides
 /// it, the tickets it depends on and its work links, which `show` adds and the derivation reads.
+/// Each ticket it reads, derives or walks for a cycle is read through `reading`, once per read.
 pub(super) async fn summary(
     opened: &Opened,
     space: &SpaceId,
     object: &Object,
-    main: &Main,
+    reading: &Reading,
     members: &[Member],
     now: i64,
 ) -> Result<Summary, TicketError> {
     let parent = match object.get::<ObjectId>("parent")? {
-        Some(parent) => linked(opened, space, parent).await?.map(|(key, _)| key),
+        Some(parent) => reading
+            .linked(opened, space, parent)
+            .await?
+            .map(|(key, _)| key),
         None => None,
     };
     let mut deps = Vec::new();
     let mut resolved = Vec::new();
     for dep in links(object, "dependsOn")? {
-        if let Some((key, dep)) = linked(opened, space, dep).await? {
-            let (done, on_main, _, _) = derive(opened, space, &dep, main).await?;
+        if let Some((key, dep)) = reading.linked(opened, space, dep).await? {
+            let (done, on_main, _, _) = reading.derived(opened, space, &dep).await?;
             resolved.push(readiness::resolved(
                 dep.deleted(),
                 text(&dep, "status")?.as_deref(),
@@ -79,9 +84,9 @@ pub(super) async fn summary(
         None => (None, false),
     };
     let status = text(object, "status")?;
-    let key = shown_key(opened, space, object).await?;
-    let (done, on_main, work, state_at) = derive(opened, space, object, main).await?;
-    let cycle = cycle::in_cycle(opened, space, object).await?;
+    let key = reading.key(opened, space, object).await?;
+    let (done, on_main, work, state_at) = reading.derived(opened, space, object).await?;
+    let cycle = cycle::in_cycle(opened, space, object, reading).await?;
     let request = request::of(opened, space, object).await?;
     let waits = request
         .as_ref()
