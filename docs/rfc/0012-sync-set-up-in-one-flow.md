@@ -294,7 +294,7 @@ One index, `spaceOrigin.byCreatedAt` (`createdAt`, then the object id, `scope: "
 - `nxs init` writes it when it creates the repository space, and when it re-creates the space under the person's account during the setup ("When the device already holds an account").
 - `nxs sync` on a device writes it into a repository space that holds none yet, so an existing space receives it on the device's next sync, as GENESIS's copy does. A space created before this change gets it that way; nothing else is needed.
 
-It is written once and never changed: a space that holds an origin keeps it, whatever the checkout's remote says later, and no other member writes it. pm and role sessions do not write it: their checkout's `origin` can name a proxy of their environment rather than the forge. manufakt.io and the browser have no checkout. When the checkout has no origin, nothing is written, and a later sync tries again. *Not taken:* every device's sync correcting the record to its own checkout's origin, which lets a checkout whose `origin` is a fork rename the project for every device (see open question 1 for a moved repository); a write at the engine's open, which would make every read write.
+It is written once and never changed: a space that holds an origin keeps it, whatever the checkout's remote says later, and no other member writes it. pm and role sessions do not write it: their checkout's `origin` can name a proxy of their environment rather than the forge. manufakt.io and the browser have no checkout. When the checkout has no origin, nothing is written, and a later sync tries again. *Not taken:* every device's sync correcting the record to its own checkout's origin, which lets a checkout whose `origin` is a fork rename the project for every device (for a moved repository, see "Decisions"); a write at the engine's open, which would make every read write.
 
 `nxs init` and `nxs sync` print nothing new for it.
 
@@ -515,9 +515,7 @@ A browser that `nxs member add --role app --fingerprint` added before this RFC s
 
 ## Open questions
 
-The owner answered the earlier questions on 2026-12-16 (NXS-531) and on 2026-12-17 (NXS-562), and the answers are written into the text above and listed under "Decisions". One is open, on the repository's origin (NXS-553):
-
-1. **A repository that moves.** A repository renamed or moved to another owner on its forge gets a new origin, but the space keeps the one first written ("Who writes it"), so the board shows the old `<org>/<repo>`, and a second computer cloned from the new URL would not find the space by it. Options: (a) the record stays as first written, and a command to change it comes when a real repository moves; (b) `nxs sync` on a device overwrites the record when its checkout's origin has another key; (c) as (b), but only on a device that holds the admin role. Recommendation: (a). It keeps the label stable, and a checkout whose `origin` is a fork never renames the project; GitHub and GitLab forward the old URL, so the old record keeps working for git meanwhile.
+None. The owner answered them on 2026-12-16 (NXS-531), on 2026-12-17 (NXS-562) and on 2026-12-22 (NXS-553), and the answers are written into the text above and listed under "Decisions".
 
 ## Decisions
 
@@ -538,6 +536,8 @@ The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5
   - (b) also a wait at NoCentralDB that survives a reload, which needs a new key on the device, an owner decision there, and their work, and would move G4's date;
   - (c) the new tab in every browser, which costs the second tab and the click for everyone whose browser joins, to save a prompt.
 
+- **A repository that moves keeps its first origin** ("The repository's origin in the space", "Who writes it"). Decided (owner, 2026-12-22): (a). The record stays as first written; a command to change it comes later. The owner's answer "(a)" in NXS-553, read by pm as accepting the section as written. Why: the label stays stable, a checkout whose `origin` is a fork never renames the project, and GitHub and GitLab forward a moved repository's old URL. *Not taken:* (b) `nxs sync` on a device overwriting the record when its checkout's origin has another key; (c) the same, only on a device that holds the admin role.
+
 ## History
 
 - 2026-12-16: published as a draft in #530.
@@ -555,3 +555,4 @@ The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5
 - 2026-12-17: one tab, one click (NXS-562, the design the owner approved): the menu driven by the arrow keys and one line per step; one screen on the connect page; the account created in the browser for a person new to manufakt.io, with `own` in the connect URL; the repository space moving into the account (NXS-538); the browser's invitation handed to the loopback with `fetch`, with its CORS answer, the browsers' local network access rules and the new tab as the fallback; `--stage` without a terminal; what changes on the path without a browser on the machine; manufakt.io's parts named in one section; open question 1, on the browser's permission and Safari.
 - 2026-12-17: the owner's answer to open question 1 (the request first, the browser's prompt, the new tab as the fallback; NXS-562) written into the text and "Decisions"; no question stays open.
 - 2026-12-22: the repository's origin in the space (NXS-553, goal G6): which remote, how its URL is cut into host, org and repo and when two are the same, the collection `spaceOrigin`, who writes it and when existing spaces receive it, and what `spaces()` hands out; open question 1, on a repository that moves.
+- 2026-12-22: the owner's answer to that question, (a), written into "Decisions" (NXS-553); no question stays open.
