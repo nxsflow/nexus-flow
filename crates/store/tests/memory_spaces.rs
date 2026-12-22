@@ -135,16 +135,19 @@ fn one_member_in_memory_syncs_reads_and_names_every_space_it_was_added_to() {
             space: a,
             kind: Some(SpaceKind::Repository),
             name: Some("alpha".to_owned()),
+            origin: None,
         },
         Listed {
             space: b,
             kind: Some(SpaceKind::Repository),
             name: Some("beta".to_owned()),
+            origin: None,
         },
         Listed {
             space: group.coordination,
             kind: Some(SpaceKind::Coordination),
             name: None,
+            origin: None,
         },
     ];
     expected.sort_by_key(|l| l.space.to_string());

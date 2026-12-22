@@ -22,6 +22,7 @@ use crate::member_select::RunAs;
 use crate::members;
 use crate::open::{open_in, open_member, Network};
 use crate::opened;
+use crate::origin;
 use crate::repo_root::{RepoRoot, RootError};
 use crate::space_kind::SpaceKind;
 use crate::space_marker;
@@ -137,6 +138,7 @@ pub async fn init(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<InitRe
                 .map_err(|e| InitError::Database {
                     message: e.to_string(),
                 })?;
+            origin::write_at_init(&opened, &id, root.path()).await?;
             let space = space.id().to_string();
             Config::new(&space).write_new(root.path())?;
             (space, true)

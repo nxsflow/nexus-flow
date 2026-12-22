@@ -16,6 +16,7 @@ use nocentraldb::{ObjectId, Space, Transaction, Value, Written};
 use crate::id::SpaceId;
 use crate::migration::{self, MoveOnly};
 use crate::opened::Opened;
+use crate::origin::{self, OriginWrite};
 use crate::space_kind::{self, SpaceKind, WrongSpace};
 use crate::space_marker::{self, Marked, MarkerWrite};
 use crate::write_once::{self, Change, WriteOnce};
@@ -33,6 +34,8 @@ pub enum WriteError {
     /// The collection is the marker that names the space's kind, written only when the space is
     /// created.
     Marker(MarkerWrite),
+    /// The collection is the repository's origin, which only the store writes (RFC 0012).
+    Origin(OriginWrite),
     /// The space is not one of the open spaces.
     NotOpen(SpaceId),
     /// The space is open, but the database holds none of it yet.
@@ -48,6 +51,7 @@ impl fmt::Display for WriteError {
             WriteError::WriteOnce(e) => e.fmt(f),
             WriteError::MoveOnly(e) => e.fmt(f),
             WriteError::Marker(e) => e.fmt(f),
+            WriteError::Origin(e) => e.fmt(f),
             WriteError::NotOpen(space) => write!(f, "the space {space} is not open"),
             WriteError::NotHeld(space) => write!(
                 f,
@@ -81,6 +85,12 @@ impl From<MoveOnly> for WriteError {
 impl From<MarkerWrite> for WriteError {
     fn from(e: MarkerWrite) -> Self {
         WriteError::Marker(e)
+    }
+}
+
+impl From<OriginWrite> for WriteError {
+    fn from(e: OriginWrite) -> Self {
+        WriteError::Origin(e)
     }
 }
 
@@ -161,6 +171,7 @@ impl Write<'_, '_> {
     fn check(&self, collection: &str) -> Result<(), WriteError> {
         space_kind::check(collection, self.kind)?;
         space_marker::check(collection)?;
+        origin::check(collection)?;
         Ok(migration::check(collection, self.by_move)?)
     }
 

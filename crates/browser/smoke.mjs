@@ -1,6 +1,6 @@
 // The browser package's smoke test (NXS-398): loads the web package wasm-bindgen generated for
 // `--target web`, opens a member database in memory, and reads its invitation, the spaces it
-// holds (none yet; NXS-522) and the board of a space it does not hold yet, and its account's
+// holds (none yet; NXS-522), with the origin's parts in their type (NXS-553), and the board of a space it does not hold yet, and its account's
 // identity, and refuses a wait for pairing for an identity that is no identity (NXS-535). It gives
 // the recovery code of the account it created, until the code is confirmed (NXS-572). A sync
 // of every space, without `spaceId` (NXS-551), reports its wait as a sync of one space does.
@@ -21,6 +21,13 @@ assert.ok(invitation.length > 0, "an invitation");
 assert.equal(fingerprint.split(/\s+/).length, 12, `twelve blocks: ${fingerprint}`);
 
 assert.deepEqual(await engine.spaces(), [], "a fresh engine holds no space");
+// Each space `spaces()` lists carries its repository's origin as host, org and repo, each a string
+// or null (NXS-553): a database in memory holds no space to list, so the package's types say it.
+const types = await readFile(join(dir, "nexus_flow_browser.d.ts"), "utf8");
+const held = types.match(/export interface HeldSpace \{([\s\S]*?)\n\}/)?.[1] ?? "";
+for (const part of ["host", "org", "repo"]) {
+  assert.match(held, new RegExp(`\\b${part}: string \\| null;`), `HeldSpace has ${part}`);
+}
 
 assert.equal(typeof pkg.openForPairing, "function", "the package opens a database for pairing");
 // `exists(name)` (NXS-586) looks at OPFS, which only a Dedicated Worker reaches: outside one it

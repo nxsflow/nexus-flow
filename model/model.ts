@@ -50,6 +50,28 @@ export const model = nc.model({
       byKind: nc.index(["kind"], { equal: 0, scope: "space" }),
     },
   }),
+  // The repository's origin (RFC 0012, "The repository's origin in the space"; NXS-553): one
+  // object per repository space, the git remote `origin` cut into host, org and repo, never the URL,
+  // which can carry a token. Written once, by a device of the person's account at `nxs init` or at
+  // the first `nxs sync` of a space that holds none; the storage crate refuses it elsewhere and
+  // refuses every write of it through its write path.
+  spaceOrigin: nc.collection({
+    // The host, in lower case, without a scheme, user or port, such as `github.com`.
+    host: nc.string(),
+    // Every path segment but the last, joined by `/`: `nxsflow`, or `group/subgroup`.
+    org: nc.string(),
+    // The last path segment, without a trailing `.git`.
+    repo: nc.string(),
+    // The member id of the member that wrote it: RFC 0001's author stop-gap.
+    author: nc.string(),
+    // When it was written, in UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+    createdAt: nc.string(),
+  }, {
+    indexes: {
+      // The space's origin is the object created first, ties broken by the smaller object id.
+      byCreatedAt: nc.index(["createdAt"], { scope: "space" }),
+    },
+  }),
   ...tickets,
   ...decisions,
   ...goals,

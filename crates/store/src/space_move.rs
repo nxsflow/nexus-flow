@@ -30,6 +30,7 @@ use crate::members;
 use crate::model;
 use crate::open::{open_db, open_in, DeviceKeys, InitError, Network};
 use crate::opened;
+use crate::origin;
 use crate::repo_root::{RepoRoot, RootError};
 use crate::space_kind::SpaceKind;
 use crate::space_marker;
@@ -116,8 +117,8 @@ fn never_synced(data: &DataDir) -> Result<bool, InitError> {
     Ok(settings.relay.is_none() && settings.synced_at.is_none())
 }
 
-/// Whether `space` holds only what `nxs init` wrote: one kind marker and the record of its one
-/// member, and nothing in any other collection of the model that an index lists whole. The
+/// Whether `space` holds only what `nxs init` wrote: one kind marker, the record of its one
+/// member and at most one repository's origin, and nothing in any other collection of the model that an index lists whole. The
 /// collections no index lists whole hold records that hang from one that does, such as a ticket's
 /// notes, work and references, a decision's subjects and topics and a status note's items, or
 /// live in the coordination space, as goals and requests do.
@@ -125,7 +126,7 @@ async fn only_init(db: &Db, space: &Space) -> Result<bool, InitError> {
     for (collection, indexes) in indexes() {
         let held = objects(db, space, &collection, &indexes).await?;
         let allowed = match collection.as_str() {
-            space_marker::COLLECTION | members::record::COLLECTION => 1,
+            space_marker::COLLECTION | members::record::COLLECTION | origin::COLLECTION => 1,
             _ => 0,
         };
         if held > allowed {
@@ -183,7 +184,7 @@ fn indexes() -> Vec<(String, Vec<String>)> {
 
 /// Creates the repository space of the repository at or above `dir` again, in the device's
 /// database as it is now, the one paired into the person's account, in the same way `nxs init`
-/// does: its kind marker and the device's `owner` record. Then writes the new id into
+/// does: its kind marker, the device's `owner` record and the repository's origin. Then writes the new id into
 /// `nexus-flow.toml` in place of the old one.
 pub async fn move_into_account(
     dir: &Path,
@@ -200,6 +201,7 @@ pub async fn move_into_account(
         message: e.to_string(),
     };
     members::write_owner(&opened, &id).await.map_err(database)?;
+    origin::write_at_init(&opened, &id, root.path()).await?;
     let new = id.0.to_string();
     Config::write_repository(&root, &old, &new)?;
     let name = root

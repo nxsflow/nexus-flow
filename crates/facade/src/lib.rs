@@ -90,6 +90,7 @@ pub use nexus_flow_store::memory_pairing::{
 };
 pub use nexus_flow_store::memory_recovery::{RecoveryCode, RecoveryError};
 pub use nexus_flow_store::memory_spaces::Listed as ListedSpace;
+pub use nexus_flow_store::origin::Origin as RepositoryOrigin;
 pub use nexus_flow_store::pairing_requests::{
     AnswerState, Answered as PairingAnswered, PairingKind, PairingRequest, PairingRequests,
     PairingRequestsError,

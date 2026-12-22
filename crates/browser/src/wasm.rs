@@ -17,7 +17,7 @@
 //! engine.sync({ spaceId?, relayUrl, relayToken: () => Promise<string>, onStatus?: (status) => void }): Promise<void>
 //! engine.tickets(spaceId): Promise<Board>
 //! engine.onChange((spaceId) => void): () => void
-//! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; name: string | null }[]>
+//! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
 //! engine.close(): Promise<void>
 //! ```
 //!
@@ -119,7 +119,11 @@
 //! relay URL the page last gave `sync`, without the token, or `null` before a sync: the database
 //! syncs every space through that one relay. `kind` is `repository`, `coordination` or
 //! `ad-hoc`, or `null` when the space's kind is not known, and `name` a repository space's name as
-//! a coordination space the database holds records it, else `null` (NXS-551).
+//! a coordination space the database holds records it, else `null` (NXS-551). `host`, `org` and
+//! `repo` are a repository space's origin, the git remote `origin` cut into its parts, case kept
+//! but the host's, from which a page names a board `<org>/<repo>`; all three are `null` for a space
+//! without an origin, never empty strings (NXS-553; RFC 0012, "The repository's origin in the
+//! space").
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -428,7 +432,7 @@ export interface Remark {
   text: string;
 }
 
-/** A space `spaces()` lists (NXS-522, NXS-551). */
+/** A space `spaces()` lists (NXS-522, NXS-551, NXS-553). */
 export interface HeldSpace {
   spaceId: string;
   /** The relay URL the page last gave `sync`, without the token; null before a sync. */
@@ -440,6 +444,12 @@ export interface HeldSpace {
    * every other space, and for a repository space no held coordination space names.
    */
   name: string | null;
+  /** The repository's host, lower case, such as "github.com"; null without an origin. */
+  host: string | null;
+  /** Every path segment but the last, such as "nxsflow" or "group/subgroup"; null without an origin. */
+  org: string | null;
+  /** The repository's name, without ".git"; null without an origin. */
+  repo: string | null;
 }
 
 /** The options of `sync`. */
@@ -627,10 +637,11 @@ impl BrowserEngine {
         })
     }
 
-    /// The spaces the database holds that a page reads: `[{ spaceId, relayUrl, kind, name }]`, in
-    /// the order of their ids, without the member's own account space. `relayUrl` is the relay
-    /// URL the page last gave `sync`, without the token, `null` before a sync; `kind` the space's
-    /// kind and `name` a repository space's name, each `null` when not known.
+    /// The spaces the database holds that a page reads: `[{ spaceId, relayUrl, kind, name, host,
+    /// org, repo }]`, in the order of their ids, without the member's own account space.
+    /// `relayUrl` is the relay URL the page last gave `sync`, without the token, `null` before a
+    /// sync; `kind` the space's kind and `name` a repository space's name, each `null` when not
+    /// known; `host`, `org` and `repo` a repository space's origin, all three `null` without one.
     #[wasm_bindgen(unchecked_return_type = "Promise<HeldSpace[]>")]
     pub fn spaces(&self) -> Promise {
         let inner = Rc::clone(&self.inner);

@@ -84,6 +84,7 @@ use nexus_flow_store::memory_pairing::PairingError;
 use nexus_flow_store::memory_recovery::RecoveryError;
 use nexus_flow_store::memory_spaces::{self, Listed as ListedSpace};
 use nexus_flow_store::opened::{self, Opened};
+use nexus_flow_store::origin;
 use nexus_flow_store::pairing_requests::PairingRequestsError;
 use nexus_flow_store::repo_root::{RepoRoot, RootError};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
@@ -660,6 +661,15 @@ impl Engine {
 
     /// The spaces [`Engine::spaces`] lists, each with its kind and, for a repository space, the
     /// name a coordination space the database holds records for it (NXS-551).
+    /// The origin of the repository space's repository, as host, org and repo, from the local
+    /// copy (RFC 0012, "The repository's origin in the space"); `None` when the space holds none.
+    /// It works without a checkout.
+    pub async fn origin(&self) -> Result<Option<crate::RepositoryOrigin>, Error> {
+        origin::read(&self.opened)
+            .await
+            .map_err(|e| Error::Open(InitError::from(e)))
+    }
+
     pub async fn listed_spaces(&self) -> Result<Vec<ListedSpace>, Error> {
         Ok(memory_spaces::listed(&self.opened).await?)
     }
@@ -879,7 +889,10 @@ impl Engine {
             return Ok(status);
         }
         let copied = genesis_text::copy(&self.opened).await;
-        if matches!(&copied, Ok(c) if c.space == genesis_text::GenesisSpace::Written) {
+        // A device writes the repository's origin into a space that holds none yet (RFC 0012,
+        // "Who writes it"); a failure fails no sync, and a later sync tries again.
+        let recorded = origin::record(&self.opened).await.unwrap_or(false);
+        if recorded || matches!(&copied, Ok(c) if c.space == genesis_text::GenesisSpace::Written) {
             status = sync::wait(&mut self.opened, timeout).await?;
         }
         status.genesis = Some(copied);
