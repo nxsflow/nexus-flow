@@ -40,6 +40,7 @@ pub mod session;
 pub mod space;
 pub mod space_kind;
 pub mod space_marker;
+pub mod space_merge;
 pub mod space_merge_guard;
 pub mod space_move;
 pub mod status;

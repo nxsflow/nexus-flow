@@ -90,6 +90,7 @@ use nexus_flow_store::repo_root::{RepoRoot, RootError};
 use nexus_flow_store::requests::{self, Coordination, CoordinationError, Repository, RequestError};
 use nexus_flow_store::session::{self, Ended, PairingStarted, SessionError, Started};
 use nexus_flow_store::space::{DeviceKeys, InitError};
+use nexus_flow_store::space_merge::MergeError;
 use nexus_flow_store::status::StatusError;
 use nexus_flow_store::subscribe::{self, Subscription};
 use nexus_flow_store::sync::{self, SyncError, SyncStatus};
@@ -165,6 +166,9 @@ pub enum Error {
     Pairing(SessionError),
     /// A device could not join an account, or not be paired.
     DeviceJoin(DeviceJoinError),
+    /// A second copy of the project could not be merged into the account's space, or the space
+    /// named is not one to merge into (RFC 0012, "When a second copy of the project merges").
+    Merge(MergeError),
     /// The account's pairing requests could not be followed, or one not be answered.
     PairingRequests(PairingRequestsError),
     /// A browser's pairing through the relay failed: a wait or request could not be opened or
@@ -204,6 +208,7 @@ impl fmt::Display for Error {
             Error::GenesisText(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
+            Error::Merge(e) => e.fmt(f),
             Error::PairingRequests(e) => e.fmt(f),
             Error::RelayPairing(e) => e.fmt(f),
             Error::Recovery(e) => e.fmt(f),
@@ -300,6 +305,12 @@ impl From<PairingError> for Error {
 impl From<RecoveryError> for Error {
     fn from(e: RecoveryError) -> Self {
         Error::Recovery(e)
+    }
+}
+
+impl From<MergeError> for Error {
+    fn from(e: MergeError) -> Self {
+        Error::Merge(e)
     }
 }
 

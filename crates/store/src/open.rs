@@ -299,6 +299,22 @@ pub(crate) async fn open_device(
     Ok(Db::open(options).await?)
 }
 
+/// Opens the device database at `database` in `data`, off the network: how the merge reads the
+/// database a device left behind when it paired beside it (RFC 0012, "When a second copy of the
+/// project merges"). It reads that database's own keys.
+pub(crate) async fn open_device_at(keys: DeviceKeys, database: &Path) -> Result<Db, InitError> {
+    if !database.exists() {
+        return Err(InitError::Database {
+            message: format!("{} does not exist", database.display()),
+        });
+    }
+    let options = match keys.of(database) {
+        DeviceKeys::KeyStore => OpenOptions::new(model::LOCK).path(database),
+        DeviceKeys::File(file) => OpenOptions::new(model::LOCK).path(database).key_file(file),
+    };
+    Ok(Db::open(options).await?)
+}
+
 /// Opens the database of the member `run_as` names in `data`, with the relay it syncs through:
 /// with [`Network::Relay`], the one the member's own settings name, the device's `device.toml`
 /// or the session's `member.toml`; an offline open has none. A session that is not running is

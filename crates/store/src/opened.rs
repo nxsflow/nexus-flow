@@ -510,6 +510,27 @@ pub async fn space_as(
     open(member, vec![id], kinds, checkout).await
 }
 
+/// The device member's database open on the space `id` alone, off the network and without a
+/// checkout: how the merge writes into the account's space, so that nothing of it reaches the relay
+/// before it is complete (RFC 0012, "Nothing is lost if it stops").
+pub(crate) async fn space_offline(
+    id: SpaceId,
+    data: &DataDir,
+    keys: DeviceKeys,
+) -> Result<Opened, InitError> {
+    let run_as = RunAs::Device(keys);
+    let (session, keys) = member_of(&run_as);
+    let (db, _) = open_member(data, run_as, Network::Offline).await?;
+    let member = Member {
+        db,
+        data,
+        session,
+        keys,
+        relay: None,
+    };
+    open(member, vec![id], Vec::new(), None).await
+}
+
 /// The session `run_as` names, or the device's keys.
 fn member_of(run_as: &RunAs) -> (Option<SessionId>, Option<DeviceKeys>) {
     match run_as {
