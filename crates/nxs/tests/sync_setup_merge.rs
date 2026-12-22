@@ -266,3 +266,55 @@ fn a_fresh_copy_uses_the_account_s_space_instead_of_a_second_one() {
     assert_eq!(printed["setup"]["merged"][0]["tickets"], 0, "{printed}");
     assert_eq!(named(&second), into);
 }
+
+#[test]
+fn a_space_that_reaches_the_device_after_its_first_catch_up_is_merged_into_by_the_next_sync() {
+    // The first machine's space has no origin yet, so the second machine's first catch-up finds no
+    // space to merge into, and its setup stops with conflict.
+    let f = Fresh::new("setup-merge-late");
+    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    let identity = block_on(Engine::device_account_with(options(&f.base.join("data"))))
+        .unwrap()
+        .unwrap();
+    f.fake.state.lock().unwrap().known = Known::Identity(identity);
+    let second = second_copy(&f);
+    a_ticket_with_a_note(&second);
+    let old = named(&second);
+    let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
+    assert_eq!(
+        json(&out)["error"]["kind"],
+        "conflict",
+        "{}\n{said}",
+        stdout(&out)
+    );
+    assert_eq!(named(&second), old);
+
+    // Only now does the account get a space of the copy's origin, on the first machine.
+    let late = Second {
+        data: f.base.join("data"),
+        host: f.host.clone(),
+        repo: f.base.join("repo3"),
+    };
+    std::fs::create_dir_all(&late.repo).unwrap();
+    with_origin(&late.repo, ORIGIN);
+    let init = late.nxs(&["init"]);
+    assert_eq!(init.code, 0, "{}", stdout(&init));
+    let synced = late.nxs(&["sync", "--json"]);
+    assert_eq!(synced.code, 0, "{}", stdout(&synced));
+    let into = named(&late);
+
+    let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
+
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    assert!(
+        said.contains("Merge this copy into nxsflow/nexus-flow? [Y/n]"),
+        "{said}"
+    );
+    assert_eq!(
+        named(&second),
+        into,
+        "the next sync merged into the late space"
+    );
+    assert_eq!(titles(&second), ["Written on the second machine"]);
+}
