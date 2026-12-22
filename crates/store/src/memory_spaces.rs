@@ -13,6 +13,7 @@ use crate::id::SpaceId;
 use crate::memory::{relay_failed, CaughtUpError};
 use crate::open::InitError;
 use crate::opened::Opened;
+use crate::origin::Origin;
 use crate::requests::repositories;
 use crate::space_kind::SpaceKind;
 use crate::space_marker::{self, Marked};
@@ -28,6 +29,9 @@ pub struct Listed {
     /// gives it, from the first such space in the order of their ids; `None` for every other
     /// space, and for a repository space no held coordination space names.
     pub name: Option<String>,
+    /// For a repository space, its repository's origin (RFC 0012, "The repository's origin in
+    /// the space"); `None` for every other space, and for a repository space that holds none.
+    pub origin: Option<Origin>,
 }
 
 /// Whether the SDK's entry `info` is a space a page reads: one of nexus-flow's model the member
@@ -78,7 +82,12 @@ pub async fn listed(opened: &Opened) -> Result<Vec<Listed>, InitError> {
                 }
                 _ => None,
             };
-            Listed { space, kind, name }
+            Listed {
+                space,
+                kind,
+                name,
+                origin: None,
+            }
         })
         .collect())
 }

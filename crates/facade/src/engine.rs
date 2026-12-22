@@ -660,6 +660,10 @@ impl Engine {
 
     /// The spaces [`Engine::spaces`] lists, each with its kind and, for a repository space, the
     /// name a coordination space the database holds records for it (NXS-551).
+    pub async fn origin(&self) -> Result<Option<crate::RepositoryOrigin>, Error> {
+        Ok(None)
+    }
+
     pub async fn listed_spaces(&self) -> Result<Vec<ListedSpace>, Error> {
         Ok(memory_spaces::listed(&self.opened).await?)
     }
