@@ -54,6 +54,8 @@ pub const KINDS: &[(&str, &[SpaceKind])] = &[
     ("spaceMember", &SpaceKind::ALL),
     ("spaceKind", &SpaceKind::ALL),
     ("spaceOrigin", &[SpaceKind::Repository]),
+    ("spaceMerge", &[SpaceKind::Repository]),
+    ("spaceMergeRecord", &[SpaceKind::Repository]),
     ("ticketsTicket", &[SpaceKind::Repository]),
     ("ticketsNote", &[SpaceKind::Repository]),
     ("ticketsWork", &[SpaceKind::Repository]),

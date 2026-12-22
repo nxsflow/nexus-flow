@@ -59,9 +59,13 @@ fn the_merge_writes_a_merge_a_ticket_and_its_record_in_one_change() {
     let (base, opened, space) = repository("merge-write");
     let (merge, _, record) = merged(&opened, &space);
 
-    let read = block_on(opened.get(&space, "spaceMerge", merge)).unwrap().unwrap();
+    let read = block_on(opened.get(&space, "spaceMerge", merge))
+        .unwrap()
+        .unwrap();
     assert_eq!(read.get::<&str>("state").unwrap(), Some("copying"));
-    let read = block_on(opened.get(&space, "spaceMergeRecord", record)).unwrap().unwrap();
+    let read = block_on(opened.get(&space, "spaceMergeRecord", record))
+        .unwrap()
+        .unwrap();
     assert_eq!(read.get::<&str>("source").unwrap(), Some("old-ticket"));
     std::fs::remove_dir_all(&base).unwrap();
 }
@@ -90,7 +94,11 @@ fn a_record_takes_no_write_after_its_create_even_by_the_merge() {
     let (_, _, record) = merged(&opened, &space);
 
     let refused = block_on(opened.write_as_merge(&space, |w| {
-        w.update("spaceMergeRecord", record, [("target", Value::from("other"))])
+        w.update(
+            "spaceMergeRecord",
+            record,
+            [("target", Value::from("other"))],
+        )
     }));
 
     match refused {
@@ -113,7 +121,9 @@ fn the_merge_moves_its_state_on() {
     }))
     .unwrap();
 
-    let read = block_on(opened.get(&space, "spaceMerge", merge)).unwrap().unwrap();
+    let read = block_on(opened.get(&space, "spaceMerge", merge))
+        .unwrap()
+        .unwrap();
     assert_eq!(read.get::<&str>("state").unwrap(), Some("linking"));
     std::fs::remove_dir_all(&base).unwrap();
 }

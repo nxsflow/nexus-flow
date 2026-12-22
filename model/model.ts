@@ -72,6 +72,46 @@ export const model = nc.model({
       byCreatedAt: nc.index(["createdAt"], { scope: "space" }),
     },
   }),
+  // The merge of a second copy of the project into the account's space (RFC 0012, "When a second
+  // copy of the project merges"; NXS-554): one object per merge, in the space merged into. Only
+  // the merge writes it, through the store's write path for the merge; its state changes as it
+  // goes on.
+  spaceMerge: nc.collection({
+    // The copy's space id.
+    from: nc.string(),
+    // The member id of the device that merges, in this space.
+    member: nc.string(),
+    // RFC 3339.
+    startedAt: nc.string(),
+    endedAt: nc.string(),
+    state: nc.oneOf(["copying", "linking", "complete"]),
+    // How many objects the merge copies.
+    objects: nc.int(),
+  }, {
+    indexes: {
+      // A copy's merges, oldest first: the next `nxs sync` finds a merge that stopped by it.
+      byFrom: nc.index(["from", "startedAt"], { equal: 1, scope: "space" }),
+    },
+  }),
+  // One record per object a merge copied, written in the change that creates the object, and
+  // never changed after it. Only the merge writes it.
+  spaceMergeRecord: nc.collection({
+    // The merge that wrote it.
+    merge: nc.link("spaceMerge"),
+    // The copied object's collection.
+    collection: nc.string(),
+    // The object's id in the copy.
+    source: nc.string(),
+    // The new object's id, as text, since a link names one collection.
+    target: nc.string(),
+  }, {
+    indexes: {
+      // A merge's records by the copy's id: a merge that stopped rebuilds its map by it.
+      bySource: nc.index(["merge", "source"], { equal: 1, scope: "space" }),
+      // The record of a copied object: `nxs ticket history` reads it.
+      byTarget: nc.index(["target"], { equal: 1, scope: "space" }),
+    },
+  }),
   ...tickets,
   ...decisions,
   ...goals,

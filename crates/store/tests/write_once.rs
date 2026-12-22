@@ -15,6 +15,9 @@ const DECISIONS: [&str; 4] = [
 
 const RECORDS: [&str; 1] = ["migrationRecord"];
 
+/// The merge's records (RFC 0012, "When a second copy of the project merges").
+const MERGE_RECORDS: [&str; 1] = ["spaceMergeRecord"];
+
 const STATUS: [&str; 3] = ["statusNote", "statusItem", "statusGoal"];
 
 const CHANGES: [Change; 3] = [Change::Set, Change::Delete, Change::Restore];
@@ -92,6 +95,7 @@ fn every_write_once_collection_is_a_collection_of_the_model() {
     let expected: Vec<&str> = DECISIONS
         .iter()
         .chain(&RECORDS)
+        .chain(&MERGE_RECORDS)
         .chain(&STATUS)
         .copied()
         .collect();

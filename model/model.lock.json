@@ -533,6 +533,64 @@
       },
       "since": 1
     },
+    "spaceMerge": {
+      "fields": {
+        "endedAt": { "rule": 1, "since": 18, "type": "ncdb/string" },
+        "from": { "rule": 1, "since": 18, "type": "ncdb/string" },
+        "member": { "rule": 1, "since": 18, "type": "ncdb/string" },
+        "objects": { "rule": 1, "since": 18, "type": "ncdb/int" },
+        "startedAt": { "rule": 1, "since": 18, "type": "ncdb/string" },
+        "state": {
+          "options": ["copying", "linking", "complete"],
+          "rule": 1,
+          "since": 18,
+          "type": "ncdb/choice"
+        }
+      },
+      "indexes": {
+        "byFrom": {
+          "equal": 1,
+          "fields": [
+            { "direction": "asc", "field": "from" },
+            { "direction": "asc", "field": "startedAt" }
+          ],
+          "scope": "space",
+          "since": 18
+        }
+      },
+      "since": 18
+    },
+    "spaceMergeRecord": {
+      "fields": {
+        "collection": { "rule": 1, "since": 18, "type": "ncdb/string" },
+        "merge": {
+          "rule": 1,
+          "since": 18,
+          "targets": ["spaceMerge"],
+          "type": "ncdb/link"
+        },
+        "source": { "rule": 1, "since": 18, "type": "ncdb/string" },
+        "target": { "rule": 1, "since": 18, "type": "ncdb/string" }
+      },
+      "indexes": {
+        "bySource": {
+          "equal": 1,
+          "fields": [
+            { "direction": "asc", "field": "merge" },
+            { "direction": "asc", "field": "source" }
+          ],
+          "scope": "space",
+          "since": 18
+        },
+        "byTarget": {
+          "equal": 1,
+          "fields": [{ "direction": "asc", "field": "target" }],
+          "scope": "space",
+          "since": 18
+        }
+      },
+      "since": 18
+    },
     "spaceOrigin": {
       "fields": {
         "author": { "rule": 1, "since": 17, "type": "ncdb/string" },
@@ -1045,9 +1103,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:38495cd7c5dc8a110ebdf22df10253fcaa850380f24a9bfbbe0fe7780cfff4df",
+    "hash": "sha256:0b4b022c7800206b69cd02747ddacf5ce6dcae59813c2a8e309bb8802ac354bc",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 17
+    "version": 18
   },
   "plugins": {}
 }
