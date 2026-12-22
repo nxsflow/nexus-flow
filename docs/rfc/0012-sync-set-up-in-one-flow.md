@@ -236,11 +236,86 @@ When the browser runs on another machine, as on a server reached by SSH, the loo
 
 For the flow, that is the common case. It happens on a person's second machine, and on the first one once the browser created the account (see "When the browser creates the account"). It must not end in a refusal. So the repository space moves into the person's account when `nxs` joins it, when nobody else has seen the space (NXS-538):
 
-- A space of the device's own account is **fresh** when the device is its only member, none of its changes has been confirmed by any relay, and it holds only what `nxs init` wrote: its kind marker, the owner's role record, and the copies `nxs init` writes (the factory's install and GENESIS's copy, RFC 0004). For now, "every space of the device's account" below is cut down to exactly one: the device's account holds only the repository space whose `nexus-flow.toml` `nxs` runs in, since that is the one file it can rewrite; any other space makes the account `kept` (decided by pm, NXS-538).
+- A space of the device's own account is **fresh** when the device is its only member, none of its changes has been confirmed by any relay, and it holds only what `nxs init` wrote: its kind marker, the owner's role record, the repository's origin (see "The repository's origin in the space"), and the copies `nxs init` writes (the factory's install and GENESIS's copy, RFC 0004). For now, "every space of the device's account" below is cut down to exactly one: the device's account holds only the repository space whose `nexus-flow.toml` `nxs` runs in, since that is the one file it can rewrite; any other space makes the account `kept` (decided by pm, NXS-538).
 - When every space of the device's account is fresh, the setup pairs into the person's account in a new database `device-<n>/` beside the old one (as `--leave-account` does). It creates each repository space again under the person's account, in the same way `nxs init` does, and writes the new space id into `nexus-flow.toml` in place of the old one. NoCentralDB adds the account's other devices, the browser included, to the new space as admins, as it does for every space a device of the account creates (NOC-979, in the pinned `nocentraldb` 0.6.0-beta.3). `nxs` writes their `spaceMember` records with its own role (NXS-275). The terminal says "Space `<name>` moved into your account" and that `nexus-flow.toml` is to be committed. The old database stays on the device, untouched, as NXS-402 has it.
 - `nxs` tells the page in the connect URL whether its spaces are fresh (`own`), so a browser creates an account only where the move will succeed. When any space is not fresh and the person's account exists all the same, the setup stops before leg 2 with `conflict`, says which spaces would stay behind and how many changes they hold, and names `nxs sync --leave-account`, which runs the setup and pairs beside them as `nxs device join --leave-account` does. Nothing leaves the person's sight without their choice (NXS-402).
 
 A `nexus-flow.toml` that is already committed with the old id must be committed again. The re-homed id differs, so a teammate who pulls the old one first meets a space they cannot reach; that is why only a space the device alone has seen is re-homed (decided by the owner (NXS-531, 2026-12-16)). *Not taken:* `nxs init` running the sync setup before it creates the space, which changes the owner's order and puts the network into `nxs init`; refusing with `conflict` as RFC 0001 does today, which ends the one flow on every second machine.
+
+### The repository's origin in the space
+
+A project has one space per account, and the space records the git origin of its repository (NXS-553, goal G6). Two readers need it. manufakt.io names a board `<org>/<repo>` from it, so a space needs no name of its own for the board (the owner, 2026-12-17). And a second computer on which `nxs init` already ran finds the account's existing space of the same project by it when it pairs, so the two copies merge (G6, criterion 5; NXS-554). The origin is a label: holding it, or writing a false one, grants nothing, and nothing decides access by it. The merge only looks it up among the spaces the account already holds.
+
+**Which remote.** The remote named `origin`, as `git remote get-url origin` resolves it in the repository's root, git's `url.<base>.insteadOf` rewrites included: the remote `git clone` names, and the one `nxs space create-coordination` already reads for a repository's name (RFC 0009). A repository with several remotes records `origin` alone, and one without a remote of that name records no origin. *Not taken:* the only remote when there is no `origin` (a guess that changes the day a second remote is added); `upstream` before `origin` (in a fork's checkout, `origin` is the fork, but a project's devices then disagree on which remote counts, and the first device decides anyway, see "Who writes it").
+
+**The parts.** The URL is cut into three parts, each a string, and only the parts are stored, never the URL: an https URL can carry a token as its user (`https://user:token@host/…`), and the space would sync it to every member.
+
+| Part | What it holds |
+| --- | --- |
+| `host` | The host, in lower case, without a scheme, user or port |
+| `org` | Every path segment but the last, joined by `/`: `nxsflow` on GitHub, `group/subgroup` for a GitLab subgroup |
+| `repo` | The last path segment, without a trailing `.git` |
+
+The cut, in order:
+
+1. Drop the scheme (`https://`, `http://`, `ssh://`, `git://`, `git+ssh://`), and the user and password, which is everything up to an `@` before the first `/`.
+2. With a scheme, a `:` before the first `/` starts a port, which is dropped (`ssh://git@host:2222/org/repo`). Without a scheme, the URL is in git's scp form (`[user@]host:path`), which has no port: the first `:` ends the host, whatever digits follow (`host:1234/repo` is the org `1234`).
+3. Drop trailing `/`, then one trailing `.git`, from the path.
+4. Lower-case the host. `org` and `repo` keep their case as written, so the board shows `NxsFlow/Nexus-Flow` where the remote says so.
+5. The path must have at least two segments, and no segment may be empty, `.` or `..`. Otherwise, and for a URL without a host, such as a local path or `file://`, there is no origin.
+
+**When two origins are the same.** Two origins are the same repository when their key is equal: `<host>/<org>/<repo>`, all in lower case. So the ssh form, the https form with and without `.git`, a trailing `/`, a port, a user and the case of host or path all compare equal:
+
+| Remote | host | org | repo | Key |
+| --- | --- | --- | --- | --- |
+| `git@github.com:nxsflow/nexus-flow.git` | `github.com` | `nxsflow` | `nexus-flow` | `github.com/nxsflow/nexus-flow` |
+| `https://github.com/nxsflow/nexus-flow` | `github.com` | `nxsflow` | `nexus-flow` | the same |
+| `https://GitHub.com/NxsFlow/Nexus-Flow.git/` | `github.com` | `NxsFlow` | `Nexus-Flow` | the same |
+| `ssh://git@github.com:22/nxsflow/nexus-flow.git` | `github.com` | `nxsflow` | `nexus-flow` | the same |
+| `git@gitlab.com:group/sub/project.git` | `gitlab.com` | `group/sub` | `project` | `gitlab.com/group/sub/project` |
+| `/srv/git/project.git`, `file:///srv/git/project.git` | | | | no origin |
+
+The path is compared without case because GitHub, GitLab and Bitbucket find a repository whatever the case of its owner and name. The key is computed by every reader from the parts and is not stored. Hosts that write one repository in two different paths are not recognised as one: Azure DevOps (`dev.azure.com/org/project/_git/repo` and `ssh.dev.azure.com:v3/org/project/repo`), and an ssh host alias from `~/.ssh/config` (`git@github-work:org/repo`, whose host is `github-work`). *Not taken:* rules per forge, which grow with every forge and still miss a self-hosted one; keeping the path's case in the key, which would split one GitHub repository into two projects by how it was cloned.
+
+**Where it is stored.** In a collection of the frame, `spaceOrigin`, in the repository space only; the storage crate refuses it in any other space with `not_a_repository_space` (RFC 0001, "The model"):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `host` | `nc.string()` | As above |
+| `org` | `nc.string()` | As above |
+| `repo` | `nc.string()` | As above |
+| `author` | `nc.string()` | The member id of the member that wrote it: RFC 0001's author stop-gap |
+| `createdAt` | `nc.string()` | When it was written, in UTC |
+
+One index, `spaceOrigin.byCreatedAt` (`createdAt`, then the object id, `scope: "space"`), finds it. A space's origin is the object created first, ties broken by the smaller object id, as for GENESIS's copy (RFC 0004): two devices whose first writes crossed leave two objects, and only the first is read. An object with a part that is empty or missing reads as no origin. *Not taken:* fields on the kind marker, which is written once when the space is created, so an existing space could never get them; the repository's record in the coordination space (RFC 0009), which a repository without a group does not have; `nexus-flow.toml`, which manufakt.io cannot read.
+
+**Who writes it.** The storage crate writes it, and refuses every write of `spaceOrigin` through `Opened::write`, as for the kind marker. Only a device of the person's account writes it, at two points:
+
+- `nxs init` writes it when it creates the repository space, and when it re-creates the space under the person's account during the setup ("When the device already holds an account").
+- `nxs sync` on a device writes it into a repository space that holds none yet, so an existing space receives it on the device's next sync, as GENESIS's copy does. A space created before this change gets it that way; nothing else is needed.
+
+It is written once and never changed: a space that holds an origin keeps it, whatever the checkout's remote says later, and no other member writes it. pm and role sessions do not write it: their checkout's `origin` can name a proxy of their environment rather than the forge. manufakt.io and the browser have no checkout. When the checkout has no origin, nothing is written, and a later sync tries again. *Not taken:* every device's sync correcting the record to its own checkout's origin, which lets a checkout whose `origin` is a fork rename the project for every device (see open question 1 for a moved repository); a write at the engine's open, which would make every read write.
+
+`nxs init` and `nxs sync` print nothing new for it.
+
+**What `spaces()` hands out.** Each space `spaces()` lists carries `host`, `org` and `repo`, the parts as stored, case kept. For a space without an origin, every other kind of space included, all three are `null`, never an empty string. manufakt.io shows `<org>/<repo>`, and compares two spaces by the key above.
+
+```ts
+interface HeldSpace {
+  spaceId: string;
+  relayUrl: string | null;
+  kind: "repository" | "coordination" | "ad-hoc" | null;
+  name: string | null;
+  /** The repository's host, lower case, such as "github.com"; null without an origin. */
+  host: string | null;
+  /** Every path segment but the last, such as "nxsflow" or "group/subgroup"; null without an origin. */
+  org: string | null;
+  /** The repository's name, without ".git"; null without an origin. */
+  repo: string | null;
+}
+```
+
+On the seam, `Engine::origin()` gives the repository space's origin as the three parts, or `None`, and `ListedSpace` carries the same for each space.
 
 ### When the sign-in lapses
 
@@ -356,7 +431,7 @@ The browser package (`crates/browser`, published as `@nexus-flow/browser`) serve
 - **The wait is not resumable.** It lives as long as the page that started it: the SDK keeps the wait's handle in memory, and a second `waitForPairing` on the same database is refused (`NotAllowed`, a pairing request is open) until the first lapses at the relay after 10 minutes. What survives a reload is the device's keys and the wait the relay still holds, not the page's handle on it. So the page never reloads or navigates while it waits, and hands the invitation to `nxs` in the background, or in a tab of its own as the fallback (see "Leg 2: the pairing"). *Not taken:* a wait that survives a reload. NoCentralDB says it needs a new key on the device and an owner decision there (2026-12-17), and a replaced wait would not receive the answer `nxs` sealed to the old one.
 - **`wait.withdraw()`**, which ends an open wait at once: the relay deletes it, the wait's `completed()` fails with `pairingExpired`, and a new `waitForPairing` on the same database works right away (the SDK's `PairingWait::withdraw`, in `nocentraldb` 0.6.0-beta.2 and 0.6.0-beta.3). The page withdraws the wait and starts a new one when the hand-off failed or the person asks to try again, and withdraws it on `pagehide` without awaiting it, so a page that is closed or reloaded leaves no wait behind. A page that reloads before its `pagehide` ran no longer knows its old wait, and a new wait is refused with `NotAllowed` until the old one lapses at the relay, up to 10 minutes.
 - **`engine.requestPairing(identity)`** with the 32 words, and **`engine.pairingRequests()`** with accept by two words, for the path without a browser on the machine.
-- **`engine.spaces()` for every space of the account**, since a device of the account lands in all of them.
+- **`engine.spaces()` for every space of the account**, since a device of the account lands in all of them, each with its repository's `host`, `org` and `repo`, or `null` for all three (see "The repository's origin in the space").
 
 The browser writes no `spaceMember` records: `nxs` writes them, as the pairing device (NXS-275) or as the device an app paired (NXS-451).
 
@@ -393,10 +468,10 @@ central-infra registers `https://app.<stage>.manufakt.io/connect/code` as a seco
 - **Commands:** `nxs sync` runs the setup when nothing is set up, with a menu driven by the arrow keys in a terminal, and `c` to show the link; `nxs sync --stage <stage>`, also without a terminal; `nxs sync --leave-account`; `nxs sign-in` opens the connect page, and its `--stage` defaults to the build's ring.
 - **JSON output:** `nxs sync`'s `setup` object (`stage`, `account`, `account_identity`, `joined`, `way`, `rehomed`, `stage_written`).
 - **Error codes:** no new code; `validation`, `conflict`, `terminal_required`, `timeout`, `pairing_expired`, `pairing_declined` and `forbidden` in the cases above.
-- **Stored formats:** `[sync] stage` in `nexus-flow.toml`; `device.toml` unchanged; `sign-in.key` in a session's folder, once DPoP ships.
+- **Stored formats:** `[sync] stage` in `nexus-flow.toml`; the collection `spaceOrigin` in the repository space; `device.toml` unchanged; `sign-in.key` in a session's folder, once DPoP ships.
 - **The connect URL:** its fragment's keys, `own` included, the loopback's `/callback` and `/pair`, `POST /pair` with its CORS answer, and the form of the four signed messages ("The signed messages"), a contract with manufakt.io, versioned by `v`.
-- **Browser package:** `openForPairing`, `waitForPairing` with `withdraw`, `handOver` and its `loopback-blocked`, `pairThroughRelay`, `requestPairing`, `pairingRequests`, and `spaces()` over the whole account.
-- **Library seam:** nothing new beyond the browser package; the setup reaches the SDK's pairing through the seam's existing pairing calls.
+- **Browser package:** `openForPairing`, `waitForPairing` with `withdraw`, `handOver` and its `loopback-blocked`, `pairThroughRelay`, `requestPairing`, `pairingRequests`, and `spaces()` over the whole account, with `host`, `org` and `repo`.
+- **Library seam:** `Engine::origin()`, and the origin's parts on `ListedSpace`; nothing else new beyond the browser package; the setup reaches the SDK's pairing through the seam's existing pairing calls.
 
 ### Goal G4: reached when
 
@@ -440,7 +515,9 @@ A browser that `nxs member add --role app --fingerprint` added before this RFC s
 
 ## Open questions
 
-None. The owner answered them on 2026-12-16 (NXS-531) and on 2026-12-17 (NXS-562), and the answers are written into the text above and listed under "Decisions".
+The owner answered the earlier questions on 2026-12-16 (NXS-531) and on 2026-12-17 (NXS-562), and the answers are written into the text above and listed under "Decisions". One is open, on the repository's origin (NXS-553):
+
+1. **A repository that moves.** A repository renamed or moved to another owner on its forge gets a new origin, but the space keeps the one first written ("Who writes it"), so the board shows the old `<org>/<repo>`, and a second computer cloned from the new URL would not find the space by it. Options: (a) the record stays as first written, and a command to change it comes when a real repository moves; (b) `nxs sync` on a device overwrites the record when its checkout's origin has another key; (c) as (b), but only on a device that holds the admin role. Recommendation: (a). It keeps the label stable, and a checkout whose `origin` is a fork never renames the project; GitHub and GitLab forward the old URL, so the old record keeps working for git meanwhile.
 
 ## Decisions
 
@@ -477,3 +554,4 @@ The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5
 - 2026-12-16: central-infra's DPoP and 7-day bridge (CEN-99) are live, and RFC 0011 carries the longer sign-in, noted in "Long-running sessions" and "Decisions" (NXS-539).
 - 2026-12-17: one tab, one click (NXS-562, the design the owner approved): the menu driven by the arrow keys and one line per step; one screen on the connect page; the account created in the browser for a person new to manufakt.io, with `own` in the connect URL; the repository space moving into the account (NXS-538); the browser's invitation handed to the loopback with `fetch`, with its CORS answer, the browsers' local network access rules and the new tab as the fallback; `--stage` without a terminal; what changes on the path without a browser on the machine; manufakt.io's parts named in one section; open question 1, on the browser's permission and Safari.
 - 2026-12-17: the owner's answer to open question 1 (the request first, the browser's prompt, the new tab as the fallback; NXS-562) written into the text and "Decisions"; no question stays open.
+- 2026-12-22: the repository's origin in the space (NXS-553, goal G6): which remote, how its URL is cut into host, org and repo and when two are the same, the collection `spaceOrigin`, who writes it and when existing spaces receive it, and what `spaces()` hands out; open question 1, on a repository that moves.
