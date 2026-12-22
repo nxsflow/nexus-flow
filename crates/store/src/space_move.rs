@@ -202,6 +202,7 @@ pub async fn move_into_account(
     };
     members::write_owner(&opened, &id).await.map_err(database)?;
     origin::write_at_init(&opened, &id, root.path()).await?;
+    crate::space::write_account(&opened, &id).await?;
     let new = id.0.to_string();
     Config::write_repository(&root, &old, &new)?;
     let name = root

@@ -65,6 +65,57 @@ pub async fn paired_agent(data: &DataDir, keys: DeviceKeys, folder: &Path) -> St
     agent.invitation().await.to_string()
 }
 
+/// Pairs a new device, in `folder`, into the account of the device whose database is in `data`
+/// through the SDK alone, and returns its invitation: NoCentralDB adds it to every space that
+/// device administers, and nexus-flow writes no record of it (NXS-552).
+pub async fn paired_device(data: &DataDir, keys: DeviceKeys, folder: &Path) -> String {
+    let device = open_db(data, keys, None)
+        .await
+        .expect("the device's database");
+    let new = Db::open(options(folder).pairing())
+        .await
+        .expect("the new device's database");
+    let paired = device
+        .account()
+        .pair(PairKind::Device, &new.invitation().await)
+        .await
+        .expect("the device pairs the new device");
+    new.account()
+        .complete_pairing(&paired.answer)
+        .await
+        .expect("the new device completes its pairing");
+    new.invitation().await.to_string()
+}
+
+/// How many `spaceMember` records each current member of the repository space of the checkout
+/// `repo` has, in member-id order, as the device whose database is in `data` reads them: one each
+/// when no two devices wrote the same member's record (NXS-552).
+pub async fn records_per_member(repo: &Path, data: &DataDir, keys: DeviceKeys) -> Vec<usize> {
+    let opened = crate::opened::repository(repo, data, keys)
+        .await
+        .expect("the repository's spaces open");
+    let root = crate::repo_root::RepoRoot::find(repo).expect("a checkout");
+    let space: SpaceId = crate::config::Config::read(&root)
+        .expect("nexus-flow.toml")
+        .repository
+        .parse()
+        .expect("a space id");
+    let mut counts = Vec::new();
+    for member in crate::members::list(&opened).await.expect("the members") {
+        let found = opened
+            .find(
+                &space,
+                crate::members::record::COLLECTION,
+                "byMember",
+                vec![nocentraldb::Value::from(member.member.as_str())],
+            )
+            .await
+            .expect("the records");
+        counts.push(found.len());
+    }
+    counts
+}
+
 /// Pairs a new agent into the account of the device whose database is in `data`, with its
 /// database where the data directory `agent` keeps a device's and its keys in `agent_keys`: pm's
 /// own data directory, so that `nxs` and an engine opened with it run as that agent, and the

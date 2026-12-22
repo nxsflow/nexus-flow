@@ -112,23 +112,17 @@ fn the_account_s_other_devices_get_their_records_in_the_moved_space() {
     drop(first);
     block_on(Engine::device_move_space_with(&repo, setup.clone())).unwrap();
     let engine = block_on(Engine::open_with(&repo, setup)).unwrap();
-    let before = block_on(engine.members()).unwrap();
-    assert!(
-        before
-            .iter()
-            .any(|m| m.member == requested.member_id && m.role.is_none()),
-        "the other device is in the moved space without a record: {before:?}"
-    );
 
-    let written = block_on(engine.device_write_account_records()).unwrap();
-
-    assert_eq!(written, 1);
     let members = block_on(engine.members()).unwrap();
     let other = members
         .iter()
         .find(|m| m.member == requested.member_id)
         .expect("the other device is a member");
-    assert_eq!(other.role.as_deref(), Some("owner"), "{members:?}");
+    assert_eq!(
+        other.role.as_deref(),
+        Some("owner"),
+        "the move wrote the other device's record (NXS-552)"
+    );
     assert_eq!(block_on(engine.device_write_account_records()).unwrap(), 0);
     fs::remove_dir_all(&base).unwrap();
 }

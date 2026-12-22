@@ -263,7 +263,9 @@ impl PairingRequests<'_> {
         };
         request.incoming.accept(words).await?;
         let member = match before {
-            Some(before) => members::paired::write(self.opened, &before).await?,
+            Some(before) => {
+                members::paired::write(self.opened, &before, request.incoming.member_id()).await?
+            }
             None => None,
         };
         Ok(request.answered(member.map(|m| m.to_string()), AnswerState::Paired))

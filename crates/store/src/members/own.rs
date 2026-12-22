@@ -4,6 +4,16 @@
 //! was added to that holds no record of it, it writes one with the role another device of the same
 //! account holds there, and one tag in every space, as `nxs member add` gives one. Where no device
 //! of its account holds a record, it writes none.
+//!
+//! The records a device writes for the account's other devices NoCentralDB added to a space this
+//! device administers (its RFC 0010, "Which spaces a new device joins"; NOC-979), with this
+//! device's own role there (NXS-275, NXS-552; RFC 0012, "When the device already holds an
+//! account"): [`write_account_in`] in a space it just created, [`write_account_for`] for a device
+//! it just paired, in every space it holds, and [`write_account`] in its open spaces once the setup
+//! synced. Only members of kind device get a record this way: an agent of the account shares its
+//! account but is given its role by the member that adds it.
+
+use nocentraldb::{MemberId, MemberKind, Space};
 
 use super::tags::Tag;
 use super::taken::Taken;
@@ -27,7 +37,7 @@ pub async fn write(opened: &Opened) -> Result<usize, MemberError> {
         let mut role = None;
         for other in members
             .iter()
-            .filter(|m| !m.is_self && m.account == me.account)
+            .filter(|m| !m.is_self && m.account == me.account && m.kind == MemberKind::Device)
         {
             if let Some(found) = record::read(opened.db(), space, other.id)
                 .await?
@@ -51,36 +61,78 @@ pub async fn write(opened: &Opened) -> Result<usize, MemberError> {
     Ok(written)
 }
 
-/// Writes, in each held space where this device holds a record with a role, the record of each
-/// other device of its account that holds none, with that role and one tag each: the records of
-/// the devices NoCentralDB added to a space this device created (NOC-979), as a pairing device
-/// writes a new device's record (NXS-275; RFC 0012, "When the device already holds an account").
+/// Writes, in each open space where this device holds a record with a role, the record of each
+/// other device of its account that holds none: the setup's step once the moved space synced.
 /// Returns how many it wrote.
 pub async fn write_account(opened: &Opened) -> Result<usize, MemberError> {
+    let open = opened
+        .spaces()
+        .iter()
+        .filter_map(|(id, space)| space.clone().map(|space| (*id, space)))
+        .collect();
+    write_records(opened, open, None).await
+}
+
+/// Writes, in the open space `id` this device just created, the record of each other device of its
+/// account that NoCentralDB added there. Returns how many it wrote.
+pub async fn write_account_in(
+    opened: &Opened,
+    id: &crate::id::SpaceId,
+) -> Result<usize, MemberError> {
+    let open = opened
+        .spaces()
+        .iter()
+        .filter(|(open, _)| open == id)
+        .filter_map(|(id, space)| space.clone().map(|space| (*id, space)))
+        .collect();
+    write_records(opened, open, None).await
+}
+
+/// Writes the record of the device `member` this device just paired, in each space the database
+/// holds, open or not, where it holds none and this device holds a role. Returns how many it
+/// wrote.
+pub async fn write_account_for(opened: &Opened, member: MemberId) -> Result<usize, MemberError> {
+    let held = opened.copies().await?;
+    write_records(opened, held, Some(member)).await
+}
+
+/// Writes, in each of `spaces` where this device holds a record with a role, the record of each
+/// other device of its account that holds none, or only of `only`, with that role and one tag
+/// each.
+async fn write_records(
+    opened: &Opened,
+    spaces: Vec<(crate::id::SpaceId, Space)>,
+    only: Option<MemberId>,
+) -> Result<usize, MemberError> {
     let mut written = 0;
-    for (id, space) in opened.spaces() {
-        let Some(space) = space else { continue };
+    for (id, space) in spaces {
         let members = space.members().list().await?;
         let Some(me) = members.iter().find(|m| m.is_self) else {
             continue;
         };
-        let Some(role) = record::read(opened.db(), space, me.id)
+        let Some(role) = record::read(opened.db(), &space, me.id)
             .await?
             .and_then(|r| r.role)
         else {
             continue;
         };
-        for other in members
-            .iter()
-            .filter(|m| !m.is_self && m.account == me.account)
-        {
-            if record::read(opened.db(), space, other.id).await?.is_some() {
+        for other in members.iter().filter(|m| {
+            !m.is_self
+                && m.account == me.account
+                && m.kind == MemberKind::Device
+                && only.is_none_or(|only| m.id == only)
+        }) {
+            if record::read(opened.db(), &space, other.id).await?.is_some() {
                 continue;
             }
-            let tag = Taken::read(opened.db(), [space])
+            let tag = Taken::read(opened.db(), [&space])
                 .await?
                 .choose(None, None, other.id)?;
-            record::write(opened, id, space, other.id, &role, None, Some(&tag)).await?;
+            if opened.held(&id) == Some(true) {
+                record::write(opened, &id, &space, other.id, &role, None, Some(&tag)).await?;
+            } else {
+                record::write_held(opened, &space, other.id, &role, None, Some(&tag)).await?;
+            }
             written += 1;
         }
     }

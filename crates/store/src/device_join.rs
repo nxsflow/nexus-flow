@@ -258,7 +258,7 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
             }
             _ => DeviceJoinError::Open(InitError::from(e)),
         })?;
-    members::paired::write(opened, &before)
+    members::paired::write(opened, &before, parsed.member())
         .await
         .map_err(database)?;
     let member_id = parsed.member().to_string();
@@ -305,7 +305,7 @@ pub async fn pair_through_relay(
             },
             _ => DeviceJoinError::Open(InitError::from(e)),
         })?;
-    members::paired::write(opened, &before)
+    members::paired::write(opened, &before, parsed.member())
         .await
         .map_err(database)?;
     Ok(DevicePaired {
