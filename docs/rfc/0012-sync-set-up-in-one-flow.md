@@ -238,7 +238,7 @@ For the flow, that is the common case. It happens on a person's second machine, 
 
 - A space of the device's own account is **fresh** when the device is its only member, none of its changes has been confirmed by any relay, and it holds only what `nxs init` wrote: its kind marker, the owner's role record, the repository's origin (see "The repository's origin in the space"), and the copies `nxs init` writes (the factory's install and GENESIS's copy, RFC 0004). For now, "every space of the device's account" below is cut down to exactly one: the device's account holds only the repository space whose `nexus-flow.toml` `nxs` runs in, since that is the one file it can rewrite; any other space makes the account `kept` (decided by pm, NXS-538).
 - When every space of the device's account is fresh, the setup pairs into the person's account in a new database `device-<n>/` beside the old one (as `--leave-account` does). It creates each repository space again under the person's account, in the same way `nxs init` does, and writes the new space id into `nexus-flow.toml` in place of the old one. NoCentralDB adds the account's other devices, the browser included, to the new space as admins, as it does for every space a device of the account creates (NOC-979, in the pinned `nocentraldb` 0.6.0-beta.3). `nxs` writes their `spaceMember` records with its own role (NXS-275). The terminal says "Space `<name>` moved into your account" and that `nexus-flow.toml` is to be committed. The old database stays on the device, untouched, as NXS-402 has it.
-- `nxs` tells the page in the connect URL whether its spaces are fresh (`own`), so a browser creates an account only where the move will succeed. When any space is not fresh and the person's account exists all the same, the setup stops before leg 2 with `conflict`, says which spaces would stay behind and how many changes they hold, and names `nxs sync --leave-account`, which runs the setup and pairs beside them as `nxs device join --leave-account` does. Nothing leaves the person's sight without their choice (NXS-402).
+- `nxs` tells the page in the connect URL whether its spaces are fresh (`own`), so a browser creates an account only where the move will succeed. When any space is not fresh and the person's account exists all the same, the setup stops before leg 2 with `conflict`, says which spaces would stay behind and how many changes they hold, and names `nxs sync --leave-account`, which runs the setup and pairs beside them as `nxs device join --leave-account` does. Nothing leaves the person's sight without their choice (NXS-402). A copy whose origin may match a space of the account pairs first and is merged into that space instead, once the person confirms (see "When a second copy of the project merges"); a fresh space whose origin matches one is not created again.
 
 A `nexus-flow.toml` that is already committed with the old id must be committed again. The re-homed id differs, so a teammate who pulls the old one first meets a space they cannot reach; that is why only a space the device alone has seen is re-homed (decided by the owner (NXS-531, 2026-12-16)). *Not taken:* `nxs init` running the sync setup before it creates the space, which changes the owner's order and puts the network into `nxs init`; refusing with `conflict` as RFC 0001 does today, which ends the one flow on every second machine.
 
@@ -317,6 +317,108 @@ interface HeldSpace {
 
 On the seam, `Engine::origin()` gives the repository space's origin as the three parts, or `None`, and `ListedSpace` carries the same for each space.
 
+### When a second copy of the project merges
+
+A project has one space per account (see "The repository's origin in the space"). A person who opens the project on a second computer and runs `nxs init` there before that computer is in their account gets a second space: `nxs init` found no `nexus-flow.toml` naming a space, because the first computer had not pushed it yet or the person started from another clone, and created one in the device's own account. Once tickets were made there, the space is no longer fresh, and "When the device already holds an account" stops with `conflict`. This section turns that case into a merge: the copy's tickets, notes and decisions are added to the account's existing space, and the copy works in that space from then on (G6, criterion 5; NXS-554).
+
+**When it runs.** In the setup of `nxs sync`, on a device whose own account holds the repository space that `nexus-flow.toml` names, when the backend knows another account for the person (`pair`). That is the second computer, once it pairs with an account that already holds a space of the same origin. The merge needs every condition below; when one fails, the setup does what it does today:
+
+- **The copy is the device's alone.** The device's own account holds exactly that one space, the one `nexus-flow.toml` names, as NXS-538 cuts "every space of the device's account" down to one, and the device is the space's only member (`SpaceStatus.only_member`). The space may have synced through a relay of the device's own (`nxs sync --relay`): nobody else is a member, so nobody else can have written to it. It holds no `migrationRun`: a move from v1 writes into one space, and RFC 0008's catch-up finds its records there.
+- **The copy has an origin.** The origin its `spaceOrigin` record gives, or, when it holds none, the origin of the checkout's `origin` remote, cut as "The parts" has it. A copy without either is not merged: a fresh one moves into the account as a new space, as today, and one that holds more stops with `conflict`, as today.
+- **The account holds a space of that origin that the device may write.** See "Which space it merges into".
+
+The fresh copy is the same case with nothing to copy. When a fresh space's origin matches a space of the account, the setup no longer creates the space again under the person's account: `nexus-flow.toml` names the existing space, and nothing else changes. Otherwise one project would end with two spaces in one account, which G6 rules out.
+
+**The order of the setup.** The setup cannot see the account's spaces before the device is in the account. So for a copy that may merge, it no longer stops before leg 2. It pairs into the person's account in a new database `device-<n>/` beside the old one, as it does for a fresh space ("When the device already holds an account"), syncs until the account's spaces are caught up, and only then looks for the space to merge into. When there is none, it stops with `conflict`, as today, and names the spaces that stay behind. The device is then paired, the old database is untouched, and `nexus-flow.toml` still names the old space, so the person loses nothing and keeps the choice NXS-402 gives them.
+
+**Which space it merges into.** The candidates are the repository spaces the device holds once paired that meet all of these:
+
+- Their origin has the same key as the copy's: `<host>/<org>/<repo>` in lower case.
+- Their creator is the person's account. A space another account created, a teammate's, is not a candidate in this step (see "Open questions").
+- The device's role record there reads `owner` or `developer`, the roles that create tickets. The device holds the role the account's other devices hold, which `nxs` copies at pairing (NXS-451), so the merge reaches no space the account could not already write.
+
+With one candidate, the setup merges into it. With two or more, which happens where an earlier move created a second space before origins existed, it shows them in a menu driven by the arrow keys, as the endpoint menu is, each line `<org>/<repo>`, the space id's first eight characters, its number of tickets and its last change, and merges into the one the person takes. Esc ends the setup, as in the endpoint menu, with nothing moved. Without a terminal it stops with `terminal_required`. With none, see "The order of the setup".
+
+*Not taken:* the space that the upstream branch's `nexus-flow.toml` names, which `nxs` would have to fetch, and which names nothing when the first computer never pushed it; merging into every candidate, which copies the tickets twice.
+
+**What the person sees and confirms.** The terminal shows each step on one line, as "The output" has it. After the pairing, before anything is written, it asks once:
+
+```
+✓ Signed in as <account>
+✓ This machine is a device of your account
+  Your account already has the space <org>/<repo>.
+  This copy holds 12 tickets, 3 decisions and 40 notes of its own.
+  2 ticket keys are also used there; both tickets keep them.
+? Merge this copy into <org>/<repo>? [Y/n]
+⠋ Merging into <org>/<repo> (31 of 55)
+✓ This copy merged into <org>/<repo>: 12 tickets, 3 decisions, 40 notes
+  nexus-flow.toml names the account's space: commit it
+✓ In sync with wss://sync.staging.manufakt.io
+```
+
+The counts are what the merge will copy (see "What moves"). The line on shared keys is shown only when some are shared. Enter or `y` merges. `n` or Esc ends the setup as Esc does in the menu (exit 130, no JSON): the device stays paired, nothing moved, and the next `nxs sync` in a terminal asks again. Without a terminal the setup stops at the question with `terminal_required`, and the next `nxs sync` in a terminal goes on from there. A fresh copy is not asked, since nothing of it moves: it shows `✓ This copy uses your account's space <org>/<repo>`.
+
+**What the browser shows.** Nothing new. The connect page and leg 2 are unchanged, and `own` stays `kept` for a copy that holds more than `nxs init` wrote. The merged tickets reach the board `<org>/<repo>` once `nxs` syncs, as any change of another device does. The old space was never in the person's account, so no device of the account lists it, and `spaces()` never hands it out. manufakt.io builds nothing for the merge.
+
+**What moves.** The merge copies the copy's objects into the account's space, through the device's own member there, as new objects:
+
+| From the copy | Into the account's space |
+| --- | --- |
+| `ticketsTicket`, `ticketsNote`, `ticketsWork`, `ticketsReference` | Copied, every field as written but the ids below |
+| `decisionsDecision` with its `decisionsTopic`, `decisionsSubject`, `decisionsSupersession` | Copied, except a decision whose `handle` the space already holds: a handle is the decision file's name, so it is the same decision, and the space keeps its own |
+| `statusNote`, `statusItem`, `statusGoal` | Copied |
+| `spaceKind`, `spaceOrigin`, `spaceMember` | Not copied: the space has its own, and the device's record there is written at pairing |
+| `genesisText` | Not copied: the space has its own copy, and the first one is the one read (RFC 0004) |
+| Deleted objects | Not copied |
+
+- **Object ids.** NoCentralDB gives every copied object a new id. The merge keeps a map from each old id to the new one and writes every link of a copied object through it: `parent`, `dependsOn`, `contributesTo`, `mentions`, `replacedBy`, each note's, work link's and reference's `ticket`, and the links of decisions and daily notes. A link to an object that was not copied, because it was deleted or because its decision was already there, points to the space's own decision of that handle, or is left out. References into another space (`ticketsReference`, `request`, `elsewhere`) are copied as written: they name an object of another space, which the merge does not touch.
+- **Keys.** A ticket keeps its key as written. Branch names and commit titles carry it already, and "on main" is derived from them (RFC 0002, "Ticket ids", NEX-24), so no key is renumbered. The device's record in the account's space takes the copy's tag when no current member there holds it, so the device goes on minting after its own keys. When a current member holds it, the device keeps the free tag it got at pairing. A copied key can then be the same as a key of the space, and so can one whose tag an earlier member of the space held. Such a key is two tickets with one key, which RFC 0002 already resolves: `nxs` shows both with the first characters of their object ids (`ka.42~3f9a`), and an argument naming only the key fails with `ambiguous_key`. The question counts every copied key the space already holds before the person confirms. *Not taken:* renumbering the copied tickets, which breaks every branch and commit that names them; a prefix per copy, which the owner ruled out for keys (NEX-54).
+- **Authors.** `createdBy`, `updatedBy`, `author` and an assignee `member:<id>` that name the device's old member are written with its new member id. It is the same device and the same person, and RFC 0002's `creator_mismatch` compares `createdBy` with the signer of the create, which is the new member. `createdAt`, `updatedAt`, `closedAt` and every other time stay as written.
+- **History.** What moves is the state of each object, every note included, since notes are objects. The copy's NoCentralDB history, who signed which change before the merge, stays in the old database. `nxs ticket history` shows a merged ticket's history from its copy, then a line "merged from space `<old id>` on `<date>`" that its merge record gives (see below), as it shows a moved ticket's migration records (RFC 0008).
+
+**What becomes of the copy.** The old database stays on the device, untouched, as NXS-402 has it for every account a device leaves behind. Nothing writes its space again: `nexus-flow.toml` names the account's space, and the device opens its new database. Nothing deletes it in this step. It is where a merge that stopped carries on from, and the only copy of the old history. A command that deletes a database a device left behind, after the person confirms, is a later ticket. *Not taken:* deleting the old database once the merge completed, which would lose the old history before the person could look at it; marking the old space as merged, which would write into a space the merge promises to leave untouched.
+
+**Nothing is lost if it stops.** The merge is resumable, as RFC 0008's replay is:
+
+- It is recorded in two new collections of the frame, in the repository space only:
+
+  | Collection | Field | Type | Holds |
+  | --- | --- | --- | --- |
+  | `spaceMerge` | `from` | `nc.string()` | The copy's space id |
+  | | `member` | `nc.string()` | The device's member id in this space |
+  | | `startedAt`, `endedAt` | `nc.string()` | RFC 3339 |
+  | | `state` | `nc.oneOf(["copying", "linking", "complete"])` | Where it is |
+  | | `objects` | `nc.int()` | How many objects it copies |
+  | `spaceMergeRecord` | `merge` | `nc.link("spaceMerge")` | The merge that wrote it |
+  | | `collection` | `nc.string()` | The copied object's collection |
+  | | `source` | `nc.string()` | The object's id in the copy |
+  | | `target` | `nc.string()` | The new object's id, as text, since a link names one collection |
+
+  Indexes, each `scope: "space"`: `spaceMerge.byFrom` (**`from`**, `startedAt`); `spaceMergeRecord.bySource` (**`merge`**, `source`), which rebuilds the map; `spaceMergeRecord.byTarget` (**`target`**), which `nxs ticket history` reads. The storage crate writes both and refuses them through `Opened::write`, as it does `spaceOrigin`, and refuses every write to an existing `spaceMergeRecord`.
+- The first change creates the `spaceMerge` in `copying` and sets the device's tag as above. Then each object is one change, which creates the object without its links and writes its `spaceMergeRecord`, so no reader sees an object without its record. Tickets go first in key order, then notes, work links, references, decisions and daily notes. Once every object is copied, one change sets `linking`. Then each object with links is one change that writes them through the map. A set of links merges add-wins and a single link is set to the same value again, so this pass can run again from its start. One last change sets `complete` and `endedAt`. Only then does `nxs` write `nexus-flow.toml`.
+- A merge that stopped, from Ctrl-C, a crash or a lost terminal, leaves `nexus-flow.toml` naming the old space, which the device's current database does not hold. The next `nxs sync` finds the `spaceMerge` of that space through `byFrom` and carries it on before it syncs anything: it rebuilds the map from `bySource`, copies what has no record yet, and runs the link pass again. Until then, every other command that opens the repository stops with `conflict` and says to run `nxs sync`.
+- `nxs` runs no sync from the merge's first change until it is `complete`, so another device never sees half of it; the sync before the merge only brought the account's spaces in. A stop only delays the copy. The old database is never written, so every object a stop left uncopied is still there.
+
+*Not taken:* one change for the whole merge, which is atomic but makes a large copy one change of unbounded size, and leaves nothing behind after a crash to say what happened; copying through a member of its own, as the move from v1 does through a migration member, which RFC 0008 needs because the v1 ops have authors who are not members, while every object here was written by this device.
+
+**Safety.** The merge keeps G4's safety, and adds no way into a space:
+
+- **No new member and no new key.** The device joins the account through leg 2, unchanged: one confirmation on the page, and the invitation passed only on the machine, or two typed words. The merge pairs nothing, adds no member, and writes through the device's own member, with the role the account already holds there. A space the account cannot write is never a candidate, and NoCentralDB refuses a change from a member that may not write.
+- **The origin chooses nothing it may not.** The origin is a label, which anyone who can write a space can set. It only narrows the candidates, which are spaces the person's own account created and the device may write, and the person confirms the one named in the question. A teammate who writes a false origin into their own space cannot draw a copy into it, since another account's space is not a candidate.
+- **Who sees the copy afterwards.** The copy's tickets become readable to every member of the account's space: the person's devices, and the sessions and agents the person added there. The question names the space, and the copy never leaves the person's account.
+- **No one in the middle.** The merge sends nothing to manufakt.io's backend or the broker. The relay receives the account space's changes encrypted, as for any write.
+
+**How it is proven on staging.** Mode 2 of `tests/manual/sync-another-device.sh`, `--mode merge`, refused today, runs it with the same release, run folder, direnv and summary as mode 1:
+
+1. It clones the project, whose `nexus-flow.toml` names a space the account already syncs, keeps that file's space id, and moves the file aside, so that `nxs init` creates the copy as on a computer that started before the push.
+2. It runs `nxs init` in the clone, checks that `nexus-flow.toml` now names another space, and creates two tickets in it, the second depending on the first, with a note on the first. It keeps both keys.
+3. It runs `nxs sync` and tells the person their part: the menu, a browser that is already a device of the account (`join=nxs`), and the question, which names `<org>/<repo>` and two tickets and one note.
+4. It checks the JSON's `setup.merged`: one entry whose `into` is the kept space id. It checks that `nexus-flow.toml` names that id again, so `git diff` shows no other space. It checks that both keys resolve, that the dependency and the note survived, and that `nxs ticket next` lists the space's own tickets too.
+5. It runs `nxs sync` again and checks that it prints no `setup` and that the number of tickets with the two titles is still one each, so the merge ran once.
+6. It creates a ticket and syncs, as mode 1 does, and asks the person whether the first device shows both merged tickets and the new one after its `nxs sync`.
+
+A merge that stops half way is proven in CI rather than by hand: the build's tests stop the merge after each kind of change, against an in-process relay as the setup's golden test does (NXS-466), and check that the next `nxs sync` completes it with no object copied twice.
+
 ### When the sign-in lapses
 
 `nxs sync` that fails with `sign_in_required` in a terminal opens the browser to sign in again, with `c` to show the link, and runs leg 1 only, for the stage `device.toml` names, without the menu and without leg 2: the device is already paired. Without a terminal it fails as today, and its message says to run `nxs sync` in a terminal. RFC 0011's sessions are not changed: a session's sign-in lapses into `sign_in_required` and pm signs in again with a device code.
@@ -361,6 +463,7 @@ The menu, the URL, the QR code and the words go to the terminal; when stdout is 
     "joined": "browser",
     "way": "browser",
     "rehomed": [],
+    "merged": [],
     "stage_written": true
   }
 }
@@ -370,6 +473,7 @@ The menu, the URL, the QR code and the words go to the terminal; when stdout is 
 - `joined`: who was paired, `browser`, `nxs`, `both` or `none`.
 - `way`: how leg 2 paired, `browser` for the local hand-off, `scan` or `words`.
 - `rehomed`: the spaces created again under the person's account, each `{old, new}`; empty when none.
+- `merged`: the copies merged into a space the account already held, each `{old, into, tickets, decisions, notes, shared_keys}`, with the counts copied and the number of copied keys the space already held; all four are 0 for a fresh copy. Empty when none (see "When a second copy of the project merges").
 - `stage_written`: whether the setup wrote `[sync] stage` into `nexus-flow.toml`.
 
 The other fields are `nxs sync`'s, with their meaning unchanged. A later `nxs sync` prints no `setup`. The fields are a public surface the owner decides with this RFC.
@@ -466,9 +570,9 @@ central-infra registers `https://app.<stage>.manufakt.io/connect/code` as a seco
 ### Public surfaces this RFC brings
 
 - **Commands:** `nxs sync` runs the setup when nothing is set up, with a menu driven by the arrow keys in a terminal, and `c` to show the link; `nxs sync --stage <stage>`, also without a terminal; `nxs sync --leave-account`; `nxs sign-in` opens the connect page, and its `--stage` defaults to the build's ring.
-- **JSON output:** `nxs sync`'s `setup` object (`stage`, `account`, `account_identity`, `joined`, `way`, `rehomed`, `stage_written`).
+- **JSON output:** `nxs sync`'s `setup` object (`stage`, `account`, `account_identity`, `joined`, `way`, `rehomed`, `merged`, `stage_written`).
 - **Error codes:** no new code; `validation`, `conflict`, `terminal_required`, `timeout`, `pairing_expired`, `pairing_declined` and `forbidden` in the cases above.
-- **Stored formats:** `[sync] stage` in `nexus-flow.toml`; the collection `spaceOrigin` in the repository space; `device.toml` unchanged; `sign-in.key` in a session's folder, once DPoP ships.
+- **Stored formats:** `[sync] stage` in `nexus-flow.toml`; the collection `spaceOrigin` in the repository space; the collections `spaceMerge` and `spaceMergeRecord` in the repository space, with their indexes; `device.toml` unchanged; `sign-in.key` in a session's folder, once DPoP ships.
 - **The connect URL:** its fragment's keys, `own` included, the loopback's `/callback` and `/pair`, `POST /pair` with its CORS answer, and the form of the four signed messages ("The signed messages"), a contract with manufakt.io, versioned by `v`.
 - **Browser package:** `openForPairing`, `waitForPairing` with `withdraw`, `handOver` and its `loopback-blocked`, `pairThroughRelay`, `requestPairing`, `pairingRequests`, and `spaces()` over the whole account, with `host`, `org` and `repo`.
 - **Library seam:** `Engine::origin()`, and the origin's parts on `ListedSpace`; nothing else new beyond the browser package; the setup reaches the SDK's pairing through the seam's existing pairing calls.
@@ -515,7 +619,11 @@ A browser that `nxs member add --role app --fingerprint` added before this RFC s
 
 ## Open questions
 
-None. The owner answered them on 2026-12-16 (NXS-531), on 2026-12-17 (NXS-562) and on 2026-12-22 (NXS-553), and the answers are written into the text above and listed under "Decisions".
+The owner answered the earlier questions on 2026-12-16 (NXS-531), on 2026-12-17 (NXS-562) and on 2026-12-22 (NXS-553), and the answers are written into the text above and listed under "Decisions". The merge of a second copy (NXS-554) leaves three:
+
+1. **A teammate's space.** A person who is a developer in a teammate's space of the project, and ran `nxs init` on a computer of their own before pulling, holds a copy whose origin matches that space. Options: (a) only a space the person's own account created is a candidate, as "Which space it merges into" has it; the teammate's space is not merged into, and the setup stops with `conflict` as today. (b) A space of another account is a candidate too where the device's role is `owner` or `developer`, and the question then says how many members outside the person's account will see the copy's tickets. Recommendation: (a) for G6. The copy holds what the person wrote alone, and (b) shares it with people outside their account, which needs its own wording and tests; (b) can follow without changing a stored format.
+2. **A copy whose origin matches no space.** A copy that holds more than `nxs init` wrote, whose origin matches no space of the account. Options: (a) the setup stops with `conflict`, as today, once the device paired beside the copy, and nothing moves. (b) The setup creates the space under the person's account and merges the copy into it with the same steps, so every copy that is the device's alone reaches the account. Recommendation: (a) for NXS-554, since G6's criterion 5 asks for the existing space; (b) as its own ticket, which needs no new stored format.
+3. **The question in the terminal.** Options: (a) the setup asks once before it merges, as "What the person sees and confirms" has it; Enter merges. (b) It merges without asking, since the copy stays in the person's own account, and the lines report it. Recommendation: (a). The merge writes the copy into a space the person's sessions and agents read, cannot be taken back in that space, and the person confirmed only the pairing on the page; one key in the terminal keeps the person's choice (NXS-402) at the cost of no click in the browser.
 
 ## Decisions
 
@@ -556,3 +664,4 @@ The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5
 - 2026-12-17: the owner's answer to open question 1 (the request first, the browser's prompt, the new tab as the fallback; NXS-562) written into the text and "Decisions"; no question stays open.
 - 2026-12-22: the repository's origin in the space (NXS-553, goal G6): which remote, how its URL is cut into host, org and repo and when two are the same, the collection `spaceOrigin`, who writes it and when existing spaces receive it, and what `spaces()` hands out; open question 1, on a repository that moves.
 - 2026-12-22: the owner's answer to that question, (a), written into "Decisions" (NXS-553); no question stays open.
+- 2026-12-22: a second copy of the project merges into the account's existing space (NXS-554, goal G6): when it runs and in which order, which space it merges into, what the person confirms, what moves and how ids, keys and authors are kept, what becomes of the copy, the collections `spaceMerge` and `spaceMergeRecord` that make it resumable, its safety, and mode 2 of the manual script; open questions 1 to 3.
