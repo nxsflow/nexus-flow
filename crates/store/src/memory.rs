@@ -26,8 +26,9 @@ use crate::id::SpaceId;
 use crate::model;
 use crate::open::InitError;
 use crate::opened::{self, Opened};
-use crate::sync::{connection, Behind, SpaceBehind, POLL};
+use crate::sync::{connection, syncing, Behind, SpaceBehind, POLL};
 use crate::token_relay::TokenRelay;
+use crate::unheld::{self, Unheld};
 
 /// The invitation of the member in memory, and its account's fingerprint, which a person passes
 /// to `nxs member add` together.
@@ -249,7 +250,8 @@ pub async fn watch(opened: &mut Opened, space: SpaceId) -> Result<(), InitError>
 }
 
 /// Opens the space `space` in `opened` and syncs until it is held and nothing of it is behind.
-/// It waits for the membership to arrive first. With `timeout`, a wait that outlasts it fails
+/// It waits for the membership to arrive first, and connects again while the connection goes on
+/// without the space (NXS-598, [`crate::unheld`]). With `timeout`, a wait that outlasts it fails
 /// with what is still behind.
 pub async fn caught_up(
     opened: &mut Opened,
@@ -259,6 +261,7 @@ pub async fn caught_up(
     opened.open_by_id(space).await?;
     opened.db().sync().resume().await;
     let deadline = timeout.map(|t| Instant::now() + t);
+    let mut unheld = Unheld::default();
     loop {
         opened.refresh().await?;
         let sync = opened.db().sync().current();
@@ -281,6 +284,11 @@ pub async fn caught_up(
         let connected = sync.connection == Connection::Connected;
         if connected && behind.initial_sync_complete && behind.behind == 0 {
             return Ok(());
+        }
+        let waiting = connected && syncing(&sync.error) && !behind.held;
+        if unheld.reconnect(waiting) {
+            unheld::reconnect(opened).await;
+            continue;
         }
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(CaughtUpError::TimedOut(Behind {
