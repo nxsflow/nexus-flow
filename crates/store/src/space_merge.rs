@@ -23,10 +23,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nocentraldb::{Db, MemberId, Object, ObjectId, Reference, Role, Space, SpaceModel, Value};
 
+use crate::clock::{self, Instant};
 use crate::config::Config;
 use crate::data_dir::DataDir;
 use crate::id::SpaceId;
@@ -643,9 +644,8 @@ async fn check_candidate(
 /// `timeout`, a wait that outlasts it ends in [`SyncError::TimedOut`]. Gives how many records it
 /// wrote.
 pub async fn catch_up(opened: &mut Opened, timeout: Option<Duration>) -> Result<usize, MergeError> {
-    let deadline = timeout.map(|t| Instant::now() + t);
-    let left =
-        |deadline: Option<Instant>| deadline.map(|d| d.saturating_duration_since(Instant::now()));
+    let start = Instant::now();
+    let left = || timeout.map(|t| t.saturating_sub(start.elapsed()));
     let unheld: Vec<SpaceId> = opened
         .spaces()
         .iter()
@@ -669,18 +669,18 @@ pub async fn catch_up(opened: &mut Opened, timeout: Option<Duration>) -> Result<
         if opened_more {
             settled = Instant::now();
         }
-        sync::wait(opened, left(deadline)).await?;
+        sync::wait(opened, left()).await?;
         if !opened_more && settled.elapsed() >= SETTLE {
             break;
         }
-        if deadline.is_some_and(|d| Instant::now() >= d) {
+        if left().is_some_and(|l| l.is_zero()) {
             break;
         }
-        crate::clock::sleep(LOOK).await;
+        clock::sleep(LOOK).await;
     }
     let written = own::write(opened).await?;
     if written > 0 {
-        sync::wait(opened, left(deadline)).await?;
+        sync::wait(opened, left()).await?;
     }
     Ok(written)
 }
