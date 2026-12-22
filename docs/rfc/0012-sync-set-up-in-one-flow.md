@@ -334,7 +334,7 @@ The fresh copy is the same case with nothing to copy. When a fresh space's origi
 **Which space it merges into.** The candidates are the repository spaces the device holds once paired that meet all of these:
 
 - Their origin has the same key as the copy's: `<host>/<org>/<repo>` in lower case.
-- Their creator is the person's account. A space another account created, a teammate's, is not a candidate in this step (see "Open questions").
+- Their creator is the person's account. A space another account created, a teammate's, is not a candidate in this step (see "Decisions").
 - The device's role record there reads `owner` or `developer`, the roles that create tickets. The device holds the role the account's other devices hold, which `nxs` copies at pairing (NXS-451), so the merge reaches no space the account could not already write.
 
 With one candidate, the setup merges into it. With two or more, which happens where an earlier move created a second space before origins existed, it shows them in a menu driven by the arrow keys, as the endpoint menu is, each line `<org>/<repo>`, the space id's first eight characters, its number of tickets and its last change, and merges into the one the person takes. Esc ends the setup, as in the endpoint menu, with nothing moved. Without a terminal it stops with `terminal_required`. With none, see "The order of the setup".
@@ -619,11 +619,7 @@ A browser that `nxs member add --role app --fingerprint` added before this RFC s
 
 ## Open questions
 
-The owner answered the earlier questions on 2026-12-16 (NXS-531), on 2026-12-17 (NXS-562) and on 2026-12-22 (NXS-553), and the answers are written into the text above and listed under "Decisions". The merge of a second copy (NXS-554) leaves three:
-
-1. **A teammate's space.** A person who is a developer in a teammate's space of the project, and ran `nxs init` on a computer of their own before pulling, holds a copy whose origin matches that space. Options: (a) only a space the person's own account created is a candidate, as "Which space it merges into" has it; the teammate's space is not merged into, and the setup stops with `conflict` as today. (b) A space of another account is a candidate too where the device's role is `owner` or `developer`, and the question then says how many members outside the person's account will see the copy's tickets. Recommendation: (a) for G6. The copy holds what the person wrote alone, and (b) shares it with people outside their account, which needs its own wording and tests; (b) can follow without changing a stored format.
-2. **A copy whose origin matches no space.** A copy that holds more than `nxs init` wrote, whose origin matches no space of the account. Options: (a) the setup stops with `conflict`, as today, once the device paired beside the copy, and nothing moves. (b) The setup creates the space under the person's account and merges the copy into it with the same steps, so every copy that is the device's alone reaches the account. Recommendation: (a) for NXS-554, since G6's criterion 5 asks for the existing space; (b) as its own ticket, which needs no new stored format.
-3. **The question in the terminal.** Options: (a) the setup asks once before it merges, as "What the person sees and confirms" has it; Enter merges. (b) It merges without asking, since the copy stays in the person's own account, and the lines report it. Recommendation: (a). The merge writes the copy into a space the person's sessions and agents read, cannot be taken back in that space, and the person confirmed only the pairing on the page; one key in the terminal keeps the person's choice (NXS-402) at the cost of no click in the browser.
+None. The owner answered them on 2026-12-16 (NXS-531), on 2026-12-17 (NXS-562) and twice on 2026-12-22 (NXS-553, NXS-554), and the answers are written into the text above and listed under "Decisions".
 
 ## Decisions
 
@@ -646,6 +642,10 @@ The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5
 
 - **A repository that moves keeps its first origin** ("The repository's origin in the space", "Who writes it"). Decided (owner, 2026-12-22): (a). The record stays as first written; a command to change it comes later. The owner's answer "(a)" in NXS-553, read by pm as accepting the section as written. Why: the label stays stable, a checkout whose `origin` is a fork never renames the project, and GitHub and GitLab forward a moved repository's old URL. *Not taken:* (b) `nxs sync` on a device overwriting the record when its checkout's origin has another key; (c) the same, only on a device that holds the admin role.
 
+- **A copy merges only into a space the person's own account created** ("Which space it merges into"). Decided (owner, 2026-12-22): (a), the recommendation of open question 1 of the merge, in NXS-554: "Ich stimme den Empfehlungen zu." A teammate's space is not a candidate, and the setup stops with `conflict` as today. Why: the copy holds what the person wrote alone, and sharing it with people outside their account needs its own wording and tests. *Not taken:* (b) a space of another account as a candidate where the device's role is `owner` or `developer`, with the question naming how many members outside the account will see the copy; it can follow without a change of a stored format.
+- **A copy whose origin matches no space keeps today's `conflict`** ("The order of the setup"). Decided (owner, 2026-12-22): (a), the recommendation of open question 2 of the merge, in NXS-554. Once the device paired beside the copy, the setup stops with `conflict` and nothing moves. Why: G6's criterion 5 asks for the existing space. *Not taken for NXS-554:* (b) the setup creating the space under the person's account and merging the copy into it, a re-home that keeps the content, which becomes a ticket of its own and needs no new stored format.
+- **The terminal asks once before the merge writes anything** ("What the person sees and confirms"). Decided (owner, 2026-12-22): (a), the recommendation of open question 3 of the merge, in NXS-554. Enter merges; `n` or Esc ends the setup with nothing moved. Why: the merge writes the copy into a space the person's sessions and agents read, cannot be taken back there, and the person confirmed only the pairing on the page. *Not taken:* (b) merging without asking, with the lines reporting it.
+
 ## History
 
 - 2026-12-16: published as a draft in #530.
@@ -665,3 +665,4 @@ The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5
 - 2026-12-22: the repository's origin in the space (NXS-553, goal G6): which remote, how its URL is cut into host, org and repo and when two are the same, the collection `spaceOrigin`, who writes it and when existing spaces receive it, and what `spaces()` hands out; open question 1, on a repository that moves.
 - 2026-12-22: the owner's answer to that question, (a), written into "Decisions" (NXS-553); no question stays open.
 - 2026-12-22: a second copy of the project merges into the account's existing space (NXS-554, goal G6): when it runs and in which order, which space it merges into, what the person confirms, what moves and how ids, keys and authors are kept, what becomes of the copy, the collections `spaceMerge` and `spaceMergeRecord` that make it resumable, its safety, and mode 2 of the manual script; open questions 1 to 3.
+- 2026-12-22: the owner's answers to those questions, (a) to each as recommended, written into "Decisions" (NXS-554); no question stays open.
