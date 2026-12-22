@@ -51,20 +51,20 @@ pub async fn write(opened: &Opened) -> Result<usize, MemberError> {
     Ok(written)
 }
 
-/// Writes, in each held space where this device holds a record with a role, the record of each
-/// other device of its account that holds none, with that role and one tag each: the records of
-/// the devices NoCentralDB added to a space this device created (NOC-979), as a pairing device
-/// writes a new device's record (NXS-275; RFC 0012, "When the device already holds an account").
-/// Returns how many it wrote.
+/// Writes, in each space the database holds where this device holds a record with a role, open or
+/// not, the record of each other device of its account that holds none, with that role and one tag
+/// each: the records of the devices NoCentralDB added to a space this device administers (its RFC
+/// 0010, "Which spaces a new device joins"; NOC-979), when this device created the space or paired
+/// the other device, as a pairing device writes a new device's record (NXS-275, NXS-552; RFC 0012,
+/// "When the device already holds an account"). Returns how many it wrote.
 pub async fn write_account(opened: &Opened) -> Result<usize, MemberError> {
     let mut written = 0;
-    for (id, space) in opened.spaces() {
-        let Some(space) = space else { continue };
+    for (id, space) in opened.copies().await? {
         let members = space.members().list().await?;
         let Some(me) = members.iter().find(|m| m.is_self) else {
             continue;
         };
-        let Some(role) = record::read(opened.db(), space, me.id)
+        let Some(role) = record::read(opened.db(), &space, me.id)
             .await?
             .and_then(|r| r.role)
         else {
@@ -74,13 +74,17 @@ pub async fn write_account(opened: &Opened) -> Result<usize, MemberError> {
             .iter()
             .filter(|m| !m.is_self && m.account == me.account)
         {
-            if record::read(opened.db(), space, other.id).await?.is_some() {
+            if record::read(opened.db(), &space, other.id).await?.is_some() {
                 continue;
             }
-            let tag = Taken::read(opened.db(), [space])
+            let tag = Taken::read(opened.db(), [&space])
                 .await?
                 .choose(None, None, other.id)?;
-            record::write(opened, id, space, other.id, &role, None, Some(&tag)).await?;
+            if opened.held(&id) == Some(true) {
+                record::write(opened, &id, &space, other.id, &role, None, Some(&tag)).await?;
+            } else {
+                record::write_held(opened, &space, other.id, &role, None, Some(&tag)).await?;
+            }
             written += 1;
         }
     }

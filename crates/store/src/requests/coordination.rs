@@ -60,6 +60,13 @@ pub async fn create(
         .map_err(|e| CoordinationError::Database {
             message: e.to_string(),
         })?;
+    // The account's other devices followed into the new space (NoCentralDB RFC 0010, "Which
+    // spaces a new device joins"; NXS-552): they get their records with this device's role.
+    members::own::write_account(opened)
+        .await
+        .map_err(|e| CoordinationError::Database {
+            message: e.to_string(),
+        })?;
     repositories::upsert(opened, &space, &[], &own, &name).await?;
     if let Some(edit) = plan_join(&root, space)? {
         edit.apply()?;

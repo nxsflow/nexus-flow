@@ -1,0 +1,6 @@
+# 2026-12-22 · NXS-552 · The device that creates a space or pairs a device writes the followed devices' records, in every space it holds
+
+- Decided by: coder on NXS-552
+- Why: NoCentralDB adds the account's other devices to every space a device of the account administers (its RFC 0010, "Which spaces a new device joins") but writes no `spaceMember` record, so a followed device held no role in a space created after it paired, nor in a space the pairing device held without having it open. The device that creates the space (`nxs init`, `nxs coordination create`, the move into the account) or pairs the new device (`nxs device pair`, the relay pairing, an accepted word request) writes the record right after, with its own role there, in every space of nexus-flow's model the database holds, open or not, where it holds a role itself. One device acts at each step, so two devices never write the same device's record.
+- Instead of: each device writing its own record when it opens a space (it would first hold no role there until it synced and opened it); every device writing the missing records of the others on every sync (several devices could write the same record at once).
+- Topics: spaces, members, sync
