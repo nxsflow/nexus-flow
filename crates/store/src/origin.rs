@@ -13,7 +13,7 @@ use std::fmt;
 use std::path::Path;
 use std::process::Command;
 
-use nocentraldb::{Object, Space, Value};
+use nocentraldb::{Db, Object, Space, Value};
 
 use crate::clock;
 use crate::genesis_text::utc;
@@ -149,6 +149,15 @@ pub(crate) async fn read_held(
             .find_in(space, COLLECTION, BY_CREATED_AT, Vec::new())
             .await?,
     ))
+}
+
+/// The origin of `space` in the database `db`, which need not be opened on it: how the merge reads
+/// a space of a database it opened for itself (RFC 0012, "When a second copy of the project
+/// merges").
+pub(crate) async fn read_in(db: &Db, space: &Space) -> Result<Option<Origin>, nocentraldb::Error> {
+    let query = db.index(COLLECTION, BY_CREATED_AT)?.take(1000);
+    let page = space.find(query).await?;
+    Ok(first(&page.items))
 }
 
 /// The origin among `objects`: the one created first, ties broken by the smaller object id.

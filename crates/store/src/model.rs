@@ -61,6 +61,8 @@ pub const COLLECTIONS: &[(&str, Module)] = &[
     ("spaceMember", Module::Space),
     ("spaceKind", Module::Space),
     ("spaceOrigin", Module::Space),
+    ("spaceMerge", Module::Space),
+    ("spaceMergeRecord", Module::Space),
     ("ticketsTicket", Module::Tickets),
     ("ticketsNote", Module::Tickets),
     ("ticketsWork", Module::Tickets),

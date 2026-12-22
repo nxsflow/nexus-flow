@@ -279,6 +279,9 @@ impl From<WriteError> for MemberError {
             WriteError::MoveOnly(e) => MemberError::Invalid {
                 message: e.to_string(),
             },
+            WriteError::MergeOnly(e) => MemberError::Invalid {
+                message: e.to_string(),
+            },
             WriteError::Marker(e) => MemberError::Invalid {
                 message: e.to_string(),
             },

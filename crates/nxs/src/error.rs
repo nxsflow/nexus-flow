@@ -27,9 +27,9 @@
 use nexus_flow_facade::merge_gate::GitError;
 use nexus_flow_facade::{
     CaughtUpError, ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError,
-    Error, GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MigrateError,
-    PairingError, PairingRequestsError, Problem, RecoveryError, RequestError, RootError,
-    SessionError, StatusError, SyncError, TicketError, WrongSpace,
+    Error, GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MergeError,
+    MigrateError, PairingError, PairingRequestsError, Problem, RecoveryError, RequestError,
+    RootError, SessionError, StatusError, SyncError, TicketError, WrongSpace,
 };
 
 use crate::manufaktio::KeyStoreError;
@@ -272,13 +272,7 @@ impl From<Error> for CliError {
         let kind = match &e {
             Error::DataDir(_) | Error::Session(_) => Kind::Validation,
             Error::Open(open) => open_kind(open),
-            Error::Sync(SyncError::TimedOut(_)) => Kind::Timeout,
-            Error::Sync(SyncError::NoRelay) => Kind::Validation,
-            Error::Sync(SyncError::Refused(_)) => Kind::Refused,
-            Error::Sync(SyncError::SignInRequired { .. }) => Kind::SignInRequired,
-            Error::Sync(SyncError::KeyStore { .. }) => Kind::NoKeyStore,
-            Error::Sync(SyncError::KeyStoreAccessDenied { .. }) => Kind::KeyStoreAccessDenied,
-            Error::Sync(SyncError::Open(open)) => open_kind(open),
+            Error::Sync(sync) => sync_kind(sync),
             Error::CaughtUp(CaughtUpError::TimedOut(_)) => Kind::Timeout,
             Error::CaughtUp(CaughtUpError::Open(open)) => open_kind(open),
             Error::CaughtUp(CaughtUpError::Removed { .. } | CaughtUpError::Relay { .. }) => {
@@ -300,6 +294,7 @@ impl From<Error> for CliError {
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
+            Error::Merge(merge) => merge_kind(merge),
             Error::PairingRequests(requests) => pairing_requests_kind(requests),
             Error::RelayPairing(pairing) => relay_pairing_kind(pairing),
             Error::Recovery(RecoveryError::WrongWord { .. }) => Kind::Validation,
@@ -437,6 +432,30 @@ fn relay_pairing_kind(e: &PairingError) -> Kind {
     }
 }
 
+fn sync_kind(e: &SyncError) -> Kind {
+    match e {
+        SyncError::TimedOut(_) => Kind::Timeout,
+        SyncError::NoRelay => Kind::Validation,
+        SyncError::Refused(_) => Kind::Refused,
+        SyncError::SignInRequired { .. } => Kind::SignInRequired,
+        SyncError::KeyStore { .. } => Kind::NoKeyStore,
+        SyncError::KeyStoreAccessDenied { .. } => Kind::KeyStoreAccessDenied,
+        SyncError::Open(open) => open_kind(open),
+    }
+}
+
+/// A merge that cannot run, or a space that is not one to merge into, is a `conflict`, as the
+/// setup's other stops before a move are (RFC 0012, "When a second copy of the project merges").
+fn merge_kind(e: &MergeError) -> Kind {
+    match e {
+        MergeError::Init(open) => open_kind(open),
+        MergeError::Database(_) | MergeError::Write(_) => Kind::Io,
+        MergeError::NotMergeable(_) | MergeError::Stopped => Kind::Conflict,
+        MergeError::Sync(sync) => sync_kind(sync),
+        MergeError::Member(member) => member_kind(member),
+    }
+}
+
 fn device_join_kind(e: &DeviceJoinError) -> Kind {
     match e {
         DeviceJoinError::Open(open) => open_kind(open),
@@ -464,6 +483,7 @@ fn open_kind(e: &InitError) -> Kind {
         InitError::NoSession { .. } => Kind::Validation,
         // Only the browser opens a database for pairing by name; nxs never asks for it.
         InitError::NotForPairing => Kind::Validation,
+        InitError::MergeUnfinished { .. } => Kind::Conflict,
     }
 }
 

@@ -16,9 +16,18 @@
 #      ticket and syncs it, asks whether the first device shows it after its next `nxs sync`, and
 #      writes a summary without codes or keys to paste into a report.
 #
+# With `--mode merge` (RFC 0012, "When a second copy of the project merges"; NXS-554) the clone is a
+# second copy instead: it keeps the space id nexus-flow.toml names, moves the file aside and runs
+# `nxs init`, so the clone gets a space of its own, as on a computer that started before the push.
+# It creates two tickets there, the second depending on the first, with a note on the first. Then
+# `nxs sync` pairs, asks once and merges the copy into the kept space. The script checks that
+# nexus-flow.toml names the kept space again, that both keys resolve with their dependency and note,
+# and that the space's own tickets are there too. It checks that a second `nxs sync` prints no setup
+# and copies nothing twice, and asks whether the first device shows both merged tickets.
+#
 # Usage:
 #   tests/manual/sync-another-device.sh <repository URL> [--version alpha|beta|<tag>]
-#                               [--stage staging] [--base <dir>] [--mode join]
+#                               [--stage staging] [--base <dir>] [--mode join|merge]
 #
 #   <repository URL>  what `git clone` takes: a project whose nexus-flow.toml names a space that
 #              the person's account already syncs from another device.
@@ -28,9 +37,9 @@
 #              offers it. Default: staging.
 #   --base     where the run's folder goes. Default: ~/nxs-e2e. Each run gets <base>/<run id>/
 #              with `repo/` (the clone), `data/` (its nxs data directory) and the `.envrc`.
-#   --mode     `join` (default, the only one built): the clone joins the existing space as it is.
-#              `merge`, where the clone ran `nxs init` and has tickets of its own and the two
-#              copies merge, waits on NXS-553 and NXS-554 and is refused until they land.
+#   --mode     `join` (default): the clone joins the existing space as it is.
+#              `merge`: the clone runs `nxs init` and has tickets of its own, and `nxs sync` merges
+#              that copy into the existing space once you confirm.
 #
 # Environment:
 #   NXS_E2E_RELEASES         where releases are unpacked. Default: ~/.nxs-e2e/releases.
@@ -72,7 +81,7 @@ while [ $# -gt 0 ]; do
 	--stage) stage="$2"; shift 2 ;;
 	--base) base="$2"; shift 2 ;;
 	--mode) mode="$2"; shift 2 ;;
-	-h | --help) sed -n '2,46p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,55p' "$0"; exit 0 ;;
 	-*) die "unknown argument: $1 (see --help)" ;;
 	*)
 		[ -z "$url" ] || die "one repository URL only, not also $1 (see --help)"
@@ -83,11 +92,9 @@ while [ $# -gt 0 ]; do
 done
 
 case "$mode" in
-join) ;;
-merge)
-	die "--mode merge waits on NXS-553 (a space records its repository's origin URL) and NXS-554
-  (a second copy of a project merges into the account's existing space); it is not built yet" ;;
-*) die "unknown mode: $mode (join, or merge once NXS-553 and NXS-554 land)" ;;
+join) of=5 ;;
+merge) of=7 ;;
+*) die "unknown mode: $mode (join or merge)" ;;
 esac
 [ -n "$url" ] || die "give the repository URL of a project whose space your account syncs (see --help)"
 
@@ -108,7 +115,7 @@ record() { printf '%s\n' "$*" >>"$summary"; }
 
 # --- 1. The release -------------------------------------------------------------------------
 
-say "1/5 The release"
+say "1/$of The release"
 case "$version" in
 alpha | beta)
 	tag="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" |
@@ -136,7 +143,10 @@ bin="$(cd "$releases" && pwd -P)/$tag"
 # The summary names the project by its URL without any user name or token in it.
 shown_url="$(sed -E 's#^([a-z+]+://)[^/@]*@#\1#' <<<"$url")"
 {
-	printf 'nxs sync end-to-end test: another device joins an existing account\n'
+	case "$mode" in
+	join) printf 'nxs sync end-to-end test: another device joins an existing account\n' ;;
+	merge) printf 'nxs sync end-to-end test: a second copy merges into the existing space\n' ;;
+	esac
 	printf 'run      %s\n' "$run"
 	printf 'release  %s (%s)\n' "$tag" "$asset"
 	printf 'stage    %s\n' "$stage"
@@ -164,7 +174,7 @@ step_ok "$("$bin/nxs" -V)"
 
 # --- 2. The clone ---------------------------------------------------------------------------
 
-say "2/5 The clone"
+say "2/$of The clone"
 repo="$dir/repo"
 data="$dir/data"
 mkdir -p "$data"
@@ -174,7 +184,10 @@ if git clone -q "$url" "$repo"; then step_ok "cloned $shown_url"; else
 fi
 [ -f "$repo/nexus-flow.toml" ] ||
 	die "the clone has no nexus-flow.toml: give a project whose space your account already syncs"
-step_ok "the clone has nexus-flow.toml; nxs init is not run"
+case "$mode" in
+join) step_ok "the clone has nexus-flow.toml; nxs init is not run" ;;
+merge) step_ok "the clone has nexus-flow.toml; it is moved aside before nxs init" ;;
+esac
 toml_stage="$(sed -nE 's/^[[:space:]]*stage[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/p' "$repo/nexus-flow.toml" | head -n 1)"
 if [ -n "$toml_stage" ] && [ "$toml_stage" != "$stage" ]; then
 	printf '  ! nexus-flow.toml names the stage %s, not %s: the menu preselects %s\n' \
@@ -205,9 +218,11 @@ cat <<EOF
 EOF
 ask "Go on? [y/N]" n || die "stopped before anything was signed in"
 
+if [ "$mode" = join ]; then
+
 # --- 3. nxs sync ----------------------------------------------------------------------------
 
-say "3/5 nxs sync: your part"
+say "3/$of nxs sync: your part"
 cat <<EOF
 
   1. nxs sync shows a menu: choose manufakt.io ($stage) with the arrow keys and Enter.
@@ -229,7 +244,7 @@ fi
 
 # --- 4. The space's tickets -----------------------------------------------------------------
 
-say "4/5 The space's tickets"
+say "4/$of The space's tickets"
 if in_repo nxs sync --status; then step_ok "nxs sync --status"; else step_bad "nxs sync --status"; fi
 in_repo nxs ticket next || true
 if [ -z "$synced" ]; then
@@ -279,9 +294,152 @@ if [ -n "$(git -C "$repo" status --porcelain -- nexus-flow.toml)" ]; then
 	record "note  nxs sync changed nexus-flow.toml in the clone"
 fi
 
+else
+
+# --- Mode merge: a second copy -------------------------------------------------------------
+
+space_of() { sed -nE 's/^[[:space:]]*repository[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/p' "$1" | head -n 1; }
+ticket_count() { # ticket_count <title>: how many tickets nxs ticket list shows with that title
+	in_repo nxs ticket list --json 2>/dev/null |
+		jq --arg t "$1" 'if type == "array" then map(select(.title == $t)) | length else 0 end' 2>/dev/null ||
+		printf '0'
+}
+
+say "3/$of nxs init and the copy's tickets"
+kept="$(space_of "$repo/nexus-flow.toml")"
+[ -n "$kept" ] || die "nexus-flow.toml names no repository space"
+mv "$repo/nexus-flow.toml" "$dir/nexus-flow.toml.kept"
+step_ok "kept the space id nexus-flow.toml names and moved the file aside"
+if in_repo nxs init >/dev/null; then step_ok "nxs init (the copy)"; else
+	step_bad "nxs init"
+	die "nxs init failed in the clone"
+fi
+copy="$(space_of "$repo/nexus-flow.toml")"
+if [ -n "$copy" ] && [ "$copy" != "$kept" ]; then
+	step_ok "nexus-flow.toml now names another space: the copy"
+else
+	step_bad "nexus-flow.toml names another space after nxs init"
+	die "nxs init did not create a copy of its own"
+fi
+first_title="E2E merge first $run"
+second_title="E2E merge second $run"
+first_key="$(in_repo nxs ticket create -q --title "$first_title" --type chore \
+	--description "Created by tests/manual/sync-another-device.sh in a second copy before it merged.")" ||
+	die "ticket create in the copy"
+second_key="$(in_repo nxs ticket create -q --title "$second_title" --type chore --depends-on "$first_key" \
+	--description "Depends on $first_key; created in the same copy.")" ||
+	die "ticket create in the copy"
+in_repo nxs ticket note "$first_key" "A note written in the copy before it merged." >/dev/null ||
+	die "ticket note in the copy"
+step_ok "two tickets in the copy, $second_key depending on $first_key, and a note on $first_key"
+
+say "4/$of nxs sync: your part"
+cat <<TEXT
+
+  1. nxs sync shows a menu: choose manufakt.io ($stage) with the arrow keys and Enter.
+  2. The browser opens manufakt.io. Use a browser that is ALREADY a device of your account,
+     and sign in there with your EXISTING account (join=nxs), as in mode join.
+  3. Back in this terminal, nxs says your account already has the space <org>/<repo>, that
+     this copy holds 2 tickets and 1 note of its own, and asks:
+         ? Merge this copy into <org>/<repo>? [Y/n]
+     Press Enter. nxs copies the tickets and syncs.
+
+TEXT
+ask "Ready to start nxs sync? [Y/n]" y || die "stopped before nxs sync"
+synced=yes
+if in_repo nxs sync; then step_ok "nxs sync (setup, merge)"; else
+	rc=$?
+	synced=""
+	step_bad "nxs sync (setup, merge), exit $rc"
+fi
+
+say "5/$of The merged space"
+if [ -z "$synced" ]; then
+	step_skip "the copy merged into the kept space (nxs sync did not finish)"
+else
+	# The setup's JSON would make the terminal no terminal for the menu and the question; what
+	# setup.merged says, one copy merged into the kept space, is what nexus-flow.toml names now.
+	if [ "$(space_of "$repo/nexus-flow.toml")" = "$kept" ]; then
+		step_ok "nexus-flow.toml names the kept space again"
+	else
+		step_bad "nexus-flow.toml names the kept space again"
+	fi
+	if git -C "$repo" diff -U0 -- nexus-flow.toml | grep -qE '^[-+][[:space:]]*repository'; then
+		step_bad "git diff shows no other space in nexus-flow.toml"
+	else
+		step_ok "git diff shows no other space in nexus-flow.toml"
+	fi
+	second_json="$(in_repo nxs ticket show "$second_key" --json 2>/dev/null || true)"
+	first_json="$(in_repo nxs ticket show "$first_key" --json 2>/dev/null || true)"
+	if jq -e --arg k "$first_key" '[.deps[]?.key] | index($k) != null' <<<"$second_json" >/dev/null 2>&1; then
+		step_ok "$second_key resolves and still depends on $first_key"
+	else
+		step_bad "$second_key resolves and still depends on $first_key"
+	fi
+	if jq -e '(.notes | length) >= 1' <<<"$first_json" >/dev/null 2>&1; then
+		step_ok "$first_key resolves with its note"
+	else
+		step_bad "$first_key resolves with its note"
+	fi
+	listed="$(in_repo nxs ticket list --json 2>/dev/null | jq 'if type == "array" then length else 0 end' 2>/dev/null || true)"
+	[[ "$listed" =~ ^[0-9]+$ ]] || listed=0
+	if [ "$listed" -gt 2 ]; then
+		step_ok "the space's own tickets are there too: nxs ticket list shows $listed"
+	else
+		step_bad "the space's own tickets are there too: nxs ticket list shows $listed"
+	fi
+	in_repo nxs ticket next || true
+fi
+
+say "6/$of nxs sync again"
+if [ -z "$synced" ]; then
+	step_skip "a second nxs sync copies nothing twice (nxs sync did not finish)"
+else
+	again="$(in_repo nxs sync --json 2>/dev/null || true)"
+	if jq -e '.setup == null' <<<"$again" >/dev/null 2>&1; then
+		step_ok "a second nxs sync prints no setup"
+	else
+		step_bad "a second nxs sync prints no setup"
+	fi
+	if [ "$(ticket_count "$first_title")" = 1 ] && [ "$(ticket_count "$second_title")" = 1 ]; then
+		step_ok "each merged ticket is there once"
+	else
+		step_bad "each merged ticket is there once"
+	fi
+	title="E2E another device $run"
+	key=""
+	if key="$(in_repo nxs ticket create -q --title "$title" --type chore \
+		--description "Created by tests/manual/sync-another-device.sh after the copy merged.")" &&
+		[ -n "$key" ]; then
+		step_ok "ticket created: $key $title"
+	else
+		step_bad "ticket create"
+	fi
+	if [ -n "$key" ] && in_repo nxs sync --timeout 120; then step_ok "nxs sync (the new ticket)"; else
+		step_bad "nxs sync (the new ticket)"
+	fi
+	cat <<TEXT
+
+  On the FIRST device, the one that already synced this project, run:
+
+      nxs sync
+      nxs ticket show $first_key
+      nxs ticket show $second_key
+      nxs ticket show $key
+
+TEXT
+	if ask "Does the first device show $first_key, $second_key and $key after its nxs sync? [y/n]" n; then
+		step_ok "the first device shows both merged tickets and the new one"
+	else
+		step_bad "the first device shows both merged tickets and the new one"
+	fi
+fi
+
+fi
+
 # --- 5. Sign out ----------------------------------------------------------------------------
 
-say "5/5 Sign out"
+say "$of/$of Sign out"
 if ask "Sign the test device out now (keeps the keychain free for your main nxs)? [Y/n]" y; then
 	if in_repo nxs sign-out; then step_ok "nxs sign-out"; else step_bad "nxs sign-out"; fi
 	printf '\n  Run "nxs sign-in --stage %s" in your main workspace to sign it in again.\n' "$stage"

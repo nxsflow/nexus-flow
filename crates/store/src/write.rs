@@ -19,6 +19,7 @@ use crate::opened::Opened;
 use crate::origin::{self, OriginWrite};
 use crate::space_kind::{self, SpaceKind, WrongSpace};
 use crate::space_marker::{self, Marked, MarkerWrite};
+use crate::space_merge_guard::{self, MergeOnly};
 use crate::write_once::{self, Change, WriteOnce};
 
 /// Why a write was refused or failed. A refusal writes nothing of the change.
@@ -31,6 +32,9 @@ pub enum WriteError {
     WriteOnce(WriteOnce),
     /// The collection is written only by the move from v1, and the write is not the move's.
     MoveOnly(MoveOnly),
+    /// The collection is written only by the merge of a second copy, and the write is not the
+    /// merge's.
+    MergeOnly(MergeOnly),
     /// The collection is the marker that names the space's kind, written only when the space is
     /// created.
     Marker(MarkerWrite),
@@ -50,6 +54,7 @@ impl fmt::Display for WriteError {
             WriteError::WrongSpace(e) => e.fmt(f),
             WriteError::WriteOnce(e) => e.fmt(f),
             WriteError::MoveOnly(e) => e.fmt(f),
+            WriteError::MergeOnly(e) => e.fmt(f),
             WriteError::Marker(e) => e.fmt(f),
             WriteError::Origin(e) => e.fmt(f),
             WriteError::NotOpen(space) => write!(f, "the space {space} is not open"),
@@ -82,6 +87,12 @@ impl From<MoveOnly> for WriteError {
     }
 }
 
+impl From<MergeOnly> for WriteError {
+    fn from(e: MergeOnly) -> Self {
+        WriteError::MergeOnly(e)
+    }
+}
+
 impl From<MarkerWrite> for WriteError {
     fn from(e: MarkerWrite) -> Self {
         WriteError::Marker(e)
@@ -104,8 +115,19 @@ impl From<nocentraldb::Error> for WriteError {
 pub struct Write<'t, 'm> {
     tx: &'t mut Transaction<'m>,
     kind: Option<SpaceKind>,
-    /// Whether the change is the move's, which alone writes the move's collections.
-    by_move: bool,
+    /// Whose change it is: the move's and the merge's alone write their own collections.
+    by: By,
+}
+
+/// Whose change a write is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum By {
+    /// Any caller's.
+    Anyone,
+    /// The move from v1's (RFC 0008).
+    Move,
+    /// The merge of a second copy's (RFC 0012).
+    Merge,
 }
 
 impl Write<'_, '_> {
@@ -152,7 +174,7 @@ impl Write<'_, '_> {
     /// devices", "Redacted notes"; NXS-187).
     pub fn withhold_record(&mut self, id: ObjectId) -> Result<(), WriteError> {
         self.check(migration::RECORDS)?;
-        if !self.by_move {
+        if self.by != By::Move {
             return Err(WriteError::WriteOnce(write_once::WriteOnce {
                 collection: migration::RECORDS.to_owned(),
                 change: Change::Set,
@@ -172,7 +194,8 @@ impl Write<'_, '_> {
         space_kind::check(collection, self.kind)?;
         space_marker::check(collection)?;
         origin::check(collection)?;
-        Ok(migration::check(collection, self.by_move)?)
+        space_merge_guard::check(collection, self.by == By::Merge)?;
+        Ok(migration::check(collection, self.by == By::Move)?)
     }
 
     /// The checks of a change to an existing object: its collection's kind, and that it is not
@@ -192,7 +215,7 @@ impl Opened {
     where
         F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
     {
-        self.write_by(space, false, record).await
+        self.write_by(space, By::Anyone, record).await
     }
 
     /// [`Opened::write`], as a change of the move from v1 (RFC 0008), which alone writes a
@@ -202,15 +225,21 @@ impl Opened {
     where
         F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
     {
-        self.write_by(space, true, record).await
+        self.write_by(space, By::Move, record).await
     }
 
-    async fn write_by<F>(
-        &self,
-        space: &SpaceId,
-        by_move: bool,
-        record: F,
-    ) -> Result<Written, WriteError>
+    /// [`Opened::write`], as a change of the merge of a second copy of the project (RFC 0012,
+    /// "When a second copy of the project merges"), which alone writes a `spaceMerge` or a
+    /// `spaceMergeRecord`. Only the merge calls it; every other check holds as for any write, so a
+    /// record still takes no write after its create.
+    pub async fn write_as_merge<F>(&self, space: &SpaceId, record: F) -> Result<Written, WriteError>
+    where
+        F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
+    {
+        self.write_by(space, By::Merge, record).await
+    }
+
+    async fn write_by<F>(&self, space: &SpaceId, by: By, record: F) -> Result<Written, WriteError>
     where
         F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
     {
@@ -220,7 +249,7 @@ impl Opened {
         let Some(target) = held else {
             return Err(WriteError::NotHeld(*space));
         };
-        write_to(target, self.kind(space), by_move, record).await
+        write_to(target, self.kind(space), by, record).await
     }
 
     /// [`Opened::write`] into a space the database holds that is not one of the open spaces,
@@ -239,7 +268,7 @@ impl Opened {
             Marked::Kind(kind) => Some(kind),
             Marked::None | Marked::Conflict => None,
         };
-        write_to(space, kind, false, record).await
+        write_to(space, kind, By::Anyone, record).await
     }
 }
 
@@ -247,7 +276,7 @@ impl Opened {
 async fn write_to<F>(
     target: &Space,
     kind: Option<SpaceKind>,
-    by_move: bool,
+    by: By,
     record: F,
 ) -> Result<Written, WriteError>
 where
@@ -256,7 +285,7 @@ where
     let mut refused = None;
     let written = target
         .write(|tx| {
-            let outcome = record(&mut Write { tx, kind, by_move });
+            let outcome = record(&mut Write { tx, kind, by });
             outcome.map_err(|e| {
                 refused = Some(e);
                 abort(tx)

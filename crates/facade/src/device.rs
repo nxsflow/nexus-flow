@@ -4,11 +4,14 @@
 //! pairing runs on an engine of a device of the account.
 
 use std::path::Path;
+use std::time::Duration;
 
 use nexus_flow_store::device_account;
 use nexus_flow_store::device_join::{self, DevicePaired, Joining};
 #[cfg(not(target_arch = "wasm32"))]
 use nexus_flow_store::device_join::{RelayRequest, RelayWait};
+use nexus_flow_store::origin::Origin;
+use nexus_flow_store::space_merge::{self, Candidate, Merged, Plan};
 use nexus_flow_store::space_move::{self, Moved, Own};
 
 use crate::engine::{Engine, Error, Options};
@@ -145,5 +148,88 @@ impl Engine {
         options: Options,
     ) -> Result<Moved, Error> {
         Ok(space_move::move_into_account(repository, &options.data, options.keys).await?)
+    }
+
+    /// Whether the copy of the project this device's own account holds may merge into a space of
+    /// the person's account once the device is paired, for the repository at or above
+    /// `repository` (RFC 0012, "When it runs"): the device's account holds that one space, the one
+    /// `nexus-flow.toml` names, the device is its only member, it was not moved from v1, and it has
+    /// an origin, recorded or the checkout's. Gives that origin; `None` when it may not. It opens
+    /// the database off the network and never creates one.
+    pub async fn device_may_merge_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<Option<Origin>, Error> {
+        Ok(space_merge::mergeable(repository, &options.data, options.keys).await?)
+    }
+
+    /// Syncs this device's database, just paired into the person's account beside its own, until
+    /// the account's spaces are in it and caught up, and writes the device's own records there
+    /// (RFC 0012, "The order of the setup"). The engine is the device's on the repository, whose
+    /// `nexus-flow.toml` still names the copy: that space is closed, and every space of the
+    /// database is opened in its place. Gives how many records it wrote.
+    pub async fn device_catch_up(&mut self, timeout: Option<Duration>) -> Result<usize, Error> {
+        Ok(space_merge::catch_up(&mut self.opened, timeout).await?)
+    }
+
+    /// The spaces of the person's account the copy at or above `repository` may merge into (RFC
+    /// 0012, "Which space it merges into"): same origin, created by the person's account, and the
+    /// device's role there `owner` or `developer`. Read off the network.
+    pub async fn device_merge_candidates_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<Vec<Candidate>, Error> {
+        Ok(space_merge::candidates(repository, &options.data, options.keys).await?)
+    }
+
+    /// What a merge of the copy at or above `repository` into the space `into` copies, counted
+    /// before anything is written (RFC 0012, "What the person sees and confirms").
+    pub async fn device_merge_plan_with(
+        repository: &Path,
+        options: Options,
+        into: &str,
+    ) -> Result<Plan, Error> {
+        Ok(space_merge::plan(repository, &options.data, options.keys, into).await?)
+    }
+
+    /// Merges the copy at or above `repository` into the space `into`, or carries on a merge of
+    /// it that stopped, off the network, and names `into` in `nexus-flow.toml` once the merge is
+    /// complete (RFC 0012, "What moves", "Nothing is lost if it stops"). The old database is never
+    /// written.
+    pub async fn device_merge_with(
+        repository: &Path,
+        options: Options,
+        into: &str,
+    ) -> Result<Merged, Error> {
+        Ok(space_merge::run(repository, &options.data, options.keys, into).await?)
+    }
+
+    /// The space a merge of the copy at or above `repository` went into and did not complete:
+    /// what the next `nxs sync` carries on. `None` when there is none.
+    pub async fn device_merge_unfinished_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<Option<String>, Error> {
+        Ok(space_merge::unfinished(repository, &options.data, options.keys).await?)
+    }
+
+    /// Names the account's space `into` in `nexus-flow.toml` in place of the fresh copy at or
+    /// above `repository`, of which nothing moves (RFC 0012, "When it runs").
+    pub async fn device_use_space_with(
+        repository: &Path,
+        options: Options,
+        into: &str,
+    ) -> Result<(), Error> {
+        Ok(space_merge::use_space(repository, &options.data, options.keys, into).await?)
+    }
+
+    /// Whether the copy `nexus-flow.toml` names at or above `repository` waits to be merged: the
+    /// device paired beside the database that holds it, and its database now does not hold it. The
+    /// next `nxs sync` asks again, or carries on a merge that stopped.
+    pub async fn device_merge_waiting_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<bool, Error> {
+        Ok(space_merge::waiting(repository, &options.data, options.keys).await?)
     }
 }
