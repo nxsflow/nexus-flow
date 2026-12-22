@@ -243,11 +243,12 @@ pub fn run(
             }
         }
     }
-    // A copy the setup paired beside and did not merge yet is merged before anything syncs: the
-    // person is asked again, or a merge that stopped is carried on (RFC 0012, "Nothing is lost if
-    // it stops").
+    // A copy the setup paired beside and did not merge yet is merged before the repository syncs:
+    // the account's spaces are caught up again, since the space to merge into may have reached the
+    // relay only after the setup's catch-up, then the person is asked again, or a merge that
+    // stopped is carried on (RFC 0012, "Nothing is lost if it stops").
     if set_up.is_none() && block_on(Engine::device_merge_waiting_with(dir, options.clone()))? {
-        match merge::decide(dir, &options, stdin, &mut lines)? {
+        match merge::after_pairing(dir, &host, &options, stdin, &mut lines)? {
             merge::Merge::Done(_) => {}
             merge::Merge::Cancelled => return Ok(None),
             merge::Merge::NoSpace => return Err(merge::no_space()),

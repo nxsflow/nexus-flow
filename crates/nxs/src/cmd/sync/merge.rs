@@ -43,8 +43,9 @@ pub enum Merge {
     Cancelled,
 }
 
-/// Once the device paired beside its own account: brings the account's spaces into its database,
-/// syncing through the relay of its stage, then merges the copy as [`decide`] does.
+/// Once the device paired beside its own account, and at each later `nxs sync` until the copy is
+/// merged: brings the account's spaces into its database, syncing through the relay of its stage,
+/// so a space that reached the relay late is found, then merges the copy as [`decide`] does.
 pub fn after_pairing(
     dir: &Path,
     host: &Arc<dyn Host>,
@@ -52,10 +53,13 @@ pub fn after_pairing(
     stdin: &mut dyn Read,
     lines: &mut Lines<'_>,
 ) -> Result<Merge, CliError> {
-    let (mut engine, token) = super::device_engine(dir, host, options.clone())?;
-    block_on(engine.device_catch_up(Some(connect::WAIT)))
-        .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
-    drop(engine);
+    // A merge that stopped is carried on off the network, and the repository refuses to open
+    // until it is complete; there is nothing to catch up for it.
+    if block_on(Engine::device_merge_unfinished_with(dir, options.clone()))?.is_none() {
+        let (mut engine, token) = super::device_engine(dir, host, options.clone())?;
+        block_on(engine.device_catch_up(Some(connect::WAIT)))
+            .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
+    }
     decide(dir, options, stdin, lines)
 }
 
@@ -63,7 +67,7 @@ pub fn after_pairing(
 /// that stopped, or takes the space of the same origin, asks once, and copies; a fresh copy names
 /// the account's space with no question. Without a terminal, a menu or the question stops with
 /// `terminal_required`.
-pub fn decide(
+fn decide(
     dir: &Path,
     options: &Options,
     stdin: &mut dyn Read,
