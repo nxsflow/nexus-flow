@@ -16,7 +16,9 @@
 //! relay confirmed, and no sync on that open corrects it (NoCentralDB's NXS-320). Until NXS-320 is
 //! fixed, the wait opens the database again once it is connected with nothing behind and the
 //! same changes unconfirmed for [`STUCK`] (NXS-317), also while the relay has stopped a space the
-//! member left, as every space a session's member leaves before it ends (NXS-431).
+//! member left, as every space a session's member leaves before it ends (NXS-431). A connected
+//! database that goes on without a space the wait waits for is connected again (NXS-598,
+//! [`crate::unheld`]).
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -36,6 +38,7 @@ use crate::member_select::{RunAs, SessionFiles};
 use crate::open::{DeviceKeys, InitError, Network};
 use crate::opened::{repository_on, Opened};
 use crate::token_relay::RelayError;
+use crate::unheld::{self, Unheld};
 
 /// How often a wait looks at the SDK's reports.
 pub(crate) const POLL: Duration = Duration::from_millis(100);
@@ -443,6 +446,7 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
     }
     let deadline = timeout.map(|t| Instant::now() + t);
     let mut stuck = Stuck::default();
+    let mut unheld = Unheld::default();
     loop {
         match opened.token().and_then(|t| t.lapse()) {
             Some(RelayError::SignInRequired(reason)) => {
@@ -465,6 +469,10 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
         }
         if stuck.reopen(behind.as_ref()) && opened.reopen().await? {
             stuck = Stuck::default();
+            continue;
+        }
+        if unheld.reconnect(behind.as_ref().is_some_and(unheld_space)) {
+            unheld::reconnect(opened).await;
             continue;
         }
         match behind {
@@ -559,7 +567,7 @@ impl Stuck {
 /// whose relay stopped a space this member left or was removed from (`not_member`,
 /// `removed_member`), as every space a session's member leaves before it ends is (NXS-431). Such
 /// a stop ends that space alone, and the connection goes on with the others.
-fn syncing(error: &Option<String>) -> bool {
+pub(crate) fn syncing(error: &Option<String>) -> bool {
     matches!(
         error.as_deref(),
         None | Some("not_member") | Some("removed_member")
@@ -651,6 +659,14 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
         refused: refused(opened),
         genesis: None,
     })
+}
+
+/// Whether `behind` waits for a space the database does not hold, on a connection that holds and
+/// syncs (NXS-598).
+fn unheld_space(behind: &Behind) -> bool {
+    behind.connection == "connected"
+        && syncing(&behind.error)
+        && behind.spaces.iter().any(|s| !s.held)
 }
 
 /// Whether all `behind` waits for is the relay's confirmation of this member's changes, on a

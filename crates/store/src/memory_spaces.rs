@@ -17,7 +17,8 @@ use crate::origin::{self, Origin};
 use crate::requests::repositories;
 use crate::space_kind::SpaceKind;
 use crate::space_marker::{self, Marked};
-use crate::sync::{connection, Behind, SpaceBehind, POLL};
+use crate::sync::{connection, syncing, Behind, SpaceBehind, POLL};
+use crate::unheld::{self, Unheld};
 
 /// A space [`listed`] gives: its id, its kind, and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,13 +113,15 @@ pub async fn read_from(opened: &mut Opened, space: SpaceId) -> Result<(), InitEr
 /// Syncs `opened` until every space it holds that a page reads is caught up with the relay: once
 /// it is connected, so the relay told it every space of the member, no space is still being
 /// joined, and none of them is behind. A space the member was removed from is no longer waited
-/// for. With `timeout`, a wait that outlasts it fails with the spaces still behind.
+/// for. A connection that goes on without a space it is joining is connected again (NXS-598,
+/// [`crate::unheld`]). With `timeout`, a wait that outlasts it fails with the spaces still behind.
 pub async fn all_caught_up(
     opened: &mut Opened,
     timeout: Option<Duration>,
 ) -> Result<(), CaughtUpError> {
     opened.db().sync().resume().await;
     let deadline = timeout.map(|t| Instant::now() + t);
+    let mut unheld = Unheld::default();
     loop {
         let sync = opened.db().sync().current();
         relay_failed(opened, &sync)?;
@@ -162,8 +165,14 @@ pub async fn all_caught_up(
                 });
             }
         }
-        if sync.connection == Connection::Connected && behind.is_empty() {
+        let connected = sync.connection == Connection::Connected;
+        if connected && behind.is_empty() {
             return Ok(());
+        }
+        let waiting = connected && syncing(&sync.error) && behind.iter().any(|s| !s.held);
+        if unheld.reconnect(waiting) {
+            unheld::reconnect(opened).await;
+            continue;
         }
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(CaughtUpError::TimedOut(Behind {
