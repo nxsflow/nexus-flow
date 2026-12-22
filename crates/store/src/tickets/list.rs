@@ -31,11 +31,11 @@ use super::keys::{self, TICKETS};
 use super::lanes::{self, Lane, Row};
 use super::notes;
 use super::pages::{self, Cut};
+use super::reading::Reading;
 use super::show::{linked_keys, BY_UPDATED_AT};
 use super::summary::{by_key, links, strings, summary, text};
 use super::time;
 use super::{Edge, NextPage, Ticket, TicketError, TicketQuery};
-use crate::derived::on_main::Main;
 use crate::goals::refs as goals;
 use crate::id::SpaceId;
 use crate::members::{self, OWNER};
@@ -79,7 +79,7 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
         Some(text) => Some(keys::resolve(opened, &space, text).await?),
         None => None,
     };
-    let main = Main::of(opened);
+    let reading = Reading::of(opened);
     let members = members::list(opened).await?;
     let owners: Vec<String> = members
         .iter()
@@ -105,9 +105,10 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
     .into_iter()
     .filter(|object| !object.deleted())
     .collect();
+    reading.hold(&objects);
     let every: Vec<&Object> = objects.iter().collect();
     let mut focuses = match &order {
-        Some(order) => Some(focus::walked(opened, &space, &every, &main, order).await?),
+        Some(order) => Some(focus::walked(opened, &space, &every, &reading, order).await?),
         None => None,
     };
     if query.focus && focuses.is_none() {
@@ -126,7 +127,7 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
             Some(cited) => links(object, "mentions")?.contains(&cited),
             None => true,
         };
-        let mut read = summary(opened, &space, object, &main, &members, now).await?;
+        let mut read = summary(opened, &space, object, &reading, &members, now).await?;
         if query.details {
             let ticket = &mut read.ticket;
             ticket.description = text(object, "description")?.unwrap_or_default();

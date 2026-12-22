@@ -9,15 +9,17 @@ use nocentraldb::{Object, ObjectId, Value};
 
 use crate::id::SpaceId;
 use crate::opened::Opened;
-use crate::tickets::keys::TICKETS;
+use crate::tickets::reading::Reading;
 use crate::tickets::TicketError;
 
 /// Whether the stored ticket `object` of `space` is in a dependency cycle. A dependency that is
-/// not in the local copy, such as a deleted one, ends the walk there.
+/// not in the local copy, such as a deleted one, ends the walk there. The tickets the walk
+/// reaches are read through `reading`, so a read that walks from every ticket reads each once.
 pub(crate) async fn in_cycle(
     opened: &Opened,
     space: &SpaceId,
     object: &Object,
+    reading: &Reading,
 ) -> Result<bool, TicketError> {
     let start = object.id();
     let mut seen = BTreeSet::new();
@@ -29,7 +31,7 @@ pub(crate) async fn in_cycle(
         if !seen.insert(id) {
             continue;
         }
-        if let Some(dep) = opened.get(space, TICKETS, id).await? {
+        if let Some(dep) = reading.ticket(opened, space, id).await? {
             next.extend(depends_on(&dep)?);
         }
     }
