@@ -171,6 +171,7 @@ impl Write<'_, '_> {
     fn check(&self, collection: &str) -> Result<(), WriteError> {
         space_kind::check(collection, self.kind)?;
         space_marker::check(collection)?;
+        origin::check(collection)?;
         Ok(migration::check(collection, self.by_move)?)
     }
 
