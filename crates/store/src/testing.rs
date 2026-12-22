@@ -4,7 +4,8 @@
 //! admin of its space, and a space whose every ticket tag is held. Only the store may name the SDK
 //! (NEX-89), so these live here.
 //!
-//! [`relay`] starts NoCentralDB's in-process test relay, for the tests that sync through `nxs`.
+//! [`relay`] starts NoCentralDB's in-process test relay, for the tests that sync through `nxs`,
+//! and [`valve`] holds what a member sends it while the relay's messages pass.
 //!
 //! Every database here lives in a folder the caller names, with its keys in a file there: a test
 //! machine has no key store.
@@ -28,6 +29,8 @@ pub mod pairing;
 #[cfg(feature = "test-support")]
 pub mod relay;
 pub mod status;
+#[cfg(feature = "test-support")]
+pub mod valve;
 #[cfg(any(test, feature = "test-support"))]
 pub mod work;
 
