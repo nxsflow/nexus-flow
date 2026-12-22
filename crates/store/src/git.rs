@@ -176,6 +176,8 @@ impl Git {
 /// Runs git in `dir`, with messages in English, no prompt, no optional lock and no lazy fetch;
 /// `None` when git cannot be started.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<Output> {
+    #[cfg(any(test, feature = "test-support"))]
+    crate::testing::work::git();
     Command::new("git")
         .arg("-C")
         .arg(dir)

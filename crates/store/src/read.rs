@@ -21,7 +21,11 @@ impl Opened {
         id: ObjectId,
     ) -> Result<Option<Object>, nocentraldb::Error> {
         let object = match self.spaces().iter().find(|(open, _)| open == space) {
-            Some((_, Some(held))) => held.get(collection, id).await?,
+            Some((_, Some(held))) => {
+                #[cfg(any(test, feature = "test-support"))]
+                crate::testing::work::read();
+                held.get(collection, id).await?
+            }
             _ => None,
         };
         #[cfg(test)]
@@ -55,9 +59,13 @@ impl Opened {
         equal: Vec<Value>,
     ) -> Result<Vec<Object>, nocentraldb::Error> {
         let query = self.db().index(collection, index)?.equal(equal).take(PAGE);
+        #[cfg(any(test, feature = "test-support"))]
+        crate::testing::work::read();
         let mut page = held.find(query.clone()).await?;
         let mut objects = std::mem::take(&mut page.items);
         while let (true, Some(cursor)) = (page.has_more, page.cursor.take()) {
+            #[cfg(any(test, feature = "test-support"))]
+            crate::testing::work::read();
             page = held.find(query.clone().after(cursor)).await?;
             objects.append(&mut page.items);
         }
