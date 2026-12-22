@@ -42,6 +42,7 @@ use serde::Serialize;
 
 use super::lines::Lines;
 use super::menu::{keys, Menu, Step};
+use super::merge::{self, Merge, MergedSpace};
 use super::stop::Held;
 use crate::block_on::block_on;
 use crate::cmd::sign_in::{self, SignedIn};
@@ -63,6 +64,9 @@ pub struct Setup {
     way: &'static str,
     /// The spaces created again under the person's account; empty when none.
     rehomed: Vec<serde_json::Value>,
+    /// The copies merged into a space the account already held, with what moved; every count 0
+    /// for a fresh copy that names the account's space. Empty when none.
+    merged: Vec<MergedSpace>,
     /// Whether the setup wrote `[sync] stage` into `nexus-flow.toml`.
     stage_written: bool,
 }
@@ -104,6 +108,9 @@ pub fn run(
     }
     lines.done(&format!("Sync through {}", Menu::endpoint(&stage.name)));
     let own = block_on(Engine::device_own_with(dir, options.clone()))?;
+    // A copy that may merge into a space of the person's account pairs first and is merged once
+    // the person confirms, instead of stopping before leg 2 (RFC 0012, "The order of the setup").
+    let may_merge = block_on(Engine::device_may_merge_with(dir, options.clone()))?.is_some();
     let (signed_in, callback, run) = sign_in_with(
         host,
         options,
@@ -120,8 +127,10 @@ pub fn run(
     }
     let stage_written = write_repository_stage(dir, &signed_in.stage)?;
     let mut rehomed = Vec::new();
+    let mut merged = Vec::new();
+    let mut cancelled = false;
     let (joined, identity, way) = match (signed_in.account, &signed_in.account_identity) {
-        ("pair", _) if signed_in.left_behind && !still_fresh(dir, options, own)? => {
+        ("pair", _) if signed_in.left_behind && !may_merge && !still_fresh(dir, options, own)? => {
             callback.page("Setting up sync did not finish. You can close this tab.");
             return Err(CliError {
                 kind: Kind::Conflict,
@@ -133,6 +142,10 @@ pub fn run(
             let joining = Joins {
                 beside: signed_in.left_behind,
                 moved: &mut rehomed,
+                merge: may_merge,
+                fresh: own == Own::Fresh,
+                merged: &mut merged,
+                cancelled: &mut cancelled,
             };
             let leg = Leg {
                 dir,
@@ -150,6 +163,9 @@ pub fn run(
             (joined, identity, "browser")
         }
     };
+    if cancelled {
+        return Ok(None);
+    }
     // The spaces moved into the person's account (NXS-538), each with a line of its own.
     for space in &rehomed {
         lines.done(&format!("Space {} moved into your account", space.name));
@@ -173,6 +189,7 @@ pub fn run(
         joined,
         way,
         rehomed,
+        merged,
         stage_written,
     }))
 }
@@ -290,10 +307,16 @@ fn still_fresh(dir: &Path, options: &Options, own: Own) -> Result<bool, CliError
 
 /// How `nxs` joins the person's account: in its own database, or `beside` the account the device
 /// holds, whose fresh repository space then moves into the person's account and is added to
-/// `moved`.
+/// `moved`. A copy that may `merge` is merged into the account's space of its origin instead and
+/// added to `merged`, or, `fresh`, moves when the account holds none; `cancelled` once the person
+/// answered no.
 struct Joins<'a> {
     beside: bool,
     moved: &'a mut Vec<MovedSpace>,
+    merge: bool,
+    fresh: bool,
+    merged: &'a mut Vec<MergedSpace>,
+    cancelled: &'a mut bool,
 }
 
 /// What every step of leg 2 runs in: the repository, the host, the device, the stage and the run.
@@ -399,7 +422,7 @@ fn nxs_joins(
     };
     drop(engine);
     lines.done("This machine is a device of your account");
-    let records = joined_records(dir, host, options, joins);
+    let records = joined_records(dir, host, options, joins, stdin, lines);
     let (request, browser) = match (request, browser) {
         (Some(request), Some(browser)) => (request, browser),
         _ => return records.map(|()| ("nxs", identity, way)),
@@ -488,8 +511,27 @@ fn joined_records(
     host: &Arc<dyn Host>,
     options: &Options,
     joins: Joins<'_>,
+    stdin: &mut dyn Read,
+    lines: &mut Lines<'_>,
 ) -> Result<(), CliError> {
-    if joins.beside {
+    let mut moves = joins.beside;
+    if joins.beside && joins.merge {
+        // The account's spaces are seen only once the device is in the account: they come in
+        // before the copy looks for the space to merge into (RFC 0012, "The order of the setup").
+        match merge::after_pairing(dir, host, options, stdin, lines)? {
+            Merge::Done(merged) => {
+                joins.merged.push(merged);
+                moves = false;
+            }
+            Merge::Cancelled => {
+                *joins.cancelled = true;
+                return Ok(());
+            }
+            Merge::NoSpace if joins.fresh => {}
+            Merge::NoSpace => return Err(merge::no_space()),
+        }
+    }
+    if moves {
         // `nexus-flow.toml` names the old space until it moves, which the database paired beside
         // the old one does not hold, so the space moves before the first sync waits for it.
         let moved = block_on(Engine::device_move_space_with(dir, options.clone()))?;
@@ -503,7 +545,7 @@ fn joined_records(
     drop(engine);
     let (engine, _) = super::device_engine(dir, host, options.clone())?;
     block_on(engine.device_write_own_records())?;
-    if joins.beside {
+    if moves {
         // NoCentralDB added the account's other devices to the space created again once the
         // device synced; their records are written with the device's role (NXS-275).
         block_on(engine.device_write_account_records())?;

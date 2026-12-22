@@ -222,4 +222,14 @@ impl Engine {
     ) -> Result<(), Error> {
         Ok(space_merge::use_space(repository, &options.data, options.keys, into).await?)
     }
+
+    /// Whether the copy `nexus-flow.toml` names at or above `repository` waits to be merged: the
+    /// device paired beside the database that holds it, and its database now does not hold it. The
+    /// next `nxs sync` asks again, or carries on a merge that stopped.
+    pub async fn device_merge_waiting_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<bool, Error> {
+        Ok(space_merge::waiting(repository, &options.data, options.keys).await?)
+    }
 }

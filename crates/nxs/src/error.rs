@@ -483,6 +483,7 @@ fn open_kind(e: &InitError) -> Kind {
         InitError::NoSession { .. } => Kind::Validation,
         // Only the browser opens a database for pairing by name; nxs never asks for it.
         InitError::NotForPairing => Kind::Validation,
+        InitError::MergeUnfinished { .. } => Kind::Conflict,
     }
 }
 

@@ -109,6 +109,9 @@ pub enum InitError {
     /// (NXS-579): it is reopened with the opener that made it, since opened for pairing it would
     /// create no account space when it first pairs another device. Nothing was changed.
     NotForPairing,
+    /// `nexus-flow.toml` names the copy `space`, whose merge into the account's space `into` did
+    /// not complete (RFC 0012, "Nothing is lost if it stops"): `nxs sync` carries it on first.
+    MergeUnfinished { space: String, into: String },
 }
 
 /// Why a database's storage could not be used (NXS-522), from NoCentralDB's error code.
@@ -182,6 +185,10 @@ impl fmt::Display for InitError {
             ),
             InitError::NotForPairing => f.write_str(
                 "this database created or recovered its account, so it is not opened for pairing: reopen it with the opener that made it",
+            ),
+            InitError::MergeUnfinished { space, into } => write!(
+                f,
+                "nexus-flow.toml names the space {space}, whose merge into your account's space {into} did not complete: run nxs sync to carry it on"
             ),
         }
     }

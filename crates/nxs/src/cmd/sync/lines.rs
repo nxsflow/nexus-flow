@@ -58,6 +58,8 @@ pub struct Lines<'a> {
     raw: Option<Raw>,
     /// Ctrl-C, while the setup holds it.
     stop: Arc<Stop>,
+    /// Keys read from stdin that no question took yet, the next one last.
+    typed: Vec<Key>,
 }
 
 impl<'a> Lines<'a> {
@@ -75,6 +77,7 @@ impl<'a> Lines<'a> {
             keys: None,
             raw: None,
             stop: Arc::default(),
+            typed: Vec::new(),
         }
     }
 
@@ -202,6 +205,50 @@ impl<'a> Lines<'a> {
         if let Some(text) = waiting {
             self.write(&format!("{} {text}", FRAMES[0]));
             self.waiting = Some(text);
+        }
+    }
+
+    /// Asks `question` on a line that stays open for the answer.
+    pub fn ask(&mut self, question: &str) {
+        self.clear();
+        self.write(&format!("? {question} "));
+    }
+
+    /// Ends the line of a question with what the person `answered`.
+    pub fn answered(&mut self, answered: &str) {
+        self.write(&format!("{answered}\n"));
+    }
+
+    /// The next key the person presses: from the thread that reads them once one runs, else from
+    /// `stdin`, in raw mode in the process's own terminal. `None` once the input ends.
+    pub fn key(&mut self, stdin: &mut dyn Read) -> Option<Key> {
+        self.clear();
+        if let Some(key) = self.typed.pop() {
+            return Some(key);
+        }
+        if let Some(keys) = &self.keys {
+            return keys.recv().ok();
+        }
+        let _raw = match self.raw.is_none() {
+            true => self.raw(),
+            false => None,
+        };
+        let mut bytes = [0u8; 64];
+        loop {
+            match stdin.read(&mut bytes) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Ok(0) | Err(_) => return None,
+                Ok(n) => {
+                    let mut typed = keys(&bytes[..n]);
+                    if typed.is_empty() {
+                        continue;
+                    }
+                    typed.reverse();
+                    let key = typed.pop();
+                    self.typed = typed;
+                    return key;
+                }
+            }
         }
     }
 

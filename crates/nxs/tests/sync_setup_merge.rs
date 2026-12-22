@@ -105,7 +105,7 @@ fn titles(second: &Second) -> Vec<String> {
     let listed = second.nxs(&["ticket", "list", "--json"]);
     assert_eq!(listed.code, 0, "{}", stdout(&listed));
     let printed = json(&listed);
-    let items = printed["items"].as_array().cloned().unwrap_or_default();
+    let items = printed.as_array().cloned().expect("a list of tickets");
     let mut titles: Vec<String> = items
         .iter()
         .map(|t| t["title"].as_str().unwrap().to_owned())

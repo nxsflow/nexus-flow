@@ -1115,6 +1115,15 @@ pub async fn unfinished(
         return Ok(None);
     }
     let db = open_db(data, keys, None).await?;
+    Ok(stopped_into(&db, &named).await?)
+}
+
+/// The space of `db` that holds a merge of the copy `named`, when `db` does not hold `named`
+/// itself: where a merge that did not complete went. `None` when there is none.
+pub(crate) async fn stopped_into(
+    db: &Db,
+    named: &str,
+) -> Result<Option<String>, nocentraldb::Error> {
     let mut ids = Vec::new();
     for info in db.spaces().list().await? {
         if info.id.to_string() == named {
@@ -1128,20 +1137,49 @@ pub async fn unfinished(
         let Ok(space) = db.spaces().get(id).await else {
             continue;
         };
-        if !is_repository(&db, &space).await? {
+        if !is_repository(db, &space).await? {
             continue;
         }
-        let merges = all(
-            &db,
-            &space,
-            MERGE,
-            "byFrom",
-            vec![Value::from(named.as_str())],
-        )
-        .await?;
+        let merges = all(db, &space, MERGE, "byFrom", vec![Value::from(named)]).await?;
         if !merges.is_empty() {
             return Ok(Some(id.to_string()));
         }
     }
     Ok(None)
+}
+
+/// Whether the copy `nexus-flow.toml` names at or above `dir` waits to be merged: the device
+/// paired beside the database that holds it, and the database it is in now does not hold it
+/// (RFC 0012, "The order of the setup"). The next `nxs sync` asks again, or carries on a merge
+/// that stopped. Both databases are opened off the network.
+pub async fn waiting(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<bool, MergeError> {
+    let Ok(root) = RepoRoot::find(dir) else {
+        return Ok(false);
+    };
+    let named = Config::read(&root)?.repository;
+    let Some(old) = left_behind(data) else {
+        return Ok(false);
+    };
+    if !data.device().exists() || !old.exists() {
+        return Ok(false);
+    }
+    let db = open_db(data, keys.clone(), None).await?;
+    if db
+        .spaces()
+        .list()
+        .await?
+        .iter()
+        .any(|info| info.id.to_string() == named)
+    {
+        return Ok(false);
+    }
+    drop(db);
+    let copy = open_device_at(keys, &old).await?;
+    let held = copy
+        .spaces()
+        .list()
+        .await?
+        .iter()
+        .any(|info| info.id.to_string() == named);
+    Ok(held)
 }

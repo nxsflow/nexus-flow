@@ -418,11 +418,24 @@ async fn on_repository(
     kinds: Vec<(SpaceId, SpaceKind)>,
 ) -> Result<Opened, InitError> {
     let ids = kinds.iter().map(|&(id, _)| id).collect();
+    let named = config.repository.clone();
     let checkout = Checkout {
         path: root.path().to_path_buf(),
         base: config.base,
     };
-    open(member, ids, kinds, Some(checkout)).await
+    let opened = open(member, ids, kinds, Some(checkout)).await?;
+    // A copy whose merge stopped is named until the merge completes, and the database does not
+    // hold it: nothing reads or writes before `nxs sync` carried the merge on (RFC 0012, "Nothing
+    // is lost if it stops").
+    let unheld = named
+        .parse::<SpaceId>()
+        .is_ok_and(|id| opened.held(&id) == Some(false));
+    if unheld {
+        if let Some(into) = crate::space_merge::stopped_into(opened.db(), &named).await? {
+            return Err(InitError::MergeUnfinished { space: named, into });
+        }
+    }
+    Ok(opened)
 }
 
 /// The browser's database `db` (`crate::memory`), in memory or on OPFS, syncing through `token`,

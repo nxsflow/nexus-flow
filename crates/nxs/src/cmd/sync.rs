@@ -43,6 +43,7 @@ use crate::output::{Format, Render, Style};
 
 mod lines;
 mod menu;
+mod merge;
 mod pretty;
 mod raw;
 mod setup;
@@ -240,6 +241,16 @@ pub fn run(
             if named != stage.name {
                 return Err(setup::other_stage(&stage.name, &named));
             }
+        }
+    }
+    // A copy the setup paired beside and did not merge yet is merged before anything syncs: the
+    // person is asked again, or a merge that stopped is carried on (RFC 0012, "Nothing is lost if
+    // it stops").
+    if set_up.is_none() && block_on(Engine::device_merge_waiting_with(dir, options.clone()))? {
+        match merge::decide(dir, &options, stdin, &mut lines)? {
+            merge::Merge::Done(_) => {}
+            merge::Merge::Cancelled => return Ok(None),
+            merge::Merge::NoSpace => return Err(merge::no_space()),
         }
     }
     if set_up.is_some() {
