@@ -23,6 +23,7 @@ pub mod authors;
 #[cfg(feature = "test-support")]
 pub mod gate;
 pub mod genesis;
+pub mod merge;
 #[cfg(feature = "test-support")]
 pub mod pairing;
 #[cfg(feature = "test-support")]
