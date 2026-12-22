@@ -231,11 +231,9 @@ pub async fn record(opened: &Opened) -> Result<bool, OriginError> {
     let Some(me) = me.map(|m| m.id.to_string()) else {
         return Ok(false);
     };
-    let writer = members.iter().any(|m| {
-        m.member == me
-            && m.kind == MemberKind::Device
-            && m.role.as_deref().is_some_and(|r| WRITERS.contains(&r))
-    });
+    let writer = members
+        .iter()
+        .any(|m| m.member == me && may_write(m.kind, m.role.as_deref()));
     if !writer {
         return Ok(false);
     }
@@ -244,6 +242,14 @@ pub async fn record(opened: &Opened) -> Result<bool, OriginError> {
     };
     write(space, &origin).await?;
     Ok(true)
+}
+
+/// Whether a member of kind `kind` whose role record in the repository space reads `role` writes
+/// the origin at sync (RFC 0012, "Who writes it"): a device of the person's own, with role `owner`
+/// or `developer`. pm, a role session, the migration member and an app never do: a session's or
+/// pm's checkout can name a proxy of its environment, and the first origin written stays.
+pub fn may_write(kind: MemberKind, role: Option<&str>) -> bool {
+    kind == MemberKind::Device && role.is_some_and(|r| WRITERS.contains(&r))
 }
 
 /// Creates the origin object in `space`, with this database's member as its author.
