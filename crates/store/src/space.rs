@@ -139,7 +139,7 @@ pub async fn init(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<InitRe
                     message: e.to_string(),
                 })?;
             origin::write_at_init(&opened, &id, root.path()).await?;
-            write_account(&opened).await?;
+            write_account(&opened, &id).await?;
             let space = space.id().to_string();
             Config::new(&space).write_new(root.path())?;
             (space, true)
@@ -158,8 +158,8 @@ pub async fn init(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<InitRe
 /// Writes, in the space just created, the records of the account's other devices NoCentralDB
 /// added to it (its RFC 0010, "Which spaces a new device joins"; NXS-552), with the role the
 /// creating device holds there.
-pub(crate) async fn write_account(opened: &opened::Opened) -> Result<(), InitError> {
-    members::own::write_account(opened)
+pub(crate) async fn write_account(opened: &opened::Opened, id: &SpaceId) -> Result<(), InitError> {
+    members::own::write_account_in(opened, id)
         .await
         .map(drop)
         .map_err(|e| InitError::Database {

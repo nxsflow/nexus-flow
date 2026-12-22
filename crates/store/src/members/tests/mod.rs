@@ -3,6 +3,7 @@
 //! `test-support`, which an integration test could only enable through a dependency on the store
 //! itself.
 
+mod account;
 mod add;
 mod fingerprint;
 mod list;

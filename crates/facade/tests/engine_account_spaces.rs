@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use common::{block_on, options, scratch};
 use nexus_flow_facade::{init_with, set_relay, Engine, NewTicket, Options, SpaceId, TicketQuery};
+use nexus_flow_store::testing::records_per_member;
 use nexus_flow_store::testing::relay::Relay;
 
 const WAIT: Option<Duration> = Some(Duration::from_secs(30));
@@ -172,4 +173,42 @@ fn a_device_paired_later_finds_every_space_on_its_first_sync() {
     }
     reads(&mut second, beta, "beta", &member);
     reads(&mut second, gamma, "gamma", &member);
+}
+
+#[test]
+fn both_devices_writing_leave_one_record_per_member() {
+    let account = Account::new("account-spaces-one-record");
+    account.pair_second();
+    drop(account.second_caught_up());
+    account.create_on_first("beta");
+    drop(account.second_caught_up());
+
+    // The second device works in its own clone of beta, runs the setup's step that writes the
+    // account's records, creates a space of its own, and syncs.
+    let clone = account.base.join("beta-second");
+    fs::create_dir_all(&clone).unwrap();
+    fs::copy(
+        account.base.join("beta/nexus-flow.toml"),
+        clone.join("nexus-flow.toml"),
+    )
+    .unwrap();
+    let mut second = block_on(Engine::open_with(&clone, account.second.clone())).unwrap();
+    block_on(second.sync(WAIT)).unwrap();
+    assert_eq!(block_on(second.device_write_account_records()).unwrap(), 0);
+    drop(second);
+    let gamma = account.base.join("gamma");
+    fs::create_dir_all(&gamma).unwrap();
+    block_on(init_with(&gamma, account.second.clone())).unwrap();
+    for repo in [&clone, &gamma] {
+        let mut engine = block_on(Engine::open_with(repo, account.second.clone())).unwrap();
+        block_on(engine.sync(WAIT)).unwrap();
+    }
+
+    let beta = account.base.join("beta");
+    account.sync_first(&beta);
+    let counted = |repo: &Path, setup: &Options| {
+        block_on(records_per_member(repo, &setup.data, setup.keys.clone()))
+    };
+    assert_eq!(counted(&beta, &account.first), vec![1, 1]);
+    assert_eq!(counted(&clone, &account.second), vec![1, 1]);
 }

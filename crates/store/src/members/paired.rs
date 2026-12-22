@@ -6,7 +6,7 @@
 //! tag in every space, as `nxs member add` gives one (RFC 0002, "Ticket ids"). A pairing device
 //! without a record of its own gives the role `owner`, the role of the owner's devices. In the
 //! spaces the database holds but the engine has not open, it writes the record where it holds a
-//! role itself, with that role (`super::own::write_account`; NXS-552).
+//! role itself, with that role (`super::own::write_account_for`; NXS-552).
 
 use nocentraldb::{MemberId, Space};
 
@@ -29,10 +29,12 @@ pub(crate) async fn before(opened: &Opened) -> Result<Vec<Vec<MemberId>>, Member
 }
 
 /// Writes the record of the member each held space gained since `before`, and returns that
-/// member, or `None` when no held space gained one.
+/// member, or `None` when no held space gained one. Then writes the record of `paired`, the device
+/// just paired, in the spaces the database holds that are not open.
 pub(crate) async fn write(
     opened: &Opened,
     before: &[Vec<MemberId>],
+    paired: MemberId,
 ) -> Result<Option<MemberId>, MemberError> {
     let mut given: Option<Tag> = None;
     let mut gained = None;
@@ -54,7 +56,7 @@ pub(crate) async fn write(
     }
     // NoCentralDB added the device to every space this device administers, open or not; the
     // spaces this engine does not have open get its record with this device's role there.
-    super::own::write_account(opened).await?;
+    super::own::write_account_for(opened, paired).await?;
     Ok(gained)
 }
 
