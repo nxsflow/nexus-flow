@@ -22,6 +22,7 @@ pub use copy::copy;
 pub use error::GenesisTextError;
 pub use read::read;
 pub use source::PATH;
+pub(crate) use source::utc;
 
 /// The collection that holds GENESIS in the repository space.
 pub(crate) const COLLECTION: &str = "genesisText";

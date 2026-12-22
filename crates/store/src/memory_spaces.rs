@@ -13,7 +13,7 @@ use crate::id::SpaceId;
 use crate::memory::{relay_failed, CaughtUpError};
 use crate::open::InitError;
 use crate::opened::Opened;
-use crate::origin::Origin;
+use crate::origin::{self, Origin};
 use crate::requests::repositories;
 use crate::space_kind::SpaceKind;
 use crate::space_marker::{self, Marked};
@@ -72,9 +72,17 @@ pub async fn listed(opened: &Opened) -> Result<Vec<Listed>, InitError> {
             );
         }
     }
+    let mut origins = Vec::with_capacity(held.len());
+    for (_, space, kind) in &held {
+        origins.push(match kind {
+            Some(SpaceKind::Repository) => origin::read_held(opened, space).await?,
+            _ => None,
+        });
+    }
     Ok(held
         .into_iter()
-        .map(|(space, _, kind)| {
+        .zip(origins)
+        .map(|((space, _, kind), origin)| {
             let name = match kind {
                 Some(SpaceKind::Repository) => {
                     let id = space.to_string();
@@ -86,7 +94,7 @@ pub async fn listed(opened: &Opened) -> Result<Vec<Listed>, InitError> {
                 space,
                 kind,
                 name,
-                origin: None,
+                origin,
             }
         })
         .collect())

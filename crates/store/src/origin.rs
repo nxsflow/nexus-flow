@@ -1,6 +1,35 @@
 //! The repository's origin in the space (RFC 0012, "The repository's origin in the space"): the
 //! git remote `origin`, cut into host, org and repo. Only the parts are kept, never the URL, which
 //! can carry a token.
+//!
+//! One `spaceOrigin` object per repository space, written once: by `nxs init` when it creates the
+//! space ([`write_at_init`]), and by a device's sync into a space that holds none yet ([`record`]).
+//! Only the store writes it, with the SDK's own write: [`check`] refuses every write of it through
+//! `Opened::write`, as for the kind marker. A space's origin is the object created first, ties
+//! broken by the smaller object id, and an object with a part that is empty or missing reads as no
+//! origin.
+
+use std::fmt;
+use std::path::Path;
+use std::process::Command;
+
+use nocentraldb::{Object, Space, Value};
+
+use crate::clock;
+use crate::genesis_text::utc;
+use crate::id::SpaceId;
+use crate::members::{list_in, MemberKind};
+use crate::opened::Opened;
+
+/// The collection that holds the repository's origin.
+pub const COLLECTION: &str = "spaceOrigin";
+
+/// The index that finds a space's origin.
+const BY_CREATED_AT: &str = "byCreatedAt";
+
+/// The roles whose device writes the origin: the person's own devices, never pm, a role session,
+/// the migration member or an app (RFC 0012, "Who writes it").
+const WRITERS: [&str; 2] = ["owner", "developer"];
 
 /// A repository's origin, as the space keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,3 +109,195 @@ impl Origin {
         format!("{}/{}/{}", self.host, self.org, self.repo).to_lowercase()
     }
 }
+
+/// The origin the git remote `origin` of the checkout at `root` gives, as git resolves it,
+/// `url.<base>.insteadOf` included; `None` without git, without that remote, or for a URL
+/// [`Origin::parse`] gives none for.
+pub fn of_checkout(root: &Path) -> Option<Origin> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["remote", "get-url", "--end-of-options", "origin"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Origin::parse(String::from_utf8_lossy(&output.stdout).trim())
+}
+
+/// The origin of the repository space, the first open space, from the local copy; `None` when the
+/// space holds none, or the database holds none of the space yet.
+pub async fn read(opened: &Opened) -> Result<Option<Origin>, nocentraldb::Error> {
+    let Some((id, Some(_))) = opened.spaces().first() else {
+        return Ok(None);
+    };
+    Ok(first(&opened.find(id, COLLECTION, BY_CREATED_AT, Vec::new()).await?))
+}
+
+/// The origin of the held space `space`, whether or not it is open.
+pub(crate) async fn read_held(
+    opened: &Opened,
+    space: &Space,
+) -> Result<Option<Origin>, nocentraldb::Error> {
+    Ok(first(
+        &opened
+            .find_in(space, COLLECTION, BY_CREATED_AT, Vec::new())
+            .await?,
+    ))
+}
+
+/// The origin among `objects`: the one created first, ties broken by the smaller object id.
+fn first(objects: &[Object]) -> Option<Origin> {
+    objects
+        .iter()
+        .filter(|o| !o.deleted())
+        .min_by_key(|o| (field(o, "createdAt").unwrap_or_default(), o.id().to_string()))
+        .and_then(|o| {
+            Some(Origin {
+                host: field(o, "host")?,
+                org: field(o, "org")?,
+                repo: field(o, "repo")?,
+            })
+        })
+}
+
+/// The field `name` of `object`, when it holds a string that is not empty.
+fn field(object: &Object, name: &str) -> Option<String> {
+    object
+        .get::<&str>(name)
+        .ok()
+        .flatten()
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+/// Writes the origin of the checkout at `root` into `space`, which `nxs init` just created;
+/// `false` when the checkout has no origin.
+pub(crate) async fn write_at_init(
+    opened: &Opened,
+    space: &SpaceId,
+    root: &Path,
+) -> Result<bool, nocentraldb::Error> {
+    let Some(origin) = of_checkout(root) else {
+        return Ok(false);
+    };
+    let Some(held) = opened
+        .spaces()
+        .iter()
+        .find(|(id, _)| id == space)
+        .and_then(|(_, held)| held.as_ref())
+    else {
+        return Ok(false);
+    };
+    write(held, &origin).await?;
+    Ok(true)
+}
+
+/// Writes the checkout's origin into the repository space when it holds none yet and this
+/// database's member is a device of the person's own (RFC 0012, "Who writes it"); `true` when it
+/// wrote. A space that holds an origin keeps it, whatever the checkout's remote says.
+pub async fn record(opened: &Opened) -> Result<bool, OriginError> {
+    let Some(checkout) = opened.checkout() else {
+        return Ok(false);
+    };
+    let Some((id, Some(space))) = opened.spaces().first() else {
+        return Ok(false);
+    };
+    if !first(&opened.find(id, COLLECTION, BY_CREATED_AT, Vec::new()).await?).is_none() {
+        return Ok(false);
+    }
+    let members = list_in(opened.db(), space)
+        .await
+        .map_err(|e| OriginError(e.to_string()))?;
+    let me = space.members().list().await?.into_iter().find(|m| m.is_self);
+    let Some(me) = me.map(|m| m.id.to_string()) else {
+        return Ok(false);
+    };
+    let writer = members.iter().any(|m| {
+        m.member == me
+            && m.kind == MemberKind::Device
+            && m.role.as_deref().is_some_and(|r| WRITERS.contains(&r))
+    });
+    if !writer {
+        return Ok(false);
+    }
+    let Some(origin) = of_checkout(&checkout.path) else {
+        return Ok(false);
+    };
+    write(space, &origin).await?;
+    Ok(true)
+}
+
+/// Creates the origin object in `space`, with this database's member as its author.
+async fn write(space: &Space, origin: &Origin) -> Result<(), nocentraldb::Error> {
+    let me = space
+        .members()
+        .list()
+        .await?
+        .into_iter()
+        .find(|m| m.is_self)
+        .map(|m| m.id.to_string())
+        .unwrap_or_default();
+    let seconds = i64::try_from(clock::since_epoch().as_secs()).unwrap_or(i64::MAX);
+    let now = utc(seconds).unwrap_or_default();
+    space
+        .write(|tx| {
+            tx.create(
+                COLLECTION,
+                [
+                    ("host", Value::from(origin.host.as_str())),
+                    ("org", Value::from(origin.org.as_str())),
+                    ("repo", Value::from(origin.repo.as_str())),
+                    ("author", Value::from(me.as_str())),
+                    ("createdAt", Value::from(now.as_str())),
+                ],
+            )
+            .map(drop)
+        })
+        .await?;
+    Ok(())
+}
+
+/// Why recording the origin failed: the database could not be read or written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OriginError(pub String);
+
+impl From<nocentraldb::Error> for OriginError {
+    fn from(e: nocentraldb::Error) -> Self {
+        OriginError(e.to_string())
+    }
+}
+
+impl fmt::Display for OriginError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the repository's origin could not be recorded: {}", self.0)
+    }
+}
+
+impl std::error::Error for OriginError {}
+
+/// Whether a write of `collection` may go through the store's write path: every collection but
+/// the origin, which only the store writes.
+pub fn check(collection: &str) -> Result<(), OriginWrite> {
+    if collection == COLLECTION {
+        Err(OriginWrite)
+    } else {
+        Ok(())
+    }
+}
+
+/// Why a write was refused: its collection is the repository's origin, which only the store writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OriginWrite;
+
+impl fmt::Display for OriginWrite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{COLLECTION} is written only by nxs init and a device's sync, so this write is refused"
+        )
+    }
+}
+
+impl std::error::Error for OriginWrite {}
