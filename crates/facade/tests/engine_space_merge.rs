@@ -439,3 +439,55 @@ fn a_fresh_copy_uses_the_account_s_space_instead_of_a_second_one() {
     let engine = two.second_engine();
     assert_eq!(titles(&engine), ["From the first computer"]);
 }
+
+#[test]
+fn a_merge_stopped_after_any_of_its_changes_is_carried_on_and_copies_nothing_twice() {
+    let mut stop = 0;
+    loop {
+        let two = two(
+            &format!("space-merge-stop-{stop}"),
+            Some("git@github.com:nxsflow/nexus-flow.git"),
+            tickets_and_a_note,
+        );
+        two.pair();
+        let run = block_on(space_merge::run_with(
+            &two.second_repo,
+            &two.second.data,
+            two.second.keys.clone(),
+            &two.into,
+            Some(stop),
+        ));
+        match run {
+            Err(MergeError::Stopped) => {}
+            Ok(_) => {
+                // The start, three copies, the linking state and a link at least came before.
+                assert!(stop >= 5, "the merge completed after {stop} changes");
+                break;
+            }
+            Err(e) => panic!("the merge failed after {stop} changes: {e}"),
+        }
+        assert_eq!(named(&two.second_repo), two.old, "stopped after {stop}");
+        block_on(Engine::device_merge_with(
+            &two.second_repo,
+            two.second.clone(),
+            &two.into,
+        ))
+        .unwrap();
+        let engine = two.second_engine();
+        assert_eq!(
+            titles(&engine),
+            ["Copied first", "Copied second", "From the first computer"],
+            "every ticket once after a stop after {stop} changes"
+        );
+        let page = block_on(engine.tickets(TicketQuery::default())).unwrap();
+        let second = page
+            .items
+            .iter()
+            .find(|t| t.title == "Copied second")
+            .unwrap();
+        let second = block_on(engine.ticket(&second.key)).unwrap();
+        assert_eq!(second.deps.len(), 1, "the link after a stop after {stop}");
+        assert_eq!(second.notes.len(), 1, "one note after a stop after {stop}");
+        stop += 1;
+    }
+}
