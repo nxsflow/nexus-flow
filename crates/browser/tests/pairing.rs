@@ -7,10 +7,12 @@
 //! the others. A request by two typed words rejects with the kinds of RFC 0012, "manufakt.io's
 //! constraints for the page", point 4 (NXS-578): `pairing-lapsed`, `pairing-withdrawn`,
 //! `pairing-not-waiting`, `pairing-declined`, and `wrong-word` with the position and the tries
-//! left, never a word.
+//! left, never a word. An agent's request is accepted into spaces, each with its NoCentralDB role,
+//! as `accept(answers, { spaces: [{ space, role }] })` names them (NoCentralDB NOC-1004); without
+//! options it is accepted as before.
 
-use nexus_flow_browser::{failure, rejection};
-use nexus_flow_facade::{Error, PairingError};
+use nexus_flow_browser::{accept_spaces, failure, rejection};
+use nexus_flow_facade::{Error, PairingError, PairingSpaceRole};
 
 fn kind(error: PairingError) -> &'static str {
     failure(&Error::RelayPairing(error)).kind
@@ -84,4 +86,59 @@ fn a_wrong_word_carries_its_position_and_the_tries_left_and_never_a_word() {
         serde_json::json!({ "kind": "pairing-lapsed", "message": "the pairing request lapsed" }),
         "only a wrong word carries a position"
     );
+}
+
+const SPACE: &str = "00112233445566778899aabbccddeeff";
+const AD_HOC: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+#[test]
+fn accept_takes_the_spaces_an_agent_joins_each_with_its_role() {
+    let spaces = accept_spaces(&serde_json::json!({
+        "spaces": [
+            { "space": SPACE, "role": "admin" },
+            { "space": AD_HOC, "role": "reader" },
+        ]
+    }))
+    .unwrap();
+
+    assert_eq!(
+        spaces,
+        vec![
+            (SPACE.parse().unwrap(), PairingSpaceRole::Admin),
+            (AD_HOC.parse().unwrap(), PairingSpaceRole::Reader),
+        ]
+    );
+}
+
+#[test]
+fn accept_without_options_or_spaces_names_no_space_as_a_devices_accept_does() {
+    assert_eq!(accept_spaces(&serde_json::Value::Null).unwrap(), vec![]);
+    assert_eq!(accept_spaces(&serde_json::json!({})).unwrap(), vec![]);
+    assert_eq!(
+        accept_spaces(&serde_json::json!({ "spaces": [] })).unwrap(),
+        vec![]
+    );
+}
+
+#[test]
+fn a_space_without_a_role_is_a_writer_as_nocentraldb_has_it() {
+    let spaces = accept_spaces(&serde_json::json!({ "spaces": [{ "space": SPACE }] })).unwrap();
+    assert_eq!(
+        spaces,
+        vec![(SPACE.parse().unwrap(), PairingSpaceRole::Writer)]
+    );
+}
+
+#[test]
+fn a_space_or_role_that_is_none_rejects_as_invalid() {
+    for options in [
+        serde_json::json!({ "spaces": [{ "space": "no space", "role": "admin" }] }),
+        serde_json::json!({ "spaces": [{ "space": SPACE, "role": "owner" }] }),
+        serde_json::json!({ "spaces": [{ "role": "admin" }] }),
+        serde_json::json!({ "spaces": SPACE }),
+        serde_json::json!("spaces"),
+    ] {
+        let refused = accept_spaces(&options).unwrap_err();
+        assert_eq!(refused.kind, "invalid", "{options}");
+    }
 }

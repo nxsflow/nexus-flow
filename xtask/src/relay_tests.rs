@@ -59,18 +59,18 @@ fn the_pinned_ncdb_relay_has_a_checked_protocol() {
 #[test]
 fn an_ncdb_relay_pinned_at_a_tag_is_named_by_the_tag() {
     let lock = "version = 4\n\n[[package]]\nname = \"ncdb-relay\"\nversion = \"0.7.0\"\nsource = \
-                \"git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.15#1f362578\"\n";
+                \"git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.16#8810ff4b\"\n";
     assert_eq!(
         from_lock(lock).unwrap(),
         Relay {
-            ncdb_relay: "0.7.0-alpha.15".into(),
+            ncdb_relay: "0.7.0-alpha.16".into(),
             protocol: 1,
         }
     );
-    let unchecked = lock.replace("alpha.15", "alpha.16");
+    let unchecked = lock.replace("alpha.16", "alpha.17");
     let err = format!("{:#}", from_lock(&unchecked).unwrap_err());
     assert!(
-        err.contains("0.7.0-alpha.16") && err.contains("PROTOCOLS"),
+        err.contains("0.7.0-alpha.17") && err.contains("PROTOCOLS"),
         "{err}"
     );
 }
