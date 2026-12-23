@@ -4,9 +4,12 @@
 //! (`pairing-expired`), a declined request (`pairing-declined`), a relay that holds no mailbox for
 //! the account (`no-mailbox`), an identity, invitation or word that is not one (`invalid`), and an
 //! answer or mailbox record that does not hold for the account (`invalid-certificate`), each from
-//! the others.
+//! the others. A request by two typed words rejects with the kinds of RFC 0012, "manufakt.io's
+//! constraints for the page", point 4 (NXS-578): `pairing-lapsed`, `pairing-withdrawn`,
+//! `pairing-not-waiting`, `pairing-declined`, and `wrong-word` with the position and the tries
+//! left, never a word.
 
-use nexus_flow_browser::failure;
+use nexus_flow_browser::{failure, rejection};
 use nexus_flow_facade::{Error, PairingError};
 
 fn kind(error: PairingError) -> &'static str {
@@ -43,4 +46,42 @@ fn a_pairing_failure_keeps_the_sdks_message() {
         message: message(),
     }));
     assert_eq!(refused.message, "what the SDK said");
+}
+
+#[test]
+fn a_request_by_two_typed_words_rejects_with_the_kinds_of_the_one_page() {
+    assert_eq!(kind(PairingError::Lapsed), "pairing-lapsed");
+    assert_eq!(kind(PairingError::Withdrawn), "pairing-withdrawn");
+    assert_eq!(
+        kind(PairingError::NotWaiting { message: message() }),
+        "pairing-not-waiting"
+    );
+    assert_eq!(kind(PairingError::Declined), "pairing-declined");
+}
+
+#[test]
+fn a_wrong_word_carries_its_position_and_the_tries_left_and_never_a_word() {
+    let wrong = rejection(&Error::RelayPairing(PairingError::WrongWord {
+        message: "the second word does not match".to_owned(),
+        position: Some(21),
+        tries_left: 2,
+    }));
+
+    assert_eq!(wrong.kind, "wrong-word");
+    assert_eq!(
+        serde_json::to_value(&wrong).unwrap(),
+        serde_json::json!({
+            "kind": "wrong-word",
+            "message": "the second word does not match (2 of 3 tries left)",
+            "position": 21,
+            "triesLeft": 2,
+        })
+    );
+    let other =
+        serde_json::to_value(rejection(&Error::RelayPairing(PairingError::Lapsed))).unwrap();
+    assert_eq!(
+        other,
+        serde_json::json!({ "kind": "pairing-lapsed", "message": "the pairing request lapsed" }),
+        "only a wrong word carries a position"
+    );
 }

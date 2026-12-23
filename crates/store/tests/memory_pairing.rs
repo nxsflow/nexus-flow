@@ -2,7 +2,9 @@
 //! opened for pairing holds no account until a device of the person's account pairs it through
 //! the relay; its wait for that answer completes once the device paired it, and then it is a
 //! device of that account. A wait can be withdrawn, after which a new one works at once; a second
-//! wait while one is open is refused. Natively, in memory, against NoCentralDB's in-process test
+//! wait while one is open is refused. Without a scan, a request is challenged by a device of the
+//! account, which draws two positions, and answered with the two words the browser shows there
+//! (NoCentralDB 0.7, NXS-578). Natively, in memory, against NoCentralDB's in-process test
 //! relay; the browser opens the same database on OPFS.
 
 mod common;
@@ -185,36 +187,70 @@ async fn arrived(opened: &Opened) -> Vec<memory_pairing::Incoming> {
     }
 }
 
+/// The browser's request, posted, and the device following its mailbox, with the request as it
+/// arrived there.
+async fn asked(
+    browser: &Opened,
+    device: &Device,
+) -> (
+    memory_pairing::Requested,
+    Opened,
+    memory_pairing::Following,
+    memory_pairing::Incoming,
+) {
+    let request = memory_pairing::request_pairing(browser, &device.identity)
+        .await
+        .expect("the browser asks the account");
+    let opened = device.opened();
+    let following = memory_pairing::follow(&opened)
+        .await
+        .expect("the device follows its mailbox");
+    let mut open = arrived(&opened).await;
+    assert_eq!(open.len(), 1, "the browser's request arrived");
+    let incoming = open.remove(0);
+    (request, opened, following, incoming)
+}
+
 #[test]
-fn a_request_accepted_with_its_two_words_pairs_the_browser_into_the_account() {
+fn a_request_challenged_and_answered_with_its_two_words_pairs_the_browser_into_the_account() {
     let base = scratch("memory-pairing-words");
     let device = Device::new(&base);
     let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+    let invitation = block_on(memory::invitation(&browser)).invitation;
+    let member = invitation
+        .parse::<nocentraldb::Invitation>()
+        .unwrap()
+        .member()
+        .to_string();
 
     on_runtime(async {
-        let request = memory_pairing::request_pairing(&browser, &device.identity)
-            .await
-            .expect("the browser asks the account");
-        assert_eq!(request.words().len(), 32, "the request shows its 32 words");
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
         assert!(!request.until().is_empty());
-        let opened = device.opened();
-        let _following = memory_pairing::follow(&opened)
-            .await
-            .expect("the device follows its mailbox");
-        let open = arrived(&opened).await;
-        assert_eq!(open.len(), 1, "the browser's request arrived");
-        let incoming = &open[0];
         assert_eq!(incoming.kind(), "device");
-        assert_eq!(incoming.fingerprint(), request.fingerprint());
-        let [first, second] = incoming.challenge();
-        let wrong = incoming.accept(["wrong", "words"]).await;
-        assert!(
-            matches!(wrong, Err(PairingError::Invalid { .. })),
-            "wrong words are refused: {wrong:?}"
+        assert_eq!(
+            incoming.member(),
+            member,
+            "the device names the browser by its member id"
         );
-        let words = request.words();
+        let positions = incoming
+            .challenge()
+            .await
+            .expect("the device challenges it");
+        assert!(
+            positions[0] < positions[1] && positions[1] <= 32,
+            "{positions:?}"
+        );
+        let challenge = request
+            .challenged()
+            .await
+            .expect("the browser is challenged");
+        assert_eq!(
+            challenge.positions, positions,
+            "both sides name the same positions"
+        );
+        let [first, second] = &challenge.words;
         incoming
-            .accept([&words[first - 1], &words[second - 1]])
+            .accept([first, second])
             .await
             .expect("the person typed the two words");
         request.completed().await.expect("the request completes");
@@ -229,19 +265,111 @@ fn a_request_accepted_with_its_two_words_pairs_the_browser_into_the_account() {
 }
 
 #[test]
-fn a_declined_request_rejects_as_declined() {
+fn a_wrong_word_names_its_position_and_the_tries_left_and_the_third_declines() {
+    let base = scratch("memory-pairing-wrong-word");
+    let device = Device::new(&base);
+    let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+
+    on_runtime(async {
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
+        let positions = incoming.challenge().await.unwrap();
+        let challenge = request.challenged().await.unwrap();
+        let first = challenge.words[0].clone();
+        let wrong = incoming.accept([first.as_str(), "wrong"]).await;
+        match wrong {
+            Err(PairingError::WrongWord {
+                position,
+                tries_left,
+                ref message,
+            }) => {
+                assert_eq!(position, Some(positions[1]), "the second word is wrong");
+                assert_eq!(tries_left, 2);
+                assert!(!message.contains(&first), "never a word: {message}");
+            }
+            other => panic!("not a wrong word: {other:?}"),
+        }
+        let wrong = incoming.accept(["wrong", "words"]).await;
+        assert!(
+            matches!(
+                wrong,
+                Err(PairingError::WrongWord { position: Some(p), tries_left: 1, .. }) if p == positions[0]
+            ),
+            "{wrong:?}"
+        );
+        let third = incoming.accept(["wrong", "words"]).await;
+        assert!(matches!(third, Err(PairingError::Declined)), "{third:?}");
+        let declined = request.completed().await;
+        assert!(
+            matches!(declined, Err(PairingError::Declined)),
+            "{declined:?}"
+        );
+    });
+    assert_eq!(members::account_identity(&browser), None);
+    drop(browser);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_request_is_answered_only_once_challenged_and_challenged_only_once() {
+    let base = scratch("memory-pairing-not-waiting");
+    let device = Device::new(&base);
+    let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+
+    on_runtime(async {
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
+        let early = incoming.accept(["some", "words"]).await;
+        assert!(
+            matches!(early, Err(PairingError::NotWaiting { .. })),
+            "no answer before the challenge: {early:?}"
+        );
+        incoming.challenge().await.unwrap();
+        let again = incoming.challenge().await;
+        assert!(
+            matches!(again, Err(PairingError::NotWaiting { .. })),
+            "the positions stay as they are: {again:?}"
+        );
+        let challenge = request.challenged().await.unwrap();
+        let [first, second] = &challenge.words;
+        incoming.accept([first, second]).await.unwrap();
+        request.completed().await.unwrap();
+    });
+    drop(browser);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_withdrawn_request_rejects_as_withdrawn_and_waits_no_more_on_the_device() {
+    let base = scratch("memory-pairing-withdrawn");
+    let device = Device::new(&base);
+    let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+
+    on_runtime(async {
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
+        request.withdraw().await.expect("the browser withdraws it");
+        let withdrawn = request.completed().await;
+        assert!(
+            matches!(withdrawn, Err(PairingError::Withdrawn)),
+            "{withdrawn:?}"
+        );
+        let challenged = incoming.challenge().await;
+        assert!(
+            matches!(challenged, Err(PairingError::NotWaiting { .. })),
+            "the device's request no longer waits: {challenged:?}"
+        );
+    });
+    drop(browser);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_request_declined_before_its_challenge_rejects_as_declined() {
     let base = scratch("memory-pairing-declined");
     let device = Device::new(&base);
     let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
 
     on_runtime(async {
-        let request = memory_pairing::request_pairing(&browser, &device.identity)
-            .await
-            .unwrap();
-        let opened = device.opened();
-        let _following = memory_pairing::follow(&opened).await.unwrap();
-        let open = arrived(&opened).await;
-        open[0].decline().await.expect("the device declines");
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
+        incoming.decline().await.expect("the device declines");
         let declined = request.completed().await;
         assert!(
             matches!(declined, Err(PairingError::Declined)),

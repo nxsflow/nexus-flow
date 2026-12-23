@@ -1,15 +1,17 @@
 //! The other end of a pairing request without a scan, for the tests of `nxs member requests`
 //! (RFC 0001, "Pairing through the relay"; RFC 0011, "The person accepts"): a new device or a pm
 //! session that posts its request to an account's pairing mailbox at a relay
-//! (`Account::request_pairing`), shows its fingerprint words, and learns what became of it.
+//! (`Account::request_pairing`), shows its two words once a device of the account challenged it,
+//! and learns what became of it.
 //! nexus-flow builds this side in `nxs device join --words` and `nxs session request-pairing`;
 //! until then the tests post the request here.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use nocentraldb::{Db, ErrorCode, OpenOptions, PairingRequest, PairingWait};
+use nocentraldb::{Db, ErrorCode, IncomingPairing, OpenOptions, PairingRequest, PairingWait};
 
+use crate::challenge::Challenge;
 use crate::model;
 
 /// How long a request keeps being posted while the relay holds no mailbox for the account yet:
@@ -49,15 +51,23 @@ impl Asking {
         }
     }
 
-    /// The request's fingerprint as digits, as the accepting device shows it.
-    pub fn fingerprint(&self) -> String {
-        self.request.fingerprint().to_string()
+    /// The asking member's id, as the accepting device lists the request.
+    pub fn member(&self) -> String {
+        self._db.member().to_string()
     }
 
-    /// The fingerprint word at `position`, counted from 1, as the person reads it from this
-    /// side's screen.
-    pub fn word(&self, position: usize) -> &'static str {
-        self.request.fingerprint_words()[position - 1]
+    /// The two positions a device of the account drew and this side's words at them, as the
+    /// person reads them from this side's screen, once the request was challenged. It waits on a
+    /// runtime of its own, since the SDK's wait reads Tokio's timers.
+    pub fn challenged(&self) -> Challenge {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a runtime for the wait");
+        runtime
+            .block_on(self.request.challenged())
+            .expect("the request was challenged")
+            .into()
     }
 
     /// What became of the request once a device of the account answered it: `Ok` when it was
@@ -186,63 +196,100 @@ impl AccountDevice {
 }
 
 impl AccountDevice {
-    /// Accepts the first request in the account's pairing mailbox with the words `word` gives for
-    /// its two positions, as `nxs member requests` does when the person types them: `Ok`, or the
-    /// SDK's error code. Returns once the relay confirmed the changes the pairing wrote here.
-    pub fn accept(&self, word: impl Fn(usize) -> String) -> Result<(), String> {
-        self.answer(|incoming| async move {
-            let [first, second] = incoming.challenge();
-            let (first, second) = (word(first), word(second));
-            incoming
-                .accept([first.as_str(), second.as_str()])
-                .await
-                .map(|_| ())
+    /// Challenges the first request in the account's pairing mailbox, as `nxs member requests`
+    /// does: the asking side then shows its words at the positions drawn. `Err` with the SDK's
+    /// error code, or when no request arrived within [`POSTING`].
+    pub fn challenge(&self) -> Result<Challenged<'_>, String> {
+        let runtime = runtime();
+        let (incoming, following) = runtime.block_on(self.first())?;
+        let positions = runtime
+            .block_on(incoming.challenge())
+            .map_err(|e| format!("{:?}", e.code()))?;
+        Ok(Challenged {
+            device: self,
+            incoming,
+            positions,
+            runtime,
+            _following: following,
         })
     }
 
     /// Declines the first request in the account's pairing mailbox: `Ok`, or the SDK's error code.
     pub fn decline(&self) -> Result<(), String> {
-        self.answer(|incoming| async move { incoming.decline().await })
+        let runtime = runtime();
+        let (incoming, _following) = runtime.block_on(self.first())?;
+        runtime
+            .block_on(incoming.decline())
+            .map_err(|e| format!("{:?}", e.code()))
     }
 
-    /// Follows the account's mailbox until a request arrives, within [`POSTING`], answers it with
-    /// `answer`, and waits until the relay confirmed what that wrote here.
-    fn answer<F, A>(&self, answer: A) -> Result<(), String>
-    where
-        A: FnOnce(nocentraldb::IncomingPairing) -> F,
-        F: std::future::Future<Output = Result<(), nocentraldb::Error>>,
-    {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime for the answer");
-        runtime.block_on(async {
-            let account = self.db.account();
-            let requests = account
-                .pairing_requests()
-                .map_err(|e| format!("{:?}", e.code()))?;
-            let _following = Box::pin(requests.subscribe());
-            self.db.sync().resume().await;
-            let until = Instant::now() + POSTING;
-            let incoming = loop {
-                if let Some(incoming) = requests.current().into_iter().next() {
-                    break incoming;
-                }
-                if Instant::now() >= until {
-                    return Err("no request arrived".to_owned());
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            };
-            answer(incoming)
-                .await
-                .map_err(|e| format!("{:?}", e.code()))
-        })?;
+    /// Follows the account's mailbox until a request arrives, within [`POSTING`]; the device
+    /// follows it while the stream it gives is held.
+    async fn first(&self) -> Result<(IncomingPairing, Following), String> {
+        let account = self.db.account();
+        let requests = account
+            .pairing_requests()
+            .map_err(|e| format!("{:?}", e.code()))?;
+        let following: Following = Box::pin(requests.subscribe());
+        self.db.sync().resume().await;
+        let until = Instant::now() + POSTING;
+        loop {
+            if let Some(incoming) = requests.current().into_iter().next() {
+                return Ok((incoming, following));
+            }
+            if Instant::now() >= until {
+                return Err("no request arrived".to_owned());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Waits until the relay confirmed the changes this database wrote, within [`POSTING`].
+    fn confirmed(&self) {
         let until = Instant::now() + POSTING;
         while self.db.sync().current().unconfirmed > 0 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+}
+
+/// A request an [`AccountDevice`] challenged: only it may answer.
+pub struct Challenged<'a> {
+    device: &'a AccountDevice,
+    incoming: IncomingPairing,
+    positions: [usize; 2],
+    /// The runtime the challenge ran on, which keeps the relay connection's tasks for the answer.
+    runtime: tokio::runtime::Runtime,
+    _following: Following,
+}
+
+/// The device's follow of the account's mailbox.
+type Following = std::pin::Pin<Box<dyn futures_core::Stream<Item = Vec<IncomingPairing>> + Unpin>>;
+
+impl Challenged<'_> {
+    /// The two positions drawn, counted from 1 and in order.
+    pub fn positions(&self) -> [usize; 2] {
+        self.positions
+    }
+
+    /// Accepts with the words the person typed from the asking side's screen, as `nxs member
+    /// requests` does: `Ok`, or the SDK's error code. Returns once the relay confirmed the changes
+    /// the pairing wrote here.
+    pub fn accept(&self, words: [&str; 2]) -> Result<(), String> {
+        self.runtime
+            .block_on(self.incoming.accept(words))
+            .map_err(|e| format!("{:?}", e.code()))?;
+        self.device.confirmed();
         Ok(())
     }
+}
+
+/// A runtime for one of the SDK's calls, which read Tokio's timers.
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime for the SDK's call")
 }
 
 fn options(folder: &Path, url: &str) -> OpenOptions {

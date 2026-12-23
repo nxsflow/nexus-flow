@@ -1,9 +1,9 @@
 //! `Engine::request_pairing` (RFC 0011, "Joining the person's account without a scan", "Public
 //! surfaces this RFC brings"): pm's session, waiting to be paired and syncing through a relay,
 //! posts its invitation to the account's pairing mailbox there, and the returned handle gives the
-//! same events `nxs session request-pairing` prints: `Waiting` with pm's fingerprint as digits
-//! and words and when the request lapses, then `Paired` with pm's certified invitation once a
-//! device of the account accepted. A relay that holds no mailbox for the account, a role session
+//! same events `nxs session request-pairing` prints: `Waiting` with when the request lapses, then
+//! `Challenged` with the two words at the positions a device of the account drew, then `Paired`
+//! with pm's certified invitation once that device accepted (NoCentralDB 0.7, NXS-578). A relay that holds no mailbox for the account, a role session
 //! and the device's own member are refused before anything waits.
 //!
 //! The relay is NoCentralDB's in-process test relay.
@@ -175,22 +175,22 @@ fn a_device_of_the_account_accepts_and_pm_is_paired_with_its_certified_invitatio
     let (mut requested, waiting) = posted(&engine, &identity, None);
 
     assert_eq!(waiting.session, pm.session);
-    assert_eq!(waiting.fingerprint_words.len(), 32);
-    let digits: String = waiting.fingerprint.split(' ').collect();
-    assert_eq!(digits.len(), 60, "{}", waiting.fingerprint);
-    assert!(digits.chars().all(|c| c.is_ascii_digit()));
     assert!(waiting.until.ends_with('Z'), "{}", waiting.until);
     let open = open_once(&requests, 1);
     assert_eq!(open.len(), 1, "{open:?}");
     let request = &open[0];
     assert_eq!(request.kind(), PairingKind::Agent);
-    assert_eq!(request.fingerprint(), waiting.fingerprint);
-    let [first, second] = request.challenge();
-    let words = [
-        waiting.fingerprint_words[first - 1].as_str(),
-        waiting.fingerprint_words[second - 1].as_str(),
-    ];
-    block_on(requests.accept(request, words)).unwrap();
+    let positions = block_on(request.challenge()).unwrap();
+    let challenge = match block_on(requested.next()) {
+        Some(Ok(PairingEvent::Challenged { session, challenge })) => {
+            assert_eq!(session, pm.session);
+            challenge
+        }
+        other => panic!("not challenged: {other:?}"),
+    };
+    assert_eq!(challenge.positions, positions);
+    let [first, second] = &challenge.words;
+    block_on(requests.accept(request, [first, second])).unwrap();
 
     let paired = match block_on(requested.next()) {
         Some(Ok(PairingEvent::Paired(paired))) => paired,
@@ -208,6 +208,7 @@ fn a_device_of_the_account_accepts_and_pm_is_paired_with_its_certified_invitatio
         added.member, paired.member,
         "pm knows the id the device adds it by"
     );
+    assert_eq!(added.member, request.member(), "the request named it so");
     assert_eq!(added.kind, MemberKind::Agent);
     assert_eq!(added.role.as_deref(), Some("pm"));
 }

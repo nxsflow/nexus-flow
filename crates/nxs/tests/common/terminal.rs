@@ -1,6 +1,6 @@
 //! A person at a terminal, for the tests of commands that ask: `nxs` writes its questions to a
-//! shared buffer, and the person answers each new one with a line on stdin, such as the two
-//! fingerprint words `nxs member requests` asks for.
+//! shared buffer, and the person answers each new one with a line on stdin, such as the two words
+//! `nxs member requests` asks for once it challenged a request.
 
 #![allow(dead_code)]
 
@@ -92,10 +92,15 @@ pub fn positions(question: &str) -> [usize; 2] {
     [numbers[0], numbers[1]]
 }
 
-/// A person who types the words `asking` shows at the positions asked for.
+/// A person who answers the request (Enter), and then types the two words `asking` shows once it
+/// was challenged.
 pub fn typing(asking: &Asking) -> impl Fn(&str) -> String + '_ {
-    move |question| {
-        let [first, second] = positions(question);
-        format!("{} {}", asking.word(first), asking.word(second))
+    move |question| match question.contains("Type word ") {
+        true => {
+            let challenge = asking.challenged();
+            assert_eq!(challenge.positions, positions(question), "{question}");
+            challenge.words.join(" ")
+        }
+        false => String::new(),
     }
 }
