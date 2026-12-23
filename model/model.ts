@@ -28,6 +28,13 @@ export const model = nc.model({
     // The member's ticket tag, two characters such as `ka`, which starts the keys of the
     // tickets it creates; unset for a member that has none (RFC 0002, "Ticket ids").
     tag: nc.string(),
+    // For a session: when the member that added it wrote this record, in UTC,
+    // `YYYY-MM-DDTHH:MM:SSZ` (RFC 0011, "The role record").
+    added: nc.string(),
+    // For a session: RFC 0011's `session_name`, the name its sign-in showed on the broker's
+    // page, such as `nxs session pm on runner-7f3a`; unset when the member that added it did not
+    // know it. A field name takes letters and digits only.
+    sessionName: nc.string(),
   }, {
     indexes: {
       // A member's record in one space: `nxs member list` reads the role of each current member

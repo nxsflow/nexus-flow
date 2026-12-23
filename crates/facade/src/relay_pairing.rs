@@ -3,7 +3,10 @@
 //! paired it through the relay, and an engine on a device of the account, which pairs a waiting
 //! device. The browser package reaches the SDK's pairing only through these.
 
-use nexus_flow_store::memory_pairing::{self, Following, Incoming, Requested, Waiting};
+use nexus_flow_store::id::SpaceId;
+use nexus_flow_store::memory_pairing::{
+    self, Following, Incoming, Requested, SessionAdded, Waiting,
+};
 use nexus_flow_store::token_relay::{RelayError, TokenRelay};
 
 use crate::engine::{Engine, Error};
@@ -111,6 +114,20 @@ impl Engine {
     /// arrives. A database that holds no account key is refused.
     pub async fn follow_account_requests(&self) -> Result<Following, Error> {
         Ok(memory_pairing::follow(&self.opened).await?)
+    }
+
+    /// Adds the pm session of `request`, which this engine challenged, to the repository space
+    /// `space` as admin and to pm's ad-hoc space as reader, on the accept with `words`, and writes
+    /// its `pm` role record in both with `added` and `session_name` (RFC 0012, `addSession`;
+    /// NoCentralDB NOC-1004). A wrong word leaves the request open.
+    pub async fn add_session(
+        &self,
+        request: &Incoming,
+        words: [&str; 2],
+        space: SpaceId,
+        session_name: &str,
+    ) -> Result<SessionAdded, Error> {
+        Ok(memory_pairing::add_session(&self.opened, request, words, space, session_name).await?)
     }
 
     /// The open pairing requests this engine's database last received while it follows the

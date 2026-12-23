@@ -35,7 +35,10 @@ mod words;
 
 pub use fingerprint::{fingerprint_words, fingerprint_words_match};
 
-pub use words::{follow, open_requests, request_pairing, Following, Incoming, Requested};
+pub use words::{
+    add_session, follow, open_requests, request_pairing, Following, Incoming, Requested,
+    SessionAdded,
+};
 
 /// Why a pairing call failed.
 #[derive(Debug)]
@@ -115,6 +118,23 @@ impl From<SdkError> for PairingError {
             ErrorCode::UnknownMailbox => PairingError::NoMailbox,
             ErrorCode::InvalidValue => PairingError::Invalid { message },
             ErrorCode::InvalidCertificate => PairingError::Certificate { message },
+            _ => PairingError::Database { message },
+        }
+    }
+}
+
+impl From<crate::members::MemberError> for PairingError {
+    fn from(e: crate::members::MemberError) -> Self {
+        use crate::members::MemberError;
+        let message = e.to_string();
+        match e {
+            MemberError::NotAdmin { .. } | MemberError::NotAllowed { .. } => {
+                PairingError::NotAllowed { message }
+            }
+            MemberError::NotHeld { .. }
+            | MemberError::NoFreeTag
+            | MemberError::Invalid { .. }
+            | MemberError::NotAMemberId { .. } => PairingError::Invalid { message },
             _ => PairingError::Database { message },
         }
     }

@@ -72,11 +72,15 @@ impl Device {
         on_runtime(init(&repo, &options.data, options.keys.clone())).unwrap();
         let relay = on_runtime(Relay::allowing(&options.data, options.keys.clone()));
         sync::set_relay(&options.data, &relay.url().parse().unwrap()).unwrap();
-        let engine = on_runtime(Engine::open_with(&repo, options.clone())).unwrap();
+        let mut engine = on_runtime(Engine::open_with(&repo, options.clone())).unwrap();
         let identity = engine.account_identity().unwrap();
-        // Following the requests once puts the account's mailbox record at the relay.
+        // Following the requests once, until the sync caught up, puts the account's mailbox
+        // record at the relay.
         on_runtime(async {
-            let _following = engine.follow_account_requests().await.unwrap();
+            let _following = engine
+                .pairing_requests(Some(Duration::from_secs(30)))
+                .await
+                .unwrap();
         });
         drop(engine);
         Device {

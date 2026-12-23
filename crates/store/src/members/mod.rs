@@ -406,6 +406,60 @@ fn confirmed(invitation: &Invitation, given: &str) -> Result<Fingerprint, Member
     }
 }
 
+/// A member's role record in one space, with what a session's record adds (RFC 0011, "The role
+/// record"), and the member's NoCentralDB role there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRecord {
+    pub role: Option<String>,
+    pub tag: Option<String>,
+    /// When the member that added the session wrote the record, RFC 3339 in UTC to the second.
+    pub added: Option<String>,
+    /// The name the session's sign-in showed, RFC 0011's `session_name`.
+    pub session_name: Option<String>,
+    /// `reader`, `writer` or `admin`; `None` for a member no longer in the space.
+    pub access: Option<String>,
+}
+
+/// The record of `member`, 64 hex digits, in the space `space` the database holds, open or not;
+/// `None` when the space holds none for it.
+pub async fn record_of(
+    opened: &Opened,
+    space: SpaceId,
+    member: &str,
+) -> Result<Option<SessionRecord>, MemberError> {
+    let id: MemberId = member.parse().map_err(|_| MemberError::NotAMemberId {
+        text: member.to_owned(),
+    })?;
+    let Some(held) = opened.copy(&space).await? else {
+        return Err(MemberError::NotHeld { space });
+    };
+    let Some([role, tag, added, session_name]) =
+        record::session_fields(opened.db(), &held, id).await?
+    else {
+        return Ok(None);
+    };
+    let access = held
+        .members()
+        .list()
+        .await?
+        .into_iter()
+        .find(|m| m.id == id)
+        .and_then(|m| m.role)
+        .map(|role| match role {
+            nocentraldb::Role::Reader => "reader",
+            nocentraldb::Role::Writer => "writer",
+            nocentraldb::Role::Admin => "admin",
+        })
+        .map(str::to_owned);
+    Ok(Some(SessionRecord {
+        role,
+        tag,
+        added,
+        session_name,
+        access,
+    }))
+}
+
 /// Removes `member` from every open space it is a member of, and returns it as the first of
 /// them listed it. Its `spaceMember` records stay.
 pub async fn remove(opened: &Opened, member: &str) -> Result<Member, MemberError> {

@@ -359,7 +359,7 @@ impl PairingRequests<'_> {
             .answering
             .accept_into(words, &prepared.spaces())
             .await?;
-        prepared.record(self.opened, member).await?;
+        prepared.record(self.opened, member, None).await?;
         Ok(request.answered(AnswerState::Paired, added))
     }
 
