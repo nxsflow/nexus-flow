@@ -54,6 +54,24 @@ fn the_pinned_ncdb_relay_has_a_checked_protocol() {
     assert_eq!(relay.protocol, 1, "{relay:?}");
 }
 
+/// A git pin's crate version is the same for every alpha of a line (`0.7.0`), so its release tag
+/// names it, and each alpha needs its own row.
+#[test]
+fn an_ncdb_relay_pinned_at_a_tag_is_named_by_the_tag() {
+    let lock = "version = 4\n\n[[package]]\nname = \"ncdb-relay\"\nversion = \"0.7.0\"\nsource = \
+                \"git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.15#1f362578\"\n";
+    assert_eq!(
+        from_lock(lock).unwrap(),
+        Relay {
+            ncdb_relay: "0.7.0-alpha.15".into(),
+            protocol: 1,
+        }
+    );
+    let unchecked = lock.replace("alpha.15", "alpha.16");
+    let err = format!("{:#}", from_lock(&unchecked).unwrap_err());
+    assert!(err.contains("0.7.0-alpha.16") && err.contains("PROTOCOLS"), "{err}");
+}
+
 #[test]
 fn the_ncdb_relay_of_0_700_0_beta_1_speaks_protocol_1() {
     let relay = from_lock(&lock(&["0.5.0-beta.1"])).unwrap();
