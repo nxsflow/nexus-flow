@@ -554,4 +554,4 @@ Their next `nxs sync` on an owner's device creates the factory space and install
 
 ## History
 
-- 2026-12-23: published as a draft in #<pull request>.
+- 2026-12-23: published as a draft in #587.
