@@ -1,8 +1,10 @@
 //! A role session's ad-hoc space (RFC 0001, "Roles in a space", "The role record", "Starting a
-//! role session", "Ending a session's member"; RFC 0003, "`nxs prime`"; NXS-342): `nxs member add`
-//! creates it, adds the session there as a reader and writes the session's role record there as
-//! well as in the repository space; `nxs prime` reads the role and ticket from that record only;
-//! the session writes nothing there; `nxs member remove` removes the session from it too.
+//! role session", "Ending a session's member"; RFC 0003, "`nxs prime`"; NXS-342, NXS-442): `nxs
+//! member add` creates the space of the session's role for its first session and reuses it for
+//! every later one, adds the session there as a reader and writes the session's role record there
+//! as well as in the repository space; `nxs prime` reads the role and ticket from that record
+//! only; the session writes nothing there; `nxs member remove` removes the session from it too,
+//! and keeps the space.
 //!
 //! The device adds pm, pm adds its coder sessions, and each syncs through the in-process test
 //! relay, as in `prime_role.rs`. What NoCentralDB holds is read, and a session's write past `nxs`
@@ -84,16 +86,21 @@ fn a_write_by_the_session_into_its_ad_hoc_space_is_refused() {
 }
 
 #[test]
-fn nxs_member_remove_deletes_the_ad_hoc_space_it_empties() {
+fn nxs_member_remove_keeps_the_ad_hoc_space_and_nxs_member_add_reuses_it() {
     let space = Space::new("prime-ad-hoc-remove");
     let (coder, member) = space.role_member("coder", None);
     let ad_hoc_space = ad_hoc(&space, &coder)[0].space;
-
     space.ok(Some(&space.pm), &["member", "remove", &member]);
-
     let held = ad_hoc(&space, &space.pm);
     assert!(
-        held.iter().all(|s| s.space != ad_hoc_space),
-        "the emptied ad-hoc space is still one: {held:?}"
+        held.iter().any(|s| s.space == ad_hoc_space),
+        "the emptied ad-hoc space is gone: {held:?}"
     );
+
+    let (later, _) = space.role_member("coder", None);
+
+    let held = ad_hoc(&space, &later);
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].space, ad_hoc_space, "the later session reuses it");
+    assert_eq!(space.ok(Some(&later), &["prime"])["role"], "coder");
 }

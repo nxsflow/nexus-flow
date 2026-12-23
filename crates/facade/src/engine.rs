@@ -716,9 +716,10 @@ impl Engine {
     /// on, written `<space id>/<object id>`, and the ticket tag `tag`, or a free one when it is
     /// `None`: to the repository space, and to the coordination space unless it is a role session
     /// or the migration member, each with its `spaceMember` record. A role that names a role
-    /// file, a role session's, also gets an ad-hoc space of its own in the same call: this member
-    /// creates it, is its admin, adds the session there as a reader and writes the same record
-    /// there (RFC 0001, "Roles in a space"; NXS-342). Returns it as
+    /// file, a role session's, also joins the ad-hoc space of its role in the same call: this
+    /// member creates it for the repository's first session of the role and is its admin, reuses
+    /// it for every later one, adds the session there as a reader and writes the same record
+    /// there (RFC 0001, "Roles in a space"; NXS-342, NXS-442). Returns it as
     /// [`Engine::members`] lists it. A role other than the frame's own (`owner`, `developer`,
     /// `app`, `migration`) must name a file `factory/roles/<role>.md` in the checkout (RFC 0006,
     /// "The factory's files"), so an engine without a checkout adds only those. Only an admin of
