@@ -20,7 +20,7 @@ use nexus_flow_store::data_dir::DataDir;
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::members;
 use nexus_flow_store::memory;
-use nexus_flow_store::memory_repository::{self, CreateError};
+use nexus_flow_store::memory_repository::{self, Activity, CreateError};
 use nexus_flow_store::memory_spaces;
 use nexus_flow_store::model;
 use nexus_flow_store::opened;
@@ -28,6 +28,7 @@ use nexus_flow_store::origin::Origin;
 use nexus_flow_store::space::init;
 use nexus_flow_store::space_kind::SpaceKind;
 use nexus_flow_store::sync;
+use nexus_flow_store::tickets::{self, NewTicket};
 use nexus_flow_store::token_relay::{RelayError, TokenRelay};
 use nocentraldb::{Db, OpenOptions};
 
@@ -68,8 +69,9 @@ fn origin(host: &str, org: &str, repo: &str) -> Origin {
 }
 
 /// A browser database in memory, with an account of its own, that a teammate's device, another
-/// account, added as `developer` to the repository space of `github.com/team/project`, synced
-/// until it holds that space. Gives the browser, the teammate's space and the base folder.
+/// account, added as `developer` to the repository space of `github.com/team/project`, which holds
+/// two tickets, synced until it holds that space. Gives the browser, the teammate's space and the
+/// base folder.
 fn browser_in_a_teammates_space(
     test: &str,
 ) -> (opened::Opened, SpaceId, TestRelay, std::path::PathBuf) {
@@ -100,6 +102,18 @@ fn browser_in_a_teammates_space(
     sync::set_relay(&teammate, &relay.url().parse().unwrap()).unwrap();
 
     let opened = block_on(opened::repository(&repo, &teammate, keys(&teammate))).unwrap();
+    for title in ["The first ticket", "The second ticket"] {
+        block_on(tickets::create(
+            &opened,
+            NewTicket {
+                kind: "feature".to_owned(),
+                title: title.to_owned(),
+                description: format!("{title}, for the page"),
+                ..NewTicket::default()
+            },
+        ))
+        .unwrap();
+    }
     block_on(members::add(
         &opened,
         &invited.invitation,
@@ -203,6 +217,42 @@ fn the_browser_creates_the_repository_space_under_its_account_and_finds_it_as_it
     .unwrap();
     assert_eq!(found.own, vec![created]);
     assert!(found.others.is_empty());
+    drop(browser);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_found_space_tells_how_many_tickets_it_holds_and_when_one_last_changed() {
+    let (mut browser, theirs, _relay, base) =
+        browser_in_a_teammates_space("memory-repository-activity");
+    block_on(memory_spaces::read_from(&mut browser, theirs)).unwrap();
+    let read = block_on(tickets::list(&browser, Default::default())).unwrap();
+    let newest = read.items.iter().filter_map(|t| t.updated_at.clone()).max();
+    assert!(newest.is_some(), "the tickets carry their time");
+
+    let activity = block_on(memory_repository::activity(&browser, theirs)).unwrap();
+    assert_eq!(
+        activity,
+        Activity {
+            tickets: 2,
+            last_change: newest,
+        }
+    );
+
+    let created = block_on(memory_repository::create(
+        &mut browser,
+        &origin("github.com", "NxsFlow", "Empty-Project"),
+    ))
+    .unwrap();
+    let empty = block_on(memory_repository::activity(&browser, created)).unwrap();
+    assert_eq!(
+        empty,
+        Activity {
+            tickets: 0,
+            last_change: None,
+        },
+        "a space without tickets"
+    );
     drop(browser);
     fs::remove_dir_all(&base).unwrap();
 }
