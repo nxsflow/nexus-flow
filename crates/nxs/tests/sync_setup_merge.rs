@@ -2,10 +2,10 @@
 //! copy of the project merges"; NXS-554): on a machine whose `nxs init` created a space of the
 //! project before any sign-in, and made tickets there, the setup pairs into the person's account
 //! beside the account the device holds, brings the account's spaces in, finds the space of the same
-//! origin, asks once, and copies the copy's tickets into it before `nexus-flow.toml` names it. A
-//! fresh copy uses the account's space instead of creating a second one. `n` ends the setup with
-//! nothing moved, and the next `nxs sync` asks again; a merge that stopped is carried on by the
-//! next `nxs sync` without a question.
+//! origin, and copies the copy's tickets into it without a question before `nexus-flow.toml` names
+//! it, reporting afterwards what it copied, in a terminal or without one (NXS-603, NXS-605). A
+//! fresh copy uses the account's space instead of creating a second one. A merge that stopped is
+//! carried on by the next `nxs sync`.
 
 mod common;
 #[path = "common/manufaktio.rs"]
@@ -114,16 +114,49 @@ fn titles(second: &Second) -> Vec<String> {
     titles
 }
 
-/// A person who answers `n` to the merge's question and presses Enter at every other.
-fn no(question: &str) -> String {
-    match question.contains("[Y/n]") {
-        true => "n".to_owned(),
-        false => String::new(),
-    }
+/// The first machine set up with a space of no origin yet, and a second machine whose copy holds a
+/// ticket with a note: the second machine's setup pairs it, finds no space to merge into, and stops
+/// with conflict, leaving `nexus-flow.toml` naming the copy.
+fn paired_without_a_space(test: &str) -> (Fresh, Second, String) {
+    let f = Fresh::new(test);
+    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    let identity = block_on(Engine::device_account_with(options(&f.base.join("data"))))
+        .unwrap()
+        .unwrap();
+    f.fake.state.lock().unwrap().known = Known::Identity(identity);
+    let second = second_copy(&f);
+    a_ticket_with_a_note(&second);
+    let old = named(&second);
+    let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
+    assert_eq!(
+        json(&out)["error"]["kind"],
+        "conflict",
+        "{}\n{said}",
+        stdout(&out)
+    );
+    assert_eq!(named(&second), old);
+    (f, second, old)
+}
+
+/// Gives the account a space of the copy's origin, on the first machine, only now; its id.
+fn a_late_space(f: &Fresh) -> String {
+    let late = Second {
+        data: f.base.join("data"),
+        host: f.host.clone(),
+        repo: f.base.join("repo3"),
+    };
+    std::fs::create_dir_all(&late.repo).unwrap();
+    with_origin(&late.repo, ORIGIN);
+    let init = late.nxs(&["init"]);
+    assert_eq!(init.code, 0, "{}", stdout(&init));
+    let synced = late.nxs(&["sync", "--json"]);
+    assert_eq!(synced.code, 0, "{}", stdout(&synced));
+    named(&late)
 }
 
 #[test]
-fn a_copy_with_a_ticket_merges_into_the_account_s_space_once_the_person_confirms() {
+fn a_copy_with_a_ticket_merges_into_the_account_s_space_without_a_question() {
     let (f, into) = first_machine("setup-merge");
     let second = second_copy(&f);
     a_ticket_with_a_note(&second);
@@ -132,20 +165,17 @@ fn a_copy_with_a_ticket_merges_into_the_account_s_space_once_the_person_confirms
     let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
 
     assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    assert!(
-        said.contains("Your account already has the space nxsflow/nexus-flow"),
-        "{said}"
-    );
-    assert!(
-        said.contains("This copy holds 1 ticket, 0 decisions and 1 note of its own"),
-        "{said}"
-    );
-    assert!(
-        said.contains("Merge this copy into nxsflow/nexus-flow? [Y/n]"),
-        "{said}"
-    );
+    assert!(!said.contains("[Y/n]"), "the merge asks nothing: {said}");
     assert!(
         said.contains("This copy merged into nxsflow/nexus-flow: 1 ticket, 0 decisions, 1 note"),
+        "{said}"
+    );
+    assert!(
+        said.contains("The copy stays on this machine as it was."),
+        "{said}"
+    );
+    assert!(
+        said.contains("nexus-flow.toml names the account's space: commit it"),
         "{said}"
     );
     let printed = json(&out);
@@ -175,43 +205,39 @@ fn a_copy_with_a_ticket_merges_into_the_account_s_space_once_the_person_confirms
 }
 
 #[test]
-fn n_ends_the_setup_with_nothing_moved_and_the_next_sync_asks_again() {
-    let (f, into) = first_machine("setup-merge-no");
+fn without_a_terminal_the_setup_merges_the_copy_as_well() {
+    let (f, into) = first_machine("setup-merge-no-terminal");
     let second = second_copy(&f);
     a_ticket_with_a_note(&second);
-    let old = named(&second);
 
-    let (out, said) = second.in_terminal(&["sync", "--json"], &no);
+    let out = second.nxs(&["sync", "--stage", "staging", "--json"]);
 
-    assert_eq!(out.code, 130, "{}\n{said}", stdout(&out));
-    assert!(out.stdout.is_empty(), "{}", stdout(&out));
-    assert!(said.contains("[Y/n]"), "{said}");
-    assert_eq!(named(&second), old, "nothing moved");
-    let without = second.nxs(&["sync", "--json"]);
-    assert_eq!(
-        json(&without)["error"]["kind"],
-        "terminal_required",
-        "{}",
-        stdout(&without)
-    );
-
-    let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
-
-    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    assert!(
-        said.contains("Merge this copy into nxsflow/nexus-flow? [Y/n]"),
-        "{said}"
-    );
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let printed = json(&out);
+    assert_eq!(printed["setup"]["merged"][0]["into"], into, "{printed}");
+    assert_eq!(printed["setup"]["merged"][0]["tickets"], 1, "{printed}");
     assert_eq!(named(&second), into);
     assert_eq!(titles(&second), ["Written on the second machine"]);
 }
 
+/// A person who leaves the menu of spaces to merge into with Esc and presses Enter at every other
+/// question.
+fn esc_at_the_menu(question: &str) -> String {
+    match question.contains("Which space should this copy merge into?") {
+        true => "\u{1b}".to_owned(),
+        false => String::new(),
+    }
+}
+
 #[test]
-fn a_merge_that_stopped_is_carried_on_by_the_next_sync_without_a_question() {
+fn a_merge_that_stopped_is_carried_on_by_the_next_sync() {
+    // Two spaces of the copy's origin: the setup shows the menu, and Esc leaves the device paired
+    // and caught up, with nothing merged yet.
     let (f, into) = first_machine("setup-merge-stopped");
+    a_late_space(&f);
     let second = second_copy(&f);
     a_ticket_with_a_note(&second);
-    let (out, said) = second.in_terminal(&["sync", "--json"], &no);
+    let (out, said) = second.in_terminal(&["sync", "--json"], &esc_at_the_menu);
     assert_eq!(out.code, 130, "{}\n{said}", stdout(&out));
     let setup = options(&second.data);
     assert!(
@@ -271,50 +297,16 @@ fn a_fresh_copy_uses_the_account_s_space_instead_of_a_second_one() {
 fn a_space_that_reaches_the_device_after_its_first_catch_up_is_merged_into_by_the_next_sync() {
     // The first machine's space has no origin yet, so the second machine's first catch-up finds no
     // space to merge into, and its setup stops with conflict.
-    let f = Fresh::new("setup-merge-late");
-    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
-    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    let identity = block_on(Engine::device_account_with(options(&f.base.join("data"))))
-        .unwrap()
-        .unwrap();
-    f.fake.state.lock().unwrap().known = Known::Identity(identity);
-    let second = second_copy(&f);
-    a_ticket_with_a_note(&second);
-    let old = named(&second);
-    let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
-    assert_eq!(
-        json(&out)["error"]["kind"],
-        "conflict",
-        "{}\n{said}",
-        stdout(&out)
-    );
-    assert_eq!(named(&second), old);
+    let (f, second, _) = paired_without_a_space("setup-merge-late");
+    let into = a_late_space(&f);
 
-    // Only now does the account get a space of the copy's origin, on the first machine.
-    let late = Second {
-        data: f.base.join("data"),
-        host: f.host.clone(),
-        repo: f.base.join("repo3"),
-    };
-    std::fs::create_dir_all(&late.repo).unwrap();
-    with_origin(&late.repo, ORIGIN);
-    let init = late.nxs(&["init"]);
-    assert_eq!(init.code, 0, "{}", stdout(&init));
-    let synced = late.nxs(&["sync", "--json"]);
-    assert_eq!(synced.code, 0, "{}", stdout(&synced));
-    let into = named(&late);
+    let out = second.nxs(&["sync", "--json"]);
 
-    let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
-
-    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
-    assert!(
-        said.contains("Merge this copy into nxsflow/nexus-flow? [Y/n]"),
-        "{said}"
-    );
+    assert_eq!(out.code, 0, "{}", stdout(&out));
     assert_eq!(
         named(&second),
         into,
-        "the next sync merged into the late space"
+        "the next sync merged into the late space, without a terminal and without a question"
     );
     assert_eq!(titles(&second), ["Written on the second machine"]);
 }

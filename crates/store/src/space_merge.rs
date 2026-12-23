@@ -305,10 +305,21 @@ pub async fn candidates(
         return Ok(Vec::new());
     };
     let db = open_db(data, keys, None).await?;
+    Ok(of_origin(&db, &origin).await?.0)
+}
+
+/// The repository spaces `db` holds whose origin has `origin`'s key, in two lists: those the
+/// person's account created (every admin of it is of the account) where the device's role reads
+/// `owner` or `developer`, the candidates; and those another account created, a teammate's.
+pub(crate) async fn of_origin(
+    db: &Db,
+    origin: &Origin,
+) -> Result<(Vec<Candidate>, Vec<Candidate>), nocentraldb::Error> {
     let Some(own) = db.account().fingerprint() else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let mut found = Vec::new();
+    let mut others = Vec::new();
     for info in db.spaces().list().await? {
         if info.joining || info.role.is_none() {
             continue;
@@ -316,10 +327,10 @@ pub async fn candidates(
         let Ok(space) = db.spaces().get(info.id).await else {
             continue;
         };
-        if !is_repository(&db, &space).await? {
+        if !is_repository(db, &space).await? {
             continue;
         }
-        let Some(theirs) = origin::read_in(&db, &space).await? else {
+        let Some(theirs) = origin::read_in(db, &space).await? else {
             continue;
         };
         if theirs.key() != origin.key() {
@@ -336,11 +347,8 @@ pub async fn candidates(
             && admins
                 .iter()
                 .all(|m| m.account == own || m.linked_to == Some(own));
-        if !accounts || !writes(&db, &space, db.member()).await? {
-            continue;
-        }
-        let tickets = all(&db, &space, "ticketsTicket", "byUpdatedAt", Vec::new()).await?;
-        found.push(Candidate {
+        let tickets = all(db, &space, "ticketsTicket", "byUpdatedAt", Vec::new()).await?;
+        let candidate = Candidate {
             space: info.id.to_string(),
             host: theirs.host,
             org: theirs.org,
@@ -350,9 +358,14 @@ pub async fn candidates(
                 .and_then(|t| t.get::<&str>("updatedAt").ok().flatten())
                 .map(str::to_owned),
             tickets: tickets.len(),
-        });
+        };
+        match accounts {
+            true if writes(db, &space, db.member()).await? => found.push(candidate),
+            true => {}
+            false => others.push(candidate),
+        }
     }
-    Ok(found)
+    Ok((found, others))
 }
 
 /// Whether `space`'s marker names a repository space.

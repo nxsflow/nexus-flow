@@ -1,10 +1,10 @@
 //! The merge of a second copy of the project into the account's existing space, as the setup of
 //! `nxs sync` runs it once the device paired beside its own account, and as the next `nxs sync`
 //! runs it again (RFC 0012, "When a second copy of the project merges"; NXS-554): it brings the
-//! account's spaces in, takes the space of the same origin, from a menu when two match, asks once
-//! before anything is written, and copies the copy's objects into it. A fresh copy is not asked:
-//! `nexus-flow.toml` names the account's space. A merge that stopped is carried on without a
-//! question.
+//! account's spaces in, takes the space of the same origin, from a menu when two match, and copies
+//! the copy's objects into it without a question, reporting afterwards what it copied (decided by
+//! the owner, 2026-12-23, NXS-603; NXS-605). A fresh copy has nothing to copy: `nexus-flow.toml`
+//! names the account's space. A merge that stopped is carried on.
 
 use std::io::Read;
 use std::path::Path;
@@ -39,7 +39,7 @@ pub enum Merge {
     Done(MergedSpace),
     /// The account holds no space it may merge into.
     NoSpace,
-    /// The person answered `n` or pressed Esc: nothing moved.
+    /// The person pressed Esc in the menu of spaces: nothing moved.
     Cancelled,
 }
 
@@ -64,8 +64,8 @@ pub fn after_pairing(
 }
 
 /// Merges the copy `nexus-flow.toml` names into the account's space: carries on a merge of it
-/// that stopped, or takes the space of the same origin, asks once, and copies; a fresh copy names
-/// the account's space with no question. Without a terminal, a menu or the question stops with
+/// that stopped, or takes the space of the same origin and copies; a fresh copy names the
+/// account's space. Without a terminal, the menu of two or more spaces stops with
 /// `terminal_required`.
 fn decide(
     dir: &Path,
@@ -86,7 +86,8 @@ fn decide(
     if candidates.is_empty() {
         return Ok(Merge::NoSpace);
     }
-    let Some(into) = choose(candidates, stdin, lines)? else {
+    let question = "Which space should this copy merge into?";
+    let Some(into) = choose(candidates, question, stdin, lines)? else {
         return Ok(Merge::Cancelled);
     };
     let name = format!("{}/{}", into.org, into.repo);
@@ -105,29 +106,13 @@ fn decide(
         lines.note("nexus-flow.toml names the account's space: commit it");
         return Ok(Merge::Done(counted(&plan)));
     }
-    lines.link(&format!("Your account already has the space {name}."));
-    lines.link(&format!(
-        "This copy holds {}, {} and {} of its own.",
-        count(plan.tickets, "ticket"),
-        count(plan.decisions, "decision"),
-        count(plan.notes, "note"),
-    ));
-    match plan.shared_keys {
-        0 => {}
-        1 => lines.link("1 ticket key is also used there; both tickets keep it."),
-        n => lines.link(&format!(
-            "{n} ticket keys are also used there; both tickets keep them."
-        )),
-    }
-    if !confirmed(&format!("Merge this copy into {name}? [Y/n]"), stdin, lines)? {
-        return Ok(Merge::Cancelled);
-    }
-    lines.wait(&format!("Merging into {name}"));
+    lines.wait(&format!("Merging this copy into {name}"));
     let merged = block_on(Engine::device_merge_with(dir, options.clone(), &into.space))?;
     Ok(Merge::Done(finished(&merged, &name, lines)))
 }
 
-/// The lines of a merge that completed into `name`.
+/// The lines of a merge that completed into `name`: what it copied, the keys the space already
+/// held, and that the copy stays on the device (RFC 0012, "What the person sees").
 fn finished(merged: &Merged, name: &str, lines: &mut Lines<'_>) -> MergedSpace {
     let plan = &merged.plan;
     lines.done(&format!(
@@ -136,6 +121,14 @@ fn finished(merged: &Merged, name: &str, lines: &mut Lines<'_>) -> MergedSpace {
         count(plan.decisions, "decision"),
         count(plan.notes, "note"),
     ));
+    match plan.shared_keys {
+        0 => {}
+        1 => lines.note("1 ticket key is also used there; both tickets keep it."),
+        n => lines.note(&format!(
+            "{n} ticket keys are also used there; both tickets keep them."
+        )),
+    }
+    lines.note("The copy stays on this machine as it was.");
     lines.note("nexus-flow.toml names the account's space: commit it");
     counted(plan)
 }
@@ -159,10 +152,12 @@ fn count(n: usize, thing: &str) -> String {
     }
 }
 
-/// The space to merge into: the one candidate, or the one the person takes in a menu driven by the
-/// arrow keys; `None` when they press Esc.
-fn choose(
+/// The space to merge into or join: the one candidate, or the one the person takes in a menu
+/// driven by the arrow keys under `question`; `None` when they press Esc. Without a terminal, two
+/// or more stop with `terminal_required`.
+pub fn choose(
     mut candidates: Vec<MergeCandidate>,
+    question: &str,
     stdin: &mut dyn Read,
     lines: &mut Lines<'_>,
 ) -> Result<Option<MergeCandidate>, CliError> {
@@ -178,10 +173,7 @@ fn choose(
     let mut selected = 0;
     let mut drawn = 0;
     loop {
-        let mut screen = vec![
-            "Which space should this copy merge into?".to_owned(),
-            String::new(),
-        ];
+        let mut screen = vec![question.to_owned(), String::new()];
         for (n, c) in candidates.iter().enumerate() {
             let mark = if n == selected { '\u{276f}' } else { ' ' };
             let short: String = c.space.chars().take(8).collect();
@@ -210,37 +202,10 @@ fn choose(
     }
 }
 
-/// Asks `question` once: Enter or `y` answers yes, `n`, Esc or the end of the input no.
-fn confirmed(
-    question: &str,
-    stdin: &mut dyn Read,
-    lines: &mut Lines<'_>,
-) -> Result<bool, CliError> {
-    if !lines.live() {
-        return Err(terminal_required(
-            "merging this copy into your account's space needs your answer in a terminal",
-        ));
-    }
-    lines.ask(question);
-    loop {
-        match lines.key(stdin) {
-            Some(Key::Enter | Key::Char('y' | 'Y')) => {
-                lines.answered("y");
-                return Ok(true);
-            }
-            Some(Key::Char('n' | 'N') | Key::Esc | Key::Interrupt) | None => {
-                lines.answered("n");
-                return Ok(false);
-            }
-            Some(_) => {}
-        }
-    }
-}
-
 fn terminal_required(why: &str) -> CliError {
     CliError {
         kind: Kind::TerminalRequired,
-        msg: format!("{why}: run nxs sync in a terminal, which asks once and changes nothing until you answer"),
+        msg: format!("{why}: run nxs sync in a terminal, which shows the spaces and changes nothing until you choose one"),
     }
 }
 

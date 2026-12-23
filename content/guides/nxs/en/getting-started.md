@@ -1,7 +1,7 @@
 # Getting Started
 
-nexus-flow is one binary, `nxs`. You install it on your own device, give a repository its space
-with `nxs init`, and from then on every agent session in that repository starts with `nxs prime`.
+nexus-flow is one binary, `nxs`. You install it on your own device, give a repository its space,
+and from then on every agent session in that repository starts with `nxs prime`.
 This page walks through those steps. Every command on it is run against `nxs` by a test, and the
 output shown is what `nxs` printed there; ids and versions differ on your device and are written
 as `[..]`.
@@ -25,6 +25,12 @@ nxs [..]
 `nxs self-update` later updates it to the newest verified release on its channel.
 
 ## Give a repository its space
+
+When your repository syncs through manufakt.io, `nxs sync` at its root gives it its space: once
+your device is in your account, it joins your account's space of the repository's `origin`
+remote, or creates the space there when your account holds none, and writes `nexus-flow.toml`.
+`nxs init` gives the repository its space on this device alone, without the network, for island
+mode or before you sign in. This page uses `nxs init`, since its commands run without a browser.
 
 Run `nxs init` at the root of a git repository. It works the same in a new repository and in one
 you already have:

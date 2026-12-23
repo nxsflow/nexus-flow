@@ -208,17 +208,6 @@ impl<'a> Lines<'a> {
         }
     }
 
-    /// Asks `question` on a line that stays open for the answer.
-    pub fn ask(&mut self, question: &str) {
-        self.clear();
-        self.write(&format!("? {question} "));
-    }
-
-    /// Ends the line of a question with what the person `answered`.
-    pub fn answered(&mut self, answered: &str) {
-        self.write(&format!("{answered}\n"));
-    }
-
     /// The next key the person presses: from the thread that reads them once one runs, else from
     /// `stdin`, in raw mode in the process's own terminal. `None` once the input ends.
     pub fn key(&mut self, stdin: &mut dyn Read) -> Option<Key> {

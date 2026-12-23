@@ -27,8 +27,8 @@ mod wrong_space;
 
 pub use engine::{
     clear_manufaktio, clear_session_manufaktio, record_admission, record_session_admission,
-    record_session_sign_in, record_sign_in, repository_account, repository_stage, set_manufaktio,
-    set_relay, set_relay_from_env, set_session_manufaktio, set_session_relay,
+    record_session_sign_in, record_sign_in, repository_account, repository_space, repository_stage,
+    set_manufaktio, set_relay, set_relay_from_env, set_session_manufaktio, set_session_relay,
     write_repository_account, write_repository_stage, Engine, Error, Options, RepositoryAccount,
 };
 pub use init::{init, init_with, Init};
@@ -116,6 +116,7 @@ pub use nexus_flow_store::session::{PairingEvent, PairingRequested, PairingWaiti
 pub use nexus_flow_store::space::{
     DeviceKeys, InitError, InitReport, StorageReason, SyncMode, KEYCHAIN_ADVICE,
 };
+pub use nexus_flow_store::space_find::Found as FoundSpace;
 pub use nexus_flow_store::space_kind::{SpaceKind, WrongSpace};
 pub use nexus_flow_store::space_merge::{
     Candidate as MergeCandidate, MergeError, Merged, Plan as MergePlan,
