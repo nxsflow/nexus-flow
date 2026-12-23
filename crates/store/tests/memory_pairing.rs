@@ -6,7 +6,8 @@
 //! account, which draws two positions, and answered with the two words the browser shows there
 //! (NoCentralDB 0.7, NXS-578). An agent's request is accepted into spaces the device administers,
 //! each with its role, on the same accept, and a device's request that names spaces is refused
-//! and stays open (NoCentralDB NOC-1004). Natively, in memory, against NoCentralDB's in-process test
+//! and stays open (NoCentralDB NOC-1004). A pm session's ad-hoc space that a request left empty,
+//! once declined, is taken by the next session's accept instead of another. Natively, in memory, against NoCentralDB's in-process test
 //! relay; the browser opens the same database on OPFS.
 
 mod common;
@@ -506,5 +507,89 @@ fn a_devices_request_that_names_spaces_is_refused_and_stays_open() {
         Some(device.identity.as_str())
     );
     drop(browser);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// The open pairing request the device received through `requests`, once one arrived.
+async fn open_request(
+    requests: &pairing_requests::PairingRequests<'_>,
+) -> pairing_requests::PairingRequest {
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let mut open = requests.open();
+        if !open.is_empty() {
+            return open.remove(0);
+        }
+        assert!(std::time::Instant::now() < until, "no request arrived");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[test]
+fn a_declined_sessions_ad_hoc_space_is_taken_by_the_next_sessions_accept() {
+    let base = scratch("pairing-requests-ad-hoc-reused");
+    let device = Device::new(&base);
+    fs::create_dir_all(device.repo.join("factory/roles")).unwrap();
+    fs::write(device.repo.join("factory/roles/pm.md"), "# pm\n").unwrap();
+    let mut opened = device.opened();
+    let before = block_on(memory::spaces(&opened)).unwrap();
+    let ask = |name: &str| {
+        fs::create_dir_all(base.join(name)).unwrap();
+        block_on(Asking::agent(
+            &base.join(name),
+            &device.relay.url(),
+            &device.identity,
+        ))
+    };
+
+    let declined = ask("pm-declined");
+    on_runtime(async {
+        let requests = pairing_requests::follow(&mut opened, WAIT).await.unwrap();
+        let request = open_request(&requests).await;
+        requests.prepare(&request).await.unwrap();
+        request.challenge().await.unwrap();
+        requests.decline(&request).await.unwrap();
+    });
+    assert!(
+        declined.outcome().is_err(),
+        "the first session was declined"
+    );
+    let prepared = block_on(memory::spaces(&opened)).unwrap();
+    let left: Vec<SpaceId> = prepared
+        .iter()
+        .filter(|s| !before.contains(s))
+        .copied()
+        .collect();
+    assert_eq!(
+        left.len(),
+        1,
+        "the prepare created one ad-hoc space: {left:?}"
+    );
+
+    let accepted = ask("pm-accepted");
+    let answered = on_runtime(async {
+        let requests = pairing_requests::follow(&mut opened, WAIT).await.unwrap();
+        let request = open_request(&requests).await;
+        requests.prepare(&request).await.unwrap();
+        request.challenge().await.unwrap();
+        let [first, second] = shown(&accepted);
+        requests
+            .accept(&request, [first.as_str(), second.as_str()])
+            .await
+            .unwrap()
+    });
+    accepted.outcome().expect("the second session was paired");
+
+    assert_eq!(
+        answered.spaces.last(),
+        Some(&left[0]),
+        "the accept took the ad-hoc space the declined request left: {answered:?}"
+    );
+    assert_eq!(
+        block_on(memory::spaces(&opened)).unwrap(),
+        prepared,
+        "and created no other"
+    );
+    drop(opened);
     fs::remove_dir_all(&base).unwrap();
 }
