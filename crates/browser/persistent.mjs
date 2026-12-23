@@ -11,7 +11,8 @@
 // gives the storage back so that another worker opens; "account" for a database openPersistent
 // made, "waiting" for one openForPairing made, also while this worker holds that database open,
 // whose engine still reads and writes afterwards; and is refused while another tab holds the
-// storage.
+// storage. `discardPairing` (NXS-607) deletes a database still waiting to be paired and refuses an
+// account's.
 // Usage: node crates/browser/persistent.mjs <package dir>   (CHROME names the browser binary)
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -58,6 +59,9 @@ onmessage = async ({ data }) => {
       ok = (await indexedDB.databases()).map((d) => d.name);
     } else if (data.op === "spaces") {
       ok = await engine.spaces();
+    } else if (data.op === "discard") {
+      await pkg.discardPairing(engine);
+      engine = null;
     } else if (data.op === "close") {
       await engine.close();
       engine = null;
@@ -119,6 +123,18 @@ const SCENARIO = `(async () => {
   await pairingReload.call({ op: "close" });
   pairingReload.end();
   out.waitingExists = await look.call({ op: "exists", name: "nxs-pairing" });
+  const discard = worker();
+  out.discardOpened = await discard.call({ op: "pairing", name: "nxs-discard" });
+  out.discard = await discard.call({ op: "discard" });
+  discard.end();
+  out.discardedExists = await look.call({ op: "exists", name: "nxs-discard" });
+  const keep = worker();
+  await keep.call({ op: "open", name: "nxs-reload" });
+  out.discardAccount = await keep.call({ op: "discard" });
+  out.discardAccountSpaces = await keep.call({ op: "spaces" });
+  await keep.call({ op: "close" });
+  keep.end();
+  out.keptExists = await look.call({ op: "exists", name: "nxs-reload" });
   look.end();
   return out;
 })()`;
@@ -198,7 +214,16 @@ const {
   pairing, pairingWait, pairingRequests, pairingReload,
   freshExists, freshAgain, freshIdb, invalidExists, secondTabExists, accountExists, waitingExists,
   firstHere, firstSpacesAfter, firstConfirm, pairingHere,
+  discardOpened, discard, discardedExists, discardAccount, discardAccountSpaces, keptExists,
 } = result;
+// discardPairing (NXS-607): a database still waiting to be paired is closed and deleted, so nothing
+// is left under its name; an account's database is never deleted, and its engine stays open.
+assert.ok(discardOpened.ok?.invitation, `a database to discard: ${JSON.stringify(discardOpened)}`);
+assert.deepEqual(discard, { ok: null }, `discarded: ${JSON.stringify(discard)}`);
+assert.deepEqual(discardedExists, { ok: null }, `nothing left under its name: ${JSON.stringify(discardedExists)}`);
+assert.equal(discardAccount.error?.kind, "not-allowed", `an account is kept: ${JSON.stringify(discardAccount)}`);
+assert.ok(Array.isArray(discardAccountSpaces.ok), `its engine stays open: ${JSON.stringify(discardAccountSpaces)}`);
+assert.deepEqual(keptExists, { ok: "account" }, `the account is still there: ${JSON.stringify(keptExists)}`);
 assert.equal(firstHere.ok?.kind, "account", `a look at the account this worker holds open: ${JSON.stringify(firstHere)}`);
 assert.match(firstHere.ok.identity, /^[0-9a-f]{64}$/, "the open engine still reads its account");
 assert.equal(firstHere.ok.invitation, first.ok.invitation, "the same member");
