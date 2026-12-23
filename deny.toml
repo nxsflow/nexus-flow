@@ -90,3 +90,7 @@ deny = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# NoCentralDB's alphas are never on crates.io, so a pin on its 0.7 alpha line takes the SDK from
+# its repository at one release tag (NXS-578); `cargo xtask` refuses any other git source, a
+# branch or a revision there (xtask/src/sdk_pin.rs). No other repository is allowed.
+allow-git = ["https://github.com/nocentraldb/nocentraldb"]
