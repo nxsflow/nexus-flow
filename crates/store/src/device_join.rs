@@ -430,7 +430,14 @@ async fn open_waiting(
     keys: DeviceKeys,
     create: bool,
 ) -> Result<Db, DeviceJoinError> {
-    let root = RepoRoot::find(dir).map_err(InitError::from)?;
+    // A checkout whose `nexus-flow.toml` names no space yet is its own root, as for `nxs init`:
+    // `nxs sync` pairs before it finds or creates the space (RFC 0012, "The space, found or
+    // created").
+    let root = match RepoRoot::find(dir) {
+        Ok(root) => root,
+        Err(crate::repo_root::RootError::NotFound { .. }) => RepoRoot::at(dir),
+        Err(e) => return Err(InitError::from(e).into()),
+    };
     root.check_data_dir(data).map_err(InitError::from)?;
     let exists = database.exists();
     if !exists && !create {

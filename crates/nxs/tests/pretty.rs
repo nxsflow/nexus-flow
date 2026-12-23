@@ -35,7 +35,7 @@ fn no_workspace(repo: &std::path::Path) -> (String, String) {
             "no nexus-flow.toml in {} or any folder above it",
             repo.display()
         ),
-        "run nxs init at the repository's root".to_owned(),
+        "run nxs sync at the repository's root to find or create its space, or nxs init to work without a relay".to_owned(),
     )
 }
 
