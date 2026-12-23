@@ -300,12 +300,13 @@ pub fn run(
     }
     status.setup = match (set_up, found) {
         (Some(mut whole), found) => {
-            if found.is_some() {
-                whole.space = found;
+            if let Some((space, stage_written)) = found {
+                whole.space = Some(space);
+                whole.stage_written |= stage_written;
             }
             Some(SetUp::Whole(whole))
         }
-        (None, Some(space)) => Some(SetUp::Space { space }),
+        (None, Some((space, _))) => Some(SetUp::Space { space }),
         (None, None) => None,
     };
     Ok(Some(status))
@@ -332,6 +333,20 @@ pub(crate) fn device_engine(
     let token = relay_token(host, &options)?;
     let engine = block_on(Engine::open_with(dir, options))?;
     Ok((relayed(engine, token.as_ref())?, token))
+}
+
+/// [`device_engine`] for a checkout whose `nexus-flow.toml` names a space, else
+/// [`account_engine`]: the device's database open on no space, as the setup's leg 2 needs it where
+/// `nxs init` never ran (RFC 0012, "The space, found or created").
+pub(crate) fn engine_for(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    options: Options,
+) -> Result<(Engine, Option<Arc<RelayToken>>), CliError> {
+    match nexus_flow_facade::repository_space(dir)? {
+        Some(_) => device_engine(dir, host, options),
+        None => account_engine(host, &options),
+    }
 }
 
 /// Waits on `engine`, already syncing through the relay function of `token` when there is one, as

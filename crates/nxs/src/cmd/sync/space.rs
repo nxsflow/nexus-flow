@@ -33,15 +33,16 @@ pub struct Space {
 }
 
 /// Finds or creates the space of the checkout at or above `dir`, on the device `options` names,
-/// telling each step on `lines`; the menu's keys come from `stdin`. `None` when the person left
-/// the menu of spaces with Esc, with nothing written.
+/// telling each step on `lines`; the menu's keys come from `stdin`. Gives the space and whether it
+/// wrote `[sync] stage`; `None` when the person left the menu of spaces with Esc, with nothing
+/// written.
 pub fn find_or_create(
     dir: &Path,
     host: &Arc<dyn Host>,
     options: &Options,
     stdin: &mut dyn Read,
     lines: &mut Lines<'_>,
-) -> Result<Option<Space>, CliError> {
+) -> Result<Option<(Space, bool)>, CliError> {
     lines.wait("Looking for this repository's space in your account");
     let (mut engine, token) = super::account_engine(host, options)?;
     block_on(engine.device_catch_up(Some(connect::WAIT)))
@@ -86,9 +87,10 @@ pub fn find_or_create(
         }
     };
     lines.note("nexus-flow.toml names it: commit it");
-    if let Some(stage) = super::signed_in_stage(host, options)? {
-        write_repository_stage(dir, &stage.name)?;
-    }
+    let stage_written = match super::signed_in_stage(host, options)? {
+        Some(stage) => write_repository_stage(dir, &stage.name)?,
+        None => false,
+    };
     match block_on(write_repository_account(dir, options.clone()))? {
         RepositoryAccount::Other => {
             return Err(CliError {
@@ -99,7 +101,7 @@ pub fn find_or_create(
         }
         RepositoryAccount::Written | RepositoryAccount::Same | RepositoryAccount::NoAccount => {}
     }
-    Ok(Some(space))
+    Ok(Some((space, stage_written)))
 }
 
 /// The refusal when the checkout's origin matches only spaces another account created: nothing is

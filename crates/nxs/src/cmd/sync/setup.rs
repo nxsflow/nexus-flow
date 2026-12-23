@@ -44,7 +44,7 @@ use serde::Serialize;
 use super::lines::Lines;
 use super::menu::{keys, Menu, Step};
 use super::merge::{self, Merge, MergedSpace};
-use super::space::Space;
+use super::space::{self, Space};
 use super::stop::Held;
 use crate::block_on::block_on;
 use crate::cmd::sign_in::{self, SignedIn};
@@ -70,7 +70,7 @@ pub struct Setup {
     /// for a fresh copy that names the account's space. Empty when none.
     merged: Vec<MergedSpace>,
     /// Whether the setup wrote `[sync] stage` into `nexus-flow.toml`.
-    stage_written: bool,
+    pub stage_written: bool,
     /// The repository space the checkout works in from now on (RFC 0012, "The space, found or
     /// created"); `null` only until the step that finds or creates it ran.
     pub space: Option<Space>,
@@ -130,7 +130,13 @@ pub fn run(
         callback.page("Setting up sync did not finish. You can close this tab.");
         return Err(other_account());
     }
-    let stage_written = write_repository_stage(dir, &signed_in.stage)?;
+    // A checkout whose `nexus-flow.toml` names no space gets the stage once its space is found or
+    // created at the end of the setup (RFC 0012, "The space, found or created").
+    let mut found = None;
+    let mut stage_written = match repository_space(dir)? {
+        Some(_) => write_repository_stage(dir, &signed_in.stage)?,
+        None => false,
+    };
     let mut rehomed = Vec::new();
     let mut merged = Vec::new();
     let mut cancelled = false;
@@ -162,6 +168,26 @@ pub fn run(
             nxs_joins(&leg, callback, identity.clone(), joining, stdin, lines)?
         }
         _ => {
+            // This device holds the person's account, so it finds or creates the checkout's space
+            // before the browser joins: a new account holds nothing yet that the relay could serve
+            // the browser's wait from, and the browser is added to the space when it pairs (RFC
+            // 0012, "The space, found or created").
+            if repository_space(dir)?.is_none() {
+                match space::find_or_create(dir, host, options, stdin, lines) {
+                    Ok(Some((space, written))) => {
+                        found = Some(space);
+                        stage_written |= written;
+                    }
+                    Ok(None) => {
+                        callback.page("Setting up sync did not finish. You can close this tab.");
+                        return Ok(None);
+                    }
+                    Err(e) => {
+                        callback.page("Setting up sync did not finish. You can close this tab.");
+                        return Err(e);
+                    }
+                }
+            }
             lines.wait("Waiting for your browser to join your account");
             let (joined, identity) = browser_joins(dir, host, options, &stage, callback, &run)?;
             lines.done("Your browser is a device of your account");
@@ -178,10 +204,16 @@ pub fn run(
     if !rehomed.is_empty() {
         lines.note("nexus-flow.toml names the new space id: commit it");
     }
-    match block_on(write_repository_account(dir, options.clone()))? {
-        RepositoryAccount::Written => lines.note("nexus-flow.toml names your account: commit it"),
-        RepositoryAccount::Other => return Err(other_account()),
-        RepositoryAccount::Same | RepositoryAccount::NoAccount => {}
+    // A checkout whose `nexus-flow.toml` names no space gets the account once its space is found
+    // or created, right after the setup (RFC 0012, "The space, found or created").
+    if repository_space(dir)?.is_some() {
+        match block_on(write_repository_account(dir, options.clone()))? {
+            RepositoryAccount::Written => {
+                lines.note("nexus-flow.toml names your account: commit it")
+            }
+            RepositoryAccount::Other => return Err(other_account()),
+            RepositoryAccount::Same | RepositoryAccount::NoAccount => {}
+        }
     }
     let space = match (merged.first(), rehomed.first()) {
         (Some(merged), _) => Some(Space {
@@ -192,6 +224,7 @@ pub fn run(
             id: moved.new.clone(),
             how: "moved",
         }),
+        (None, None) if found.is_some() => found,
         (None, None) => repository_space(dir)?.map(|id| Space { id, how: "named" }),
     };
     let rehomed = rehomed
@@ -220,6 +253,9 @@ fn names_another_account(
     options: &Options,
     signed_in: &SignedIn,
 ) -> Result<bool, CliError> {
+    if repository_space(dir)?.is_none() {
+        return Ok(false);
+    }
     let Some(named) = repository_account(dir)? else {
         return Ok(false);
     };
@@ -277,7 +313,7 @@ fn browser_joins(
         }
         Err(e) => return Err(failed(callback, e.into())),
     };
-    let (mut engine, token) = match super::device_engine(dir, host, options.clone()) {
+    let (mut engine, token) = match super::engine_for(dir, host, options.clone()) {
         Ok(opened) => opened,
         Err(e) => return Err(failed(callback, e)),
     };
@@ -407,7 +443,7 @@ fn nxs_joins(
             msg: "the browser's device holds another account than manufakt.io's backend names, so nxs paired nothing: sign in on manufakt.io with the account this browser holds, and run nxs sync again".to_owned(),
         });
     }
-    let engine = match super::device_engine(dir, host, options.clone()) {
+    let engine = match super::engine_for(dir, host, options.clone()) {
         Ok((engine, _)) => engine,
         Err(e) => {
             request.failed("nxs could not wait for the pairing. You can close this tab.");
@@ -449,7 +485,7 @@ fn nxs_joins(
         return Err(e);
     }
     lines.wait("Adding your browser to your account");
-    let paired = super::device_engine(dir, host, options.clone())
+    let paired = super::engine_for(dir, host, options.clone())
         .and_then(|(engine, _)| Ok(block_on(engine.device_pair_through_relay(&browser))?));
     match paired {
         Ok(_) => {
@@ -553,6 +589,15 @@ fn joined_records(
         // the old one does not hold, so the space moves before the first sync waits for it.
         let moved = block_on(Engine::device_move_space_with(dir, options.clone()))?;
         joins.moved.push(moved);
+    }
+    // A checkout whose `nexus-flow.toml` names no space has no repository to open: the account's
+    // spaces are brought in, and the device's own records written there, on its database alone,
+    // before the space is found or created (RFC 0012, "The space, found or created").
+    if repository_space(dir)?.is_none() {
+        let (mut engine, token) = super::account_engine(host, options)?;
+        block_on(engine.device_catch_up(Some(connect::WAIT)))
+            .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
+        return Ok(());
     }
     // The spaces the pairing added reach this device with the first sync; its own records are
     // written once it holds them.
