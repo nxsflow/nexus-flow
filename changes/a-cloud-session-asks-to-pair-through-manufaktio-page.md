@@ -13,8 +13,9 @@ already named that account in `[sync] account`. A project on none of the person'
 no such file, so the session had no way in.
 
 ## Use
-Run `nxs session request-pairing` as pm's session (`NXS_SESSION`) in a checkout whose remote
-`origin` is on a forge. The first JSON line is `{"state": "open", "pair_url": …}`; show the
+In a checkout whose remote `origin` is on a forge, start pm's session with `nxs session start
+--role pm --pairing`; this now works without a `nexus-flow.toml`, in a project that has no space
+yet. Then run `nxs session request-pairing` as that session (`NXS_SESSION`). The first JSON line is `{"state": "open", "pair_url": …}`; show the
 person the link, and only in the session's own conversation with them. A session without a
 sign-in also asks for a device code at the stage `nexus-flow.toml` names (else `prod`): the line
 then carries `user_code`, and `{"state": "signed_in"}` follows once the person lets the session

@@ -523,6 +523,23 @@ pub async fn space_as(
     open(member, vec![id], kinds, checkout).await
 }
 
+/// The database of the member `run_as` names, syncing through the relay its settings name, open
+/// on no space and without a checkout: pm's session in a checkout whose `nexus-flow.toml` names no
+/// space yet, before manufakt.io's page creates or picks it (RFC 0012, "A cloud session starts a
+/// project").
+pub async fn member_only(data: &DataDir, run_as: RunAs) -> Result<Opened, InitError> {
+    let (session, keys) = member_of(&run_as);
+    let (db, relay) = open_member(data, run_as, Network::Relay).await?;
+    let member = Member {
+        db,
+        data,
+        session,
+        keys,
+        relay,
+    };
+    open(member, Vec::new(), Vec::new(), None).await
+}
+
 /// The device member's database open on the space `id` alone, off the network and without a
 /// checkout: how the merge writes into the account's space, so that nothing of it reaches the relay
 /// before it is complete (RFC 0012, "Nothing is lost if it stops").

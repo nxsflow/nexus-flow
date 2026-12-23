@@ -23,7 +23,9 @@
 //!   request goes to it at once, so a terminal can still accept it, and the session watches for
 //!   the signed account meanwhile ([`follow`](super::follow)).
 //!
-//! A checkout without an origin on a forge is `validation` before any link.
+//! A checkout without an origin on a forge is `validation` before any link. A checkout without a
+//! `nexus-flow.toml` holds the session on no space: the link names no `space`, since the page
+//! creates or picks it.
 
 use std::io::Write;
 use std::path::Path;
@@ -39,7 +41,7 @@ use super::link::{on_a_forge, Key, Link};
 use super::{account_identity, signed_in, write};
 use crate::block_on::block_on;
 use crate::cmd::sign_in_device;
-use crate::cmd::sync::{rfc3339, session_engine};
+use crate::cmd::sync::{rfc3339, session_engine_in};
 use crate::error::{CliError, Kind};
 use crate::manufaktio::backend::BackendError;
 use crate::manufaktio::session::seconds;
@@ -110,8 +112,14 @@ pub fn run(
             msg: "a project started from a session needs a remote named origin on a forge, such as github.com: add it with git remote add origin <url>, then ask again".to_owned(),
         })?;
     let session = id.to_string();
-    let member = block_on(Engine::open(dir))?.member_id();
     let space = nexus_flow_facade::repository_space(dir)?;
+    // A checkout whose `nexus-flow.toml` names no space yet holds the session on no space.
+    let checkout = space.is_some().then_some(dir);
+    let member = match checkout {
+        Some(dir) => block_on(Engine::open(dir))?,
+        None => block_on(Engine::open_member())?,
+    }
+    .member_id();
     let name = sign_in_device::session_name(dir, files, host.as_ref());
     let key = Key::draw().map_err(|e| CliError {
         kind: Kind::Io,
@@ -180,7 +188,7 @@ pub fn run(
     };
     let Some(identity) = committed else {
         let identity = signed_account(host.as_ref(), &signed, until)?;
-        let engine = session_engine(dir, &host, Some(&options))?;
+        let engine = session_engine_in(checkout, &host, Some(&options))?;
         return block_on(async {
             let requested = engine
                 .request_pairing(&identity, remaining(host.as_ref()))
@@ -195,7 +203,7 @@ pub fn run(
             msg: "manufakt.io names another account of the person than the repository's nexus-flow.toml does: this session joins only the account nexus-flow.toml names, and asked nothing; check [sync] account in nexus-flow.toml against nxs account identity on a device of your account".to_owned(),
         });
     }
-    let engine = session_engine(dir, &host, Some(&options))?;
+    let engine = session_engine_in(checkout, &host, Some(&options))?;
     let watch = Watch::default();
     std::thread::scope(|scope| {
         scope.spawn(|| watch.run(host.as_ref(), &signed, until));

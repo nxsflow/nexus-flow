@@ -372,19 +372,33 @@ pub fn set_manufaktio(options: &Options, stage: &str) -> Result<(), Error> {
     Ok(sync::set_manufaktio(&options.data, stage)?)
 }
 
+/// The repository root at or above `dir`; `None` where no `nexus-flow.toml` is found.
+fn found(dir: &Path) -> Result<Option<RepoRoot>, Error> {
+    match RepoRoot::find(dir) {
+        Ok(root) => Ok(Some(root)),
+        Err(nexus_flow_store::repo_root::RootError::NotFound { .. }) => Ok(None),
+        Err(e) => Err(Error::Root(e)),
+    }
+}
+
 /// The manufakt.io stage the `nexus-flow.toml` of the repository at or above `dir` names in
-/// `[sync] stage`; `None` when it names none (RFC 0012, "Where the choice is stored").
+/// `[sync] stage`; `None` when it names none, or no `nexus-flow.toml` is found (RFC 0012, "Where
+/// the choice is stored").
 pub fn repository_stage(dir: &Path) -> Result<Option<String>, Error> {
-    let root = RepoRoot::find(dir).map_err(Error::Root)?;
+    let Some(root) = found(dir)? else {
+        return Ok(None);
+    };
     let config = nexus_flow_store::config::Config::read(&root).map_err(InitError::from)?;
     Ok(config.stage)
 }
 
 /// The account identity the `nexus-flow.toml` of the repository at or above `dir` names in
 /// `[sync] account`, which an agent session seals its pairing request to; `None` when it names
-/// none (NXS-575).
+/// none, or no `nexus-flow.toml` is found (NXS-575).
 pub fn repository_account(dir: &Path) -> Result<Option<String>, Error> {
-    let root = RepoRoot::find(dir).map_err(Error::Root)?;
+    let Some(root) = found(dir)? else {
+        return Ok(None);
+    };
     let config = nexus_flow_store::config::Config::read(&root).map_err(InitError::from)?;
     Ok(config.account)
 }
@@ -392,7 +406,7 @@ pub fn repository_account(dir: &Path) -> Result<Option<String>, Error> {
 /// The repository space the `nexus-flow.toml` of the repository at or above `dir` names; `None`
 /// where no `nexus-flow.toml` is found (RFC 0012, "The session's link").
 pub fn repository_space(dir: &Path) -> Result<Option<String>, Error> {
-    let Ok(root) = RepoRoot::find(dir) else {
+    let Some(root) = found(dir)? else {
         return Ok(None);
     };
     let config = nexus_flow_store::config::Config::read(&root).map_err(InitError::from)?;
@@ -563,6 +577,16 @@ impl Engine {
     pub async fn open(repository: &Path) -> Result<Self, Error> {
         let (options, run_as) = from_env()?;
         let opened = opened::repository_as(repository, &options.data, run_as).await?;
+        Ok(Engine::new(opened, options))
+    }
+
+    /// Opens the database of the member a command runs as on no space and without a checkout:
+    /// pm's session in a checkout whose `nexus-flow.toml` names no space yet, which pairs before
+    /// manufakt.io's page creates or picks the repository space (RFC 0012, "A cloud session starts
+    /// a project").
+    pub async fn open_member() -> Result<Self, Error> {
+        let (options, run_as) = from_env()?;
+        let opened = opened::member_only(&options.data, run_as).await?;
         Ok(Engine::new(opened, options))
     }
 
