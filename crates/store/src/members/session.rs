@@ -7,13 +7,17 @@
 //! [`prepare`] makes the same checks as `add` before any word is typed: the role names its file in
 //! `factory/roles/`, this member is an admin of each open space the role belongs in, each is held,
 //! and a tag is free. It creates the session's ad-hoc space, since the accept names it and an
-//! accepted agent can be added to no further space without its invitation. [`Prepared::spaces`]
+//! accepted agent can be added to no further space without its invitation. NoCentralDB 0.7.0-alpha.16
+//! cannot delete a space, so one a request left empty, because it lapsed, was declined or withdrawn,
+//! or its challenge failed, is taken by the next session's accept instead of creating another
+//! ([`super::ad_hoc::unused`]). [`Prepared::spaces`]
 //! are the spaces the accept names, each with its NoCentralDB role; once the accept added the
 //! session, [`Prepared::record`] writes its `spaceMember` record in each of them, with the role and
 //! a free tag.
 
 use nocentraldb::{MemberId, Role, Space};
 
+use super::ad_hoc;
 use super::record;
 use super::role_file;
 use super::taken::Taken;
@@ -58,7 +62,10 @@ pub async fn prepare(opened: &Opened, role: &str) -> Result<Option<Prepared>, Me
     Taken::read(opened.db(), targets.iter().map(|(_, space, _)| *space))
         .await?
         .any_free()?;
-    let ad_hoc = space_marker::create_ad_hoc(opened.db()).await?;
+    let ad_hoc = match ad_hoc::unused(opened).await? {
+        Some(space) => space,
+        None => space_marker::create_ad_hoc(opened.db()).await?,
+    };
     Ok(Some(Prepared {
         role: role.to_owned(),
         targets: targets
