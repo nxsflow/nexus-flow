@@ -7,7 +7,8 @@
 //! terminal with `nxs member requests` (RFC 0011's way), and the link is printed as well. The
 //! session goes on asking manufakt.io's backend for the account the page signs. A signed account
 //! other than the committed one withdraws the request and ends with `forbidden`. The same account
-//! makes the run the page's: `paired` names the spaces and no `confirm` line follows. Without a
+//! makes the run the page's: `paired` names the spaces the page added the session to, and no
+//! `confirm` line follows. Without a
 //! signed account, RFC 0011's `paired` and `confirm` lines follow, as before.
 
 use std::future::{poll_fn, Future};
@@ -75,14 +76,17 @@ enum Step<T> {
 }
 
 /// Prints the lines of `requested`, posted to `identity`, as its events come. `watch` is the watch
-/// of a committed account (see the module); `None` when the page signed `identity` already.
+/// of a committed account (see the module); `None` when the page signed `identity` already. Gives
+/// the session's member once it was paired on the page, whose `paired` line the caller prints when
+/// the spaces the page added it to have arrived ([`super::page`]); RFC 0011's `paired` and
+/// `confirm` lines it prints itself.
 pub async fn follow(
     engine: &Engine,
     mut requested: PairingRequested<'_>,
     (session, identity): (&str, &str),
     watch: Option<&Watch>,
     out: &mut dyn std::io::Write,
-) -> Result<(), CliError> {
+) -> Result<Option<String>, CliError> {
     let mut on_the_page = watch.is_none();
     let mut watch = watch;
     let mut paired = None;
@@ -140,22 +144,12 @@ pub async fn follow(
     }
     drop(requested);
     let Some(paired) = paired else {
-        return Ok(());
+        return Ok(None);
     };
     if on_the_page {
-        let spaces = engine.spaces().await.map_err(CliError::from)?;
-        write(
-            out,
-            &Line::Paired {
-                session: session.to_owned(),
-                state: "paired",
-                member: paired.member,
-                spaces: spaces.iter().map(ToString::to_string).collect(),
-            },
-        );
-    } else {
-        write(out, &super::Line::from(PairingEvent::Paired(paired)));
-        write(out, &super::confirm(engine, session.to_owned(), identity)?);
+        return Ok(Some(paired.member));
     }
-    Ok(())
+    write(out, &super::Line::from(PairingEvent::Paired(paired)));
+    write(out, &super::confirm(engine, session.to_owned(), identity)?);
+    Ok(None)
 }

@@ -16,7 +16,9 @@
 //! - **Without `[sync] account`** in `nexus-flow.toml`, the session waits for the signed account
 //!   and posts its request to that account alone (NoCentralDB 0.7's challenge and answer). It
 //!   prints `waiting` with the account, `challenged` with its two words at the positions the page
-//!   drew, and `paired` with the member and the spaces it holds. No `confirm` line follows. No
+//!   drew, and `paired` with the member and the spaces the page added it to, once they reached it
+//!   through the relay and no new one followed for [`SETTLED`]; when none reached it in time,
+//!   `spaces` is empty and `next` says the next `nxs sync` brings them. No `confirm` line follows. No
 //!   signed account before `--timeout`, the device code's end or [`WAIT`] is `timeout`, with
 //!   nothing posted.
 //! - **With `[sync] account`**, the backend must name that account, as on RFC 0011's way. The
@@ -30,9 +32,9 @@
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use nexus_flow_facade::{DeviceSettings, Engine, Error, Options, SessionFiles, SessionId};
+use nexus_flow_facade::{DeviceSettings, Engine, Error, Options, SessionFiles, SessionId, SpaceId};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -91,8 +93,20 @@ pub(super) enum Line {
         state: &'static str,
         member: String,
         spaces: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next: Option<&'static str>,
     },
 }
+
+/// What `paired` says when no space the page added the session to has reached it in time.
+const SPACES_NEXT: &str = "no space has reached this session yet: the spaces the page added it to arrive with the next nxs sync, which also writes nexus-flow.toml";
+
+/// How long no new space may arrive before the session counts the spaces the page added it to as
+/// all there (RFC 0012, "The order of the setup", until NoCentralDB says so, NOC-1023).
+const SETTLED: Duration = Duration::from_secs(2);
+
+/// How long the session waits between two looks at the spaces it holds.
+const LOOK: Duration = Duration::from_millis(200);
 
 /// Runs the page's way in `dir` as pm's session `id`, whose files are `files`, writing its lines to `out` as they
 /// come.
@@ -188,14 +202,21 @@ pub fn run(
     };
     let Some(identity) = committed else {
         let identity = signed_account(host.as_ref(), &signed, until)?;
-        let engine = session_engine_in(checkout, &host, Some(&options))?;
-        return block_on(async {
+        let mut engine = session_engine_in(checkout, &host, Some(&options))?;
+        let member = block_on(async {
             let requested = engine
                 .request_pairing(&identity, remaining(host.as_ref()))
                 .await
                 .map_err(CliError::from)?;
-            follow(&engine, requested, (&session, &identity), None, out).await
-        });
+            follow(&engine, requested, (&session, &identity), None, &mut *out).await
+        })?;
+        return paired(
+            &mut engine,
+            member,
+            &session,
+            left(host.as_ref(), until),
+            out,
+        );
     };
     if account_identity(&host, files)? != identity {
         return Err(CliError {
@@ -203,20 +224,92 @@ pub fn run(
             msg: "manufakt.io names another account of the person than the repository's nexus-flow.toml does: this session joins only the account nexus-flow.toml names, and asked nothing; check [sync] account in nexus-flow.toml against nxs account identity on a device of your account".to_owned(),
         });
     }
-    let engine = session_engine_in(checkout, &host, Some(&options))?;
+    let mut engine = session_engine_in(checkout, &host, Some(&options))?;
     let watch = Watch::default();
-    std::thread::scope(|scope| {
+    let member = std::thread::scope(|scope| {
         scope.spawn(|| watch.run(host.as_ref(), &signed, until));
         let followed = block_on(async {
             let requested = engine
                 .request_pairing(&identity, remaining(host.as_ref()))
                 .await
                 .map_err(CliError::from)?;
-            follow(&engine, requested, (&session, &identity), Some(&watch), out).await
+            follow(
+                &engine,
+                requested,
+                (&session, &identity),
+                Some(&watch),
+                &mut *out,
+            )
+            .await
         });
         watch.stop();
         followed
-    })
+    })?;
+    paired(
+        &mut engine,
+        member,
+        &session,
+        left(host.as_ref(), until),
+        out,
+    )
+}
+
+/// How long is left of the run until `until`, by `host`'s clock.
+fn left(host: &dyn Host, until: SystemTime) -> Duration {
+    until.duration_since(host.now()).unwrap_or_default()
+}
+
+/// Prints `paired` for the session's `member` once it was paired on the page: with the spaces the
+/// page added it to, which reach it through the relay after the answer. It syncs until it holds
+/// at least one and no new one has arrived for [`SETTLED`], for at most `left`. A session that
+/// holds none by then is paired all the same: `spaces` is empty, and `next` says that they arrive
+/// with the next `nxs sync`.
+fn paired(
+    engine: &mut Engine,
+    member: Option<String>,
+    session: &str,
+    left: Duration,
+    out: &mut dyn Write,
+) -> Result<(), CliError> {
+    let Some(member) = member else {
+        return Ok(());
+    };
+    let spaces = joined(engine, left)?;
+    let next = spaces.is_empty().then_some(SPACES_NEXT);
+    super::write(
+        out,
+        &Line::Paired {
+            session: session.to_owned(),
+            state: "paired",
+            member,
+            spaces: spaces.iter().map(ToString::to_string).collect(),
+            next,
+        },
+    );
+    Ok(())
+}
+
+/// The spaces `engine` holds once at least one has arrived and none has followed for
+/// [`SETTLED`], or what it holds when `left` has passed.
+fn joined(engine: &mut Engine, left: Duration) -> Result<Vec<SpaceId>, CliError> {
+    let deadline = Instant::now() + left;
+    let mut held: Vec<SpaceId> = Vec::new();
+    let mut since = Instant::now();
+    loop {
+        let step = LOOK.min(deadline.saturating_duration_since(Instant::now()));
+        // A space still behind only means the wait goes on.
+        let _ = block_on(engine.all_caught_up(Some(step)));
+        let spaces = block_on(engine.spaces()).map_err(CliError::from)?;
+        if spaces.iter().any(|space| !held.contains(space)) {
+            held = spaces;
+            since = Instant::now();
+        }
+        let now = Instant::now();
+        if (!held.is_empty() && now.duration_since(since) >= SETTLED) || now >= deadline {
+            return Ok(held);
+        }
+        std::thread::sleep(LOOK.min(deadline.saturating_duration_since(now)));
+    }
 }
 
 /// What the session asks manufakt.io's backend for the account the page signed: with its
