@@ -478,7 +478,7 @@ Everything after `#` is the fragment, which the browser sends to no server. The 
 
 - `v`: the version of this link, `1`.
 - `code`: the device code's `user_code`, for the page to show and confirm. A session that holds a sign-in already leaves it out, and the page then confirms nothing at the broker.
-- `member`: the member id of the session's database waiting to be paired, by which the page picks the session's request among the open ones (NoCentralDB 0.7's `IncomingPairing.memberId`).
+- `member`: the member id of the session's database waiting to be paired, by which the page picks the session's request among the open ones (`IncomingPairing.memberId`, which NoCentralDB already has in 0.6).
 - `host`, `org`, `repo`: the checkout's origin, cut as "The parts" has it, each percent-encoded.
 - `space`: only when the checkout's `nexus-flow.toml` names a space; its id.
 - `role`: `pm`, the one role in which an agent joins the person's account (RFC 0001, "Members"); role sessions are pm's sub-agents and pair into nothing. The page refuses any other role.
@@ -530,9 +530,24 @@ The browser may add the session to an existing space of the account because NoCe
 - **Nothing secret travels.** `key` lives in the fragment, the tab's `sessionStorage` and the session's memory; the signed identity names an account, which the backend already knows; the request and the answer are sealed as RFC 0011 has them.
 - **The link is as private as the code.** Whoever holds it and is signed in as the person could sign their account for the session; the session shows it only in its own conversation, as it shows the code, and the backend gives the signed identity only to the person who sent it.
 
-`nxs member requests` and `nxs member add --role pm` are not needed on this path: the page finds the request by the link and takes the words, and NoCentralDB 0.7's `accept(answers, { spaces })` adds the session to the spaces the page names, which meets R18 (RFC 0011). What becomes of those commands is in "What becomes of `nxs init`, `nxs sign-in` and `nxs member add`".
+`nxs member requests` and `nxs member add --role pm` are not needed on this path: the page finds the request by the link and takes the words, and the accept adds the session to the spaces the page names, which meets R18 (RFC 0011); see "Roles: nexus-flow's and NoCentralDB's" below. What becomes of those commands is in "What becomes of `nxs init`, `nxs sign-in` and `nxs member add`".
 
-**What it needs from NoCentralDB 0.7.** The page path is built on the change to pairing through the relay that NoCentralDB decided (their RFC 0019, NOC-932) and builds in a later beta (NOC-935), which nexus-flow takes up in NXS-578: `IncomingPairing.memberId` to pick the request, `challenge()` and `PairingRequest.challenged` for the two words at positions the page draws, and `accept(answers, { spaces })` to add the session to the spaces. pm confirms with NoCentralDB that `spaces` takes an agent, with its NoCentralDB role in each space. Until nexus-flow's pin moves to that beta, which the owner approves, the page cannot add a session to a space, criterion 7 cannot be shown, and pm sessions pair as RFC 0011 has it.
+**Roles: nexus-flow's and NoCentralDB's.** A session joins with two kinds of role. NoCentralDB's role decides what its member may do in a space: `reader`, `writer` or `admin`. NoCentralDB keeps no role record of its own beyond that. nexus-flow's role, `pm`, is the `spaceMember` record in the space (RFC 0001, "The role record"), and it stays there: the browser writes it, as the member that adds the session. For `pm` the two map as RFC 0001 and RFC 0011 have it for `nxs member add --role pm`:
+
+| Space | NoCentralDB role | nexus-flow role record |
+| --- | --- | --- |
+| The repository space | `admin` | `pm`, with `added` and `session_name` |
+| pm's ad-hoc space | `reader` | `pm` |
+
+The page names both spaces, each with its NoCentralDB role, in the accept: `accept(answers, { spaces: [{ space, role }] })` in TypeScript, `accept_agent` or `pair_agent` in Rust (NoCentralDB RFC 0010, 0019, 0009). A space without a role would be `writer`, so the page always names it. Every space named must be one the browser administers, which a device of the account is in every space a device of the account created (NOC-979); NoCentralDB refuses a device's pairing that names spaces, and sends one `agentAdded` notice per space. The browser writes the role records only after the accept resolved, since the session's member is in the space only then.
+
+**What it needs from NoCentralDB 0.7.** As checked against NoCentralDB's main, v0.7.0-alpha.15, on 2026-12-23:
+
+- `IncomingPairing.memberId`, to pick the request: already in 0.6.
+- `challenge()` and `PairingRequest.challenged`, for the two words at positions the page draws: in their alphas since v0.7.0-alpha.7. This flow breaks against 0.6: the incoming request no longer has fingerprint words, and the requester reads `request.challenged`. So every path that types words, `nxs member requests` and `nxs session request-pairing` included, moves with the pin at once (NXS-578).
+- Adding an agent into spaces at the accept, as above: specified in their RFCs but not built yet; NoCentralDB builds it in NOC-1004, started on 2026-12-23. Their 0.7.0-beta.1 is aimed at 2026-12-27, after NOC-1004, and not confirmed.
+
+Until nexus-flow's pin moves to that beta, which the owner approves, the page cannot take the words, criterion 7 cannot be shown, and pm sessions pair as RFC 0011 has it. **If NOC-1004 is late,** the beta can still carry the rest, and the page falls back to adding the session after the pairing: once the accept resolved, the browser, an admin of each space, calls `space.members.add(agentInvitation, { role })` for each space of the table, with the session's invitation, then writes the role records. That is one more step inside `addSession` and nothing more for the person. It holds only where NoCentralDB hands the accepting device the agent's invitation, as R18 asks; pm confirms that with NoCentralDB.
 
 ### A browser that is not yet a device asks by itself
 
@@ -713,7 +728,7 @@ manufakt.io's pm sent these from their integration (MAN-142, MAN-134, MAN-143). 
 
 1. **One engine at a time, in order.** An origin has one OPFS pool, so the page runs its steps strictly one after another and never holds two engines: the browser's device database, then the pairing, then the space. A board open in the same tab closes its engine first. *Answer:* the browser's device database does every step, and no space database is opened beside it. It is the account database the page created (step 4 of "A cloud session starts a project"), or the database that paired by itself and is reopened with `openPersistent` once paired (NXS-579), or the one the browser already held. On that one engine the page reads the session's request, challenges it, and calls `createRepositorySpace` or `findRepositorySpaces` and then `addSession`, which accepts the request with the space and writes the role records. Only a device that holds the account key may accept, and the space is created under the account, so a database of another kind could do neither.
 2. **The words stay put.** While a request is shown, the page reads no second list; the positions of its challenge stay until the request is answered, declined or past `until`; and the page shows one request per member id, the newest. Taken: NoCentralDB 0.7 draws the positions once per challenge, and only the device that challenged may answer.
-3. **A browser that asks by itself leaves nothing behind** (MAN-143). Taken, with one limit. A request needs the browser's keys, which live in a database. So the package keeps the database waiting to be paired in memory and writes it to OPFS only once it is paired, where NoCentralDB can move a database from memory to OPFS; that is asked of NoCentralDB. Until it can, the database has a name of its own, and the package removes it when its request is withdrawn, lapses or is declined, and at the next load when it is still waiting. On reload or `pagehide` the request is withdrawn, and a new one replaces it only as "A browser that is not yet a device asks by itself" has it, so requests do not pile up. The page shows the time left until `until`. *Not taken as written:* "the phone must stay in front". With 0.7 the browser that asks shows the two words, and the person types them on one of their devices, so the page says that this tab stays open until the request is answered. The device it is answered on can be a phone, a computer or another browser.
+3. **A browser that asks by itself leaves nothing behind** (MAN-143). Taken, with one limit. A request needs the browser's keys, which live in a database, so the browser that asks holds one before it is accepted: a database for pairing under a name of its own, on OPFS. It leaves nothing behind: when its request is withdrawn, lapses or is declined, and at the next load when it is still waiting, the package calls `request.withdraw()` first, since otherwise the request stays visible to the account's devices for up to 10 minutes, then closes the database, then deletes it with `nc.deleteDatabase({ name })`. On reload or `pagehide` the request is withdrawn the same way, and a new one replaces it only as "A browser that is not yet a device asks by itself" has it, so requests do not pile up. The page shows the time left until `until`. *Not taken:* a database in memory until the request is accepted. NoCentralDB cannot move a database from memory to OPFS, and a device paired in memory that goes away stays a dead member of every space of the account until the person removes it with the recovery code; so the browser never pairs in memory. *Not taken as written:* "the phone must stay in front". With 0.7 the browser that asks shows the two words, and the person types them on one of their devices, so the page says that this tab stays open until the request is answered. The device it is answered on can be a phone, a computer or another browser.
 4. **Refusals by kind.** The page shows the kind and the package's message, never one text for all. *Answer:* the browser package rejects with an error whose `code` is one of these:
 
    | `code` | When |
@@ -739,13 +754,13 @@ manufakt.io's pm sent these from their integration (MAN-142, MAN-134, MAN-143). 
 
 #### The browser package's calls for the one page
 
-Point 1 needs new calls. They come with the first release of the browser package whose `nocentraldb` pin is the 0.7 beta (NXS-578), planned as 0.703.0, and are published as `@nexus-flow/browser` with it. In TypeScript:
+Point 1 needs new calls. They come with the first release of the browser package whose `nocentraldb` pin is the 0.7 beta (NXS-578), planned as 0.703.0 and not before NoCentralDB's 0.7.0-beta.1, aimed at 2026-12-27, and are published as `@nexus-flow/browser` with it. In TypeScript:
 
 ```ts
 interface Origin { host: string; org: string; repo: string }
 
 interface IncomingPairing {
-  memberId: string;                 // NoCentralDB 0.7
+  memberId: string;                 // already in NoCentralDB 0.6
   kind: "device" | "agent";
   until: string;                    // RFC 3339
   challenge(): Promise<{ positions: [number, number] }>;
@@ -772,14 +787,14 @@ signSessionAccount(
   key: string,
   fields: { identity: string; member: string; code: string | null },
 ): Promise<{ id: string; sig: string }>;
-openForPairing(name: string, options?: { keep?: "when-paired" }): Promise<Engine>;
+discardPairing(engine: Engine): Promise<void>;
 ```
 
 - `findRepositorySpaces` compares by the origin's key ("When two origins are the same") over the spaces the account holds once caught up, with the rule of "The order of the setup".
 - `createRepositorySpace` fetches the admission (`relayApi.admission`), creates the space under the account, and writes its kind marker, its origin, the browser's `owner` role record and the records of the account's other devices (NXS-552).
-- `addSession` creates pm's ad-hoc space when the repository has none, accepts the request with `accept(answers, { spaces })` (NoCentralDB 0.7), the session as admin of `spaceId` and reader of the ad-hoc space, then writes its `pm` role records with `added` and `sessionName`. A wrong answer rejects with `wrong-word` and leaves the request and its positions as they were.
+- `addSession` creates pm's ad-hoc space when the repository has none, accepts the request with `accept(answers, { spaces: [{ space: spaceId, role: "admin" }, { space: adHoc, role: "reader" }] })` (NoCentralDB NOC-1004), or pairs it and then adds it with `space.members.add(agentInvitation, { role })` while NOC-1004 is not there, and then writes its `pm` role records with `added` and `sessionName` (see "Roles: nexus-flow's and NoCentralDB's"). A wrong answer rejects with `wrong-word` and leaves the request and its positions as they were.
 - `signSessionAccount` computes `id` and `sig` as "The account, signed for the session" has them.
-- `openForPairing(name, { keep: "when-paired" })` keeps the database in memory until it is paired, where NoCentralDB allows it (point 3 above); without that option it behaves as today.
+- `discardPairing(engine)` ends a browser's own request that was not accepted, as point 3 above has it: `request.withdraw()`, then closes the database, then `nc.deleteDatabase({ name })`.
 - `pairingRequests`, `challenge` and `decline` replace the 0.6 forms with their fingerprint fields (NXS-578).
 
 central-infra lets manufakt.io's page confirm a `nexus-flow-agent` device code with the person's own token, as CEN-75 lets pm confirm a role session's code with pm's, and refuses a code that is not waiting. The broker's own confirm page stays for RFC 0011's way.
@@ -788,7 +803,7 @@ central-infra lets manufakt.io's page confirm a `nexus-flow-agent` device code w
 
 - **The pairing calls on wasm32** (met in `nocentraldb` 0.6.0-beta.2): `wait_for_pairing`, `pair_through_relay` and `PairingWait::withdraw` in a Dedicated Worker, on the browser's database. The package's pin moves to it, as the owner approves.
 - **A test that pairs in a real browser** through a relay, which neither NoCentralDB nor nexus-flow has yet ("Risks to test").
-- **The change to pairing through the relay** (their RFC 0019, NOC-932, built in NOC-935 for a later beta; nexus-flow's NXS-578): `IncomingPairing.memberId`, `challenge()`, `PairingRequest.challenged` and `accept(answers, { spaces })`, which a pm session's page path needs (see "A cloud session starts a project"). Whether `spaces` takes an agent, with a NoCentralDB role per space, is asked of NoCentralDB. The pin moves to that beta as the owner approves.
+- **The change to pairing through the relay** (their RFC 0019, NOC-932; nexus-flow's NXS-578): `challenge()` and `PairingRequest.challenged`, in their alphas since v0.7.0-alpha.7, and the agent added into spaces at the accept, `accept(answers, { spaces: [{ space, role }] })`, built in NOC-1004, which a pm session's page path needs (see "What it needs from NoCentralDB 0.7"). Their 0.7.0-beta.1 is aimed at 2026-12-27, not confirmed. The pin moves to it as the owner approves; the typed words break against 0.6, so every path moves at once.
 - **A readable form of the account's own fingerprint**, only if the owner chooses to have the person compare the account on one of their devices after a pairing. Every device already reads the account's identity (`db.account().identity()` in Rust, `db.account.identity` in TypeScript), the same on each of them; digits or words of it for a person to compare do not exist yet. It would be a new public name in NoCentralDB, small, with no change of a stored format.
 
 ### Public surfaces this RFC brings
@@ -798,7 +813,7 @@ central-infra lets manufakt.io's page confirm a `nexus-flow-agent` device code w
 - **Error codes:** no new code; `validation`, `conflict`, `terminal_required`, `timeout`, `pairing_expired`, `pairing_declined` and `forbidden` in the cases above.
 - **Stored formats:** `[sync] stage` in `nexus-flow.toml`; the collection `spaceOrigin` in the repository space; the collections `spaceMerge` and `spaceMergeRecord` in the repository space, with their indexes; `device.toml` unchanged; `sign-in.key` in a session's folder, once DPoP ships.
 - **The connect URL:** its fragment's keys, `own` included, the loopback's `/callback` and `/pair`, `POST /pair` with its CORS answer, and the form of the four signed messages ("The signed messages"), a contract with manufakt.io, versioned by `v`. The session's link to `/connect/session`, its fragment's keys, and the form of the signed identity and its `id`, also versioned by `v`.
-- **Browser package:** `openForPairing`, `waitForPairing` with `withdraw`, `handOver` and its `loopback-blocked`, `pairThroughRelay`, `requestPairing`, `pairingRequests`, and `spaces()` over the whole account, with `host`, `org` and `repo`; for a session that starts a project, the 0.7 pairing calls, `findRepositorySpaces`, `createRepositorySpace`, `addSession`, `signSessionAccount`, `openForPairing`'s `keep`, and the error codes of "manufakt.io's constraints for the page".
+- **Browser package:** `openForPairing`, `waitForPairing` with `withdraw`, `handOver` and its `loopback-blocked`, `pairThroughRelay`, `requestPairing`, `pairingRequests`, and `spaces()` over the whole account, with `host`, `org` and `repo`; for a session that starts a project, the 0.7 pairing calls, `findRepositorySpaces`, `createRepositorySpace`, `addSession`, `signSessionAccount`, `discardPairing`, and the error codes of "manufakt.io's constraints for the page".
 - **Library seam:** `Engine::origin()`, and the origin's parts on `ListedSpace`; nothing else new beyond the browser package; the setup reaches the SDK's pairing through the seam's existing pairing calls.
 
 ### Goal G4: reached when
@@ -908,4 +923,4 @@ The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5
 - 2026-12-22: a second copy of the project merges into the account's existing space (NXS-554, goal G6): when it runs and in which order, which space it merges into, what the person confirms, what moves and how ids, keys and authors are kept, what becomes of the copy, the collections `spaceMerge` and `spaceMergeRecord` that make it resumable, its safety, and mode 2 of the manual script; open questions 1 to 3.
 - 2026-12-22: the owner's answers to those questions, (a) to each as recommended, written into "Decisions" (NXS-554); no question stays open.
 - 2026-12-22: the owner's decisions on two points where the build departs from the text (NXS-554, "1a, 2a"), in #578. The manual script checks `nexus-flow.toml` instead of the JSON ("How it is proven on staging"). The account's spaces count as caught up after 2 seconds with no new space, until NoCentralDB signals a complete list (NOC-1023; "The order of the setup"). Both are written into "Decisions".
-- 2026-12-23: criterion 7 of G6 and fewer steps (NXS-603): a cloud session starts a project on one page of manufakt.io, with the session's link, the account signed for the session, who writes what, what the session's `nxs sync` does and its errors; `nxs init` folds into `nxs sync`, which finds or creates the space; the menu's "Your own URL" asks for a relay; the merge runs without asking, replacing the decision of 2026-12-22; a browser that is not yet a device asks by itself; what manufakt.io, the browser package and NoCentralDB 0.7 bring; open questions 1 to 3; manufakt.io's constraints for the page (MAN-142, MAN-134, MAN-143) with their answers, and the browser package's calls for the one page, in #585.
+- 2026-12-23: criterion 7 of G6 and fewer steps (NXS-603): a cloud session starts a project on one page of manufakt.io, with the session's link, the account signed for the session, who writes what, what the session's `nxs sync` does and its errors; `nxs init` folds into `nxs sync`, which finds or creates the space; the menu's "Your own URL" asks for a relay; the merge runs without asking, replacing the decision of 2026-12-22; a browser that is not yet a device asks by itself; what manufakt.io, the browser package and NoCentralDB 0.7 bring; open questions 1 to 3; manufakt.io's constraints for the page (MAN-142, MAN-134, MAN-143) with their answers, and the browser package's calls for the one page; NoCentralDB's answers on roles in spaces at the accept (NOC-1004) and its fallback, the 0.7 dates, and no database in memory, in #585.
