@@ -14,7 +14,7 @@
 //! engine.requestPairing({ identity, relayUrl, relayToken }): Promise<PairingRequest>
 //! engine.pairingRequests({ relayUrl, relayToken }): Promise<PairingRequests>
 //! engine.handOver({ port, state, mac }): Promise<{ status: number; text: string }>
-//! engine.sync({ spaceId?, relayUrl, relayToken: () => Promise<string>, onStatus?: (status) => void }): Promise<void>
+//! engine.sync({ spaceId?, relayUrl, relayToken: () => Promise<string>, admission?: (identity) => Promise<string>, onStatus?: (status) => void }): Promise<void>
 //! engine.tickets(spaceId): Promise<Board>
 //! engine.onChange((spaceId) => void): () => void
 //! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
@@ -79,7 +79,14 @@
 //! not hold yet. `onChange(listener)` calls `listener(spaceId)` once per space whose board a sync
 //! changed: the space it named, or each space the database holds. `relayToken` is called before
 //! each connection; its token goes into the relay URL as `access_token`, and a token it fails to
-//! give makes `sync` reject with `relay`.
+//! give makes `sync` reject with `relay`. `admission`, when given, is called with the account's
+//! identity when the relay refused the genesis of a space the database created, as
+//! `createRepositorySpace` creates one, and gives the admission manufakt.io's backend signs; the
+//! space is admitted at that sync (NXS-607). Each call that reaches the relay replaces the
+//! functions the last one gave. Without `admission`, or when it throws, is rejected or gives no
+//! text, the SDK records `admission_failed` and the sync rejects with `not-admitted` instead of
+//! waiting; the space's changes stay in the database, and a later sync with an admission pushes
+//! them.
 //!
 //! `onStatus`, when given, is called after each turn that ended with a space not caught up yet
 //! (NXS-509), with what the sync still waits on, for the first such space, or with `spaceId`
@@ -154,10 +161,12 @@ use crate::{
 /// How long `sync` holds the engine in one turn before it lets a read in.
 const TURN: Duration = Duration::from_millis(250);
 
-/// The relay a `sync` named, by engine: its URL and the function that gives a token.
+/// The relay a `sync` named, by engine: its URL, the function that gives a token, and the
+/// function that gives an admission for the account, when the page gave one (NXS-607).
 struct Relay {
     url: String,
     token: Function,
+    admission: Option<Function>,
 }
 
 thread_local! {
@@ -186,6 +195,28 @@ async fn url_of(id: u32) -> Result<String, RelayError> {
         .filter(|token| !token.is_empty())
         .ok_or_else(|| required("the page's token function gave no token"))?;
     Ok(relay_url(&url, &token))
+}
+
+/// An admission for the account `identity`, from the `admission` function of the engine `id`'s
+/// relay options (NXS-607). The SDK asks for one when the relay refused the genesis of a space the
+/// database created. Without such a function, or when it throws, is rejected or gives no text, there
+/// is none: the SDK records `admission_failed`, and the sync rejects with `not-admitted`.
+async fn admission_of(id: u32, identity: String) -> Result<String, RelayError> {
+    let admission = RELAYS.with(|r| {
+        r.borrow()
+            .get(&id)
+            .and_then(|relay| relay.admission.clone())
+    });
+    let admission = admission.ok_or(RelayError::Unavailable)?;
+    let answer = admission
+        .call1(&JsValue::UNDEFINED, &JsValue::from_str(&identity))
+        .map_err(|_| RelayError::Unavailable)?;
+    JsFuture::from(Promise::resolve(&answer))
+        .await
+        .map_err(|_| RelayError::Unavailable)?
+        .as_string()
+        .filter(|admission| !admission.is_empty())
+        .ok_or(RelayError::Unavailable)
 }
 
 /// The sign-in is gone, for `reason` (NXS-503).
@@ -472,6 +503,13 @@ export interface SyncOptions {
   relayUrl: string;
   /** Called before each connection; its token goes into the relay URL as `access_token`. */
   relayToken: () => Promise<string>;
+  /**
+   * Called with the account's identity, 64 hex digits, when the relay refused the genesis of a
+   * space this database created, as `createRepositorySpace` creates one; gives the admission
+   * manufakt.io's backend signs (`relayApi.admission`). Without it, or when it gives none, the
+   * sync rejects with `not-admitted`.
+   */
+  admission?: (identity: string) => Promise<string>;
   /** Called after each turn the space is not caught up yet, with what the sync waits on. */
   onStatus?: (status: SyncStatus) => void;
 }
@@ -514,7 +552,7 @@ async fn bound(id: u32, engine: Engine, name: Option<String>) -> BrowserEngine {
 #[wasm_bindgen(js_name = openInMemory)]
 pub async fn open_in_memory() -> Result<BrowserEngine, JsValue> {
     let id = next_id();
-    let engine = Engine::open_in_memory(move || url_of(id))
+    let engine = Engine::open_in_memory_with(move || url_of(id), move |i| admission_of(id, i))
         .await
         .map_err(|e| rejected(failure(&e)))?;
     Ok(bound(id, engine, None).await)
@@ -530,7 +568,7 @@ pub async fn open_in_memory() -> Result<BrowserEngine, JsValue> {
 #[wasm_bindgen(js_name = openPersistent)]
 pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
     let id = next_id();
-    let engine = Engine::open_browser(&name, move || url_of(id))
+    let engine = Engine::open_browser_with(&name, move || url_of(id), move |i| admission_of(id, i))
         .await
         .map_err(|e| rejected(failure(&e)))?;
     Ok(bound(id, engine, Some(name)).await)
@@ -546,7 +584,8 @@ pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
 #[wasm_bindgen(js_name = openForPairing)]
 pub async fn open_for_pairing(name: String) -> Result<BrowserEngine, JsValue> {
     let id = next_id();
-    let engine = Engine::open_browser_for_pairing(&name, move || url_of(id))
+    let admission = move |identity| admission_of(id, identity);
+    let engine = Engine::open_browser_for_pairing_with(&name, move || url_of(id), admission)
         .await
         .map_err(|e| rejected(failure(&e)))?;
     Ok(bound(id, engine, Some(name)).await)
@@ -572,8 +611,9 @@ fn field(options: &JsValue, name: &str) -> Result<JsValue, JsValue> {
         .map_err(|_| rejected(other(&format!("the options need {name}"))))
 }
 
-/// The relay the options `options` name, as `sync` and `waitForPairing` take it: `relayUrl` and
-/// the function `relayToken` that gives a token before each connection.
+/// The relay the options `options` name, as `sync` and `waitForPairing` take it: `relayUrl`,
+/// the function `relayToken` that gives a token before each connection, and the optional function
+/// `admission` that gives an admission for the account's identity (NXS-607).
 fn relay_of(options: &JsValue) -> Result<Relay, JsValue> {
     let url = field(options, "relayUrl")?
         .as_string()
@@ -581,7 +621,19 @@ fn relay_of(options: &JsValue) -> Result<Relay, JsValue> {
     let token: Function = field(options, "relayToken")?
         .dyn_into()
         .map_err(|_| rejected(other("relayToken is no function")))?;
-    Ok(Relay { url, token })
+    let admission = match field(options, "admission")? {
+        admission if admission.is_undefined() || admission.is_null() => None,
+        admission => Some(
+            admission
+                .dyn_into::<Function>()
+                .map_err(|_| rejected(other("admission is no function")))?,
+        ),
+    };
+    Ok(Relay {
+        url,
+        token,
+        admission,
+    })
 }
 
 fn space_id(text: Option<String>) -> Result<SpaceId, JsValue> {

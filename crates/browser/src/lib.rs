@@ -416,6 +416,9 @@ fn encode(text: &str) -> String {
 pub struct Failure {
     /// `pairing-refused` when the member is not, or no longer, a member of the space;
     /// `relay` when the relay cannot be used, its token could not be had, or a sync timed out;
+    /// `not-admitted` when a sync ended because the relay did not admit a space this database
+    /// created, as one `createRepositorySpace` created, since the relay options' `admission` gave
+    /// no admission it takes, or none was given (NXS-607);
     /// for `openPersistent` (NXS-522), `storage-unavailable` when the browser offers no OPFS, as
     /// a private window of Firefox or Safari, `storage-failed` when the database's storage failed,
     /// most often because another tab holds it, and `storage-lost` when the browser dropped its
@@ -440,6 +443,7 @@ pub struct Failure {
 pub fn failure(error: &Error) -> Failure {
     let kind = match error {
         Error::CaughtUp(CaughtUpError::Removed { .. }) => "pairing-refused",
+        Error::CaughtUp(CaughtUpError::NotAdmitted { .. }) => "not-admitted",
         Error::CaughtUp(CaughtUpError::Relay { .. } | CaughtUpError::TimedOut(_))
         | Error::Sync(_) => "relay",
         Error::Open(InitError::Storage { reason, .. }) => match reason {

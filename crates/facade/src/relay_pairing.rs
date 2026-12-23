@@ -35,7 +35,26 @@ impl Engine {
         U: Fn() -> UF + Send + Sync + 'static,
         UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
     {
-        let relay = TokenRelay::new(url, |_identity| async { Err(RelayError::Unavailable) });
+        Engine::open_browser_for_pairing_with(name, url, crate::engine::no_admission).await
+    }
+
+    /// Opens a new database `name` in this browser for pairing as
+    /// [`Engine::open_browser_for_pairing`] does, with `admission` as the function the SDK
+    /// fetches an admission with once the database is paired into the account, as
+    /// [`Engine::open_in_memory_with`] takes it (NXS-607).
+    #[cfg(target_arch = "wasm32")]
+    pub async fn open_browser_for_pairing_with<U, UF, A, AF>(
+        name: &str,
+        url: U,
+        admission: A,
+    ) -> Result<Self, Error>
+    where
+        U: Fn() -> UF + Send + Sync + 'static,
+        UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+        A: Fn(String) -> AF + Send + Sync + 'static,
+        AF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+    {
+        let relay = TokenRelay::new(url, admission);
         let opened = memory_pairing::open_browser(name, relay).await?;
         Ok(Engine { opened, data: None })
     }

@@ -50,8 +50,10 @@ fn a_space_the_browser_created_is_admitted_with_the_admission_function_it_was_op
 fn a_space_the_browser_created_without_an_admission_function_is_refused_by_name() {
     let relay = Relay::refusing();
     let url = relay.url();
-    let mut engine =
-        block_on(Engine::open_in_memory(move || std::future::ready(Ok(url.clone())))).unwrap();
+    let mut engine = block_on(Engine::open_in_memory(move || {
+        std::future::ready(Ok(url.clone()))
+    }))
+    .unwrap();
     let created = block_on(engine.create_repository_space(&project())).unwrap();
 
     match block_on(engine.all_caught_up(WAIT)) {

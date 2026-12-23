@@ -40,6 +40,8 @@ export interface PairingRelay {
   relayUrl: string;
   /** Called before each connection; its token goes into the relay URL as `access_token`. */
   relayToken: () => Promise<string>;
+  /** Gives an admission for the account's identity, as `sync` takes it (NXS-607). */
+  admission?: (identity: string) => Promise<string>;
 }
 
 /** The options of `waitForPairing` and `requestPairing`. */

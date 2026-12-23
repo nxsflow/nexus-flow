@@ -10,7 +10,7 @@ use nocentraldb::{Connection, Space, SpaceInfo, SpaceModel};
 
 use crate::clock::{self, Instant};
 use crate::id::SpaceId;
-use crate::memory::{relay_failed, CaughtUpError};
+use crate::memory::{not_admitted, relay_failed, CaughtUpError};
 use crate::open::InitError;
 use crate::opened::Opened;
 use crate::origin::{self, Origin};
@@ -133,6 +133,7 @@ pub async fn all_caught_up(
             }
         }
         opened.refresh().await?;
+        not_admitted(opened)?;
         for info in opened.db().spaces().list().await.map_err(InitError::from)? {
             let space = SpaceId(info.id);
             if info.joining {
