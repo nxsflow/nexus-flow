@@ -29,6 +29,15 @@ pub struct Fresh {
 
 impl Fresh {
     pub fn new(test: &str) -> Fresh {
+        let fresh = Fresh::bare(test);
+        let init = fresh.nxs(&["init"]);
+        assert_eq!(init.code, 0, "{}", stdout(&init));
+        fresh
+    }
+
+    /// A repository on which no `nxs init` ran, so its checkout has no `nexus-flow.toml`, on a
+    /// device with no database yet (RFC 0012, "The space, found or created").
+    pub fn bare(test: &str) -> Fresh {
         let base = scratch(test);
         let repo = base.join("repo");
         let relay = Arc::new(Relay::admitting());
@@ -43,8 +52,6 @@ impl Fresh {
             gate,
             _relay: relay,
         };
-        let init = fresh.nxs(&["init"]);
-        assert_eq!(init.code, 0, "{}", stdout(&init));
         fresh.with_browser()
     }
 
@@ -125,6 +132,17 @@ impl Fresh {
             host,
             repo: self.repo.clone(),
         }
+    }
+}
+
+impl Fresh {
+    /// A second machine beside this one, in a checkout `repo` of its own on which no `nxs init`
+    /// ran.
+    pub fn second_bare(&self, repo: &str) -> Second {
+        let mut second = self.second();
+        second.repo = self.base.join(repo);
+        fs::create_dir_all(&second.repo).unwrap();
+        second
     }
 }
 
