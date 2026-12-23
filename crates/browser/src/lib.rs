@@ -22,11 +22,13 @@ use nexus_flow_facade::{
 use serde::Serialize;
 
 mod hand_over;
+mod one_page;
 mod session_account;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
 pub use hand_over::{hand_over_message, loopback_blocked, loopback_url, HandOverAnswer};
+pub use one_page::checked_origin;
 pub use session_account::{sign_session_account, SessionAccount};
 
 /// What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no

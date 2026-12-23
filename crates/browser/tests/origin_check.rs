@@ -14,11 +14,19 @@ fn kind(host: &str, org: &str, repo: &str) -> Option<&'static str> {
 fn parts_that_hold_are_taken_as_they_are() {
     let origin = checked_origin("github.com", "NxsFlow", "Nexus-Flow").unwrap();
     assert_eq!(
-        (origin.host.as_str(), origin.org.as_str(), origin.repo.as_str()),
+        (
+            origin.host.as_str(),
+            origin.org.as_str(),
+            origin.repo.as_str()
+        ),
         ("github.com", "NxsFlow", "Nexus-Flow")
     );
     assert_eq!(kind("gitlab.example.org", "group/sub", "project"), None);
-    assert_eq!(kind("10.0.0.7", "team", "forge"), None, "a private address stays");
+    assert_eq!(
+        kind("10.0.0.7", "team", "forge"),
+        None,
+        "a private address stays"
+    );
 }
 
 #[test]
@@ -36,7 +44,11 @@ fn parts_that_do_not_cut_into_an_origin_are_refused() {
         ("github.com", "org", "repo.git"),
         ("github.com", "org", "re/po"),
     ] {
-        assert_eq!(kind(host, org, repo), Some("origin-invalid"), "{host} {org} {repo}");
+        assert_eq!(
+            kind(host, org, repo),
+            Some("origin-invalid"),
+            "{host} {org} {repo}"
+        );
     }
 }
 
