@@ -29,7 +29,7 @@ impl fmt::Display for RootError {
         match self {
             RootError::NotFound { start } => write!(
                 f,
-                "no {FILE_NAME} in {} or any folder above it; run nxs init at the repository's root",
+                "no {FILE_NAME} in {} or any folder above it; run nxs sync at the repository's root to find or create its space, or nxs init to work without a relay",
                 start.display()
             ),
             RootError::DataDirInside { data_dir, root } => write!(

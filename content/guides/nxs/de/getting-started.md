@@ -1,8 +1,8 @@
 # Erste Schritte
 
 nexus-flow ist ein Binary, `nxs`. Du installierst es auf deinem eigenen Gerät, gibst einem
-Repository mit `nxs init` seinen Space, und von da an beginnt jede Agenten-Session in diesem
-Repository mit `nxs prime`. Diese Seite führt durch diese Schritte. Jeder Befehl auf ihr läuft in
+Repository seinen Space, und von da an beginnt jede Agenten-Session in diesem Repository mit
+`nxs prime`. Diese Seite führt durch diese Schritte. Jeder Befehl auf ihr läuft in
 einem Test gegen `nxs`, und die gezeigte Ausgabe ist die, die `nxs` dort ausgegeben hat; IDs und
 Versionen sind auf deinem Gerät andere und stehen hier als `[..]`.
 
@@ -25,6 +25,13 @@ nxs [..]
 `nxs self-update` aktualisiert es später auf das neueste geprüfte Release seines Kanals.
 
 ## Einem Repository seinen Space geben
+
+Synchronisiert dein Repository über manufakt.io, gibt ihm `nxs sync` in seinem Wurzelordner seinen
+Space: Sobald dein Gerät in deinem Konto ist, tritt es dem Space deines Kontos für das
+`origin`-Remote des Repositorys bei, oder legt den Space dort an, wenn dein Konto keinen hat, und
+schreibt `nexus-flow.toml`. `nxs init` gibt dem Repository seinen Space nur auf diesem Gerät, ohne
+Netz, für den Inselmodus oder bevor du dich anmeldest. Diese Seite nutzt `nxs init`, weil ihre
+Befehle ohne Browser laufen.
 
 Führe `nxs init` im Wurzelordner eines Git-Repositorys aus. Es funktioniert in einem neuen
 Repository genauso wie in einem, das du schon hast:

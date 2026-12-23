@@ -380,6 +380,19 @@ pub fn repository_stage(dir: &Path) -> Result<Option<String>, Error> {
     Ok(config.stage)
 }
 
+/// The repository space the `nexus-flow.toml` of the repository at or above `dir` names; `None`
+/// when no `nexus-flow.toml` is found from `dir` upward, a checkout `nxs sync` finds or creates
+/// the space for (RFC 0012, "The space, found or created").
+pub fn repository_space(dir: &Path) -> Result<Option<String>, Error> {
+    let root = match RepoRoot::find(dir) {
+        Ok(root) => root,
+        Err(RootError::NotFound { .. }) => return Ok(None),
+        Err(e) => return Err(Error::Root(e)),
+    };
+    let config = nexus_flow_store::config::Config::read(&root).map_err(InitError::from)?;
+    Ok(Some(config.repository))
+}
+
 /// The account identity the `nexus-flow.toml` of the repository at or above `dir` names in
 /// `[sync] account`, which an agent session seals its pairing request to; `None` when it names
 /// none (NXS-575).
@@ -1083,7 +1096,7 @@ impl Engine {
         self.data.as_ref()
     }
 
-    fn new(opened: Opened, options: Options) -> Self {
+    pub(crate) fn new(opened: Opened, options: Options) -> Self {
         Engine {
             opened,
             data: Some(options.data),
