@@ -451,3 +451,63 @@ fn a_checkout_whose_origin_is_a_loopback_proxy_is_refused_with_validation() {
     assert!(err["msg"].as_str().unwrap().contains("forge"), "{err}");
     assert!(!common::stdout(&out).contains("pair_url"), "no link");
 }
+
+#[test]
+fn a_session_not_signed_in_asks_for_a_device_code_which_the_link_carries_and_the_page_signs() {
+    let _env = env();
+    let s = Setup::with_account("session-page-device-code");
+    set_origin(&s.repo, ORIGIN);
+    s.fake.state.lock().unwrap().hold_take = true;
+    let identity = device_identity(&s);
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |open, lines| {
+        sign_on_the_page(&s, open, &identity);
+        let signed_in = lines.recv_timeout(WAIT).expect("the signed_in line");
+        assert_eq!(signed_in["state"], "signed_in", "{signed_in}");
+        assert_eq!(signed_in["session"], s.session.as_str());
+        assert!(
+            signed_in["signed_in_until"]
+                .as_str()
+                .unwrap()
+                .ends_with('Z'),
+            "{signed_in}"
+        );
+        let waiting = lines.recv_timeout(WAIT).expect("the waiting line");
+        assert_eq!(waiting["account_identity"], identity.as_str(), "{waiting}");
+        let pending = open_once(&requests, 1);
+        block_on(pending[0].challenge()).unwrap();
+        let challenged = lines.recv_timeout(WAIT).expect("the challenged line");
+        let words = &challenged["words"];
+        let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
+        block_on(requests.accept(&pending[0], typed)).unwrap();
+    });
+
+    assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
+    let open = &lines[0];
+    assert_eq!(open["state"], "open", "{open}");
+    let user_code = open["user_code"]
+        .as_str()
+        .expect("the device code's user code");
+    let link = fragment(open["pair_url"].as_str().unwrap());
+    let names: Vec<&str> = link.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        names,
+        ["v", "code", "member", "host", "org", "repo", "space", "role", "session", "key"],
+        "{open}"
+    );
+    let link: BTreeMap<String, String> = link.into_iter().collect();
+    assert_eq!(link["code"], user_code);
+    let state = s.fake.state.lock().unwrap();
+    let asked = state
+        .device_requests
+        .last()
+        .expect("a device code was asked for");
+    assert_eq!(
+        asked["session_name"], link["session"],
+        "the page shows the name the device code request sent"
+    );
+    drop(state);
+    assert_eq!(lines.last().unwrap()["state"], "paired", "{lines:?}");
+}
