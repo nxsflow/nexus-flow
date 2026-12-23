@@ -677,3 +677,34 @@ fn with_a_committed_account_a_page_that_signs_the_same_account_pairs_without_a_c
     assert_eq!(states, ["open", "paired"], "{lines:?}");
     assert!(lines[1]["spaces"].is_array(), "{lines:?}");
 }
+
+#[test]
+fn a_checkout_without_nexus_flow_toml_starts_pm_and_prints_the_link_without_a_space() {
+    let _env = env();
+    let s = Setup::bare("session-page-bare", ORIGIN);
+    assert!(!s.repo.join("nexus-flow.toml").exists());
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "10"], |_, _| {});
+
+    assert_eq!(error(&outcome)["kind"], "timeout", "nothing was signed");
+    let open = &lines[0];
+    assert_eq!(open["state"], "open", "{open}");
+    assert!(
+        open["user_code"].is_string(),
+        "it asked for a device code: {open}"
+    );
+    let link = fragment(open["pair_url"].as_str().unwrap());
+    let names: Vec<&str> = link.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        names,
+        ["v", "code", "member", "host", "org", "repo", "role", "session", "key"],
+        "no space before the page creates or picks one: {open}"
+    );
+    let link: BTreeMap<String, String> = link.into_iter().collect();
+    assert_eq!(link["repo"], "example-repo");
+    assert_eq!(lines[1]["state"], "signed_in", "{lines:?}");
+    assert!(
+        !s.repo.join("nexus-flow.toml").exists(),
+        "the session writes no nexus-flow.toml before it holds a space"
+    );
+}

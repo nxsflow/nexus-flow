@@ -77,6 +77,24 @@ impl Setup {
         Self::started(base, repo, fake, Some((gate, relay)))
     }
 
+    /// A git checkout with a remote `origin` at `origin` and no `nexus-flow.toml`, where pm's
+    /// session starts for pairing: a project on none of the person's computers yet (RFC 0012, "A
+    /// cloud session starts a project").
+    pub fn bare(test: &str, origin: &str) -> Setup {
+        let base = scratch(test);
+        let repo = base.join("repo");
+        for args in [vec!["init", "-q"], vec!["remote", "add", "origin", origin]] {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(&args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        }
+        Self::started(base, repo, Manufaktio::start(Known::Unknown), None)
+    }
+
     /// The test relay behind the gate.
     pub fn relay(&self) -> &Relay {
         self._relay.as_ref().expect("a setup with a relay")
