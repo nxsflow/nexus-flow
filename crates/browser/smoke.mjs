@@ -62,6 +62,12 @@ assert.equal(project.kind, "repository");
 assert.deepEqual([project.host, project.org, project.repo], ["github.com", "Smoke", "Project"]);
 const found = await projects.findRepositorySpaces({ host: "github.com", org: "smoke", repo: "project" });
 assert.deepEqual(found, { own: [project], others: [] }, "found by the origin's key as its own");
+// The relay options take an admission function (NXS-607); anything else in its place is refused.
+const noAdmission = await projects
+  .sync({ relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t", admission: "not a function" })
+  .then(() => null, (e) => e);
+assert.equal(noAdmission?.kind, "other", "an admission that is no function is refused");
+assert.match(noAdmission?.message ?? "", /admission/, "the refusal names the admission");
 await projects.close();
 
 assert.equal(typeof pkg.openForPairing, "function", "the package opens a database for pairing");
