@@ -182,9 +182,14 @@ impl Write for Lines {
 
 /// The device of the setup's account, following its pairing mailbox on the relay behind the gate.
 fn device(s: &Setup) -> Engine {
+    device_in(s, &s.repo)
+}
+
+/// The device of the setup's account, opened in its project at `dir`.
+fn device_in(s: &Setup, dir: &Path) -> Engine {
     let setup = options(&s.base.join("data"));
     set_relay(&setup, &s.relay().url().parse().unwrap()).unwrap();
-    block_on(Engine::open_with(&s.repo, setup)).unwrap()
+    block_on(Engine::open_with(dir, setup)).unwrap()
 }
 
 /// The open requests once there are `count` of them.
@@ -706,5 +711,58 @@ fn a_checkout_without_nexus_flow_toml_starts_pm_and_prints_the_link_without_a_sp
     assert!(
         !s.repo.join("nexus-flow.toml").exists(),
         "the session writes no nexus-flow.toml before it holds a space"
+    );
+}
+
+#[test]
+fn a_checkout_without_nexus_flow_toml_is_paired_once_the_page_signs_and_a_device_accepts() {
+    let _env = env();
+    let s = Setup::bare_with_account("session-page-bare-paired", ORIGIN);
+    assert!(!s.repo.join("nexus-flow.toml").exists());
+    s.fake.state.lock().unwrap().hold_take = true;
+    let account = s.base.join("account");
+    let identity = ok(&common::nxs(&s.base, &account, &["account", "identity"]))
+        ["account_identity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut device = device_in(&s, &account);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |open, lines| {
+        sign_on_the_page(&s, open, &identity);
+        let signed_in = lines.recv_timeout(WAIT).expect("the signed_in line");
+        assert_eq!(signed_in["state"], "signed_in", "{signed_in}");
+        let waiting = lines.recv_timeout(WAIT).expect("the waiting line");
+        assert_eq!(waiting["account_identity"], identity.as_str(), "{waiting}");
+        let pending = open_once(&requests, 1);
+        assert_eq!(pending.len(), 1, "{pending:?}");
+        assert_eq!(pending[0].kind(), PairingKind::Agent);
+        let link: BTreeMap<String, String> = fragment(open["pair_url"].as_str().unwrap())
+            .into_iter()
+            .collect();
+        assert_eq!(pending[0].member(), link["member"]);
+        let positions = block_on(pending[0].challenge()).unwrap();
+        let challenged = lines.recv_timeout(WAIT).expect("the challenged line");
+        assert_eq!(challenged["positions"], json!(positions), "{challenged}");
+        let words = &challenged["words"];
+        let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
+        block_on(requests.accept(&pending[0], typed)).unwrap();
+    });
+
+    assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
+    let states: Vec<&str> = lines.iter().map(|l| l["state"].as_str().unwrap()).collect();
+    assert_eq!(states, ["open", "paired"], "{lines:?}");
+    let link: BTreeMap<String, String> = fragment(lines[0]["pair_url"].as_str().unwrap())
+        .into_iter()
+        .collect();
+    assert!(!link.contains_key("space"), "{link:?}");
+    let paired = &lines[1];
+    assert_eq!(paired["session"], s.session.as_str());
+    assert_eq!(paired["member"], link["member"].as_str(), "{paired}");
+    assert_eq!(
+        paired["spaces"],
+        json!([]),
+        "no space until the accept can add the session to one: {paired}"
     );
 }

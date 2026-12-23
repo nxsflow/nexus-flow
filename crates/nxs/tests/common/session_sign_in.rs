@@ -57,24 +57,20 @@ impl Setup {
     pub fn with_account(test: &str) -> Setup {
         let base = scratch(test);
         let repo = base.join("repo");
-        assert_eq!(crate::common::nxs(&base, &repo, &["init"]).code, 0);
-        let setup = options(&base.join("data"));
-        let relay = Arc::new(crate::common::block_on(Relay::allowing(
-            &setup.data,
-            setup.keys,
-        )));
-        let gate = Arc::new(Gate::start(&relay.url()));
-        let identity = ok(&crate::common::nxs(&base, &repo, &["account", "identity"]))
-            ["account_identity"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let fake = Manufaktio::with_gate(
-            Known::Identity(identity),
-            Arc::clone(&gate),
-            Arc::clone(&relay),
-        );
-        Self::started(base, repo, fake, Some((gate, relay)))
+        let fake = account_on_a_relay(&base, &repo);
+        Self::started(base, repo, fake.0, Some(fake.1))
+    }
+
+    /// A git checkout with a remote `origin` at `origin` and no `nexus-flow.toml`, as
+    /// [`Setup::bare`], whose person has a device elsewhere, in `base/account`, that holds the
+    /// account the backend knows and follows its pairing mailbox on a test relay that allows it,
+    /// past the gate.
+    pub fn bare_with_account(test: &str, origin: &str) -> Setup {
+        let base = scratch(test);
+        let (fake, relay) = account_on_a_relay(&base, &base.join("account"));
+        let repo = base.join("repo");
+        git_checkout(&repo, origin);
+        Self::started(base, repo, fake, Some(relay))
     }
 
     /// A git checkout with a remote `origin` at `origin` and no `nexus-flow.toml`, where pm's
@@ -83,15 +79,7 @@ impl Setup {
     pub fn bare(test: &str, origin: &str) -> Setup {
         let base = scratch(test);
         let repo = base.join("repo");
-        for args in [vec!["init", "-q"], vec!["remote", "add", "origin", origin]] {
-            let out = std::process::Command::new("git")
-                .arg("-C")
-                .arg(&repo)
-                .args(&args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "git {args:?}: {out:?}");
-        }
+        git_checkout(&repo, origin);
         Self::started(base, repo, Manufaktio::start(Known::Unknown), None)
     }
 
@@ -157,6 +145,42 @@ impl Setup {
 
     pub fn member_toml(&self) -> String {
         fs::read_to_string(self.folder().join("member.toml")).unwrap_or_default()
+    }
+}
+
+/// Makes `dir` a project with `nxs init`, whose device's account the backend knows, on a test
+/// relay that allows that account, behind a gate: the fake and the gate and relay.
+fn account_on_a_relay(base: &Path, dir: &Path) -> (Manufaktio, (Arc<Gate>, Arc<Relay>)) {
+    fs::create_dir_all(dir).unwrap();
+    assert_eq!(crate::common::nxs(base, dir, &["init"]).code, 0);
+    let setup = options(&base.join("data"));
+    let relay = Arc::new(crate::common::block_on(Relay::allowing(
+        &setup.data,
+        setup.keys,
+    )));
+    let gate = Arc::new(Gate::start(&relay.url()));
+    let identity = ok(&crate::common::nxs(base, dir, &["account", "identity"]))["account_identity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let fake = Manufaktio::with_gate(
+        Known::Identity(identity),
+        Arc::clone(&gate),
+        Arc::clone(&relay),
+    );
+    (fake, (gate, relay))
+}
+
+/// Makes `repo` a git checkout with a remote `origin` at `origin`.
+fn git_checkout(repo: &Path, origin: &str) {
+    for args in [vec!["init", "-q"], vec!["remote", "add", "origin", origin]] {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
     }
 }
 
