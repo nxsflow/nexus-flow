@@ -37,12 +37,47 @@ fn refuses_a_version_that_is_not_exact() {
     }
 }
 
+const TAG: &str =
+    r#"{ git = "https://github.com/nocentraldb/nocentraldb", tag = "v0.7.0-alpha.15" }"#;
+
 #[test]
-fn refuses_git_path_and_another_registry() {
+fn accepts_a_tag_of_nocentraldbs_repository() {
+    assert_eq!(check(&sdk(TAG)).unwrap(), "v0.7.0-alpha.15");
+    let all = manifest(&format!(
+        "nocentraldb = {TAG}\nncdb-core = {TAG}\nncdb-relay-server = {TAG}"
+    ));
+    assert_eq!(check(&all).unwrap(), "v0.7.0-alpha.15");
+}
+
+#[test]
+fn refuses_a_git_source_that_is_not_one_tag_of_nocentraldbs_repository() {
     for entry in [
         r#"{ git = "https://github.com/nocentraldb/nocentraldb", rev = "950df51e800596505944bf58dbbec8fa26f05e41" }"#,
-        r#"{ git = "https://github.com/nocentraldb/nocentraldb", tag = "v0.1.0-beta.1" }"#,
-        r#"{ version = "=0.1.0-beta.1", git = "https://github.com/nocentraldb/nocentraldb" }"#,
+        r#"{ git = "https://github.com/nocentraldb/nocentraldb", branch = "main" }"#,
+        r#"{ git = "https://github.com/nocentraldb/nocentraldb" }"#,
+        r#"{ git = "https://github.com/nocentraldb/nocentraldb", tag = "v0.7.0-alpha.15", rev = "950df51e800596505944bf58dbbec8fa26f05e41" }"#,
+        r#"{ git = "https://github.com/nocentraldb/nocentraldb", tag = "main" }"#,
+        r#"{ git = "https://github.com/nocentraldb/nocentraldb", tag = "v0.7" }"#,
+        r#"{ git = "https://github.com/elsewhere/nocentraldb", tag = "v0.7.0-alpha.15" }"#,
+        r#"{ git = "https://github.com/nocentraldb/nocentraldb", tag = "v0.7.0-alpha.15", version = "=0.7.0" }"#,
+    ] {
+        assert!(check(&sdk(entry)).is_err(), "{entry}");
+    }
+}
+
+#[test]
+fn refuses_ncdb_crates_from_another_source_or_tag_than_the_sdk() {
+    let other_tag =
+        r#"{ git = "https://github.com/nocentraldb/nocentraldb", tag = "v0.7.0-alpha.14" }"#;
+    let mixed = manifest(&format!("nocentraldb = {TAG}\nncdb-core = {other_tag}"));
+    assert!(check(&mixed).is_err());
+    let crates_io = manifest(&format!("nocentraldb = {TAG}\nncdb-core = \"{VERSION}\""));
+    assert!(check(&crates_io).is_err());
+}
+
+#[test]
+fn refuses_path_and_another_registry() {
+    for entry in [
         r#"{ version = "=0.1.0-beta.1", path = "../nocentraldb/crates/nocentraldb" }"#,
         r#"{ version = "=0.1.0-beta.1", registry = "elsewhere" }"#,
         r#"{ path = "../nocentraldb/crates/nocentraldb" }"#,

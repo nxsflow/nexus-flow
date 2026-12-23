@@ -19,6 +19,7 @@
 #   M1  no build over the base lock          → the removal and the rename rebuilt from nothing  2 red
 #   M2  no byte comparison after the rebuild → model.ts without a rebuild, the hand-edited lock  2 red
 #   M3  `cargo install` without `=` and --locked → the empty root, the other version          2 red
+#   M7  the git pin read as Cargo.lock's crate version → the pin, the empty root's git install  3 red
 #   M4  model/package.json's SDK pin not compared with Cargo.lock → the differing SDK pin      1 red
 #   M5  no model id comparison with the base lock → the hand-edited id, its name, the lock
 #       rebuilt from nothing                                                                    3 red
@@ -162,6 +163,8 @@ if [ "$RC" != 0 ] && grep -q "no-such-ref" <<<"$OUT"; then ok "a base git cannot
 # ---- pin -------------------------------------------------------------------------------------
 
 echo "pin: the version Cargo.lock pins, which model/package.json must name too"
+grep -q "^source = \"git+https://github.com/nocentraldb/nocentraldb?tag=v$PIN#" "$ROOT/Cargo.lock" ||
+  { echo "this checkout's Cargo.lock pins no tag v$PIN of NoCentralDB's repository: the cases below assume one" >&2; exit 2; }
 
 pin() { # <repo>
   RC=0
@@ -173,6 +176,18 @@ if [ "$RC" = 0 ] && [ "$OUT" = "$PIN" ]; then ok "the pin is Cargo.lock's nocent
 
 r="$(fixture)"; sed -i.bak "s|\"@nocentraldb/sdk\": \"$PIN\"|\"@nocentraldb/sdk\": \"0.0.1\"|" "$r/model/package.json"; rm "$r/model/package.json.bak"; pin "$r"
 if [ "$RC" != 0 ] && grep -q "0.0.1" <<<"$OUT"; then ok "an SDK pin in model/package.json that differs fails, named"; else bad "an SDK pin in model/package.json that differs fails, named (exit $RC: $OUT)"; fi
+
+# A crates.io pin of the same version, as before NoCentralDB's alpha line (NXS-578).
+crates_io() { # <repo>
+  sed -i.bak "/^name = \"nocentraldb\"$/,/^$/{s|^version = .*|version = \"$PIN\"|;s|^source = .*|source = \"registry+https://github.com/rust-lang/crates.io-index\"|;}" "$1/Cargo.lock"
+  rm "$1/Cargo.lock.bak"
+}
+
+r="$(fixture)"; crates_io "$r"; pin "$r"
+if [ "$RC" = 0 ] && [ "$OUT" = "$PIN" ]; then ok "a crates.io pin is Cargo.lock's nocentraldb version"; else bad "a crates.io pin is Cargo.lock's nocentraldb version (exit $RC: $OUT, wanted $PIN)"; fi
+
+r="$(fixture)"; sed -i.bak "s|^source = \"git+https://github.com/nocentraldb/nocentraldb?tag=v$PIN#|source = \"git+https://github.com/elsewhere/nocentraldb?tag=v$PIN#|" "$r/Cargo.lock"; rm "$r/Cargo.lock.bak"; pin "$r"
+if [ "$RC" != 0 ] && grep -q "elsewhere" <<<"$OUT"; then ok "a git pin on another repository fails, named"; else bad "a git pin on another repository fails, named (exit $RC: $OUT)"; fi
 
 r="$(fixture)"; sed -i.bak '/^name = "nocentraldb"$/,/^$/d' "$r/Cargo.lock"; rm "$r/Cargo.lock.bak"; pin "$r"
 if [ "$RC" != 0 ] && grep -q "Cargo.lock" <<<"$OUT"; then ok "a Cargo.lock without nocentraldb fails"; else bad "a Cargo.lock without nocentraldb fails (exit $RC: $OUT)"; fi
@@ -188,17 +203,21 @@ mkdir -p "$STUB"
 # to claim instead, to play a cargo that installed something else).
 cat > "$STUB/cargo" <<'EOF'
 #!/usr/bin/env bash
-root=""; version=""; list=0
+root=""; version=""; tag=""; list=0
 prev=""
 for a in "$@"; do
-  case "$prev" in --root) root="$a" ;; --version) version="${a#=}" ;; esac
+  case "$prev" in --root) root="$a" ;; --version) version="${a#=}" ;; --tag) tag="$a" ;; esac
   [ "$a" = --list ] && list=1
   prev="$a"
 done
 if [ "$list" = 1 ]; then cat "$root/installed" 2>/dev/null || true; exit 0; fi
 printf '%s\n' "$*" >> "$STUB_LOG"
 mkdir -p "$root/bin"
-printf 'ncdb v%s:\n    ncdb\n' "${STUB_INSTALLS:-$version}" > "$root/installed"
+if [ -n "$tag" ]; then
+  printf 'ncdb v0.7.0 (https://github.com/nocentraldb/nocentraldb?tag=v%s#1f362578):\n    ncdb\n' "${STUB_INSTALLS:-${tag#v}}" > "$root/installed"
+else
+  printf 'ncdb v%s:\n    ncdb\n' "${STUB_INSTALLS:-$version}" > "$root/installed"
+fi
 EOF
 chmod +x "$STUB/cargo"
 export STUB_LOG="$WORK/cargo.log"
@@ -211,19 +230,27 @@ install() { # <repo> <root>
 
 r="$(fixture)"
 install "$r" "$WORK/ncdb-empty"
-if [ "$RC" = 0 ] && grep -qx -- "install ncdb --version =$PIN --locked --root $WORK/ncdb-empty" "$STUB_LOG"; then
-  ok "an empty root gets ncdb at exactly the pin, --locked"
+if [ "$RC" = 0 ] && grep -qx -- "install ncdb --git https://github.com/nocentraldb/nocentraldb --tag v$PIN --locked --root $WORK/ncdb-empty" "$STUB_LOG"; then
+  ok "an empty root gets ncdb at exactly the pinned tag, --locked"
 else
-  bad "an empty root gets ncdb at exactly the pin, --locked (exit $RC: $OUT; cargo: $(cat "$STUB_LOG"))"
+  bad "an empty root gets ncdb at exactly the pinned tag, --locked (exit $RC: $OUT; cargo: $(cat "$STUB_LOG"))"
 fi
 
-mkdir -p "$WORK/ncdb-cached"; printf 'ncdb v%s:\n    ncdb\n' "$PIN" > "$WORK/ncdb-cached/installed"
+c="$(fixture)"; crates_io "$c"
+install "$c" "$WORK/ncdb-crates-io"
+if [ "$RC" = 0 ] && grep -qx -- "install ncdb --version =$PIN --locked --root $WORK/ncdb-crates-io" "$STUB_LOG"; then
+  ok "an empty root gets ncdb at exactly a crates.io pin, --locked"
+else
+  bad "an empty root gets ncdb at exactly a crates.io pin, --locked (exit $RC: $OUT; cargo: $(cat "$STUB_LOG"))"
+fi
+
+mkdir -p "$WORK/ncdb-cached"; printf 'ncdb v0.7.0 (https://github.com/nocentraldb/nocentraldb?tag=v%s#1f362578):\n    ncdb\n' "$PIN" > "$WORK/ncdb-cached/installed"
 install "$r" "$WORK/ncdb-cached"
 if [ "$RC" = 0 ] && [ ! -s "$STUB_LOG" ]; then ok "a root that holds the pin is kept"; else bad "a root that holds the pin is kept (exit $RC: $OUT; cargo: $(cat "$STUB_LOG"))"; fi
 
 mkdir -p "$WORK/ncdb-old"; printf 'ncdb v0.0.1:\n    ncdb\n' > "$WORK/ncdb-old/installed"
 install "$r" "$WORK/ncdb-old"
-if [ "$RC" = 0 ] && grep -q -- "--version =$PIN" "$STUB_LOG"; then ok "a root that holds another version is reinstalled at the pin"; else bad "a root that holds another version is reinstalled at the pin (exit $RC: $OUT; cargo: $(cat "$STUB_LOG"))"; fi
+if [ "$RC" = 0 ] && grep -q -- "--tag v$PIN" "$STUB_LOG"; then ok "a root that holds another version is reinstalled at the pin"; else bad "a root that holds another version is reinstalled at the pin (exit $RC: $OUT; cargo: $(cat "$STUB_LOG"))"; fi
 
 STUB_INSTALLS=0.0.2 install "$r" "$WORK/ncdb-wrong"
 if [ "$RC" != 0 ] && grep -q "0.0.2" <<<"$OUT"; then ok "an install that does not end at the pin fails, named"; else bad "an install that does not end at the pin fails, named (exit $RC: $OUT)"; fi
