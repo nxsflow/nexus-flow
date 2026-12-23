@@ -1,6 +1,6 @@
 # RFC 0013: The factory lives in the spaces
 
-Status: Draft
+Status: Decided (2026-12-23)
 
 This RFC moves everything a repository keeps today in its `factory/` folder into NoCentralDB spaces, and dissolves the folder. That covers the roles, FACTORY, CONFIG, GOALS, GENESIS and the decision log. It follows the owner's decisions of 2026-12-17 and 2026-12-23 on NXS-561, and the goal G2, which is reached only when roles, goals and GENESIS live in the space (NXS-570). For each part it says which space holds it and in which collection. It also says how the factory `nxs` ships becomes one that holds for any repository, and who may change what once CODEOWNERS no longer guards it. It covers what `nxs prime` loads into a session and in which order, the commands, the seam and the browser package's reads and writes, the history and review of a change, and how an existing `factory/` folder moves without stopping the factory that runs on it. Once it is decided, coding tickets can build the factory space, the commands, the new `nxs prime`, the import, and the browser package's part, and this repository and watch-bundestag can switch.
 
@@ -187,7 +187,7 @@ The first two land in the factory space in one transaction. The third lands in t
 
 **Declining.** `nxs factory decline <proposal> --why <text>` sets `declined` with the reason.
 
-**A person may also edit directly,** with `nxs factory edit <target> --file <path> --why <text>`, or in manufakt.io's editor. Either writes the same `factoryChange`, without a proposal. In manufakt.io's live editor, the browser package writes the record when the person finishes an edit (see "The browser package").
+**A person may also edit directly,** with `nxs factory edit <target> --file <path> --why <text>`, or in manufakt.io's editor. Either writes the same `factoryChange`, without a proposal (see "The browser package").
 
 **`factoryChange`** is the history, write-once like a decision (RFC 0003, "Append-only"):
 
@@ -368,7 +368,7 @@ The guide, the role, FACTORY and CONFIG are never lowered: they are the rules a 
 
 **Until the switch** (see "Migration"), a repository whose factory space holds no FACTORY reads the files as today, and reports `source: "files"` per part. This is how pm and the coders can use the new `nxs prime` before the rules move.
 
-### Commands, the seam and the browser package
+### Commands and the seam
 
 **Commands.** All of them print JSON by default and Markdown with `--md`.
 
@@ -401,12 +401,128 @@ The guide, the role, FACTORY and CONFIG are never lowered: they are the rules a 
 
 Every read takes the space from the open engine's repository space and its `spaceFactory` record, so a browser engine, which has no `nexus-flow.toml`, reads the same as `nxs`.
 
-**The browser package** gets the reads and writes manufakt.io needs to show and edit every part. It gains these exports:
+### The browser package
 
-- **Reads:** `factoryParts(spaceId)`, `factoryPart(spaceId, target, at?)`, `factoryHistory(spaceId, target)`, `factoryProposals(spaceId, status?)`, `goals(spaceId)` and `goal(spaceId, key)` for both kinds of space, `decisions(spaceId, filter)`, `decision(spaceId, handle)`.
-- **Writes:** `factoryEdit(spaceId, target, markdown, why)`, `factoryAccept(spaceId, key)`, `factoryDecline(spaceId, key, why)`, `goalAdd`, `goalStatus`, `goalEdit`, `goalMove`, `goalContributorAdd`, `createCoordination` and `joinCoordination` (NXS-560).
+The browser package gets the reads and writes manufakt.io needs to show and edit every part. `spaceId` is always the repository or coordination space the person opened. The package finds the factory space through `spaceFactory`, so a page never addresses a factory space itself. `spaces()` lists factory spaces with `kind: "factory"`, so manufakt.io can tell them apart, and does not show them as boards. Every write runs the same storage-crate checks as `nxs`, from the same Rust. The package refuses nothing that NoCentralDB allows a device, since manufakt.io is a person's device. The owner's board that replaces the coordinator, and its entries in the browser, are NXS-610's (see "The coordinator's duties go to `nxs`").
 
-`spaceId` is the repository or coordination space the person opened, and the package finds the factory space through `spaceFactory`. Every write runs the same storage-crate checks as `nxs`, from the same Rust. `factoryEdit` takes the whole new Markdown and writes it as anchored edits with its `factoryChange`, so an editor that saves on demand needs nothing else. A live editor bound to the rich text through NoCentralDB's binding (RFC 0004) must call `factoryRecord(spaceId, target, why)` when the person finishes. That call writes the `factoryChange` for everything edited since the last record. Without it, the next record shows a gap. The browser package refuses nothing that NoCentralDB allows a device, since manufakt.io is a person's device. `spaces()` lists factory spaces with `kind: "factory"`, so manufakt.io can tell them apart, and does not show them as boards.
+**Reads.** Each returns a promise, and reads the local copy only.
+
+| Export | Answers |
+| --- | --- |
+| `factoryParts(spaceId)` | `FactoryPart[]` without `markdown`: every text, GENESIS and every role of the space's factory space, retired roles included, ordered `factory`, `config`, `genesis`, `status-note`, the merge gate's parts, then the roles by name. Empty while the database holds no factory space for it. |
+| `factoryPart(spaceId, target, at?)` | `FactoryPart` with `markdown`, or `null` when the space holds no such part. `target` is any proposal target: `"factory"`, `"config"`, `"genesis"`, `"role:<name>"` and so on, so GENESIS and the roles are read here too. With `at`, the text at that version, rebuilt from the history, or `null` when no change in the chain reaches it. |
+| `factoryHistory(spaceId, target)` | `FactoryChange[]`, newest first |
+| `factoryProposals(spaceId, status?)` | `FactoryProposal[]` without `markdown` and `diff`, newest first |
+| `factoryProposal(spaceId, key)` | `FactoryProposal` with `markdown` and `diff` against the current text, or `null` |
+| `goals(spaceId)` | `Goal[]` of that space, repository or coordination: the goals in focus in their order, then the others by status and `statusAt`, as `nxs goal list` |
+| `goal(spaceId, key)` | `Goal`, or `null` |
+| `decisions(spaceId, filter?)` | `DecisionItem[]`, the index as `nxs decision list`; `filter` is `{ current?, ticket?, topic?, since? }` |
+| `decision(spaceId, handle)` | `Decision`, one decision in full, or `null` |
+
+```ts
+interface FactoryPart {
+  /** As a proposal names it: "factory", "config", "genesis", "role:pm", … */
+  target: string;
+  /** "text", "genesis" or "role". */
+  kind: "text" | "genesis" | "role";
+  /** The role's name, for a role; null otherwise. */
+  name: string | null;
+  /** For a role: whether it is retired. Always false for a text. */
+  retired: boolean;
+  /** The version, as `factoryChange.version`. */
+  version: string;
+  /** The text as Markdown, a role with its `prime` block as front matter. Left out by `factoryParts`. */
+  markdown?: string;
+  /** The newest change: when, by whom and why; null for a text no change record names. */
+  lastChange: { at: string; by: Person; why: string; source: "person" | "shipped-default" | "import" } | null;
+  /** The keys of the open proposals for this part, oldest first. */
+  openProposals: string[];
+  /** The `nxs factory install` state, from the shipped hashes. */
+  installState: "current" | "older_default" | "team" | "retired";
+}
+
+interface FactoryChange {
+  target: string;
+  previous: string | null;
+  version: string;
+  /** The unified diff, as stored. */
+  diff: string;
+  why: string;
+  source: "person" | "shipped-default" | "import";
+  /** The proposal's key, the ticket's key; null when none. */
+  proposal: string | null;
+  ticket: string | null;
+  by: Person;
+  at: string;
+  /** true when `previous` is not the version before it in the chain. */
+  gap: boolean;
+}
+
+interface FactoryProposal {
+  key: string;
+  target: string;
+  baseVersion: string | null;
+  /** Whether the target moved on since `baseVersion`, so accepting may conflict. */
+  stale: boolean;
+  why: string;
+  ticket: string | null;
+  status: "open" | "accepted" | "declined" | "withdrawn";
+  statusAt: string | null;
+  statusBy: Person | null;
+  statusComment: string | null;
+  createdAt: string;
+  createdBy: Person;
+  /** Left out by `factoryProposals`. */
+  markdown?: string;
+  diff?: string;
+}
+
+interface Goal {
+  key: string;
+  title: string;
+  description: string | null;
+  reachedWhen: string | null;
+  status: "proposed" | "focus" | "later" | "reached" | "dropped" | "moved";
+  /** Its place among the goals in focus, 1 first; null out of focus. Not the stored rank string. */
+  position: number | null;
+  statusAt: string | null;
+  statusBy: Person | null;
+  statusComment: string | null;
+  owner: Person | null;
+  /** In a coordination space: the repository it serves, by its record's name; null in a repository space. */
+  consumer: string | null;
+  /** In a coordination space: the contributing repositories, by name, in the order they were added. */
+  contributors: string[];
+  /** Where a moved goal went, resolved: the coordination goal's key and title; null unless `moved`. */
+  movedTo: { key: string; title: string } | null;
+  /** Where it came from: the repository's name and the repository goal's key; null unless moved here. */
+  movedFrom: { repository: string; key: string } | null;
+  conflict: boolean;
+}
+```
+
+`Person` is the board's (`TicketItem.assignee`): a member's tag and role, never a member id or an account fingerprint. `DecisionItem` and `Decision` carry the fields of `nxs decision list` and `nxs decision show` (RFC 0003, "Reading decisions"), in camel case. `movedTo` is always resolved: the package follows it in the coordination space, which manufakt.io holds as a person's device. A goal whose target its database does not hold gives `{ key: null, title: null }`, typed as such.
+
+**A ticket shows the goal it serves, moved goals resolved.** `TicketItem` gains `goals: GoalLink[]`, each `{ key, title, status, space: "repository" | "coordination" }`. A link to a `moved` goal is followed through `movedTo`, so the ticket shows the coordination goal, and `movedFrom` on the link names the repository goal it came through. A goal the database does not hold reads `{ key: null, title: null, status: "unknown", space }`. The ticket's stored reference is never rewritten.
+
+**Changes, without polling.** `onChange(listener)` calls `listener(spaceId, changed)` after each sync, once per space whose data changed. `changed` lists what changed, any of `"tickets"`, `"goals"`, `"decisions"`, `"factory"` and `"proposals"`. A change in a factory space is reported under the repository or coordination space it belongs to, as `"factory"`. The second argument is new. A listener that takes only `spaceId` keeps working, but is now also called for a change that touched no ticket, which it can ignore by reading `changed`. A page re-reads what `changed` names. No export needs to be polled.
+
+**Writes.**
+
+| Export | Does |
+| --- | --- |
+| `factoryAccept(spaceId, key)`, `factoryDecline(spaceId, key, why)` | As `nxs factory accept` and `decline`; reject with `conflict` and the blocks, as the command does |
+| `factoryEdit(spaceId, target, markdown, why)` | A direct change by a person: the whole new Markdown, written as anchored edits with its `factoryChange`, so an editor that saves on demand needs nothing else |
+| `factoryInstall(spaceId)` | As `nxs factory install`, for a space the browser created (G6, criterion 7); answers its report |
+| `goalAdd`, `goalStatus`, `goalEdit`, `goalMove`, `goalContributorAdd` | As the `nxs goal` commands, answering the `Goal` |
+| `createCoordination`, `joinCoordination` | NXS-560 |
+
+**The order of delivery.** manufakt.io shows before it edits, so the package ships in four steps, each in a browser alpha of its own:
+
+1. **Reads.** Every read above, `TicketItem.goals`, `onChange`'s `changed`, and `kind: "factory"` in `spaces()`. This is the first browser alpha after the factory space is built, and it is enough for manufakt.io to show every part of G2.
+2. **Decisions by the person.** `factoryAccept`, `factoryDecline` and the goal writes: the owner accepts proposals and sets the focus in manufakt.io. `factoryInstall` ships here too, or earlier with G6's criterion 7 if that needs it first. `createCoordination` and `joinCoordination` follow NXS-560's own order.
+3. **Editing on save.** `factoryEdit`: a page edits a text in its own editor and saves the whole Markdown.
+4. **The live editor.** A rich-text binding for a factory text, as RFC 0004 has for GENESIS, with the call that records a finished edit. It needs a handle on the factory text's rich-text field that NoCentralDB's editor binding can attach to, across the wasm package's database, which neither the package nor NoCentralDB offers today. Its design is NXS-611. Until it lands, step 3 is how a person edits in manufakt.io, and every edit writes its change record in the same transaction.
 
 ### The merge gate's rules
 
@@ -493,8 +609,8 @@ GENESIS.md reserves these for the owner:
 - **Commands:** `nxs factory list | show | history | propose | proposals | proposal | accept | decline | withdraw | edit | import | export | copies`; `nxs factory install` writing into the space; `nxs genesis show | guide`; `nxs goal add --coordination --consumer --contributor`, `nxs goal move`, `nxs goal contributor add`; `nxs member add --role ci`.
 - **JSON output:** every command above; `nxs prime`'s new parts, `budget`, `role_source` and `role_error`; `nxs factory install`'s `parts`; the goal fields `consumer`, `contributors`, `movedFrom` and `movedTo`, and the status `moved`.
 - **Stored formats:** the space kind `factory`; the collections `factoryText`, `factoryRole`, `factoryProposal`, `factoryChange`, `factoryCopy`, `spaceFactory`, `spaceCoordination` and `goalsContributor`; `genesisText` and `goalsGoal` in new kinds of space; `version` as defined above; the `prime` block's keys `factory`, `config` and `budget`, and the mode `outline`.
-- **Library seam:** the methods in "Commands, the seam and the browser package"; `Engine::factory_install` as a method.
-- **Browser package:** the exports listed there, and `kind: "factory"` in `spaces()`.
+- **Library seam:** the methods in "Commands and the seam"; `Engine::factory_install` as a method.
+- **Browser package:** the exports, the interfaces `FactoryPart`, `FactoryChange`, `FactoryProposal` and `Goal`, `TicketItem.goals`, `onChange`'s second argument and `kind: "factory"` in `spaces()`, in "The browser package".
 
 ## What it does not do
 
@@ -505,7 +621,7 @@ GENESIS.md reserves these for the owner:
 - **The merge gate's key reads the rules.** A workflow that leaks its secret exposes the rules' text, and only that.
 - **No one reads the rules on GitHub.** A reader without `nxs` or manufakt.io has no access to them, by the owner's choice.
 - **An outline is not the text.** A session that acts on an outline of GENESIS may miss a rule in a paragraph's later sentences. The budget never outlines FACTORY, CONFIG or the role, and a role that needs GENESIS whole sets `genesis: full`.
-- **The live editor's history is coarse.** Edits in manufakt.io's live binding land in one `factoryChange` per finished edit, and a crash before `factoryRecord` shows as a gap.
+- **No live editing yet.** Until the live binding (NXS-611) lands, manufakt.io edits a text on save, and two people saving the same text at once are merged block by block, the later save winning a block both changed, as an accepted proposal does.
 - **It recognises only defaults nexus-flow shipped,** as RFC 0006 does.
 
 ## Migration
@@ -572,8 +688,11 @@ The owner answered the draft's nine open questions on 2026-12-23 at 12:45 UTC in
 - **There is no coordinator; `nxs` carries out its duties by rule** ("The coordinator's duties go to `nxs`"). Decided by the owner, 2026-12-23, departing from the draft's recommendation. Why: what the coordinator did by judgement (the owner's board, the merge lane, the expedite lane, the checks before a card is shown) is deterministic, so `nxs` does it, designed in a follow-up RFC. *Not taken:* the coordinator's role text in the coordination's factory space, and the coordinator as a reader member running `nxs prime`, which the draft recommended.
 - **A role session reads its rules as copies pm writes into its role's ad-hoc space** ("How a role session reads its rules"). Decided by the owner, 2026-12-23. Why: no device needs to be running when pm starts a session, and a session reads only its own role; `nxs factory copies --check` lets the owner check them. *Not taken:* each session as a reader of the factory space, added by a device.
 - **The RFC's number is 0013** (the heading). Decided by the owner, 2026-12-23. Why: the next free number, and the ticket named none (NEX-5).
+- **The browser package's reads, their shapes and the order of delivery** ("The browser package"). Proposed in #<pull request> after manufakt.io's pm reviewed the RFC for its G3; decided by the owner by approving that pull request. Why: manufakt.io must know what each read returns, how it learns of a change, and in which order the exports arrive, to build its views of every part. The change gives every read a typed shape, resolves a moved goal on a ticket, extends `onChange` with what changed instead of polling, adds `factoryInstall` to the exports, and moves the live editor's binding and its record call to a follow-up, shipping reads first. *Not taken:* polling at an interval, which costs every open page work for nothing between syncs; a live binding in the first editing step, which needs a handle neither the package nor NoCentralDB offers today.
 
 ## History
 
 - 2026-12-23: published as a draft in #587.
 - 2026-12-23: the owner's answers to the nine open questions written into the text and under "Decisions" (NXS-561): every recommendation taken except question 7, where the coordinator ends and `nxs` takes over its duties, in #587.
+- 2026-12-23: decided by the owner, who merged #587.
+- 2026-12-23: the browser package's reads and their shapes, `TicketItem.goals` with moved goals resolved, `onChange`'s second argument, `factoryInstall`, and the order of delivery (reads first, the live editor as a follow-up), from manufakt.io's review for its G3, in #<pull request>.
