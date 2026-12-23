@@ -12,7 +12,8 @@
 //! requests.open(): Promise<IncomingPairingRequest[]>; requests.close(): void
 //! incoming.kind, memberId, postedAt, until;
 //! incoming.challenge(): Promise<{ positions: [number, number] }>;
-//! incoming.accept([word, word]): Promise<void>; incoming.decline(): Promise<void>
+//! incoming.accept([word, word], { spaces?: [{ space, role }] }?): Promise<{ added: string[] }>;
+//! incoming.decline(): Promise<void>
 //! engine.fingerprintWords(): Promise<string[] | null>
 //! engine.fingerprintWordsMatch([{ position, word }]): Promise<boolean>
 //! ```
@@ -21,7 +22,10 @@
 //! challenges it, which draws two positions; the requesting page shows its two words at them
 //! (`challenged()`), and the person types them into the device that challenged, which accepts with
 //! them. Those calls reject with `{ kind, message }`, and a wrong word with `position` and
-//! `triesLeft` too (RFC 0012, "manufakt.io's constraints for the page", point 4).
+//! `triesLeft` too (RFC 0012, "manufakt.io's constraints for the page", point 4). An agent's
+//! request, a pm session's, is accepted into the spaces the page names, each with its NoCentralDB
+//! role, on the same click (`accept(answers, { spaces })`; RFC 0012, "A cloud session starts a
+//! project"; NoCentralDB NOC-1004); a device's request is accepted without them.
 //!
 //! Each call that reaches the relay takes it as `sync` does: `relayUrl`, and `relayToken`, called
 //! before each connection. The browser writes no `spaceMember` record: `nxs` writes its own, as
@@ -38,7 +42,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
 use super::{closed, field, rejected, relay_of, BrowserEngine, Inner, RELAYS};
-use crate::{failure, other, rejection, typed_words};
+use crate::{accept_spaces, failure, other, rejection, typed_words};
 
 #[wasm_bindgen(typescript_custom_section)]
 const PAIRING_TYPES: &str = r#"
@@ -57,6 +61,18 @@ export interface PairingChallenge {
   positions: [number, number];
   /** This database's words at the two positions, in their order: the only words the page shows. */
   words: [string, string];
+}
+
+/** A space an agent's accept adds it to, with its NoCentralDB role; `writer` when none is named (NOC-1004). */
+export interface PairingSpace {
+  /** The space's id, as `findRepositorySpaces` and `createRepositorySpace` give it. */
+  space: string;
+  role?: "reader" | "writer" | "admin";
+}
+
+/** The options of `IncomingPairingRequest.accept`: the spaces an agent joins on the accept. */
+export interface PairingAcceptOptions {
+  spaces?: PairingSpace[];
 }
 
 /** The options of `waitForPairing` and `requestPairing`. */
@@ -478,10 +494,19 @@ impl IncomingPairingRequest {
     /// not match rejects with `wrong-word`, its `position` and `triesLeft`, and leaves the request
     /// open; the third pair that does not match declines it (`pairing-declined`). Before this
     /// object's `challenge()` it rejects with `pairing-not-waiting`.
-    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    ///
+    /// For an agent's request, `options.spaces` names the spaces it joins on the same accept, each
+    /// with its role: once the relay took the answer the agent is added to each, and `added` lists
+    /// them (NoCentralDB NOC-1004). A space this device does not administer rejects with
+    /// `not-allowed`, one it does not hold, the account space, one named twice, or any space for a
+    /// device's request with `invalid`; the request then stays open, and nothing is added or
+    /// answered. Without spaces it accepts as before; for a device `added` lists the spaces
+    /// NoCentralDB added it to, those where this device is an admin.
+    #[wasm_bindgen(unchecked_return_type = "Promise<{ added: string[] }>")]
     pub fn accept(
         &self,
         #[wasm_bindgen(unchecked_param_type = "[string, string]")] words: Array,
+        #[wasm_bindgen(unchecked_param_type = "PairingAcceptOptions | undefined")] options: JsValue,
     ) -> Promise {
         let request = Rc::clone(&self.request);
         future_to_promise(async move {
@@ -489,11 +514,21 @@ impl IncomingPairingRequest {
             let [first, second] = typed.as_slice() else {
                 return Err(rejected(other("accept takes the two typed words")));
             };
-            request
-                .accept([first, second])
+            let options = match options.is_undefined() || options.is_null() {
+                true => serde_json::Value::Null,
+                false => js_sys::JSON::stringify(&options)
+                    .ok()
+                    .and_then(|t| t.as_string())
+                    .and_then(|t| serde_json::from_str(&t).ok())
+                    .unwrap_or(serde_json::Value::Bool(false)),
+            };
+            let spaces = accept_spaces(&options).map_err(rejected)?;
+            let added = request
+                .accept_into([first, second], &spaces)
                 .await
                 .map_err(|e| refused(e.into()))?;
-            Ok(JsValue::UNDEFINED)
+            let added: Vec<String> = added.iter().map(ToString::to_string).collect();
+            Ok(super::js(&serde_json::json!({ "added": added })))
         })
     }
 

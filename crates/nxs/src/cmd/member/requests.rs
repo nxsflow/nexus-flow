@@ -9,7 +9,10 @@
 //! wrong word names its position and the tries left, and the person types the two words again; the
 //! third pair that does not match declines the request (`pairing_declined`). With `--decline`, it
 //! asks which request to decline, also before it was challenged. It prints `{member, kind, state}`
-//! once it answered one. Only the device that challenged a request may answer it, so a request is
+//! once it answered one, and `spaces` once it accepted a pm session into its spaces: where the
+//! working tree has `factory/roles/pm.md`, the accept adds the session as `nxs member add --role pm`
+//! adds it from its invitation, with its records, and creates its ad-hoc space before the request
+//! is challenged (RFC 0011, "pm joins its spaces"; RFC 0012; NoCentralDB NOC-1004). Only the device that challenged a request may answer it, so a request is
 //! answered only in the run that challenged it, and only a person at a terminal confirms who joins
 //! their account: `--decline` without one is `terminal_required`.
 
@@ -57,6 +60,9 @@ pub struct Answered {
     member: String,
     kind: &'static str,
     state: &'static str,
+    /// The spaces the accept added a pm session to, in order; left out when none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    spaces: Vec<String>,
 }
 
 /// What `nxs member requests` prints: the open requests, or the one it answered.
@@ -119,6 +125,7 @@ fn accept(
         if !asked(&question, ask.stdin, ask.out)?.trim().is_empty() {
             continue;
         }
+        block_on(requests.prepare(request))?;
         let [first, second] = block_on(request.challenge())?;
         let mut question = format!(
             "The request is challenged. Type word {first} and word {second} from {source}, separated by a space: "
@@ -225,6 +232,7 @@ impl From<PairingAnswered> for Printed {
             member: answered.member,
             kind: answered.kind.as_str(),
             state: answered.state.as_str(),
+            spaces: answered.spaces.iter().map(ToString::to_string).collect(),
         })
     }
 }
@@ -245,10 +253,18 @@ impl Render for Printed {
                 }
                 text
             }
-            Printed::Answered(answered) => format!(
-                "- member `{}`\n- kind {}\n- state {}\n",
-                answered.member, answered.kind, answered.state
-            ),
+            Printed::Answered(answered) => {
+                let mut text = format!(
+                    "- member `{}`\n- kind {}\n- state {}\n",
+                    answered.member, answered.kind, answered.state
+                );
+                if !answered.spaces.is_empty() {
+                    let spaces: Vec<String> =
+                        answered.spaces.iter().map(|s| format!("`{s}`")).collect();
+                    text.push_str(&format!("- spaces {}\n", spaces.join(", ")));
+                }
+                text
+            }
         }
     }
 }

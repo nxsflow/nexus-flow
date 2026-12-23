@@ -4,7 +4,9 @@
 //! device of that account. A wait can be withdrawn, after which a new one works at once; a second
 //! wait while one is open is refused. Without a scan, a request is challenged by a device of the
 //! account, which draws two positions, and answered with the two words the browser shows there
-//! (NoCentralDB 0.7, NXS-578). Natively, in memory, against NoCentralDB's in-process test
+//! (NoCentralDB 0.7, NXS-578). An agent's request is accepted into spaces the device administers,
+//! each with its role, on the same accept, and a device's request that names spaces is refused
+//! and stays open (NoCentralDB NOC-1004). Natively, in memory, against NoCentralDB's in-process test
 //! relay; the browser opens the same database on OPFS.
 
 mod common;
@@ -14,15 +16,20 @@ use std::time::Duration;
 
 use common::{block_on, data_dir, keys, scratch};
 use ncdb_relay_server::local::{Options, TestRelay};
+use nexus_flow_store::challenge::MemberRole;
+use nexus_flow_store::config::Config;
 use nexus_flow_store::data_dir::DataDir;
-use nexus_flow_store::members;
+use nexus_flow_store::id::SpaceId;
+use nexus_flow_store::members::{self, MemberKind};
 use nexus_flow_store::memory;
 use nexus_flow_store::memory_pairing::{self, PairingError};
 use nexus_flow_store::model;
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::pairing_requests;
+use nexus_flow_store::repo_root::RepoRoot;
 use nexus_flow_store::space::init;
 use nexus_flow_store::sync;
+use nexus_flow_store::testing::pairing::Asking;
 use nexus_flow_store::token_relay::{RelayError, TokenRelay};
 use nocentraldb::{Db, OpenOptions};
 
@@ -89,6 +96,12 @@ impl Device {
 
     fn opened(&self) -> Opened {
         block_on(opened::repository(&self.repo, &self.data, keys(&self.data))).unwrap()
+    }
+
+    /// The repository space `nxs init` created, where this device is the admin.
+    fn repository(&self) -> SpaceId {
+        let root = RepoRoot::find(&self.repo).unwrap();
+        Config::read(&root).unwrap().repository.parse().unwrap()
     }
 }
 
@@ -393,4 +406,105 @@ fn a_database_waiting_to_be_paired_follows_no_mailbox() {
         "{:?}",
         refused.map(|_| ())
     );
+}
+
+/// The device's open requests, once one arrived, with its follow of the mailbox.
+async fn following(opened: &Opened) -> (memory_pairing::Following, memory_pairing::Incoming) {
+    let following = memory_pairing::follow(opened)
+        .await
+        .expect("the device follows its mailbox");
+    let mut open = arrived(opened).await;
+    assert_eq!(open.len(), 1, "the request arrived");
+    (following, open.remove(0))
+}
+
+/// What `asking` shows once challenged, read on a thread of its own: its wait runs a runtime of
+/// its own, which may not start inside the device's.
+fn shown(asking: &Asking) -> [String; 2] {
+    std::thread::scope(|s| s.spawn(|| asking.challenged().words).join().unwrap())
+}
+
+#[test]
+fn an_agents_request_is_accepted_into_the_spaces_named_each_with_its_role() {
+    let base = scratch("memory-pairing-agent-spaces");
+    let device = Device::new(&base);
+    let repository = device.repository();
+    fs::create_dir_all(base.join("pm")).unwrap();
+    let asking = block_on(Asking::agent(
+        &base.join("pm"),
+        &device.relay.url(),
+        &device.identity,
+    ));
+    let opened = device.opened();
+
+    let added = on_runtime(async {
+        let (_following, incoming) = following(&opened).await;
+        assert_eq!(incoming.kind(), "agent");
+        incoming
+            .challenge()
+            .await
+            .expect("the device challenges it");
+        let [first, second] = shown(&asking);
+        let spaces = [(repository, MemberRole::Reader)];
+        let wrong = incoming
+            .accept_into([first.as_str(), "wrong"], &spaces)
+            .await;
+        assert!(
+            matches!(wrong, Err(PairingError::WrongWord { tries_left: 2, .. })),
+            "a wrong word with spaces is a wrong word: {wrong:?}"
+        );
+        incoming
+            .accept_into([first.as_str(), second.as_str()], &spaces)
+            .await
+            .expect("the person typed the two words")
+    });
+
+    assert_eq!(added, vec![repository], "the accept added the agent there");
+    asking.outcome().expect("the agent completed its pairing");
+    let members = block_on(members::list(&opened)).unwrap();
+    let agent = members
+        .iter()
+        .find(|m| m.member == asking.member())
+        .expect("the agent is a member of the repository space");
+    assert_eq!(agent.kind, MemberKind::Agent);
+    drop(opened);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_devices_request_that_names_spaces_is_refused_and_stays_open() {
+    let base = scratch("memory-pairing-device-spaces");
+    let device = Device::new(&base);
+    let repository = device.repository();
+    let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+
+    on_runtime(async {
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
+        incoming.challenge().await.unwrap();
+        let challenge = request.challenged().await.unwrap();
+        let [first, second] = &challenge.words;
+        let refused = incoming
+            .accept_into([first, second], &[(repository, MemberRole::Admin)])
+            .await;
+        assert!(
+            matches!(refused, Err(PairingError::Invalid { .. })),
+            "a device joins the spaces where the device is admin, never ones named: {refused:?}"
+        );
+        let added = incoming
+            .accept_into([first, second], &[])
+            .await
+            .expect("the request stayed open, and without spaces the device pairs");
+        assert_eq!(
+            added,
+            vec![repository],
+            "NoCentralDB adds a device to the spaces where the device is admin"
+        );
+        request.completed().await.expect("the request completes");
+    });
+    assert_eq!(
+        members::account_identity(&browser).as_deref(),
+        Some(device.identity.as_str())
+    );
+    drop(browser);
+    fs::remove_dir_all(&base).unwrap();
 }

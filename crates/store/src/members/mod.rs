@@ -57,6 +57,7 @@ pub(crate) mod record;
 mod retag;
 mod role_file;
 mod roles;
+pub mod session;
 mod session_role;
 pub mod tags;
 mod taken;

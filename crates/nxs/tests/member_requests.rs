@@ -6,7 +6,9 @@
 //! In a terminal it challenges a request on Enter, asks for the two words the asking side then
 //! shows, pairs the member once both match, and prints `{member, kind, state}`; a wrong word names
 //! its position and the tries left and asks again, and the third wrong pair declines the request
-//! (NoCentralDB 0.7, NXS-578).
+//! (NoCentralDB 0.7, NXS-578). Where the working tree has pm's role file, a pm session is accepted
+//! into its spaces on the same accept, as `nxs member add --role pm` adds it, with its records, and
+//! the answered line names the spaces (RFC 0011, "pm joins its spaces"; NoCentralDB NOC-1004).
 //!
 //! The requests go through NoCentralDB's in-process test relay, posted by the store's test
 //! helper, since nexus-flow's own asking side comes with later tickets.
@@ -186,6 +188,50 @@ fn in_a_terminal_typing_the_two_words_pairs_a_session_as_an_agent() {
     assert!(screen.contains("paired"), "{screen}");
     asking.outcome().expect("the session completed its pairing");
     assert_eq!(device.list(), serde_json::json!([]));
+}
+
+#[test]
+fn in_a_terminal_a_pm_session_is_accepted_into_its_spaces_with_its_role_and_tag() {
+    let device = Device::new("member-requests-accept-pm-spaces");
+    fs::create_dir_all(device.repo.join("factory/roles")).unwrap();
+    fs::write(device.repo.join("factory/roles/pm.md"), "# pm\n").unwrap();
+    let config = fs::read_to_string(device.repo.join("nexus-flow.toml")).unwrap();
+    let repository = config
+        .lines()
+        .find_map(|line| line.strip_prefix("repository = "))
+        .map(|id| id.trim_matches('"').to_owned())
+        .expect("nexus-flow.toml names the repository space");
+    let asking = device.agent();
+
+    let person = typing(&asking);
+    let (outcome, _) = device.in_terminal(&["member", "requests"], &person);
+
+    assert_eq!(outcome.code, 0, "{}{}", stdout(&outcome), stderr(&outcome));
+    let screen = stdout(&outcome);
+    let spaces = screen
+        .lines()
+        .find_map(|line| line.strip_prefix("- spaces "))
+        .unwrap_or_else(|| panic!("the answer names the spaces: {screen}"));
+    assert!(
+        spaces.starts_with(&format!("`{repository}`")),
+        "the repository space first: {spaces}"
+    );
+    assert_eq!(
+        spaces.split(", ").count(),
+        2,
+        "the repository space and the session's ad-hoc space: {spaces}"
+    );
+    asking.outcome().expect("the session completed its pairing");
+    let members = ok(device.nxs(&["member", "list"]));
+    let pm = members
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["member"] == asking.member().as_str())
+        .unwrap_or_else(|| panic!("pm is a member of the repository space: {members}"));
+    assert_eq!(pm["kind"], "agent", "{pm}");
+    assert_eq!(pm["role"], "pm", "{pm}");
+    assert!(pm["tag"].is_string(), "pm holds a ticket tag: {pm}");
 }
 
 #[test]

@@ -354,9 +354,14 @@ fn a_device_of_the_account_accepts_and_pm_prints_paired_with_its_certified_invit
         "{confirm}"
     );
     drop(requests);
-    let added = block_on(device.member_add(invitation, "pm", None, None, None)).unwrap();
-    assert_eq!(added.member, paired["member"].as_str().unwrap());
+    // With pm's role file in the working tree, the accept added pm to its spaces (NOC-1004).
+    let members = block_on(device.members()).unwrap();
+    let added = members
+        .iter()
+        .find(|m| m.member == paired["member"].as_str().unwrap())
+        .unwrap_or_else(|| panic!("the device added pm on the accept: {members:?}"));
     assert_eq!(added.kind, MemberKind::Agent);
+    assert_eq!(added.role.as_deref(), Some("pm"));
 }
 
 #[test]
