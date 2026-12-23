@@ -18,6 +18,8 @@
 //! engine.tickets(spaceId): Promise<Board>
 //! engine.onChange((spaceId) => void): () => void
 //! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
+//! engine.findRepositorySpaces({ host, org, repo }): Promise<{ own: HeldSpace[]; others: HeldSpace[] }>
+//! engine.createRepositorySpace({ host, org, repo }): Promise<HeldSpace>
 //! engine.close(): Promise<void>
 //! signSessionAccount(key, { identity, member, code }): Promise<{ id: string; sig: string }>
 //! ```

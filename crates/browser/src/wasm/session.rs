@@ -3,14 +3,26 @@
 //!
 //! ```ts
 //! signSessionAccount(key: string, fields: { identity: string; member: string; code: string | null }): Promise<{ id: string; sig: string }>
+//! engine.findRepositorySpaces(origin: { host, org, repo }): Promise<{ own: HeldSpace[]; others: HeldSpace[] }>
+//! engine.createRepositorySpace(origin: { host, org, repo }): Promise<HeldSpace>
 //! ```
+//!
+//! Both engine calls run on the browser's device database, a device of the person's account, and
+//! check the link's repository first: parts that do not cut into an origin, or a loopback host,
+//! reject with `origin-invalid`. `findRepositorySpaces` reads what the database holds, so the page
+//! calls `sync()` first. `createRepositorySpace` creates nothing where the only spaces of that
+//! origin are another account's (`space-of-other-account`). `addSession`, `pairingRequests` with
+//! a challenge and `addSessionByInvitation` are not here yet: they wait for NoCentralDB to add an
+//! agent into spaces at its pairing.
+
+use std::rc::Rc;
 
 use js_sys::Promise;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
-use super::{field, js, rejected};
-use crate::{other, sign_session_account};
+use super::{closed, field, js, rejected, BrowserEngine, RELAYS};
+use crate::{create_repository_space, find_repository_spaces, other, sign_session_account};
 
 #[wasm_bindgen(typescript_custom_section)]
 const SESSION_TYPES: &str = r#"
@@ -22,6 +34,21 @@ export interface SessionAccountFields {
   member: string;
   /** The device code's `user_code`, the link's `code`; null when the link carries none. */
   code: string | null;
+}
+
+/** A repository as a session's link names it, cut into its parts (RFC 0012, "The parts"). */
+export interface Origin {
+  host: string;
+  org: string;
+  repo: string;
+}
+
+/** What `findRepositorySpaces` resolves with, each list in the order of the ids. */
+export interface FoundSpaces {
+  /** The repository spaces of that origin the account created, where this browser's role is `owner` or `developer`. */
+  own: HeldSpace[];
+  /** Those of that origin another account created, a teammate's. */
+  others: HeldSpace[];
 }
 
 /** What `signSessionAccount` resolves with, each base64url without padding. */
@@ -61,4 +88,61 @@ pub fn sign_session_account_js(
             sign_session_account(&key, &identity, &member, code.as_deref()).map_err(rejected)?;
         Ok(js(&signed))
     })
+}
+
+/// The parts `{ host, org, repo }` of `origin`, each a string.
+fn parts(origin: &JsValue) -> Result<(String, String, String), JsValue> {
+    let text = |name: &str| -> Result<String, JsValue> {
+        field(origin, name)?
+            .as_string()
+            .ok_or_else(|| rejected(other(&format!("{name} is no string"))))
+    };
+    Ok((text("host")?, text("org")?, text("repo")?))
+}
+
+#[wasm_bindgen]
+impl BrowserEngine {
+    /// The repository spaces of `origin` this database holds, compared by the origin's key: the
+    /// account's own and another account's. It reads what the database holds, so the page syncs
+    /// first. A repository that does not hold rejects with `origin-invalid`.
+    #[wasm_bindgen(js_name = findRepositorySpaces, unchecked_return_type = "Promise<FoundSpaces>")]
+    pub fn find_repository_spaces(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "Origin")] origin: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let (host, org, repo) = parts(&origin)?;
+            let relay = RELAYS.with(|r| r.borrow().get(&inner.id).map(|relay| relay.url.clone()));
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            let found = find_repository_spaces(engine, &host, &org, &repo, relay.as_deref())
+                .await
+                .map_err(rejected)?;
+            Ok(js(&found))
+        })
+    }
+
+    /// Creates the repository space of `origin` under this database's account, with its kind
+    /// marker, the origin, this browser's `owner` role record and the records of the account's
+    /// other devices, and resolves with it as `spaces()` lists it. A repository that does not hold
+    /// rejects with `origin-invalid`, and a database whose only spaces of that origin another
+    /// account created with `space-of-other-account`; neither creates anything.
+    #[wasm_bindgen(js_name = createRepositorySpace, unchecked_return_type = "Promise<HeldSpace>")]
+    pub fn create_repository_space(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "Origin")] origin: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let (host, org, repo) = parts(&origin)?;
+            let relay = RELAYS.with(|r| r.borrow().get(&inner.id).map(|relay| relay.url.clone()));
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let created = create_repository_space(engine, &host, &org, &repo, relay.as_deref())
+                .await
+                .map_err(rejected)?;
+            Ok(js(&created))
+        })
+    }
 }
