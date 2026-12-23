@@ -10,8 +10,8 @@
 //! origin on a forge is `validation` before any link, and no signed identity before the wait ends
 //! is `timeout`, with nothing posted.
 //!
-//! The page is played by the test with the browser package's own signer
-//! (`nexus_flow_browser::sign_session_account`), the device by the account's device database; the
+//! The page is played by the test, which signs as RFC 0012 has it ([`sign_session_account`]), the
+//! device by the account's device database; the
 //! broker, the backend and the relay's gate are fakes (`common/manufaktio.rs`), in front of
 //! NoCentralDB's test relay. Every test of this file holds [`env`] while it runs.
 
@@ -32,10 +32,10 @@ use std::time::{Duration, Instant};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use common::{block_on, options};
-use nexus_flow_browser::sign_session_account;
 use nexus_flow_facade::{set_relay, Engine, PairingKind, PairingRequest, PairingRequests};
 use serde_json::{json, Value};
 use session_sign_in::{env, error, ok, run_to, Setup};
+use sha2::{Digest, Sha256};
 
 /// How long the relay may take before a test fails.
 const WAIT: Duration = Duration::from_secs(30);
@@ -115,6 +115,49 @@ fn decode(value: &str) -> String {
         }
     }
     String::from_utf8(out).unwrap()
+}
+
+/// What the page signs for a session (RFC 0012, "The account, signed for the session"): `sig`,
+/// HMAC-SHA256 under the link's `key` over `nexus-flow-session-v1`, a line feed and
+/// `identity=<identity>&member=<member>&code=<code>`, an absent code written empty; and `id`, the
+/// first 16 bytes of HMAC-SHA256 under `key` over `nexus-flow-session-id-v1`. Both base64url
+/// without padding.
+struct SessionAccount {
+    id: String,
+    sig: String,
+}
+
+fn sign_session_account(
+    key: &str,
+    identity: &str,
+    member: &str,
+    code: Option<&str>,
+) -> Option<SessionAccount> {
+    let key = URL_SAFE_NO_PAD.decode(key).ok()?;
+    let signed = format!(
+        "nexus-flow-session-v1\nidentity={identity}&member={member}&code={}",
+        code.unwrap_or_default()
+    );
+    Some(SessionAccount {
+        id: URL_SAFE_NO_PAD.encode(&hmac(&key, b"nexus-flow-session-id-v1")[..16]),
+        sig: URL_SAFE_NO_PAD.encode(hmac(&key, signed.as_bytes())),
+    })
+}
+
+/// HMAC-SHA256 (RFC 2104) of `message` under a `key` of at most 64 bytes.
+fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut block = [0u8; 64];
+    block[..key.len()].copy_from_slice(key);
+    let pad = |byte: u8| block.map(|b| b ^ byte);
+    let inner = Sha256::new()
+        .chain_update(pad(0x36))
+        .chain_update(message)
+        .finalize();
+    Sha256::new()
+        .chain_update(pad(0x5c))
+        .chain_update(inner)
+        .finalize()
+        .into()
 }
 
 /// Hands each line `nxs` writes to the test as it comes.

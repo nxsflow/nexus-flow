@@ -71,9 +71,6 @@ zbus-secret-service-keyring-store = { version = "=1.0.1", default-features = fal
 # The seam's test helpers make the invitations of members nexus-flow cannot start yet.
 [dev-dependencies]
 nexus-flow-facade = { path = "../facade", features = ["test-support"] }
-# The page's own signer of the account for a session (RFC 0012, "The account, signed for the
-# session"), so the tests of `nxs session request-pairing` check what the page really signs.
-nexus-flow-browser = { path = "../browser" }
 # Full minisign (keygen and sign), for the tests only: they sign a release with a key made for the
 # test, so the verifier is exercised end to end without the production key.
 minisign = "0.7"
