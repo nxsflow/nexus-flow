@@ -341,6 +341,10 @@ interface HeldSpace {
   org: string | null;
   /** The repository's name, without ".git"; null without an origin. */
   repo: string | null;
+  /** Tickets the database holds in this space, archived ones included, deleted ones not. Filled by findRepositorySpaces. */
+  tickets?: number;
+  /** ISO time of the newest ticket change the database holds after the page's sync, or null; a change to only a decision or a note does not move it. Filled by findRepositorySpaces. */
+  lastChange?: string | null;
 }
 ```
 
@@ -751,6 +755,7 @@ manufakt.io's pm sent these from their integration (MAN-142, MAN-134, MAN-143). 
    | `origin-invalid` | The link's repository does not cut into an origin, or names a loopback host |
    | `space-of-other-account` | The only space of that origin was created by another account |
    | `space-not-held` | The link names a space the account does not hold |
+   | `not-admitted` | `sync()` found no admission for a space, because the relay options give no `admission` function or it failed; the space's changes stay in the database for a later sync (NXS-607) |
    | `storage-unavailable`, `storage-failed`, `loopback-blocked` | As today (NXS-522, NXS-564) |
 
    NoCentralDB splits its own pairing-expired error (NOC-1035); the package maps its kinds onto the first five codes, and a kind it does not know onto `pairing-not-waiting` with NoCentralDB's message.
@@ -805,7 +810,7 @@ engine.addSessionByInvitation(
 ```
 
 - `findRepositorySpaces` compares by the origin's key ("When two origins are the same") over the spaces the account holds once caught up, with the rule of "The order of the setup".
-- `createRepositorySpace` fetches the admission (`relayApi.admission`), creates the space under the account, and writes its kind marker, its origin, the browser's `owner` role record and the records of the account's other devices (NXS-552).
+- `createRepositorySpace` creates the space under the account, and writes its kind marker, its origin, the browser's `owner` role record and the records of the account's other devices (NXS-552). The package cannot reach manufakt.io's backend itself, so the page passes an `admission: (identity) => Promise<string>` in the relay options of `sync()` and the pairing calls, held per engine like `relayToken`, which calls `relayApi.admission`; the space is admitted at the next sync, and without that function `sync()` rejects with `not-admitted`.
 - `addSession` creates pm's ad-hoc space when the repository has none, accepts the request with `accept(answers, { spaces: [{ space: spaceId, role: "admin" }, { space: adHoc, role: "reader" }] })` (NoCentralDB NOC-1004), and then writes its `pm` role records with `added` and `sessionName` (see "Roles: nexus-flow's and NoCentralDB's"). A wrong answer rejects with `wrong-word` and leaves the request and its positions as they were.
 - `signSessionAccount` computes `id` and `sig` as "The account, signed for the session" has them.
 - `addSessionByInvitation` is the invitation way while NOC-1004 is not there (see "If NOC-1004 is late: the invitation way"): it creates pm's ad-hoc space when needed, pairs the session with `db.account.pairThroughRelay({ kind: "agent", invitation })`, adds it with `space.members.add(invitation, { role })` per space, and writes the role records. It goes once NOC-1004 ships.
@@ -944,3 +949,4 @@ The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5
 - 2026-12-23: criterion 7 of G6 and fewer steps (NXS-603): a cloud session starts a project on one page of manufakt.io, with the session's link, the account signed for the session, who writes what, what the session's `nxs sync` does and its errors; `nxs init` folds into `nxs sync`, which finds or creates the space; the menu's "Your own URL" asks for a relay; the merge runs without asking, replacing the decision of 2026-12-22; a browser that is not yet a device asks by itself; what manufakt.io, the browser package and NoCentralDB 0.7 bring; open questions 1 to 4; manufakt.io's constraints for the page (MAN-142, MAN-134, MAN-143) with their answers, and the browser package's calls for the one page; NoCentralDB's answers on roles in spaces at the accept (NOC-1004) and the invitation way while it is missing, the 0.7 dates, and no database in memory, in #585.
 - 2026-12-23: the owner's answers to the amendment's open questions 1 to 4 and to pm's two questions on the confirmation click and the session page's button (NXS-603, "Ich stimme den Empfehlungen zu"), (a) to each, written into the text and "Decisions"; no question stays open, in #585.
 - 2026-12-23: the encoding of the session's `sig` and `id` (base64url without padding) and the name of manufakt.io's read, `sessionAccountApi.take`, fixed for MAN-145, and the page reads the refusal's `kind`, as the package gives it today, not a `code`; a project whose only space is a teammate's is refused before the click and the session ends with `timeout` (MAN-145, NXS-603).
+- 2026-12-23: `tickets` and `lastChange` on `HeldSpace`, and the refusal kind `not-admitted` with the relay options' `admission` function, as NXS-607 built them.
