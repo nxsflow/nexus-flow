@@ -160,6 +160,29 @@ impl PairingRequested<'_> {
         }
     }
 
+    /// Withdraws the request, and returns once the relay took the withdrawal or refused it; a
+    /// request that was answered or lapsed already is left as it is.
+    pub async fn withdraw(mut self) {
+        let wait = match std::mem::replace(&mut self.wait, Wait::Over) {
+            Wait::Posted { request, .. } => spawn(request, Some(Instant::now())),
+            Wait::Over => return,
+            waiting => waiting,
+        };
+        let Wait::Waiting {
+            mut events,
+            _cancel,
+        } = wait
+        else {
+            return;
+        };
+        drop(_cancel);
+        while let Some(step) = events.recv().await {
+            if matches!(step, Step::Done(_)) {
+                return;
+            }
+        }
+    }
+
     /// Waits for the wait's thread, and gives the challenge, the paired session or why it was
     /// not paired.
     async fn answered(&mut self) -> Result<PairingEvent, SessionError> {

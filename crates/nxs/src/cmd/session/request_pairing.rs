@@ -22,17 +22,19 @@
 //! account, `forbidden` for a mailbox record that does not hold, `sign_in_required`, and
 //! `validation` for a role session or no session at all.
 //!
-//! A checkout whose `nexus-flow.toml` names no account pairs on manufakt.io's page instead
-//! ([`page`]; RFC 0012, "A cloud session starts a project"): the session prints the link the
-//! person opens and takes its account from what the page signed for it.
+//! Every run also prints, first, the link of manufakt.io's page ([`page`]; RFC 0012, "A cloud
+//! session starts a project"), where the person lets the session in. A checkout whose
+//! `nexus-flow.toml` names no account waits for the account the page signs before it posts
+//! anything; one that names an account posts at once, and a page that signs another account ends
+//! the run with `forbidden`. Both need the checkout's origin on a forge.
 
+mod follow;
 mod link;
 mod page;
 
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use nexus_flow_facade::{
     DeviceSettings, Error, InitError, Options, PairingEvent, SessionFiles, SessionId,
@@ -40,9 +42,7 @@ use nexus_flow_facade::{
 use serde::Serialize;
 
 use crate::account_check::{self, Word};
-use crate::block_on::block_on;
 use crate::cmd::sign_in;
-use crate::cmd::sync::session_engine;
 use crate::error::{CliError, Kind};
 use crate::manufaktio::session::SessionSignIn;
 use crate::manufaktio::session_tokens::SessionSigned;
@@ -118,37 +118,8 @@ pub fn run(
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let (id, files) = pm_session(&options)?;
-    let Some(identity) = nexus_flow_facade::repository_account(dir)? else {
-        return page::run(dir, host, options, (&id, &files), timeout, out);
-    };
-    let signed_in = account_identity(&host, &files)?;
-    if signed_in != identity {
-        return Err(CliError {
-            kind: Kind::Forbidden,
-            msg: "manufakt.io names another account of the person than the repository's nexus-flow.toml does: this session joins only the account nexus-flow.toml names, and asked nothing; check [sync] account in nexus-flow.toml against nxs account identity on a device of your account".to_owned(),
-        });
-    }
-    let engine = session_engine(dir, &host, Some(&options))?;
-    block_on(async {
-        let timeout = timeout.map(Duration::from_secs);
-        let mut requested = engine
-            .request_pairing(&identity, timeout)
-            .await
-            .map_err(CliError::from)?;
-        let mut session = None;
-        while let Some(event) = requested.next().await {
-            let event = event.map_err(|e| CliError::from(Error::Pairing(e)))?;
-            if let PairingEvent::Paired(paired) = &event {
-                session = Some(paired.session.to_string());
-            }
-            write(out, &Line::from(event));
-        }
-        drop(requested);
-        if let Some(session) = session {
-            write(out, &confirm(&engine, session, &identity)?);
-        }
-        Ok(())
-    })
+    let committed = nexus_flow_facade::repository_account(dir)?;
+    page::run(dir, host, options, (&id, &files), committed, timeout, out)
 }
 
 /// Writes `line` to `out` as one JSON line.

@@ -1,38 +1,42 @@
 //! `nxs session request-pairing` on manufakt.io's page (RFC 0012, "A cloud session starts a
-//! project"; RFC 0011's lines "On manufakt.io's page"; NXS-606), for a checkout whose
-//! `nexus-flow.toml` names no account.
+//! project"; RFC 0011's lines "On manufakt.io's page"; NXS-606).
 //!
 //! The command prints the link the person opens at once, in an `open` line. The link names the
 //! checkout's origin, the space `nexus-flow.toml` names, the role `pm`, the session's name and
 //! member id, and a key drawn for this run (see [`link`](super::link)). A session that holds no
 //! sign-in yet first asks for a device code at the stage `nexus-flow.toml` names, else `prod`, as
-//! `nxs sign-in --device` does: the link and the `open` line carry its `user_code`, which the
-//! page confirms on the person's click, and a `signed_in` line follows once it is. It then asks manufakt.io's
-//! backend with the session's bearer, every few seconds, for the account the page signed under
-//! that key (`sessionAccountApi.take({ id })`, `{ identity, sig }` or 404). It ignores an answer
-//! whose `sig` does not hold, and takes that identity, and no other, for its request: the backend's
-//! own `relayApi.accountIdentity` chooses nothing. It posts its request to that account's mailbox
-//! (NoCentralDB 0.7's challenge and answer), prints `waiting` with the account, `challenged` with
-//! the session's two words at the positions the page drew, and `paired` with the member and the
-//! spaces it holds. No `confirm` line follows: the session joined the account the page signed.
+//! `nxs sign-in --device` does. The link and the `open` line carry its `user_code`, which the page
+//! confirms on the person's click, and a `signed_in` line follows once it is confirmed.
 //!
-//! A checkout without an origin on a forge is `validation` before any link. No signed identity
-//! before `--timeout`, the device code's end or [`WAIT`] runs out is `timeout`, with nothing
-//! posted.
+//! The session asks manufakt.io's backend with its bearer, every [`POLL`], for the account the
+//! page signed under that key (`sessionAccountApi.take({ id })`, `{ identity, sig }` or 404). It
+//! ignores an answer whose `sig` does not hold. The backend's own `relayApi.accountIdentity`
+//! chooses nothing:
+//!
+//! - **Without `[sync] account`** in `nexus-flow.toml`, the session waits for the signed account
+//!   and posts its request to that account alone (NoCentralDB 0.7's challenge and answer). It
+//!   prints `waiting` with the account, `challenged` with its two words at the positions the page
+//!   drew, and `paired` with the member and the spaces it holds. No `confirm` line follows. No
+//!   signed account before `--timeout`, the device code's end or [`WAIT`] is `timeout`, with
+//!   nothing posted.
+//! - **With `[sync] account`**, the backend must name that account, as on RFC 0011's way. The
+//!   request goes to it at once, so a terminal can still accept it, and the session watches for
+//!   the signed account meanwhile ([`follow`](super::follow)).
+//!
+//! A checkout without an origin on a forge is `validation` before any link.
 
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use nexus_flow_facade::{
-    DeviceSettings, Engine, Error, Options, PairingEvent, SessionFiles, SessionId,
-};
+use nexus_flow_facade::{DeviceSettings, Engine, Error, Options, SessionFiles, SessionId};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use super::follow::{follow, Watch};
 use super::link::{on_a_forge, Key, Link};
-use super::{signed_in, write};
+use super::{account_identity, signed_in, write};
 use crate::block_on::block_on;
 use crate::cmd::sign_in_device;
 use crate::cmd::sync::{rfc3339, session_engine};
@@ -48,13 +52,13 @@ use crate::manufaktio::Host;
 const WAIT: Duration = Duration::from_secs(15 * 60);
 
 /// How long the session waits between two questions to the backend.
-const POLL: Duration = Duration::from_secs(2);
+pub(super) const POLL: Duration = Duration::from_secs(2);
 
 /// One line of `nxs session request-pairing` on the page, with its keys in the order RFC 0011
 /// lists them.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
-enum Line {
+pub(super) enum Line {
     Open {
         session: String,
         state: &'static str,
@@ -95,6 +99,7 @@ pub fn run(
     host: Arc<dyn Host>,
     options: Options,
     (id, files): (&SessionId, &SessionFiles),
+    committed: Option<String>,
     timeout: Option<u64>,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
@@ -161,91 +166,92 @@ pub fn run(
         );
     }
     let signed = signed_in(&host, files)?;
-    let identity = signed_account(host.as_ref(), &signed, &key, (&member, code), until)?;
+    let signed = Signed {
+        bearer: &signed,
+        key: &key,
+        member: &member,
+        code,
+    };
+    let remaining = |host: &dyn Host| {
+        timeout.map(|t| {
+            let spent = host.now().duration_since(began).unwrap_or_default();
+            Duration::from_secs(t).saturating_sub(spent)
+        })
+    };
+    let Some(identity) = committed else {
+        let identity = signed_account(host.as_ref(), &signed, until)?;
+        let engine = session_engine(dir, &host, Some(&options))?;
+        return block_on(async {
+            let requested = engine
+                .request_pairing(&identity, remaining(host.as_ref()))
+                .await
+                .map_err(CliError::from)?;
+            follow(&engine, requested, (&session, &identity), None, out).await
+        });
+    };
+    if account_identity(&host, files)? != identity {
+        return Err(CliError {
+            kind: Kind::Forbidden,
+            msg: "manufakt.io names another account of the person than the repository's nexus-flow.toml does: this session joins only the account nexus-flow.toml names, and asked nothing; check [sync] account in nexus-flow.toml against nxs account identity on a device of your account".to_owned(),
+        });
+    }
     let engine = session_engine(dir, &host, Some(&options))?;
-    let remaining = timeout.map(|t| {
-        let spent = host.now().duration_since(began).unwrap_or_default();
-        Duration::from_secs(t).saturating_sub(spent)
-    });
-    block_on(async {
-        let mut requested = engine
-            .request_pairing(&identity, remaining)
-            .await
-            .map_err(CliError::from)?;
-        let mut paired = None;
-        while let Some(event) = requested.next().await {
-            let line = match event.map_err(|e| CliError::from(Error::Pairing(e)))? {
-                PairingEvent::Waiting(w) => Line::Waiting {
-                    session: w.session.to_string(),
-                    state: "waiting",
-                    account_identity: identity.clone(),
-                    until: w.until,
-                },
-                PairingEvent::Challenged { session, challenge } => Line::Challenged {
-                    session: session.to_string(),
-                    state: "challenged",
-                    positions: challenge.positions,
-                    words: challenge.words,
-                },
-                PairingEvent::Paired(p) => {
-                    paired = Some(p.member);
-                    continue;
-                }
-            };
-            write(out, &line);
-        }
-        drop(requested);
-        if let Some(member) = paired {
-            let spaces = engine.spaces().await.map_err(CliError::from)?;
-            write(
-                out,
-                &Line::Paired {
-                    session,
-                    state: "paired",
-                    member,
-                    spaces: spaces.iter().map(ToString::to_string).collect(),
-                },
-            );
-        }
-        Ok(())
+    let watch = Watch::default();
+    std::thread::scope(|scope| {
+        scope.spawn(|| watch.run(host.as_ref(), &signed, until));
+        let followed = block_on(async {
+            let requested = engine
+                .request_pairing(&identity, remaining(host.as_ref()))
+                .await
+                .map_err(CliError::from)?;
+            follow(&engine, requested, (&session, &identity), Some(&watch), out).await
+        });
+        watch.stop();
+        followed
     })
 }
 
-/// The account the page signed for the session whose member id is `member` under `key`, from
-/// manufakt.io's backend: asked every [`POLL`] until `until`, then `timeout`. An answer whose
-/// `sig` does not hold is ignored, as is a backend that cannot be reached for a while.
+/// What the session asks manufakt.io's backend for the account the page signed: with its
+/// `bearer`, under the link's `key`, for its `member` and device `code`.
+pub(super) struct Signed<'a> {
+    pub bearer: &'a SessionSigned,
+    pub key: &'a Key,
+    pub member: &'a str,
+    pub code: Option<&'a str>,
+}
+
+/// Asks the backend once for the account the page signed: `Some` when it holds, `None` while
+/// nothing that holds is stored, or the backend cannot be reached for a while.
+pub(super) fn asked(signed: &Signed<'_>) -> Result<Option<String>, CliError> {
+    let args = [json!({ "id": signed.key.id() })];
+    match signed.bearer.call("sessionAccountApi.take", &args) {
+        Ok(answer) => Ok(holding(&answer, signed)),
+        Err(CallError::Backend(BackendError::Status(404, _)))
+        | Err(CallError::Backend(BackendError::Unreachable(_))) => Ok(None),
+        Err(CallError::Backend(BackendError::Status(status, _))) if status >= 500 => Ok(None),
+        Err(CallError::SignInRequired(why)) => Err(CliError {
+            kind: Kind::SignInRequired,
+            msg: format!("{why}: run nxs sign-in --device, then ask again"),
+        }),
+        Err(e) => Err(CliError {
+            kind: Kind::Io,
+            msg: format!(
+                "manufakt.io's backend did not hand over the account the page signed: {e}"
+            ),
+        }),
+    }
+}
+
+/// The account the page signed for the session, from manufakt.io's backend: asked every
+/// [`POLL`] until `until`, then `timeout`.
 fn signed_account(
     host: &dyn Host,
-    signed: &SessionSigned,
-    key: &Key,
-    (member, code): (&str, Option<&str>),
+    signed: &Signed<'_>,
     until: SystemTime,
 ) -> Result<String, CliError> {
-    let args = [json!({ "id": key.id() })];
     loop {
-        match signed.call("sessionAccountApi.take", &args) {
-            Ok(answer) => {
-                if let Some(identity) = holding(&answer, key, member, code) {
-                    return Ok(identity);
-                }
-            }
-            Err(CallError::Backend(BackendError::Status(404, _)))
-            | Err(CallError::Backend(BackendError::Unreachable(_))) => {}
-            Err(CallError::Backend(BackendError::Status(status, _))) if status >= 500 => {}
-            Err(CallError::SignInRequired(why)) => {
-                return Err(CliError {
-                    kind: Kind::SignInRequired,
-                    msg: format!("{why}: run nxs sign-in --device, then ask again"),
-                })
-            }
-            Err(e) => {
-                return Err(CliError {
-                    kind: Kind::Io,
-                    msg: format!(
-                        "manufakt.io's backend did not hand over the account the page signed: {e}"
-                    ),
-                })
-            }
+        if let Some(identity) = asked(signed)? {
+            return Ok(identity);
         }
         if host.now() + POLL > until {
             return Err(CliError {
@@ -257,12 +263,14 @@ fn signed_account(
     }
 }
 
-/// The identity of `answer`, `{ identity, sig }`, when its `sig` holds under `key` for the
-/// session's `member` and device `code`.
-fn holding(answer: &Value, key: &Key, member: &str, code: Option<&str>) -> Option<String> {
+/// The identity of `answer`, `{ identity, sig }`, when its `sig` holds under the link's key for
+/// the session's member and device code.
+fn holding(answer: &Value, signed: &Signed<'_>) -> Option<String> {
     let identity = answer["identity"].as_str()?;
     let sig = answer["sig"].as_str()?;
-    key.holds(identity, member, code, sig)
+    signed
+        .key
+        .holds(identity, signed.member, signed.code, sig)
         .then(|| identity.to_owned())
 }
 

@@ -1,15 +1,15 @@
-//! `nxs session request-pairing [--timeout <seconds>]` (RFC 0011, "Joining the person's account
-//! without a scan"; NXS-575): pm's session, signed in to manufakt.io, takes the person's account
-//! identity from the repository's committed `nexus-flow.toml` (`[sync] account`), never from the
-//! sign-in, posts its invitation to that account's pairing mailbox at the stage's relay, and
-//! prints JSON lines: `waiting` with when the request lapses, `challenged` with the two words at
-//! the positions a device of the account drew (NoCentralDB 0.7, NXS-578), `paired` with its
-//! certified invitation, then `confirm` with the account's fingerprint words, numbered, which the
-//! person checks with `nxs account confirm-session` on a device of the account. A sign-in that
-//! names another account than the file is `forbidden`, before anything is posted; a file that
-//! names no account takes manufakt.io's page instead (`session_request_pairing_page.rs`). A relay without the account's mailbox is `not_found`,
-//! a backend that knows no account `not_found` too, a session not signed in `sign_in_required`,
-//! and a role session or no session at all `validation`.
+//! `nxs session request-pairing [--timeout <seconds>]` with `[sync] account` in the repository's
+//! `nexus-flow.toml` (RFC 0011, "Joining the person's account without a scan"; NXS-575): pm's
+//! session, signed in to manufakt.io, takes the person's account identity from that file, never
+//! from the sign-in, posts its invitation to that account's pairing mailbox at the stage's relay,
+//! and prints JSON lines after the link of manufakt.io's page (NXS-606): `waiting` with the account
+//! and when the request lapses, `challenged` with the two words at the positions a device of the
+//! account drew (NoCentralDB 0.7, NXS-578), `paired` with its certified invitation, then `confirm`
+//! with the account's fingerprint words, numbered, which the person checks with `nxs account
+//! confirm-session` on a device of the account. A sign-in that names another account than the
+//! file is `forbidden`, before anything is posted. A relay without the account's mailbox is
+//! `not_found`, a backend that knows no account `not_found` too, and a role session or no session
+//! at all `validation`. The page's side is in `session_request_pairing_page.rs`.
 //!
 //! The broker, the backend and the relay's gate are fakes (`common/manufaktio.rs`), in front of
 //! NoCentralDB's test relay; every test of this file holds [`env`] while it runs.
@@ -34,6 +34,7 @@ use nexus_flow_facade::{
 };
 use serde_json::Value;
 use session_sign_in::{env, error, ok, run, run_to, Setup};
+use std::process::Command;
 
 /// How long the relay may take before a test fails.
 const WAIT: Duration = Duration::from_secs(30);
@@ -64,6 +65,37 @@ fn commit_account(repo: &Path, identity: &str) {
     fs::write(&file, edited).unwrap();
 }
 
+/// Gives the setup's checkout a remote `origin` on a forge, which manufakt.io's link, printed on
+/// every run, names.
+fn set_origin(repo: &Path) {
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    if !repo.join(".git").exists() {
+        git(&["init", "-q"]);
+    }
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/example-org/example-repo.git",
+    ]);
+}
+
+/// The error a run ended with: its last line, after the link's `open` line.
+fn last_error(out: &nxs::Outcome) -> Value {
+    let text = common::stdout(out);
+    assert_eq!(out.code, 1, "{text}");
+    let last = text.lines().last().unwrap_or_default();
+    serde_json::from_str::<Value>(last).unwrap()["error"].clone()
+}
+
 /// The identity of the setup's device's account.
 fn device_identity(s: &Setup) -> String {
     ok(&s.device(&["account", "identity"]))["account_identity"]
@@ -76,6 +108,7 @@ fn device_identity(s: &Setup) -> String {
 /// `nexus-flow.toml` and pm's session signed in to the staging stage.
 fn committed(test: &str) -> Setup {
     let s = Setup::with_account(test);
+    set_origin(&s.repo);
     commit_account(&s.repo, &device_identity(&s));
     ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
     ok(&s.session(&["sign-in", "--device", "--wait"]));
@@ -86,6 +119,7 @@ fn committed(test: &str) -> Setup {
 /// that knows the person's account `IDENTITY`, which `nexus-flow.toml` names too.
 fn signed_in(test: &str) -> Setup {
     let s = Setup::with_gate(test);
+    set_origin(&s.repo);
     commit_account(&s.repo, IDENTITY);
     s.fake.state.lock().unwrap().known = Known::Identity(IDENTITY.to_owned());
     ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
@@ -98,7 +132,7 @@ fn a_relay_without_the_accounts_mailbox_is_not_found_and_says_to_open_the_reques
     let _env = env();
     let s = signed_in("session-request-pairing-no-mailbox");
 
-    let err = error(&s.session(&["session", "request-pairing", "--timeout", "30"]));
+    let err = last_error(&s.session(&["session", "request-pairing", "--timeout", "30"]));
 
     assert_eq!(err["kind"], "not_found", "{err}");
     assert!(
@@ -118,7 +152,7 @@ fn a_backend_that_knows_no_account_is_not_found_and_says_a_device_signs_in_first
     let s = signed_in("session-request-pairing-no-account");
     s.fake.state.lock().unwrap().known = Known::Unknown;
 
-    let err = error(&s.session(&["session", "request-pairing"]));
+    let err = last_error(&s.session(&["session", "request-pairing"]));
 
     assert_eq!(err["kind"], "not_found", "{err}");
     assert!(
@@ -128,20 +162,10 @@ fn a_backend_that_knows_no_account_is_not_found_and_says_a_device_signs_in_first
 }
 
 #[test]
-fn a_session_not_signed_in_is_sign_in_required() {
-    let _env = env();
-    let s = Setup::with_gate("session-request-pairing-not-signed-in");
-    commit_account(&s.repo, IDENTITY);
-
-    let err = error(&s.session(&["session", "request-pairing"]));
-
-    assert_eq!(err["kind"], "sign_in_required", "{err}");
-}
-
-#[test]
 fn a_sign_in_that_names_another_account_than_the_committed_one_is_refused_and_posts_nothing() {
     let _env = env();
     let s = Setup::with_account("session-request-pairing-other-account");
+    set_origin(&s.repo);
     // The backend names the device's account; the committed file names another one.
     commit_account(&s.repo, &generated_identity());
     ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
@@ -149,7 +173,7 @@ fn a_sign_in_that_names_another_account_than_the_committed_one_is_refused_and_po
     let mut device = device(&s);
     let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
 
-    let err = error(&s.session(&["session", "request-pairing", "--timeout", "30"]));
+    let err = last_error(&s.session(&["session", "request-pairing", "--timeout", "30"]));
 
     assert_eq!(err["kind"], "forbidden", "{err}");
     assert!(
@@ -231,7 +255,8 @@ fn open_once(requests: &PairingRequests<'_>, count: usize) -> Vec<PairingRequest
 }
 
 /// Runs `nxs session request-pairing <args>` as pm's session on a thread, while `answer` acts on
-/// the device with the `waiting` line; gives the outcome and every line it wrote.
+/// the device with the `waiting` line; gives the outcome and every line it wrote after the link's
+/// `open` line.
 fn request_pairing(
     s: &Setup,
     args: &[&str],
@@ -245,6 +270,8 @@ fn request_pairing(
             let mut out = Lines(sender, Vec::new());
             run_to(&s.host, &s.base, &s.repo, Some(&s.session), &argv, &mut out)
         });
+        let open = lines.recv_timeout(WAIT).expect("the link's open line");
+        assert_eq!(open["state"], "open", "{open}");
         let waiting = lines.recv_timeout(WAIT).expect("the waiting line");
         answer(&waiting, &lines);
         let outcome = running.join().unwrap();
@@ -295,7 +322,7 @@ fn a_device_of_the_account_accepts_and_pm_prints_paired_with_its_certified_invit
         .map(String::as_str)
         .collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["session", "state", "until"]);
+    assert_eq!(keys, ["account_identity", "session", "state", "until"]);
     let paired = &lines[1];
     assert_eq!(paired["session"], s.session.as_str());
     assert_eq!(paired["state"], "paired");

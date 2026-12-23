@@ -1,11 +1,11 @@
 ---
-type: feature
+type: breaking
 tickets: [NXS-606]
 facade: changed
 ---
-`nxs session request-pairing` now pairs a pm session through manufakt.io's session page when the
-repository's `nexus-flow.toml` names no account: it prints the link the person opens and joins
-the account the page signs for it.
+`nxs session request-pairing` now pairs a pm session through manufakt.io's session page: it
+prints the link the person opens and joins the account the page signs for it, also when the
+repository's `nexus-flow.toml` names no account.
 
 ## Problem
 A pm session in a cloud container could join the person's account only when `nexus-flow.toml`
@@ -22,5 +22,14 @@ in on the page. The session waits for the account the page signed for it and pos
 that account only. It then prints `waiting` with `account_identity`, `challenged` with the two
 words the person types on the page, and `paired` with `member` and `spaces`. A checkout without an
 origin on a forge fails with `validation` before any link. If no account is signed in time, it
-fails with `timeout` and posts nothing. With `[sync] account` in `nexus-flow.toml`, the command
-works as before.
+fails with `timeout` and posts nothing. With `[sync] account` in `nexus-flow.toml`, the request
+is posted to that account at once and the link is printed too, so the person can accept either on
+the page or with `nxs member requests` as before; if the page signs another account, the request
+is withdrawn and the command fails with `forbidden`. A checkout without an origin on a forge now
+fails with `validation` in both cases.
+
+## Migration
+A pm session that pairs with `[sync] account` in a checkout without a remote `origin` on a forge
+now stops with `validation`: add the remote (`git remote add origin <url>`) and run the command
+again. A script that reads its JSON lines sees the `open` line first, and `waiting` now also
+carries `account_identity`.
