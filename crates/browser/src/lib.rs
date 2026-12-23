@@ -22,10 +22,12 @@ use nexus_flow_facade::{
 use serde::Serialize;
 
 mod hand_over;
+mod session_account;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
 pub use hand_over::{hand_over_message, loopback_blocked, loopback_url, HandOverAnswer};
+pub use session_account::{sign_session_account, SessionAccount};
 
 /// What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no
 /// listed epic. An epic is what Linear called a project (RFC 0002, "Types"). The projects, each

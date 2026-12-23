@@ -47,7 +47,12 @@ fn the_id_depends_on_the_key_alone() {
 
 #[test]
 fn a_key_that_is_not_32_bytes_of_base64url_is_refused() {
-    for key in ["", "not base64!", "AAECAw", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="] {
+    for key in [
+        "",
+        "not base64!",
+        "AAECAw",
+        "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    ] {
         let refused = sign_session_account(key, &identity(), &member(), None).unwrap_err();
         assert_eq!(refused.kind, "invalid", "{key}");
         assert!(key.is_empty() || !refused.message.contains(key), "{key}");

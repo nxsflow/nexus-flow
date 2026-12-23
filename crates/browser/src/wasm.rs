@@ -19,6 +19,7 @@
 //! engine.onChange((spaceId) => void): () => void
 //! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
 //! engine.close(): Promise<void>
+//! signSessionAccount(key, { identity, member, code }): Promise<{ id: string; sig: string }>
 //! ```
 //!
 //! A promise rejects with `{ kind, message }`, `kind` one of `pairing-refused`, `relay`,
@@ -141,6 +142,7 @@ use wasm_bindgen_futures::{future_to_promise, JsFuture};
 mod hand_over;
 mod pairing;
 mod recovery;
+mod session;
 
 use crate::{
     database_kind, failure, other, read_of, relay_url, spaces, Board, Failure, Held, Turns,
