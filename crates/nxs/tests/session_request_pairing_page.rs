@@ -32,7 +32,10 @@ use std::time::{Duration, Instant};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use common::{block_on, options};
-use nexus_flow_facade::{set_relay, Engine, PairingKind, PairingRequest, PairingRequests};
+use nexus_flow_facade::{
+    set_relay, AccountRequest, Engine, PairingKind, PairingRequest, PairingRequests,
+    PairingSpaceRole, SpaceId,
+};
 use serde_json::{json, Value};
 use session_sign_in::{env, error, ok, run_to, Setup};
 use sha2::{Digest, Sha256};
@@ -714,8 +717,20 @@ fn a_checkout_without_nexus_flow_toml_starts_pm_and_prints_the_link_without_a_sp
     );
 }
 
+/// The open requests of the account's mailbox, as the page lists them, once there are `count`.
+fn listed_once(device: &Engine, count: usize) -> Vec<AccountRequest> {
+    let until = Instant::now() + WAIT;
+    loop {
+        let open = device.account_requests().unwrap();
+        if open.len() == count || Instant::now() >= until {
+            return open;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
-fn a_checkout_without_nexus_flow_toml_is_paired_once_the_page_signs_and_a_device_accepts() {
+fn a_checkout_without_nexus_flow_toml_is_paired_into_the_space_the_page_accepts_it_into() {
     let _env = env();
     let s = Setup::bare_with_account("session-page-bare-paired", ORIGIN);
     assert!(!s.repo.join("nexus-flow.toml").exists());
@@ -726,8 +741,15 @@ fn a_checkout_without_nexus_flow_toml_is_paired_once_the_page_signs_and_a_device
         .as_str()
         .unwrap()
         .to_owned();
-    let mut device = device_in(&s, &account);
-    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+    let text = std::fs::read_to_string(account.join("nexus-flow.toml")).unwrap();
+    let value: toml::Value = text.parse().unwrap();
+    let space: SpaceId = value["space"]["repository"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let device = device_in(&s, &account);
+    let _following = block_on(device.follow_account_requests()).unwrap();
 
     let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |open, lines| {
         sign_on_the_page(&s, open, &identity);
@@ -735,9 +757,9 @@ fn a_checkout_without_nexus_flow_toml_is_paired_once_the_page_signs_and_a_device
         assert_eq!(signed_in["state"], "signed_in", "{signed_in}");
         let waiting = lines.recv_timeout(WAIT).expect("the waiting line");
         assert_eq!(waiting["account_identity"], identity.as_str(), "{waiting}");
-        let pending = open_once(&requests, 1);
+        let pending = listed_once(&device, 1);
         assert_eq!(pending.len(), 1, "{pending:?}");
-        assert_eq!(pending[0].kind(), PairingKind::Agent);
+        assert_eq!(pending[0].kind(), "agent");
         let link: BTreeMap<String, String> = fragment(open["pair_url"].as_str().unwrap())
             .into_iter()
             .collect();
@@ -747,7 +769,9 @@ fn a_checkout_without_nexus_flow_toml_is_paired_once_the_page_signs_and_a_device
         assert_eq!(challenged["positions"], json!(positions), "{challenged}");
         let words = &challenged["words"];
         let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
-        block_on(requests.accept(&pending[0], typed)).unwrap();
+        let added =
+            block_on(pending[0].accept_into(typed, &[(space, PairingSpaceRole::Admin)])).unwrap();
+        assert_eq!(added, vec![space], "the page accepted it into the space");
     });
 
     assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
@@ -762,7 +786,48 @@ fn a_checkout_without_nexus_flow_toml_is_paired_once_the_page_signs_and_a_device
     assert_eq!(paired["member"], link["member"].as_str(), "{paired}");
     assert_eq!(
         paired["spaces"],
-        json!([]),
-        "no space until the accept can add the session to one: {paired}"
+        json!([space.to_string()]),
+        "the space the page accepted it into reached it: {paired}"
     );
+    assert!(paired.get("next").is_none(), "{paired}");
+}
+
+#[test]
+fn a_session_the_page_accepts_into_no_space_is_paired_with_no_spaces_and_says_sync_brings_them() {
+    let _env = env();
+    let s = Setup::bare_with_account("session-page-bare-no-space", ORIGIN);
+    s.fake.state.lock().unwrap().hold_take = true;
+    let account = s.base.join("account");
+    let identity = ok(&common::nxs(&s.base, &account, &["account", "identity"]))
+        ["account_identity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let device = device_in(&s, &account);
+    let _following = block_on(device.follow_account_requests()).unwrap();
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "20"], |open, lines| {
+        sign_on_the_page(&s, open, &identity);
+        lines.recv_timeout(WAIT).expect("the signed_in line");
+        lines.recv_timeout(WAIT).expect("the waiting line");
+        let pending = listed_once(&device, 1);
+        block_on(pending[0].challenge()).unwrap();
+        let challenged = lines.recv_timeout(WAIT).expect("the challenged line");
+        let words = &challenged["words"];
+        let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
+        let added = block_on(pending[0].accept_into(typed, &[])).unwrap();
+        assert!(added.is_empty(), "{added:?}");
+    });
+
+    assert_eq!(
+        outcome.code,
+        0,
+        "the pairing holds, so pm does not retry it: {}",
+        common::stdout(&outcome)
+    );
+    let paired = lines.last().unwrap();
+    assert_eq!(paired["state"], "paired", "{lines:?}");
+    assert_eq!(paired["spaces"], json!([]), "{paired}");
+    let next = paired["next"].as_str().expect("a next");
+    assert!(next.contains("nxs sync"), "{next}");
 }

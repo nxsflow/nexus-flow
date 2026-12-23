@@ -21,7 +21,9 @@ sign-in also asks for a device code at the stage `nexus-flow.toml` names (else `
 then carries `user_code`, and `{"state": "signed_in"}` follows once the person lets the session
 in on the page. The session waits for the account the page signed for it and posts its request to
 that account only. It then prints `waiting` with `account_identity`, `challenged` with the two
-words the person types on the page, and `paired` with `member` and `spaces`. A checkout without an
+words the person types on the page, and `paired` with `member` and `spaces`, the spaces the page
+added the session to once they have reached it. If none has reached it in time, `spaces` is empty and
+`next` says that the next `nxs sync` brings them; the pairing holds all the same. A checkout without an
 origin on a forge fails with `validation` before any link. If no account is signed in time, it
 fails with `timeout` and posts nothing. With `[sync] account` in `nexus-flow.toml`, the request
 is posted to that account at once and the link is printed too, so the person can accept either on
