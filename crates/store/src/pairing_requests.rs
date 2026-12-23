@@ -12,11 +12,17 @@
 //!
 //! Accepting a new device's request pairs it as `nxs device pair` does: NoCentralDB adds it, as
 //! admin, to every space where this device is an admin, and this device writes its `spaceMember`
-//! record there with its own role (`crate::members::paired`). Accepting a session's request pairs
-//! it as an agent, which joins no space by it: the device adds pm with `nxs member add`.
+//! record there with its own role (`crate::members::paired`). Accepting a pm session's request
+//! pairs it as an agent and adds it to its spaces in the same accept, as `nxs member add --role pm`
+//! adds it from its invitation: admin of the repository space, writer of the coordination space,
+//! reader of the ad-hoc space this device creates for it, with its `spaceMember` record in each
+//! (`crate::members::session`; RFC 0011, "pm joins its spaces"; NoCentralDB NOC-1004). Where the
+//! working tree has no `factory/roles/pm.md`, the session is paired as an agent alone and the
+//! device adds it with `nxs member add`.
 
 use std::fmt;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_core::Stream;
@@ -24,6 +30,8 @@ use nocentraldb::{Error as SdkError, ErrorCode, IncomingPairing, PairKind};
 
 use crate::challenge::{Answering, Refusal, TRIES};
 use crate::clock::{self, Instant};
+use crate::id::SpaceId;
+use crate::members::session::{self, Prepared};
 use crate::members::{self, MemberError};
 use crate::opened::Opened;
 use crate::sync::{self, SyncError};
@@ -75,11 +83,21 @@ pub struct Answered {
     pub member: String,
     pub kind: PairingKind,
     pub state: AnswerState,
+    /// The spaces the accept added a session to, in order; empty for a device, which NoCentralDB
+    /// adds to the spaces where this device is an admin, and for a request declined.
+    pub spaces: Vec<SpaceId>,
 }
+
+/// The nexus-flow role of a session that asks to be paired through the relay: pm, which certifies
+/// the role sessions itself (RFC 0011).
+pub const SESSION_ROLE: &str = "pm";
 
 /// One open request, as this device shows it.
 pub struct PairingRequest {
     answering: Answering,
+    /// A session's spaces, prepared at its first accept and kept for the tries after a wrong word,
+    /// so that its ad-hoc space is created once.
+    prepared: Mutex<Option<Arc<Option<Prepared>>>>,
     member: String,
     posted_at: String,
     until: String,
@@ -103,6 +121,7 @@ impl PairingRequest {
             posted_at: rfc3339(incoming.posted_at().as_millis()),
             until: rfc3339(incoming.until().as_millis()),
             answering: Answering::new(incoming),
+            prepared: Mutex::new(None),
         }
     }
 
@@ -143,11 +162,27 @@ impl PairingRequest {
         Ok(self.answering.challenge().await?)
     }
 
-    fn answered(&self, state: AnswerState) -> Answered {
+    /// The spaces of a session's request, prepared once ([`session::prepare`]).
+    async fn prepared(&self, opened: &Opened) -> Result<Arc<Option<Prepared>>, MemberError> {
+        let kept = self
+            .prepared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(kept) = kept {
+            return Ok(kept);
+        }
+        let prepared = Arc::new(session::prepare(opened, SESSION_ROLE).await?);
+        *self.prepared.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&prepared));
+        Ok(prepared)
+    }
+
+    fn answered(&self, state: AnswerState, spaces: Vec<SpaceId>) -> Answered {
         Answered {
             member: self.member.clone(),
             kind: self.kind(),
             state,
+            spaces,
         }
     }
 }
@@ -250,8 +285,12 @@ impl From<Refusal> for PairingRequestsError {
 
 impl From<MemberError> for PairingRequestsError {
     fn from(e: MemberError) -> Self {
-        PairingRequestsError::Database {
-            message: e.to_string(),
+        let message = e.to_string();
+        match e {
+            MemberError::NotAdmin { .. } | MemberError::NotAllowed { .. } => {
+                PairingRequestsError::NotAllowed { message }
+            }
+            _ => PairingRequestsError::Database { message },
         }
     }
 }
@@ -294,7 +333,9 @@ impl PairingRequests<'_> {
 
     /// Accepts `request`, which this device challenged, with the words the person typed from the
     /// asking side's screen, in order: a new device is paired and its `spaceMember` records
-    /// written, a session is paired as an agent. A wrong word is
+    /// written; a pm session is paired as an agent and added to its spaces, with its records, as
+    /// `nxs member add --role pm` adds it, where the working tree has pm's role file, and paired as
+    /// an agent alone otherwise. A wrong word is
     /// [`PairingRequestsError::WrongWord`] and leaves the request open for another try, until the
     /// third pair declines it.
     pub async fn accept(
@@ -302,16 +343,37 @@ impl PairingRequests<'_> {
         request: &PairingRequest,
         words: [&str; 2],
     ) -> Result<Answered, PairingRequestsError> {
-        let device = request.kind() == PairingKind::Device;
-        let before = match device {
-            true => Some(members::paired::before(self.opened).await?),
-            false => None,
-        };
-        request.answering.accept(words).await?;
-        if let Some(before) = before {
-            members::paired::write(self.opened, &before, request.incoming().member_id()).await?;
+        let member = request.incoming().member_id();
+        if request.kind() == PairingKind::Device {
+            let before = members::paired::before(self.opened).await?;
+            request.answering.accept(words).await?;
+            members::paired::write(self.opened, &before, member).await?;
+            return Ok(request.answered(AnswerState::Paired, Vec::new()));
         }
-        Ok(request.answered(AnswerState::Paired))
+        let prepared = request.prepared(self.opened).await?;
+        let Some(prepared) = prepared.as_ref() else {
+            request.answering.accept(words).await?;
+            return Ok(request.answered(AnswerState::Paired, Vec::new()));
+        };
+        let added = request
+            .answering
+            .accept_into(words, &prepared.spaces())
+            .await?;
+        prepared.record(self.opened, member).await?;
+        Ok(request.answered(AnswerState::Paired, added))
+    }
+
+    /// Prepares the spaces a pm session's `request` is accepted into, before it is challenged, so
+    /// that what refuses them refuses before the person types a word: this device is no admin of a
+    /// space pm belongs in, one is not held, or no tag is free. It creates the session's ad-hoc
+    /// space once, for every try. Nothing for a device's request, or where the working tree has no
+    /// role file for pm; [`PairingRequests::accept`] prepares the spaces itself when this was not
+    /// called.
+    pub async fn prepare(&self, request: &PairingRequest) -> Result<(), PairingRequestsError> {
+        if request.kind() == PairingKind::Agent {
+            request.prepared(self.opened).await?;
+        }
+        Ok(())
     }
 
     /// Declines `request`, also before it was challenged, which tells the asking side.
@@ -320,7 +382,7 @@ impl PairingRequests<'_> {
         request: &PairingRequest,
     ) -> Result<Answered, PairingRequestsError> {
         request.answering.decline().await?;
-        Ok(request.answered(AnswerState::Declined))
+        Ok(request.answered(AnswerState::Declined, Vec::new()))
     }
 }
 

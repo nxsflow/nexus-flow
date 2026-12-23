@@ -832,7 +832,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1539,7 +1539,7 @@ dependencies = [
 [[package]]
 name = "ncdb-core"
 version = "0.7.0"
-source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.15#1f362578c4e50490e3b77b7d121e22c4e5fc2d98"
+source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.16#8810ff4b4b20c00a17cac2468a855e46bf051611"
 dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
@@ -1567,7 +1567,7 @@ dependencies = [
 [[package]]
 name = "ncdb-plugin"
 version = "0.7.0"
-source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.15#1f362578c4e50490e3b77b7d121e22c4e5fc2d98"
+source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.16#8810ff4b4b20c00a17cac2468a855e46bf051611"
 dependencies = [
  "minicbor",
 ]
@@ -1575,7 +1575,7 @@ dependencies = [
 [[package]]
 name = "ncdb-relay"
 version = "0.7.0"
-source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.15#1f362578c4e50490e3b77b7d121e22c4e5fc2d98"
+source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.16#8810ff4b4b20c00a17cac2468a855e46bf051611"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -1588,7 +1588,7 @@ dependencies = [
 [[package]]
 name = "ncdb-relay-server"
 version = "0.7.0"
-source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.15#1f362578c4e50490e3b77b7d121e22c4e5fc2d98"
+source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.16#8810ff4b4b20c00a17cac2468a855e46bf051611"
 dependencies = [
  "ed25519-dalek",
  "futures-util",
@@ -1706,7 +1706,7 @@ dependencies = [
 [[package]]
 name = "nocentraldb"
 version = "0.7.0"
-source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.15#1f362578c4e50490e3b77b7d121e22c4e5fc2d98"
+source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.16#8810ff4b4b20c00a17cac2468a855e46bf051611"
 dependencies = [
  "apple-native-keyring-store",
  "base64",
@@ -2290,7 +2290,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2730,7 +2730,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

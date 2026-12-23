@@ -18,7 +18,8 @@ use futures_core::Stream;
 use nocentraldb::{IncomingPairing, PairKind, PairingRequest};
 
 use super::PairingError;
-use crate::challenge::{self, Answering, Challenge};
+use crate::challenge::{self, Answering, Challenge, MemberRole};
+use crate::id::SpaceId;
 use crate::opened::Opened;
 
 /// A pairing request this database posted, from [`request_pairing`]. It lives in this process
@@ -198,6 +199,24 @@ impl Incoming {
     /// [`PairingError::NotWaiting`].
     pub async fn accept(&self, words: [&str; 2]) -> Result<(), PairingError> {
         Ok(self.answering.accept(words).await?)
+    }
+
+    /// Accepts an agent's request, as [`Incoming::accept`] does, and adds the agent to each of
+    /// `spaces` with its role once the relay took the answer (NoCentralDB NOC-1004): the spaces
+    /// it was added to, in order. With no spaces it is [`Incoming::accept`]. Each space must be
+    /// one this device administers and holds, neither the account space nor named twice, and the
+    /// request an agent's: otherwise it is [`PairingError::NotAllowed`] or
+    /// [`PairingError::Invalid`], with nothing added or answered and the request still open.
+    pub async fn accept_into(
+        &self,
+        words: [&str; 2],
+        spaces: &[(SpaceId, MemberRole)],
+    ) -> Result<Vec<SpaceId>, PairingError> {
+        let spaces: Vec<_> = spaces
+            .iter()
+            .map(|(space, role)| (*space, (*role).into()))
+            .collect();
+        Ok(self.answering.accept_into(words, &spaces).await?)
     }
 
     /// Declines the request, also before it was challenged, which tells the requesting side.

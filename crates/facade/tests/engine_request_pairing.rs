@@ -190,7 +190,7 @@ fn a_device_of_the_account_accepts_and_pm_is_paired_with_its_certified_invitatio
     };
     assert_eq!(challenge.positions, positions);
     let [first, second] = &challenge.words;
-    block_on(requests.accept(request, [first, second])).unwrap();
+    let answered = block_on(requests.accept(request, [first, second])).unwrap();
 
     let paired = match block_on(requested.next()) {
         Some(Ok(PairingEvent::Paired(paired))) => paired,
@@ -202,15 +202,23 @@ fn a_device_of_the_account_accepts_and_pm_is_paired_with_its_certified_invitatio
     );
     assert_eq!(paired.session, pm.session);
     assert!(paired.invitation.starts_with("ncdb-invite-"));
-    drop(requests);
-    let added = block_on(device.member_add(&paired.invitation, "pm", None, None, None)).unwrap();
+    // With pm's role file in the working tree, the accept added pm to its spaces, as
+    // `nxs member add --role pm` would from the invitation (NOC-1004).
     assert_eq!(
-        added.member, paired.member,
-        "pm knows the id the device adds it by"
+        answered.spaces.len(),
+        2,
+        "the repository space and pm's ad-hoc space: {answered:?}"
     );
+    drop(requests);
+    let members = block_on(device.members()).unwrap();
+    let added = members
+        .iter()
+        .find(|m| m.member == paired.member)
+        .unwrap_or_else(|| panic!("pm knows the id the device added it by: {members:?}"));
     assert_eq!(added.member, request.member(), "the request named it so");
     assert_eq!(added.kind, MemberKind::Agent);
     assert_eq!(added.role.as_deref(), Some("pm"));
+    assert!(added.tag.is_some(), "pm holds a ticket tag: {added:?}");
 }
 
 #[test]

@@ -13,7 +13,9 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
 
-use nocentraldb::{Error as SdkError, ErrorCode, IncomingPairing, PairingChallenge};
+use nocentraldb::{Error as SdkError, ErrorCode, IncomingPairing, PairingChallenge, Role};
+
+use crate::id::SpaceId;
 
 use crate::clock;
 
@@ -33,6 +35,37 @@ impl From<PairingChallenge> for Challenge {
         Challenge {
             positions: challenge.positions(),
             words: challenge.words().map(str::to_owned),
+        }
+    }
+}
+
+/// The NoCentralDB role an agent gets in a space its accept names (NoCentralDB RFC 0019, "In the
+/// SDK"; NOC-1004), as a page names it: `reader`, `writer` or `admin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberRole {
+    Reader,
+    Writer,
+    Admin,
+}
+
+impl MemberRole {
+    /// The role by its name, `reader`, `writer` or `admin`; `None` for any other text.
+    pub fn named(name: &str) -> Option<MemberRole> {
+        match name {
+            "reader" => Some(MemberRole::Reader),
+            "writer" => Some(MemberRole::Writer),
+            "admin" => Some(MemberRole::Admin),
+            _ => None,
+        }
+    }
+}
+
+impl From<MemberRole> for Role {
+    fn from(role: MemberRole) -> Role {
+        match role {
+            MemberRole::Reader => Role::Reader,
+            MemberRole::Writer => Role::Writer,
+            MemberRole::Admin => Role::Admin,
         }
     }
 }
@@ -100,9 +133,29 @@ impl Answering {
     /// Answers with the two words the person typed, in the order of the positions; on a match the
     /// SDK pairs the new member.
     pub async fn accept(&self, words: [&str; 2]) -> Result<(), Refusal> {
-        match self.incoming.accept(words).await {
-            Ok(_) => Ok(()),
-            Err(e) if e.code() == ErrorCode::InvalidValue => Err(self.wrong_word(e)),
+        self.accept_into(words, &[]).await.map(|_| ())
+    }
+
+    /// Accepts an agent's request, as [`Answering::accept`] does, and adds the agent to each of
+    /// `spaces` with its role once the relay took the answer (NoCentralDB's `accept_agent`,
+    /// NOC-1004): the spaces it was added to, in their order. With no spaces it is
+    /// [`Answering::accept`]. NoCentralDB checks the spaces once the words matched and before it
+    /// answers: a space where this device is no admin, one it does not hold, the account space or
+    /// one named twice, and a device's request with spaces, are refused with nothing answered and
+    /// the request still open.
+    pub async fn accept_into(
+        &self,
+        words: [&str; 2],
+        spaces: &[(SpaceId, Role)],
+    ) -> Result<Vec<SpaceId>, Refusal> {
+        let spaces: Vec<_> = spaces.iter().map(|(id, role)| (id.0, *role)).collect();
+        match self.incoming.accept_agent(words, &spaces).await {
+            Ok(paired) => Ok(paired
+                .added
+                .into_iter()
+                .map(|(id, _)| SpaceId(id))
+                .collect()),
+            Err(e) if mismatch(&e) => Err(self.wrong_word(e)),
             Err(e) => Err(self.refused(e)),
         }
     }
@@ -115,7 +168,7 @@ impl Answering {
     fn wrong_word(&self, e: SdkError) -> Refusal {
         let wrong = self.wrong.fetch_add(1, Ordering::SeqCst).saturating_add(1);
         let message = e.to_string();
-        // NoCentralDB names the word only as "first" or "second" in its message (0.7.0-alpha.15).
+        // NoCentralDB names the word only as "first" or "second" in its message (0.7.0-alpha.16).
         let which = if message.contains("second word") {
             Some(1)
         } else if message.contains("first word") {
@@ -153,4 +206,11 @@ pub fn refused(e: SdkError, until_millis: Option<i64>, withdrawn: bool) -> Refus
 /// Whether `until_millis`, since the Unix epoch, has passed by this machine's clock.
 fn past(until_millis: i64) -> bool {
     i64::try_from(clock::since_epoch().as_millis()).unwrap_or(i64::MAX) >= until_millis
+}
+
+/// Whether NoCentralDB refused typed words that do not match. It refuses spaces it will not add an
+/// agent to with the same `InvalidValue`, so the two are told apart by its message, which names a
+/// word only for a mismatch (0.7.0-alpha.16).
+fn mismatch(e: &SdkError) -> bool {
+    e.code() == ErrorCode::InvalidValue && e.to_string().contains("word does not match")
 }

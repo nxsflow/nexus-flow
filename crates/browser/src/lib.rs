@@ -16,8 +16,8 @@
 
 use nexus_flow_facade::{
     Behind, CaughtUpError, DatabaseKind, Engine, Error, Holder, InitError, ListedSpace, Member,
-    PairingError, RecoveryError, SpaceId, SpaceKind, StorageReason, Ticket, TicketError,
-    TicketQuery,
+    PairingError, PairingSpaceRole, RecoveryError, SpaceId, SpaceKind, StorageReason, Ticket,
+    TicketError, TicketQuery,
 };
 use serde::Serialize;
 
@@ -528,6 +528,50 @@ pub fn typed_words(value: &serde_json::Value) -> Result<Vec<(usize, String)>, Fa
                 (Some(position), Some(word)) => Ok((position, word.to_owned())),
                 _ => Err(invalid()),
             }
+        })
+        .collect()
+}
+
+/// The spaces `IncomingPairingRequest.accept` adds an agent to, from its options
+/// `{ spaces: [{ space, role }] }` (RFC 0012, "A cloud session starts a project"; NoCentralDB
+/// NOC-1004): each space id with its NoCentralDB role, `reader`, `writer` or `admin`, in the order
+/// given, and `writer` where no role is named, as NoCentralDB has it. No options, or options
+/// without `spaces`, name none: the accept of a device's request, or of an agent added to no
+/// space. Anything else is `invalid`; which spaces may be named NoCentralDB checks itself.
+pub fn accept_spaces(
+    options: &serde_json::Value,
+) -> Result<Vec<(SpaceId, PairingSpaceRole)>, Failure> {
+    let invalid = |message: &str| Failure {
+        kind: "invalid",
+        message: message.to_owned(),
+    };
+    let spaces = match options {
+        serde_json::Value::Null => return Ok(Vec::new()),
+        serde_json::Value::Object(options) => match options.get("spaces") {
+            None | Some(serde_json::Value::Null) => return Ok(Vec::new()),
+            Some(spaces) => spaces,
+        },
+        _ => return Err(invalid("the options are not { spaces }")),
+    };
+    let spaces = spaces
+        .as_array()
+        .ok_or_else(|| invalid("spaces is not a list of { space, role }"))?;
+    spaces
+        .iter()
+        .map(|named| {
+            let space = named
+                .get("space")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|id| id.parse::<SpaceId>().ok())
+                .ok_or_else(|| invalid("a space of spaces is no space id"))?;
+            let role = match named.get("role") {
+                None | Some(serde_json::Value::Null) => PairingSpaceRole::Writer,
+                Some(role) => role
+                    .as_str()
+                    .and_then(PairingSpaceRole::named)
+                    .ok_or_else(|| invalid("a role of spaces is not reader, writer or admin"))?,
+            };
+            Ok((space, role))
         })
         .collect()
 }

@@ -55,6 +55,7 @@ pub use nexus_flow_migrate::report::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_migrate::verify::Mismatch as MigrationMismatch;
 pub use nexus_flow_store::challenge::Challenge as PairingChallenge;
+pub use nexus_flow_store::challenge::MemberRole as PairingSpaceRole;
 pub use nexus_flow_store::config::{ConfigError, Problem};
 pub use nexus_flow_store::coordination::JoinError;
 pub use nexus_flow_store::data_dir::{DataDir, DataDirError, Platform};
