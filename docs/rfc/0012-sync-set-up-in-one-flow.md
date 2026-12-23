@@ -513,9 +513,9 @@ The browser may add the session to an existing space of the account because NoCe
 | Case | What happens |
 | --- | --- |
 | The checkout has no origin, or its host is `localhost` or a loopback address | `nxs session request-pairing` ends with `validation` before it prints a link, and says that a project started from a session needs a remote named `origin` on a forge. |
-| The account holds a space of that origin that another account created, a teammate's | The page creates nothing, names the space and the account that created it, and declines the request; the session ends with `pairing_declined`. See open question 1. |
-| The account holds its own space of that origin | The page takes it and shows "Your project". With two or more, from moves before origins existed, it lists them as the terminal's menu does ("Which space it merges into"), and the person takes one before typing the words. |
-| `nexus-flow.toml` names a space | The page takes that space when the account created it; otherwise it creates nothing, says the account does not hold it, and declines the request. |
+| The account holds a space of that origin that another account created, a teammate's | The page creates nothing, names the project as `<org>/<repo>` and the account that created its space, and declines the request; the session ends with `pairing_declined`. See open question 1. |
+| The account holds its own space of that origin | The page takes it and shows "Your project". With two or more, from moves before origins existed, it lists them, each as `<org>/<repo>` with its number of tickets and its last change and never by its id, and the person takes one before typing the words. |
+| `nexus-flow.toml` names a space | The page takes that space when the account created it; otherwise it creates nothing, says the account does not hold this project's space, and declines the request. |
 | `nexus-flow.toml` names another account than the page signed | `nxs session request-pairing` ends with `forbidden` and posts nothing. |
 | No signed identity arrives before the device code or the request ends | `timeout`. |
 | Wrong words, three times | NoCentralDB declines the request; the session ends with `pairing_declined`. |
@@ -672,7 +672,7 @@ The browser package (`crates/browser`, published as `@nexus-flow/browser`) serve
 - **`engine.requestPairing(identity)`** with the 32 words, and **`engine.pairingRequests()`** with accept by two words, for the path without a browser on the machine.
 - **`engine.spaces()` for every space of the account**, since a device of the account lands in all of them, each with its repository's `host`, `org` and `repo`, or `null` for all three (see "The repository's origin in the space").
 
-- **For a session that starts a project** (see "A cloud session starts a project"), on NoCentralDB 0.7: the open requests with their `memberId`, `challenge()` and `accept(answers, { spaces })`; **`engine.createRepositorySpace({ host, org, repo })`**, which creates a repository space under the account with its kind marker, its origin, the browser's `owner` role record and the records of the account's other devices (NXS-552), with the admission it needs from `relayApi.admission`; **`engine.addSession(...)`**, which writes the session's `pm` role record, with `added` and `session_name`, and creates pm's ad-hoc space when the repository has none, as `nxs member add --role pm` does; and **`signSessionAccount(key, { identity, member, code })`**, which computes the signed identity and its `id` as that section has them. The names are the package's to settle; what they do is fixed here.
+- **For a session that starts a project, and for a browser that asks by itself,** the calls that "The browser package's calls for the one page" names, on NoCentralDB 0.7.
 
 The browser writes no `spaceMember` records outside a space it creates or a session it adds: elsewhere `nxs` writes them, as the pairing device (NXS-275) or as the device an app paired (NXS-451).
 
@@ -707,6 +707,81 @@ These parts serve the owner's decisions of 2026-12-23 (NXS-603); manufakt.io cut
 - **A browser that is not yet a device asks by itself,** on every page outside a run of `/connect`, as "A browser that is not yet a device asks by itself" has it: one request per tab, withdrawn on `pagehide`, "Ask again" after a request lapsed or was declined, and nothing in a window without storage.
 - **The requests page** shows and challenges a browser's request as it does a request of `nxs`, with two typed words.
 
+#### manufakt.io's constraints for the page
+
+manufakt.io's pm sent these from their integration (MAN-142, MAN-134, MAN-143). Each is taken, with the answer it asked for, except where it says otherwise:
+
+1. **One engine at a time, in order.** An origin has one OPFS pool, so the page runs its steps strictly one after another and never holds two engines: the browser's device database, then the pairing, then the space. A board open in the same tab closes its engine first. *Answer:* the browser's device database does every step, and no space database is opened beside it. It is the account database the page created (step 4 of "A cloud session starts a project"), or the database that paired by itself and is reopened with `openPersistent` once paired (NXS-579), or the one the browser already held. On that one engine the page reads the session's request, challenges it, and calls `createRepositorySpace` or `findRepositorySpaces` and then `addSession`, which accepts the request with the space and writes the role records. Only a device that holds the account key may accept, and the space is created under the account, so a database of another kind could do neither.
+2. **The words stay put.** While a request is shown, the page reads no second list; the positions of its challenge stay until the request is answered, declined or past `until`; and the page shows one request per member id, the newest. Taken: NoCentralDB 0.7 draws the positions once per challenge, and only the device that challenged may answer.
+3. **A browser that asks by itself leaves nothing behind** (MAN-143). Taken, with one limit. A request needs the browser's keys, which live in a database. So the package keeps the database waiting to be paired in memory and writes it to OPFS only once it is paired, where NoCentralDB can move a database from memory to OPFS; that is asked of NoCentralDB. Until it can, the database has a name of its own, and the package removes it when its request is withdrawn, lapses or is declined, and at the next load when it is still waiting. On reload or `pagehide` the request is withdrawn, and a new one replaces it only as "A browser that is not yet a device asks by itself" has it, so requests do not pile up. The page shows the time left until `until`. *Not taken as written:* "the phone must stay in front". With 0.7 the browser that asks shows the two words, and the person types them on one of their devices, so the page says that this tab stays open until the request is answered. The device it is answered on can be a phone, a computer or another browser.
+4. **Refusals by kind.** The page shows the kind and the package's message, never one text for all. *Answer:* the browser package rejects with an error whose `code` is one of these:
+
+   | `code` | When |
+   | --- | --- |
+   | `pairing-lapsed` | The request is past `until` |
+   | `pairing-withdrawn` | The device that asked withdrew it |
+   | `pairing-answered` | Another device answered it first |
+   | `pairing-not-waiting` | No such request waits, or this device did not challenge it |
+   | `pairing-declined` | It was declined, also after the third wrong answer |
+   | `wrong-word` | An answer did not match; carries the `position` and the tries left, never a word |
+   | `role-refused` | The link names a role other than `pm` |
+   | `origin-invalid` | The link's repository does not cut into an origin, or names a loopback host |
+   | `space-of-other-account` | The only space of that origin was created by another account |
+   | `space-not-held` | The link names a space the account does not hold |
+   | `storage-unavailable`, `storage-failed`, `loopback-blocked` | As today (NXS-522, NXS-564) |
+
+   NoCentralDB splits its own pairing-expired error (NOC-1035); the package maps its kinds onto the first five codes, and a kind it does not know onto `pairing-not-waiting` with NoCentralDB's message.
+5. **The account before the pairing.** The page shows which account is signed in and offers "Sign in with another account" before anything pairs, as `/connect` does (CEN-95). After a switch, nothing of the previous account shows: the page drops what it read for it (the requests, the project, its tickets) and reads again; it keeps only the link's fragment, which is the session's (MAN-134). The signed identity is sent only after the click, so it always names the account shown.
+6. **Names, not ids.** The page shows the repository as `<org>/<repo>`, the role in words ("project manager", for `pm`), and the session's code and name; it shows no space id and no relay URL anywhere ("die ID interessiert niemanden", the owner). The ids stay in the package's answers, for the page's own use.
+7. **Layout.** The pairing panel sits in the content column, never behind the sidebar, with no permanent banners. Taken; the layout is manufakt.io's.
+8. **Room for a QR code** (their goal G8). Taken: the panel leaves room for one beside the words; nothing of it is built for 2026-12-31.
+9. **Staging only.** Pairing on the page stays off in prod until manufakt.io moves to prod. Taken: a link of the prod stage then shows that pairing is not offered there yet, and the session's request lapses.
+
+#### The browser package's calls for the one page
+
+Point 1 needs new calls. They come with the first release of the browser package whose `nocentraldb` pin is the 0.7 beta (NXS-578), planned as 0.703.0, and are published as `@nexus-flow/browser` with it. In TypeScript:
+
+```ts
+interface Origin { host: string; org: string; repo: string }
+
+interface IncomingPairing {
+  memberId: string;                 // NoCentralDB 0.7
+  kind: "device" | "agent";
+  until: string;                    // RFC 3339
+  challenge(): Promise<{ positions: [number, number] }>;
+  decline(): Promise<void>;
+}
+
+interface FoundSpaces {
+  own: HeldSpace[];                 // repository spaces of that origin the account created
+  others: HeldSpace[];              // of that origin, created by another account
+}
+
+// On the browser's device database (an Engine from openPersistent):
+engine.pairingRequests(): Promise<IncomingPairing[]>;
+engine.findRepositorySpaces(origin: Origin): Promise<FoundSpaces>;
+engine.createRepositorySpace(origin: Origin): Promise<HeldSpace>;
+engine.addSession(
+  request: IncomingPairing,
+  answers: [string, string],
+  options: { spaceId: string; role: "pm"; sessionName: string },
+): Promise<{ memberId: string; spaces: string[] }>;
+
+// Without an engine:
+signSessionAccount(
+  key: string,
+  fields: { identity: string; member: string; code: string | null },
+): Promise<{ id: string; sig: string }>;
+openForPairing(name: string, options?: { keep?: "when-paired" }): Promise<Engine>;
+```
+
+- `findRepositorySpaces` compares by the origin's key ("When two origins are the same") over the spaces the account holds once caught up, with the rule of "The order of the setup".
+- `createRepositorySpace` fetches the admission (`relayApi.admission`), creates the space under the account, and writes its kind marker, its origin, the browser's `owner` role record and the records of the account's other devices (NXS-552).
+- `addSession` creates pm's ad-hoc space when the repository has none, accepts the request with `accept(answers, { spaces })` (NoCentralDB 0.7), the session as admin of `spaceId` and reader of the ad-hoc space, then writes its `pm` role records with `added` and `sessionName`. A wrong answer rejects with `wrong-word` and leaves the request and its positions as they were.
+- `signSessionAccount` computes `id` and `sig` as "The account, signed for the session" has them.
+- `openForPairing(name, { keep: "when-paired" })` keeps the database in memory until it is paired, where NoCentralDB allows it (point 3 above); without that option it behaves as today.
+- `pairingRequests`, `challenge` and `decline` replace the 0.6 forms with their fingerprint fields (NXS-578).
+
 central-infra lets manufakt.io's page confirm a `nexus-flow-agent` device code with the person's own token, as CEN-75 lets pm confirm a role session's code with pm's, and refuses a code that is not waiting. The broker's own confirm page stays for RFC 0011's way.
 
 ### What it needs from NoCentralDB
@@ -723,7 +798,7 @@ central-infra lets manufakt.io's page confirm a `nexus-flow-agent` device code w
 - **Error codes:** no new code; `validation`, `conflict`, `terminal_required`, `timeout`, `pairing_expired`, `pairing_declined` and `forbidden` in the cases above.
 - **Stored formats:** `[sync] stage` in `nexus-flow.toml`; the collection `spaceOrigin` in the repository space; the collections `spaceMerge` and `spaceMergeRecord` in the repository space, with their indexes; `device.toml` unchanged; `sign-in.key` in a session's folder, once DPoP ships.
 - **The connect URL:** its fragment's keys, `own` included, the loopback's `/callback` and `/pair`, `POST /pair` with its CORS answer, and the form of the four signed messages ("The signed messages"), a contract with manufakt.io, versioned by `v`. The session's link to `/connect/session`, its fragment's keys, and the form of the signed identity and its `id`, also versioned by `v`.
-- **Browser package:** `openForPairing`, `waitForPairing` with `withdraw`, `handOver` and its `loopback-blocked`, `pairThroughRelay`, `requestPairing`, `pairingRequests`, and `spaces()` over the whole account, with `host`, `org` and `repo`; for a session that starts a project, the 0.7 pairing calls, `createRepositorySpace`, `addSession` and `signSessionAccount`.
+- **Browser package:** `openForPairing`, `waitForPairing` with `withdraw`, `handOver` and its `loopback-blocked`, `pairThroughRelay`, `requestPairing`, `pairingRequests`, and `spaces()` over the whole account, with `host`, `org` and `repo`; for a session that starts a project, the 0.7 pairing calls, `findRepositorySpaces`, `createRepositorySpace`, `addSession`, `signSessionAccount`, `openForPairing`'s `keep`, and the error codes of "manufakt.io's constraints for the page".
 - **Library seam:** `Engine::origin()`, and the origin's parts on `ListedSpace`; nothing else new beyond the browser package; the setup reaches the SDK's pairing through the seam's existing pairing calls.
 
 ### Goal G4: reached when
@@ -833,4 +908,4 @@ The owner answered the open questions on 2026-12-16 in NXS-531: questions 1 to 5
 - 2026-12-22: a second copy of the project merges into the account's existing space (NXS-554, goal G6): when it runs and in which order, which space it merges into, what the person confirms, what moves and how ids, keys and authors are kept, what becomes of the copy, the collections `spaceMerge` and `spaceMergeRecord` that make it resumable, its safety, and mode 2 of the manual script; open questions 1 to 3.
 - 2026-12-22: the owner's answers to those questions, (a) to each as recommended, written into "Decisions" (NXS-554); no question stays open.
 - 2026-12-22: the owner's decisions on two points where the build departs from the text (NXS-554, "1a, 2a"), in #578. The manual script checks `nexus-flow.toml` instead of the JSON ("How it is proven on staging"). The account's spaces count as caught up after 2 seconds with no new space, until NoCentralDB signals a complete list (NOC-1023; "The order of the setup"). Both are written into "Decisions".
-- 2026-12-23: criterion 7 of G6 and fewer steps (NXS-603): a cloud session starts a project on one page of manufakt.io, with the session's link, the account signed for the session, who writes what, what the session's `nxs sync` does and its errors; `nxs init` folds into `nxs sync`, which finds or creates the space; the menu's "Your own URL" asks for a relay; the merge runs without asking, replacing the decision of 2026-12-22; a browser that is not yet a device asks by itself; what manufakt.io, the browser package and NoCentralDB 0.7 bring; open questions 1 to 3, in #585.
+- 2026-12-23: criterion 7 of G6 and fewer steps (NXS-603): a cloud session starts a project on one page of manufakt.io, with the session's link, the account signed for the session, who writes what, what the session's `nxs sync` does and its errors; `nxs init` folds into `nxs sync`, which finds or creates the space; the menu's "Your own URL" asks for a relay; the merge runs without asking, replacing the decision of 2026-12-22; a browser that is not yet a device asks by itself; what manufakt.io, the browser package and NoCentralDB 0.7 bring; open questions 1 to 3; manufakt.io's constraints for the page (MAN-142, MAN-134, MAN-143) with their answers, and the browser package's calls for the one page, in #585.
