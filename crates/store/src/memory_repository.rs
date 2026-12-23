@@ -75,6 +75,38 @@ pub async fn find(opened: &Opened, origin: &Origin) -> Result<Found, InitError> 
     Ok(found)
 }
 
+/// How much a repository space holds and when it last changed, which the page shows beside each
+/// space [`find`] gives (MAN-145).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Activity {
+    /// The tickets the space holds, archived ones included, deleted ones not.
+    pub tickets: u64,
+    /// The `updatedAt` of the space's ticket that changed last, an RFC 3339 time; `None` for a
+    /// space without tickets. It reads the tickets only: a change of a decision or a note alone
+    /// does not move it.
+    pub last_change: Option<String>,
+}
+
+/// How many tickets the space `space` holds in `opened`'s database and when the newest of them
+/// changed, read through the tickets' `byUpdatedAt`, as the merge's candidates are; nothing for a
+/// space the database does not hold.
+pub async fn activity(opened: &Opened, space: SpaceId) -> Result<Activity, InitError> {
+    let held = opened.db().spaces().get(space.0).await?;
+    let tickets: Vec<_> = opened
+        .find_in(&held, "ticketsTicket", "byUpdatedAt", Vec::new())
+        .await?
+        .into_iter()
+        .filter(|t| !t.deleted())
+        .collect();
+    Ok(Activity {
+        tickets: tickets.len() as u64,
+        last_change: tickets
+            .first()
+            .and_then(|t| t.get::<&str>("updatedAt").ok().flatten())
+            .map(str::to_owned),
+    })
+}
+
 /// Whether this database's member holds a role record in `space` that reads `owner` or
 /// `developer`.
 async fn writes(opened: &Opened, space: &Space) -> Result<bool, InitError> {

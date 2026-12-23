@@ -3,7 +3,7 @@
 //! `findRepositorySpaces` and `createRepositorySpace`, on an engine of a device of the person's
 //! account that has no checkout.
 
-use nexus_flow_store::memory_repository::{self, CreateError, Found};
+use nexus_flow_store::memory_repository::{self, Activity, CreateError, Found};
 use nexus_flow_store::origin::Origin;
 
 use crate::engine::{Engine, Error};
@@ -15,6 +15,13 @@ impl Engine {
     /// those another account created. It reads the local copy, so a page syncs first.
     pub async fn repository_spaces(&self, origin: &Origin) -> Result<Found, Error> {
         Ok(memory_repository::find(&self.opened, origin).await?)
+    }
+
+    /// How many tickets the space `space` holds and when the newest of them changed, as the page
+    /// shows them beside each space [`Engine::repository_spaces`] gives (MAN-145). It reads the
+    /// local copy, as that does.
+    pub async fn repository_space_activity(&self, space: SpaceId) -> Result<Activity, Error> {
+        Ok(memory_repository::activity(&self.opened, space).await?)
     }
 
     /// Creates the repository space of `origin` under this engine's account, with its kind marker,

@@ -3,7 +3,7 @@
 //!
 //! ```ts
 //! signSessionAccount(key: string, fields: { identity: string; member: string; code: string | null }): Promise<{ id: string; sig: string }>
-//! engine.findRepositorySpaces(origin: { host, org, repo }): Promise<{ own: HeldSpace[]; others: HeldSpace[] }>
+//! engine.findRepositorySpaces(origin: { host, org, repo }): Promise<{ own: FoundSpace[]; others: FoundSpace[] }>
 //! engine.createRepositorySpace(origin: { host, org, repo }): Promise<HeldSpace>
 //! discardPairing(engine: BrowserEngine): Promise<void>
 //! ```
@@ -11,12 +11,15 @@
 //! Both engine calls run on the browser's device database, a device of the person's account, and
 //! check the link's repository first: parts that do not cut into an origin, or a loopback host,
 //! reject with `origin-invalid`. `findRepositorySpaces` reads what the database holds, so the page
-//! calls `sync()` first. `createRepositorySpace` creates nothing where the only spaces of that
-//! origin are another account's (`space-of-other-account`). `discardPairing` ends a browser's own
-//! database that asked to be paired and was not: it withdraws the engine's open request, closes the
-//! engine, and deletes the database with its keys, so nothing is left behind. `addSession`, `pairingRequests` with
-//! a challenge and `addSessionByInvitation` are not here yet: they wait for NoCentralDB to add an
-//! agent into spaces at its pairing.
+//! calls `sync()` first; each space it finds is a `HeldSpace` with `tickets`, how many it holds,
+//! and `lastChange`, the ISO time of the ticket that changed last, or `null`. `createRepositorySpace`
+//! creates nothing where the only spaces of that origin are another account's
+//! (`space-of-other-account`). The space it creates reaches the relay at the next `sync`, whose
+//! relay options give `admission`: without one, that sync rejects with `not-admitted`.
+//! `discardPairing` ends a browser's own database that asked to be paired and was not: it
+//! withdraws the engine's open request, closes the engine, and deletes the database with its keys,
+//! so nothing is left behind. `addSession` and `pairingRequests` with a challenge are not here
+//! yet: they wait for NoCentralDB to add an agent into spaces at its pairing (NXS-578).
 
 use std::rc::Rc;
 
@@ -54,9 +57,20 @@ export interface Origin {
 /** What `findRepositorySpaces` resolves with, each list in the order of the ids. */
 export interface FoundSpaces {
   /** The repository spaces of that origin the account created, where this browser's role is `owner` or `developer`. */
-  own: HeldSpace[];
+  own: FoundSpace[];
   /** Those of that origin another account created, a teammate's. */
-  others: HeldSpace[];
+  others: FoundSpace[];
+}
+
+/** A space `findRepositorySpaces` found: as `spaces()` lists it, with its tickets (MAN-145). */
+export interface FoundSpace extends HeldSpace {
+  /** The tickets the space holds, archived ones included. */
+  tickets: number;
+  /**
+   * The ISO time of the ticket that changed last, after the page's sync; null for a space without
+   * tickets. A change of a decision or a note alone does not move it.
+   */
+  lastChange: string | null;
 }
 
 /** What `signSessionAccount` resolves with, each base64url without padding. */
@@ -111,8 +125,9 @@ fn parts(origin: &JsValue) -> Result<(String, String, String), JsValue> {
 #[wasm_bindgen]
 impl BrowserEngine {
     /// The repository spaces of `origin` this database holds, compared by the origin's key: the
-    /// account's own and another account's. It reads what the database holds, so the page syncs
-    /// first. A repository that does not hold rejects with `origin-invalid`.
+    /// account's own and another account's, each with its `tickets` and `lastChange`. It reads
+    /// what the database holds, so the page syncs first. A repository that does not hold rejects
+    /// with `origin-invalid`.
     #[wasm_bindgen(js_name = findRepositorySpaces, unchecked_return_type = "Promise<FoundSpaces>")]
     pub fn find_repository_spaces(
         &self,

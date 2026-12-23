@@ -61,7 +61,7 @@ const project = await projects.createRepositorySpace({ host: "github.com", org: 
 assert.equal(project.kind, "repository");
 assert.deepEqual([project.host, project.org, project.repo], ["github.com", "Smoke", "Project"]);
 const found = await projects.findRepositorySpaces({ host: "github.com", org: "smoke", repo: "project" });
-assert.deepEqual(found, { own: [project], others: [] }, "found by the origin's key as its own");
+assert.deepEqual(found, { own: [{ ...project, tickets: 0, lastChange: null }], others: [] }, "found by the origin's key as its own, with its tickets");
 // The relay options take an admission function (NXS-607); anything else in its place is refused.
 const noAdmission = await projects
   .sync({ relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t", admission: "not a function" })

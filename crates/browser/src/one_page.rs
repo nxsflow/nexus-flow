@@ -53,13 +53,29 @@ fn origin_invalid() -> Failure {
 }
 
 /// What `findRepositorySpaces` answers: the repository spaces of the link's origin the database
-/// holds, as `spaces()` lists them, each list in the order of the ids.
+/// holds, each list in the order of the ids.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct FoundSpaces {
     /// Those the account created, where this browser's role record reads `owner` or `developer`.
-    pub own: Vec<Held>,
+    pub own: Vec<FoundSpace>,
     /// Those of that origin another account created, a teammate's.
-    pub others: Vec<Held>,
+    pub others: Vec<FoundSpace>,
+}
+
+/// A space `findRepositorySpaces` found: as `spaces()` lists it, with how many tickets it holds
+/// and when the newest of them changed (MAN-145).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundSpace {
+    /// The fields `spaces()` gives.
+    #[serde(flatten)]
+    pub held: Held,
+    /// The tickets the space holds, archived ones included.
+    pub tickets: u64,
+    /// The `updatedAt` of the ticket that changed last, an ISO time, after the page's sync;
+    /// `null` for a space without tickets. A change of a decision or a note alone does not move
+    /// it.
+    pub last_change: Option<String>,
 }
 
 /// The repository spaces of the origin `{ host, org, repo }` that `engine`'s database holds, each
@@ -79,9 +95,30 @@ pub async fn find_repository_spaces(
         .map_err(|e| failure(&e))?;
     let listed = listed(engine).await?;
     Ok(FoundSpaces {
-        own: held(&listed, &found.own, relay),
-        others: held(&listed, &found.others, relay),
+        own: with_activity(engine, held(&listed, &found.own, relay)).await?,
+        others: with_activity(engine, held(&listed, &found.others, relay)).await?,
     })
+}
+
+/// Each space of `spaces` with its tickets and when the newest of them changed.
+async fn with_activity(engine: &Engine, spaces: Vec<Held>) -> Result<Vec<FoundSpace>, Failure> {
+    let mut found = Vec::with_capacity(spaces.len());
+    for held in spaces {
+        let space: SpaceId = held
+            .space_id
+            .parse()
+            .map_err(|_| crate::other("a listed space has no space id"))?;
+        let activity = engine
+            .repository_space_activity(space)
+            .await
+            .map_err(|e| failure(&e))?;
+        found.push(FoundSpace {
+            held,
+            tickets: activity.tickets,
+            last_change: activity.last_change,
+        });
+    }
+    Ok(found)
 }
 
 /// Creates the repository space of the origin `{ host, org, repo }` under `engine`'s account, with

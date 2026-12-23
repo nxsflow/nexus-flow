@@ -91,7 +91,8 @@ pub use nexus_flow_store::memory_pairing::{
 };
 pub use nexus_flow_store::memory_recovery::{RecoveryCode, RecoveryError};
 pub use nexus_flow_store::memory_repository::{
-    CreateError as RepositorySpaceError, Found as FoundRepositorySpaces,
+    Activity as RepositorySpaceActivity, CreateError as RepositorySpaceError,
+    Found as FoundRepositorySpaces,
 };
 pub use nexus_flow_store::memory_spaces::Listed as ListedSpace;
 pub use nexus_flow_store::origin::Origin as RepositoryOrigin;
