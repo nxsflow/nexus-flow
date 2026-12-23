@@ -416,12 +416,16 @@ pub struct Failure {
     /// for `openForPairing` (NXS-579), `not-for-pairing` when the database created or recovered
     /// its account, which `openPersistent` reopens;
     /// for the pairing calls (NXS-535), `not-allowed` when the database does not allow the call,
-    /// as a second wait or request while one is open, `pairing-expired` when the wait or request
-    /// lapsed or was withdrawn, or the other device no longer waits, `pairing-declined` when a
-    /// device of the account declined the request, `no-mailbox` when the relay holds no pairing
-    /// mailbox for the account, `invalid` for an identity, invitation or word that is not one,
+    /// as a second wait or request while one is open, `pairing-expired` when a wait lapsed or was
+    /// withdrawn, or the other device no longer waits, `no-mailbox` when the relay holds no
+    /// pairing mailbox for the account, `invalid` for an identity or invitation that is not one,
     /// and `invalid-certificate` for an answer or mailbox record that does not hold for the
-    /// account; for `handOver` (NXS-564), `loopback-blocked` when the browser blocked the request
+    /// account; for a request by two typed words (RFC 0012, "manufakt.io's constraints for the
+    /// page", point 4; NXS-578), `pairing-lapsed` when it is past `until`, `pairing-withdrawn`
+    /// when the side that asked withdrew it, `pairing-not-waiting` when no such request waits for
+    /// this device or it did not challenge it, `pairing-declined` when it was declined, also after
+    /// the third wrong pair of words, and `wrong-word` when a typed word does not match, which
+    /// [`Rejection`] carries with its position and the tries left; for `handOver` (NXS-564), `loopback-blocked` when the browser blocked the request
     /// to the loopback or the person denied the permission, and `invalid` for a `mac` that is no
     /// key; `other` for anything else.
     pub kind: &'static str,
@@ -444,6 +448,10 @@ pub fn failure(error: &Error) -> Failure {
         Error::RelayPairing(pairing) => match pairing {
             PairingError::NotAllowed { .. } => "not-allowed",
             PairingError::Expired => "pairing-expired",
+            PairingError::Lapsed => "pairing-lapsed",
+            PairingError::Withdrawn => "pairing-withdrawn",
+            PairingError::NotWaiting { .. } => "pairing-not-waiting",
+            PairingError::WrongWord { .. } => "wrong-word",
             PairingError::Declined => "pairing-declined",
             PairingError::NoMailbox => "no-mailbox",
             PairingError::Invalid { .. } => "invalid",
@@ -456,6 +464,39 @@ pub fn failure(error: &Error) -> Failure {
     Failure {
         kind,
         message: error.to_string(),
+    }
+}
+
+/// What a pairing call by two typed words rejects with (NXS-578): the failure's `kind` and
+/// `message`, and for `wrong-word` the `position` of the word that did not match, when NoCentralDB
+/// named which, and `triesLeft`, how many pairs of words the request still takes; never a word.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rejection {
+    pub kind: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tries_left: Option<u8>,
+}
+
+/// The rejection of `error`: its failure, with the position and the tries left of a wrong word.
+pub fn rejection(error: &Error) -> Rejection {
+    let Failure { kind, message } = failure(error);
+    let (position, tries_left) = match error {
+        Error::RelayPairing(PairingError::WrongWord {
+            position,
+            tries_left,
+            ..
+        }) => (*position, Some(*tries_left)),
+        _ => (None, None),
+    };
+    Rejection {
+        kind,
+        message,
+        position,
+        tries_left,
     }
 }
 

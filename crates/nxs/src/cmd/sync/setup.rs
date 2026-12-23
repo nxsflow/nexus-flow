@@ -449,8 +449,9 @@ fn nxs_joins(
 
 /// Asks the account `identity` to pair this device, waiting to be paired in `engine`'s database,
 /// as RFC 0001's "Signing in on a new machine" does without a scan: posts a request to the
-/// account's pairing mailbox, shows its fingerprint and its 32 words for the person to type two of
-/// on a device of the account, and waits until that device accepted, unless the person stops it
+/// account's pairing mailbox, waits until a device of the account challenged it with `nxs member
+/// requests`, shows the two words at the positions that device drew for the person to type there
+/// (NoCentralDB 0.7, NXS-578), and waits until that device accepted, unless the person stops it
 /// with Ctrl-C. Gives the way it was paired, `words`; the scan, once a phone app of the account can
 /// read it, is to be offered here beside the words (NXS-386).
 fn confirmed_on_a_device(
@@ -459,44 +460,41 @@ fn confirmed_on_a_device(
     stdin: &mut dyn Read,
     lines: &mut Lines<'_>,
 ) -> Result<&'static str, CliError> {
-    let requested = block_on(engine.device_request_pairing(identity)).map_err(|e| match e {
+    let mut requested = block_on(engine.device_request_pairing(identity)).map_err(|e| match e {
         Error::RelayPairing(PairingError::NoMailbox) => CliError {
             kind: Kind::NotFound,
             msg: "the relay holds no pairing mailbox for your account yet: open the requests once on a device of the account (nxs member requests, or manufakt.io's requests), then run nxs sync again".to_owned(),
         },
         e => e.into(),
     })?;
-    lines.note("Your account already has devices. On one of them, run nxs member requests and type the two words it asks for.");
-    lines.link(requested.fingerprint());
-    for (block, words) in requested.words().chunks(4).enumerate() {
-        let shown: Vec<String> = words
-            .iter()
-            .enumerate()
-            .map(|(n, word)| format!("{:>2} {word:<10}", block * 4 + n + 1))
-            .collect();
-        lines.link(shown.join(" ").trim_end());
-    }
+    lines.note("Your account already has devices. On one of them, run nxs member requests and answer this machine's request.");
     lines.note(&format!("The request lapses at {}", requested.until()));
-    let stop = lines.hold_stop();
-    lines.wait("Waiting for one of your devices to accept this machine (Ctrl-C stops)");
+    let mut stop = lines.hold_stop();
+    lines.wait("Waiting for one of your devices to answer this machine's request (Ctrl-C stops)");
     lines.listen(stdin);
-    completed_unless_stopped(requested.completed(), stop)?;
+    let challenge = unless_stopped(requested.challenged(), &mut stop)?;
+    let [first, second] = challenge.positions;
+    let [one, two] = &challenge.words;
+    lines.note("Type these two words there, each shown after its position:");
+    lines.link(&format!("{first:>2} {one}   {second:>2} {two}"));
+    lines.wait("Waiting for that device to accept this machine (Ctrl-C stops)");
+    lines.listen(stdin);
+    unless_stopped(requested.completed(), &mut stop)?;
     Ok("words")
 }
 
-/// Waits until `completed`, this device's pairing, resolves, unless the person stops it with
-/// Ctrl-C first, which withdraws the request and fails as a request that lapsed does.
-fn completed_unless_stopped(
-    completed: impl Future<Output = Result<(), PairingError>>,
-    stop: Held,
-) -> Result<(), CliError> {
-    let mut completed = std::pin::pin!(completed);
-    let mut stop = std::pin::pin!(stop);
+/// Waits until `pairing`, a step of this device's pairing, resolves, unless the person stops it
+/// with Ctrl-C first, which withdraws the request and fails as a request that lapsed does.
+fn unless_stopped<T>(
+    pairing: impl Future<Output = Result<T, PairingError>>,
+    stop: &mut Held,
+) -> Result<T, CliError> {
+    let mut pairing = std::pin::pin!(pairing);
     block_on(std::future::poll_fn(|cx| {
-        if let Poll::Ready(done) = completed.as_mut().poll(cx) {
+        if let Poll::Ready(done) = pairing.as_mut().poll(cx) {
             return Poll::Ready(done.map_err(|e| Error::from(e).into()));
         }
-        match stop.as_mut().poll(cx) {
+        match std::pin::Pin::new(&mut *stop).poll(cx) {
             Poll::Ready(()) => Poll::Ready(Err(Error::from(PairingError::Expired).into())),
             Poll::Pending => Poll::Pending,
         }

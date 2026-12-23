@@ -3,13 +3,15 @@
 //! answers the account's pairing requests, a new device's and a pm session's alike.
 //!
 //! Without a terminal, or with `--json`, it lists the open requests as a JSON array of `{kind,
-//! fingerprint, posted_at, until}` and ends. In a terminal it asks for one request at a time: the
-//! two fingerprint words at the positions the SDK picked, which the person reads from the new
-//! device's screen or the session's conversation; with `--decline`, which request to decline. It
-//! shows the fingerprint as digits and never its words (NOC-607), and prints `{member, kind,
-//! fingerprint, state}` once it answered one. The SDK picks the positions anew for every list, so
-//! a request is answered only in the run that listed it, and only a person at a terminal confirms
-//! who joins their account: `--decline` without one is `terminal_required`.
+//! member, posted_at, until}` and ends. In a terminal it offers one request at a time: on Enter it
+//! challenges it, which draws two positions (NoCentralDB 0.7, NXS-578); the new device's screen or
+//! the session's conversation then shows its two words at them, and the person types them here. A
+//! wrong word names its position and the tries left, and the person types the two words again; the
+//! third pair that does not match declines the request (`pairing_declined`). With `--decline`, it
+//! asks which request to decline, also before it was challenged. It prints `{member, kind, state}`
+//! once it answered one. Only the device that challenged a request may answer it, so a request is
+//! answered only in the run that challenged it, and only a person at a terminal confirms who joins
+//! their account: `--decline` without one is `terminal_required`.
 
 use std::io::Read;
 use std::path::Path;
@@ -19,6 +21,7 @@ use std::time::Duration;
 use clap::Args;
 use nexus_flow_facade::{
     DataDirError, Options, PairingAnswered, PairingKind, PairingRequest, PairingRequests,
+    PairingRequestsError,
 };
 use serde::Serialize;
 
@@ -43,7 +46,7 @@ pub struct RequestsArgs {
 #[derive(Debug, Serialize)]
 pub struct Listed {
     kind: &'static str,
-    fingerprint: String,
+    member: String,
     posted_at: String,
     until: String,
 }
@@ -51,9 +54,8 @@ pub struct Listed {
 /// A request this run answered.
 #[derive(Debug, Serialize)]
 pub struct Answered {
-    member: Option<String>,
+    member: String,
     kind: &'static str,
-    fingerprint: String,
     state: &'static str,
 }
 
@@ -95,37 +97,56 @@ pub fn run(
     Ok(answered.map(Printed::from).unwrap_or_else(|| listed(&open)))
 }
 
-/// Asks for the two words of each open request in turn, oldest first, and accepts the first one
-/// the person answers; an empty line skips a request.
+/// Offers each open request in turn, oldest first: Enter challenges it and asks for the two words
+/// the asking side then shows, `s` skips it. Accepts the first one the person answers; a wrong
+/// word asks again, until the third wrong pair declines the request.
 fn accept(
     requests: &PairingRequests<'_>,
     open: &[PairingRequest],
     ask: Ask<'_>,
 ) -> Result<Option<PairingAnswered>, CliError> {
     for request in open {
-        let [first, second] = request.challenge();
         let (asker, source) = match request.kind() {
             PairingKind::Device => ("A new device", "the new device's screen"),
             PairingKind::Agent => ("A pm session", "the session's conversation"),
         };
         let question = format!(
-            "{asker} asks to join your account.\n  fingerprint  {}\n  posted       {}\n  lapses       {}\nType word {first} and word {second} from {source}, separated by a space (Enter skips it): ",
-            request.fingerprint(),
+            "{asker} asks to join your account.\n  member  {}\n  posted  {}\n  lapses  {}\nPress Enter to answer it, or type s to skip it: ",
+            request.member(),
             request.posted_at(),
             request.until(),
         );
-        let line = asked(&question, ask.stdin, ask.out)?;
-        let words: Vec<&str> = line.split_whitespace().collect();
-        match words.as_slice() {
-            [] => continue,
-            [one, two] => {
-                return Ok(Some(block_on(requests.accept(request, [one, two]))?));
-            }
-            _ => {
+        if !asked(&question, ask.stdin, ask.out)?.trim().is_empty() {
+            continue;
+        }
+        let [first, second] = block_on(request.challenge())?;
+        let mut question = format!(
+            "The request is challenged. Type word {first} and word {second} from {source}, separated by a space: "
+        );
+        loop {
+            let line = asked(&question, ask.stdin, ask.out)?;
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let [one, two] = words.as_slice() else {
                 return Err(CliError {
                     kind: Kind::Validation,
-                    msg: format!("type two words, word {first} and word {second}, separated by a space; the request stays open"),
-                })
+                    msg: format!("type two words, word {first} and word {second}, separated by a space; the request stays open until it lapses, and only this run could answer it"),
+                });
+            };
+            match block_on(requests.accept(request, [one, two])) {
+                Err(PairingRequestsError::WrongWord {
+                    position,
+                    tries_left,
+                    ..
+                }) => {
+                    let which = position
+                        .map(|p| format!("Word {p} does not match"))
+                        .unwrap_or_else(|| "A word does not match".to_owned());
+                    question = format!(
+                        "{which}; {tries_left} {} left. Type word {first} and word {second} from {source} again: ",
+                        if tries_left == 1 { "try" } else { "tries" },
+                    );
+                }
+                answered => return Ok(Some(answered?)),
             }
         }
     }
@@ -142,10 +163,10 @@ fn decline(
     let mut question = String::from("Open pairing requests:\n");
     for (n, request) in open.iter().enumerate() {
         question.push_str(&format!(
-            "  {}. {}  fingerprint {}  lapses {}\n",
+            "  {}. {}  member {}  lapses {}\n",
             n + 1,
             request.kind().as_str(),
-            request.fingerprint(),
+            request.member(),
             request.until()
         ));
     }
@@ -190,7 +211,7 @@ fn listed(open: &[PairingRequest]) -> Printed {
         open.iter()
             .map(|request| Listed {
                 kind: request.kind().as_str(),
-                fingerprint: request.fingerprint().to_owned(),
+                member: request.member().to_owned(),
                 posted_at: request.posted_at().to_owned(),
                 until: request.until().to_owned(),
             })
@@ -203,7 +224,6 @@ impl From<PairingAnswered> for Printed {
         Printed::Answered(Answered {
             member: answered.member,
             kind: answered.kind.as_str(),
-            fingerprint: answered.fingerprint,
             state: answered.state.as_str(),
         })
     }
@@ -215,26 +235,19 @@ impl Render for Printed {
             Printed::Open(rows) if rows.is_empty() => "No pairing request is open.\n".to_owned(),
             Printed::Open(rows) => {
                 let mut text = String::from(
-                    "| kind | fingerprint | posted_at | until |\n| --- | --- | --- | --- |\n",
+                    "| kind | member | posted_at | until |\n| --- | --- | --- | --- |\n",
                 );
                 for row in rows {
                     text.push_str(&format!(
-                        "| {} | {} | {} | {} |\n",
-                        row.kind, row.fingerprint, row.posted_at, row.until
+                        "| {} | `{}` | {} | {} |\n",
+                        row.kind, row.member, row.posted_at, row.until
                     ));
                 }
                 text
             }
             Printed::Answered(answered) => format!(
-                "- member {}\n- kind {}\n- fingerprint {}\n- state {}\n",
-                answered
-                    .member
-                    .as_deref()
-                    .map(|m| format!("`{m}`"))
-                    .unwrap_or_else(|| "-".to_owned()),
-                answered.kind,
-                answered.fingerprint,
-                answered.state
+                "- member `{}`\n- kind {}\n- state {}\n",
+                answered.member, answered.kind, answered.state
             ),
         }
     }

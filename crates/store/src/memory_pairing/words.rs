@@ -1,8 +1,10 @@
-//! The pairing by two typed words (NXS-535; RFC 0012, "Without a browser on this machine"; RFC
-//! 0001, "Pairing through the relay"): a database opened for pairing posts a request to the
-//! account's pairing mailbox and shows its 32 words ([`request_pairing`]); a device of the account
-//! follows the mailbox ([`follow`]), lists the open requests ([`open_requests`]) and accepts one
-//! with the two words the person types at the positions it asks for, or declines it.
+//! The pairing by two typed words (NXS-535, NXS-578; RFC 0012, "Without a browser on this
+//! machine"; RFC 0001, "Pairing through the relay"): a database opened for pairing posts a request
+//! to the account's pairing mailbox ([`request_pairing`]); a device of the account follows the
+//! mailbox ([`follow`]), lists the open requests ([`open_requests`]) and challenges one, which
+//! draws two positions; the requesting database then shows its two words at them
+//! ([`Requested::challenged`]), and the person types them into the device that challenged, which
+//! accepts with them, or declines the request.
 //!
 //! Accepting pairs the requesting member into the account; NoCentralDB adds a new device as admin
 //! wherever the accepting device is admin. This writes no `spaceMember` record: the device that
@@ -10,61 +12,72 @@
 
 use std::fmt;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_core::Stream;
 use nocentraldb::{IncomingPairing, PairKind, PairingRequest};
 
 use super::PairingError;
+use crate::challenge::{self, Answering, Challenge};
 use crate::opened::Opened;
 
 /// A pairing request this database posted, from [`request_pairing`]. It lives in this process
 /// only.
 pub struct Requested {
     request: PairingRequest,
-    words: Vec<String>,
-    fingerprint: String,
     until: String,
+    until_millis: i64,
+    withdrawn: AtomicBool,
 }
 
 impl fmt::Debug for Requested {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Requested")
-            .field("fingerprint", &self.fingerprint)
             .field("until", &self.until)
             .finish_non_exhaustive()
     }
 }
 
 impl Requested {
-    /// The request's fingerprint as 32 words, in order: the page shows them in eight blocks of
-    /// four, and the person types the two a device of the account asks for.
-    pub fn words(&self) -> &[String] {
-        &self.words
-    }
-
-    /// The request's fingerprint as 60 digits in twelve blocks of five, as the accepting device
-    /// shows it.
-    pub fn fingerprint(&self) -> &str {
-        &self.fingerprint
-    }
-
     /// When the request lapses, by the relay's clock: 10 minutes after the relay accepted it.
     pub fn until(&self) -> &str {
         &self.until
     }
 
+    /// Waits until a device of the account challenged the request, and gives the two positions it
+    /// drew with this database's words at them, the only words the page shows. A request that
+    /// closes unchallenged fails as [`Requested::completed`] does.
+    pub async fn challenged(&self) -> Result<Challenge, PairingError> {
+        match self.request.challenged().await {
+            Ok(challenge) => Ok(challenge.into()),
+            Err(e) => Err(self.refused(e)),
+        }
+    }
+
     /// Waits until a device of the account answered, and completes the pairing on acceptance: the
     /// database is then a device of that account. A declined request is
-    /// [`PairingError::Declined`], one that lapsed or was withdrawn [`PairingError::Expired`].
+    /// [`PairingError::Declined`], one this side withdrew [`PairingError::Withdrawn`], one past
+    /// its `until` [`PairingError::Lapsed`].
     pub async fn completed(&self) -> Result<(), PairingError> {
-        self.request.completed().await?;
-        Ok(())
+        match self.request.completed().await {
+            Ok(_) => Ok(()),
+            Err(e) => Err(self.refused(e)),
+        }
     }
 
     /// Withdraws the request: the relay deletes it, the account's devices stop showing it, and
-    /// [`Requested::completed`] fails with [`PairingError::Expired`].
+    /// [`Requested::completed`] fails with [`PairingError::Withdrawn`].
     pub async fn withdraw(&self) -> Result<(), PairingError> {
-        Ok(self.request.withdraw().await?)
+        self.withdrawn.store(true, Ordering::SeqCst);
+        match self.request.withdraw().await {
+            Ok(()) => Ok(()),
+            Err(e) => Err(challenge::refused(e, Some(self.until_millis), false).into()),
+        }
+    }
+
+    fn refused(&self, e: nocentraldb::Error) -> PairingError {
+        let withdrawn = self.withdrawn.load(Ordering::SeqCst);
+        challenge::refused(e, Some(self.until_millis), withdrawn).into()
     }
 }
 
@@ -77,13 +90,9 @@ pub async fn request_pairing(opened: &Opened, identity: &str) -> Result<Requeste
     opened.db().sync().resume().await;
     let request = opened.db().account().request_pairing(identity).await?;
     Ok(Requested {
-        words: request
-            .fingerprint_words()
-            .iter()
-            .map(|w| (*w).to_owned())
-            .collect(),
-        fingerprint: request.fingerprint().to_string(),
         until: request.until().to_string(),
+        until_millis: request.until().as_millis(),
+        withdrawn: AtomicBool::new(false),
         request,
     })
 }
@@ -110,7 +119,7 @@ pub async fn follow(opened: &Opened) -> Result<Following, PairingError> {
 }
 
 /// The open requests `opened`'s database last received while it follows the mailbox, oldest
-/// first, each with two positions picked anew.
+/// first. A request another device challenged leaves the list.
 pub fn open_requests(opened: &Opened) -> Result<Vec<Incoming>, PairingError> {
     Ok(opened
         .db()
@@ -124,8 +133,7 @@ pub fn open_requests(opened: &Opened) -> Result<Vec<Incoming>, PairingError> {
 
 /// One open request, as a device of the account shows it.
 pub struct Incoming {
-    incoming: IncomingPairing,
-    fingerprint: String,
+    answering: Answering,
     member: String,
     posted_at: String,
     until: String,
@@ -135,7 +143,7 @@ impl fmt::Debug for Incoming {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Incoming")
             .field("kind", &self.kind())
-            .field("fingerprint", &self.fingerprint)
+            .field("member", &self.member)
             .field("until", &self.until)
             .finish_non_exhaustive()
     }
@@ -144,29 +152,23 @@ impl fmt::Debug for Incoming {
 impl Incoming {
     fn new(incoming: IncomingPairing) -> Incoming {
         Incoming {
-            fingerprint: incoming.fingerprint().to_string(),
             member: incoming.member_id().to_string(),
             posted_at: incoming.posted_at().to_string(),
             until: incoming.until().to_string(),
-            incoming,
+            answering: Answering::new(incoming),
         }
     }
 
     /// `device` for a new device of the person, `agent` for a pm session.
     pub fn kind(&self) -> &'static str {
-        match self.incoming.kind() {
+        match self.answering.incoming().kind() {
             PairKind::Device => "device",
             PairKind::Agent => "agent",
         }
     }
 
-    /// The requesting member's fingerprint as 60 digits in twelve blocks of five, never its
-    /// words: the person types two words from the requesting side's screen.
-    pub fn fingerprint(&self) -> &str {
-        &self.fingerprint
-    }
-
-    /// The requesting member's id, 64 hex digits.
+    /// The requesting member's id, 64 hex digits, by which a page picks the request it was sent
+    /// for.
     pub fn member(&self) -> &str {
         &self.member
     }
@@ -181,22 +183,25 @@ impl Incoming {
         &self.until
     }
 
-    /// The two positions, counted from 1 and in order, whose words the person types to accept.
-    pub fn challenge(&self) -> [usize; 2] {
-        self.incoming.challenge()
+    /// Challenges the request: draws two positions, counted from 1 and in order, whose words the
+    /// requesting side then shows, and gives them. Only this device may then answer it. A request
+    /// with positions already, or no longer open, is [`PairingError::NotWaiting`]; one past its
+    /// `until` is [`PairingError::Lapsed`].
+    pub async fn challenge(&self) -> Result<[usize; 2], PairingError> {
+        Ok(self.answering.challenge().await?)
     }
 
-    /// Accepts the request with the words the person typed at its two positions, in order, and
-    /// pairs the requesting member into the account. A word that does not match is
-    /// [`PairingError::Invalid`] and leaves the request open; a request no longer open is
-    /// [`PairingError::Expired`].
+    /// Accepts the request with the words the person typed from the requesting side's screen, in
+    /// order, and pairs the requesting member into the account. A word that does not match is
+    /// [`PairingError::WrongWord`] and leaves the request open, until the third pair declines it
+    /// ([`PairingError::Declined`]); before this device's challenge, it is
+    /// [`PairingError::NotWaiting`].
     pub async fn accept(&self, words: [&str; 2]) -> Result<(), PairingError> {
-        self.incoming.accept(words).await?;
-        Ok(())
+        Ok(self.answering.accept(words).await?)
     }
 
-    /// Declines the request, which tells the requesting side.
+    /// Declines the request, also before it was challenged, which tells the requesting side.
     pub async fn decline(&self) -> Result<(), PairingError> {
-        Ok(self.incoming.decline().await?)
+        Ok(self.answering.decline().await?)
     }
 }

@@ -1,0 +1,6 @@
+# 2026-12-23 · NXS-578 · NoCentralDB's alpha line is pinned at a release tag of its repository
+
+- Decided by: pm, on NoCentralDB's pm's word that its alphas are never on crates.io (NXS-578); the pin move itself waits for the owner's approval, as every pin move does
+- Why: the challenge/answer pairing exists only on NoCentralDB's 0.7 alpha line, which is published to npm under the dist-tag `alpha` and never to crates.io. The workspace pins `nocentraldb`, `ncdb-core` and `ncdb-relay-server` as `{ git = "https://github.com/nocentraldb/nocentraldb", tag = "v0.7.0-alpha.15" }`, and `model/package.json` the same alpha of `@nocentraldb/sdk`. `cargo xtask`'s pin check (`xtask/src/sdk_pin.rs`) accepts either one exact crates.io version or one release tag `v<major>.<minor>.<patch>[-pre]` of that repository, the same pin for every NoCentralDB crate, and refuses a branch, a revision, another repository, a path and another registry; cargo-deny allows that one repository (`allow-git`), and CI's model lock reads the tag from Cargo.lock and installs `ncdb` from it. A tag is as exact as a crates.io version for the build: Cargo.lock records the tag's commit.
+- Instead of: waiting for a 0.7 beta on crates.io, which the pairing flow cannot wait for (G6, criterion 7); a git revision, which names no release; a branch, which moves.
+- Topics: nocentraldb, dependencies, v2

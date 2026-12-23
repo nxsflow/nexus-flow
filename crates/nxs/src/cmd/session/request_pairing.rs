@@ -9,8 +9,10 @@
 //! stage's relay, and waits until a device of the account answered.
 //!
 //! It writes JSON lines as they come, in every output format, as `nxs request watch` does, since
-//! an agent reads them from a background task: at once `waiting`, with pm's fingerprint as digits
-//! and as words and when the request lapses; once a device accepted `paired`, with the session's
+//! an agent reads them from a background task: at once `waiting`, with when the request lapses;
+//! once a device of the account challenged it `challenged`, with the two positions that device
+//! drew and the session's words at them, which the agent shows the person to type into that device
+//! (NoCentralDB 0.7, NXS-578); once the device accepted `paired`, with the session's
 //! invitation, which now carries the account's certificate, as `nxs session complete-pairing`
 //! prints it; and then `confirm`, with the fingerprint words of the account the session joined,
 //! numbered (NXS-540's account check), which the person checks once per session with `nxs account
@@ -51,9 +53,13 @@ pub enum Line {
     Waiting {
         session: String,
         state: &'static str,
-        fingerprint: String,
-        fingerprint_words: Vec<String>,
         until: String,
+    },
+    Challenged {
+        session: String,
+        state: &'static str,
+        positions: [usize; 2],
+        words: [String; 2],
     },
     Paired {
         session: String,
@@ -78,9 +84,13 @@ impl From<PairingEvent> for Line {
             PairingEvent::Waiting(w) => Line::Waiting {
                 session: w.session.to_string(),
                 state: "waiting",
-                fingerprint: w.fingerprint,
-                fingerprint_words: w.fingerprint_words,
                 until: w.until,
+            },
+            PairingEvent::Challenged { session, challenge } => Line::Challenged {
+                session: session.to_string(),
+                state: "challenged",
+                positions: challenge.positions,
+                words: challenge.words,
             },
             PairingEvent::Paired(p) => Line::Paired {
                 session: p.session.to_string(),
