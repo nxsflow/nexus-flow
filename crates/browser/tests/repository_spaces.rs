@@ -1,9 +1,10 @@
 //! `engine.findRepositorySpaces(origin)` and `engine.createRepositorySpace(origin)` (NXS-607; RFC
 //! 0012, "The browser package's calls for the one page"), tested natively through the seam: the
-//! answers' shapes, `{ own, others }` of `HeldSpace` and one `HeldSpace`, the link's repository
-//! checked before anything is read or created (`origin-invalid`), and a space only a teammate
-//! holds refused as `space-of-other-account`. Which spaces count as the account's own, against a
-//! relay, is the store's `memory_repository.rs`.
+//! answers' shapes, `{ own, others }` of `HeldSpace` with `tickets` and `lastChange`, and one
+//! `HeldSpace`, the link's repository checked before anything is read or created
+//! (`origin-invalid`), and a space only a teammate holds refused as `space-of-other-account`.
+//! Which spaces count as the account's own, against a relay, and how many tickets a space holds,
+//! is the store's `memory_repository.rs`.
 
 use std::fs;
 use std::future::Future;
@@ -14,8 +15,8 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 
 use nexus_flow_browser::{
-    create_repository_space, failure, find_repository_spaces, repository_space_failure,
-    FoundSpaces, Held,
+    create_repository_space, failure, find_repository_spaces, repository_space_failure, FoundSpace,
+    FoundSpaces,
 };
 use nexus_flow_facade::{
     CaughtUpError, DataDir, DeviceKeys, Engine, Error, InitError, Options, RepositorySpaceError,
@@ -102,12 +103,21 @@ fn the_space_created_comes_back_as_held_and_is_found_as_the_accounts_own() {
     assert_eq!(
         found,
         FoundSpaces {
-            own: vec![created.clone()],
-            others: Vec::<Held>::new(),
+            own: vec![FoundSpace {
+                held: created.clone(),
+                tickets: 0,
+                last_change: None,
+            }],
+            others: Vec::new(),
         }
     );
     let json = serde_json::to_value(&found).unwrap();
     assert_eq!(json["own"][0]["spaceId"], created.space_id.as_str());
+    assert_eq!(
+        json["own"][0]["tickets"], 0,
+        "beside the fields of spaces()"
+    );
+    assert_eq!(json["own"][0]["lastChange"], serde_json::Value::Null);
     assert_eq!(json["others"], serde_json::json!([]));
     drop(engine);
     fs::remove_dir_all(&base).unwrap();
