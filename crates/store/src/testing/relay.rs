@@ -39,6 +39,17 @@ impl Relay {
         Relay::start(Options::new().allow_identity(identity))
     }
 
+    /// A relay whose allowlist names the accounts `identities`, as [`Relay::allowing_identity`]
+    /// names one.
+    pub fn allowing_identities(identities: &[&str]) -> Relay {
+        let options = identities
+            .iter()
+            .fold(Options::new(), |options, identity| {
+                options.allow_identity(identity)
+            });
+        Relay::start(options)
+    }
+
     /// A relay that creates a space only for an account that presents an admission it signed, as
     /// manufakt.io's relay does with the admissions its backend signs (RFC 0001, "Sync").
     pub fn admitting() -> Relay {
