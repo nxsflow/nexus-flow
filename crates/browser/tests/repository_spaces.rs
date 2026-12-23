@@ -14,9 +14,13 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 
 use nexus_flow_browser::{
-    create_repository_space, find_repository_spaces, repository_space_failure, FoundSpaces, Held,
+    create_repository_space, failure, find_repository_spaces, repository_space_failure,
+    FoundSpaces, Held,
 };
-use nexus_flow_facade::{DataDir, DeviceKeys, Engine, InitError, Options, RepositorySpaceError};
+use nexus_flow_facade::{
+    CaughtUpError, DataDir, DeviceKeys, Engine, Error, InitError, Options, RepositorySpaceError,
+    SpaceId,
+};
 use nexus_flow_store::data_dir::Platform;
 use nexus_flow_store::space::init;
 
@@ -150,5 +154,20 @@ fn a_space_only_a_teammate_holds_rejects_as_space_of_other_account() {
         failed.message.contains("the database failed"),
         "{}",
         failed.message
+    );
+}
+
+#[test]
+fn a_sync_of_a_space_the_relay_did_not_admit_rejects_as_not_admitted() {
+    let space: SpaceId = "0123456789abcdef0123456789abcdef".parse().unwrap();
+    let refused = failure(&Error::CaughtUp(CaughtUpError::NotAdmitted {
+        space,
+        code: "admission_failed".to_owned(),
+    }));
+    assert_eq!(refused.kind, "not-admitted");
+    assert!(
+        refused.message.contains("admission_failed"),
+        "{}",
+        refused.message
     );
 }
