@@ -4,8 +4,7 @@
 //! repository's committed `nexus-flow.toml` (`[sync] account`), which the owner wrote, and never
 //! from the sign-in, so it seals its request to that account only and can join no other. The
 //! stage's backend (`relayApi.accountIdentity`, with the session's bearer) must name the same
-//! account: one that names another is `forbidden`, and a file that names none `validation`, both
-//! before anything is posted. It then posts its invitation to the account's pairing mailbox at the
+//! account: one that names another is `forbidden`, before anything is posted. It then posts its invitation to the account's pairing mailbox at the
 //! stage's relay, and waits until a device of the account answered.
 //!
 //! It writes JSON lines as they come, in every output format, as `nxs request watch` does, since
@@ -22,6 +21,13 @@
 //! `not_found` for a relay that holds no mailbox of the account or a backend that knows no
 //! account, `forbidden` for a mailbox record that does not hold, `sign_in_required`, and
 //! `validation` for a role session or no session at all.
+//!
+//! A checkout whose `nexus-flow.toml` names no account pairs on manufakt.io's page instead
+//! ([`page`]; RFC 0012, "A cloud session starts a project"): the session prints the link the
+//! person opens and takes its account from what the page signed for it.
+
+mod link;
+mod page;
 
 use std::io::Write;
 use std::path::Path;
@@ -111,8 +117,10 @@ pub fn run(
     timeout: Option<u64>,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let files = pm_session(&options)?;
-    let identity = committed_account(dir)?;
+    let (id, files) = pm_session(&options)?;
+    let Some(identity) = nexus_flow_facade::repository_account(dir)? else {
+        return page::run(dir, host, options, (&id, &files), timeout, out);
+    };
     let signed_in = account_identity(&host, &files)?;
     if signed_in != identity {
         return Err(CliError {
@@ -133,18 +141,18 @@ pub fn run(
             if let PairingEvent::Paired(paired) = &event {
                 session = Some(paired.session.to_string());
             }
-            write_line(out, &Line::from(event));
+            write(out, &Line::from(event));
         }
         drop(requested);
         if let Some(session) = session {
-            write_line(out, &confirm(&engine, session, &identity)?);
+            write(out, &confirm(&engine, session, &identity)?);
         }
         Ok(())
     })
 }
 
 /// Writes `line` to `out` as one JSON line.
-fn write_line(out: &mut dyn Write, line: &Line) {
+fn write(out: &mut dyn Write, line: &impl Serialize) {
     let mut line = serde_json::to_string(line).expect("a line serializes");
     line.push('\n');
     // A reader that went away still leaves the request to be answered here.
@@ -173,18 +181,9 @@ fn confirm(
     })
 }
 
-/// The account identity the repository's committed `nexus-flow.toml` names in `[sync] account`;
-/// a file that names none is `validation`.
-fn committed_account(dir: &Path) -> Result<String, CliError> {
-    nexus_flow_facade::repository_account(dir)?.ok_or_else(|| CliError {
-        kind: Kind::Validation,
-        msg: "the repository's nexus-flow.toml names no account, and this session joins only the account it names: on a device of your account run nxs account identity, write it into nexus-flow.toml as [sync] account = \"<identity>\", commit it, then ask again".to_owned(),
-    })
-}
-
-/// The files of pm's session `NXS_SESSION` names, running; outside a session, and for a role
-/// session, `validation`.
-fn pm_session(options: &Options) -> Result<SessionFiles, CliError> {
+/// The id and files of pm's session `NXS_SESSION` names, running; outside a session, and for a
+/// role session, `validation`.
+fn pm_session(options: &Options) -> Result<(SessionId, SessionFiles), CliError> {
     let id = std::env::var(NXS_SESSION).ok().filter(|v| !v.is_empty());
     let Some(id) = id else {
         return Err(CliError {
@@ -211,16 +210,12 @@ fn pm_session(options: &Options) -> Result<SessionFiles, CliError> {
             Error::Pairing(nexus_flow_facade::SessionError::RoleSession { session: id }).into(),
         );
     }
-    Ok(files)
+    Ok((id, files))
 }
 
-/// The person's account identity, from the backend of the stage the session is signed in to and
-/// syncs through, with the session's bearer.
-fn account_identity(host: &Arc<dyn Host>, files: &SessionFiles) -> Result<String, CliError> {
-    let required = |why: &str| CliError {
-        kind: Kind::SignInRequired,
-        msg: format!("{why}: run nxs sign-in --device, then ask again"),
-    };
+/// The session's sign-in to the stage it syncs through, whose backend it asks with its bearer;
+/// `sign_in_required` when it is signed in to none, or syncs through another relay.
+fn signed_in(host: &Arc<dyn Host>, files: &SessionFiles) -> Result<SessionSigned, CliError> {
     let settings = DeviceSettings::read_file(&files.settings).map_err(Error::from)?;
     let (Some(manufaktio), Some(relay)) = (settings.manufaktio, settings.relay) else {
         return Err(required("this session is not signed in to manufakt.io"));
@@ -229,11 +224,25 @@ fn account_identity(host: &Arc<dyn Host>, files: &SessionFiles) -> Result<String
         .stage(&manufaktio.stage)
         .filter(|stage| stage.relay == relay.as_str())
         .ok_or_else(|| required("this session does not sync through the relay of a stage of manufakt.io it is signed in to"))?;
-    let signed = SessionSigned::new(
+    Ok(SessionSigned::new(
         Arc::clone(host),
         stage,
         SessionSignIn::in_folder(&files.folder),
-    );
+    ))
+}
+
+/// A session that must sign in first, for the reason `why`.
+fn required(why: &str) -> CliError {
+    CliError {
+        kind: Kind::SignInRequired,
+        msg: format!("{why}: run nxs sign-in --device, then ask again"),
+    }
+}
+
+/// The person's account identity, from the backend of the stage the session is signed in to and
+/// syncs through, with the session's bearer.
+fn account_identity(host: &Arc<dyn Host>, files: &SessionFiles) -> Result<String, CliError> {
+    let signed = signed_in(host, files)?;
     let answer = signed
         .call("relayApi.accountIdentity", &[])
         .map_err(|e| match e {

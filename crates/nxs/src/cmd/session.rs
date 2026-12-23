@@ -81,7 +81,9 @@ pub enum SessionCommand {
         response: String,
     },
     /// Ask the person's account to pair pm's session NXS_SESSION names, through the account's
-    /// mailbox at manufakt.io's relay; prints JSON lines, waiting and then paired.
+    /// mailbox at manufakt.io's relay; prints JSON lines, waiting and then paired. Without
+    /// [sync] account in nexus-flow.toml, it first prints the link of manufakt.io's page, where
+    /// the person lets the session in.
     RequestPairing {
         /// How long to wait for a device of the account, in seconds; then the request is
         /// withdrawn. Without it, the request waits until it lapses.

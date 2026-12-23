@@ -171,7 +171,10 @@ fn request_pairing(
             let mut out = Lines(sender, Vec::new());
             run_to(&s.host, &s.base, &s.repo, Some(&s.session), &argv, &mut out)
         });
-        let first = lines.recv_timeout(WAIT).expect("the first line");
+        let Ok(first) = lines.recv_timeout(WAIT) else {
+            let outcome = running.join().unwrap();
+            panic!("no first line: {}", common::stdout(&outcome));
+        };
         page(&first, &lines);
         let outcome = running.join().unwrap();
         let mut written = vec![first];
@@ -228,10 +231,7 @@ fn the_first_line_is_the_link_with_the_origin_the_space_the_role_and_a_key_of_it
     assert!(open["until"].as_str().unwrap().ends_with('Z'), "{open}");
     let url = open["pair_url"].as_str().unwrap();
     let connect = s.fake.stage("staging").connect;
-    assert!(
-        url.starts_with(&format!("{connect}/session#v=1&")),
-        "{url}"
-    );
+    assert!(url.starts_with(&format!("{connect}/session#v=1&")), "{url}");
     let link = fragment(url);
     let names: Vec<&str> = link.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(
@@ -312,10 +312,12 @@ fn a_signed_account_whose_sig_does_not_hold_is_ignored_and_nothing_is_posted() {
         let id = sign_on_the_page(&s, open, &identity);
         // The backend hands over another sig than the page's, as one that wrote it itself would.
         let forged = URL_SAFE_NO_PAD.encode([7u8; 32]);
-        s.fake.state.lock().unwrap().session_accounts.insert(
-            id,
-            json!({"identity": identity, "sig": forged}),
-        );
+        s.fake
+            .state
+            .lock()
+            .unwrap()
+            .session_accounts
+            .insert(id, json!({"identity": identity, "sig": forged}));
     });
 
     assert_eq!(error(&outcome)["kind"], "timeout");
@@ -331,6 +333,7 @@ fn the_page_signs_the_account_and_the_session_posts_to_it_shows_the_words_and_is
     let identity = device_identity(&s);
     let mut device = device(&s);
     let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+    let before = s.fake.methods().len();
 
     let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |open, lines| {
         sign_on_the_page(&s, open, &identity);
@@ -374,7 +377,7 @@ fn the_page_signs_the_account_and_the_session_posts_to_it_shows_the_words_and_is
     keys.sort_unstable();
     assert_eq!(keys, ["member", "session", "spaces", "state"], "{paired}");
     assert!(paired["spaces"].is_array(), "{paired}");
-    let methods = s.fake.methods();
+    let methods = s.fake.methods().split_off(before);
     assert!(
         !methods.iter().any(|m| m == "relayApi.accountIdentity"),
         "the backend's own account chooses nothing: {methods:?}"

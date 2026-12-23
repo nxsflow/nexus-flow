@@ -458,6 +458,12 @@ pub(crate) async fn spaces_of<'a>(
     Ok((id, spaces))
 }
 
+/// The id of the member the opened database is, 64 hex digits, as an invitation and a pairing
+/// request name it; a member waiting to be paired has it already. It needs no space and no sync.
+pub fn member_id(opened: &Opened) -> String {
+    opened.db().member().to_string()
+}
+
 /// The identity of the account the opened database belongs to, as a relay's allowlist names it:
 /// 64 lowercase hex digits. `None` for a database that holds no account, such as a device still
 /// waiting to be paired. It needs no space and no sync.

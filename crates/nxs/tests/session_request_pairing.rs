@@ -5,9 +5,9 @@
 //! prints JSON lines: `waiting` with when the request lapses, `challenged` with the two words at
 //! the positions a device of the account drew (NoCentralDB 0.7, NXS-578), `paired` with its
 //! certified invitation, then `confirm` with the account's fingerprint words, numbered, which the
-//! person checks with `nxs account confirm-session` on a device of the account. A file that names
-//! no account is `validation`, and a sign-in that names another account than the file is
-//! `forbidden`, before anything is posted. A relay without the account's mailbox is `not_found`,
+//! person checks with `nxs account confirm-session` on a device of the account. A sign-in that
+//! names another account than the file is `forbidden`, before anything is posted; a file that
+//! names no account takes manufakt.io's page instead (`session_request_pairing_page.rs`). A relay without the account's mailbox is `not_found`,
 //! a backend that knows no account `not_found` too, a session not signed in `sign_in_required`,
 //! and a role session or no session at all `validation`.
 //!
@@ -136,25 +136,6 @@ fn a_session_not_signed_in_is_sign_in_required() {
     let err = error(&s.session(&["session", "request-pairing"]));
 
     assert_eq!(err["kind"], "sign_in_required", "{err}");
-}
-
-#[test]
-fn a_repository_whose_nexus_flow_toml_names_no_account_is_refused_with_validation() {
-    let _env = env();
-    let s = Setup::with_account("session-request-pairing-no-committed-account");
-    ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
-    ok(&s.session(&["sign-in", "--device", "--wait"]));
-    let mut device = device(&s);
-    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
-
-    let err = error(&s.session(&["session", "request-pairing", "--timeout", "30"]));
-
-    assert_eq!(err["kind"], "validation", "{err}");
-    let msg = err["msg"].as_str().unwrap();
-    assert!(msg.contains("nexus-flow.toml"), "{err}");
-    assert!(msg.contains("[sync] account"), "{err}");
-    assert!(msg.contains("nxs account identity"), "{err}");
-    assert!(requests.open().is_empty(), "nothing was posted");
 }
 
 #[test]

@@ -136,8 +136,7 @@ pub fn code(
     let stage = stage_named(host.as_ref(), stage)?;
     one_relay(&session, &stage)?;
     let endpoints = broker::discover(&stage).map_err(broker_error)?;
-    let (role, ticket) = role_of(dir, &session);
-    let name = device_code::session_name(role.as_deref(), ticket.as_deref(), &host.host_name());
+    let name = session_name(dir, &session.files, host.as_ref());
     let key = DpopKey::generate().map_err(|e| CliError {
         kind: Kind::Io,
         msg: format!("the session's key: {e}"),
@@ -409,16 +408,23 @@ fn one_relay(session: &Session, stage: &Stage) -> Result<(), CliError> {
     }
 }
 
+/// The name the device code request sends for the session of `files`, which the broker's page
+/// and manufakt.io's session page show (RFC 0011; RFC 0012, "The session's link").
+pub(crate) fn session_name(dir: &Path, files: &SessionFiles, host: &dyn Host) -> String {
+    let (role, ticket) = role_of(dir, files);
+    device_code::session_name(role.as_deref(), ticket.as_deref(), &host.host_name())
+}
+
 /// The role and ticket of the session's role record, for its name on the broker's page; pm's
 /// session, which has no record before it is paired, is `pm`, and a session with neither names
 /// no role.
-fn role_of(dir: &Path, session: &Session) -> (Option<String>, Option<String>) {
+fn role_of(dir: &Path, files: &SessionFiles) -> (Option<String>, Option<String>) {
     let record = block_on(Engine::open(dir))
         .ok()
         .and_then(|engine| block_on(engine.session_role()).ok().flatten());
     match record {
         Some(record) => (Some(record.role), record.ticket_key),
-        None if session.files.is_agent() => (Some("pm".to_owned()), None),
+        None if files.is_agent() => (Some("pm".to_owned()), None),
         None => (None, None),
     }
 }

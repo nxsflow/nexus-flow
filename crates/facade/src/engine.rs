@@ -389,6 +389,23 @@ pub fn repository_account(dir: &Path) -> Result<Option<String>, Error> {
     Ok(config.account)
 }
 
+/// The repository space the `nexus-flow.toml` of the repository at or above `dir` names; `None`
+/// where no `nexus-flow.toml` is found (RFC 0012, "The session's link").
+pub fn repository_space(dir: &Path) -> Result<Option<String>, Error> {
+    let Ok(root) = RepoRoot::find(dir) else {
+        return Ok(None);
+    };
+    let config = nexus_flow_store::config::Config::read(&root).map_err(InitError::from)?;
+    Ok(Some(config.repository))
+}
+
+/// The origin the git remote `origin` of the checkout at `dir` gives, cut into host, org and repo
+/// (RFC 0012, "The parts"); `None` without git, without that remote, or for a URL that names no
+/// host and path, such as a local path.
+pub fn checkout_origin(dir: &Path) -> Option<crate::RepositoryOrigin> {
+    nexus_flow_store::origin::of_checkout(dir)
+}
+
 /// Writes `[sync] stage = <stage>` into the `nexus-flow.toml` of the repository at or above `dir`
 /// when it names no stage yet, and never overwrites one; whether it wrote.
 pub fn write_repository_stage(dir: &Path, stage: &str) -> Result<bool, Error> {
@@ -796,6 +813,13 @@ impl Engine {
     /// sync, so a device paired a moment ago already has it (NXS-308).
     pub fn account_identity(&self) -> Option<String> {
         members::account_identity(&self.opened)
+    }
+
+    /// The id of the member this engine runs as, 64 hex digits, by which a device picks this
+    /// member's pairing request among the open ones (`IncomingPairing.memberId`); pm's session
+    /// waiting to be paired has it already (RFC 0012, "The session's link").
+    pub fn member_id(&self) -> String {
+        members::member_id(&self.opened)
     }
 
     /// The current members of the repository space, in member-id order, with their role records.
