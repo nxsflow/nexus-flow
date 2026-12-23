@@ -47,6 +47,7 @@ mod merge;
 mod pretty;
 mod raw;
 mod setup;
+mod space;
 mod stop;
 
 use lines::{Lines, Out};
@@ -114,10 +115,20 @@ pub struct Status {
     genesis: Option<Option<genesis_copy::Report>>,
     #[serde(skip)]
     warning: Option<String>,
-    /// What the setup set up, when this run set up sync (RFC 0012, "The output"); absent on every
-    /// later sync.
+    /// What the setup set up, when this run set up sync, or the space it found or created for a
+    /// checkout whose `nexus-flow.toml` named none (RFC 0012, "The output"); absent on every other
+    /// sync.
     #[serde(skip_serializing_if = "Option::is_none")]
-    setup: Option<setup::Setup>,
+    setup: Option<SetUp>,
+}
+
+/// What `setup` holds: the whole setup, or `space` alone on a later sync that found or created the
+/// space (RFC 0012, "The output").
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum SetUp {
+    Whole(setup::Setup),
+    Space { space: space::Space },
 }
 
 impl Status {
@@ -254,6 +265,15 @@ pub fn run(
             merge::Merge::NoSpace => return Err(merge::no_space()),
         }
     }
+    // A checkout whose `nexus-flow.toml` names no space gets the account's space of its origin,
+    // or a new one, once the device is in the account (RFC 0012, "The space, found or created").
+    let found = match nexus_flow_facade::repository_space(dir)? {
+        Some(_) => None,
+        None => match space::find_or_create(dir, &host, &options, stdin, &mut lines)? {
+            Some(found) => Some(found),
+            None => return Ok(None),
+        },
+    };
     if set_up.is_some() {
         lines.wait("Syncing");
     }
@@ -278,7 +298,16 @@ pub fn run(
         let relay = status.relay.as_deref().unwrap_or("the relay");
         lines.done(&format!("In sync with {relay}"));
     }
-    status.setup = set_up;
+    status.setup = match (set_up, found) {
+        (Some(mut whole), found) => {
+            if found.is_some() {
+                whole.space = found;
+            }
+            Some(SetUp::Whole(whole))
+        }
+        (None, Some(space)) => Some(SetUp::Space { space }),
+        (None, None) => None,
+    };
     Ok(Some(status))
 }
 
@@ -383,6 +412,20 @@ fn other_identity(e: CliError) -> CliError {
     }
 }
 
+/// The device's database open on no space, without a checkout, syncing through the relay function
+/// of its stage when it is signed in to manufakt.io and syncs through that stage's relay, else
+/// through its own relay: what brings the account's spaces in for a checkout whose
+/// `nexus-flow.toml` names none (RFC 0012, "The space, found or created"); with the relay token it
+/// syncs through, if any.
+pub(crate) fn account_engine(
+    host: &Arc<dyn Host>,
+    options: &Options,
+) -> Result<(Engine, Option<Arc<RelayToken>>), CliError> {
+    let token = relay_token(host, options)?;
+    let engine = block_on(Engine::open_device_with(options.clone()))?;
+    Ok((relayed(engine, token.as_ref())?, token))
+}
+
 /// The relay token of a device signed in to manufakt.io whose relay is its stage's; `None` for
 /// any other relay, which gets no token (RFC 0001, "The backend's three calls").
 fn relay_token(
@@ -401,7 +444,10 @@ fn relay_token(
 
 /// The stage a device signed in to, when it syncs through that stage's relay: signed in, and no
 /// relay of its own set since.
-fn signed_in_stage(host: &Arc<dyn Host>, options: &Options) -> Result<Option<Stage>, CliError> {
+pub(crate) fn signed_in_stage(
+    host: &Arc<dyn Host>,
+    options: &Options,
+) -> Result<Option<Stage>, CliError> {
     let settings = DeviceSettings::read(&options.data).map_err(Error::from)?;
     match (settings.manufaktio, settings.relay) {
         (Some(manufaktio), None) => Ok(host.stage(&manufaktio.stage)),

@@ -35,14 +35,16 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use nexus_flow_facade::{
-    repository_account, repository_stage, write_repository_account, write_repository_stage,
-    DeviceSettings, Engine, Error, MovedSpace, Options, Own, PairingError, RepositoryAccount,
+    repository_account, repository_space, repository_stage, write_repository_account,
+    write_repository_stage, DeviceSettings, Engine, Error, MovedSpace, Options, Own, PairingError,
+    RepositoryAccount,
 };
 use serde::Serialize;
 
 use super::lines::Lines;
 use super::menu::{keys, Menu, Step};
 use super::merge::{self, Merge, MergedSpace};
+use super::space::Space;
 use super::stop::Held;
 use crate::block_on::block_on;
 use crate::cmd::sign_in::{self, SignedIn};
@@ -69,6 +71,9 @@ pub struct Setup {
     merged: Vec<MergedSpace>,
     /// Whether the setup wrote `[sync] stage` into `nexus-flow.toml`.
     stage_written: bool,
+    /// The repository space the checkout works in from now on (RFC 0012, "The space, found or
+    /// created"); `null` only until the step that finds or creates it ran.
+    pub space: Option<Space>,
 }
 
 /// Whether nothing is set up for sync on the device `options` names: no relay of its own and no
@@ -178,6 +183,17 @@ pub fn run(
         RepositoryAccount::Other => return Err(other_account()),
         RepositoryAccount::Same | RepositoryAccount::NoAccount => {}
     }
+    let space = match (merged.first(), rehomed.first()) {
+        (Some(merged), _) => Some(Space {
+            id: merged.into.clone(),
+            how: "merged",
+        }),
+        (None, Some(moved)) => Some(Space {
+            id: moved.new.clone(),
+            how: "moved",
+        }),
+        (None, None) => repository_space(dir)?.map(|id| Space { id, how: "named" }),
+    };
     let rehomed = rehomed
         .iter()
         .map(|space| serde_json::json!({ "old": space.old, "new": space.new }))
@@ -191,6 +207,7 @@ pub fn run(
         rehomed,
         merged,
         stage_written,
+        space,
     }))
 }
 

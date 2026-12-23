@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use common::{block_on, json, options, scratch, stderr, stdout};
+use common::{block_on, json, options, scratch, stdout};
 use nexus_flow_facade::testing::relay::Relay;
 use nexus_flow_facade::{init_with, set_relay, Engine};
 use nxs::{Outcome, Terminal};
@@ -146,9 +146,9 @@ fn a_checkout_of_the_account_s_origin_joins_its_space() {
     let device = Device::new("sync-space-found", &[]);
     let clone = device.checkout("clone", Some("https://github.com/NxsFlow/Nexus-Flow"));
 
-    let out = device.nxs(&clone, &["sync", "--json"]);
+    let (out, said) = device.in_terminal(&clone, &["sync", "--json"]);
 
-    assert_eq!(out.code, 0, "{}", stdout(&out));
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
     let printed = json(&out);
     assert_eq!(
         printed["setup"],
@@ -157,7 +157,6 @@ fn a_checkout_of_the_account_s_origin_joins_its_space() {
     );
     assert!(printed["member"].is_string(), "{printed}");
     assert_eq!(named(&clone), device.space);
-    let said = stderr(&out);
     assert!(
         said.contains("Joined your account's space nxsflow/nexus-flow"),
         "{said}"
@@ -209,14 +208,13 @@ fn a_checkout_without_an_origin_gets_a_space_named_by_its_id() {
     let device = Device::new("sync-space-no-origin", &[]);
     let clone = device.checkout("plain", None);
 
-    let out = device.nxs(&clone, &["sync", "--json"]);
+    let (out, said) = device.in_terminal(&clone, &["sync", "--json"]);
 
-    assert_eq!(out.code, 0, "{}", stdout(&out));
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
     let printed = json(&out);
     assert_eq!(printed["setup"]["space"]["how"], "created", "{printed}");
     let id = printed["setup"]["space"]["id"].as_str().unwrap().to_owned();
     let short: String = id.chars().take(8).collect();
-    let said = stderr(&out);
     assert!(
         said.contains(&format!("Created the space {short} in your account")),
         "{said}"

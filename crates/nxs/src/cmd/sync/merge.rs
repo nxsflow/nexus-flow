@@ -86,7 +86,8 @@ fn decide(
     if candidates.is_empty() {
         return Ok(Merge::NoSpace);
     }
-    let Some(into) = choose(candidates, stdin, lines)? else {
+    let question = "Which space should this copy merge into?";
+    let Some(into) = choose(candidates, question, stdin, lines)? else {
         return Ok(Merge::Cancelled);
     };
     let name = format!("{}/{}", into.org, into.repo);
@@ -151,10 +152,12 @@ fn count(n: usize, thing: &str) -> String {
     }
 }
 
-/// The space to merge into: the one candidate, or the one the person takes in a menu driven by the
-/// arrow keys; `None` when they press Esc.
-fn choose(
+/// The space to merge into or join: the one candidate, or the one the person takes in a menu
+/// driven by the arrow keys under `question`; `None` when they press Esc. Without a terminal, two
+/// or more stop with `terminal_required`.
+pub fn choose(
     mut candidates: Vec<MergeCandidate>,
+    question: &str,
     stdin: &mut dyn Read,
     lines: &mut Lines<'_>,
 ) -> Result<Option<MergeCandidate>, CliError> {
@@ -170,10 +173,7 @@ fn choose(
     let mut selected = 0;
     let mut drawn = 0;
     loop {
-        let mut screen = vec![
-            "Which space should this copy merge into?".to_owned(),
-            String::new(),
-        ];
+        let mut screen = vec![question.to_owned(), String::new()];
         for (n, c) in candidates.iter().enumerate() {
             let mark = if n == selected { '\u{276f}' } else { ' ' };
             let short: String = c.space.chars().take(8).collect();
