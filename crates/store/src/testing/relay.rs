@@ -42,11 +42,9 @@ impl Relay {
     /// A relay whose allowlist names the accounts `identities`, as [`Relay::allowing_identity`]
     /// names one.
     pub fn allowing_identities(identities: &[&str]) -> Relay {
-        let options = identities
-            .iter()
-            .fold(Options::new(), |options, identity| {
-                options.allow_identity(identity)
-            });
+        let options = identities.iter().fold(Options::new(), |options, identity| {
+            options.allow_identity(identity)
+        });
         Relay::start(options)
     }
 

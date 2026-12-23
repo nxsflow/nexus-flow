@@ -110,6 +110,7 @@ pub use nexus_flow_store::session::{PairingEvent, PairingRequested, PairingWaiti
 pub use nexus_flow_store::space::{
     DeviceKeys, InitError, InitReport, StorageReason, SyncMode, KEYCHAIN_ADVICE,
 };
+pub use nexus_flow_store::space_find::Found as FoundSpace;
 pub use nexus_flow_store::space_kind::{SpaceKind, WrongSpace};
 pub use nexus_flow_store::space_merge::{
     Candidate as MergeCandidate, MergeError, Merged, Plan as MergePlan,

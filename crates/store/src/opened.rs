@@ -523,6 +523,24 @@ pub async fn space_as(
     open(member, vec![id], kinds, checkout).await
 }
 
+/// The device member's database, syncing through the relay its settings name, open on no space
+/// and without a checkout: what brings the account's spaces in for a checkout whose
+/// `nexus-flow.toml` names none (RFC 0012, "The space, found or created"), since
+/// `crate::space_merge::catch_up` opens every space the database holds.
+pub async fn device(data: &DataDir, keys: DeviceKeys) -> Result<Opened, InitError> {
+    let run_as = RunAs::Device(keys);
+    let (session, keys) = member_of(&run_as);
+    let (db, relay) = open_member(data, run_as, Network::Relay).await?;
+    let member = Member {
+        db,
+        data,
+        session,
+        keys,
+        relay,
+    };
+    open(member, Vec::new(), Vec::new(), None).await
+}
+
 /// The device member's database open on the space `id` alone, off the network and without a
 /// checkout: how the merge writes into the account's space, so that nothing of it reaches the relay
 /// before it is complete (RFC 0012, "Nothing is lost if it stops").

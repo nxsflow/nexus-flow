@@ -11,10 +11,15 @@ use nexus_flow_store::device_join::{self, DevicePaired, Joining};
 #[cfg(not(target_arch = "wasm32"))]
 use nexus_flow_store::device_join::{RelayRequest, RelayWait};
 use nexus_flow_store::origin::Origin;
+use nexus_flow_store::repo_root::{RepoRoot, RootError};
+use nexus_flow_store::space_find::{self, Found};
 use nexus_flow_store::space_merge::{self, Candidate, Merged, Plan};
 use nexus_flow_store::space_move::{self, Moved, Own};
+use nexus_flow_store::{opened, space::InitError};
 
 use crate::engine::{Engine, Error, Options};
+use crate::install::agents_md;
+use crate::install::factory::{self, Defaults};
 
 impl Engine {
     /// Opens this device's database for pairing, for the repository at or above `repository`,
@@ -231,5 +236,43 @@ impl Engine {
         options: Options,
     ) -> Result<bool, Error> {
         Ok(space_merge::waiting(repository, &options.data, options.keys).await?)
+    }
+
+    /// Opens this device's database on no space, without a checkout, syncing through the relay
+    /// its settings name, in the data directory and with the keys `options` names: what
+    /// [`Engine::device_catch_up`] brings the account's spaces into for a checkout whose
+    /// `nexus-flow.toml` names none (RFC 0012, "The space, found or created").
+    pub async fn open_device_with(options: Options) -> Result<Self, Error> {
+        let opened = opened::device(&options.data, options.keys.clone()).await?;
+        Ok(Engine::new(opened, options))
+    }
+
+    /// The spaces this device's database holds for the checkout at or above `repository`, whose
+    /// `nexus-flow.toml` names none, by the checkout's origin (RFC 0012, "The space, found or
+    /// created"): the candidates to join, else a teammate's spaces of that origin, else none. Read
+    /// off the network, once the account's spaces are caught up.
+    pub async fn device_find_space_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<Found, Error> {
+        Ok(space_find::find(repository, &options.data, options.keys).await?)
+    }
+
+    /// Names the candidate `space` in a new `nexus-flow.toml` for the checkout at or above
+    /// `repository`, then writes what `nxs init` writes outside the space: the factory's install
+    /// and the `nxs prime` line in `AGENTS.md` with its import in `CLAUDE.md`, each leaving a file
+    /// that holds it as it is. GENESIS reaches `factory/GENESIS.md` through the copy every sync
+    /// runs (RFC 0004). A space that is no candidate is refused, and nothing is written.
+    pub async fn device_join_space_with(
+        repository: &Path,
+        options: Options,
+        space: &str,
+    ) -> Result<(), Error> {
+        space_find::join(repository, &options.data, options.keys, space).await?;
+        let root =
+            RepoRoot::find(repository).map_err(|e: RootError| Error::Open(InitError::from(e)))?;
+        factory::install(root.path(), &Defaults::embedded(), false).map_err(Error::Install)?;
+        agents_md::write(root.path()).map_err(Error::Install)?;
+        Ok(())
     }
 }

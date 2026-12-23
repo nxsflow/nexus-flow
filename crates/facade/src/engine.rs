@@ -1052,7 +1052,7 @@ impl Engine {
         self.data.as_ref()
     }
 
-    fn new(opened: Opened, options: Options) -> Self {
+    pub(crate) fn new(opened: Opened, options: Options) -> Self {
         Engine {
             opened,
             data: Some(options.data),

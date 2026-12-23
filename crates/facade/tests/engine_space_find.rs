@@ -130,7 +130,11 @@ fn another_checkout_of_the_origin_finds_the_account_s_space() {
     let account = Account::new("space-find-same-device");
     let repo = account.checkout("second", Some("https://github.com/NxsFlow/Nexus-Flow"));
 
-    let found = block_on(Engine::device_find_space_with(&repo, account.device.clone())).unwrap();
+    let found = block_on(Engine::device_find_space_with(
+        &repo,
+        account.device.clone(),
+    ))
+    .unwrap();
 
     let FoundSpace::Candidates(candidates) = found else {
         panic!("one candidate: {found:?}");
@@ -190,8 +194,11 @@ fn a_checkout_of_another_origin_or_of_none_finds_nothing() {
     ] {
         let repo = account.checkout(name, url);
 
-        let found =
-            block_on(Engine::device_find_space_with(&repo, account.device.clone())).unwrap();
+        let found = block_on(Engine::device_find_space_with(
+            &repo,
+            account.device.clone(),
+        ))
+        .unwrap();
 
         assert!(matches!(found, FoundSpace::None), "{name}: {found:?}");
     }
@@ -204,7 +211,11 @@ fn two_spaces_of_the_origin_are_two_candidates() {
     block_on(init_with(&again, account.device.clone())).unwrap();
     let repo = account.checkout("third", Some(ORIGIN));
 
-    let found = block_on(Engine::device_find_space_with(&repo, account.device.clone())).unwrap();
+    let found = block_on(Engine::device_find_space_with(
+        &repo,
+        account.device.clone(),
+    ))
+    .unwrap();
 
     let FoundSpace::Candidates(candidates) = found else {
         panic!("two candidates: {found:?}");
@@ -216,8 +227,11 @@ fn two_spaces_of_the_origin_are_two_candidates() {
 fn a_second_device_of_the_account_finds_the_space_once_caught_up_without_a_repository() {
     let account = Account::new("space-find-second-device");
     let second = options(&account.base.join("second-data"));
-    let requested =
-        block_on(Engine::device_join_request_with(&account.repo, second.clone())).unwrap();
+    let requested = block_on(Engine::device_join_request_with(
+        &account.repo,
+        second.clone(),
+    ))
+    .unwrap();
     let mut first = block_on(Engine::open_with(&account.repo, account.device.clone())).unwrap();
     let paired = block_on(first.device_pair(&requested.invitation)).unwrap();
     block_on(first.sync(Some(WAIT))).unwrap();
