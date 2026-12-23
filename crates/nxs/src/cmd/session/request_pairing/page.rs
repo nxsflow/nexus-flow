@@ -4,7 +4,10 @@
 //!
 //! The command prints the link the person opens at once, in an `open` line. The link names the
 //! checkout's origin, the space `nexus-flow.toml` names, the role `pm`, the session's name and
-//! member id, and a key drawn for this run (see [`link`](super::link)). It then asks manufakt.io's
+//! member id, and a key drawn for this run (see [`link`](super::link)). A session that holds no
+//! sign-in yet first asks for a device code at the stage `nexus-flow.toml` names, else `prod`, as
+//! `nxs sign-in --device` does: the link and the `open` line carry its `user_code`, which the
+//! page confirms on the person's click, and a `signed_in` line follows once it is. It then asks manufakt.io's
 //! backend with the session's bearer, every few seconds, for the account the page signed under
 //! that key (`sessionAccountApi.take({ id })`, `{ identity, sig }` or 404). It ignores an answer
 //! whose `sig` does not hold, and takes that identity, and no other, for its request: the backend's
@@ -14,14 +17,17 @@
 //! spaces it holds. No `confirm` line follows: the session joined the account the page signed.
 //!
 //! A checkout without an origin on a forge is `validation` before any link. No signed identity
-//! before `--timeout` or [`WAIT`] runs out is `timeout`, with nothing posted.
+//! before `--timeout`, the device code's end or [`WAIT`] runs out is `timeout`, with nothing
+//! posted.
 
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use nexus_flow_facade::{Error, Options, PairingEvent, SessionFiles, SessionId};
+use nexus_flow_facade::{
+    DeviceSettings, Engine, Error, Options, PairingEvent, SessionFiles, SessionId,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -53,7 +59,14 @@ enum Line {
         session: String,
         state: &'static str,
         pair_url: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        user_code: Option<String>,
         until: String,
+    },
+    SignedIn {
+        session: String,
+        state: &'static str,
+        signed_in_until: String,
     },
     Waiting {
         session: String,
@@ -91,37 +104,65 @@ pub fn run(
             kind: Kind::Validation,
             msg: "a project started from a session needs a remote named origin on a forge, such as github.com: add it with git remote add origin <url>, then ask again".to_owned(),
         })?;
-    let signed = signed_in(&host, files)?;
-    let engine = session_engine(dir, &host, Some(&options))?;
-    let member = engine.member_id();
     let session = id.to_string();
+    let member = block_on(Engine::open(dir))?.member_id();
     let space = nexus_flow_facade::repository_space(dir)?;
     let name = sign_in_device::session_name(dir, files, host.as_ref());
     let key = Key::draw().map_err(|e| CliError {
         kind: Kind::Io,
         msg: format!("the link's key: {e}"),
     })?;
+    let began = host.now();
+    let mut until = began + timeout.map_or(WAIT, |t| Duration::from_secs(t).min(WAIT));
+    let asked = if holds_sign_in(files)? {
+        None
+    } else {
+        let stage = stage_of(&host, dir)?;
+        let (waiting, ends) =
+            sign_in_device::ask(dir, Arc::clone(&host), options.clone(), &stage.name)?;
+        until = until.min(SystemTime::UNIX_EPOCH + Duration::from_secs(ends));
+        Some((waiting, stage))
+    };
+    let code = asked.as_ref().map(|(waiting, _)| waiting.user_code());
+    let connect = match &asked {
+        Some((_, stage)) => stage.connect.clone(),
+        None => signed_in(&host, files)?.stage().connect.clone(),
+    };
     let link = Link {
-        connect: &signed.stage().connect,
-        code: None,
+        connect: &connect,
+        code,
         member: &member,
         origin: &origin,
         space: space.as_deref(),
         session_name: &name,
         key: &key,
     };
-    let began = host.now();
-    let wait = timeout.map_or(WAIT, |t| Duration::from_secs(t).min(WAIT));
     write(
         out,
         &Line::Open {
             session: session.clone(),
             state: "open",
             pair_url: link.url(),
-            until: rfc3339(seconds(began + wait)),
+            user_code: code.map(str::to_owned),
+            until: rfc3339(seconds(until)),
         },
     );
-    let identity = signed_account(host.as_ref(), &signed, &key, &member, began + wait)?;
+    if asked.is_some() {
+        let left = until.duration_since(host.now()).unwrap_or_default();
+        let signed_in =
+            sign_in_device::wait(Arc::clone(&host), options.clone(), Some(left.as_secs()))?;
+        write(
+            out,
+            &Line::SignedIn {
+                session: session.clone(),
+                state: "signed_in",
+                signed_in_until: signed_in.signed_in_until().to_owned(),
+            },
+        );
+    }
+    let signed = signed_in(&host, files)?;
+    let identity = signed_account(host.as_ref(), &signed, &key, (&member, code), until)?;
+    let engine = session_engine(dir, &host, Some(&options))?;
     let remaining = timeout.map(|t| {
         let spent = host.now().duration_since(began).unwrap_or_default();
         Duration::from_secs(t).saturating_sub(spent)
@@ -177,14 +218,14 @@ fn signed_account(
     host: &dyn Host,
     signed: &SessionSigned,
     key: &Key,
-    member: &str,
+    (member, code): (&str, Option<&str>),
     until: SystemTime,
 ) -> Result<String, CliError> {
     let args = [json!({ "id": key.id() })];
     loop {
         match signed.call("sessionAccountApi.take", &args) {
             Ok(answer) => {
-                if let Some(identity) = holding(&answer, key, member) {
+                if let Some(identity) = holding(&answer, key, member, code) {
                     return Ok(identity);
                 }
             }
@@ -216,10 +257,27 @@ fn signed_account(
     }
 }
 
-/// The identity of `answer`, `{ identity, sig }`, when its `sig` holds under `key`.
-fn holding(answer: &Value, key: &Key, member: &str) -> Option<String> {
+/// The identity of `answer`, `{ identity, sig }`, when its `sig` holds under `key` for the
+/// session's `member` and device `code`.
+fn holding(answer: &Value, key: &Key, member: &str, code: Option<&str>) -> Option<String> {
     let identity = answer["identity"].as_str()?;
     let sig = answer["sig"].as_str()?;
-    key.holds(identity, member, None, sig)
+    key.holds(identity, member, code, sig)
         .then(|| identity.to_owned())
+}
+
+/// Whether the session holds a sign-in to manufakt.io, so it asks for no device code.
+fn holds_sign_in(files: &SessionFiles) -> Result<bool, CliError> {
+    let settings = DeviceSettings::read_file(&files.settings).map_err(Error::from)?;
+    Ok(settings.manufaktio.is_some())
+}
+
+/// The stage the session asks its device code at: the one `nexus-flow.toml` names, else `prod`,
+/// as `nxs sign-in --device` has it.
+fn stage_of(host: &Arc<dyn Host>, dir: &Path) -> Result<crate::manufaktio::Stage, CliError> {
+    let name = nexus_flow_facade::repository_stage(dir)?.unwrap_or_else(|| "prod".to_owned());
+    host.stage(&name).ok_or_else(|| CliError {
+        kind: Kind::Validation,
+        msg: format!("{name:?} is not a stage of manufakt.io: use prod or staging"),
+    })
 }

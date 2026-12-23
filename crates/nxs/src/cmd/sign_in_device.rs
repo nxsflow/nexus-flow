@@ -125,6 +125,20 @@ struct Session {
     sign_in: SessionSignIn,
 }
 
+impl Waiting {
+    /// The code the person confirms.
+    pub(crate) fn user_code(&self) -> &str {
+        &self.user_code
+    }
+}
+
+impl SignedIn {
+    /// When the sign-in ends unless it is used, in RFC 3339 UTC.
+    pub(crate) fn signed_in_until(&self) -> &str {
+        &self.signed_in_until
+    }
+}
+
 /// Runs `nxs sign-in --device` in `dir` as the session `NXS_SESSION` names.
 pub fn code(
     dir: &Path,
@@ -132,6 +146,16 @@ pub fn code(
     options: Options,
     stage: &str,
 ) -> Result<Waiting, CliError> {
+    ask(dir, host, options, stage).map(|(waiting, _)| waiting)
+}
+
+/// [`code`], with when the code ends, in seconds since the Unix epoch.
+pub(crate) fn ask(
+    dir: &Path,
+    host: Arc<dyn Host>,
+    options: Options,
+    stage: &str,
+) -> Result<(Waiting, u64), CliError> {
     let session = session(&options)?;
     let stage = stage_named(host.as_ref(), stage)?;
     one_relay(&session, &stage)?;
@@ -153,7 +177,7 @@ pub fn code(
         dpop_jkt: Some(key.thumbprint()),
     };
     session.sign_in.write_with_key(&file, &key).map_err(io)?;
-    Ok(Waiting {
+    let waiting = Waiting {
         stage: stage.name,
         session: session.id.to_string(),
         state: "waiting",
@@ -162,7 +186,8 @@ pub fn code(
         verification_uri_complete: asked.verification_uri_complete,
         expires_at: rfc3339(expires_at),
         previous_revoked,
-    })
+    };
+    Ok((waiting, expires_at))
 }
 
 /// Runs `nxs sign-in --device --wait` as the session `NXS_SESSION` names.
