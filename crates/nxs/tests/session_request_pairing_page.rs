@@ -511,3 +511,126 @@ fn a_session_not_signed_in_asks_for_a_device_code_which_the_link_carries_and_the
     drop(state);
     assert_eq!(lines.last().unwrap()["state"], "paired", "{lines:?}");
 }
+
+/// Writes `identity` as `[sync] account` into the repository's `nexus-flow.toml`, as the owner
+/// commits it.
+fn commit_account(repo: &Path, identity: &str) {
+    let file = repo.join("nexus-flow.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let line = format!("account = \"{identity}\"\n");
+    let edited = match text.find("[sync]\n") {
+        Some(at) => {
+            let end = at + "[sync]\n".len();
+            format!("{}{line}{}", &text[..end], &text[end..])
+        }
+        None => format!("{text}\n[sync]\n{line}"),
+    };
+    std::fs::write(&file, edited).unwrap();
+}
+
+/// A generated account identity, 64 lowercase hex digits, of no account the test relay holds.
+fn generated_identity() -> String {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).unwrap();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// [`on_the_page`] with the device's account committed in `nexus-flow.toml`.
+fn committed(test: &str) -> Setup {
+    let s = on_the_page(test, Some(ORIGIN));
+    commit_account(&s.repo, &device_identity(&s));
+    s
+}
+
+#[test]
+fn with_a_committed_account_it_prints_the_link_and_posts_at_once_for_a_terminal_to_accept() {
+    let _env = env();
+    let s = committed("session-page-committed-terminal");
+    let identity = device_identity(&s);
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |open, lines| {
+        assert_eq!(open["state"], "open", "{open}");
+        let waiting = lines.recv_timeout(WAIT).expect("the waiting line");
+        assert_eq!(waiting["state"], "waiting", "{waiting}");
+        assert_eq!(waiting["account_identity"], identity.as_str(), "{waiting}");
+        // Nothing was signed on the page: the person accepts in a terminal.
+        let pending = open_once(&requests, 1);
+        assert_eq!(pending.len(), 1, "posted without waiting for the page");
+        block_on(pending[0].challenge()).unwrap();
+        let challenged = lines.recv_timeout(WAIT).expect("the challenged line");
+        let words = &challenged["words"];
+        let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
+        block_on(requests.accept(&pending[0], typed)).unwrap();
+    });
+
+    assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
+    let states: Vec<&str> = lines.iter().map(|l| l["state"].as_str().unwrap()).collect();
+    assert_eq!(
+        states,
+        ["open", "paired", "confirm"],
+        "RFC 0011's lines follow when the page signed nothing: {lines:?}"
+    );
+    assert!(
+        lines[1]["invitation"]
+            .as_str()
+            .unwrap()
+            .starts_with("ncdb-invite-"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn with_a_committed_account_a_page_that_signs_another_account_is_forbidden_and_withdraws() {
+    let _env = env();
+    let s = committed("session-page-committed-other");
+    s.fake.state.lock().unwrap().hold_take = true;
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let (outcome, _) = request_pairing(&s, &["--timeout", "60"], |open, _| {
+        assert_eq!(open_once(&requests, 1).len(), 1, "posted at once");
+        sign_on_the_page(&s, open, &generated_identity());
+    });
+
+    let err = error(&outcome);
+    assert_eq!(err["kind"], "forbidden", "{err}");
+    assert!(
+        err["msg"].as_str().unwrap().contains("nexus-flow.toml"),
+        "{err}"
+    );
+    assert!(
+        open_once(&requests, 0).is_empty(),
+        "the request was withdrawn"
+    );
+}
+
+#[test]
+fn with_a_committed_account_a_page_that_signs_the_same_account_pairs_without_a_confirm_line() {
+    let _env = env();
+    let s = committed("session-page-committed-same");
+    s.fake.state.lock().unwrap().hold_take = true;
+    let identity = device_identity(&s);
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |open, lines| {
+        let waiting = lines.recv_timeout(WAIT).expect("the waiting line");
+        assert_eq!(waiting["state"], "waiting", "{waiting}");
+        sign_on_the_page(&s, open, &identity);
+        let pending = open_once(&requests, 1);
+        // The session took the page's identity before the page challenges.
+        thread::sleep(Duration::from_secs(1));
+        block_on(pending[0].challenge()).unwrap();
+        let challenged = lines.recv_timeout(WAIT).expect("the challenged line");
+        let words = &challenged["words"];
+        let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
+        block_on(requests.accept(&pending[0], typed)).unwrap();
+    });
+
+    assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
+    let states: Vec<&str> = lines.iter().map(|l| l["state"].as_str().unwrap()).collect();
+    assert_eq!(states, ["open", "paired"], "{lines:?}");
+    assert!(lines[1]["spaces"].is_array(), "{lines:?}");
+}
