@@ -108,8 +108,8 @@ pub fn run(
     }
     lines.done(&format!("Sync through {}", Menu::endpoint(&stage.name)));
     let own = block_on(Engine::device_own_with(dir, options.clone()))?;
-    // A copy that may merge into a space of the person's account pairs first and is merged once
-    // the person confirms, instead of stopping before leg 2 (RFC 0012, "The order of the setup").
+    // A copy that may merge into a space of the person's account pairs first and is merged then,
+    // instead of stopping before leg 2 (RFC 0012, "The order of the setup").
     let may_merge = block_on(Engine::device_may_merge_with(dir, options.clone()))?.is_some();
     let (signed_in, callback, run) = sign_in_with(
         host,
@@ -309,7 +309,7 @@ fn still_fresh(dir: &Path, options: &Options, own: Own) -> Result<bool, CliError
 /// holds, whose fresh repository space then moves into the person's account and is added to
 /// `moved`. A copy that may `merge` is merged into the account's space of its origin instead and
 /// added to `merged`, or, `fresh`, moves when the account holds none; `cancelled` once the person
-/// answered no.
+/// left the menu of spaces with Esc.
 struct Joins<'a> {
     beside: bool,
     moved: &'a mut Vec<MovedSpace>,

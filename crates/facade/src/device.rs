@@ -183,7 +183,7 @@ impl Engine {
     }
 
     /// What a merge of the copy at or above `repository` into the space `into` copies, counted
-    /// before anything is written (RFC 0012, "What the person sees and confirms").
+    /// before anything is written (RFC 0012, "What the person sees").
     pub async fn device_merge_plan_with(
         repository: &Path,
         options: Options,
@@ -225,7 +225,7 @@ impl Engine {
 
     /// Whether the copy `nexus-flow.toml` names at or above `repository` waits to be merged: the
     /// device paired beside the database that holds it, and its database now does not hold it. The
-    /// next `nxs sync` asks again, or carries on a merge that stopped.
+    /// next `nxs sync` merges it, or carries on a merge that stopped.
     pub async fn device_merge_waiting_with(
         repository: &Path,
         options: Options,
