@@ -5,9 +5,12 @@
 
 use std::net::IpAddr;
 
-use nexus_flow_facade::RepositoryOrigin;
+use nexus_flow_facade::{
+    Engine, Error, ListedSpace, RepositoryOrigin, RepositorySpaceError, SpaceId,
+};
+use serde::Serialize;
 
-use crate::Failure;
+use crate::{failure, spaces, Failure, Held};
 
 /// The origin `{ host, org, repo }` a session's link names, when it holds (RFC 0012, "How the
 /// browser checks the repository it shows"): the parts, cut again by "The parts", give the same
@@ -47,4 +50,86 @@ fn origin_invalid() -> Failure {
         kind: "origin-invalid",
         message: "the link's repository is not a host, org and repo of a forge".to_owned(),
     }
+}
+
+/// What `findRepositorySpaces` answers: the repository spaces of the link's origin the database
+/// holds, as `spaces()` lists them, each list in the order of the ids.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct FoundSpaces {
+    /// Those the account created, where this browser's role record reads `owner` or `developer`.
+    pub own: Vec<Held>,
+    /// Those of that origin another account created, a teammate's.
+    pub others: Vec<Held>,
+}
+
+/// The repository spaces of the origin `{ host, org, repo }` that `engine`'s database holds, each
+/// with the relay `relay`, compared by the origin's key; `origin-invalid` for parts that do not
+/// hold. It reads what the database holds, so the page syncs first.
+pub async fn find_repository_spaces(
+    engine: &Engine,
+    host: &str,
+    org: &str,
+    repo: &str,
+    relay: Option<&str>,
+) -> Result<FoundSpaces, Failure> {
+    let origin = checked_origin(host, org, repo)?;
+    let found = engine
+        .repository_spaces(&origin)
+        .await
+        .map_err(|e| failure(&e))?;
+    let listed = listed(engine).await?;
+    Ok(FoundSpaces {
+        own: held(&listed, &found.own, relay),
+        others: held(&listed, &found.others, relay),
+    })
+}
+
+/// Creates the repository space of the origin `{ host, org, repo }` under `engine`'s account, with
+/// its kind marker, the origin, the browser's `owner` record and the records of the account's other
+/// devices, and answers it as `spaces()` lists it, with the relay `relay`. Parts that do not hold
+/// are `origin-invalid`, and a database that holds a space of that origin only from another account
+/// is `space-of-other-account`; either creates nothing.
+pub async fn create_repository_space(
+    engine: &mut Engine,
+    host: &str,
+    org: &str,
+    repo: &str,
+    relay: Option<&str>,
+) -> Result<Held, Failure> {
+    let origin = checked_origin(host, org, repo)?;
+    let created = engine
+        .create_repository_space(&origin)
+        .await
+        .map_err(|e| repository_space_failure(&e))?;
+    let listed = listed(engine).await?;
+    held(&listed, &[created], relay)
+        .pop()
+        .ok_or_else(|| crate::other("the space just created is not listed"))
+}
+
+/// The failure of a create that created nothing.
+pub fn repository_space_failure(error: &RepositorySpaceError) -> Failure {
+    match error {
+        RepositorySpaceError::SpaceOfOtherAccount => Failure {
+            kind: "space-of-other-account",
+            message: error.to_string(),
+        },
+        RepositorySpaceError::Database(e) => Failure {
+            kind: "other",
+            message: e.to_string(),
+        },
+    }
+}
+
+async fn listed(engine: &Engine) -> Result<Vec<ListedSpace>, Failure> {
+    engine.listed_spaces().await.map_err(|e: Error| failure(&e))
+}
+
+/// The spaces of `ids` among `listed`, as `spaces()` answers them, in the order of `ids`.
+fn held(listed: &[ListedSpace], ids: &[SpaceId], relay: Option<&str>) -> Vec<Held> {
+    let picked: Vec<ListedSpace> = ids
+        .iter()
+        .filter_map(|id| listed.iter().find(|l| l.space == *id).cloned())
+        .collect();
+    spaces(&picked, relay)
 }

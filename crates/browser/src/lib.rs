@@ -28,7 +28,10 @@ mod session_account;
 mod wasm;
 
 pub use hand_over::{hand_over_message, loopback_blocked, loopback_url, HandOverAnswer};
-pub use one_page::checked_origin;
+pub use one_page::{
+    checked_origin, create_repository_space, find_repository_spaces, repository_space_failure,
+    FoundSpaces,
+};
 pub use session_account::{sign_session_account, SessionAccount};
 
 /// What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no

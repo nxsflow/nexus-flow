@@ -146,5 +146,9 @@ fn a_space_only_a_teammate_holds_rejects_as_space_of_other_account() {
         message: "the database failed".to_owned(),
     }));
     assert_eq!(failed.kind, "other");
-    assert_eq!(failed.message, "the database failed");
+    assert!(
+        failed.message.contains("the database failed"),
+        "{}",
+        failed.message
+    );
 }

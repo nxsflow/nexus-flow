@@ -16,6 +16,7 @@ mod pairing_requests;
 mod recovery_code;
 mod relay_pairing;
 pub mod release_notes;
+mod repository_spaces;
 #[cfg(not(target_arch = "wasm32"))]
 mod request_pairing;
 mod requests;
@@ -89,6 +90,9 @@ pub use nexus_flow_store::memory_pairing::{
     Requested as AccountPairingRequest, Waiting as AccountPairingWait,
 };
 pub use nexus_flow_store::memory_recovery::{RecoveryCode, RecoveryError};
+pub use nexus_flow_store::memory_repository::{
+    CreateError as RepositorySpaceError, Found as FoundRepositorySpaces,
+};
 pub use nexus_flow_store::memory_spaces::Listed as ListedSpace;
 pub use nexus_flow_store::origin::Origin as RepositoryOrigin;
 pub use nexus_flow_store::pairing_requests::{
