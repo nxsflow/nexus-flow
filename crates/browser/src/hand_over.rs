@@ -51,7 +51,7 @@ pub fn loopback_blocked(message: &str) -> Failure {
 }
 
 /// HMAC-SHA256 (RFC 2104) of `message` under `key`, a key of at most one block.
-fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
+pub(crate) fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
     let mut block = [0u8; 64];
     block[..key.len()].copy_from_slice(key);
     let pad = |byte: u8| block.map(|b| b ^ byte);

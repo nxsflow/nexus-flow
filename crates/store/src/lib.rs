@@ -26,6 +26,7 @@ pub mod memory;
 pub mod memory_exists;
 pub mod memory_pairing;
 pub mod memory_recovery;
+pub mod memory_repository;
 pub mod memory_spaces;
 pub mod migration;
 pub mod model;

@@ -35,7 +35,26 @@ impl Engine {
         U: Fn() -> UF + Send + Sync + 'static,
         UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
     {
-        let relay = TokenRelay::new(url, |_identity| async { Err(RelayError::Unavailable) });
+        Engine::open_browser_for_pairing_with(name, url, crate::engine::no_admission).await
+    }
+
+    /// Opens a new database `name` in this browser for pairing as
+    /// [`Engine::open_browser_for_pairing`] does, with `admission` as the function the SDK
+    /// fetches an admission with once the database is paired into the account, as
+    /// [`Engine::open_in_memory_with`] takes it (NXS-607).
+    #[cfg(target_arch = "wasm32")]
+    pub async fn open_browser_for_pairing_with<U, UF, A, AF>(
+        name: &str,
+        url: U,
+        admission: A,
+    ) -> Result<Self, Error>
+    where
+        U: Fn() -> UF + Send + Sync + 'static,
+        UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+        A: Fn(String) -> AF + Send + Sync + 'static,
+        AF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+    {
+        let relay = TokenRelay::new(url, admission);
         let opened = memory_pairing::open_browser(name, relay).await?;
         Ok(Engine { opened, data: None })
     }
@@ -51,6 +70,15 @@ impl Engine {
     #[cfg(target_arch = "wasm32")]
     pub async fn browser_database(name: &str) -> Result<Option<crate::DatabaseKind>, Error> {
         Ok(nexus_flow_store::memory_exists::exists_browser(name).await?)
+    }
+
+    /// Deletes the closed database `name` in this browser with its keys (NXS-607), as
+    /// `discardPairing` does once it closed a database that waits to be paired. A database an
+    /// engine of this process still holds open, or one with changes no relay confirmed, is refused
+    /// and nothing is deleted.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn delete_browser_database(name: &str) -> Result<(), Error> {
+        Ok(nexus_flow_store::memory_exists::delete_browser(name).await?)
     }
 
     /// Tells the relay that this engine's database, opened for pairing, waits for an answer from

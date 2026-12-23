@@ -4,7 +4,8 @@
 // identity, and refuses a wait for pairing for an identity that is no identity (NXS-535). It gives
 // the recovery code of the account it created, until the code is confirmed (NXS-572). A sync
 // of every space, without `spaceId` (NXS-551), reports its wait as a sync of one space does.
-// `exists` is there and rejects outside a worker (NXS-586). Node
+// `exists` is there and rejects outside a worker (NXS-586). It signs the account for a session,
+// and finds and creates the repository space of a session's project (NXS-607). Node
 // stands in for the worker: the in-memory open needs no OPFS and no relay. Usage: node crates/browser/smoke.mjs <package dir>
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -28,6 +29,46 @@ const held = types.match(/export interface HeldSpace \{([\s\S]*?)\n\}/)?.[1] ?? 
 for (const part of ["host", "org", "repo"]) {
   assert.match(held, new RegExp(`\\b${part}: string \\| null;`), `HeldSpace has ${part}`);
 }
+
+// The account, signed for a session (NXS-607): the vector of tests/session_account.rs, computed
+// apart from the package, comes out of the web package too, and a key that is none is refused.
+const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const signed = await pkg.signSessionAccount(KEY, {
+  identity: "ab".repeat(32),
+  member: "cd".repeat(32),
+  code: "WDJB-MJHT",
+});
+assert.deepEqual(signed, {
+  id: "6tm4oZJUZtouIeF1wTxFlQ",
+  sig: "WNQ2pTsiLwb46MGZlge2fvo2OfjaF4PCHAsSs4xCzsI",
+});
+const unsignedCode = await pkg.signSessionAccount(KEY, { identity: "ab".repeat(32), member: "cd".repeat(32), code: null });
+assert.equal(unsignedCode.sig, "FakqkwnERffBmLA16TLyisAwtx-3R-EqgIeOZ1ACMZM", "an absent code is signed empty");
+const noKey = await pkg
+  .signSessionAccount("AAECAw", { identity: "ab".repeat(32), member: "cd".repeat(32), code: null })
+  .then(() => null, (e) => e);
+assert.equal(noKey?.kind, "invalid", `a key that is none: ${JSON.stringify(noKey)}`);
+
+// The repository space of a session's project (NXS-607): a link's repository that does not hold is
+// refused before anything is read or created; the engine, a device of its own account, creates the
+// space and then finds it as its own. A second engine in memory, so the first holds no space.
+const projects = await pkg.openInMemory();
+const badOrigin = await projects
+  .findRepositorySpaces({ host: "localhost", org: "org", repo: "repo" })
+  .then(() => null, (e) => e);
+assert.equal(badOrigin?.kind, "origin-invalid", `a loopback host: ${JSON.stringify(badOrigin)}`);
+const project = await projects.createRepositorySpace({ host: "github.com", org: "Smoke", repo: "Project" });
+assert.equal(project.kind, "repository");
+assert.deepEqual([project.host, project.org, project.repo], ["github.com", "Smoke", "Project"]);
+const found = await projects.findRepositorySpaces({ host: "github.com", org: "smoke", repo: "project" });
+assert.deepEqual(found, { own: [{ ...project, tickets: 0, lastChange: null }], others: [] }, "found by the origin's key as its own, with its tickets");
+// The relay options take an admission function (NXS-607); anything else in its place is refused.
+const noAdmission = await projects
+  .sync({ relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t", admission: "not a function" })
+  .then(() => null, (e) => e);
+assert.equal(noAdmission?.kind, "other", "an admission that is no function is refused");
+assert.match(noAdmission?.message ?? "", /admission/, "the refusal names the admission");
+await projects.close();
 
 assert.equal(typeof pkg.openForPairing, "function", "the package opens a database for pairing");
 // `exists(name)` (NXS-586) looks at OPFS, which only a Dedicated Worker reaches: outside one it
