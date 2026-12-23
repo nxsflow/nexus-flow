@@ -5,13 +5,16 @@
 //! signSessionAccount(key: string, fields: { identity: string; member: string; code: string | null }): Promise<{ id: string; sig: string }>
 //! engine.findRepositorySpaces(origin: { host, org, repo }): Promise<{ own: HeldSpace[]; others: HeldSpace[] }>
 //! engine.createRepositorySpace(origin: { host, org, repo }): Promise<HeldSpace>
+//! discardPairing(engine: BrowserEngine): Promise<void>
 //! ```
 //!
 //! Both engine calls run on the browser's device database, a device of the person's account, and
 //! check the link's repository first: parts that do not cut into an origin, or a loopback host,
 //! reject with `origin-invalid`. `findRepositorySpaces` reads what the database holds, so the page
 //! calls `sync()` first. `createRepositorySpace` creates nothing where the only spaces of that
-//! origin are another account's (`space-of-other-account`). `addSession`, `pairingRequests` with
+//! origin are another account's (`space-of-other-account`). `discardPairing` ends a browser's own
+//! database that asked to be paired and was not: it withdraws the engine's open request, closes the
+//! engine, and deletes the database with its keys, so nothing is left behind. `addSession`, `pairingRequests` with
 //! a challenge and `addSessionByInvitation` are not here yet: they wait for NoCentralDB to add an
 //! agent into spaces at its pairing.
 
@@ -21,8 +24,13 @@ use js_sys::Promise;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
+use nexus_flow_facade::{Engine, Error, PairingError};
+use wasm_bindgen_futures::JsFuture;
+
 use super::{closed, field, js, rejected, BrowserEngine, RELAYS};
-use crate::{create_repository_space, find_repository_spaces, other, sign_session_account};
+use crate::{
+    create_repository_space, failure, find_repository_spaces, other, sign_session_account, Failure,
+};
 
 #[wasm_bindgen(typescript_custom_section)]
 const SESSION_TYPES: &str = r#"
@@ -145,4 +153,52 @@ impl BrowserEngine {
             Ok(js(&created))
         })
     }
+}
+
+/// Ends the browser's own database that asked to be paired and was not accepted (RFC 0012,
+/// "manufakt.io's constraints for the page", point 3): withdraws the engine's open request, so the
+/// account's devices stop showing it, closes the engine, and deletes the database with its keys.
+/// A database that is a device of an account, paired or the account's own, is never deleted: it
+/// rejects with `not-allowed`, and its engine stays open. A request that no longer waits is
+/// already gone; one the relay could not withdraw rejects as `withdraw()` does, and nothing is
+/// closed or deleted.
+#[wasm_bindgen(js_name = discardPairing, unchecked_return_type = "Promise<void>")]
+pub fn discard_pairing(engine: &BrowserEngine) -> Promise {
+    let inner = Rc::clone(&engine.inner);
+    future_to_promise(async move {
+        {
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            if engine.account_identity().is_some() {
+                return Err(rejected(Failure {
+                    kind: "not-allowed",
+                    message: "the database is a device of an account, which is never discarded"
+                        .to_owned(),
+                }));
+            }
+        }
+        let request = inner.request.borrow().clone();
+        if let Some(request) = request {
+            match request.withdraw().await {
+                Ok(()) | Err(PairingError::Expired) => {}
+                Err(e) => return Err(rejected(failure(&Error::RelayPairing(e)))),
+            }
+        }
+        inner.request.borrow_mut().take();
+        inner.engine.lock().await.take();
+        RELAYS.with(|r| r.borrow_mut().remove(&inner.id));
+        inner.listeners.borrow_mut().clear();
+        inner.codes.borrow_mut().clear();
+        // Calls of the page still running on the request end at the next turns of the event loop,
+        // and give the database back with it.
+        for _ in 0..8 {
+            let _ = JsFuture::from(Promise::resolve(&JsValue::UNDEFINED)).await;
+        }
+        if let Some(name) = &inner.name {
+            Engine::delete_browser_database(name)
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+        }
+        Ok(JsValue::UNDEFINED)
+    })
 }

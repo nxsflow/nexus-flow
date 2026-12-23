@@ -21,7 +21,7 @@
 //! the device that pairs or is paired.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use js_sys::{Array, Promise};
 use nexus_flow_facade::{
@@ -214,10 +214,10 @@ impl BrowserEngine {
                 .request_account_pairing(&identity)
                 .await
                 .map_err(|e| rejected(failure(&e)))?;
-            Ok(PairingRequest {
-                request: Rc::new(request),
-            }
-            .into())
+            let request = Rc::new(request);
+            let weak = Rc::downgrade(&request);
+            inner.request.borrow_mut().replace(request);
+            Ok(PairingRequest { request: weak }.into())
         })
     }
 
@@ -299,10 +299,12 @@ impl PairingWait {
     }
 }
 
-/// A database's open request to an account, by two typed words, from `requestPairing`.
+/// A database's open request to an account, by two typed words, from `requestPairing`. It reaches
+/// the request only weakly: the engine holds it, so `close()` and `discardPairing` end it with the
+/// database, and its calls then reject with `other`.
 #[wasm_bindgen]
 pub struct PairingRequest {
-    request: Rc<AccountPairingRequest>,
+    request: Weak<AccountPairingRequest>,
 }
 
 #[wasm_bindgen]
@@ -311,7 +313,10 @@ impl PairingRequest {
     /// person types the two a device of the account asks for.
     #[wasm_bindgen(getter, unchecked_return_type = "string[]")]
     pub fn words(&self) -> Array {
-        self.request
+        let Some(request) = self.request.upgrade() else {
+            return Array::new();
+        };
+        request
             .words()
             .iter()
             .map(|w| JsValue::from_str(w))
@@ -322,13 +327,19 @@ impl PairingRequest {
     /// shows it.
     #[wasm_bindgen(getter)]
     pub fn fingerprint(&self) -> String {
-        self.request.fingerprint().to_owned()
+        self.request
+            .upgrade()
+            .map(|r| r.fingerprint().to_owned())
+            .unwrap_or_default()
     }
 
     /// When the relay lets the request lapse: 10 minutes after it took it.
     #[wasm_bindgen(getter)]
     pub fn until(&self) -> String {
-        self.request.until().to_owned()
+        self.request
+            .upgrade()
+            .map(|r| r.until().to_owned())
+            .unwrap_or_default()
     }
 
     /// Resolves once a device of the account accepted, and the database is a device of that
@@ -336,8 +347,9 @@ impl PairingRequest {
     /// request lapsed or was withdrawn.
     #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
     pub fn completed(&self) -> Promise {
-        let request = Rc::clone(&self.request);
+        let request = self.request.upgrade();
         future_to_promise(async move {
+            let request = request.ok_or_else(closed)?;
             request
                 .completed()
                 .await
@@ -350,8 +362,9 @@ impl PairingRequest {
     /// `completed()` rejects with `pairing-expired`.
     #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
     pub fn withdraw(&self) -> Promise {
-        let request = Rc::clone(&self.request);
+        let request = self.request.upgrade();
         future_to_promise(async move {
+            let request = request.ok_or_else(closed)?;
             request
                 .withdraw()
                 .await

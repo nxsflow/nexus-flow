@@ -53,6 +53,15 @@ impl Engine {
         Ok(nexus_flow_store::memory_exists::exists_browser(name).await?)
     }
 
+    /// Deletes the closed database `name` in this browser with its keys (NXS-607), as
+    /// `discardPairing` does once it closed a database that waits to be paired. A database an
+    /// engine of this process still holds open, or one with changes no relay confirmed, is refused
+    /// and nothing is deleted.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn delete_browser_database(name: &str) -> Result<(), Error> {
+        Ok(nexus_flow_store::memory_exists::delete_browser(name).await?)
+    }
+
     /// Tells the relay that this engine's database, opened for pairing, waits for an answer from
     /// the account `identity`, 64 hex digits, and returns the wait: [`Waiting::completed`]
     /// resolves once a device of the account paired it, [`Waiting::withdraw`] ends it at once.

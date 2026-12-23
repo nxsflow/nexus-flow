@@ -52,3 +52,13 @@ pub async fn exists(place: Place<'_>) -> Result<Option<DatabaseKind>, InitError>
 pub async fn exists_browser(name: &str) -> Result<Option<DatabaseKind>, InitError> {
     exists(Place::Browser(name)).await
 }
+
+/// Deletes the closed database `name` in this browser with its keys (NXS-607; RFC 0012,
+/// "manufakt.io's constraints for the page", point 3): its file on OPFS and its key records in
+/// IndexedDB, through the SDK's delete. A database that holds changes no relay confirmed, or that
+/// an engine of this worker still holds open, is refused and nothing is deleted; one that does not
+/// exist is deleted as far as anything is left of it.
+#[cfg(target_arch = "wasm32")]
+pub async fn delete_browser(name: &str) -> Result<(), InitError> {
+    Ok(nocentraldb::delete_browser_database(name).await?)
+}

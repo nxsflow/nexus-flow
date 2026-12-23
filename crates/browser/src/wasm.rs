@@ -22,6 +22,7 @@
 //! engine.createRepositorySpace({ host, org, repo }): Promise<HeldSpace>
 //! engine.close(): Promise<void>
 //! signSessionAccount(key, { identity, member, code }): Promise<{ id: string; sig: string }>
+//! discardPairing(engine): Promise<void>
 //! ```
 //!
 //! A promise rejects with `{ kind, message }`, `kind` one of `pairing-refused`, `relay`,
@@ -218,6 +219,11 @@ struct Inner {
     /// The recovery codes `recoveryCode` gave, which hold the database open: the page's objects
     /// reach them only weakly, so `close()` drops them with the database (NXS-572).
     codes: RefCell<Vec<Rc<RecoveryCode>>>,
+    /// The database's name in this browser; `None` for one in memory.
+    name: Option<String>,
+    /// The open request `requestPairing` gave, which holds the database open: the page's object
+    /// reaches it only weakly, so `close()` and `discardPairing` drop it with the database.
+    request: RefCell<Option<Rc<nexus_flow_facade::AccountPairingRequest>>>,
 }
 
 impl Inner {
@@ -487,7 +493,7 @@ fn next_id() -> u32 {
 }
 
 /// The binding of the engine `engine`, opened as number `id`.
-async fn bound(id: u32, engine: Engine) -> BrowserEngine {
+async fn bound(id: u32, engine: Engine, name: Option<String>) -> BrowserEngine {
     let invited = engine.invitation().await;
     BrowserEngine {
         inner: Rc::new(Inner {
@@ -498,6 +504,8 @@ async fn bound(id: u32, engine: Engine) -> BrowserEngine {
             listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(0),
             codes: RefCell::new(Vec::new()),
+            name,
+            request: RefCell::new(None),
         }),
     }
 }
@@ -509,7 +517,7 @@ pub async fn open_in_memory() -> Result<BrowserEngine, JsValue> {
     let engine = Engine::open_in_memory(move || url_of(id))
         .await
         .map_err(|e| rejected(failure(&e)))?;
-    Ok(bound(id, engine).await)
+    Ok(bound(id, engine, None).await)
 }
 
 /// Opens the member database `name` in this browser (NXS-522): on OPFS, with its keys in
@@ -525,7 +533,7 @@ pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
     let engine = Engine::open_browser(&name, move || url_of(id))
         .await
         .map_err(|e| rejected(failure(&e)))?;
-    Ok(bound(id, engine).await)
+    Ok(bound(id, engine, Some(name)).await)
 }
 
 /// Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
@@ -541,7 +549,7 @@ pub async fn open_for_pairing(name: String) -> Result<BrowserEngine, JsValue> {
     let engine = Engine::open_browser_for_pairing(&name, move || url_of(id))
         .await
         .map_err(|e| rejected(failure(&e)))?;
-    Ok(bound(id, engine).await)
+    Ok(bound(id, engine, Some(name)).await)
 }
 
 /// What this browser holds under the name `name` (NXS-586), so that a page chooses its opener
@@ -677,6 +685,7 @@ impl BrowserEngine {
             RELAYS.with(|r| r.borrow_mut().remove(&inner.id));
             inner.listeners.borrow_mut().clear();
             inner.codes.borrow_mut().clear();
+            inner.request.borrow_mut().take();
             Ok(JsValue::UNDEFINED)
         })
     }
