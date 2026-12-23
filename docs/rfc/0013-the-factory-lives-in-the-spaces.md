@@ -27,7 +27,7 @@ What the owner, the agents and manufakt.io need:
 - **A default factory for any repository.** Nothing of nexus-flow's own way of working may be in it (GENESIS.md, "Every default belongs to the team").
 - **One command that loads a session's whole context, within a budget.** That command is `nxs prime`: the guide to `nxs`, the role, the factory, CONFIG, the goals, GENESIS, the work and the rules in force (GENESIS.md, "Decisions and rules").
 - **Changes stay as reviewable and traceable as a pull request.** Every change records who proposed it, who accepted it, why, and what changed (principle 4).
-- **A switch that does not stop this factory.** pm, the coordinator and the coders read `factory/` today.
+- **A switch that does not stop this factory.** pm, the coordinator and the coders read `factory/` today. The coordinator ends with the switch: its duties go to `nxs` (see "The coordinator's duties go to `nxs`").
 
 Out of scope, each covered elsewhere:
 
@@ -57,7 +57,7 @@ NoCentralDB grants reader, writer and admin per space, never per collection (NoC
 A factory space is a NoCentralDB space of a new kind, `factory`, written into its kind marker when it is created (RFC 0001, "The model"; `SpaceKind` gains `Factory`). It belongs to exactly one other space:
 
 - **The repository's factory space** belongs to a repository space. It holds that repository's FACTORY, CONFIG, roles, GENESIS, daily note template and merge gate rules.
-- **The coordination's factory space** belongs to a coordination space. It holds the rules of roles that act across the group, such as the coordinator, and a FACTORY and CONFIG for the group if the owner writes them. Nothing else.
+- **The coordination's factory space** belongs to a coordination space. It holds a FACTORY and CONFIG for the group if the owner writes them, and the rules `nxs` reads for the work across the group, such as those of the owner's board (see "The coordinator's duties go to `nxs`"). Nothing else.
 
 The storage crate accepts the collections of this RFC only in a factory space, and refuses them elsewhere with `not_a_factory_space`. It refuses every other module's collection in a factory space with the code the space kind gives (`not_a_repository_space`, `not_a_coordination_space`). The only exceptions are `spaceMember` and the kind marker.
 
@@ -79,7 +79,7 @@ The record is written once, by the device that creates the factory space. It is 
 
 A space created before this RFC gets its factory space on the first `nxs sync` of a device of the person's account that holds the space as admin, as an existing space received its origin. It costs one space per repository and one per coordination, once, within the person's monthly allowance of spaces (RFC 0001, "Roles in a space").
 
-*Not taken:* one factory space per coordination group, holding every repository's rules. It saves a space per repository. But every developer who may change one repository's CONFIG could then change every repository's, and a repository that leaves the group would have to take its rules out of a space it no longer belongs to. This is open question 1.
+*Not taken:* one factory space per coordination group, holding every repository's rules. It saves a space per repository. But every developer who may change one repository's CONFIG could then change every repository's, and a repository that leaves the group would have to take its rules out of a space it no longer belongs to. Decided by the owner on 2026-12-23 (see "Decisions").
 
 ### Members and roles in the factory space
 
@@ -95,7 +95,7 @@ A space created before this RFC gets its factory space on the first `nxs sync` o
 
 These roles carry the guarantee that no agent rewrites its own rules. NoCentralDB refuses a change by a member without write rights, whatever client it uses. pm is an `agent` and reads its rules without being able to change them. A role session is a `subAgent` of pm and is not a member: pm, as a reader, cannot add members. The session reads copies that pm hands it (see "How a role session reads its rules"). The device that adds pm adds it as a reader of both factory spaces, in the same step in which it adds pm to the repository space and the coordination space (RFC 0001, "Starting pm", step 4). It writes pm's `spaceMember` record there too. A device of the account that pairs later gets its role in the factory spaces as in every other space (NXS-552), since the factory space is a space of nexus-flow's model.
 
-`ci` is a frame role, like `owner` and `app`, and names no role file. It is held by a member of kind `device`, created for the merge gate's workflow by an owner's device with `nxs member add --role ci`, as a reader of the repository's factory space only (see "The merge gate's rules"). It is open question 3.
+`ci` is a frame role, like `owner` and `app`, and names no role file. It is held by a member of kind `device`, created for the merge gate's workflow by an owner's device with `nxs member add --role ci`, as a reader of the repository's factory space only (see "The merge gate's rules"; decided by the owner on 2026-12-23).
 
 ### Where each part goes
 
@@ -104,7 +104,7 @@ These roles carry the guarantee that no agent rewrites its own rules. NoCentralD
 | `FACTORY.md` | the repository's factory space | `factoryText`, `part: "factory"` | people |
 | `CONFIG.md` | the repository's factory space | `factoryText`, `part: "config"` | people |
 | `roles/pm.md`, `roles/coder.md`, a team's own roles | the repository's factory space | `factoryRole` | people |
-| `roles/coordinator.md` | the coordination's factory space | `factoryRole` | people |
+| `roles/coordinator.md` | nowhere: the coordinator ends, and `nxs` takes over its duties | none | none |
 | `GENESIS.md` | the repository's factory space | `genesisText` (RFC 0004), moved | people |
 | `genesis-guide.md` | not stored: the shipped guide, printed by `nxs genesis guide` | none | none |
 | `status-note.md` | the repository's factory space | `factoryText`, `part: "status-note"` | people |
@@ -123,7 +123,7 @@ These roles carry the guarantee that no agent rewrites its own rules. NoCentralD
 - the one line in `AGENTS.md` that asks every session to run `nxs prime` (NXS-326), and `@AGENTS.md` in `CLAUDE.md`;
 - the forge's own files: the merge gate's workflow, CODEOWNERS for the paths that remain, and the rulesets.
 
-A person who reads the repository on GitHub without `nxs` sees no rules. That follows the owner's reasoning of 2026-12-17: such a person sees no tickets or decisions either. `nxs factory export <dir>` writes every part as Markdown into a directory for a person who wants files on their own machine. `nxs` never reads that directory back. *Not taken:* a generated read-only copy committed to the repository. It would be a second copy that drifts, and the owner asked for nothing to stay. This is open question 6.
+A person who reads the repository on GitHub without `nxs` sees no rules. That follows the owner's reasoning of 2026-12-17: such a person sees no tickets or decisions either. `nxs factory export <dir>` writes every part as Markdown into a directory for a person who wants files on their own machine. `nxs` never reads that directory back. *Not taken:* a generated read-only copy committed to the repository. It would be a second copy that drifts, and the owner asked for nothing to stay (decided by the owner on 2026-12-23).
 
 **The decision log stays in the repository space,** where RFC 0003 put it. A decision is a record of the work, append-only by the storage crate's write-once guard, and agents write it, so it needs no factory space. A decision about a coordination goal is recorded in the repository space of the pm that records it, with the goal as its subject (RFC 0003, "`decisionsSubject`"). *Not taken:* a decision log in the coordination space, which RFC 0003 does not design. No reader needs one yet, and pms already read each other's goals there.
 
@@ -236,7 +236,7 @@ A role session is not a member of the factory space. pm cannot add one, and maki
 
 pm writes the four copies when it creates a role's ad-hoc space. Whenever its watch sees a new version of a copied text, it writes a new copy (`nxs factory copies --refresh`, which every pm tick runs). A copy is an object of its own per version, and readers take the newest by `copiedAt`. A session that asks `nxs factory show genesis` reads the copy. The merge gate's rules and the daily note template are not copied, since only pm and the gate read them.
 
-**The limit this leaves.** pm writes the copies, so a pm could hand its sessions altered rules. That is the trust a session already gives pm, which writes its ticket and chooses its work. No agent can change the rules it is itself bound by: pm reads its own from the factory space. A person's device is admin of every ad-hoc space (NXS-464) and can check that the copies match: `nxs factory copies --check` compares every copy's body with the factory space's text at the copy's version and lists each difference. *Not taken:* each session as a reader of the factory space, added by a device. A device is not always running when pm starts a session, and the session would read the rules of every role. This is open question 8.
+**The limit this leaves.** pm writes the copies, so a pm could hand its sessions altered rules. That is the trust a session already gives pm, which writes its ticket and chooses its work. No agent can change the rules it is itself bound by: pm reads its own from the factory space. A person's device is admin of every ad-hoc space (NXS-464) and can check that the copies match: `nxs factory copies --check` compares every copy's body with the factory space's text at the copy's version and lists each difference. *Not taken:* each session as a reader of the factory space, added by a device. A device is not always running when pm starts a session, and the session would read the rules of every role (decided by the owner on 2026-12-23).
 
 ### Goals
 
@@ -260,7 +260,7 @@ The contributors are objects of their own, because NoCentralDB has no field of m
 
 A reader follows `movedTo` when it resolves a ticket's goal (RFC 0005, "A ticket serves a goal"), so no ticket needs rewriting. Any member that may add a goal may move one, agents included, since a move does not change what is in focus. The coordination goal arrives in focus only if the repository goal was in focus, and keeps its order there among the coordination's goals by its rank. A person may reorder it afterwards. **There is no move back.** `nxs` offers no command that moves a coordination goal to a repository, and refuses a write that sets `movedTo` on a coordination goal or `movedFrom` on a repository goal, with `goal_move_is_one_way`. A coordination goal that turns out to need only one repository stays in the coordination, with that repository as its only contributor.
 
-**Who changes a goal.** RFC 0005's rule holds in both kinds of space: only a person sets a status other than `proposed` and moves a goal in the order. This RFC adds that only a person edits the title, description or `reachedWhen` of a goal that is not `proposed`. A goal is what pm reports against, and the owner set it (NXS-302). *Not taken:* goals in the factory space, where NoCentralDB would enforce the rule. pms add proposed goals and move goals, which the owner wants, and the factory space has no agent writer. This is open question 2.
+**Who changes a goal.** RFC 0005's rule holds in both kinds of space: only a person sets a status other than `proposed` and moves a goal in the order. This RFC adds that only a person edits the title, description or `reachedWhen` of a goal that is not `proposed`. A goal is what pm reports against, and the owner set it (NXS-302). *Not taken:* goals in the factory space, where NoCentralDB would enforce the rule. pms add proposed goals and move goals, which the owner wants, and the factory space has no agent writer (decided by the owner on 2026-12-23).
 
 **A coder's goals.** A role session is a writer of its repository space, so it reads the repository's goals. It still sees a coordination goal only as the reference on its ticket (NEX-38).
 
@@ -286,7 +286,7 @@ The defaults `nxs` installs are the least a factory needs to run, and nothing of
 | RFCs in `docs/rfc/`, decided by the owner | CONFIG "Designs", roles | this space's CONFIG | no design process; a team adds one |
 | The `Role:` and `Claude-Session:` commit trailers and the check that enforces them | FACTORY, coder role | this space's FACTORY | commits name the ticket; a team may add a trailer rule |
 | The daily note: Claude Docs, German, 06:00 Europe/Berlin, the sections Ziele, Wie automatisch die Kette lief, Was ein Entwickler jetzt kann | FACTORY, CONFIG, pm role | this space's status-note template and CONFIG | the status note of RFC 0007, by `nxs status`, at 06:00 in the coordination's time zone |
-| The coordinator, the owner's queue and merge cards in German | `roles/coordinator.md`, FACTORY, pm role | the coordination's factory space, as the role `coordinator`; pm's part stays in this pm role | not shipped |
+| The coordinator, the owner's queue and merge cards in German | `roles/coordinator.md`, FACTORY, CONFIG, pm role | gone: the coordinator ends, `nxs` takes over its duties (see "The coordinator's duties go to `nxs`"); the values it applies, such as the owner's working windows, go to this space's CONFIG or to the board's rules | the board's defaults, once the follow-up designs them |
 | manufakt.io's stages and relays | GOALS, pm role | this space's CONFIG | the relay `nxs sync` chose |
 | Lanes 2 and expedite 1, chosen for a usage limit | CONFIG | this space's CONFIG | lanes 2, expedite 1, as values to change |
 | `cargo xtask decisions` and `factory/decisions/` | DECISIONS.md, every role | gone: `nxs decision` | `nxs decision` and `nxs prime` |
@@ -382,7 +382,7 @@ The guide, the role, FACTORY and CONFIG are never lowered: they are the rules a 
 | `nxs factory accept <proposal>`, `nxs factory decline <proposal> --why <text>`, `nxs factory withdraw <proposal>` | As in "Changing a rule"; `withdraw` by the proposer only | a person; the proposer |
 | `nxs factory edit <target> --file <path> --why <text> [--ticket <key>]` | A direct change by a person | a person |
 | `nxs factory install [--update]` | As in "Installing the shipped defaults" | a person |
-| `nxs factory import [--base <ref>] [--check]` | Reads `factory/` from the base branch into the spaces (see "Migration") | an owner's device |
+| `nxs factory import [--base <ref>] [--check] [--skip <path> …]` | Reads `factory/` from the base branch into the spaces (see "Migration") | an owner's device |
 | `nxs factory export <dir>` | Writes every part as Markdown into a directory, never read back | every reader |
 | `nxs factory copies [--refresh \| --check]` | Lists the copies in the role spaces, writes new ones, or compares them with the source | pm; a person for `--check` |
 | `nxs genesis create`, `nxs genesis show`, `nxs genesis guide` | Creates GENESIS from the template in the factory space; prints it; prints the shipped guide | a person; every reader; anyone |
@@ -410,7 +410,24 @@ Every read takes the space from the open engine's repository space and its `spac
 
 ### The merge gate's rules
 
-The merge gate (RFC 0010) reads the rules from the commit the base branch points at today, so a pull request cannot loosen the rules that judge it. After the switch, the rules are not in any commit. They are in the factory space, and a pull request cannot touch them at all. The gate's decide step reads them through the CI member `ci`, a reader of the repository's factory space. Its key is a secret of the workflow: it can read the rules and nothing else, and it writes nothing. `nxs merge-gate rules` and `decide` take `--factory-space` instead of `--base` for the rules. They record the `version` of each text they read in their report, where `base` recorded the commit. CODEOWNERS and the changed paths are still read from the base commit, since they are the forge's. *Not taken:* keeping the rules in git under `.github/merge-gate/`. That needs no key in CI, but it leaves part of the factory in the repository, which the owner ruled out on 2026-12-23. This is open question 3.
+The merge gate (RFC 0010) reads the rules from the commit the base branch points at today, so a pull request cannot loosen the rules that judge it. After the switch, the rules are not in any commit. They are in the factory space, and a pull request cannot touch them at all. The gate's decide step reads them through the CI member `ci`, a reader of the repository's factory space. Its key is a secret of the workflow: it can read the rules and nothing else, and it writes nothing. `nxs merge-gate rules` and `decide` take `--factory-space` instead of `--base` for the rules. They record the `version` of each text they read in their report, where `base` recorded the commit. CODEOWNERS and the changed paths are still read from the base commit, since they are the forge's. *Not taken:* keeping the rules in git under `.github/merge-gate/`. That needs no key in CI, but it leaves part of the factory in the repository, which the owner ruled out on 2026-12-23 (decided by the owner on 2026-12-23, see "Decisions").
+
+### The coordinator's duties go to `nxs`
+
+The coordinator ends (decided by the owner on 2026-12-23: "den Koordinator wird es nicht mehr geben, weil er durch nxs deterministisch umgesetzt wird"). There is no coordinator role in any factory space, no member and no shipped text for it. What it did by judgement today, `nxs` does by rule. These are its duties, from `factory/roles/coordinator.md`, FACTORY, CONFIG and pm's role:
+
+- **The owner's board.** One view of everything that waits for the owner: decision cards (needs-owner questions) and merge cards (a PR or a stack's top with its head), ranked by the goal each serves, in the goals' order (NXS-495), and timed to the owner's working windows.
+- **One Rust PR at a time on the merge lane.** Of the merge cards that touch code, only one is on the board at a time, so two cards never conflict.
+- **The expedite lane.** A change to the goals or to the factory's rules jumps the merge lane.
+- **A card is checked before it is shown.** The head pm named is the PR's head, it has no conflict with the base branch or with another card, and CI is green on that head (on the top head, for a stack). A card that fails a check is not shown, and pm is told why.
+- **A card is pulled when a new run starts.** A push or a new CI run on a card's PR takes the card off the board until the checks pass again on the new head.
+- **Closing the loop.** When the owner merges or answers, the card goes, and pm learns of it from the record, not from a message.
+
+**This RFC does not design that mechanism.** A follow-up RFC does, under G2: the board's records, the commands, how `nxs` learns the forge's state without the network on the read path (GENESIS.md, principle 3; the merge gate's way of taking the forge's state as input, RFC 0010, is the model), and manufakt.io's view of the board. This RFC assumes three things of it:
+
+- **Its rules live in the factory spaces, in a part `nxs` reads.** The lanes (one code PR at a time, which paths are code, which changes take the expedite lane) and the owner's working windows are values a command must apply the same way every time, so they are not prose in CONFIG. RFC 0006 keeps CONFIG free of values a script reads, and this RFC keeps that rule. The follow-up adds a machine-read part to `factoryText`, as `merge-gate-rules` is: the repository's in the repository's factory space, and the group's board, which ranks cards across repositories by the coordination's goals, in the coordination's factory space. Only people write it, like every rule. CONFIG names the part in a line, for people.
+- **pm writes cards and never shows or hides them.** pm proposes a card, and `nxs` decides by rule whether it is on the board. No agent can then reorder the owner's queue.
+- **Until it lands, nothing breaks.** The coordinator's session keeps running from its own session instructions, which `nxs factory export` gives it once before the switch, and pm keeps sending it cards. The switch imports no coordinator role. When the follow-up's board runs, the coordinator's session is ended.
 
 ### What nexus-flow needs from NoCentralDB
 
@@ -498,7 +515,7 @@ GENESIS.md reserves these for the owner:
 `nxs factory import`, run on an owner's device in a checkout, reads `factory/` from the base branch, never the working tree. It writes:
 
 - `FACTORY.md`, `CONFIG.md`, `status-note.md` and the merge gate's rules, schema and prompt into `factoryText`;
-- each `roles/*.md` into `factoryRole`, its front matter's `prime` into the field and the rest into the body, except `coordinator.md` and any role named with `--coordination-role`, which go to the coordination's factory space;
+- each `roles/*.md` into `factoryRole`, its front matter's `prime` into the field and the rest into the body, except a file named with `--skip <path>`, which is reported as `skipped`;
 - `GENESIS.md` into the factory space's `genesisText`, taking the body of the repository space's copy when it matches the file, so its history stays;
 - each `decisions/*.md` into the decision log, as `nxs migrate` reads decision files (NXS-184), skipping one already in the space by its file name;
 - a `factoryChange` of source `import` for each text, naming the commit it was read from.
@@ -514,7 +531,7 @@ pm, the coordinator and the coders read `factory/` today, and this factory must 
 1. **Build and release.** Everything in this RFC ships in a beta, with `nxs prime` falling back to the files while the factory space holds no FACTORY. Nothing changes for this factory.
 2. **Rehearse in watch-bundestag**, G2's test environment. Its owner's device runs `nxs factory import`, its pm switches to `nxs prime` (step 4 there), and its findings come back here, as G2 already plans. watch-bundestag's factory uses `factory/roles` (G3) and has no coordinator, so it is the smaller case.
 3. **Prepare this repository.** Preconditions, each its own ticket:
-   - this factory's cloud sessions run `nxs`, signed in through RFC 0011, which needs the owner to lift the rule that `nxs` is not installed here (open question 4);
+   - this factory's cloud sessions run `nxs`, signed in through RFC 0011, which the owner allowed on 2026-12-23 (see "Decisions"), so the rule in AGENTS.md that `nxs` is not installed here is lifted with this step;
    - the repository space and the coordination space sync through manufakt.io's relay;
    - the decisions written as files are imported, and `cargo xtask decisions` and `nxs decision list --current` print the same index;
    - the goals are in the spaces (NXS-428).
@@ -524,7 +541,7 @@ pm, the coordinator and the coders read `factory/` today, and this factory must 
    - removes `factory/` from CODEOWNERS;
    - removes the cloud block's file instructions from the environment's setup;
    - adds a CI step that refuses any new path under `factory/`.
-   Its CI runs `nxs factory import --check` against its base, so the space provably holds what the files held at the moment they go. From the merge on, the factory space is the truth. pm is restarted and reads its rules with `nxs prime`, then refreshes the coders' copies. Each running coder is told to run `nxs prime` after its next compaction. The coordinator gets its role from the coordination's factory space through the owner. A decision a lane still has as a file in an open pull request is recorded with `nxs decision add` instead.
+   Its CI runs `nxs factory import --check` against its base, so the space provably holds what the files held at the moment they go. From the merge on, the factory space is the truth. pm is restarted and reads its rules with `nxs prime`, then refreshes the coders' copies. Each running coder is told to run `nxs prime` after its next compaction. The import runs with `--skip roles/coordinator.md`: the coordinator's role is not imported. A decision a lane still has as a file in an open pull request is recorded with `nxs decision add` instead.
 
 The texts the switch imports are this repository's texts as they are, with Linear and the rest. They become this space's own content, and the table in "The default factory holds for any repository" is the list of what stays specific. Moving the tickets off Linear is G2's other half and not part of this switch.
 
@@ -540,18 +557,23 @@ Their next `nxs sync` on an owner's device creates the factory space and install
 
 ## Open questions
 
-1. **One factory space per repository, or one per coordination group?** Per repository (this draft): a repository's rules belong to its people, and a repository that leaves a group takes them along. It costs a space per repository. Per group: one space fewer per repository, but anyone who may change one repository's CONFIG can change all of them, and leaving a group needs a move. *Recommendation:* per repository, plus one per coordination for the coordination's own roles.
-2. **Goals stay in the writable spaces with the person rule in `nxs`, or move to the factory space?** In the writable spaces (this draft): pms add proposed goals and move goals, as the owner decided on 2026-12-17, and a coordination goal names repositories of the group. The cost is that, until R6, a member using another client can change a goal's status. In the factory space, NoCentralDB would guard them, but no agent could propose or move a goal. *Recommendation:* the writable spaces, and a reader that ignores an agent's status change once R6 lands.
-3. **The merge gate's rules: in the factory space, read by a CI reader member, or in git under `.github/merge-gate/`?** The factory space (this draft) follows "nothing of the factory stays" and lets manufakt.io show the rules, but the workflow holds a reader's key. Git needs no key, but keeps a part of the factory in the repository under CODEOWNERS. *Recommendation:* the factory space with a reader-only `ci` member.
-4. **May this factory's cloud sessions install and run `nxs`?** AGENTS.md forbids it today. The switch needs it, with sessions signed in through RFC 0011. *Recommendation:* yes, from step 3 of the switch, once a session's sign-in works in the cloud.
-5. **The default budget of `nxs prime`.** 64 KiB (this draft) holds the shipped factory whole and leaves room for the decisions. 32 KiB forces outlines sooner, and 128 KiB costs every session more. *Recommendation:* 64 KiB, with this repository's pm role setting its own.
-6. **Does anything stay readable in the repository?** Nothing (this draft), as the owner said on 2026-12-23. A generated read-only export in the repository would serve people on GitHub, but it drifts and is a second copy. *Recommendation:* nothing, with `nxs factory export` for a local copy.
-7. **The coordinator: a role text only, or a member?** This draft stores its role in the coordination's factory space, and the coordinator keeps getting it through the owner's session instructions. As a member, a reader of the coordination's factory space, it would run `nxs prime` itself. *Recommendation:* the role text now, and a member once the coordinator runs `nxs`.
-8. **How a role session reads its rules: copies written by pm, or as a reader of the factory space added by a device?** Copies (this draft): no device needs to be running, and a session reads only its own role. As a reader, the session reads the truth directly, but a device must add every session and the session reads every role. *Recommendation:* copies, with `nxs factory copies --check` for the owner.
-9. **The number.** This draft takes 0013, the next free number, since the ticket names none (NEX-5). *Recommendation:* keep 0013.
+None. The owner answered all nine questions of the draft on 2026-12-23 in NXS-561, and the answers are written into the text above and listed under "Decisions".
 
 ## Decisions
+
+The owner answered the draft's nine open questions on 2026-12-23 at 12:45 UTC in NXS-561, verbatim: "Ich stimme allen Empfehlungen zu. Nur bei 7 gibt es eine Änderung: den Koordinator wird es nicht mehr geben, weil er durch nxs deterministisch umgesetzt wird." ("I agree with every recommendation. Only 7 changes: there will be no coordinator any more, because nxs carries it out deterministically.")
+
+- **One factory space per repository, plus one per coordination** ("The factory space"). Decided by the owner, 2026-12-23. Why: a repository's rules belong to its people, and a repository that leaves a group takes them along. *Not taken:* one factory space per coordination group, which saves a space per repository, but lets anyone who may change one repository's CONFIG change all of them, and needs a move when a repository leaves.
+- **Goals stay in the writable spaces, guarded by `nxs`'s person rule** ("Goals"). Decided by the owner, 2026-12-23. Why: pms add proposed goals and move goals to the coordination, as the owner decided on 2026-12-17, and once R6 lands readers ignore a status or rank an agent signed. *Not taken:* goals in the factory space, where NoCentralDB would guard them but no agent could propose or move one.
+- **The merge gate's rules live in the factory space, read by a reader-only CI member `ci`** ("The merge gate's rules"). Decided by the owner, 2026-12-23. Why: nothing of the factory stays in the repository, and manufakt.io can show the rules. *Not taken:* the rules in git under `.github/merge-gate/`, which needs no key in CI but keeps part of the factory in the repository.
+- **This factory's cloud sessions install and run `nxs`, from step 3 of the switch** ("The order of the switch for this repository"). Decided by the owner, 2026-12-23. Why: the switch needs sessions that read their rules from the spaces, signed in through RFC 0011. *Not taken:* keeping `nxs` out of the cloud sessions, which leaves the factory on files.
+- **`nxs prime`'s default budget is 64 KiB, set per role with `budget`** ("`nxs prime`"). Decided by the owner, 2026-12-23. Why: it holds the shipped factory whole and leaves room for the decisions. *Not taken:* 32 KiB, which forces outlines sooner; 128 KiB, which costs every session more.
+- **Nothing of the factory stays readable in the repository** ("Where each part goes"). Decided by the owner, 2026-12-23. Why: the owner asked for nothing to stay, and a second copy drifts; `nxs factory export` gives a local copy. *Not taken:* a generated read-only export committed to the repository.
+- **There is no coordinator; `nxs` carries out its duties by rule** ("The coordinator's duties go to `nxs`"). Decided by the owner, 2026-12-23, departing from the draft's recommendation. Why: what the coordinator did by judgement (the owner's board, the merge lane, the expedite lane, the checks before a card is shown) is deterministic, so `nxs` does it, designed in a follow-up RFC. *Not taken:* the coordinator's role text in the coordination's factory space, and the coordinator as a reader member running `nxs prime`, which the draft recommended.
+- **A role session reads its rules as copies pm writes into its role's ad-hoc space** ("How a role session reads its rules"). Decided by the owner, 2026-12-23. Why: no device needs to be running when pm starts a session, and a session reads only its own role; `nxs factory copies --check` lets the owner check them. *Not taken:* each session as a reader of the factory space, added by a device.
+- **The RFC's number is 0013** (the heading). Decided by the owner, 2026-12-23. Why: the next free number, and the ticket named none (NEX-5).
 
 ## History
 
 - 2026-12-23: published as a draft in #587.
+- 2026-12-23: the owner's answers to the nine open questions written into the text and under "Decisions" (NXS-561): every recommendation taken except question 7, where the coordinator ends and `nxs` takes over its duties, in #587.
