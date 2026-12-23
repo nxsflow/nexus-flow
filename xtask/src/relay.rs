@@ -20,6 +20,7 @@ pub const PROTOCOLS: &[(&str, u64)] = &[
     ("0.6.0-beta.2", 1),
     ("0.6.0-beta.3", 1),
     ("0.6.0-beta.4", 1),
+    ("0.7.0-alpha.15", 1),
 ];
 
 /// The relay a release needs.
@@ -39,8 +40,10 @@ pub fn from_lock(lock: &str) -> Result<Relay> {
         .into_iter()
         .flat_map(|packages| packages.iter())
         .filter(|p| p.get("name").and_then(|n| n.as_str()) == Some("ncdb-relay"))
-        .filter(|p| p.contains_key("source"))
-        .filter_map(|p| p.get("version").and_then(|v| v.as_str()))
+        .filter_map(|p| {
+            let source = p.get("source").and_then(|s| s.as_str())?;
+            tag_of(source).or_else(|| p.get("version").and_then(|v| v.as_str()))
+        })
         .collect();
     let version = match versions.as_slice() {
         [] => bail!("Cargo.lock pins no ncdb-relay"),
@@ -64,6 +67,13 @@ pub fn from_lock(lock: &str) -> Result<Relay> {
         ncdb_relay: version.to_owned(),
         protocol,
     })
+}
+
+/// The version a release tag of a git source names, without its `v`: every alpha of a line built
+/// from git has the same crate version (`0.7.0`), so the tag tells them apart.
+fn tag_of(source: &str) -> Option<&str> {
+    let tag = source.strip_prefix("git+")?.split_once("?tag=v")?.1;
+    Some(tag.split(['#', '&']).next().unwrap_or(tag))
 }
 
 /// The `relay` field of an index entry: an object with exactly a non-empty `ncdb_relay` string

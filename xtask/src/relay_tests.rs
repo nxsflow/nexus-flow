@@ -69,7 +69,10 @@ fn an_ncdb_relay_pinned_at_a_tag_is_named_by_the_tag() {
     );
     let unchecked = lock.replace("alpha.15", "alpha.16");
     let err = format!("{:#}", from_lock(&unchecked).unwrap_err());
-    assert!(err.contains("0.7.0-alpha.16") && err.contains("PROTOCOLS"), "{err}");
+    assert!(
+        err.contains("0.7.0-alpha.16") && err.contains("PROTOCOLS"),
+        "{err}"
+    );
 }
 
 #[test]
