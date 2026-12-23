@@ -50,6 +50,12 @@ pub enum CaughtUpError {
     /// The relay cannot be used: its URL function gave no relay token, the relay refused the
     /// connection, or the relay stopped syncing with an error, by its code; never content.
     Relay { code: String },
+    /// The relay did not admit the genesis of the space `space`, which this database created
+    /// (NXS-607): no admission could be had for its account, by the admission function given at
+    /// the open, or the relay did not take it. `code` is NoCentralDB's, `admission_failed`,
+    /// `admission_invalid` or `admission_refused`. The space's changes stay on this device until
+    /// a later sync has an admission the relay takes.
+    NotAdmitted { space: SpaceId, code: String },
     /// The timeout passed while the space was still not held or behind.
     TimedOut(Behind),
 }
@@ -65,6 +71,10 @@ impl fmt::Display for CaughtUpError {
                 )
             }
             CaughtUpError::Relay { code } => write!(f, "the relay cannot be used: {code}"),
+            CaughtUpError::NotAdmitted { space, code } => write!(
+                f,
+                "the relay did not admit the space {space} this database created: {code}"
+            ),
             CaughtUpError::TimedOut(behind) => write!(f, "sync timed out: {behind}"),
         }
     }
@@ -84,6 +94,30 @@ const NO_TOKEN: &str = "relay_token_failed";
 /// The SDK's sync errors after which the relay cannot be used as it is: a connection the relay
 /// refused, as an authorizer refuses a token, and a protocol the relay does not speak.
 const RELAY_ERRORS: [&str; 2] = ["connect_refused", "unsupported_version"];
+
+/// The codes NoCentralDB records on a genesis the relay refused once the admission function was
+/// asked: it gave no admission, gave one that is none, or the relay did not take it (NOC-984).
+/// The relay's own `not_allowed` is not among them: the SDK asks for an admission after it.
+const NOT_ADMITTED: [&str; 3] = ["admission_failed", "admission_invalid", "admission_refused"];
+
+/// Fails with [`CaughtUpError::NotAdmitted`] when the relay did not admit the genesis of a space
+/// `opened` holds open, for the first such space in the order of their ids.
+pub(crate) fn not_admitted(opened: &Opened) -> Result<(), CaughtUpError> {
+    for (id, space) in opened.spaces() {
+        let Some(space) = space else { continue };
+        let refused = space.status().current().refused;
+        if let Some(cause) = refused
+            .iter()
+            .find(|r| NOT_ADMITTED.contains(&r.code.as_str()))
+        {
+            return Err(CaughtUpError::NotAdmitted {
+                space: *id,
+                code: cause.code.clone(),
+            });
+        }
+    }
+    Ok(())
+}
 
 /// Fails when the relay of `opened` cannot be used as it is: its URL function gave no relay
 /// token, or `sync` ended with an error after which the relay cannot be used.
@@ -266,6 +300,7 @@ pub async fn caught_up(
         opened.refresh().await?;
         let sync = opened.db().sync().current();
         relay_failed(opened, &sync)?;
+        not_admitted(opened)?;
         let status = opened
             .spaces()
             .iter()

@@ -615,8 +615,22 @@ impl Engine {
         U: Fn() -> UF + Send + Sync + 'static,
         UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
     {
-        let relay = TokenRelay::new(url, |_identity| async { Err(RelayError::Unavailable) });
-        let opened = memory::open(relay).await?;
+        Engine::open_in_memory_with(url, no_admission).await
+    }
+
+    /// Opens a member database in memory as [`Engine::open_in_memory`] does, with `admission`
+    /// as the function the SDK fetches an admission for the account's identity with, when the
+    /// relay refuses the genesis of a space the database created (NXS-607): the repository space
+    /// [`Engine::create_repository_space`] creates is admitted at its next sync. Where it gives
+    /// none, that sync ends in [`CaughtUpError::NotAdmitted`](crate::CaughtUpError).
+    pub async fn open_in_memory_with<U, UF, A, AF>(url: U, admission: A) -> Result<Self, Error>
+    where
+        U: Fn() -> UF + Send + Sync + 'static,
+        UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+        A: Fn(String) -> AF + Send + Sync + 'static,
+        AF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+    {
+        let opened = memory::open(TokenRelay::new(url, admission)).await?;
         Ok(Engine { opened, data: None })
     }
 
@@ -638,8 +652,25 @@ impl Engine {
         U: Fn() -> UF + Send + Sync + 'static,
         UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
     {
-        let relay = TokenRelay::new(url, |_identity| async { Err(RelayError::Unavailable) });
-        let opened = memory::open_browser(name, relay).await?;
+        Engine::open_browser_with(name, url, no_admission).await
+    }
+
+    /// Opens the database `name` in this browser as [`Engine::open_browser`] does, with
+    /// `admission` as the function the SDK fetches an admission with, as
+    /// [`Engine::open_in_memory_with`] takes it (NXS-607).
+    #[cfg(target_arch = "wasm32")]
+    pub async fn open_browser_with<U, UF, A, AF>(
+        name: &str,
+        url: U,
+        admission: A,
+    ) -> Result<Self, Error>
+    where
+        U: Fn() -> UF + Send + Sync + 'static,
+        UF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+        A: Fn(String) -> AF + Send + Sync + 'static,
+        AF: std::future::Future<Output = Result<String, RelayError>> + 'static,
+    {
+        let opened = memory::open_browser(name, TokenRelay::new(url, admission)).await?;
         Ok(Engine { opened, data: None })
     }
 
@@ -1083,4 +1114,10 @@ fn from_env() -> Result<(Options, RunAs), Error> {
         None => RunAs::Device(options.keys.clone()),
     };
     Ok((options, run_as))
+}
+
+/// The admission function of a database opened without one: it gives no admission, so the SDK
+/// records `admission_failed` on a genesis the relay refused (NXS-607).
+pub(crate) async fn no_admission(_identity: String) -> Result<String, RelayError> {
+    Err(RelayError::Unavailable)
 }

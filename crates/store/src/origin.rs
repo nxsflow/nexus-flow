@@ -262,7 +262,7 @@ pub fn may_write(kind: MemberKind, role: Option<&str>) -> bool {
 }
 
 /// Creates the origin object in `space`, with this database's member as its author.
-async fn write(space: &Space, origin: &Origin) -> Result<(), nocentraldb::Error> {
+pub(crate) async fn write(space: &Space, origin: &Origin) -> Result<(), nocentraldb::Error> {
     let me = space
         .members()
         .list()

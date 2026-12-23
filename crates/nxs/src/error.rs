@@ -275,9 +275,11 @@ impl From<Error> for CliError {
             Error::Sync(sync) => sync_kind(sync),
             Error::CaughtUp(CaughtUpError::TimedOut(_)) => Kind::Timeout,
             Error::CaughtUp(CaughtUpError::Open(open)) => open_kind(open),
-            Error::CaughtUp(CaughtUpError::Removed { .. } | CaughtUpError::Relay { .. }) => {
-                Kind::Refused
-            }
+            Error::CaughtUp(
+                CaughtUpError::Removed { .. }
+                | CaughtUpError::Relay { .. }
+                | CaughtUpError::NotAdmitted { .. },
+            ) => Kind::Refused,
             Error::Root(root) => root_kind(root),
             Error::Install(_) => Kind::Io,
             Error::Genesis(genesis) => crate::cmd::genesis::genesis_kind(genesis),
