@@ -63,6 +63,14 @@ A goal changes only when the owner sets, changes or drops it. Each change gets a
 - **Reached when:** open, after the permission levels are discussed.
 - **Target date:** 2027-03-31.
 
+## G8 · Pairing a device is simple and well documented
+
+- **Goal:** a developer who builds on NoCentralDB or nexus-flow pairs a device without meeting the traps manufakt.io met: a phone pairs by scanning a QR code, a desktop by typed words, and every trap of the procedure is either removed or explained in a guide. The owner set it across manufakt.io, NoCentralDB and nexus-flow; nexus-flow's part is the browser package and its guide (NXS-602).
+- **Set:** 2026-12-23
+- **Decision:** [2026-12-23 · NXS-602 · G8: pairing a device is simple and well documented](decisions/2026-12-23-NXS-602-g8-pairing-a-device-is-simple-and-well-documented.md)
+- **Reached when:** a phone pairs by QR code and a desktop by typed words; nexflow.it and manufakt.io offer the same choice; NoCentralDB, and nexus-flow for the browser package, either remove each trap or document it in a guide: one engine per origin, which request list an accept goes through, how lapse and withdrawal show, and which error means what.
+- **Target date:** 2027-01-20 (the owner, 2026-12-23, through manufakt.io; after G6).
+
 ## Not goals
 
 The later items of the owner's priorities of 2026-11-15 are not goals: what nexflow.it needs to go live and win its first 20 paying users, Kiro CLI support, and manufakt.io for remote coding runs. The goals of 2026-12-01 replace them, and manufakt.io follows on v2 ([2026-12-04 · NXS-303 · G1 and G2 are reached when v2 ships stable and this factory runs on nexus-flow](decisions/2026-12-04-NXS-303-g1-and-g2-are-reached-when-v2-ships-stable-and-this-factory-runs-on-nexus-flow.md)).
