@@ -1,0 +1,450 @@
+//! `nxs session request-pairing` on manufakt.io's page (RFC 0012, "A cloud session starts a
+//! project", "The session's link", "The account, signed for the session"; RFC 0011's lines "On
+//! manufakt.io's page"; NXS-606): pm's session, signed in to manufakt.io, in a checkout whose
+//! `nexus-flow.toml` names no account, prints first the link the person opens, with the
+//! checkout's origin, the space `nexus-flow.toml` names, the role `pm`, the session's name, its
+//! member id and a key it keeps in memory only. It then asks manufakt.io's backend for the account
+//! the page signed for it under that key (`sessionAccountApi.take`), takes only an answer whose
+//! `sig` holds, posts its request to that account's mailbox, prints the two words a device of the
+//! account challenged it for, and `paired` once that device accepted. A checkout without an
+//! origin on a forge is `validation` before any link, and no signed identity before the wait ends
+//! is `timeout`, with nothing posted.
+//!
+//! The page is played by the test with the browser package's own signer
+//! (`nexus_flow_browser::sign_session_account`), the device by the account's device database; the
+//! broker, the backend and the relay's gate are fakes (`common/manufaktio.rs`), in front of
+//! NoCentralDB's test relay. Every test of this file holds [`env`] while it runs.
+
+mod common;
+#[path = "common/manufaktio.rs"]
+mod manufaktio;
+#[path = "common/session_sign_in.rs"]
+mod session_sign_in;
+
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use common::{block_on, options};
+use nexus_flow_browser::sign_session_account;
+use nexus_flow_facade::{set_relay, Engine, PairingKind, PairingRequest, PairingRequests};
+use serde_json::{json, Value};
+use session_sign_in::{env, error, ok, run_to, Setup};
+
+/// How long the relay may take before a test fails.
+const WAIT: Duration = Duration::from_secs(30);
+
+/// The checkout's origin in these tests, a forge's.
+const ORIGIN: &str = "https://github.com/example-org/example-repo.git";
+
+/// Gives the setup's checkout the git remote `origin` at `url`.
+fn set_origin(repo: &Path, url: &str) {
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    if !repo.join(".git").exists() {
+        git(&["init", "-q"]);
+    }
+    git(&["remote", "add", "origin", url]);
+}
+
+/// The identity of the setup's device's account.
+fn device_identity(s: &Setup) -> String {
+    ok(&s.device(&["account", "identity"]))["account_identity"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// A setup whose device holds the account its backend knows, whose `nexus-flow.toml` names no
+/// account, whose checkout has the origin `origin`, and whose pm session is signed in to the
+/// staging stage.
+fn on_the_page(test: &str, origin: Option<&str>) -> Setup {
+    let s = Setup::with_account(test);
+    if let Some(origin) = origin {
+        set_origin(&s.repo, origin);
+    }
+    ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
+    ok(&s.session(&["sign-in", "--device", "--wait"]));
+    s
+}
+
+/// The space `nexus-flow.toml` names.
+fn named_space(s: &Setup) -> String {
+    let text = std::fs::read_to_string(s.repo.join("nexus-flow.toml")).unwrap();
+    let value: toml::Value = text.parse().unwrap();
+    value["space"]["repository"].as_str().unwrap().to_owned()
+}
+
+/// The fragment of `url`'s link as its keys and values in order, percent-decoded.
+fn fragment(url: &str) -> Vec<(String, String)> {
+    let (_, fragment) = url.split_once('#').expect("a fragment");
+    fragment
+        .split('&')
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').expect("key=value");
+            (key.to_owned(), decode(value))
+        })
+        .collect()
+}
+
+/// `value`, percent-decoded.
+fn decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            out.push(u8::from_str_radix(&value[i + 1..i + 3], 16).unwrap());
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
+/// Hands each line `nxs` writes to the test as it comes.
+struct Lines(Sender<Value>, Vec<u8>);
+
+impl Write for Lines {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.1.extend_from_slice(buf);
+        while let Some(end) = self.1.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.1.drain(..=end).collect();
+            let _ = self
+                .0
+                .send(serde_json::from_slice(&line).expect("a JSON line"));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The device of the setup's account, following its pairing mailbox on the relay behind the gate.
+fn device(s: &Setup) -> Engine {
+    let setup = options(&s.base.join("data"));
+    set_relay(&setup, &s.relay().url().parse().unwrap()).unwrap();
+    block_on(Engine::open_with(&s.repo, setup)).unwrap()
+}
+
+/// The open requests once there are `count` of them.
+fn open_once(requests: &PairingRequests<'_>, count: usize) -> Vec<PairingRequest> {
+    let until = Instant::now() + WAIT;
+    loop {
+        let open = requests.open();
+        if open.len() == count || Instant::now() >= until {
+            return open;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Runs `nxs session request-pairing <args>` as pm's session on a thread, while `page` acts with
+/// the first line it wrote; gives the outcome and every line it wrote.
+fn request_pairing(
+    s: &Setup,
+    args: &[&str],
+    page: impl FnOnce(&Value, &Receiver<Value>),
+) -> (nxs::Outcome, Vec<Value>) {
+    let (sender, lines) = mpsc::channel();
+    let mut argv = vec!["session", "request-pairing"];
+    argv.extend_from_slice(args);
+    thread::scope(|scope| {
+        let running = scope.spawn(|| {
+            let mut out = Lines(sender, Vec::new());
+            run_to(&s.host, &s.base, &s.repo, Some(&s.session), &argv, &mut out)
+        });
+        let first = lines.recv_timeout(WAIT).expect("the first line");
+        page(&first, &lines);
+        let outcome = running.join().unwrap();
+        let mut written = vec![first];
+        written.extend(lines.try_iter());
+        (outcome, written)
+    })
+}
+
+/// What the page signs for the session of `open`'s link: the account `identity`, under the link's
+/// key, kept by the fake backend under its `id` as `{identity, sig}`.
+fn sign_on_the_page(s: &Setup, open: &Value, identity: &str) -> String {
+    let link: BTreeMap<String, String> = fragment(open["pair_url"].as_str().unwrap())
+        .into_iter()
+        .collect();
+    let signed = sign_session_account(
+        &link["key"],
+        identity,
+        &link["member"],
+        link.get("code").map(String::as_str),
+    )
+    .unwrap();
+    s.fake.state.lock().unwrap().session_accounts.insert(
+        signed.id.clone(),
+        json!({"identity": identity, "sig": signed.sig}),
+    );
+    signed.id
+}
+
+#[test]
+fn the_first_line_is_the_link_with_the_origin_the_space_the_role_and_a_key_of_its_own() {
+    let _env = env();
+    let s = on_the_page("session-page-link", Some(ORIGIN));
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "30"], |_, _| {});
+
+    assert_eq!(error(&outcome)["kind"], "timeout", "nothing was signed");
+    let open = &lines[0];
+    let mut keys: Vec<&str> = open
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["pair_url", "session", "state", "until"],
+        "a signed-in session asks for no code: {open}"
+    );
+    assert_eq!(open["session"], s.session.as_str());
+    assert_eq!(open["state"], "open");
+    assert!(open["until"].as_str().unwrap().ends_with('Z'), "{open}");
+    let url = open["pair_url"].as_str().unwrap();
+    let connect = s.fake.stage("staging").connect;
+    assert!(
+        url.starts_with(&format!("{connect}/session#v=1&")),
+        "{url}"
+    );
+    let link = fragment(url);
+    let names: Vec<&str> = link.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        names,
+        ["v", "member", "host", "org", "repo", "space", "role", "session", "key"],
+        "the keys in the RFC's order, without a code: {url}"
+    );
+    let link: BTreeMap<String, String> = link.into_iter().collect();
+    assert_eq!(link["v"], "1");
+    assert_eq!(link["host"], "github.com");
+    assert_eq!(link["org"], "example-org");
+    assert_eq!(link["repo"], "example-repo");
+    assert_eq!(link["space"], named_space(&s));
+    assert_eq!(link["role"], "pm");
+    assert_eq!(link["session"], "nxs session pm on runner-7f3a");
+    let key = URL_SAFE_NO_PAD.decode(&link["key"]).unwrap();
+    assert_eq!(key.len(), 32, "32 random bytes in base64url");
+    assert!(
+        url.contains("&session=nxs%20session%20pm%20on%20runner-7f3a&"),
+        "each value percent-encoded: {url}"
+    );
+    thread::sleep(Duration::from_secs(1));
+    assert!(requests.open().is_empty(), "nothing was posted");
+}
+
+#[test]
+fn each_run_draws_a_new_key() {
+    let _env = env();
+    let s = on_the_page("session-page-new-key", Some(ORIGIN));
+
+    let (_, first) = request_pairing(&s, &["--timeout", "5"], |_, _| {});
+    let (_, second) = request_pairing(&s, &["--timeout", "5"], |_, _| {});
+
+    let key = |lines: &[Value]| {
+        fragment(lines[0]["pair_url"].as_str().unwrap())
+            .into_iter()
+            .find(|(k, _)| k == "key")
+            .unwrap()
+            .1
+    };
+    assert_ne!(key(&first), key(&second));
+}
+
+#[test]
+fn it_asks_the_backend_for_the_signed_account_under_the_id_of_its_key() {
+    let _env = env();
+    let s = on_the_page("session-page-take", Some(ORIGIN));
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "10"], |_, _| {});
+
+    assert_eq!(error(&outcome)["kind"], "timeout");
+    let link: BTreeMap<String, String> = fragment(lines[0]["pair_url"].as_str().unwrap())
+        .into_iter()
+        .collect();
+    let id = sign_session_account(&link["key"], "", "", None).unwrap().id;
+    let state = s.fake.state.lock().unwrap();
+    let takes: Vec<&Value> = state
+        .requests
+        .iter()
+        .filter(|r| r["method"] == "sessionAccountApi.take")
+        .collect();
+    assert!(!takes.is_empty(), "it polled");
+    for take in takes {
+        assert_eq!(take["params"], json!([{"id": id}]), "{take}");
+    }
+}
+
+#[test]
+fn a_signed_account_whose_sig_does_not_hold_is_ignored_and_nothing_is_posted() {
+    let _env = env();
+    let s = on_the_page("session-page-forged", Some(ORIGIN));
+    s.fake.state.lock().unwrap().hold_take = true;
+    let identity = device_identity(&s);
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let (outcome, _) = request_pairing(&s, &["--timeout", "20"], |open, _| {
+        let id = sign_on_the_page(&s, open, &identity);
+        // The backend hands over another sig than the page's, as one that wrote it itself would.
+        let forged = URL_SAFE_NO_PAD.encode([7u8; 32]);
+        s.fake.state.lock().unwrap().session_accounts.insert(
+            id,
+            json!({"identity": identity, "sig": forged}),
+        );
+    });
+
+    assert_eq!(error(&outcome)["kind"], "timeout");
+    thread::sleep(Duration::from_secs(1));
+    assert!(requests.open().is_empty(), "nothing was posted");
+}
+
+#[test]
+fn the_page_signs_the_account_and_the_session_posts_to_it_shows_the_words_and_is_paired() {
+    let _env = env();
+    let s = on_the_page("session-page-paired", Some(ORIGIN));
+    s.fake.state.lock().unwrap().hold_take = true;
+    let identity = device_identity(&s);
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |open, lines| {
+        sign_on_the_page(&s, open, &identity);
+        let waiting = lines.recv_timeout(WAIT).expect("the waiting line");
+        assert_eq!(waiting["state"], "waiting", "{waiting}");
+        let pending = open_once(&requests, 1);
+        assert_eq!(pending.len(), 1, "{pending:?}");
+        assert_eq!(pending[0].kind(), PairingKind::Agent);
+        let link: BTreeMap<String, String> = fragment(open["pair_url"].as_str().unwrap())
+            .into_iter()
+            .collect();
+        assert_eq!(
+            pending[0].member(),
+            link["member"],
+            "the page picks the request by the link's member id"
+        );
+        let positions = block_on(pending[0].challenge()).unwrap();
+        let challenged = lines.recv_timeout(WAIT).expect("the challenged line");
+        assert_eq!(challenged["state"], "challenged", "{challenged}");
+        assert_eq!(challenged["positions"], json!(positions));
+        let words = &challenged["words"];
+        let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
+        block_on(requests.accept(&pending[0], typed)).unwrap();
+    });
+
+    assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
+    let states: Vec<&str> = lines.iter().map(|l| l["state"].as_str().unwrap()).collect();
+    assert_eq!(
+        states,
+        ["open", "paired"],
+        "waiting and challenged were read above, and no confirm line follows: {lines:?}"
+    );
+    let paired = &lines[1];
+    assert_eq!(paired["session"], s.session.as_str());
+    let mut keys: Vec<&str> = paired
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["member", "session", "spaces", "state"], "{paired}");
+    assert!(paired["spaces"].is_array(), "{paired}");
+    let methods = s.fake.methods();
+    assert!(
+        !methods.iter().any(|m| m == "relayApi.accountIdentity"),
+        "the backend's own account chooses nothing: {methods:?}"
+    );
+}
+
+#[test]
+fn the_waiting_line_names_the_account_the_page_signed() {
+    let _env = env();
+    let s = on_the_page("session-page-waiting", Some(ORIGIN));
+    s.fake.state.lock().unwrap().hold_take = true;
+    let identity = device_identity(&s);
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |open, _| {
+        sign_on_the_page(&s, open, &identity);
+        let pending = open_once(&requests, 1);
+        block_on(requests.decline(&pending[0])).unwrap();
+    });
+
+    assert_eq!(error(&outcome)["kind"], "pairing_declined");
+    let waiting = &lines[1];
+    let mut keys: Vec<&str> = waiting
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["account_identity", "session", "state", "until"],
+        "{waiting}"
+    );
+    assert_eq!(waiting["state"], "waiting");
+    assert_eq!(waiting["account_identity"], identity.as_str());
+}
+
+#[test]
+fn a_checkout_without_an_origin_is_refused_with_validation_before_any_link() {
+    let _env = env();
+    let s = on_the_page("session-page-no-origin", None);
+
+    let out = s.session(&["session", "request-pairing", "--timeout", "5"]);
+
+    let err = error(&out);
+    assert_eq!(err["kind"], "validation", "{err}");
+    let msg = err["msg"].as_str().unwrap();
+    assert!(msg.contains("origin"), "{err}");
+    assert!(!common::stdout(&out).contains("pair_url"), "no link");
+    let methods = s.fake.methods();
+    assert!(
+        !methods.iter().any(|m| m == "sessionAccountApi.take"),
+        "{methods:?}"
+    );
+}
+
+#[test]
+fn a_checkout_whose_origin_is_a_loopback_proxy_is_refused_with_validation() {
+    let _env = env();
+    let s = on_the_page(
+        "session-page-loopback-origin",
+        Some("http://proxy@127.0.0.1:41000/git/example-org/example-repo"),
+    );
+
+    let out = s.session(&["session", "request-pairing", "--timeout", "5"]);
+
+    let err = error(&out);
+    assert_eq!(err["kind"], "validation", "{err}");
+    assert!(err["msg"].as_str().unwrap().contains("forge"), "{err}");
+    assert!(!common::stdout(&out).contains("pair_url"), "no link");
+}
