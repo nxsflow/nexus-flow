@@ -247,7 +247,16 @@ async fn open_new(
     data: &DataDir,
     kind: Kind,
 ) -> Result<(SessionId, String, String), SessionError> {
-    let root = RepoRoot::find(dir).map_err(InitError::from)?;
+    // pm's session in a checkout whose `nexus-flow.toml` names no space yet is rooted at the
+    // checkout: it pairs before manufakt.io's page creates or picks the repository space (RFC 0012,
+    // "A cloud session starts a project").
+    let root = match RepoRoot::find(dir) {
+        Ok(root) => root,
+        Err(crate::repo_root::RootError::NotFound { .. }) if kind == Kind::PairingAgent => {
+            RepoRoot::at(dir)
+        }
+        Err(e) => return Err(InitError::from(e).into()),
+    };
     root.check_data_dir(data).map_err(InitError::from)?;
     let (session, files) = claim(data)?;
     let options = OpenOptions::new(model::LOCK);

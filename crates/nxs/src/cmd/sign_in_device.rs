@@ -125,6 +125,20 @@ struct Session {
     sign_in: SessionSignIn,
 }
 
+impl Waiting {
+    /// The code the person confirms.
+    pub(crate) fn user_code(&self) -> &str {
+        &self.user_code
+    }
+}
+
+impl SignedIn {
+    /// When the sign-in ends unless it is used, in RFC 3339 UTC.
+    pub(crate) fn signed_in_until(&self) -> &str {
+        &self.signed_in_until
+    }
+}
+
 /// Runs `nxs sign-in --device` in `dir` as the session `NXS_SESSION` names.
 pub fn code(
     dir: &Path,
@@ -132,12 +146,21 @@ pub fn code(
     options: Options,
     stage: &str,
 ) -> Result<Waiting, CliError> {
+    ask(dir, host, options, stage).map(|(waiting, _)| waiting)
+}
+
+/// [`code`], with when the code ends, in seconds since the Unix epoch.
+pub(crate) fn ask(
+    dir: &Path,
+    host: Arc<dyn Host>,
+    options: Options,
+    stage: &str,
+) -> Result<(Waiting, u64), CliError> {
     let session = session(&options)?;
     let stage = stage_named(host.as_ref(), stage)?;
     one_relay(&session, &stage)?;
     let endpoints = broker::discover(&stage).map_err(broker_error)?;
-    let (role, ticket) = role_of(dir, &session);
-    let name = device_code::session_name(role.as_deref(), ticket.as_deref(), &host.host_name());
+    let name = session_name(dir, &session.files, host.as_ref());
     let key = DpopKey::generate().map_err(|e| CliError {
         kind: Kind::Io,
         msg: format!("the session's key: {e}"),
@@ -154,7 +177,7 @@ pub fn code(
         dpop_jkt: Some(key.thumbprint()),
     };
     session.sign_in.write_with_key(&file, &key).map_err(io)?;
-    Ok(Waiting {
+    let waiting = Waiting {
         stage: stage.name,
         session: session.id.to_string(),
         state: "waiting",
@@ -163,7 +186,8 @@ pub fn code(
         verification_uri_complete: asked.verification_uri_complete,
         expires_at: rfc3339(expires_at),
         previous_revoked,
-    })
+    };
+    Ok((waiting, expires_at))
 }
 
 /// Runs `nxs sign-in --device --wait` as the session `NXS_SESSION` names.
@@ -409,16 +433,23 @@ fn one_relay(session: &Session, stage: &Stage) -> Result<(), CliError> {
     }
 }
 
+/// The name the device code request sends for the session of `files`, which the broker's page
+/// and manufakt.io's session page show (RFC 0011; RFC 0012, "The session's link").
+pub(crate) fn session_name(dir: &Path, files: &SessionFiles, host: &dyn Host) -> String {
+    let (role, ticket) = role_of(dir, files);
+    device_code::session_name(role.as_deref(), ticket.as_deref(), &host.host_name())
+}
+
 /// The role and ticket of the session's role record, for its name on the broker's page; pm's
 /// session, which has no record before it is paired, is `pm`, and a session with neither names
 /// no role.
-fn role_of(dir: &Path, session: &Session) -> (Option<String>, Option<String>) {
+fn role_of(dir: &Path, files: &SessionFiles) -> (Option<String>, Option<String>) {
     let record = block_on(Engine::open(dir))
         .ok()
         .and_then(|engine| block_on(engine.session_role()).ok().flatten());
     match record {
         Some(record) => (Some(record.role), record.ticket_key),
-        None if session.files.is_agent() => (Some("pm".to_owned()), None),
+        None if files.is_agent() => (Some("pm".to_owned()), None),
         None => (None, None),
     }
 }

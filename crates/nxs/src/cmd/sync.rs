@@ -400,9 +400,11 @@ fn relayed(engine: Engine, token: Option<&Arc<RelayToken>>) -> Result<Engine, Cl
 /// The engine of the session `NXS_SESSION` names, from the environment, syncing through its relay
 /// function when it is signed in to manufakt.io and its relay is the stage's, as `nxs session end`
 /// opens it (RFC 0011, "Reaching manufakt.io's relay"); `options` names the data directory of its
-/// sign-in file, and without it the session gets no token.
-pub(crate) fn session_engine(
-    dir: &Path,
+/// sign-in file, and without it the session gets no token. Without `dir`, it opens on no space
+/// and without a checkout, as pm's session in a checkout whose `nexus-flow.toml` names no space
+/// yet ([`Engine::open_member`]).
+pub(crate) fn session_engine_in(
+    dir: Option<&Path>,
     host: &Arc<dyn Host>,
     options: Option<&Options>,
 ) -> Result<Engine, CliError> {
@@ -410,8 +412,20 @@ pub(crate) fn session_engine(
         Some(options) => session_relay_token(Arc::clone(host), options.clone())?,
         None => None,
     };
-    let engine = block_on(Engine::open(dir))?;
+    let engine = match dir {
+        Some(dir) => block_on(Engine::open(dir))?,
+        None => block_on(Engine::open_member())?,
+    };
     relayed(engine, token.as_ref())
+}
+
+/// [`session_engine_in`] in the checkout at or above `dir`.
+pub(crate) fn session_engine(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    options: Option<&Options>,
+) -> Result<Engine, CliError> {
+    session_engine_in(Some(dir), host, options)
 }
 
 /// A `refused` whose admission manufakt.io's backend refused with 409

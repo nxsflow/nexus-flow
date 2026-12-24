@@ -3,7 +3,8 @@
 //! (OpenID discovery, `/authorize` with PKCE, the device authorization grant of RFC 8628 at
 //! `/oidc/device/auth` (NXS-457), `/token`, and RFC 7009's revocation at
 //! `/oidc/token/revocation`, the path central-infra's broker serves) and manufakt.io's backend
-//! (JSON-RPC 2.0 at `/api`: `relayApi.token`, `relayApi.admission`, `relayApi.accountIdentity`),
+//! (JSON-RPC 2.0 at `/api`: `relayApi.token`, `relayApi.admission`, `relayApi.accountIdentity`,
+//! and `sessionAccountApi.take` (RFC 0012, "The account, signed for the session")),
 //! and a [`FakeHost`] whose key store is in memory, whose "browser" follows the broker's
 //! redirect to `nxs`'s loopback callback, and whose clock moves only when `nxs` sleeps on it.
 //!
@@ -136,6 +137,12 @@ pub struct State {
     pub device_expires_in: u64,
     /// Whether the discovery document names no device authorization endpoint.
     pub no_device_grant: bool,
+    /// What the page signed for a session, by its `id`: `{identity, sig}`, as
+    /// `sessionAccountApi.take` answers it (RFC 0012, "The account, signed for the session").
+    pub session_accounts: BTreeMap<String, Value>,
+    /// Whether `sessionAccountApi.take` waits, up to 30 seconds, until the test stored an answer
+    /// for the `id` asked, as the page does once the person clicked.
+    pub hold_take: bool,
     codes: BTreeMap<String, String>,
     device_codes: BTreeSet<String>,
     access: BTreeSet<String>,
@@ -199,6 +206,8 @@ impl Manufaktio {
             device_answers: VecDeque::new(),
             device_expires_in: 600,
             no_device_grant: false,
+            session_accounts: BTreeMap::new(),
+            hold_take: false,
             codes: BTreeMap::new(),
             device_codes: BTreeSet::new(),
             access: BTreeSet::new(),
@@ -1317,6 +1326,9 @@ fn backend(
     let id = call["id"].clone();
     let method = call["method"].as_str().unwrap_or_default().to_owned();
     let bearer = request.bearer.clone().unwrap_or_default();
+    if method == "sessionAccountApi.take" {
+        hold_take(state, &input(&call)["id"]);
+    }
     let mut state = state.held();
     state.calls.push((method.clone(), bearer.clone()));
     state.requests.push(call.clone());
@@ -1368,9 +1380,32 @@ fn backend(
                 _ => return error(409, "RelayAdmissionOtherIdentity"),
             }
         }
+        "sessionAccountApi.take" => {
+            let id = input(&call)["id"].as_str().unwrap_or_default().to_owned();
+            match state.session_accounts.get(&id) {
+                Some(answer) => answer.clone(),
+                None => return error(404, "SessionAccountNotFound"),
+            }
+        }
         _ => return error(404, "MethodNotFound"),
     };
     Response::json(200, json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+/// Waits, while the fake holds `sessionAccountApi.take`, until the test stored an answer for `id`,
+/// at most 30 seconds.
+fn hold_take(state: &Mutex<State>, id: &Value) {
+    let id = id.as_str().unwrap_or_default();
+    let until = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < until {
+        {
+            let state = state.held();
+            if !state.hold_take || state.session_accounts.contains_key(id) {
+                return;
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The first argument of a call, read the way manufakt.io's backend (an @aws-blocks

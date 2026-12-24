@@ -534,12 +534,11 @@ pub async fn space_as(
     open(member, vec![id], kinds, checkout).await
 }
 
-/// The device member's database, syncing through the relay its settings name, open on no space
-/// and without a checkout: what brings the account's spaces in for a checkout whose
-/// `nexus-flow.toml` names none (RFC 0012, "The space, found or created"), since
-/// `crate::space_merge::catch_up` opens every space the database holds.
-pub async fn device(data: &DataDir, keys: DeviceKeys) -> Result<Opened, InitError> {
-    let run_as = RunAs::Device(keys);
+/// The database of the member `run_as` names, syncing through the relay its settings name, open
+/// on no space and without a checkout: pm's session in a checkout whose `nexus-flow.toml` names no
+/// space yet, before manufakt.io's page creates or picks it (RFC 0012, "A cloud session starts a
+/// project").
+pub async fn member_only(data: &DataDir, run_as: RunAs) -> Result<Opened, InitError> {
     let (session, keys) = member_of(&run_as);
     let (db, relay) = open_member(data, run_as, Network::Relay).await?;
     let member = Member {
@@ -550,6 +549,14 @@ pub async fn device(data: &DataDir, keys: DeviceKeys) -> Result<Opened, InitErro
         relay,
     };
     open(member, Vec::new(), Vec::new(), None).await
+}
+
+/// The device member's database, syncing through the relay its settings name, open on no space
+/// and without a checkout: what brings the account's spaces in for a checkout whose
+/// `nexus-flow.toml` names none (RFC 0012, "The space, found or created"), since
+/// `crate::space_merge::catch_up` opens every space the database holds.
+pub async fn device(data: &DataDir, keys: DeviceKeys) -> Result<Opened, InitError> {
+    member_only(data, RunAs::Device(keys)).await
 }
 
 /// The device member's database open on the space `id` alone, off the network and without a
