@@ -58,6 +58,9 @@ pub async fn end_pairing(
 /// Whether `error`, from a request's `completed()`, says the request ended without being
 /// accepted: declined, lapsed, withdrawn, or waiting no more. The package then discards the
 /// database.
-pub fn ended_unaccepted(_error: &Error) -> bool {
-    false
+pub fn ended_unaccepted(error: &Error) -> bool {
+    matches!(
+        failure(error).kind,
+        "pairing-declined" | "pairing-lapsed" | "pairing-withdrawn" | "pairing-not-waiting"
+    )
 }
