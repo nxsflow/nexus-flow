@@ -730,6 +730,15 @@ fn a_checkout_without_nexus_flow_toml_starts_pm_and_prints_the_link_without_a_sp
     );
 }
 
+/// Follows the account's pairing mailbox from `device`, and waits until its sync has caught up,
+/// so the relay holds the mailbox before the session posts to it, as
+/// [`Engine::pairing_requests`] waits.
+fn following(device: &mut Engine) -> impl Sized {
+    let following = block_on(device.follow_account_requests()).unwrap();
+    block_on(device.all_caught_up(Some(WAIT))).unwrap();
+    following
+}
+
 /// The open requests of the account's mailbox, as the page lists them, once there are `count`.
 fn listed_once(device: &Engine, count: usize) -> Vec<AccountRequest> {
     let until = Instant::now() + WAIT;
@@ -761,8 +770,8 @@ fn a_checkout_without_nexus_flow_toml_is_paired_into_the_spaces_add_session_adds
         .unwrap()
         .parse()
         .unwrap();
-    let device = device_in(&s, &account);
-    let _following = block_on(device.follow_account_requests()).unwrap();
+    let mut device = device_in(&s, &account);
+    let _following = following(&mut device);
 
     let page_added = std::sync::Mutex::new(Vec::new());
     let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |open, lines| {
@@ -832,8 +841,8 @@ fn a_session_the_page_accepts_into_no_space_is_paired_with_no_spaces_and_says_sy
         .as_str()
         .unwrap()
         .to_owned();
-    let device = device_in(&s, &account);
-    let _following = block_on(device.follow_account_requests()).unwrap();
+    let mut device = device_in(&s, &account);
+    let _following = following(&mut device);
 
     let (outcome, lines) = request_pairing(&s, &["--timeout", "20"], |open, lines| {
         sign_on_the_page(&s, open, &identity);
