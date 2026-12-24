@@ -33,8 +33,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use common::{block_on, options};
 use nexus_flow_facade::{
-    set_relay, AccountRequest, Engine, PairingKind, PairingRequest, PairingRequests,
-    PairingSpaceRole, SpaceId,
+    set_relay, AccountRequest, Engine, PairingKind, PairingRequest, PairingRequests, SpaceId,
 };
 use serde_json::{json, Value};
 use session_sign_in::{env, error, ok, run_to, Setup};
@@ -730,7 +729,7 @@ fn listed_once(device: &Engine, count: usize) -> Vec<AccountRequest> {
 }
 
 #[test]
-fn a_checkout_without_nexus_flow_toml_is_paired_into_the_space_the_page_accepts_it_into() {
+fn a_checkout_without_nexus_flow_toml_is_paired_into_the_spaces_add_session_adds_it_to() {
     let _env = env();
     let s = Setup::bare_with_account("session-page-bare-paired", ORIGIN);
     assert!(!s.repo.join("nexus-flow.toml").exists());
@@ -751,6 +750,7 @@ fn a_checkout_without_nexus_flow_toml_is_paired_into_the_space_the_page_accepts_
     let device = device_in(&s, &account);
     let _following = block_on(device.follow_account_requests()).unwrap();
 
+    let page_added = std::sync::Mutex::new(Vec::new());
     let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |open, lines| {
         sign_on_the_page(&s, open, &identity);
         let signed_in = lines.recv_timeout(WAIT).expect("the signed_in line");
@@ -770,8 +770,10 @@ fn a_checkout_without_nexus_flow_toml_is_paired_into_the_space_the_page_accepts_
         let words = &challenged["words"];
         let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
         let added =
-            block_on(pending[0].accept_into(typed, &[(space, PairingSpaceRole::Admin)])).unwrap();
-        assert_eq!(added, vec![space], "the page accepted it into the space");
+            block_on(device.add_session(&pending[0], typed, space, &link["session"])).unwrap();
+        assert_eq!(added.member, link["member"]);
+        assert!(added.spaces.contains(&space), "{:?}", added.spaces);
+        *page_added.lock().unwrap() = added.spaces;
     });
 
     assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
@@ -784,10 +786,23 @@ fn a_checkout_without_nexus_flow_toml_is_paired_into_the_space_the_page_accepts_
     let paired = &lines[1];
     assert_eq!(paired["session"], s.session.as_str());
     assert_eq!(paired["member"], link["member"].as_str(), "{paired}");
+    let mut reached: Vec<String> = paired["spaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    reached.sort();
+    let mut added: Vec<String> = page_added
+        .into_inner()
+        .unwrap()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    added.sort();
     assert_eq!(
-        paired["spaces"],
-        json!([space.to_string()]),
-        "the space the page accepted it into reached it: {paired}"
+        reached, added,
+        "every space addSession added the session to reached it, the repository space among them: {paired}"
     );
     assert!(paired.get("next").is_none(), "{paired}");
 }
