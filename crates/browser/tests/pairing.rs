@@ -74,7 +74,7 @@ fn a_wrong_word_carries_its_position_and_the_tries_left_and_never_a_word() {
         serde_json::to_value(&wrong).unwrap(),
         serde_json::json!({
             "kind": "wrong-word",
-            "message": "the second word does not match (2 of 3 tries left)",
+            "message": "word 21 does not match; 2 of 3 tries left, and the request stays open",
             "position": 21,
             "triesLeft": 2,
         })
@@ -83,7 +83,10 @@ fn a_wrong_word_carries_its_position_and_the_tries_left_and_never_a_word() {
         serde_json::to_value(rejection(&Error::RelayPairing(PairingError::Lapsed))).unwrap();
     assert_eq!(
         other,
-        serde_json::json!({ "kind": "pairing-lapsed", "message": "the pairing request lapsed" }),
+        serde_json::json!({
+            "kind": "pairing-lapsed",
+            "message": "the pairing request lapsed after 10 minutes; start pairing again on the asking side",
+        }),
         "only a wrong word carries a position"
     );
 }

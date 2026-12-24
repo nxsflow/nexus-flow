@@ -303,6 +303,37 @@ fn in_a_terminal_the_third_wrong_pair_of_words_declines_the_request() {
 }
 
 #[test]
+fn in_a_terminal_a_request_withdrawn_before_its_challenge_says_the_asking_side_withdrew_it() {
+    let device = Device::new("member-requests-withdrawn");
+    let asking = device.agent();
+
+    // The asking side withdraws while the person reads the request, before pressing Enter.
+    let person = |question: &str| {
+        if question.contains("Press Enter") {
+            asking.withdraw();
+            // The device learns of the withdrawal from the relay; give it the moment it takes.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        String::new()
+    };
+    let (outcome, _) = device.in_terminal(&["member", "requests"], &person);
+
+    assert_eq!(outcome.code, 1, "{}", stdout(&outcome));
+    let message = stderr(&outcome);
+    assert!(message.contains("pairing_expired"), "{message}");
+    assert!(
+        message.contains("the asking side withdrew it"),
+        "the person reads why the request ended: {message}"
+    );
+}
+
+#[test]
+fn a_lapsed_request_says_it_lapsed_after_ten_minutes() {
+    let lapsed = nexus_flow_facade::PairingRequestsError::Lapsed.to_string();
+    assert!(lapsed.contains("lapsed after 10 minutes"), "{lapsed}");
+}
+
+#[test]
 fn in_a_terminal_decline_asks_which_request_and_tells_the_asking_side() {
     let device = Device::new("member-requests-decline");
     let asking = device.agent();
