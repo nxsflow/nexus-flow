@@ -176,9 +176,12 @@ fn request_head(stream: &mut impl Read) -> io::Result<Vec<u8>> {
     Ok(head)
 }
 
-/// The next WebSocket frame a client sent, as its bytes, and for a text frame the message it
-/// carries, unmasked and decoded from base64; `None` once the client closed the connection.
-fn read_frame(stream: &mut impl Read) -> io::Result<Option<(Vec<u8>, Option<Vec<u8>>)>> {
+/// A WebSocket frame a client sent, as its bytes, and for a text frame the message it carries,
+/// unmasked and decoded from base64.
+type Frame = (Vec<u8>, Option<Vec<u8>>);
+
+/// The next [`Frame`] a client sent; `None` once the client closed the connection.
+fn read_frame(stream: &mut impl Read) -> io::Result<Option<Frame>> {
     let mut frame = vec![0u8; 2];
     match stream.read_exact(&mut frame) {
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
