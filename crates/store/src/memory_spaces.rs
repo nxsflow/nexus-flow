@@ -113,7 +113,9 @@ pub async fn read_from(opened: &mut Opened, space: SpaceId) -> Result<(), InitEr
 /// Syncs `opened` until every space it holds that a page reads is caught up with the relay: once
 /// it is connected, so the relay told it every space of the member, no space is still being
 /// joined, and none of them is behind. A space the member was removed from is no longer waited
-/// for. A connection that goes on without a space it is joining is connected again (NXS-598,
+/// for. A space still being joined is waited for without being opened, since it may be the
+/// account space, of another model (NXS-621); it is opened once it is known to be of nexus-flow's
+/// model. A connection that goes on without a space it is joining is connected again (NXS-598,
 /// [`crate::unheld`]). With `timeout`, a wait that outlasts it fails with the spaces still behind.
 pub async fn all_caught_up(
     opened: &mut Opened,
@@ -128,7 +130,7 @@ pub async fn all_caught_up(
         let mut behind = Vec::new();
         for info in opened.db().spaces().list().await.map_err(InitError::from)? {
             let space = SpaceId(info.id);
-            if info.joining || info.model == Some(SpaceModel::Ours) {
+            if info.model == Some(SpaceModel::Ours) {
                 opened.open_by_id(space).await?;
             }
         }
