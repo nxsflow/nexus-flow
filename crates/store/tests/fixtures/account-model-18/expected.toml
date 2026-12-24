@@ -1,0 +1,6 @@
+# What the account database in `browser/` holds, written with it at model version 18.
+model = "18"
+identity = "30b7e34dfe3c524a0a9c60d8b87403881c054b45337d8556797ca1ef4864f8fd"
+space = "035d0772162ed5cbd532e8b46597ead1"
+ticket = "a9107d4617fc016f6aabb2904c1fcaaf"
+key = "ye.1"
