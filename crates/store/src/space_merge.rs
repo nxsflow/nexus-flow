@@ -38,7 +38,7 @@ use crate::opened::{self, Opened};
 use crate::origin::{self, Origin};
 use crate::repo_root::RepoRoot;
 use crate::space_merge_guard::{MERGE, RECORDS};
-use crate::sync::{self, SyncError};
+use crate::sync::{self, Behind, SpaceBehind, SyncError};
 use crate::tickets::time;
 use crate::write::WriteError;
 
@@ -653,9 +653,11 @@ async fn check_candidate(
 /// account's spaces are in it and caught up, then writes the device's own records there and waits
 /// until the relay confirmed them (RFC 0012, "The order of the setup"). `opened` is the device's
 /// engine on the repository, whose `nexus-flow.toml` still names the copy, which this database
-/// does not hold: that space is closed, and every space the database lists is opened instead. With
-/// `timeout`, a wait that outlasts it ends in [`SyncError::TimedOut`]. Gives how many records it
-/// wrote.
+/// does not hold: that space is closed, and every space of nexus-flow's model the database lists
+/// is opened instead. A space the device is still joining has no model yet, and may be the
+/// account space, of another model: the catch-up waits until it opened, and never opens it while
+/// it joins (NXS-621). With `timeout`, a wait that outlasts it ends in [`SyncError::TimedOut`].
+/// Gives how many records it wrote.
 pub async fn catch_up(opened: &mut Opened, timeout: Option<Duration>) -> Result<usize, MergeError> {
     let start = Instant::now();
     let left = || timeout.map(|t| t.saturating_sub(start.elapsed()));
@@ -671,22 +673,32 @@ pub async fn catch_up(opened: &mut Opened, timeout: Option<Duration>) -> Result<
     let mut settled = Instant::now();
     loop {
         let mut opened_more = false;
+        let mut joining = Vec::new();
         for info in opened.db().spaces().list().await? {
             let id = SpaceId(info.id);
-            if info.model == Some(SpaceModel::Another) || opened.held(&id).is_some() {
+            if info.joining {
+                joining.push(id);
+                continue;
+            }
+            if info.model != Some(SpaceModel::Ours) || opened.held(&id).is_some() {
                 continue;
             }
             opened.open_by_id(id).await?;
             opened_more = true;
         }
-        if opened_more {
+        if opened_more || !joining.is_empty() {
             settled = Instant::now();
         }
         sync::wait(opened, left()).await?;
-        if !opened_more && settled.elapsed() >= SETTLE {
+        if !opened_more && joining.is_empty() && settled.elapsed() >= SETTLE {
             break;
         }
         if left().is_some_and(|l| l.is_zero()) {
+            if !joining.is_empty() {
+                return Err(MergeError::Sync(SyncError::TimedOut(still_joining(
+                    opened, joining,
+                ))));
+            }
             break;
         }
         clock::sleep(LOOK).await;
@@ -696,6 +708,26 @@ pub async fn catch_up(opened: &mut Opened, timeout: Option<Duration>) -> Result<
         sync::wait(opened, left()).await?;
     }
     Ok(written)
+}
+
+/// What a catch-up that timed out still waits for: the spaces `joining`, which the device lists
+/// with no model until it holds a key that opens their genesis.
+fn still_joining(opened: &Opened, joining: Vec<SpaceId>) -> Behind {
+    let sync = opened.db().sync().current();
+    Behind {
+        connection: sync::connection(sync.connection),
+        error: sync.error,
+        unconfirmed: sync.unconfirmed,
+        spaces: joining
+            .into_iter()
+            .map(|space| SpaceBehind {
+                space,
+                held: false,
+                initial_sync_complete: false,
+                behind: 0,
+            })
+            .collect(),
+    }
 }
 
 /// Names the account's space `into` in `nexus-flow.toml` in place of the fresh copy at or above
