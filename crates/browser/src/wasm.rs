@@ -583,7 +583,8 @@ pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
 /// which draws a member key and holds no account until a device of the person's account paired
 /// it. A database an earlier load left waiting to be paired is deleted first, and a new one made
 /// in its place (NXS-608; RFC 0012, "manufakt.io's constraints for the page", point 3): that load's
-/// request cannot be withdrawn any more, and a new request needs a new member. A pairing database
+/// request cannot be withdrawn any more and stays listed on the account's devices until it
+/// lapses, at most 10 minutes, and a new request needs a new member. A pairing database
 /// a device of the account paired is reopened as it is (NXS-586); `openPersistent(name)` reopens
 /// either kind as it is (NXS-579). A database that created or recovered its account rejects with
 /// `not-for-pairing`, and nothing in it changes. One tab of the origin at a time.
