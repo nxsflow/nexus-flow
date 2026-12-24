@@ -554,7 +554,7 @@ pub async fn member_only(data: &DataDir, run_as: RunAs) -> Result<Opened, InitEr
 /// The device member's database, syncing through the relay its settings name, open on no space
 /// and without a checkout: what brings the account's spaces in for a checkout whose
 /// `nexus-flow.toml` names none (RFC 0012, "The space, found or created"), since
-/// `crate::space_merge::catch_up` opens every space the database holds.
+/// `crate::space_merge::catch_up` opens every space of nexus-flow's model the database holds.
 pub async fn device(data: &DataDir, keys: DeviceKeys) -> Result<Opened, InitError> {
     member_only(data, RunAs::Device(keys)).await
 }
