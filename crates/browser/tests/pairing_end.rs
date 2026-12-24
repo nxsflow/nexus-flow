@@ -260,3 +260,20 @@ fn a_request_that_ended_unaccepted_is_told_from_other_failures() {
         "a refused call keeps it"
     );
 }
+
+#[test]
+fn open_for_pairing_replaces_only_a_database_left_waiting_by_an_earlier_load() {
+    use nexus_flow_browser::replaced_at_open;
+    use nexus_flow_facade::DatabaseKind;
+
+    assert!(replaced_at_open(Some(DatabaseKind::Waiting)));
+    assert!(!replaced_at_open(None), "nothing there to delete");
+    assert!(
+        !replaced_at_open(Some(DatabaseKind::Paired)),
+        "a device of the account"
+    );
+    assert!(
+        !replaced_at_open(Some(DatabaseKind::Account)),
+        "the account's own database"
+    );
+}

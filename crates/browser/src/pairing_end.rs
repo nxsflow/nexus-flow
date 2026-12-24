@@ -5,7 +5,7 @@
 //! discarded, unless it is a device of an account, which is never discarded. The bindings then
 //! close the engine and delete the database with its keys.
 
-use nexus_flow_facade::{AccountPairingRequest, Engine, Error, PairingError};
+use nexus_flow_facade::{AccountPairingRequest, DatabaseKind, Engine, Error, PairingError};
 
 use crate::{failure, Failure};
 
@@ -63,4 +63,11 @@ pub fn ended_unaccepted(error: &Error) -> bool {
         failure(error).kind,
         "pairing-declined" | "pairing-lapsed" | "pairing-withdrawn" | "pairing-not-waiting"
     )
+}
+
+/// Whether `openForPairing` deletes what the browser holds under the name before it makes a new
+/// database there: a database left waiting by an earlier load, whose request that load could not
+/// withdraw any more. An account database is refused as before, and a paired one reopened.
+pub fn replaced_at_open(_kind: Option<DatabaseKind>) -> bool {
+    false
 }

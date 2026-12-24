@@ -33,7 +33,7 @@ pub use one_page::{
     checked_origin, create_repository_space, find_repository_spaces, repository_space_failure,
     FoundSpace, FoundSpaces,
 };
-pub use pairing_end::{end_pairing, ended_unaccepted, PairingEnd};
+pub use pairing_end::{end_pairing, ended_unaccepted, replaced_at_open, PairingEnd};
 pub use session_account::{sign_session_account, SessionAccount};
 
 /// What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no
