@@ -227,6 +227,9 @@ fn a_browser_waits_for_a_joining_account_space_and_never_opens_it() {
             .unwrap();
         wait.completed().await.unwrap();
     });
+    // The pairing added the browser to the repository space; that reaches it only once the relay
+    // confirmed it.
+    block_on(sync::wait(&mut first, WAIT)).unwrap();
     drop(first);
     let space = account.joining();
 
