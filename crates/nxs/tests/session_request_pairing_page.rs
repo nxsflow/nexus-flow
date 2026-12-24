@@ -225,8 +225,22 @@ fn request_pairing(
             let outcome = running.join().unwrap();
             panic!("no first line: {}", common::stdout(&outcome));
         };
-        page(&first, &lines);
+        let paged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            page(&first, &lines);
+        }));
         let outcome = running.join().unwrap();
+        if let Err(panic) = paged {
+            let why = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                .unwrap_or_default();
+            panic!(
+                "the page failed: {why}\nnxs exited {} with: {}",
+                outcome.code,
+                common::stdout(&outcome)
+            );
+        }
         let mut written = vec![first];
         written.extend(lines.try_iter());
         (outcome, written)
