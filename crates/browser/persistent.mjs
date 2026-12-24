@@ -4,7 +4,9 @@
 // worker, as a second tab would, is refused while the first holds it; once the first closed and
 // ended, as at a reload, a new worker opens the same name and gets the same member and spaces; a
 // name the SDK does not take is refused, and another name is another member. A database opened for
-// pairing (NXS-535) has an invitation and no account identity yet, and keeps both across a reload;
+// pairing (NXS-535) has an invitation and no account identity yet; after a reload openPersistent
+// reopens it as the same member, still waiting, and openForPairing deletes it and makes a new
+// member, also without an account identity (NXS-608);
 // a wait for an identity that is no identity is refused before anything reaches a relay, and it
 // follows no account's requests before it is paired. `exists(name)` (NXS-586) answers null under a
 // name never opened, creating no database there and no IndexedDB database under the name, and
@@ -118,6 +120,10 @@ const SCENARIO = `(async () => {
   out.pairingHere = await pairing.call({ op: "existsHere", name: "nxs-pairing" });
   await pairing.call({ op: "close" });
   pairing.end();
+  const pairingKept = worker();
+  out.pairingKept = await pairingKept.call({ op: "open", name: "nxs-pairing" });
+  await pairingKept.call({ op: "close" });
+  pairingKept.end();
   const pairingReload = worker();
   out.pairingReload = await pairingReload.call({ op: "pairing", name: "nxs-pairing" });
   await pairingReload.call({ op: "close" });
@@ -211,7 +217,7 @@ try {
 
 const {
   first, firstSpaces, secondTab, firstClose, reload, reloadSpaces, reloadClose, invalid, other,
-  pairing, pairingWait, pairingRequests, pairingReload,
+  pairing, pairingWait, pairingRequests, pairingKept, pairingReload,
   freshExists, freshAgain, freshIdb, invalidExists, secondTabExists, accountExists, waitingExists,
   firstHere, firstSpacesAfter, firstConfirm, pairingHere,
   discardOpened, discard, discardedExists, discardAccount, discardAccountSpaces, keptExists,
@@ -259,5 +265,14 @@ assert.ok(pairing.ok?.invitation, `a database opened for pairing: ${JSON.stringi
 assert.equal(pairing.ok.identity, null, "no account before it is paired");
 assert.equal(pairingWait.error?.kind, "invalid", `no identity: ${JSON.stringify(pairingWait)}`);
 assert.equal(pairingRequests.error?.kind, "not-allowed", `no account: ${JSON.stringify(pairingRequests)}`);
-assert.deepEqual(pairingReload.ok, pairing.ok, "the same member, still unpaired, after a reload");
+assert.equal(
+  pairingKept.ok?.invitation, pairing.ok.invitation,
+  `openPersistent reopens the waiting database as the same member: ${JSON.stringify(pairingKept)}`,
+);
+assert.ok(pairingReload.ok?.invitation, `openForPairing after a reload: ${JSON.stringify(pairingReload)}`);
+assert.notEqual(
+  pairingReload.ok.invitation, pairing.ok.invitation,
+  "openForPairing replaces a database left waiting with a new member",
+);
+assert.equal(pairingReload.ok.identity, null, "the new member waits to be paired");
 console.log("browser package persistent test: ok");
