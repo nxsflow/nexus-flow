@@ -5,23 +5,33 @@
 //! here alike.
 //!
 //! [`follow`] follows the mailbox (`PairingRequests::subscribe`) while the handle it returns is
-//! held, and waits until the device's sync has caught up. Each list of the open requests carries
-//! two positions the SDK picked anew (`IncomingPairing::challenge`), and a request is accepted
-//! only with the words at those positions, through the request object of that same list.
+//! held, and waits until the device's sync has caught up. A request is challenged
+//! ([`PairingRequest::challenge`]), which draws two positions that the asking side then shows its
+//! words at, and accepted only with those two words, through the same request object, by the
+//! device that challenged it (NoCentralDB 0.7, NXS-578).
 //!
 //! Accepting a new device's request pairs it as `nxs device pair` does: NoCentralDB adds it, as
 //! admin, to every space where this device is an admin, and this device writes its `spaceMember`
-//! record there with its own role (`crate::members::paired`). Accepting a session's request pairs
-//! it as an agent, which joins no space by it: the device adds pm with `nxs member add`.
+//! record there with its own role (`crate::members::paired`). Accepting a pm session's request
+//! pairs it as an agent and adds it to its spaces in the same accept, as `nxs member add --role pm`
+//! adds it from its invitation: admin of the repository space, writer of the coordination space,
+//! reader of the ad-hoc space this device creates for it, with its `spaceMember` record in each
+//! (`crate::members::session`; RFC 0011, "pm joins its spaces"; NoCentralDB NOC-1004). Where the
+//! working tree has no `factory/roles/pm.md`, the session is paired as an agent alone and the
+//! device adds it with `nxs member add`.
 
 use std::fmt;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_core::Stream;
 use nocentraldb::{Error as SdkError, ErrorCode, IncomingPairing, PairKind};
 
+use crate::challenge::{Answering, Refusal, TRIES};
 use crate::clock::{self, Instant};
+use crate::id::SpaceId;
+use crate::members::session::{self, Prepared};
 use crate::members::{self, MemberError};
 use crate::opened::Opened;
 use crate::sync::{self, SyncError};
@@ -69,20 +79,26 @@ impl AnswerState {
 /// A request this device answered, as `nxs member requests` prints it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answered {
-    /// The paired member's id, 64 hex digits, when a space this device holds gained it: a new
-    /// device that became admin where this device is one. `None` for a session, which joins no
-    /// space by its pairing, and for a declined request.
-    pub member: Option<String>,
+    /// The asking member's id, 64 hex digits, as [`PairingRequest::member`] gives it.
+    pub member: String,
     pub kind: PairingKind,
-    /// The request's fingerprint, as [`PairingRequest::fingerprint`] gives it.
-    pub fingerprint: String,
     pub state: AnswerState,
+    /// The spaces the accept added a session to, in order; empty for a device, which NoCentralDB
+    /// adds to the spaces where this device is an admin, and for a request declined.
+    pub spaces: Vec<SpaceId>,
 }
+
+/// The nexus-flow role of a session that asks to be paired through the relay: pm, which certifies
+/// the role sessions itself (RFC 0011).
+pub const SESSION_ROLE: &str = "pm";
 
 /// One open request, as this device shows it.
 pub struct PairingRequest {
-    incoming: IncomingPairing,
-    fingerprint: String,
+    answering: Answering,
+    /// A session's spaces, prepared at its first accept and kept for the tries after a wrong word,
+    /// so that its ad-hoc space is created once.
+    prepared: Mutex<Option<Arc<Option<Prepared>>>>,
+    member: String,
     posted_at: String,
     until: String,
 }
@@ -91,7 +107,7 @@ impl fmt::Debug for PairingRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PairingRequest")
             .field("kind", &self.kind())
-            .field("fingerprint", &self.fingerprint)
+            .field("member", &self.member)
             .field("posted_at", &self.posted_at)
             .field("until", &self.until)
             .finish()
@@ -101,25 +117,31 @@ impl fmt::Debug for PairingRequest {
 impl PairingRequest {
     fn new(incoming: IncomingPairing) -> PairingRequest {
         PairingRequest {
-            fingerprint: incoming.fingerprint().to_string(),
+            member: incoming.member_id().to_string(),
             posted_at: rfc3339(incoming.posted_at().as_millis()),
             until: rfc3339(incoming.until().as_millis()),
-            incoming,
+            answering: Answering::new(incoming),
+            prepared: Mutex::new(None),
         }
+    }
+
+    fn incoming(&self) -> &IncomingPairing {
+        self.answering.incoming()
     }
 
     /// Whether a person's device or an agent asks.
     pub fn kind(&self) -> PairingKind {
-        match self.incoming.kind() {
+        match self.incoming().kind() {
             PairKind::Device => PairingKind::Device,
             PairKind::Agent => PairingKind::Agent,
         }
     }
 
-    /// The asking member's fingerprint as 60 digits in twelve blocks of five, never its words:
-    /// the person types two words from the asking side's screen (NOC-607).
-    pub fn fingerprint(&self) -> &str {
-        &self.fingerprint
+    /// The asking member's id, 64 hex digits: the id it has in a space once it is added. The
+    /// person types two words from the asking side's screen, never compares a fingerprint
+    /// (NOC-607).
+    pub fn member(&self) -> &str {
+        &self.member
     }
 
     /// When the relay accepted the request, in RFC 3339, by the relay's clock.
@@ -132,18 +154,35 @@ impl PairingRequest {
         &self.until
     }
 
-    /// The two positions, counted from 1 and in order, whose fingerprint words the person types
-    /// to accept this request.
-    pub fn challenge(&self) -> [usize; 2] {
-        self.incoming.challenge()
+    /// Challenges the request: draws two positions, counted from 1 and in order, sends them to
+    /// the relay, and gives them once it took them. The asking side then shows its words at them,
+    /// and only this device may answer. A request with positions already, another device's or
+    /// this one's, or no longer open is [`PairingRequestsError::NotWaiting`].
+    pub async fn challenge(&self) -> Result<[usize; 2], PairingRequestsError> {
+        Ok(self.answering.challenge().await?)
     }
 
-    fn answered(&self, member: Option<String>, state: AnswerState) -> Answered {
+    /// The spaces of a session's request, prepared once ([`session::prepare`]).
+    async fn prepared(&self, opened: &Opened) -> Result<Arc<Option<Prepared>>, MemberError> {
+        let kept = self
+            .prepared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(kept) = kept {
+            return Ok(kept);
+        }
+        let prepared = Arc::new(session::prepare(opened, SESSION_ROLE).await?);
+        *self.prepared.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&prepared));
+        Ok(prepared)
+    }
+
+    fn answered(&self, state: AnswerState, spaces: Vec<SpaceId>) -> Answered {
         Answered {
-            member,
+            member: self.member.clone(),
             kind: self.kind(),
-            fingerprint: self.fingerprint.clone(),
             state,
+            spaces,
         }
     }
 }
@@ -166,11 +205,20 @@ pub enum PairingRequestsError {
     /// NoCentralDB lets this database follow no mailbox: it holds no account key (an agent, a
     /// session, or a device waiting to be paired), or it syncs with no relay.
     NotAllowed { message: String },
-    /// A typed word does not match; the message names its position, never a word, and the
-    /// request stays open.
-    WrongWord { message: String },
-    /// The request is no longer open: it lapsed, was withdrawn, or another device answered it.
-    Expired,
+    /// A typed word does not match: its position, when NoCentralDB named which, and how many pairs
+    /// of words the request still takes; never a word. The request stays open.
+    WrongWord {
+        message: String,
+        position: Option<usize>,
+        tries_left: u8,
+    },
+    /// The request is past its `until`.
+    Lapsed,
+    /// The request waits no more for this device: it was withdrawn or answered, another device
+    /// challenged it, or this device has not challenged it yet.
+    NotWaiting { message: String },
+    /// The request was declined: the third pair of words did not match.
+    Declined,
     /// The device's sync did not catch up.
     Sync(SyncError),
     /// The database failed.
@@ -181,9 +229,18 @@ impl fmt::Display for PairingRequestsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PairingRequestsError::NotAllowed { message } => f.write_str(message),
-            PairingRequestsError::WrongWord { message } => f.write_str(message),
-            PairingRequestsError::Expired => f.write_str(
-                "the pairing request is no longer open: it lapsed, was withdrawn, or another device answered it",
+            PairingRequestsError::WrongWord {
+                message,
+                tries_left,
+                ..
+            } => write!(f, "{message} ({tries_left} of {TRIES} tries left)"),
+            PairingRequestsError::Lapsed => f.write_str("the pairing request lapsed"),
+            PairingRequestsError::NotWaiting { message } => write!(
+                f,
+                "the pairing request waits no more for this device: {message}"
+            ),
+            PairingRequestsError::Declined => f.write_str(
+                "the third pair of words did not match, so this device declined the request",
             ),
             PairingRequestsError::Sync(e) => e.fmt(f),
             PairingRequestsError::Database { message } => f.write_str(message),
@@ -198,17 +255,42 @@ impl From<SdkError> for PairingRequestsError {
         let message = e.to_string();
         match e.code() {
             ErrorCode::NotAllowed => PairingRequestsError::NotAllowed { message },
-            ErrorCode::InvalidValue => PairingRequestsError::WrongWord { message },
-            ErrorCode::PairingExpired => PairingRequestsError::Expired,
             _ => PairingRequestsError::Database { message },
+        }
+    }
+}
+
+impl From<Refusal> for PairingRequestsError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Lapsed => PairingRequestsError::Lapsed,
+            Refusal::Withdrawn => PairingRequestsError::NotWaiting {
+                message: "it was withdrawn".to_owned(),
+            },
+            Refusal::NotWaiting { message } => PairingRequestsError::NotWaiting { message },
+            Refusal::Declined => PairingRequestsError::Declined,
+            Refusal::WrongWord {
+                message,
+                position,
+                tries_left,
+            } => PairingRequestsError::WrongWord {
+                message,
+                position,
+                tries_left,
+            },
+            Refusal::Sdk(e) => PairingRequestsError::from(e),
         }
     }
 }
 
 impl From<MemberError> for PairingRequestsError {
     fn from(e: MemberError) -> Self {
-        PairingRequestsError::Database {
-            message: e.to_string(),
+        let message = e.to_string();
+        match e {
+            MemberError::NotAdmin { .. } | MemberError::NotAllowed { .. } => {
+                PairingRequestsError::NotAllowed { message }
+            }
+            _ => PairingRequestsError::Database { message },
         }
     }
 }
@@ -236,8 +318,8 @@ pub async fn follow(
 }
 
 impl PairingRequests<'_> {
-    /// The open requests as the device last received them, oldest first, each with two
-    /// positions picked anew.
+    /// The open requests as the device last received them, oldest first. A request another device
+    /// challenged leaves the list.
     pub fn open(&self) -> Vec<PairingRequest> {
         match self.opened.db().account().pairing_requests() {
             Ok(requests) => requests
@@ -249,35 +331,58 @@ impl PairingRequests<'_> {
         }
     }
 
-    /// Accepts `request` with the words the person typed at its two positions, in order: a new
-    /// device is paired and its `spaceMember` records written, a session is paired as an agent.
+    /// Accepts `request`, which this device challenged, with the words the person typed from the
+    /// asking side's screen, in order: a new device is paired and its `spaceMember` records
+    /// written; a pm session is paired as an agent and added to its spaces, with its records, as
+    /// `nxs member add --role pm` adds it, where the working tree has pm's role file, and paired as
+    /// an agent alone otherwise. A wrong word is
+    /// [`PairingRequestsError::WrongWord`] and leaves the request open for another try, until the
+    /// third pair declines it.
     pub async fn accept(
         &self,
         request: &PairingRequest,
         words: [&str; 2],
     ) -> Result<Answered, PairingRequestsError> {
-        let device = request.kind() == PairingKind::Device;
-        let before = match device {
-            true => Some(members::paired::before(self.opened).await?),
-            false => None,
+        let member = request.incoming().member_id();
+        if request.kind() == PairingKind::Device {
+            let before = members::paired::before(self.opened).await?;
+            request.answering.accept(words).await?;
+            members::paired::write(self.opened, &before, member).await?;
+            return Ok(request.answered(AnswerState::Paired, Vec::new()));
+        }
+        let prepared = request.prepared(self.opened).await?;
+        let Some(prepared) = prepared.as_ref() else {
+            request.answering.accept(words).await?;
+            return Ok(request.answered(AnswerState::Paired, Vec::new()));
         };
-        request.incoming.accept(words).await?;
-        let member = match before {
-            Some(before) => {
-                members::paired::write(self.opened, &before, request.incoming.member_id()).await?
-            }
-            None => None,
-        };
-        Ok(request.answered(member.map(|m| m.to_string()), AnswerState::Paired))
+        let added = request
+            .answering
+            .accept_into(words, &prepared.spaces())
+            .await?;
+        prepared.record(self.opened, member, None).await?;
+        Ok(request.answered(AnswerState::Paired, added))
     }
 
-    /// Declines `request`, which tells the asking side.
+    /// Prepares the spaces a pm session's `request` is accepted into, before it is challenged, so
+    /// that what refuses them refuses before the person types a word: this device is no admin of a
+    /// space pm belongs in, one is not held, or no tag is free. It creates the session's ad-hoc
+    /// space once, for every try. Nothing for a device's request, or where the working tree has no
+    /// role file for pm; [`PairingRequests::accept`] prepares the spaces itself when this was not
+    /// called.
+    pub async fn prepare(&self, request: &PairingRequest) -> Result<(), PairingRequestsError> {
+        if request.kind() == PairingKind::Agent {
+            request.prepared(self.opened).await?;
+        }
+        Ok(())
+    }
+
+    /// Declines `request`, also before it was challenged, which tells the asking side.
     pub async fn decline(
         &self,
         request: &PairingRequest,
     ) -> Result<Answered, PairingRequestsError> {
-        request.incoming.decline().await?;
-        Ok(request.answered(None, AnswerState::Declined))
+        request.answering.decline().await?;
+        Ok(request.answered(AnswerState::Declined, Vec::new()))
     }
 }
 

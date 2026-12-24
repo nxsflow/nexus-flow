@@ -2,7 +2,8 @@
 //! without a scan"; NXS-575): pm's session, signed in to manufakt.io, takes the person's account
 //! identity from the repository's committed `nexus-flow.toml` (`[sync] account`), never from the
 //! sign-in, posts its invitation to that account's pairing mailbox at the stage's relay, and
-//! prints JSON lines: `waiting` with its fingerprint as digits and words, `paired` with its
+//! prints JSON lines: `waiting` with when the request lapses, `challenged` with the two words at
+//! the positions a device of the account drew (NoCentralDB 0.7, NXS-578), `paired` with its
 //! certified invitation, then `confirm` with the account's fingerprint words, numbered, which the
 //! person checks with `nxs account confirm-session` on a device of the account. A file that names
 //! no account is `validation`, and a sign-in that names another account than the file is
@@ -280,29 +281,28 @@ fn a_device_of_the_account_accepts_and_pm_prints_paired_with_its_certified_invit
     let mut device = device(&s);
     let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
 
-    let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |waiting, _| {
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |_, lines| {
         let open = open_once(&requests, 1);
         assert_eq!(open.len(), 1, "{open:?}");
         assert_eq!(open[0].kind(), PairingKind::Agent);
-        assert_eq!(
-            open[0].fingerprint(),
-            waiting["fingerprint"].as_str().unwrap()
-        );
-        let [first, second] = open[0].challenge();
-        let words = &waiting["fingerprint_words"];
-        let typed = [
-            words[first - 1].as_str().unwrap(),
-            words[second - 1].as_str().unwrap(),
-        ];
+        let positions = block_on(open[0].challenge()).unwrap();
+        let challenged = lines.recv_timeout(WAIT).expect("the challenged line");
+        assert_eq!(challenged["state"], "challenged", "{challenged}");
+        assert_eq!(challenged["positions"], serde_json::json!(positions));
+        let words = &challenged["words"];
+        let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
         block_on(requests.accept(&open[0], typed)).unwrap();
     });
 
     assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
-    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(
+        lines.len(),
+        3,
+        "the challenged line was read above: {lines:?}"
+    );
     let waiting = &lines[0];
     assert_eq!(waiting["session"], s.session.as_str());
     assert_eq!(waiting["state"], "waiting");
-    assert_eq!(waiting["fingerprint_words"].as_array().unwrap().len(), 32);
     assert!(
         waiting["until"].as_str().unwrap().ends_with('Z'),
         "{waiting}"
@@ -314,16 +314,7 @@ fn a_device_of_the_account_accepts_and_pm_prints_paired_with_its_certified_invit
         .map(String::as_str)
         .collect();
     keys.sort_unstable();
-    assert_eq!(
-        keys,
-        [
-            "fingerprint",
-            "fingerprint_words",
-            "session",
-            "state",
-            "until"
-        ]
-    );
+    assert_eq!(keys, ["session", "state", "until"]);
     let paired = &lines[1];
     assert_eq!(paired["session"], s.session.as_str());
     assert_eq!(paired["state"], "paired");
@@ -355,9 +346,14 @@ fn a_device_of_the_account_accepts_and_pm_prints_paired_with_its_certified_invit
         "{confirm}"
     );
     drop(requests);
-    let added = block_on(device.member_add(invitation, "pm", None, None, None)).unwrap();
-    assert_eq!(added.member, paired["member"].as_str().unwrap());
+    // With pm's role file in the working tree, the accept added pm to its spaces (NOC-1004).
+    let members = block_on(device.members()).unwrap();
+    let added = members
+        .iter()
+        .find(|m| m.member == paired["member"].as_str().unwrap())
+        .unwrap_or_else(|| panic!("the device added pm on the accept: {members:?}"));
     assert_eq!(added.kind, MemberKind::Agent);
+    assert_eq!(added.role.as_deref(), Some("pm"));
 }
 
 #[test]

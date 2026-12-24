@@ -96,10 +96,11 @@ impl Engine {
     }
 
     /// Posts this device's invitation, waiting to be paired, to the pairing mailbox of the account
-    /// `identity` at the relay this engine syncs through, for a device of the account to accept
-    /// with two typed words (RFC 0001, "Pairing through the relay"; RFC 0012, "Neither is a device
-    /// yet"). The request is open when this returns; [`RelayRequest::completed`] waits for the
-    /// pairing, and dropping it withdraws the request. Native only.
+    /// `identity` at the relay this engine syncs through, for a device of the account to challenge
+    /// and accept with two typed words (RFC 0001, "Pairing through the relay"; RFC 0012, "Neither
+    /// is a device yet"). The request is open when this returns; [`RelayRequest::challenged`]
+    /// gives the two words to show, [`RelayRequest::completed`] waits for the pairing, and
+    /// dropping it withdraws the request. Native only.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn device_request_pairing(&self, identity: &str) -> Result<RelayRequest, Error> {
         Ok(nexus_flow_store::device_join::request_pairing(&self.opened, identity).await?)

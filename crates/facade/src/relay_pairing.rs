@@ -3,7 +3,10 @@
 //! paired it through the relay, and an engine on a device of the account, which pairs a waiting
 //! device. The browser package reaches the SDK's pairing only through these.
 
-use nexus_flow_store::memory_pairing::{self, Following, Incoming, Requested, Waiting};
+use nexus_flow_store::id::SpaceId;
+use nexus_flow_store::memory_pairing::{
+    self, Following, Incoming, Requested, SessionAdded, Waiting,
+};
 use nexus_flow_store::token_relay::{RelayError, TokenRelay};
 
 use crate::engine::{Engine, Error};
@@ -99,9 +102,9 @@ impl Engine {
 
     /// Asks the account `identity`, 64 hex digits, to pair this engine's database, opened for
     /// pairing, through the account's pairing mailbox at the relay, for the way without a scan or
-    /// a local channel: [`Requested::words`] are the 32 words the page shows, two of which the
-    /// person types on a device of the account, and [`Requested::completed`] resolves once that
-    /// device accepted. The request lives in this process only.
+    /// a local channel: [`Requested::challenged`] gives the two words the page shows once a device
+    /// of the account challenged the request, which the person types into that device, and
+    /// [`Requested::completed`] resolves once it accepted. The request lives in this process only.
     pub async fn request_account_pairing(&self, identity: &str) -> Result<Requested, Error> {
         Ok(memory_pairing::request_pairing(&self.opened, identity).await?)
     }
@@ -113,8 +116,22 @@ impl Engine {
         Ok(memory_pairing::follow(&self.opened).await?)
     }
 
+    /// Adds the pm session of `request`, which this engine challenged, to the repository space
+    /// `space` as admin and to pm's ad-hoc space as reader, on the accept with `words`, and writes
+    /// its `pm` role record in both with `added` and `session_name` (RFC 0012, `addSession`;
+    /// NoCentralDB NOC-1004). A wrong word leaves the request open.
+    pub async fn add_session(
+        &self,
+        request: &Incoming,
+        words: [&str; 2],
+        space: SpaceId,
+        session_name: &str,
+    ) -> Result<SessionAdded, Error> {
+        Ok(memory_pairing::add_session(&self.opened, request, words, space, session_name).await?)
+    }
+
     /// The open pairing requests this engine's database last received while it follows the
-    /// mailbox, oldest first, each with the two positions whose words accept it.
+    /// mailbox, oldest first; [`Incoming::challenge`] draws the positions whose words accept one.
     pub fn account_requests(&self) -> Result<Vec<Incoming>, Error> {
         Ok(memory_pairing::open_requests(&self.opened)?)
     }

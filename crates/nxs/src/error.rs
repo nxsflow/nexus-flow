@@ -403,13 +403,17 @@ fn session_kind(e: &SessionError) -> Kind {
 /// state refuses it. A pairing this member may not make is `forbidden`, as for the member
 /// commands (NEX-99).
 /// The account's pairing requests (RFC 0001, "Pairing through the relay"): a database that may
-/// follow no mailbox is `conflict`, a wrong word `validation`, a request no longer open
-/// `pairing_expired`.
+/// follow no mailbox is `conflict`, a wrong word `validation`, a request that lapsed or waits no
+/// more for this device `pairing_expired`, one declined after the third wrong pair of words
+/// `pairing_declined`.
 fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
     match e {
         PairingRequestsError::NotAllowed { .. } => Kind::Conflict,
         PairingRequestsError::WrongWord { .. } => Kind::Validation,
-        PairingRequestsError::Expired => Kind::PairingExpired,
+        PairingRequestsError::Lapsed | PairingRequestsError::NotWaiting { .. } => {
+            Kind::PairingExpired
+        }
+        PairingRequestsError::Declined => Kind::PairingDeclined,
         PairingRequestsError::Sync(SyncError::TimedOut(_)) => Kind::Timeout,
         PairingRequestsError::Sync(SyncError::NoRelay) => Kind::Conflict,
         PairingRequestsError::Sync(SyncError::Refused(_)) => Kind::Refused,
@@ -426,10 +430,13 @@ fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
 fn relay_pairing_kind(e: &PairingError) -> Kind {
     match e {
         PairingError::NotAllowed { .. } => Kind::Conflict,
-        PairingError::Expired => Kind::PairingExpired,
+        PairingError::Expired
+        | PairingError::Lapsed
+        | PairingError::Withdrawn
+        | PairingError::NotWaiting { .. } => Kind::PairingExpired,
         PairingError::Declined => Kind::PairingDeclined,
         PairingError::NoMailbox | PairingError::Certificate { .. } => Kind::Forbidden,
-        PairingError::Invalid { .. } => Kind::Validation,
+        PairingError::Invalid { .. } | PairingError::WrongWord { .. } => Kind::Validation,
         PairingError::Database { .. } => Kind::Io,
     }
 }

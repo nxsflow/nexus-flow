@@ -5,6 +5,7 @@
 
 use nocentraldb as _;
 
+pub mod challenge;
 mod clock;
 pub mod config;
 pub mod coordination;

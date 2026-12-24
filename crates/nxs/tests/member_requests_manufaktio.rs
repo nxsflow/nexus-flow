@@ -136,7 +136,7 @@ fn a_signed_in_device_lists_and_accepts_a_sessions_pairing_through_the_stages_re
     let rows = listed.as_array().expect("an array");
     assert_eq!(rows.len(), 1, "{listed}");
     assert_eq!(rows[0]["kind"], "agent");
-    assert_eq!(rows[0]["fingerprint"], asking.fingerprint());
+    assert_eq!(rows[0]["member"], asking.member());
     assert_eq!(outcome.code, 0, "{}{}", stdout(&outcome), stderr(&outcome));
     assert!(
         questions.contains("from the session's conversation"),

@@ -1,33 +1,40 @@
 //! This device's request to an account's pairing mailbox, answered with two typed words on a
 //! device of the account (RFC 0001, "Pairing through the relay", "Two typed words, without a
-//! camera"; RFC 0012, "Neither is a device yet"; NXS-573): the database waiting to be paired posts
-//! its invitation (`Account::request_pairing`) and shows its fingerprint, and `nxs member requests`
-//! on another device accepts it. Native only, like [`super::RelayWait`]: the SDK's wait reads
+//! camera"; RFC 0012, "Neither is a device yet"; NXS-573, NXS-578): the database waiting to be
+//! paired posts its invitation (`Account::request_pairing`); `nxs member requests` on another
+//! device challenges it, this device shows its two words at the positions drawn there, and the
+//! person types them into that device, which accepts it. Native only, like [`super::RelayWait`]: the SDK's wait reads
 //! Tokio's timers, so it runs on a thread with a runtime of its own, and dropping the handle
 //! withdraws the request at the relay.
 
 use std::fmt;
 
 use nocentraldb::Error as SdkError;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
+use crate::challenge::{self, Challenge};
 use crate::memory_pairing::PairingError;
 use crate::opened::Opened;
 
 /// This device's open request, from [`request_pairing`].
 pub struct RelayRequest {
-    words: Vec<String>,
-    fingerprint: String,
     until: String,
-    /// What became of the request: `Err(None)` once it was withdrawn.
-    done: oneshot::Receiver<Result<(), Option<SdkError>>>,
+    until_millis: i64,
+    /// What becomes of the request, in order.
+    steps: mpsc::UnboundedReceiver<Step>,
     _cancel: oneshot::Sender<()>,
+}
+
+/// What the request's thread reports, in order.
+enum Step {
+    Challenged(Challenge),
+    /// What became of the request: `Err(None)` once it was withdrawn.
+    Done(Result<(), Option<SdkError>>),
 }
 
 impl fmt::Debug for RelayRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RelayRequest")
-            .field("fingerprint", &self.fingerprint)
             .field("until", &self.until)
             .finish_non_exhaustive()
     }
@@ -43,14 +50,9 @@ pub async fn request_pairing(
     identity: &str,
 ) -> Result<RelayRequest, PairingError> {
     let request = opened.db().account().request_pairing(identity).await?;
-    let words = request
-        .fingerprint_words()
-        .iter()
-        .map(|w| (*w).to_owned())
-        .collect();
-    let fingerprint = request.fingerprint().to_string();
-    let until = rfc3339(request.until().as_millis());
-    let (done_tx, done) = oneshot::channel();
+    let until_millis = request.until().as_millis();
+    let until = rfc3339(until_millis);
+    let (steps_tx, steps) = mpsc::unbounded_channel();
     let (cancel, cancelled) = oneshot::channel::<()>();
     let started = std::thread::Builder::new()
         .name("nxs-device-request".to_owned())
@@ -61,55 +63,68 @@ pub async fn request_pairing(
             else {
                 return;
             };
+            let answered = async {
+                let challenge = request.challenged().await.map_err(Some)?;
+                let _ = steps_tx.send(Step::Challenged(challenge.into()));
+                request.completed().await.map(|_| ()).map_err(Some)
+            };
             let outcome = runtime.block_on(async {
                 tokio::select! {
-                    completed = request.completed() => completed.map(|_| ()).map_err(Some),
+                    completed = answered => completed,
                     _ = cancelled => {
                         let _ = request.withdraw().await;
                         Err(None)
                     }
                 }
             });
-            let _ = done_tx.send(outcome);
+            let _ = steps_tx.send(Step::Done(outcome));
         });
     // A thread that did not start dropped the sender with its closure, so the wait ends at once
     // without an answer, as a withdrawn request does.
     drop(started);
     Ok(RelayRequest {
-        words,
-        fingerprint,
         until,
-        done,
+        until_millis,
+        steps,
         _cancel: cancel,
     })
 }
 
 impl RelayRequest {
-    /// The request's fingerprint as 32 words, in order, two of which the person types on a device
-    /// of the account.
-    pub fn words(&self) -> &[String] {
-        &self.words
-    }
-
-    /// The request's fingerprint as 60 digits in twelve blocks of five, as the accepting device
-    /// shows it.
-    pub fn fingerprint(&self) -> &str {
-        &self.fingerprint
-    }
-
     /// When the request lapses, by the relay's clock, in RFC 3339 UTC to the second.
     pub fn until(&self) -> &str {
         &self.until
     }
 
+    /// Waits until a device of the account challenged the request, and gives the two positions it
+    /// drew with this database's words at them, which the person types into that device. A
+    /// request that closes unchallenged fails as [`RelayRequest::completed`] does.
+    pub async fn challenged(&mut self) -> Result<Challenge, PairingError> {
+        match self.steps.recv().await {
+            Some(Step::Challenged(challenge)) => Ok(challenge),
+            Some(Step::Done(done)) => Err(self.ended(done)),
+            None => Err(PairingError::Expired),
+        }
+    }
+
     /// Waits until a device of the account accepted and the pairing completed: the database is
-    /// then a device of that account. A declined request is [`PairingError::Declined`], one that
-    /// lapsed or was withdrawn [`PairingError::Expired`].
-    pub async fn completed(self) -> Result<(), PairingError> {
-        match self.done.await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(None)) | Err(_) => Err(PairingError::Expired),
-            Ok(Err(Some(e))) => Err(PairingError::from(e)),
+    /// then a device of that account. A declined request is [`PairingError::Declined`], one past
+    /// its `until` [`PairingError::Lapsed`], one that ended otherwise [`PairingError::Expired`].
+    pub async fn completed(mut self) -> Result<(), PairingError> {
+        loop {
+            match self.steps.recv().await {
+                Some(Step::Challenged(_)) => continue,
+                Some(Step::Done(done)) => return done.map_err(|e| self.ended(Err(e))),
+                None => return Err(PairingError::Expired),
+            }
+        }
+    }
+
+    fn ended(&self, done: Result<(), Option<SdkError>>) -> PairingError {
+        match done {
+            Ok(()) => PairingError::Expired,
+            Err(None) => PairingError::Expired,
+            Err(Some(e)) => challenge::refused(e, Some(self.until_millis), false).into(),
         }
     }
 }

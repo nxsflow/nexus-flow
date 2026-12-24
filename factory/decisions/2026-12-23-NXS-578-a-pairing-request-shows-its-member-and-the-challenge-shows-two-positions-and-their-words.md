@@ -1,0 +1,6 @@
+# 2026-12-23 · NXS-578 · A pairing request shows its member, and the challenge shows two positions and their words
+
+- Decided by: coder on NXS-578
+- Why: NoCentralDB 0.7.0-alpha.15 drops the request's fingerprint and its 32 words; the device that answers draws two positions (`challenge()`), and only then does the asking side learn them and the two words at them (`challenged()`). So `nxs member requests` lists `kind`, `member`, `posted_at` and `until`, and its answered line `member`, `kind` and `state`; `nxs session request-pairing` prints `waiting` with `session` and `until`, then `challenged` with `positions` and `words`, then `paired`; `nxs sync setup` shows the two words, each after its position, once the device challenged. The member id comes from the request (`IncomingPairing::member_id`), so the person sees who asks before answering. This replaces the sentence on the waiting line's fingerprint in the NXS-458 decision on the timeout; the rest of that decision holds.
+- Instead of: keeping a `fingerprint` key filled with something else, which would mislead a caller who compares it; printing the words before the device challenged, which NoCentralDB does not give.
+- Topics: pairing, cli, json

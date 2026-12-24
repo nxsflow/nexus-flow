@@ -4,12 +4,15 @@
 # nexus-flow's NoCentralDB model is model/model.ts; model/model.lock.json is what `ncdb model build`
 # writes from it, and the Rust build reads only that lock. This script keeps the two honest:
 #
-#   pin              Prints the NoCentralDB version the repository pins: Cargo.lock's `nocentraldb`.
-#                    Fails when model/package.json pins `@nocentraldb/sdk` at another version, so the
-#                    SDK that builds the lock and the SDK that reads it are one version.
+#   pin              Prints the NoCentralDB version the repository pins: Cargo.lock's `nocentraldb`,
+#                    its crates.io version, or for a pin on NoCentralDB's repository at a release tag
+#                    (its alphas are never on crates.io, NXS-578) the tag without its `v`. Fails when
+#                    model/package.json pins `@nocentraldb/sdk` at another version, so the SDK that
+#                    builds the lock and the SDK that reads it are one version.
 #   install <root>   Puts `ncdb` at the pinned version into <root>/bin with `cargo install --locked`,
-#                    or keeps the one there when `cargo install --list` says it is that version, and
-#                    fails unless it ends at the pin. CI caches <root> under the pin.
+#                    from crates.io or from the pinned tag of NoCentralDB's repository, or keeps the
+#                    one there when `cargo install --list` says it is that version, and fails unless
+#                    it ends at the pin. CI caches <root> under the pin.
 #   check <base>     Run from the repository root, with `ncdb`, Node 24 or later and model/node_modules
 #                    in place. Three checks:
 #                      1. the rebuild: `ncdb model build` over a scratch copy of the committed lock
@@ -40,24 +43,43 @@ LOCK="$MODEL_DIR/model.lock.json"
 
 die() { printf '::error::%s\n' "$1"; exit 1; }
 
-# Sets PIN. Not called in a subshell, so its ::error:: reaches the log.
+# NoCentralDB's repository, the one git source its pin may name (xtask/src/sdk_pin.rs).
+REPOSITORY=https://github.com/nocentraldb/nocentraldb
+
+# Sets PIN, and GIT_TAG for a pin on a tag of NoCentralDB's repository. Not called in a subshell,
+# so its ::error:: reaches the log.
 read_pin() {
-  local cargo_pin sdk_pin
+  local cargo_pin cargo_source sdk_pin
   [ -f Cargo.lock ] || die "no Cargo.lock here: run from the repository root"
-  cargo_pin="$(awk '
-    /^\[\[package\]\]$/ { found = 0 }
+  read -r cargo_pin cargo_source < <(awk '
+    /^\[\[package\]\]$/ { if (found) exit; found = 0 }
     /^name = "nocentraldb"$/ { found = 1; next }
-    found && /^version = / { gsub(/"/, "", $3); print $3; exit }
-  ' Cargo.lock)"
-  [ -n "$cargo_pin" ] || die "Cargo.lock has no nocentraldb package: there is no pin to run ncdb at"
+    found && /^version = / { gsub(/"/, "", $3); version = $3 }
+    found && /^source = / { gsub(/"/, "", $3); source = $3 }
+    END { if (version != "") print version, source }
+  ' Cargo.lock) || true
+  [ -n "${cargo_pin:-}" ] || die "Cargo.lock has no nocentraldb package: there is no pin to run ncdb at"
+  GIT_TAG=""
+  case "${cargo_source:-}" in
+    "git+$REPOSITORY?tag=v"*)
+      GIT_TAG="${cargo_source#"git+$REPOSITORY?tag="}"
+      GIT_TAG="${GIT_TAG%%#*}"
+      cargo_pin="${GIT_TAG#v}"
+      ;;
+    git+*) die "Cargo.lock takes nocentraldb from '$cargo_source': a git pin names a tag of $REPOSITORY" ;;
+  esac
   sdk_pin="$(sed -n 's/^ *"@nocentraldb\/sdk": *"\([^"]*\)".*/\1/p' "$MODEL_DIR/package.json")"
   [ "$sdk_pin" = "$cargo_pin" ] ||
     die "$MODEL_DIR/package.json pins @nocentraldb/sdk at '$sdk_pin', Cargo.lock pins nocentraldb at $cargo_pin: move both in one PR"
   PIN="$cargo_pin"
 }
 
+# The version of the ncdb in <root>: its crates.io version, or the tag without its `v` it was
+# installed from.
 installed_ncdb() { # <root>
-  cargo install --list --root "$1" 2>/dev/null | sed -n 's/^ncdb v\([^:]*\):$/\1/p'
+  cargo install --list --root "$1" 2>/dev/null | sed -n \
+    -e 's/^ncdb v[^ :]* (.*?tag=v\([^#)]*\)[#)].*:$/\1/p' \
+    -e 's/^ncdb v\([^ :]*\):$/\1/p'
 }
 
 install() { # <root>
@@ -67,7 +89,11 @@ install() { # <root>
   if [ "$(installed_ncdb "$root")" = "$version" ]; then
     echo "ncdb $version is already in $root"
   else
-    cargo install ncdb --version "=$version" --locked --root "$root"
+    if [ -n "$GIT_TAG" ]; then
+      cargo install ncdb --git "$REPOSITORY" --tag "$GIT_TAG" --locked --root "$root"
+    else
+      cargo install ncdb --version "=$version" --locked --root "$root"
+    fi
   fi
   got="$(installed_ncdb "$root")"
   [ "$got" = "$version" ] || die "ncdb in $root is '$got', not the pinned $version"

@@ -11,18 +11,20 @@ members = ["crates/foundation", "crates/core", "crates/memory", "crates/test-sup
 version = "0.703.0"
 
 # NoCentralDB's Rust SDK (RFC 0001, "The dependency on NoCentralDB"; the owner's answer in
-# NEX-211): from crates.io at one exact version. The pin moves deliberately, one pull request per
-# move that carries nothing else, and waits for the owner. Only `crates/store` depends on it.
-# `cargo test -p xtask sdk_pin` fails on any other form of this entry.
+# NEX-211): from crates.io at one exact version, or, for its alphas, which are never on crates.io,
+# from its repository at one release tag (NXS-578), the same alpha as model/package.json's
+# `@nocentraldb/sdk`. The pin moves deliberately, one pull request per move, and waits for the
+# owner. Only `crates/store` depends on it. `cargo test -p xtask sdk_pin` fails on any other form
+# of this entry.
 [workspace.dependencies]
-nocentraldb = "=0.6.0-beta.4"
+nocentraldb = { git = "https://github.com/nocentraldb/nocentraldb", tag = "v0.7.0-alpha.16" }
 # NoCentralDB's relay server, from the same tag as the SDK (NXS-277), for its in-process relay
 # (`ncdb_relay_server::local::TestRelay`): the move runs one on loopback for each run (NXS-301), and
 # the store's tests sync two members through it (NXS-228).
-ncdb-relay-server = "=0.6.0-beta.4"
+ncdb-relay-server = { git = "https://github.com/nocentraldb/nocentraldb", tag = "v0.7.0-alpha.16" }
 # NoCentralDB's core, from the same tag as the SDK: the store renders a file as a rich-text field
 # renders, without a database (RFC 0004; NXS-426).
-ncdb-core = "=0.6.0-beta.4"
+ncdb-core = { git = "https://github.com/nocentraldb/nocentraldb", tag = "v0.7.0-alpha.16" }
 
 # What the v2 crates after NEX-212 build with, declared once here so that those tickets touch neither
 # this file nor the lockfile: NEX-97 (nxs: clap, serde, serde_json), NEX-169 (merge-gate:

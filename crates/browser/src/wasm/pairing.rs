@@ -6,19 +6,33 @@
 //! wait.invitation: string; wait.until: string; wait.completed(): Promise<void>; wait.withdraw(): Promise<void>
 //! engine.pairThroughRelay({ invitation, relayUrl, relayToken }): Promise<string>
 //! engine.requestPairing({ identity, relayUrl, relayToken }): Promise<PairingRequest>
-//! request.words: string[]; request.fingerprint: string; request.until: string;
+//! request.until: string; request.challenged(): Promise<{ positions, words }>;
 //! request.completed(): Promise<void>; request.withdraw(): Promise<void>
 //! engine.pairingRequests({ relayUrl, relayToken }): Promise<PairingRequests>
 //! requests.open(): Promise<IncomingPairingRequest[]>; requests.close(): void
-//! incoming.kind, fingerprint, memberId, postedAt, until, challenge: [number, number];
-//! incoming.accept([word, word]): Promise<void>; incoming.decline(): Promise<void>
+//! incoming.kind, memberId, postedAt, until;
+//! incoming.challenge(): Promise<{ positions: [number, number] }>;
+//! incoming.accept([word, word], { spaces?: [{ space, role }] }?): Promise<{ added: string[] }>;
+//! incoming.decline(): Promise<void>
+//! engine.addSession(request, [word, word], { spaceId, role: "pm", sessionName }):
+//!   Promise<{ memberId: string; spaces: string[] }>
 //! engine.fingerprintWords(): Promise<string[] | null>
 //! engine.fingerprintWordsMatch([{ position, word }]): Promise<boolean>
 //! ```
 //!
+//! A request by two typed words goes as NoCentralDB 0.7 has it (NXS-578): a device of the account
+//! challenges it, which draws two positions; the requesting page shows its two words at them
+//! (`challenged()`), and the person types them into the device that challenged, which accepts with
+//! them. Those calls reject with `{ kind, message }`, and a wrong word with `position` and
+//! `triesLeft` too (RFC 0012, "manufakt.io's constraints for the page", point 4). An agent's
+//! request, a pm session's, is accepted into the spaces the page names, each with its NoCentralDB
+//! role, on the same click (`accept(answers, { spaces })`; RFC 0012, "A cloud session starts a
+//! project"; NoCentralDB NOC-1004); a device's request is accepted without them.
+//!
 //! Each call that reaches the relay takes it as `sync` does: `relayUrl`, and `relayToken`, called
-//! before each connection. The browser writes no `spaceMember` record: `nxs` writes its own, as
-//! the device that pairs or is paired.
+//! before each connection. The browser writes no `spaceMember` record when a device pairs: `nxs`
+//! writes its own, as the device that pairs or is paired. It writes a pm session's records, as the
+//! member that adds it, in `addSession`.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -31,7 +45,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
 use super::{closed, field, rejected, relay_of, BrowserEngine, Inner, RELAYS};
-use crate::{failure, other, typed_words};
+use crate::{accept_spaces, add_session, failure, other, rejection, typed_words};
 
 #[wasm_bindgen(typescript_custom_section)]
 const PAIRING_TYPES: &str = r#"
@@ -42,6 +56,34 @@ export interface PairingRelay {
   relayToken: () => Promise<string>;
   /** Gives an admission for the account's identity, as `sync` takes it (NXS-607). */
   admission?: (identity: string) => Promise<string>;
+}
+
+/** What a requesting page shows once a device of the account challenged its request (NXS-578). */
+export interface PairingChallenge {
+  /** The two positions the device drew, counted from 1, in increasing order. */
+  positions: [number, number];
+  /** This database's words at the two positions, in their order: the only words the page shows. */
+  words: [string, string];
+}
+
+/** A space an agent's accept adds it to, with its NoCentralDB role; `writer` when none is named (NOC-1004). */
+export interface PairingSpace {
+  /** The space's id, as `findRepositorySpaces` and `createRepositorySpace` give it. */
+  space: string;
+  role?: "reader" | "writer" | "admin";
+}
+
+/** The options of `IncomingPairingRequest.accept`: the spaces an agent joins on the accept. */
+export interface PairingAcceptOptions {
+  spaces?: PairingSpace[];
+}
+
+/** The options of `addSession` (RFC 0012): the repository space the pm session joins as admin. */
+export interface AddSessionOptions {
+  spaceId: string;
+  role: "pm";
+  /** The name the session's sign-in showed, written into its role records as `sessionName`. */
+  sessionName: string;
 }
 
 /** The options of `waitForPairing` and `requestPairing`. */
@@ -199,8 +241,8 @@ impl BrowserEngine {
     }
 
     /// Asks the account `identity` to pair this database, opened for pairing, by two typed
-    /// words: resolves with the request, whose 32 `words` the page shows. It rejects as
-    /// `waitForPairing` does.
+    /// words: resolves with the request, whose `challenged()` gives the two words the page shows
+    /// once a device of the account challenged it. It rejects as `waitForPairing` does.
     #[wasm_bindgen(js_name = requestPairing, unchecked_return_type = "Promise<PairingRequest>")]
     pub fn request_pairing(
         &self,
@@ -226,6 +268,45 @@ impl BrowserEngine {
     /// Follows this database's account's pairing mailbox until `close()`: resolves with the
     /// handle whose `open()` lists the requests that arrived. A database that holds no account
     /// key, such as one waiting to be paired, rejects with `not-allowed`.
+    /// Adds the pm session of `request`, which this engine challenged, on the accept with the two
+    /// typed `answers` (RFC 0012, "The browser package's calls for the one page"; NoCentralDB
+    /// NOC-1004): to `options.spaceId` as admin and to pm's ad-hoc space as reader, which it takes
+    /// from an earlier request that did not complete or creates, and then writes the session's `pm`
+    /// role record in both, with `added` and `sessionName`. Resolves with the session's member id
+    /// and the two spaces, the repository space first. A wrong word rejects with `wrong-word`, its
+    /// `position` and `triesLeft`, and leaves the request open; options that are not
+    /// `{ spaceId, role: "pm", sessionName }` reject as `invalid`.
+    #[wasm_bindgen(
+        js_name = addSession,
+        unchecked_return_type = "Promise<{ memberId: string; spaces: string[] }>"
+    )]
+    pub fn add_session(
+        &self,
+        request: &IncomingPairingRequest,
+        #[wasm_bindgen(unchecked_param_type = "[string, string]")] answers: Array,
+        #[wasm_bindgen(unchecked_param_type = "AddSessionOptions")] options: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        let request = Rc::clone(&request.request);
+        future_to_promise(async move {
+            let typed: Vec<String> = answers.iter().filter_map(|w| w.as_string()).collect();
+            let [first, second] = typed.as_slice() else {
+                return Err(rejected(other("addSession takes the two typed words")));
+            };
+            let options: serde_json::Value = js_sys::JSON::stringify(&options)
+                .ok()
+                .and_then(|t| t.as_string())
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(serde_json::Value::Null);
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            let added = add_session(engine, &request, [first, second], &options)
+                .await
+                .map_err(|rejection| super::js(&rejection))?;
+            Ok(super::js(&added))
+        })
+    }
+
     #[wasm_bindgen(js_name = pairingRequests, unchecked_return_type = "Promise<PairingRequests>")]
     pub fn pairing_requests(
         &self,
@@ -311,30 +392,6 @@ pub struct PairingRequest {
 
 #[wasm_bindgen]
 impl PairingRequest {
-    /// The request's 32 words, in order: the page shows them in eight blocks of four, and the
-    /// person types the two a device of the account asks for.
-    #[wasm_bindgen(getter, unchecked_return_type = "string[]")]
-    pub fn words(&self) -> Array {
-        let Some(request) = self.request.upgrade() else {
-            return Array::new();
-        };
-        request
-            .words()
-            .iter()
-            .map(|w| JsValue::from_str(w))
-            .collect()
-    }
-
-    /// The request's fingerprint as 60 digits in twelve blocks of five, as the accepting device
-    /// shows it.
-    #[wasm_bindgen(getter)]
-    pub fn fingerprint(&self) -> String {
-        self.request
-            .upgrade()
-            .map(|r| r.fingerprint().to_owned())
-            .unwrap_or_default()
-    }
-
     /// When the relay lets the request lapse: 10 minutes after it took it.
     #[wasm_bindgen(getter)]
     pub fn until(&self) -> String {
@@ -344,36 +401,53 @@ impl PairingRequest {
             .unwrap_or_default()
     }
 
+    /// Resolves once a device of the account challenged the request, with the two positions it
+    /// drew and this database's words at them, which the page shows for the person to type into
+    /// that device. A request that closes unchallenged rejects as `completed()` does.
+    #[wasm_bindgen(unchecked_return_type = "Promise<PairingChallenge>")]
+    pub fn challenged(&self) -> Promise {
+        let request = self.request.upgrade();
+        future_to_promise(async move {
+            let request = request.ok_or_else(closed)?;
+            let challenge = request.challenged().await.map_err(|e| refused(e.into()))?;
+            Ok(super::js(&serde_json::json!({
+                "positions": challenge.positions,
+                "words": challenge.words,
+            })))
+        })
+    }
+
     /// Resolves once a device of the account accepted, and the database is a device of that
-    /// account; rejects with `pairing-declined` when it declined, `pairing-expired` when the
-    /// request lapsed or was withdrawn.
+    /// account; rejects with `pairing-declined` when it was declined, `pairing-withdrawn` once
+    /// `withdraw()` ended it, `pairing-lapsed` past `until`, and `pairing-not-waiting` when it
+    /// ended otherwise.
     #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
     pub fn completed(&self) -> Promise {
         let request = self.request.upgrade();
         future_to_promise(async move {
             let request = request.ok_or_else(closed)?;
-            request
-                .completed()
-                .await
-                .map_err(|e| rejected(failure(&e.into())))?;
+            request.completed().await.map_err(|e| refused(e.into()))?;
             Ok(JsValue::UNDEFINED)
         })
     }
 
     /// Deletes the request at the relay: the account's devices stop showing it, and
-    /// `completed()` rejects with `pairing-expired`.
+    /// `completed()` rejects with `pairing-withdrawn`.
     #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
     pub fn withdraw(&self) -> Promise {
         let request = self.request.upgrade();
         future_to_promise(async move {
             let request = request.ok_or_else(closed)?;
-            request
-                .withdraw()
-                .await
-                .map_err(|e| rejected(failure(&e.into())))?;
+            request.withdraw().await.map_err(|e| refused(e.into()))?;
             Ok(JsValue::UNDEFINED)
         })
     }
+}
+
+/// What a call on a request by two typed words rejects with: `{ kind, message }`, and a wrong
+/// word's `position` and `triesLeft`.
+fn refused(error: nexus_flow_facade::Error) -> JsValue {
+    super::js(&rejection(&error))
 }
 
 /// The account's pairing mailbox, followed until `close()`, from `pairingRequests`.
@@ -385,8 +459,8 @@ pub struct PairingRequests {
 
 #[wasm_bindgen]
 impl PairingRequests {
-    /// The open requests that arrived, oldest first, each with two positions picked anew; a
-    /// request is accepted through the object of the list that asked for its words.
+    /// The open requests that arrived, oldest first; a request another device challenged leaves
+    /// the list. A request is accepted through the object that challenged it.
     #[wasm_bindgen(unchecked_return_type = "Promise<IncomingPairingRequest[]>")]
     pub fn open(&self) -> Promise {
         let inner = Rc::clone(&self.inner);
@@ -432,14 +506,8 @@ impl IncomingPairingRequest {
         self.request.kind().to_owned()
     }
 
-    /// The requesting member's fingerprint as 60 digits, for the person to compare; never its
-    /// words, which the person types from the requesting side's screen.
-    #[wasm_bindgen(getter)]
-    pub fn fingerprint(&self) -> String {
-        self.request.fingerprint().to_owned()
-    }
-
-    /// The requesting member's id, 64 hex digits.
+    /// The requesting member's id, 64 hex digits, by which a page picks the request it was sent
+    /// for, such as a session's from its link.
     #[wasm_bindgen(getter, js_name = memberId)]
     pub fn member_id(&self) -> String {
         self.request.member().to_owned()
@@ -457,23 +525,38 @@ impl IncomingPairingRequest {
         self.request.until().to_owned()
     }
 
-    /// The two positions, counted from 1 and in order, whose words the person types.
-    #[wasm_bindgen(getter, unchecked_return_type = "[number, number]")]
-    pub fn challenge(&self) -> Array {
-        self.request
-            .challenge()
-            .iter()
-            .map(|p| JsValue::from(*p as u32))
-            .collect()
+    /// Challenges the request: draws two positions, counted from 1 and in increasing order,
+    /// whose words the requesting side then shows, and resolves with them once the relay took
+    /// them. Only this object may then answer it. A request with positions already, another
+    /// device's or this one's, or no longer open rejects with `pairing-not-waiting`, one past
+    /// `until` with `pairing-lapsed`.
+    #[wasm_bindgen(unchecked_return_type = "Promise<{ positions: [number, number] }>")]
+    pub fn challenge(&self) -> Promise {
+        let request = Rc::clone(&self.request);
+        future_to_promise(async move {
+            let positions = request.challenge().await.map_err(|e| refused(e.into()))?;
+            Ok(super::js(&serde_json::json!({ "positions": positions })))
+        })
     }
 
-    /// Accepts the request with the two words the person typed, in the order of `challenge`, and
-    /// pairs the requesting member into the account. A word that does not match rejects with
-    /// `invalid` and leaves the request open; a request no longer open with `pairing-expired`.
-    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    /// Accepts the request with the two words the person typed from the requesting side's
+    /// screen, in its order, and pairs the requesting member into the account. A word that does
+    /// not match rejects with `wrong-word`, its `position` and `triesLeft`, and leaves the request
+    /// open; the third pair that does not match declines it (`pairing-declined`). Before this
+    /// object's `challenge()` it rejects with `pairing-not-waiting`.
+    ///
+    /// For an agent's request, `options.spaces` names the spaces it joins on the same accept, each
+    /// with its role: once the relay took the answer the agent is added to each, and `added` lists
+    /// them (NoCentralDB NOC-1004). A space this device does not administer rejects with
+    /// `not-allowed`, one it does not hold, the account space, one named twice, or any space for a
+    /// device's request with `invalid`; the request then stays open, and nothing is added or
+    /// answered. Without spaces it accepts as before; for a device `added` lists the spaces
+    /// NoCentralDB added it to, those where this device is an admin.
+    #[wasm_bindgen(unchecked_return_type = "Promise<{ added: string[] }>")]
     pub fn accept(
         &self,
         #[wasm_bindgen(unchecked_param_type = "[string, string]")] words: Array,
+        #[wasm_bindgen(unchecked_param_type = "PairingAcceptOptions | undefined")] options: JsValue,
     ) -> Promise {
         let request = Rc::clone(&self.request);
         future_to_promise(async move {
@@ -481,23 +564,30 @@ impl IncomingPairingRequest {
             let [first, second] = typed.as_slice() else {
                 return Err(rejected(other("accept takes the two typed words")));
             };
-            request
-                .accept([first, second])
+            let options = match options.is_undefined() || options.is_null() {
+                true => serde_json::Value::Null,
+                false => js_sys::JSON::stringify(&options)
+                    .ok()
+                    .and_then(|t| t.as_string())
+                    .and_then(|t| serde_json::from_str(&t).ok())
+                    .unwrap_or(serde_json::Value::Bool(false)),
+            };
+            let spaces = accept_spaces(&options).map_err(rejected)?;
+            let added = request
+                .accept_into([first, second], &spaces)
                 .await
-                .map_err(|e| rejected(failure(&e.into())))?;
-            Ok(JsValue::UNDEFINED)
+                .map_err(|e| refused(e.into()))?;
+            let added: Vec<String> = added.iter().map(ToString::to_string).collect();
+            Ok(super::js(&serde_json::json!({ "added": added })))
         })
     }
 
-    /// Declines the request, which tells the requesting side.
+    /// Declines the request, also before it was challenged, which tells the requesting side.
     #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
     pub fn decline(&self) -> Promise {
         let request = Rc::clone(&self.request);
         future_to_promise(async move {
-            request
-                .decline()
-                .await
-                .map_err(|e| rejected(failure(&e.into())))?;
+            request.decline().await.map_err(|e| refused(e.into()))?;
             Ok(JsValue::UNDEFINED)
         })
     }

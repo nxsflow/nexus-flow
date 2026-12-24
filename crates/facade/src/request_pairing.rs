@@ -12,9 +12,11 @@ impl Engine {
     /// Asks the account `identity`, 64 hex digits, to pair pm's session this engine runs as,
     /// through the account's pairing mailbox at the session's relay, and returns the handle whose
     /// events say what becomes of it: [`PairingEvent::Waiting`](crate::PairingEvent::Waiting)
-    /// with pm's fingerprint as digits and words and when the request lapses, then
+    /// with when the request lapses, then
+    /// [`PairingEvent::Challenged`](crate::PairingEvent::Challenged) with the two words the session
+    /// shows once a device of the account challenged it, then
     /// [`PairingEvent::Paired`](crate::PairingEvent::Paired) with the session's invitation, which
-    /// carries the account's certificate, once a device of the account accepted. The SDK keeps
+    /// carries the account's certificate, once that device accepted. The SDK keeps
     /// the request in this process only, so the handle must be held until the last event.
     ///
     /// `timeout` bounds the wait for an answer; once it runs out the request is withdrawn and

@@ -1,9 +1,10 @@
 //! `Engine::pairing_requests` (RFC 0001, "Pairing through the relay"; RFC 0011, "The person
 //! accepts"; "The library seam"): on a device of the account, the open requests in the account's
-//! pairing mailbox, a new device's and a pm session's alike, each with its kind, its fingerprint
-//! as digits, its times and the two positions the SDK picked; accepting one with the two typed
-//! words pairs it, a wrong word names its position and leaves the request open, and declining
-//! tells the asking side. A database that syncs with no relay follows no mailbox.
+//! pairing mailbox, a new device's and a pm session's alike, each with its kind, its member id and
+//! its times. Challenging one draws two positions, at which the asking side then shows its words;
+//! accepting with those two words pairs it, a wrong word names its position and the tries left
+//! and leaves the request open, and declining tells the asking side (NoCentralDB 0.7, NXS-578). A
+//! database that syncs with no relay follows no mailbox.
 //!
 //! The requests go through NoCentralDB's in-process test relay, posted by the store's test
 //! helper, since nexus-flow's own asking side comes with later tickets.
@@ -80,10 +81,19 @@ fn arrived(requests: &PairingRequests<'_>, count: usize) -> Vec<PairingRequest> 
     }
 }
 
-/// The words `asking` shows at the positions `request` asks for.
-fn words(asking: &Asking, request: &PairingRequest) -> [&'static str; 2] {
-    let [first, second] = request.challenge();
-    [asking.word(first), asking.word(second)]
+/// Challenges `request`, and gives the words `asking` then shows.
+fn challenged(asking: &Asking, request: &PairingRequest) -> [String; 2] {
+    let positions = block_on(request.challenge()).expect("the device challenges the request");
+    let challenge = asking.challenged();
+    assert_eq!(
+        challenge.positions, positions,
+        "both sides name the same positions"
+    );
+    challenge.words
+}
+
+fn typed(words: &[String; 2]) -> [&str; 2] {
+    [&words[0], &words[1]]
 }
 
 fn identity(engine: &Engine) -> String {
@@ -109,20 +119,7 @@ fn a_new_devices_request_is_listed_and_accepting_it_with_the_words_pairs_it() {
     let request = &open[0];
     assert_eq!(request.kind(), PairingKind::Device);
     assert_eq!(request.kind().as_str(), "device");
-    assert_eq!(request.fingerprint(), asking.fingerprint());
-    assert!(
-        request
-            .fingerprint()
-            .chars()
-            .all(|c| c.is_ascii_digit() || c == ' '),
-        "digits only: {}",
-        request.fingerprint()
-    );
-    let [first, second] = request.challenge();
-    assert!(
-        1 <= first && first < second && second <= 32,
-        "{first} {second}"
-    );
+    assert_eq!(request.member(), asking.member());
     assert!(
         request.posted_at().ends_with('Z'),
         "{}",
@@ -130,18 +127,17 @@ fn a_new_devices_request_is_listed_and_accepting_it_with_the_words_pairs_it() {
     );
     assert!(request.until() > request.posted_at());
 
-    let answered = block_on(requests.accept(request, words(&asking, request))).unwrap();
+    let words = challenged(&asking, request);
+    let answered = block_on(requests.accept(request, typed(&words))).unwrap();
 
     assert_eq!(answered.state, AnswerState::Paired);
     assert_eq!(answered.state.as_str(), "paired");
     assert_eq!(answered.kind, PairingKind::Device);
-    assert_eq!(answered.fingerprint, asking.fingerprint());
+    assert_eq!(answered.member, asking.member());
     asking
         .outcome()
         .expect("the new device completed its pairing");
-    let member = answered
-        .member
-        .expect("the new device's member, which the repository space gained");
+    let member = answered.member;
     drop(requests);
     let listed = block_on(engine.members()).unwrap();
     let row = listed.iter().find(|m| m.member == member).expect("listed");
@@ -165,15 +161,38 @@ fn a_sessions_request_is_listed_as_an_agent_and_accepting_it_pairs_it_into_no_sp
     assert_eq!(request.kind(), PairingKind::Agent);
     assert_eq!(request.kind().as_str(), "agent");
 
-    let answered = block_on(requests.accept(request, words(&asking, request))).unwrap();
+    let words = challenged(&asking, request);
+    let answered = block_on(requests.accept(request, typed(&words))).unwrap();
 
     assert_eq!(answered.state, AnswerState::Paired);
     assert_eq!(answered.kind, PairingKind::Agent);
-    assert_eq!(
-        answered.member, None,
+    assert_eq!(answered.member, asking.member());
+    asking.outcome().expect("the session completed its pairing");
+    drop(requests);
+    assert!(
+        !block_on(engine.members())
+            .unwrap()
+            .iter()
+            .any(|m| m.member == answered.member),
         "an agent joins no space by its pairing"
     );
-    asking.outcome().expect("the session completed its pairing");
+}
+
+#[test]
+fn a_request_is_answered_only_after_this_device_challenged_it() {
+    let account = Account::new("engine-pairing-requests-unchallenged");
+    let mut engine = account.engine();
+    let me = identity(&engine);
+    let requests = block_on(engine.pairing_requests(Some(WAIT))).unwrap();
+    let _asking = post_device(&account, &me, &account.folder("new"));
+
+    let open = arrived(&requests, 1);
+    let err = block_on(requests.accept(&open[0], ["some", "words"])).unwrap_err();
+
+    assert!(
+        matches!(err, PairingRequestsError::NotWaiting { .. }),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -186,25 +205,29 @@ fn a_wrong_word_names_its_position_and_the_request_stays_open() {
 
     let open = arrived(&requests, 1);
     let request = &open[0];
-    let [first, second] = request.challenge();
-    let right = asking.word(first);
-    let wrong = if asking.word(second) == "zebra" {
+    let words = challenged(&asking, request);
+    let wrong = if words[1] == "zebra" {
         "apple"
     } else {
         "zebra"
     };
 
-    let err = block_on(requests.accept(request, [right, wrong])).unwrap_err();
+    let err = block_on(requests.accept(request, [&words[0], wrong])).unwrap_err();
 
-    assert!(
-        matches!(err, PairingRequestsError::WrongWord { .. }),
-        "{err:?}"
-    );
+    let PairingRequestsError::WrongWord {
+        position,
+        tries_left,
+        ..
+    } = &err
+    else {
+        panic!("not a wrong word: {err:?}");
+    };
+    assert_eq!(*position, Some(asking.challenged().positions[1]));
+    assert_eq!(*tries_left, 2);
     let text = err.to_string();
-    assert!(text.contains(&format!("word {second}")), "{text}");
-    assert!(!text.contains(asking.word(second)), "never a word: {text}");
-    assert_eq!(requests.open().len(), 1, "the request stays open");
-    let answered = block_on(requests.accept(request, words(&asking, request))).unwrap();
+    assert!(text.contains("2 of 3 tries left"), "{text}");
+    assert!(!text.contains(&words[1]), "never a word: {text}");
+    let answered = block_on(requests.accept(request, typed(&words))).unwrap();
     assert_eq!(answered.state, AnswerState::Paired);
 }
 
@@ -225,8 +248,7 @@ fn declining_a_request_tells_the_asking_side() {
 
     assert_eq!(answered.state, AnswerState::Declined);
     assert_eq!(answered.state.as_str(), "declined");
-    assert_eq!(answered.member, None);
-    assert_eq!(answered.fingerprint, asking.fingerprint());
+    assert_eq!(answered.member, asking.member());
     assert_eq!(asking.outcome(), Err("PairingDeclined".to_owned()));
     assert!(requests.open().is_empty(), "it closed");
 }

@@ -27,8 +27,10 @@
 //!
 //! A promise rejects with `{ kind, message }`, `kind` one of `pairing-refused`, `relay`,
 //! `storage-unavailable`, `storage-failed`, `storage-lost`, `not-for-pairing`, `not-allowed`,
-//! `pairing-expired`, `pairing-declined`, `no-mailbox`, `invalid`, `invalid-certificate`,
-//! `loopback-blocked` or `other` ([`crate::Failure`]).
+//! `pairing-expired`, `pairing-lapsed`, `pairing-withdrawn`, `pairing-not-waiting`,
+//! `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`, `invalid-certificate`,
+//! `loopback-blocked` or `other` ([`crate::Failure`]); a `wrong-word` carries `position` and
+//! `triesLeft` too ([`crate::Rejection`]).
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it

@@ -126,6 +126,7 @@ $ ls -A ~/.local/share/nexus-flow
 device
 $ ls -A ~/.local/share/nexus-flow/device
 nocentraldb.sqlite
+nocentraldb.sqlite-files.lock
 ```
 
 Die Schlüssel des Geräts liegen nicht in diesem Ordner, sondern im Schlüsselspeicher des Systems:

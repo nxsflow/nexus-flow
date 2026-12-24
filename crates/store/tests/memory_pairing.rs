@@ -2,7 +2,12 @@
 //! opened for pairing holds no account until a device of the person's account pairs it through
 //! the relay; its wait for that answer completes once the device paired it, and then it is a
 //! device of that account. A wait can be withdrawn, after which a new one works at once; a second
-//! wait while one is open is refused. Natively, in memory, against NoCentralDB's in-process test
+//! wait while one is open is refused. Without a scan, a request is challenged by a device of the
+//! account, which draws two positions, and answered with the two words the browser shows there
+//! (NoCentralDB 0.7, NXS-578). An agent's request is accepted into spaces the device administers,
+//! each with its role, on the same accept, and a device's request that names spaces is refused
+//! and stays open (NoCentralDB NOC-1004). A pm session's ad-hoc space that a request left empty,
+//! once declined, is taken by the next session's accept instead of another. Natively, in memory, against NoCentralDB's in-process test
 //! relay; the browser opens the same database on OPFS.
 
 mod common;
@@ -12,15 +17,20 @@ use std::time::Duration;
 
 use common::{block_on, data_dir, keys, scratch};
 use ncdb_relay_server::local::{Options, TestRelay};
+use nexus_flow_store::challenge::MemberRole;
+use nexus_flow_store::config::Config;
 use nexus_flow_store::data_dir::DataDir;
-use nexus_flow_store::members;
+use nexus_flow_store::id::SpaceId;
+use nexus_flow_store::members::{self, MemberKind};
 use nexus_flow_store::memory;
 use nexus_flow_store::memory_pairing::{self, PairingError};
 use nexus_flow_store::model;
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::pairing_requests;
+use nexus_flow_store::repo_root::RepoRoot;
 use nexus_flow_store::space::init;
 use nexus_flow_store::sync;
+use nexus_flow_store::testing::pairing::Asking;
 use nexus_flow_store::token_relay::{RelayError, TokenRelay};
 use nocentraldb::{Db, OpenOptions};
 
@@ -87,6 +97,12 @@ impl Device {
 
     fn opened(&self) -> Opened {
         block_on(opened::repository(&self.repo, &self.data, keys(&self.data))).unwrap()
+    }
+
+    /// The repository space `nxs init` created, where this device is the admin.
+    fn repository(&self) -> SpaceId {
+        let root = RepoRoot::find(&self.repo).unwrap();
+        Config::read(&root).unwrap().repository.parse().unwrap()
     }
 }
 
@@ -185,36 +201,70 @@ async fn arrived(opened: &Opened) -> Vec<memory_pairing::Incoming> {
     }
 }
 
+/// The browser's request, posted, and the device following its mailbox, with the request as it
+/// arrived there.
+async fn asked(
+    browser: &Opened,
+    device: &Device,
+) -> (
+    memory_pairing::Requested,
+    Opened,
+    memory_pairing::Following,
+    memory_pairing::Incoming,
+) {
+    let request = memory_pairing::request_pairing(browser, &device.identity)
+        .await
+        .expect("the browser asks the account");
+    let opened = device.opened();
+    let following = memory_pairing::follow(&opened)
+        .await
+        .expect("the device follows its mailbox");
+    let mut open = arrived(&opened).await;
+    assert_eq!(open.len(), 1, "the browser's request arrived");
+    let incoming = open.remove(0);
+    (request, opened, following, incoming)
+}
+
 #[test]
-fn a_request_accepted_with_its_two_words_pairs_the_browser_into_the_account() {
+fn a_request_challenged_and_answered_with_its_two_words_pairs_the_browser_into_the_account() {
     let base = scratch("memory-pairing-words");
     let device = Device::new(&base);
     let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+    let invitation = block_on(memory::invitation(&browser)).invitation;
+    let member = invitation
+        .parse::<nocentraldb::Invitation>()
+        .unwrap()
+        .member()
+        .to_string();
 
     on_runtime(async {
-        let request = memory_pairing::request_pairing(&browser, &device.identity)
-            .await
-            .expect("the browser asks the account");
-        assert_eq!(request.words().len(), 32, "the request shows its 32 words");
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
         assert!(!request.until().is_empty());
-        let opened = device.opened();
-        let _following = memory_pairing::follow(&opened)
-            .await
-            .expect("the device follows its mailbox");
-        let open = arrived(&opened).await;
-        assert_eq!(open.len(), 1, "the browser's request arrived");
-        let incoming = &open[0];
         assert_eq!(incoming.kind(), "device");
-        assert_eq!(incoming.fingerprint(), request.fingerprint());
-        let [first, second] = incoming.challenge();
-        let wrong = incoming.accept(["wrong", "words"]).await;
-        assert!(
-            matches!(wrong, Err(PairingError::Invalid { .. })),
-            "wrong words are refused: {wrong:?}"
+        assert_eq!(
+            incoming.member(),
+            member,
+            "the device names the browser by its member id"
         );
-        let words = request.words();
+        let positions = incoming
+            .challenge()
+            .await
+            .expect("the device challenges it");
+        assert!(
+            positions[0] < positions[1] && positions[1] <= 32,
+            "{positions:?}"
+        );
+        let challenge = request
+            .challenged()
+            .await
+            .expect("the browser is challenged");
+        assert_eq!(
+            challenge.positions, positions,
+            "both sides name the same positions"
+        );
+        let [first, second] = &challenge.words;
         incoming
-            .accept([&words[first - 1], &words[second - 1]])
+            .accept([first, second])
             .await
             .expect("the person typed the two words");
         request.completed().await.expect("the request completes");
@@ -229,19 +279,111 @@ fn a_request_accepted_with_its_two_words_pairs_the_browser_into_the_account() {
 }
 
 #[test]
-fn a_declined_request_rejects_as_declined() {
+fn a_wrong_word_names_its_position_and_the_tries_left_and_the_third_declines() {
+    let base = scratch("memory-pairing-wrong-word");
+    let device = Device::new(&base);
+    let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+
+    on_runtime(async {
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
+        let positions = incoming.challenge().await.unwrap();
+        let challenge = request.challenged().await.unwrap();
+        let first = challenge.words[0].clone();
+        let wrong = incoming.accept([first.as_str(), "wrong"]).await;
+        match wrong {
+            Err(PairingError::WrongWord {
+                position,
+                tries_left,
+                ref message,
+            }) => {
+                assert_eq!(position, Some(positions[1]), "the second word is wrong");
+                assert_eq!(tries_left, 2);
+                assert!(!message.contains(&first), "never a word: {message}");
+            }
+            other => panic!("not a wrong word: {other:?}"),
+        }
+        let wrong = incoming.accept(["wrong", "words"]).await;
+        assert!(
+            matches!(
+                wrong,
+                Err(PairingError::WrongWord { position: Some(p), tries_left: 1, .. }) if p == positions[0]
+            ),
+            "{wrong:?}"
+        );
+        let third = incoming.accept(["wrong", "words"]).await;
+        assert!(matches!(third, Err(PairingError::Declined)), "{third:?}");
+        let declined = request.completed().await;
+        assert!(
+            matches!(declined, Err(PairingError::Declined)),
+            "{declined:?}"
+        );
+    });
+    assert_eq!(members::account_identity(&browser), None);
+    drop(browser);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_request_is_answered_only_once_challenged_and_challenged_only_once() {
+    let base = scratch("memory-pairing-not-waiting");
+    let device = Device::new(&base);
+    let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+
+    on_runtime(async {
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
+        let early = incoming.accept(["some", "words"]).await;
+        assert!(
+            matches!(early, Err(PairingError::NotWaiting { .. })),
+            "no answer before the challenge: {early:?}"
+        );
+        incoming.challenge().await.unwrap();
+        let again = incoming.challenge().await;
+        assert!(
+            matches!(again, Err(PairingError::NotWaiting { .. })),
+            "the positions stay as they are: {again:?}"
+        );
+        let challenge = request.challenged().await.unwrap();
+        let [first, second] = &challenge.words;
+        incoming.accept([first, second]).await.unwrap();
+        request.completed().await.unwrap();
+    });
+    drop(browser);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_withdrawn_request_rejects_as_withdrawn_and_waits_no_more_on_the_device() {
+    let base = scratch("memory-pairing-withdrawn");
+    let device = Device::new(&base);
+    let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+
+    on_runtime(async {
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
+        request.withdraw().await.expect("the browser withdraws it");
+        let withdrawn = request.completed().await;
+        assert!(
+            matches!(withdrawn, Err(PairingError::Withdrawn)),
+            "{withdrawn:?}"
+        );
+        let challenged = incoming.challenge().await;
+        assert!(
+            matches!(challenged, Err(PairingError::NotWaiting { .. })),
+            "the device's request no longer waits: {challenged:?}"
+        );
+    });
+    drop(browser);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_request_declined_before_its_challenge_rejects_as_declined() {
     let base = scratch("memory-pairing-declined");
     let device = Device::new(&base);
     let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
 
     on_runtime(async {
-        let request = memory_pairing::request_pairing(&browser, &device.identity)
-            .await
-            .unwrap();
-        let opened = device.opened();
-        let _following = memory_pairing::follow(&opened).await.unwrap();
-        let open = arrived(&opened).await;
-        open[0].decline().await.expect("the device declines");
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
+        incoming.decline().await.expect("the device declines");
         let declined = request.completed().await;
         assert!(
             matches!(declined, Err(PairingError::Declined)),
@@ -265,4 +407,189 @@ fn a_database_waiting_to_be_paired_follows_no_mailbox() {
         "{:?}",
         refused.map(|_| ())
     );
+}
+
+/// The device's open requests, once one arrived, with its follow of the mailbox.
+async fn following(opened: &Opened) -> (memory_pairing::Following, memory_pairing::Incoming) {
+    let following = memory_pairing::follow(opened)
+        .await
+        .expect("the device follows its mailbox");
+    let mut open = arrived(opened).await;
+    assert_eq!(open.len(), 1, "the request arrived");
+    (following, open.remove(0))
+}
+
+/// What `asking` shows once challenged, read on a thread of its own: its wait runs a runtime of
+/// its own, which may not start inside the device's.
+fn shown(asking: &Asking) -> [String; 2] {
+    std::thread::scope(|s| s.spawn(|| asking.challenged().words).join().unwrap())
+}
+
+#[test]
+fn an_agents_request_is_accepted_into_the_spaces_named_each_with_its_role() {
+    let base = scratch("memory-pairing-agent-spaces");
+    let device = Device::new(&base);
+    let repository = device.repository();
+    fs::create_dir_all(base.join("pm")).unwrap();
+    let asking = block_on(Asking::agent(
+        &base.join("pm"),
+        &device.relay.url(),
+        &device.identity,
+    ));
+    let opened = device.opened();
+
+    let added = on_runtime(async {
+        let (_following, incoming) = following(&opened).await;
+        assert_eq!(incoming.kind(), "agent");
+        incoming
+            .challenge()
+            .await
+            .expect("the device challenges it");
+        let [first, second] = shown(&asking);
+        let spaces = [(repository, MemberRole::Reader)];
+        let wrong = incoming
+            .accept_into([first.as_str(), "wrong"], &spaces)
+            .await;
+        assert!(
+            matches!(wrong, Err(PairingError::WrongWord { tries_left: 2, .. })),
+            "a wrong word with spaces is a wrong word: {wrong:?}"
+        );
+        incoming
+            .accept_into([first.as_str(), second.as_str()], &spaces)
+            .await
+            .expect("the person typed the two words")
+    });
+
+    assert_eq!(added, vec![repository], "the accept added the agent there");
+    asking.outcome().expect("the agent completed its pairing");
+    let members = block_on(members::list(&opened)).unwrap();
+    let agent = members
+        .iter()
+        .find(|m| m.member == asking.member())
+        .expect("the agent is a member of the repository space");
+    assert_eq!(agent.kind, MemberKind::Agent);
+    drop(opened);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_devices_request_that_names_spaces_is_refused_and_stays_open() {
+    let base = scratch("memory-pairing-device-spaces");
+    let device = Device::new(&base);
+    let repository = device.repository();
+    let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+
+    on_runtime(async {
+        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
+        incoming.challenge().await.unwrap();
+        let challenge = request.challenged().await.unwrap();
+        let [first, second] = &challenge.words;
+        let refused = incoming
+            .accept_into([first, second], &[(repository, MemberRole::Admin)])
+            .await;
+        assert!(
+            matches!(refused, Err(PairingError::Invalid { .. })),
+            "a device joins the spaces where the device is admin, never ones named: {refused:?}"
+        );
+        let added = incoming
+            .accept_into([first, second], &[])
+            .await
+            .expect("the request stayed open, and without spaces the device pairs");
+        assert_eq!(
+            added,
+            vec![repository],
+            "NoCentralDB adds a device to the spaces where the device is admin"
+        );
+        request.completed().await.expect("the request completes");
+    });
+    assert_eq!(
+        members::account_identity(&browser).as_deref(),
+        Some(device.identity.as_str())
+    );
+    drop(browser);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// The open pairing request the device received through `requests`, once one arrived.
+async fn open_request(
+    requests: &pairing_requests::PairingRequests<'_>,
+) -> pairing_requests::PairingRequest {
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let mut open = requests.open();
+        if !open.is_empty() {
+            return open.remove(0);
+        }
+        assert!(std::time::Instant::now() < until, "no request arrived");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[test]
+fn a_declined_sessions_ad_hoc_space_is_taken_by_the_next_sessions_accept() {
+    let base = scratch("pairing-requests-ad-hoc-reused");
+    let device = Device::new(&base);
+    fs::create_dir_all(device.repo.join("factory/roles")).unwrap();
+    fs::write(device.repo.join("factory/roles/pm.md"), "# pm\n").unwrap();
+    let mut opened = device.opened();
+    let before = block_on(memory::spaces(&opened)).unwrap();
+    let ask = |name: &str| {
+        fs::create_dir_all(base.join(name)).unwrap();
+        block_on(Asking::agent(
+            &base.join(name),
+            &device.relay.url(),
+            &device.identity,
+        ))
+    };
+
+    let declined = ask("pm-declined");
+    on_runtime(async {
+        let requests = pairing_requests::follow(&mut opened, WAIT).await.unwrap();
+        let request = open_request(&requests).await;
+        requests.prepare(&request).await.unwrap();
+        request.challenge().await.unwrap();
+        requests.decline(&request).await.unwrap();
+    });
+    assert!(
+        declined.outcome().is_err(),
+        "the first session was declined"
+    );
+    let prepared = block_on(memory::spaces(&opened)).unwrap();
+    let left: Vec<SpaceId> = prepared
+        .iter()
+        .filter(|s| !before.contains(s))
+        .copied()
+        .collect();
+    assert_eq!(
+        left.len(),
+        1,
+        "the prepare created one ad-hoc space: {left:?}"
+    );
+
+    let accepted = ask("pm-accepted");
+    let answered = on_runtime(async {
+        let requests = pairing_requests::follow(&mut opened, WAIT).await.unwrap();
+        let request = open_request(&requests).await;
+        requests.prepare(&request).await.unwrap();
+        request.challenge().await.unwrap();
+        let [first, second] = shown(&accepted);
+        requests
+            .accept(&request, [first.as_str(), second.as_str()])
+            .await
+            .unwrap()
+    });
+    accepted.outcome().expect("the second session was paired");
+
+    assert_eq!(
+        answered.spaces.last(),
+        Some(&left[0]),
+        "the accept took the ad-hoc space the declined request left: {answered:?}"
+    );
+    assert_eq!(
+        block_on(memory::spaces(&opened)).unwrap(),
+        prepared,
+        "and created no other"
+    );
+    drop(opened);
+    fs::remove_dir_all(&base).unwrap();
 }

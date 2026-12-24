@@ -1,11 +1,14 @@
 //! `nxs member requests [--decline]` (RFC 0001, "Pairing through the relay"; RFC 0011, "The
 //! person accepts"): on a device of the account, the one command that shows and answers the
 //! account's pairing requests, a new device's and a pm session's alike. Without a terminal, or
-//! with `--json`, it lists the open requests as a JSON array of `{kind, fingerprint, posted_at,
-//! until}`, never the fingerprint words; accepting and declining need a terminal and refuse with
-//! `terminal_required` otherwise. In a terminal it asks for the two words at the positions the SDK
-//! picked, pairs the member once both match, and prints `{member, kind, fingerprint, state}`; a
-//! wrong word is `validation`, naming its position, and the request stays open.
+//! with `--json`, it lists the open requests as a JSON array of `{kind, member, posted_at,
+//! until}`; accepting and declining need a terminal and refuse with `terminal_required` otherwise.
+//! In a terminal it challenges a request on Enter, asks for the two words the asking side then
+//! shows, pairs the member once both match, and prints `{member, kind, state}`; a wrong word names
+//! its position and the tries left and asks again, and the third wrong pair declines the request
+//! (NoCentralDB 0.7, NXS-578). Where the working tree has pm's role file, a pm session is accepted
+//! into its spaces on the same accept, as `nxs member add --role pm` adds it, with its records, and
+//! the answered line names the spaces (RFC 0011, "pm joins its spaces"; NoCentralDB NOC-1004).
 //!
 //! The requests go through NoCentralDB's in-process test relay, posted by the store's test
 //! helper, since nexus-flow's own asking side comes with later tickets.
@@ -21,7 +24,7 @@ use common::{block_on, json, nxs, options, scratch, stderr, stdout};
 use nexus_flow_facade::testing::pairing::Asking;
 use nexus_flow_facade::testing::relay::Relay;
 use nxs::{Outcome, Terminal};
-use terminal::{positions, typing, Person};
+use terminal::{typing, Person};
 
 /// A device of an account with a repository space, syncing through a test relay that allows it.
 struct Device {
@@ -124,7 +127,7 @@ fn error_kind(out: &Outcome) -> String {
 }
 
 #[test]
-fn without_a_terminal_it_lists_the_open_requests_as_json_without_the_words() {
+fn without_a_terminal_it_lists_the_open_requests_as_json() {
     let device = Device::new("member-requests-list");
     let asking = device.agent();
 
@@ -135,16 +138,9 @@ fn without_a_terminal_it_lists_the_open_requests_as_json_without_the_words() {
     let row = rows[0].as_object().unwrap();
     let mut keys: Vec<&str> = row.keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["fingerprint", "kind", "posted_at", "until"]);
+    assert_eq!(keys, ["kind", "member", "posted_at", "until"]);
     assert_eq!(row["kind"], "agent");
-    assert_eq!(row["fingerprint"], asking.fingerprint());
-    let text = listed.to_string();
-    for position in 1..=32 {
-        assert!(
-            !text.contains(asking.word(position)),
-            "never a word: {text}"
-        );
-    }
+    assert_eq!(row["member"], asking.member());
 }
 
 #[test]
@@ -181,10 +177,10 @@ fn in_a_terminal_typing_the_two_words_pairs_a_session_as_an_agent() {
         questions.contains("from the session's conversation"),
         "{questions}"
     );
-    assert!(questions.contains(&asking.fingerprint()), "{questions}");
-    for position in 1..=32 {
+    assert!(questions.contains(&asking.member()), "{questions}");
+    for word in asking.challenged().words {
         assert!(
-            !questions.contains(&format!(" {} ", asking.word(position))),
+            !questions.contains(&format!(" {word} ")),
             "the screen never shows a word: {questions}"
         );
     }
@@ -192,6 +188,50 @@ fn in_a_terminal_typing_the_two_words_pairs_a_session_as_an_agent() {
     assert!(screen.contains("paired"), "{screen}");
     asking.outcome().expect("the session completed its pairing");
     assert_eq!(device.list(), serde_json::json!([]));
+}
+
+#[test]
+fn in_a_terminal_a_pm_session_is_accepted_into_its_spaces_with_its_role_and_tag() {
+    let device = Device::new("member-requests-accept-pm-spaces");
+    fs::create_dir_all(device.repo.join("factory/roles")).unwrap();
+    fs::write(device.repo.join("factory/roles/pm.md"), "# pm\n").unwrap();
+    let config = fs::read_to_string(device.repo.join("nexus-flow.toml")).unwrap();
+    let repository = config
+        .lines()
+        .find_map(|line| line.strip_prefix("repository = "))
+        .map(|id| id.trim_matches('"').to_owned())
+        .expect("nexus-flow.toml names the repository space");
+    let asking = device.agent();
+
+    let person = typing(&asking);
+    let (outcome, _) = device.in_terminal(&["member", "requests"], &person);
+
+    assert_eq!(outcome.code, 0, "{}{}", stdout(&outcome), stderr(&outcome));
+    let screen = stdout(&outcome);
+    let spaces = screen
+        .lines()
+        .find_map(|line| line.strip_prefix("- spaces "))
+        .unwrap_or_else(|| panic!("the answer names the spaces: {screen}"));
+    assert!(
+        spaces.starts_with(&format!("`{repository}`")),
+        "the repository space first: {spaces}"
+    );
+    assert_eq!(
+        spaces.split(", ").count(),
+        2,
+        "the repository space and the session's ad-hoc space: {spaces}"
+    );
+    asking.outcome().expect("the session completed its pairing");
+    let members = ok(device.nxs(&["member", "list"]));
+    let pm = members
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["member"] == asking.member().as_str())
+        .unwrap_or_else(|| panic!("pm is a member of the repository space: {members}"));
+    assert_eq!(pm["kind"], "agent", "{pm}");
+    assert_eq!(pm["role"], "pm", "{pm}");
+    assert!(pm["tag"].is_string(), "pm holds a ticket tag: {pm}");
 }
 
 #[test]
@@ -215,22 +255,51 @@ fn in_a_terminal_a_new_device_is_paired_and_its_member_printed() {
 }
 
 #[test]
-fn in_a_terminal_a_wrong_word_names_its_position_and_the_request_stays_open() {
+fn in_a_terminal_a_wrong_word_names_its_position_and_the_tries_left_and_asks_again() {
     let device = Device::new("member-requests-wrong");
     let asking = device.agent();
 
+    let tries = std::cell::Cell::new(0);
     let person = |question: &str| {
-        let [first, _] = positions(question);
-        format!("{} notaword", asking.word(first))
+        if !question.contains("Type word ") {
+            return String::new();
+        }
+        let challenge = asking.challenged();
+        tries.set(tries.get() + 1);
+        match tries.get() {
+            1 => format!("{} notaword", challenge.words[0]),
+            _ => challenge.words.join(" "),
+        }
     };
-    let (outcome, _) = device.in_terminal(&["member", "requests"], &person);
+    let (outcome, questions) = device.in_terminal(&["member", "requests"], &person);
+
+    assert_eq!(outcome.code, 0, "{}{}", stdout(&outcome), stderr(&outcome));
+    let [_, second] = asking.challenged().positions;
+    assert!(
+        questions.contains(&format!("Word {second} does not match; 2 tries left")),
+        "{questions}"
+    );
+    assert!(!questions.contains("notaword"), "never a word: {questions}");
+    asking.outcome().expect("the session completed its pairing");
+}
+
+#[test]
+fn in_a_terminal_the_third_wrong_pair_of_words_declines_the_request() {
+    let device = Device::new("member-requests-third-wrong");
+    let asking = device.agent();
+
+    let person = |question: &str| match question.contains("Type word ") {
+        true => "not words".to_owned(),
+        false => String::new(),
+    };
+    let (outcome, questions) = device.in_terminal(&["member", "requests"], &person);
 
     assert_eq!(outcome.code, 1);
     let message = stderr(&outcome);
-    assert!(message.contains("validation"), "{message}");
-    assert!(message.contains("word "), "{message}");
-    assert!(!message.contains("notaword"), "never a word: {message}");
-    assert_eq!(device.list().as_array().unwrap().len(), 1, "still open");
+    assert!(message.contains("pairing_declined"), "{message}");
+    assert!(questions.contains("1 try left"), "{questions}");
+    assert_eq!(asking.outcome(), Err("PairingDeclined".to_owned()));
+    assert_eq!(device.list(), serde_json::json!([]));
 }
 
 #[test]
@@ -242,7 +311,7 @@ fn in_a_terminal_decline_asks_which_request_and_tells_the_asking_side() {
         device.in_terminal(&["member", "requests", "--decline"], &|_| "1".to_owned());
 
     assert_eq!(outcome.code, 0, "{}{}", stdout(&outcome), stderr(&outcome));
-    assert!(questions.contains(&asking.fingerprint()), "{questions}");
+    assert!(questions.contains(&asking.member()), "{questions}");
     assert!(
         stdout(&outcome).contains("declined"),
         "{}",

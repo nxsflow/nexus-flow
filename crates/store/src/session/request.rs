@@ -1,7 +1,8 @@
 //! pm's request without a scan (RFC 0011, "Joining the person's account without a scan";
 //! NoCentralDB RFC 0019, "A request without a scan"): pm's session, waiting to be paired and
 //! syncing through a relay, posts its invitation to the account's pairing mailbox there
-//! (`Account::request_pairing`), shows its fingerprint, and waits until a device of the account
+//! (`Account::request_pairing`), waits until a device of the account challenged it, shows its two
+//! words at the positions that device drew (NoCentralDB 0.7, NXS-578), and waits until the device
 //! answered. Once it accepted, pm holds the account's certificate, and its invitation carries it,
 //! which the device adds with `nxs member add --role pm`.
 //!
@@ -14,9 +15,10 @@
 use std::time::{Duration, Instant};
 
 use nocentraldb::{ErrorCode, PairingRequest};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 use super::{SessionError, Started};
+use crate::challenge::Challenge;
 use crate::id::SessionId;
 use crate::open::InitError;
 use crate::opened::Opened;
@@ -26,20 +28,24 @@ use crate::opened::Opened;
 pub struct PairingWaiting {
     /// The session's id, as `NXS_SESSION` names it.
     pub session: SessionId,
-    /// The fingerprint of pm's invitation as 60 digits, in twelve blocks of five.
-    pub fingerprint: String,
-    /// The same fingerprint as its 32 words, two of which the person types on the device.
-    pub fingerprint_words: Vec<String>,
     /// When the request lapses, by the relay's clock, in RFC 3339 UTC to the second.
     pub until: String,
 }
 
 /// What becomes of pm's request, in order: [`PairingEvent::Waiting`] at once, then
-/// [`PairingEvent::Paired`] once a device of the account accepted.
+/// [`PairingEvent::Challenged`] once a device of the account challenged it, then
+/// [`PairingEvent::Paired`] once that device accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairingEvent {
     /// The request is posted, and waits.
     Waiting(PairingWaiting),
+    /// A device of the account challenged the request: the session shows these two words, at
+    /// their positions, and the person types them into that device (RFC 0011, the `challenged`
+    /// line).
+    Challenged {
+        session: SessionId,
+        challenge: Challenge,
+    },
     /// A device of the account accepted: the session with its invitation, which now carries the
     /// account's certificate, as `nxs session complete-pairing` gives it.
     Paired(Started),
@@ -68,14 +74,22 @@ enum Wait {
         request: PairingRequest,
         deadline: Option<Instant>,
     },
-    /// The wait runs on its thread: what became of the request arrives on `done`, and dropping
+    /// The wait runs on its thread: what becomes of the request arrives on `events`, and dropping
     /// `cancel` withdraws it.
     Waiting {
-        done: oneshot::Receiver<Result<(), Outcome>>,
+        events: mpsc::UnboundedReceiver<Step>,
         _cancel: oneshot::Sender<()>,
     },
     /// The last event was given.
     Over,
+}
+
+/// What the wait's thread reports, in order.
+enum Step {
+    /// A device of the account challenged the request.
+    Challenged(Challenge),
+    /// The wait ended.
+    Done(Result<(), Outcome>),
 }
 
 /// Why the wait ended without a pairing.
@@ -115,12 +129,6 @@ pub async fn request<'a>(
         .map_err(|e| refused(e, &session))?;
     let waiting = PairingWaiting {
         session: session.clone(),
-        fingerprint: request.fingerprint().to_string(),
-        fingerprint_words: request
-            .fingerprint_words()
-            .iter()
-            .map(|w| (*w).to_owned())
-            .collect(),
         until: rfc3339(request.until().as_millis()),
     };
     let deadline = timeout.map(|t| Instant::now() + t);
@@ -133,8 +141,8 @@ pub async fn request<'a>(
 }
 
 impl PairingRequested<'_> {
-    /// The next event: [`PairingEvent::Waiting`] first, then [`PairingEvent::Paired`] or the
-    /// reason it was not paired; `None` once the last was given.
+    /// The next event: [`PairingEvent::Waiting`] first, then [`PairingEvent::Challenged`], then
+    /// [`PairingEvent::Paired`] or the reason it was not paired; `None` once the last was given.
     pub async fn next(&mut self) -> Option<Result<PairingEvent, SessionError>> {
         if let Some(waiting) = self.waiting.take() {
             return Some(Ok(PairingEvent::Waiting(waiting)));
@@ -152,18 +160,25 @@ impl PairingRequested<'_> {
         }
     }
 
-    /// Waits for the wait's thread, and gives the paired session or why it was not paired.
+    /// Waits for the wait's thread, and gives the challenge, the paired session or why it was
+    /// not paired.
     async fn answered(&mut self) -> Result<PairingEvent, SessionError> {
-        let Wait::Waiting { done, .. } = &mut self.wait else {
+        let Wait::Waiting { events, .. } = &mut self.wait else {
             unreachable!("the wait runs");
         };
-        let outcome = done.await;
+        let step = events.recv().await;
+        if let Some(Step::Challenged(challenge)) = step {
+            return Ok(PairingEvent::Challenged {
+                session: self.session.clone(),
+                challenge,
+            });
+        }
         self.wait = Wait::Over;
-        match outcome {
-            Ok(Ok(())) => {}
-            Ok(Err(Outcome::TimedOut)) => return Err(SessionError::Expired),
-            Ok(Err(Outcome::Sdk(e))) => return Err(refused(e, &self.session)),
-            Err(_) => {
+        match step {
+            Some(Step::Done(Ok(()))) => {}
+            Some(Step::Done(Err(Outcome::TimedOut))) => return Err(SessionError::Expired),
+            Some(Step::Done(Err(Outcome::Sdk(e)))) => return Err(refused(e, &self.session)),
+            Some(Step::Challenged(_)) | None => {
                 return Err(SessionError::Open(InitError::Database {
                     message: "the wait for the pairing request's answer ended without one"
                         .to_owned(),
@@ -182,7 +197,7 @@ impl PairingRequested<'_> {
 /// Starts the wait for `request`'s answer on a thread with a runtime of its own, bounded by
 /// `deadline`; the request is withdrawn once the deadline passes or the handle is dropped.
 fn spawn(request: PairingRequest, deadline: Option<Instant>) -> Wait {
-    let (done_tx, done) = oneshot::channel();
+    let (steps, events) = mpsc::unbounded_channel();
     let (cancel, cancelled) = oneshot::channel::<()>();
     let started = std::thread::Builder::new()
         .name("nxs-pairing-request".to_owned())
@@ -194,24 +209,31 @@ fn spawn(request: PairingRequest, deadline: Option<Instant>) -> Wait {
                 Ok(runtime) => runtime,
                 Err(_) => return,
             };
-            let outcome = runtime.block_on(wait(&request, deadline, cancelled));
-            let _ = done_tx.send(outcome);
+            let outcome = runtime.block_on(wait(&request, deadline, cancelled, &steps));
+            let _ = steps.send(Step::Done(outcome));
         });
     // A thread that did not start dropped the sender with its closure, so the wait ends at once
     // without an answer.
     drop(started);
     Wait::Waiting {
-        done,
+        events,
         _cancel: cancel,
     }
 }
 
-/// Waits for `request`'s answer until `deadline`, or until `cancelled` ends; either withdraws it.
+/// Waits for `request`'s challenge, which it reports on `steps`, and its answer, until
+/// `deadline`, or until `cancelled` ends; either withdraws it.
 async fn wait(
     request: &PairingRequest,
     deadline: Option<Instant>,
     cancelled: oneshot::Receiver<()>,
+    steps: &mpsc::UnboundedSender<Step>,
 ) -> Result<(), Outcome> {
+    let answered = async {
+        let challenge = request.challenged().await.map_err(Outcome::Sdk)?;
+        let _ = steps.send(Step::Challenged(challenge.into()));
+        request.completed().await.map(|_| ()).map_err(Outcome::Sdk)
+    };
     let lapse = async {
         match deadline {
             Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
@@ -219,7 +241,7 @@ async fn wait(
         }
     };
     tokio::select! {
-        completed = request.completed() => completed.map(|_| ()).map_err(Outcome::Sdk),
+        completed = answered => completed,
         () = lapse => {
             let _ = request.withdraw().await;
             Err(Outcome::TimedOut)

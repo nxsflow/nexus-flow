@@ -3,8 +3,9 @@
 //! backend names the person's account (`pair`), `nxs` sends the page its invitation with
 //! `join=nxs`, and the page, no device of the account either, hands over its own invitation
 //! instead of its account. `nxs` keeps that hand-off open and asks the account to pair it through
-//! the account's pairing mailbox, showing its fingerprint words for the person to type two of on a
-//! device of the account (`nxs member requests`). Once its own pairing completed it pairs the
+//! the account's pairing mailbox; once a device of the account challenged it (`nxs member
+//! requests`), it shows its two words at the positions drawn there, which the person types on that
+//! device (NoCentralDB 0.7, NXS-578). Once its own pairing completed it pairs the
 //! browser through the relay and only then answers the page. A pairing of its own that lapses, is
 //! declined or is stopped ends the run with that pairing's code, answers the page with a failure,
 //! and pairs the browser into nothing.
@@ -18,7 +19,7 @@ mod setup;
 mod terminal;
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -30,7 +31,10 @@ use setup::{enter, Fresh, Second};
 
 /// The line that tells the person what to do on a device of the account.
 const ASKED: &str =
-    "Your account already has devices. On one of them, run nxs member requests and type the two words it asks for.";
+    "Your account already has devices. On one of them, run nxs member requests and answer this machine's request.";
+
+/// The line before the two words `nxs` shows once its request was challenged.
+const SHOWN: &str = "Type these two words there";
 
 /// The first machine set up, with the browser paired into its account; that account's identity.
 fn first_machine(test: &str) -> (Fresh, String) {
@@ -56,8 +60,8 @@ fn neither_a_device(f: &Fresh, identity: &str) -> Second {
     second
 }
 
-/// The fingerprint words `nxs` shows, by their position, as the person reads them: each word
-/// follows its position, counted from 1.
+/// The words `nxs` shows, by their position, as the person reads them: each word follows its
+/// position, counted from 1.
 fn shown_words(said: &str) -> BTreeMap<usize, String> {
     let tokens: Vec<&str> = said.split_whitespace().collect();
     tokens
@@ -88,16 +92,27 @@ fn neither_being_a_device_yet_pairs_nxs_first_by_two_typed_words_and_then_the_br
     let (f, identity) = first_machine("setup-both-pairs");
     let second = neither_a_device(&f, &identity);
     let (folder, url) = device_of_the_account(&f);
-    // A device of the account accepts nxs's request with the two words it asks for, read from
-    // nxs's screen, as the person types them into nxs member requests.
+    // A device of the account challenges nxs's request, and accepts it with the two words nxs
+    // then shows, read from nxs's screen, as the person types them into nxs member requests.
     let accepted: Mutex<Option<JoinHandle<Result<(), String>>>> = Mutex::new(None);
+    let (typed, words) = mpsc::channel::<BTreeMap<usize, String>>();
+    let words = Mutex::new(Some(words));
     let person = |said: &str| {
-        let words = shown_words(said);
-        if said.contains(ASKED) && words.len() == 32 {
+        if said.contains(ASKED) {
             let (folder, url) = (folder.clone(), url.clone());
+            let words = words.lock().unwrap().take().expect("asked once");
             *accepted.lock().unwrap() = Some(thread::spawn(move || {
-                block_on(AccountDevice::open(&folder, &url)).accept(|n| words[&n].clone())
+                let device = block_on(AccountDevice::open(&folder, &url));
+                let challenged = device.challenge()?;
+                let shown = words.recv().map_err(|e| e.to_string())?;
+                let [first, second] = challenged.positions();
+                challenged.accept([&shown[&first], &shown[&second]])
             }));
+        }
+        if said.contains(SHOWN) {
+            let shown = shown_words(said.rsplit(SHOWN).next().unwrap_or_default());
+            assert_eq!(shown.len(), 2, "{said}");
+            typed.send(shown).unwrap();
         }
         String::new()
     };

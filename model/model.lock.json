@@ -504,8 +504,10 @@
     },
     "spaceMember": {
       "fields": {
+        "added": { "rule": 1, "since": 19, "type": "ncdb/string" },
         "member": { "rule": 1, "since": 1, "type": "ncdb/string" },
         "role": { "rule": 1, "since": 1, "type": "ncdb/string" },
+        "sessionName": { "rule": 1, "since": 19, "type": "ncdb/string" },
         "tag": { "rule": 1, "since": 2, "type": "ncdb/string" },
         "ticket": {
           "rule": 1,
@@ -1103,9 +1105,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:0b4b022c7800206b69cd02747ddacf5ce6dcae59813c2a8e309bb8802ac354bc",
+    "hash": "sha256:aaa17c72738b8bb50a4d511a45cec7f823413ea7ddf7f725039c9e32f0283210",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 18
+    "version": 19
   },
   "plugins": {}
 }

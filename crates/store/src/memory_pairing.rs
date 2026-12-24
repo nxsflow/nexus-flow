@@ -11,7 +11,8 @@
 //! works right away, while a second wait on the same database is refused as long as one is open.
 //!
 //! Without a scan or a local channel for the invitation, the pairing goes by two typed words
-//! instead ([`words`]).
+//! instead ([`words`]), as NoCentralDB 0.7 has it: the account's device challenges the request,
+//! and the person types the two words the requesting side shows.
 //!
 //! Every call resumes the database's sync, which the browser open leaves paused: the mailbox is
 //! reached over the relay connection.
@@ -22,6 +23,7 @@ use nocentraldb::{
     AccountOrigin, Error as SdkError, ErrorCode, Invitation, OpenOptions, PairKind, PairingWait,
 };
 
+use crate::challenge::Refusal;
 use crate::memory::Place;
 use crate::model;
 use crate::open::InitError;
@@ -33,7 +35,10 @@ mod words;
 
 pub use fingerprint::{fingerprint_words, fingerprint_words_match};
 
-pub use words::{follow, open_requests, request_pairing, Following, Incoming, Requested};
+pub use words::{
+    add_session, follow, open_requests, request_pairing, Following, Incoming, Requested,
+    SessionAdded,
+};
 
 /// Why a pairing call failed.
 #[derive(Debug)]
@@ -45,8 +50,23 @@ pub enum PairingError {
     /// The wait or request is no longer open: it lapsed after 10 minutes, was withdrawn, or the
     /// device no longer waits for this account's answer.
     Expired,
-    /// A device of the account declined the request.
+    /// A device of the account declined the request, also after the third pair of words that did
+    /// not match.
     Declined,
+    /// The request is past its `until` (NXS-578).
+    Lapsed,
+    /// The side that asked withdrew the request.
+    Withdrawn,
+    /// The request waits no more for this device: no such request is open, another device
+    /// challenged it, this device has not challenged it yet, or it was answered before `until`.
+    NotWaiting { message: String },
+    /// A typed word does not match: its position, when NoCentralDB named which, and how many pairs
+    /// of words the request still takes; never a word. The request stays open.
+    WrongWord {
+        message: String,
+        position: Option<usize>,
+        tries_left: u8,
+    },
     /// The relay holds no pairing mailbox for the account: it does not serve the account, or no
     /// device of the account followed its mailbox yet.
     NoMailbox,
@@ -66,7 +86,15 @@ impl fmt::Display for PairingError {
             PairingError::NotAllowed { message }
             | PairingError::Invalid { message }
             | PairingError::Certificate { message }
+            | PairingError::NotWaiting { message }
             | PairingError::Database { message } => f.write_str(message),
+            PairingError::WrongWord {
+                message,
+                tries_left,
+                ..
+            } => write!(f, "{message} ({tries_left} of {} tries left)", crate::challenge::TRIES),
+            PairingError::Lapsed => f.write_str("the pairing request lapsed"),
+            PairingError::Withdrawn => f.write_str("the pairing request was withdrawn"),
             PairingError::Expired => f.write_str(
                 "the pairing is no longer open: it lapsed, was withdrawn, or the other device no longer waits",
             ),
@@ -91,6 +119,44 @@ impl From<SdkError> for PairingError {
             ErrorCode::InvalidValue => PairingError::Invalid { message },
             ErrorCode::InvalidCertificate => PairingError::Certificate { message },
             _ => PairingError::Database { message },
+        }
+    }
+}
+
+impl From<crate::members::MemberError> for PairingError {
+    fn from(e: crate::members::MemberError) -> Self {
+        use crate::members::MemberError;
+        let message = e.to_string();
+        match e {
+            MemberError::NotAdmin { .. } | MemberError::NotAllowed { .. } => {
+                PairingError::NotAllowed { message }
+            }
+            MemberError::NotHeld { .. }
+            | MemberError::NoFreeTag
+            | MemberError::Invalid { .. }
+            | MemberError::NotAMemberId { .. } => PairingError::Invalid { message },
+            _ => PairingError::Database { message },
+        }
+    }
+}
+
+impl From<Refusal> for PairingError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Lapsed => PairingError::Lapsed,
+            Refusal::Withdrawn => PairingError::Withdrawn,
+            Refusal::NotWaiting { message } => PairingError::NotWaiting { message },
+            Refusal::Declined => PairingError::Declined,
+            Refusal::WrongWord {
+                message,
+                position,
+                tries_left,
+            } => PairingError::WrongWord {
+                message,
+                position,
+                tries_left,
+            },
+            Refusal::Sdk(e) => PairingError::from(e),
         }
     }
 }

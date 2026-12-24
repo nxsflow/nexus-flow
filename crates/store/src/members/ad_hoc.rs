@@ -59,6 +59,26 @@ pub(crate) async fn held(opened: &Opened) -> Result<Vec<Space>, MemberError> {
     Ok(found)
 }
 
+/// An ad-hoc space this device created for a session's pairing and left empty, for the next
+/// session's accept to take instead of creating another (`super::session`): the first held ad-hoc
+/// space whose only member is this one, as its admin, and that holds no `spaceMember` record.
+/// NoCentralDB 0.7.0-alpha.16 cannot delete a space, and its last admin cannot leave it. A space
+/// a session was removed from keeps that session's record, so it is never taken: a new session
+/// never reads what an earlier one left there.
+pub(super) async fn unused(opened: &Opened) -> Result<Option<Space>, MemberError> {
+    for space in held(opened).await? {
+        let members = space.members().list().await?;
+        let alone = match members.as_slice() {
+            [me] => me.is_self && me.role == Some(Role::Admin),
+            _ => false,
+        };
+        if alone && record::tags(opened.db(), &space).await?.is_empty() {
+            return Ok(Some(space));
+        }
+    }
+    Ok(None)
+}
+
 /// The record this database's member has in the first ad-hoc space where it is a reader and has
 /// a record; `None` when it has none.
 pub(super) async fn own_record(opened: &Opened) -> Result<Option<Record>, MemberError> {

@@ -124,6 +124,7 @@ $ ls -A ~/.local/share/nexus-flow
 device
 $ ls -A ~/.local/share/nexus-flow/device
 nocentraldb.sqlite
+nocentraldb.sqlite-files.lock
 ```
 
 The device's keys are not in that folder: they are in the system's key store, the keychain on
