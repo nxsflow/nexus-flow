@@ -6,6 +6,8 @@
 //! It runs as the session `NXS_SESSION` names, when it names one, and then opens that session's
 //! database from the environment, as `nxs session end` does, never the device's: a session's
 //! machine, such as a cloud container, has no device (NXS-230). Otherwise it runs as the device.
+//! A paired session in a checkout whose `nexus-flow.toml` names no space takes the space
+//! manufakt.io's page added it to and writes the file first ([`session_space`]; NXS-623).
 //!
 //! A device or a session signed in to manufakt.io whose relay is its stage's syncs through the
 //! relay function, which gets a relay token from the stage's backend before each connect: the

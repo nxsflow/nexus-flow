@@ -1,0 +1,6 @@
+# 2026-12-24 · NXS-623 · A session takes the one space of its origin it holds, and asks nothing
+
+- Decided by: coder on NXS-623
+- Why: RFC 0012 has the session's `nxs sync` take "exactly the repository space the page added it to" when its origin has the checkout's key, and names no rule for a session that holds none or several. The page already chose the account's own space by the merge's rule, and the session's role there is `pm`, which that rule leaves out, so the session's find step checks only the kind and the origin's key among the spaces it holds. A session creates no space (RFC 0011), so one that holds none is `not_found`, and two or more, which the page never adds a session to, is `conflict`; both write nothing, and a session asks no question, since it runs without a person at a terminal. A session that holds no account yet, not paired, gets `nxs sync`'s error for a checkout without `nexus-flow.toml` as before. `[sync] stage` is the stage the session signed in to, and only when it syncs through that stage's relay, so a session on a team's own relay writes no stage.
+- Instead of: the device's candidates (`owner` or `developer`), which a session never is; choosing the first of several spaces, which can tie the checkout to the wrong project without anyone seeing it.
+- Topics: sync, sessions, spaces, config
