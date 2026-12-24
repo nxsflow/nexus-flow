@@ -20,10 +20,12 @@ pub enum PairingEnd {
 }
 
 /// Ends the pairing of `engine`'s database: withdraws `request`, the request the engine posted in
-/// this page, when there is one, and says whether the database may be discarded. A database that
-/// is a device of an account is [`PairingEnd::Device`] and nothing is withdrawn. A request the
-/// relay could not withdraw is the failure `withdraw()` rejects with, and nothing is to be
-/// discarded.
+/// this page, when there is one, and says whether the database may be discarded. A request that
+/// no longer waits, because it was withdrawn, declined or lapsed, or because a device of the
+/// account answered it, is followed to its end first: an accept the page's `completed()` had not
+/// taken yet completes the pairing, and the database is then a device. A database that is a
+/// device of an account is [`PairingEnd::Device`]. A request the relay could not withdraw is the
+/// failure `withdraw()` rejects with, and nothing is to be discarded.
 pub async fn end_pairing(
     engine: &Engine,
     request: Option<&AccountPairingRequest>,
@@ -33,9 +35,22 @@ pub async fn end_pairing(
     }
     if let Some(request) = request {
         match request.withdraw().await {
-            Ok(()) | Err(PairingError::Expired) => {}
+            Ok(()) => {}
+            Err(
+                PairingError::Expired
+                | PairingError::Lapsed
+                | PairingError::Withdrawn
+                | PairingError::Declined
+                | PairingError::NotWaiting { .. },
+            ) => {
+                // Whatever it ended in, an accept completes the pairing here.
+                let _ = request.completed().await;
+            }
             Err(e) => return Err(failure(&Error::RelayPairing(e))),
         }
     }
-    Ok(PairingEnd::Discard)
+    Ok(match engine.account_identity() {
+        Some(_) => PairingEnd::Device,
+        None => PairingEnd::Discard,
+    })
 }
