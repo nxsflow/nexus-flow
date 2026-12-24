@@ -29,9 +29,19 @@ use serde_json::Value;
 use session_sign_in::{env, error, ok, Setup};
 
 /// The identity of the account the device in `base/account` holds, and the repository space its
-/// `nexus-flow.toml` names.
+/// `nexus-flow.toml` names. Its checkout gets the remote `origin` at [`ORIGIN`], which the device
+/// writes into the space at its next sync, as the page writes it into a space it creates.
 fn the_account(s: &Setup) -> (String, SpaceId) {
     let account = s.base.join("account");
+    for args in [vec!["init", "-q"], vec!["remote", "add", "origin", ORIGIN]] {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&account)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
     let identity = ok(&common::nxs(&s.base, &account, &["account", "identity"]))
         ["account_identity"]
         .as_str()
@@ -52,6 +62,11 @@ fn the_account(s: &Setup) -> (String, SpaceId) {
 /// adds it to `space` with `Engine::add_session`. Gives every line the command wrote.
 fn paired_into(s: &Setup, args: &[&str], identity: &str, space: SpaceId) -> Vec<Value> {
     let mut device = device_in(s, &s.base.join("account"));
+    block_on(device.sync(Some(WAIT))).unwrap();
+    assert!(
+        block_on(device.origin()).unwrap().is_some(),
+        "the space holds the origin"
+    );
     let _following = following(&mut device);
     let (outcome, lines) = request_pairing(s, args, |open, lines| {
         sign_on_the_page(s, open, identity);
