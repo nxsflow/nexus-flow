@@ -195,7 +195,7 @@ pub fn discard_pairing(engine: &BrowserEngine) -> Promise {
         let request = inner.request.borrow().clone();
         if let Some(request) = request {
             match request.withdraw().await {
-                Ok(()) | Err(PairingError::Expired) => {}
+                Ok(()) | Err(PairingError::Expired { .. }) => {}
                 Err(e) => return Err(rejected(failure(&Error::RelayPairing(e)))),
             }
         }

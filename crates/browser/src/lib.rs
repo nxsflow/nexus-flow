@@ -427,13 +427,15 @@ pub struct Failure {
     /// its account, which `openPersistent` reopens;
     /// for the pairing calls (NXS-535), `not-allowed` when the database does not allow the call,
     /// as a second wait or request while one is open, `pairing-expired` when a wait lapsed or was
-    /// withdrawn, or the other device no longer waits, `no-mailbox` when the relay holds no
+    /// withdrawn, or the other device no longer waits, its message saying which, `no-mailbox` when the relay holds no
     /// pairing mailbox for the account, `invalid` for an identity or invitation that is not one,
     /// and `invalid-certificate` for an answer or mailbox record that does not hold for the
     /// account; for a request by two typed words (RFC 0012, "manufakt.io's constraints for the
-    /// page", point 4; NXS-578), `pairing-lapsed` when it is past `until`, `pairing-withdrawn`
-    /// when the side that asked withdrew it, `pairing-not-waiting` when no such request waits for
-    /// this device or it did not challenge it, `pairing-declined` when it was declined, also after
+    /// page", point 4; NXS-578), `pairing-lapsed` when it lapsed after 10 minutes,
+    /// `pairing-withdrawn` when the side that asked withdrew it, `pairing-answered` when another
+    /// device of the account answered it, as NoCentralDB names why a request ended (NXS-625),
+    /// `pairing-not-waiting` when another device challenged it or this device did not, or the
+    /// scanned device waits for no answer from this account, `pairing-declined` when it was declined, also after
     /// the third wrong pair of words, and `wrong-word` when a typed word does not match, which
     /// [`Rejection`] carries with its position and the tries left; for `handOver` (NXS-564), `loopback-blocked` when the browser blocked the request
     /// to the loopback or the person denied the permission, and `invalid` for a `mac` that is no
@@ -458,9 +460,10 @@ pub fn failure(error: &Error) -> Failure {
         Error::Open(InitError::NotForPairing) => "not-for-pairing",
         Error::RelayPairing(pairing) => match pairing {
             PairingError::NotAllowed { .. } => "not-allowed",
-            PairingError::Expired => "pairing-expired",
+            PairingError::Expired { .. } => "pairing-expired",
             PairingError::Lapsed => "pairing-lapsed",
             PairingError::Withdrawn => "pairing-withdrawn",
+            PairingError::Answered => "pairing-answered",
             PairingError::NotWaiting { .. } => "pairing-not-waiting",
             PairingError::WrongWord { .. } => "wrong-word",
             PairingError::Declined => "pairing-declined",

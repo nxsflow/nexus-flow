@@ -548,7 +548,11 @@ fn unless_stopped<T>(
             return Poll::Ready(done.map_err(|e| Error::from(e).into()));
         }
         match std::pin::Pin::new(&mut *stop).poll(cx) {
-            Poll::Ready(()) => Poll::Ready(Err(Error::from(PairingError::Expired).into())),
+            Poll::Ready(()) => {
+                Poll::Ready(Err(
+                    Error::from(PairingError::Expired { reason: None }).into()
+                ))
+            }
             Poll::Pending => Poll::Pending,
         }
     }))

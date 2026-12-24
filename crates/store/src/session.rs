@@ -31,6 +31,7 @@ use std::time::Duration;
 
 use nocentraldb::{Db, OpenOptions, Role, Space};
 
+use crate::challenge::Closed;
 use crate::clock;
 use crate::data_dir::DataDir;
 use crate::id::{SessionId, SpaceId};
@@ -108,8 +109,9 @@ pub enum SessionError {
     NotAllowed { session: SessionId, message: String },
     /// The person declined pm's request on a device of the account.
     Declined,
-    /// pm's request lapsed, was withdrawn, or its wait's timeout ran out and withdrew it.
-    Expired,
+    /// pm's request is no longer open: `reason` says why, as NoCentralDB gave it, and is `None`
+    /// when the wait's timeout ran out and withdrew it.
+    Expired { reason: Option<Closed> },
 }
 
 impl fmt::Display for SessionError {
@@ -203,8 +205,10 @@ impl fmt::Display for SessionError {
             SessionError::Declined => f.write_str(
                 "the person declined pm's pairing request on a device of the account; the session still waits to be paired",
             ),
-            SessionError::Expired => f.write_str(
-                "pm's pairing request is no longer open: it lapsed, was withdrawn, or the timeout ran out and withdrew it; the session still waits to be paired, so ask again",
+            SessionError::Expired { reason } => write!(
+                f,
+                "pm's pairing request is no longer open: {}; the session still waits to be paired, so ask again",
+                reason.map_or("the timeout ran out and withdrew it", Closed::clause)
             ),
         }
     }

@@ -12,7 +12,7 @@
 //! options it is accepted as before.
 
 use nexus_flow_browser::{accept_spaces, failure, rejection};
-use nexus_flow_facade::{Error, PairingError, PairingSpaceRole};
+use nexus_flow_facade::{Error, PairingClosed, PairingError, PairingSpaceRole};
 
 fn kind(error: PairingError) -> &'static str {
     failure(&Error::RelayPairing(error)).kind
@@ -28,7 +28,10 @@ fn each_pairing_failure_rejects_with_a_kind_of_its_own() {
         kind(PairingError::NotAllowed { message: message() }),
         "not-allowed"
     );
-    assert_eq!(kind(PairingError::Expired), "pairing-expired");
+    assert_eq!(
+        kind(PairingError::Expired { reason: None }),
+        "pairing-expired"
+    );
     assert_eq!(kind(PairingError::Declined), "pairing-declined");
     assert_eq!(kind(PairingError::NoMailbox), "no-mailbox");
     assert_eq!(
@@ -54,6 +57,7 @@ fn a_pairing_failure_keeps_the_sdks_message() {
 fn a_request_by_two_typed_words_rejects_with_the_kinds_of_the_one_page() {
     assert_eq!(kind(PairingError::Lapsed), "pairing-lapsed");
     assert_eq!(kind(PairingError::Withdrawn), "pairing-withdrawn");
+    assert_eq!(kind(PairingError::Answered), "pairing-answered");
     assert_eq!(
         kind(PairingError::NotWaiting { message: message() }),
         "pairing-not-waiting"
@@ -143,5 +147,31 @@ fn a_space_or_role_that_is_none_rejects_as_invalid() {
     ] {
         let refused = accept_spaces(&options).unwrap_err();
         assert_eq!(refused.kind, "invalid", "{options}");
+    }
+}
+
+#[test]
+fn a_wait_that_ended_says_why_in_its_message() {
+    for (reason, says) in [
+        (PairingClosed::Lapsed, "it lapsed after 10 minutes"),
+        (PairingClosed::Withdrawn, "the asking side withdrew it"),
+        (
+            PairingClosed::Answered,
+            "another device of the account already answered it",
+        ),
+        (
+            PairingClosed::NotWaiting,
+            "the other device no longer waits for an answer from this account",
+        ),
+    ] {
+        let ended = failure(&Error::RelayPairing(PairingError::Expired {
+            reason: Some(reason),
+        }));
+        assert_eq!(ended.kind, "pairing-expired");
+        assert!(
+            ended.message.contains(says),
+            "{reason:?}: {}",
+            ended.message
+        );
     }
 }

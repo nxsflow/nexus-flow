@@ -261,9 +261,13 @@ fn a_timeout_that_runs_out_withdraws_the_request_and_fails_with_expired() {
 
     let expired = block_on(requested.next());
 
+    let message = match expired {
+        Some(Err(e @ SessionError::Expired { reason: None })) => e.to_string(),
+        other => panic!("{other:?}"),
+    };
     assert!(
-        matches!(expired, Some(Err(SessionError::Expired))),
-        "{expired:?}"
+        message.contains("the timeout ran out and withdrew it"),
+        "{message}"
     );
     assert!(
         open_once(&requests, 0).is_empty(),

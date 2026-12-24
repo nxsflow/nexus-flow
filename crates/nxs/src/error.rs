@@ -395,7 +395,7 @@ fn session_kind(e: &SessionError) -> Kind {
         SessionError::MailboxDoesNotHold { .. } => Kind::Forbidden,
         SessionError::NotAllowed { .. } => Kind::Conflict,
         SessionError::Declined => Kind::PairingDeclined,
-        SessionError::Expired => Kind::PairingExpired,
+        SessionError::Expired { .. } => Kind::PairingExpired,
     }
 }
 
@@ -403,16 +403,17 @@ fn session_kind(e: &SessionError) -> Kind {
 /// state refuses it. A pairing this member may not make is `forbidden`, as for the member
 /// commands (NEX-99).
 /// The account's pairing requests (RFC 0001, "Pairing through the relay"): a database that may
-/// follow no mailbox is `conflict`, a wrong word `validation`, a request that lapsed or waits no
-/// more for this device `pairing_expired`, one declined after the third wrong pair of words
-/// `pairing_declined`.
+/// follow no mailbox is `conflict`, a wrong word `validation`, a request that lapsed, was
+/// withdrawn, was answered by another device or waits no more for this device `pairing_expired`,
+/// one declined after the third wrong pair of words `pairing_declined`.
 fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
     match e {
         PairingRequestsError::NotAllowed { .. } => Kind::Conflict,
         PairingRequestsError::WrongWord { .. } => Kind::Validation,
-        PairingRequestsError::Lapsed | PairingRequestsError::NotWaiting { .. } => {
-            Kind::PairingExpired
-        }
+        PairingRequestsError::Lapsed
+        | PairingRequestsError::Withdrawn
+        | PairingRequestsError::Answered
+        | PairingRequestsError::NotWaiting { .. } => Kind::PairingExpired,
         PairingRequestsError::Declined => Kind::PairingDeclined,
         PairingRequestsError::Sync(SyncError::TimedOut(_)) => Kind::Timeout,
         PairingRequestsError::Sync(SyncError::NoRelay) => Kind::Conflict,
@@ -430,9 +431,10 @@ fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
 fn relay_pairing_kind(e: &PairingError) -> Kind {
     match e {
         PairingError::NotAllowed { .. } => Kind::Conflict,
-        PairingError::Expired
+        PairingError::Expired { .. }
         | PairingError::Lapsed
         | PairingError::Withdrawn
+        | PairingError::Answered
         | PairingError::NotWaiting { .. } => Kind::PairingExpired,
         PairingError::Declined => Kind::PairingDeclined,
         PairingError::NoMailbox | PairingError::Certificate { .. } => Kind::Forbidden,
@@ -470,7 +472,7 @@ fn device_join_kind(e: &DeviceJoinError) -> Kind {
         DeviceJoinError::Open(open) => open_kind(open),
         DeviceJoinError::InAccount { .. } => Kind::Conflict,
         DeviceJoinError::NotAllowed { .. } => Kind::Forbidden,
-        DeviceJoinError::Expired => Kind::PairingExpired,
+        DeviceJoinError::Expired { .. } => Kind::PairingExpired,
         DeviceJoinError::NotRequested
         | DeviceJoinError::NotAnInvitation { .. }
         | DeviceJoinError::Pairing { .. } => Kind::Validation,

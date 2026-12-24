@@ -396,7 +396,7 @@ fn a_request_another_device_of_the_account_answered_rejects_as_answered() {
 
     on_runtime(async {
         // The browser becomes a second device of the account.
-        let (request, _opened, _following, incoming) = asked(&browser, &device).await;
+        let (request, opened, device_following, incoming) = asked(&browser, &device).await;
         incoming.challenge().await.unwrap();
         let challenge = request.challenged().await.unwrap();
         let [first, second] = &challenge.words;
@@ -408,8 +408,9 @@ fn a_request_another_device_of_the_account_answered_rejects_as_answered() {
             .await
             .expect("another database asks the account");
         let (_browser_following, on_browser) = following(&browser).await;
-        let opened = device.opened();
-        let (_device_following, on_device) = following(&opened).await;
+        let mut open = arrived(&opened).await;
+        assert_eq!(open.len(), 1, "the second request arrived on the device");
+        let on_device = open.remove(0);
         on_device
             .decline()
             .await
@@ -435,6 +436,7 @@ fn a_request_another_device_of_the_account_answered_rejects_as_answered() {
             message.contains("another device of the account already answered it"),
             "the second device reads why it has nothing to do: {message}"
         );
+        drop(device_following);
     });
     drop(browser);
     drop(late);
