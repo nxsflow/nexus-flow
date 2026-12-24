@@ -23,6 +23,7 @@ use serde::Serialize;
 
 mod hand_over;
 mod one_page;
+mod pairing_end;
 mod session_account;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -32,6 +33,7 @@ pub use one_page::{
     checked_origin, create_repository_space, find_repository_spaces, repository_space_failure,
     FoundSpace, FoundSpaces,
 };
+pub use pairing_end::{end_pairing, PairingEnd};
 pub use session_account::{sign_session_account, SessionAccount};
 
 /// What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no

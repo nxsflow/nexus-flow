@@ -27,12 +27,13 @@ use js_sys::Promise;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
-use nexus_flow_facade::{Engine, Error, PairingError};
+use nexus_flow_facade::Engine;
 use wasm_bindgen_futures::JsFuture;
 
 use super::{closed, field, js, rejected, BrowserEngine, RELAYS};
 use crate::{
-    create_repository_space, failure, find_repository_spaces, other, sign_session_account, Failure,
+    create_repository_space, end_pairing, failure, find_repository_spaces, other,
+    sign_session_account, Failure, PairingEnd,
 };
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -181,23 +182,20 @@ impl BrowserEngine {
 pub fn discard_pairing(engine: &BrowserEngine) -> Promise {
     let inner = Rc::clone(&engine.inner);
     future_to_promise(async move {
-        {
+        let request = inner.request.borrow().clone();
+        let end = {
             let guard = inner.engine.lock().await;
             let engine = guard.as_ref().ok_or_else(closed)?;
-            if engine.account_identity().is_some() {
-                return Err(rejected(Failure {
-                    kind: "not-allowed",
-                    message: "the database is a device of an account, which is never discarded"
-                        .to_owned(),
-                }));
-            }
-        }
-        let request = inner.request.borrow().clone();
-        if let Some(request) = request {
-            match request.withdraw().await {
-                Ok(()) | Err(PairingError::Expired) => {}
-                Err(e) => return Err(rejected(failure(&Error::RelayPairing(e)))),
-            }
+            end_pairing(engine, request.as_deref())
+                .await
+                .map_err(rejected)?
+        };
+        if end == PairingEnd::Device {
+            return Err(rejected(Failure {
+                kind: "not-allowed",
+                message: "the database is a device of an account, which is never discarded"
+                    .to_owned(),
+            }));
         }
         inner.request.borrow_mut().take();
         inner.engine.lock().await.take();
