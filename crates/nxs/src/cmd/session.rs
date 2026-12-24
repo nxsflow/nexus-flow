@@ -89,6 +89,10 @@ pub enum SessionCommand {
         /// withdrawn. Without it, the request waits until it lapses.
         #[arg(long)]
         timeout: Option<u64>,
+        /// manufakt.io's stage the session signs in to, one this build offers, as nxs sync
+        /// --stage takes it; without it, the stage nexus-flow.toml names, else prod.
+        #[arg(long, value_name = "stage")]
+        stage: Option<String>,
     },
     /// Print the invitation of the session NXS_SESSION names again, as start or
     /// complete-pairing printed it.

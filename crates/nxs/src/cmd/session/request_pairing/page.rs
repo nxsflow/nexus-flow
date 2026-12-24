@@ -4,8 +4,8 @@
 //! The command prints the link the person opens at once, in an `open` line. The link names the
 //! checkout's origin, the space `nexus-flow.toml` names, the role `pm`, the session's name and
 //! member id, and a key drawn for this run (see [`link`](super::link)). A session that holds no
-//! sign-in yet first asks for a device code at the stage `nexus-flow.toml` names, else `prod`, as
-//! `nxs sign-in --device` does. The link and the `open` line carry its `user_code`, which the page
+//! sign-in yet first asks for a device code at the stage `--stage` names, else the one
+//! `nexus-flow.toml` names, else `prod`, as `nxs sign-in --device` does. The link and the `open` line carry its `user_code`, which the page
 //! confirms on the person's click, and a `signed_in` line follows once it is confirmed.
 //!
 //! The session asks manufakt.io's backend with its bearer, every [`POLL`], for the account the
@@ -136,7 +136,7 @@ pub fn run(
     host: Arc<dyn Host>,
     options: Options,
     (id, files): (&SessionId, &SessionFiles),
-    committed: Option<String>,
+    (committed, given): (Option<String>, Option<crate::manufaktio::Stage>),
     timeout: Option<u64>,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
@@ -165,7 +165,10 @@ pub fn run(
     let asked = if holds_sign_in(files)? {
         None
     } else {
-        let stage = stage_of(&host, dir)?;
+        let stage = match given {
+            Some(stage) => stage,
+            None => stage_of(&host, dir)?,
+        };
         let (waiting, ends) =
             sign_in_device::ask(dir, Arc::clone(&host), options.clone(), &stage.name)?;
         until = until.min(SystemTime::UNIX_EPOCH + Duration::from_secs(ends));

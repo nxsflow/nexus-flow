@@ -458,9 +458,9 @@ fn dispatch(
         Command::Device(command) => {
             cmd::device::run(dir, options, command).map(|r| (format.render(&r), 0))
         }
-        Command::Session(cmd::session::SessionCommand::RequestPairing { timeout }) => {
+        Command::Session(cmd::session::SessionCommand::RequestPairing { timeout, stage }) => {
             return match options().map_err(CliError::from).and_then(|options| {
-                cmd::session::request_pairing::run(dir, host, options, timeout, out)
+                cmd::session::request_pairing::run(dir, host, options, (timeout, stage), out)
             }) {
                 Ok(()) => Outcome {
                     stdout: Vec::new(),

@@ -1,4 +1,4 @@
-//! `nxs session request-pairing [--timeout <seconds>]` (RFC 0011, "Joining the person's account
+//! `nxs session request-pairing [--timeout <seconds>] [--stage <stage>]` (RFC 0011, "Joining the person's account
 //! without a scan"; NXS-575), through the seam's `Engine::request_pairing`: pm's session, waiting
 //! to be paired and signed in to manufakt.io, takes the person's account identity from the
 //! repository's committed `nexus-flow.toml` (`[sync] account`), which the owner wrote, and never
@@ -114,12 +114,53 @@ pub fn run(
     dir: &Path,
     host: Arc<dyn Host>,
     options: Options,
-    timeout: Option<u64>,
+    (timeout, stage): (Option<u64>, Option<String>),
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let (id, files) = pm_session(&options)?;
+    let stage = stage
+        .map(|name| given_stage(dir, &host, &files, &name))
+        .transpose()?;
     let committed = nexus_flow_facade::repository_account(dir)?;
-    page::run(dir, host, options, (&id, &files), committed, timeout, out)
+    page::run(
+        dir,
+        host,
+        options,
+        (&id, &files),
+        (committed, stage),
+        timeout,
+        out,
+    )
+}
+
+/// The stage `--stage` names, one this build offers, as `nxs sync --stage` takes it: `validation`
+/// for any other. A stage other than the one `nexus-flow.toml` names, or than the one the session
+/// is signed in to, is `conflict`, since a session syncs through one stage.
+fn given_stage(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    files: &SessionFiles,
+    name: &str,
+) -> Result<crate::manufaktio::Stage, CliError> {
+    let stage = sign_in::chosen(dir, host, Some(name))?;
+    let conflict = |msg: String| CliError {
+        kind: Kind::Conflict,
+        msg,
+    };
+    if let Some(named) = nexus_flow_facade::repository_stage(dir)?.filter(|n| *n != stage.name) {
+        return Err(conflict(format!(
+            "nexus-flow.toml names manufakt.io's {named} stage, and --stage names {}: a session syncs through the stage its repository names; leave out --stage, or change [sync] stage in nexus-flow.toml",
+            stage.name
+        )));
+    }
+    let settings = DeviceSettings::read_file(&files.settings).map_err(Error::from)?;
+    if let Some(signed) = settings.manufaktio.filter(|m| m.stage != stage.name) {
+        return Err(conflict(format!(
+            "this session is signed in to manufakt.io's {} stage, and --stage names {}: leave out --stage, or run nxs sign-out first to sign in to {} instead",
+            signed.stage, stage.name, stage.name
+        )));
+    }
+    Ok(stage)
 }
 
 /// Writes `line` to `out` as one JSON line.
