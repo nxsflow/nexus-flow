@@ -233,12 +233,14 @@ impl Opened {
     }
 
     /// Opens the space `id` beside the others, by id alone: its kind comes from its marker once
-    /// the database holds it. A space already open stays as it is.
+    /// the database holds it. A space already open stays as it is, and a space of another model,
+    /// such as the account space, is not opened (NXS-621).
     pub(crate) async fn open_by_id(&mut self, id: SpaceId) -> Result<(), InitError> {
         if self.held(&id).is_none() {
-            let space = get(&self.db, id).await?;
-            self.spaces.push((id, space));
-            self.mark().await?;
+            if let Lookup::Ours(space) = look_up(&self.db, id).await? {
+                self.spaces.push((id, space));
+                self.mark().await?;
+            }
         }
         Ok(())
     }
@@ -279,12 +281,21 @@ impl Opened {
         open(member, ids, self.kinds.clone(), self.checkout.clone()).await
     }
 
-    /// Looks again for the open spaces the database did not hold, which sync may have brought.
+    /// Looks again for the open spaces the database did not hold, which sync may have brought. One
+    /// that turns out to be of another model, such as the account space, which a device lists
+    /// with no model while it joins it, is closed (NXS-621).
     pub(crate) async fn refresh(&mut self) -> Result<(), InitError> {
+        let mut another = Vec::new();
         for (id, space) in &mut self.spaces {
             if space.is_none() {
-                *space = get(&self.db, *id).await?;
+                match look_up(&self.db, *id).await? {
+                    Lookup::Ours(found) => *space = found,
+                    Lookup::Another => another.push(*id),
+                }
             }
+        }
+        for id in &another {
+            self.close(id);
         }
         self.mark().await
     }
@@ -615,8 +626,30 @@ async fn open(
 }
 
 /// The space `id`, or `None` while the database holds none of it.
-async fn get(db: &Db, id: SpaceId) -> Result<Option<Space>, InitError> {
+/// What the database holds of a space it did not hold when it was opened by id.
+enum Lookup {
+    /// A space of the lock's model, or one the database holds none of yet.
+    Ours(Option<Space>),
+    /// A space of another model, which the store never opens.
+    Another,
+}
+
+/// What the database `db` holds of the space `id`: [`Lookup::Another`] for a space of another
+/// model, which a device lists with no model while it joins it.
+async fn look_up(db: &Db, id: SpaceId) -> Result<Lookup, InitError> {
     match db.spaces().get(id.0).await {
+        Err(e) if e.code() == ErrorCode::SpaceOfAnotherModel => Ok(Lookup::Another),
+        found => Ok(Lookup::Ours(held(found)?)),
+    }
+}
+
+async fn get(db: &Db, id: SpaceId) -> Result<Option<Space>, InitError> {
+    held(db.spaces().get(id.0).await)
+}
+
+/// The space `found`, or `None` when the database holds none of it.
+fn held(found: Result<Space, nocentraldb::Error>) -> Result<Option<Space>, InitError> {
+    match found {
         Ok(space) => Ok(Some(space)),
         Err(e) if e.code() == ErrorCode::NotFound => Ok(None),
         Err(e) => Err(e.into()),
