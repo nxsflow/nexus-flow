@@ -34,3 +34,5 @@ wasm-bindgen-futures = { version = "=0.4.80", default-features = false, features
 # The order test (NXS-547) lists tickets an engine wrote in a scratch repository, natively.
 [dev-dependencies]
 nexus-flow-store = { path = "../store", features = ["test-support"] }
+# The SDK's pairing calls in the add-session test read Tokio's timers.
+tokio = { version = "=1.54.1", default-features = false, features = ["rt", "time"] }

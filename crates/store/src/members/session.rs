@@ -13,12 +13,17 @@
 //! ([`super::ad_hoc::unused`]). [`Prepared::spaces`]
 //! are the spaces the accept names, each with its NoCentralDB role; once the accept added the
 //! session, [`Prepared::record`] writes its `spaceMember` record in each of them, with the role and
-//! a free tag.
+//! a free tag, and `added` and `sessionName` (RFC 0011, "The role record").
+//!
+//! [`prepare_in`] is the same for the browser's `addSession` (RFC 0012, "Roles: nexus-flow's and
+//! NoCentralDB's"): the page names the repository space, the session joins it as admin and its
+//! ad-hoc space as reader, and no role file is read, since the browser has no working tree.
 
 use nocentraldb::{MemberId, Role, Space};
 
 use super::ad_hoc;
 use super::record;
+use super::record::Added;
 use super::role_file;
 use super::taken::Taken;
 use super::{admin, targets, MemberError, SpaceRole};
@@ -29,15 +34,25 @@ use crate::space_marker;
 /// The spaces a role session is accepted into, with its ad-hoc space already created.
 pub struct Prepared {
     role: String,
-    targets: Vec<(SpaceId, SpaceRole)>,
+    targets: Vec<Target>,
     ad_hoc: Space,
+}
+
+/// A space the session joins besides its ad-hoc space.
+struct Target {
+    id: SpaceId,
+    role: SpaceRole,
+    space: Space,
+    /// Whether it is one of the spaces `Opened` has open, whose writes take its configured kind.
+    open: bool,
 }
 
 impl std::fmt::Debug for Prepared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let targets: Vec<_> = self.targets.iter().map(|t| (t.id, t.role)).collect();
         f.debug_struct("Prepared")
             .field("role", &self.role)
-            .field("targets", &self.targets)
+            .field("targets", &targets)
             .field("ad_hoc", &SpaceId(self.ad_hoc.id()))
             .finish()
     }
@@ -55,57 +70,96 @@ pub async fn prepare(opened: &Opened, role: &str) -> Result<Option<Prepared>, Me
         }
         Err(e) => return Err(e),
     }
-    let targets = targets(opened, role)?;
-    for (_, space, _) in &targets {
-        admin(space).await?;
+    let targets = targets(opened, role)?
+        .into_iter()
+        .map(|(id, space, role)| Target {
+            id,
+            role,
+            space: space.clone(),
+            open: true,
+        })
+        .collect();
+    Ok(Some(prepared(opened, role, targets).await?))
+}
+
+/// Prepares the spaces of a session of `role` that the browser adds: the repository space `space`,
+/// which the database must hold, as admin, and the session's ad-hoc space as reader.
+pub async fn prepare_in(
+    opened: &Opened,
+    role: &str,
+    space: SpaceId,
+) -> Result<Prepared, MemberError> {
+    let Some(held) = opened.copy(&space).await? else {
+        return Err(MemberError::NotHeld { space });
+    };
+    let open = opened
+        .spaces()
+        .iter()
+        .any(|(id, held)| *id == space && held.is_some());
+    let target = Target {
+        id: space,
+        role: SpaceRole::Admin,
+        space: held,
+        open,
+    };
+    prepared(opened, role, vec![target]).await
+}
+
+/// Checks that this member is an admin of each of `targets` and a tag is free there, and takes or
+/// creates the session's ad-hoc space.
+async fn prepared(
+    opened: &Opened,
+    role: &str,
+    targets: Vec<Target>,
+) -> Result<Prepared, MemberError> {
+    for target in &targets {
+        admin(&target.space).await?;
     }
-    Taken::read(opened.db(), targets.iter().map(|(_, space, _)| *space))
+    Taken::read(opened.db(), targets.iter().map(|t| &t.space))
         .await?
         .any_free()?;
     let ad_hoc = match ad_hoc::unused(opened).await? {
         Some(space) => space,
         None => space_marker::create_ad_hoc(opened.db()).await?,
     };
-    Ok(Some(Prepared {
+    Ok(Prepared {
         role: role.to_owned(),
-        targets: targets
-            .into_iter()
-            .map(|(id, _, space_role)| (id, space_role))
-            .collect(),
+        targets,
         ad_hoc,
-    }))
+    })
 }
 
 impl Prepared {
-    /// The spaces the accept names, each with the session's NoCentralDB role there: the open spaces
-    /// its role belongs in, then its ad-hoc space as a reader.
+    /// The spaces the accept names, each with the session's NoCentralDB role there: the spaces its
+    /// role belongs in, then its ad-hoc space as a reader.
     pub fn spaces(&self) -> Vec<(SpaceId, Role)> {
         self.targets
             .iter()
-            .map(|(id, space_role)| (*id, space_role.sdk()))
+            .map(|t| (t.id, t.role.sdk()))
             .chain(std::iter::once((SpaceId(self.ad_hoc.id()), Role::Reader)))
             .collect()
     }
 
     /// Writes the `spaceMember` record of `member`, which the accept added to [`Prepared::spaces`],
-    /// in each of them, with the role and one free tag, the same in every space.
-    pub async fn record(&self, opened: &Opened, member: MemberId) -> Result<(), MemberError> {
-        let open: Vec<(SpaceId, &Space)> = self
-            .targets
-            .iter()
-            .map(|(id, _)| {
-                let space = opened.spaces().iter().find(|(open, _)| open == id);
-                match space {
-                    Some((_, Some(space))) => Ok((*id, space)),
-                    _ => Err(MemberError::NotHeld { space: *id }),
-                }
-            })
-            .collect::<Result<_, _>>()?;
-        let taken = Taken::read(opened.db(), open.iter().map(|(_, space)| *space)).await?;
+    /// in each of them, with the role, one free tag, the same in every space, the time it is
+    /// written as `added`, and `session_name` as `sessionName` when the caller knows it.
+    pub async fn record(
+        &self,
+        opened: &Opened,
+        member: MemberId,
+        session_name: Option<&str>,
+    ) -> Result<(), MemberError> {
+        let taken = Taken::read(opened.db(), self.targets.iter().map(|t| &t.space)).await?;
         let tag = taken.choose(None, None, member)?;
-        for (id, space) in &open {
-            record::write(opened, id, space, member, &self.role, None, Some(&tag)).await?;
+        let added = Added {
+            at: crate::tickets::time::now(),
+            session_name: session_name.map(str::to_owned),
+        };
+        for target in &self.targets {
+            let id = target.open.then_some(&target.id);
+            record::write_added(opened, id, &target.space, member, &self.role, &tag, &added)
+                .await?;
         }
-        record::write_held(opened, &self.ad_hoc, member, &self.role, None, Some(&tag)).await
+        record::write_added(opened, None, &self.ad_hoc, member, &self.role, &tag, &added).await
     }
 }

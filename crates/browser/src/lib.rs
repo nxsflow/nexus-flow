@@ -15,9 +15,9 @@
 //! reads the derived state the store computed and computes none of its own.
 
 use nexus_flow_facade::{
-    Behind, CaughtUpError, DatabaseKind, Engine, Error, Holder, InitError, ListedSpace, Member,
-    PairingError, PairingSpaceRole, RecoveryError, SpaceId, SpaceKind, StorageReason, Ticket,
-    TicketError, TicketQuery,
+    AccountRequest, Behind, CaughtUpError, DatabaseKind, Engine, Error, Holder, InitError,
+    ListedSpace, Member, PairingError, PairingSpaceRole, RecoveryError, SpaceId, SpaceKind,
+    StorageReason, Ticket, TicketError, TicketQuery,
 };
 use serde::Serialize;
 
@@ -574,6 +574,55 @@ pub fn accept_spaces(
             Ok((space, role))
         })
         .collect()
+}
+
+/// What `engine.addSession` resolves with (RFC 0012): the session's member id, and the spaces it
+/// joined, the repository space first, then pm's ad-hoc space.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddedSession {
+    pub member_id: String,
+    pub spaces: Vec<String>,
+}
+
+/// `engine.addSession(request, answers, { spaceId, role: "pm", sessionName })` (RFC 0012, "The
+/// browser package's calls for the one page"; NoCentralDB NOC-1004): accepts the pm session's
+/// `request`, which this engine challenged, with the two typed `answers`, adding it to the space
+/// `spaceId` as admin and to pm's ad-hoc space as reader, and then writes its `pm` role record in
+/// both, with `added` and `sessionName`, as `nxs` writes them. pm's ad-hoc space is one this device
+/// left empty after a request that did not complete, or a new one. A wrong word rejects with
+/// `wrong-word`, its position and the tries left, and leaves the request open; options that are not
+/// `{ spaceId, role: "pm", sessionName }` reject as `invalid` before anything is answered.
+pub async fn add_session(
+    engine: &Engine,
+    request: &AccountRequest,
+    answers: [&str; 2],
+    options: &serde_json::Value,
+) -> Result<AddedSession, Rejection> {
+    let invalid = |message: &str| Rejection {
+        kind: "invalid",
+        message: message.to_owned(),
+        position: None,
+        tries_left: None,
+    };
+    let field = |name: &str| options.get(name).and_then(serde_json::Value::as_str);
+    let space: SpaceId = field("spaceId")
+        .and_then(|id| id.parse().ok())
+        .ok_or_else(|| invalid("spaceId is no space id"))?;
+    if field("role") != Some("pm") {
+        return Err(invalid("role is pm: only a pm session is added this way"));
+    }
+    let session_name = field("sessionName")
+        .filter(|name| !name.trim().is_empty())
+        .ok_or_else(|| invalid("sessionName is the name the session's sign-in showed"))?;
+    let added = engine
+        .add_session(request, answers, space, session_name)
+        .await
+        .map_err(|e| rejection(&e))?;
+    Ok(AddedSession {
+        member_id: added.member,
+        spaces: added.spaces.iter().map(ToString::to_string).collect(),
+    })
 }
 
 /// A failure of the package itself, such as a call after `close()`.

@@ -38,6 +38,15 @@ pub(crate) struct Record {
     pub tag: Option<String>,
 }
 
+/// What a session's record holds besides its role and tag (RFC 0011, "The role record"): when the
+/// member that added it wrote it, and the name its sign-in showed, when that member knew it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Added {
+    /// RFC 3339 in UTC to the second.
+    pub at: String,
+    pub session_name: Option<String>,
+}
+
 /// The record of `member` in `space`; `None` when it has none.
 pub(crate) async fn read(
     db: &Db,
@@ -101,7 +110,7 @@ pub(crate) async fn write(
     ticket: Option<&TicketRef>,
     tag: Option<&Tag>,
 ) -> Result<(), MemberError> {
-    write_to(opened, Some(id), space, member, role, ticket, tag).await
+    write_to(opened, Some(id), space, member, role, ticket, tag, None).await
 }
 
 /// [`write`] into the held space `space`, which is not one of the open spaces: a role session's
@@ -114,10 +123,36 @@ pub(crate) async fn write_held(
     ticket: Option<&TicketRef>,
     tag: Option<&Tag>,
 ) -> Result<(), MemberError> {
-    write_to(opened, None, space, member, role, ticket, tag).await
+    write_to(opened, None, space, member, role, ticket, tag, None).await
 }
 
-/// [`write`] into the open space `id`, or with `None` into the held space `space`.
+/// A session's record of `member` with `role` and `tag`, and `added`, in the open space `id`, or
+/// with `None` in the held space `space`, as [`write`] and [`write_held`] write one.
+pub(crate) async fn write_added(
+    opened: &Opened,
+    id: Option<&SpaceId>,
+    space: &Space,
+    member: MemberId,
+    role: &str,
+    tag: &Tag,
+    added: &Added,
+) -> Result<(), MemberError> {
+    write_to(
+        opened,
+        id,
+        space,
+        member,
+        role,
+        None,
+        Some(tag),
+        Some(added),
+    )
+    .await
+}
+
+/// [`write`] into the open space `id`, or with `None` into the held space `space`; with `added`,
+/// a session's `added` and `sessionName` too.
+#[allow(clippy::too_many_arguments)]
 async fn write_to(
     opened: &Opened,
     id: Option<&SpaceId>,
@@ -126,6 +161,7 @@ async fn write_to(
     role: &str,
     ticket: Option<&TicketRef>,
     tag: Option<&Tag>,
+    added: Option<&Added>,
 ) -> Result<(), MemberError> {
     let ticket = match ticket {
         Some(t) => Value::from(Reference::new(t.space.0, t.object)),
@@ -135,11 +171,19 @@ async fn write_to(
         Some(tag) => Value::from(tag.as_str()),
         None => Value::clear(),
     };
-    let values = [
+    let mut values = vec![
         ("role", Value::from(role)),
         ("ticket", ticket),
         ("tag", tag),
     ];
+    if let Some(added) = added {
+        values.push(("added", Value::from(added.at.as_str())));
+        let name = match &added.session_name {
+            Some(name) => Value::from(name.as_str()),
+            None => Value::clear(),
+        };
+        values.push(("sessionName", name));
+    }
     let existing = find(opened.db(), space, member).await?.map(|o| o.id());
     let record = |w: &mut Write<'_, '_>| match existing {
         Some(object) => w.update(COLLECTION, object, values),
@@ -182,6 +226,28 @@ pub(crate) async fn set_tag(
 }
 
 /// The first record of `member` in `space`, by the index.
+/// The fields of `member`'s record in `space` that [`super::SessionRecord`] gives: role, tag,
+/// `added` and `sessionName`; `None` when it has none.
+pub(crate) async fn session_fields(
+    db: &Db,
+    space: &Space,
+    member: MemberId,
+) -> Result<Option<[Option<String>; 4]>, MemberError> {
+    let Some(object) = find(db, space, member).await? else {
+        return Ok(None);
+    };
+    let text = |field: &str| -> Result<Option<String>, MemberError> {
+        let value: Option<&str> = object.get(field)?;
+        Ok(value.map(str::to_owned))
+    };
+    Ok(Some([
+        text("role")?,
+        text("tag")?,
+        text("added")?,
+        text("sessionName")?,
+    ]))
+}
+
 async fn find(db: &Db, space: &Space, member: MemberId) -> Result<Option<Object>, MemberError> {
     let query = db
         .index(COLLECTION, BY_MEMBER)?

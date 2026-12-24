@@ -14,6 +14,8 @@
 //! incoming.challenge(): Promise<{ positions: [number, number] }>;
 //! incoming.accept([word, word], { spaces?: [{ space, role }] }?): Promise<{ added: string[] }>;
 //! incoming.decline(): Promise<void>
+//! engine.addSession(request, [word, word], { spaceId, role: "pm", sessionName }):
+//!   Promise<{ memberId: string; spaces: string[] }>
 //! engine.fingerprintWords(): Promise<string[] | null>
 //! engine.fingerprintWordsMatch([{ position, word }]): Promise<boolean>
 //! ```
@@ -28,8 +30,9 @@
 //! project"; NoCentralDB NOC-1004); a device's request is accepted without them.
 //!
 //! Each call that reaches the relay takes it as `sync` does: `relayUrl`, and `relayToken`, called
-//! before each connection. The browser writes no `spaceMember` record: `nxs` writes its own, as
-//! the device that pairs or is paired.
+//! before each connection. The browser writes no `spaceMember` record when a device pairs: `nxs`
+//! writes its own, as the device that pairs or is paired. It writes a pm session's records, as the
+//! member that adds it, in `addSession`.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -42,7 +45,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
 use super::{closed, field, rejected, relay_of, BrowserEngine, Inner, RELAYS};
-use crate::{accept_spaces, failure, other, rejection, typed_words};
+use crate::{accept_spaces, add_session, failure, other, rejection, typed_words};
 
 #[wasm_bindgen(typescript_custom_section)]
 const PAIRING_TYPES: &str = r#"
@@ -73,6 +76,14 @@ export interface PairingSpace {
 /** The options of `IncomingPairingRequest.accept`: the spaces an agent joins on the accept. */
 export interface PairingAcceptOptions {
   spaces?: PairingSpace[];
+}
+
+/** The options of `addSession` (RFC 0012): the repository space the pm session joins as admin. */
+export interface AddSessionOptions {
+  spaceId: string;
+  role: "pm";
+  /** The name the session's sign-in showed, written into its role records as `sessionName`. */
+  sessionName: string;
 }
 
 /** The options of `waitForPairing` and `requestPairing`. */
@@ -257,6 +268,45 @@ impl BrowserEngine {
     /// Follows this database's account's pairing mailbox until `close()`: resolves with the
     /// handle whose `open()` lists the requests that arrived. A database that holds no account
     /// key, such as one waiting to be paired, rejects with `not-allowed`.
+    /// Adds the pm session of `request`, which this engine challenged, on the accept with the two
+    /// typed `answers` (RFC 0012, "The browser package's calls for the one page"; NoCentralDB
+    /// NOC-1004): to `options.spaceId` as admin and to pm's ad-hoc space as reader, which it takes
+    /// from an earlier request that did not complete or creates, and then writes the session's `pm`
+    /// role record in both, with `added` and `sessionName`. Resolves with the session's member id
+    /// and the two spaces, the repository space first. A wrong word rejects with `wrong-word`, its
+    /// `position` and `triesLeft`, and leaves the request open; options that are not
+    /// `{ spaceId, role: "pm", sessionName }` reject as `invalid`.
+    #[wasm_bindgen(
+        js_name = addSession,
+        unchecked_return_type = "Promise<{ memberId: string; spaces: string[] }>"
+    )]
+    pub fn add_session(
+        &self,
+        request: &IncomingPairingRequest,
+        #[wasm_bindgen(unchecked_param_type = "[string, string]")] answers: Array,
+        #[wasm_bindgen(unchecked_param_type = "AddSessionOptions")] options: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        let request = Rc::clone(&request.request);
+        future_to_promise(async move {
+            let typed: Vec<String> = answers.iter().filter_map(|w| w.as_string()).collect();
+            let [first, second] = typed.as_slice() else {
+                return Err(rejected(other("addSession takes the two typed words")));
+            };
+            let options: serde_json::Value = js_sys::JSON::stringify(&options)
+                .ok()
+                .and_then(|t| t.as_string())
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(serde_json::Value::Null);
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            let added = add_session(engine, &request, [first, second], &options)
+                .await
+                .map_err(|rejection| super::js(&rejection))?;
+            Ok(super::js(&added))
+        })
+    }
+
     #[wasm_bindgen(js_name = pairingRequests, unchecked_return_type = "Promise<PairingRequests>")]
     pub fn pairing_requests(
         &self,

@@ -85,12 +85,14 @@ pub use nexus_flow_store::member_select::{SessionFiles, SessionVarError};
 pub use nexus_flow_store::members::prime_block::{
     PrimeBlock, PrimeMode, PrimeTickets, RoleFileError, RoleFileErrorCode,
 };
-pub use nexus_flow_store::members::{Member, MemberError, MemberKind, SessionRole, TicketRef};
+pub use nexus_flow_store::members::{
+    Member, MemberError, MemberKind, SessionRecord, SessionRole, TicketRef,
+};
 pub use nexus_flow_store::memory::{CaughtUpError, Invited};
 pub use nexus_flow_store::memory_exists::DatabaseKind;
 pub use nexus_flow_store::memory_pairing::{
     Following as AccountRequestsFollowing, Incoming as AccountRequest, PairingError,
-    Requested as AccountPairingRequest, Waiting as AccountPairingWait,
+    Requested as AccountPairingRequest, SessionAdded, Waiting as AccountPairingWait,
 };
 pub use nexus_flow_store::memory_recovery::{RecoveryCode, RecoveryError};
 pub use nexus_flow_store::memory_repository::{
