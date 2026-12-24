@@ -6,6 +6,8 @@
 //! It runs as the session `NXS_SESSION` names, when it names one, and then opens that session's
 //! database from the environment, as `nxs session end` does, never the device's: a session's
 //! machine, such as a cloud container, has no device (NXS-230). Otherwise it runs as the device.
+//! A paired session in a checkout whose `nexus-flow.toml` names no space takes the space
+//! manufakt.io's page added it to and writes the file first ([`session_space`]; NXS-623).
 //!
 //! A device or a session signed in to manufakt.io whose relay is its stage's syncs through the
 //! relay function, which gets a relay token from the stage's backend before each connect: the
@@ -46,6 +48,7 @@ mod menu;
 mod merge;
 mod pretty;
 mod raw;
+mod session_space;
 mod setup;
 mod space;
 mod stop;
@@ -498,9 +501,18 @@ fn as_session(
     if args.status {
         return Ok(block_on(Engine::sync_status(dir))?.into());
     }
-    let token = session_relay_token(host, options()?)?;
+    let options = options()?;
+    // A checkout whose `nexus-flow.toml` names no space gets the space manufakt.io's page added
+    // the session to (RFC 0012, "What the session's `nxs sync` does").
+    let found = match nexus_flow_facade::repository_space(dir)? {
+        Some(_) => None,
+        None => session_space::found(dir, &host, &options, args.timeout)?,
+    };
+    let token = session_relay_token(host, options)?;
     let engine = relayed(block_on(Engine::open(dir))?, token.as_ref())?;
-    through(engine, token, args)
+    let mut status = through(engine, token, args)?;
+    status.setup = found.map(|space| SetUp::Space { space });
+    Ok(status)
 }
 
 /// The relay token of the session `NXS_SESSION` names, when it is signed in to manufakt.io and its
@@ -510,6 +522,22 @@ fn session_relay_token(
     host: Arc<dyn Host>,
     options: Options,
 ) -> Result<Option<Arc<RelayToken>>, CliError> {
+    let Some((session, files, stage)) = session_stage(&host, &options)? else {
+        return Ok(None);
+    };
+    let sign_in = SessionSignIn::in_folder(&files.folder);
+    Ok(Some(RelayToken::session(
+        host, stage, sign_in, options, session,
+    )))
+}
+
+/// The session `NXS_SESSION` names, its files, and the stage it signed in to, when it syncs
+/// through that stage's relay; `None` for a session that is signed in to none or syncs through
+/// another relay, such as a team's own.
+pub(crate) fn session_stage(
+    host: &Arc<dyn Host>,
+    options: &Options,
+) -> Result<Option<(SessionId, SessionFiles, Stage)>, CliError> {
     let id = std::env::var(NXS_SESSION).unwrap_or_default();
     let Ok(session) = id.parse::<SessionId>() else {
         return Ok(None);
@@ -525,10 +553,7 @@ fn session_relay_token(
     if relay.as_str() != stage.relay {
         return Ok(None);
     }
-    let sign_in = SessionSignIn::in_folder(&files.folder);
-    Ok(Some(RelayToken::session(
-        host, stage, sign_in, options, session,
-    )))
+    Ok(Some((session, files, stage)))
 }
 
 /// `url` as a relay's URL, or a validation error.

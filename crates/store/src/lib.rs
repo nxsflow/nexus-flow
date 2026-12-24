@@ -39,6 +39,7 @@ mod read;
 pub mod repo_root;
 pub mod requests;
 pub mod session;
+pub mod session_space;
 pub mod space;
 pub mod space_find;
 pub mod space_kind;

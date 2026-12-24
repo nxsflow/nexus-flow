@@ -20,6 +20,7 @@ mod repository_spaces;
 #[cfg(not(target_arch = "wasm32"))]
 mod request_pairing;
 mod requests;
+mod session_space;
 mod status;
 mod tickets;
 mod usage;
@@ -117,6 +118,7 @@ pub use nexus_flow_store::session::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_store::session::{PairingEvent, PairingRequested, PairingWaiting};
+pub use nexus_flow_store::session_space::Found as SessionSpace;
 pub use nexus_flow_store::space::{
     DeviceKeys, InitError, InitReport, StorageReason, SyncMode, KEYCHAIN_ADVICE,
 };
