@@ -5,7 +5,8 @@
 //! (NEX-89), so these live here.
 //!
 //! [`relay`] starts NoCentralDB's in-process test relay, for the tests that sync through `nxs`,
-//! and [`valve`] holds what a member sends it while the relay's messages pass.
+//! [`valve`] holds what a member sends it while the relay's messages pass, and [`hold`] holds what
+//! a member asks about the spaces it is not told to pass, so the member keeps joining them.
 //!
 //! Every database here lives in a folder the caller names, with its keys in a file there: a test
 //! machine has no key store.
@@ -24,6 +25,8 @@ pub mod authors;
 #[cfg(feature = "test-support")]
 pub mod gate;
 pub mod genesis;
+#[cfg(feature = "test-support")]
+pub mod hold;
 pub mod merge;
 #[cfg(feature = "test-support")]
 pub mod pairing;
