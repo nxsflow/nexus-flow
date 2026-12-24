@@ -656,7 +656,7 @@ pub fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
 }
 
 /// Whether `a` and `b` are equal, in a time that does not depend on where they differ.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
