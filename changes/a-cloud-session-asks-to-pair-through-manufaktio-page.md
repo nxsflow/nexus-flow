@@ -23,7 +23,10 @@ in on the page. The session waits for the account the page signed for it and pos
 that account only. It then prints `waiting` with `account_identity`, `challenged` with the two
 words the person types on the page, and `paired` with `member` and `spaces`, the spaces the page
 added the session to once they have reached it. If none has reached it in time, `spaces` is empty and
-`next` says that the next `nxs sync` brings them; the pairing holds all the same. A checkout without an
+`next` says that the next `nxs sync` brings them; the pairing holds all the same. If the relay does not yet
+hold the account's pairing mailbox when the session posts, because the person's browser has not
+reached it yet, the session prints `{"state": "mailbox_awaited"}` once and asks again until the run
+ends; only then does it fail with `not_found`, as before. A checkout without an
 origin on a forge fails with `validation` before any link. If no account is signed in time, it
 fails with `timeout` and posts nothing. With `[sync] account` in `nexus-flow.toml`, the request
 is posted to that account at once and the link is printed too, so the person can accept either on

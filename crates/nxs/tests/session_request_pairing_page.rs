@@ -869,3 +869,65 @@ fn a_session_the_page_accepts_into_no_space_is_paired_with_no_spaces_and_says_sy
     let next = paired["next"].as_str().expect("a next");
     assert!(next.contains("nxs sync"), "{next}");
 }
+
+#[test]
+fn a_mailbox_that_reaches_the_relay_after_the_session_posted_is_waited_for_until_the_run_ends() {
+    let _env = env();
+    let s = Setup::bare_with_account("session-page-late-mailbox", ORIGIN);
+    s.fake.state.lock().unwrap().hold_take = true;
+    let account = s.base.join("account");
+    let identity = ok(&common::nxs(&s.base, &account, &["account", "identity"]))
+        ["account_identity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut device = device_in(&s, &account);
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "15"], |open, lines| {
+        sign_on_the_page(&s, open, &identity);
+        lines.recv_timeout(WAIT).expect("the signed_in line");
+        // The relay holds no mailbox for the account yet: the browser's device has not reached it.
+        let awaited = lines.recv_timeout(WAIT).expect("the mailbox line");
+        assert_eq!(awaited["state"], "mailbox_awaited", "{awaited}");
+        assert_eq!(awaited["account_identity"], identity.as_str(), "{awaited}");
+        assert!(awaited["until"].is_string(), "{awaited}");
+        let _following = following(&mut device);
+        let waiting = lines.recv_timeout(WAIT).expect("the waiting line");
+        assert_eq!(waiting["state"], "waiting", "{waiting}");
+        let pending = listed_once(&device, 1);
+        block_on(pending[0].challenge()).unwrap();
+        let challenged = lines.recv_timeout(WAIT).expect("the challenged line");
+        let words = &challenged["words"];
+        let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
+        block_on(pending[0].accept_into(typed, &[])).unwrap();
+    });
+
+    assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
+    assert_eq!(lines.last().unwrap()["state"], "paired", "{lines:?}");
+}
+
+#[test]
+fn a_mailbox_that_never_reaches_the_relay_is_not_found_once_the_run_ends() {
+    let _env = env();
+    let s = Setup::bare_with_account("session-page-no-mailbox", ORIGIN);
+    s.fake.state.lock().unwrap().hold_take = true;
+    let account = s.base.join("account");
+    let identity = ok(&common::nxs(&s.base, &account, &["account", "identity"]))
+        ["account_identity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "6"], |open, lines| {
+        sign_on_the_page(&s, open, &identity);
+        lines.recv_timeout(WAIT).expect("the signed_in line");
+        let awaited = lines.recv_timeout(WAIT).expect("the mailbox line");
+        assert_eq!(awaited["state"], "mailbox_awaited", "{awaited}");
+    });
+
+    assert_eq!(outcome.code, 1, "{}", common::stdout(&outcome));
+    let error = common::stdout(&outcome);
+    assert!(error.contains("\"not_found\""), "{error}");
+    assert!(error.contains("open the requests once"), "{error}");
+    assert!(lines.iter().all(|l| l["state"] != "waiting"), "{lines:?}");
+}

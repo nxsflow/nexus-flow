@@ -132,7 +132,13 @@ fn a_relay_without_the_accounts_mailbox_is_not_found_and_says_to_open_the_reques
     let _env = env();
     let s = signed_in("session-request-pairing-no-mailbox");
 
-    let err = last_error(&s.session(&["session", "request-pairing", "--timeout", "30"]));
+    let outcome = s.session(&["session", "request-pairing", "--timeout", "3"]);
+    assert!(
+        common::stdout(&outcome).contains("\"state\":\"mailbox_awaited\""),
+        "the session asked again until the run ended: {}",
+        common::stdout(&outcome)
+    );
+    let err = last_error(&outcome);
 
     assert_eq!(err["kind"], "not_found", "{err}");
     assert!(

@@ -25,6 +25,11 @@
 //!   request goes to it at once, so a terminal can still accept it, and the session watches for
 //!   the signed account meanwhile ([`follow`](super::follow)).
 //!
+//! On both ways, a relay that holds no pairing mailbox for the account yet, because the device
+//! the page signed in on has not reached it, is asked again until the run ends, with a
+//! `mailbox_awaited` line at the first refusal; a mailbox that never comes is the relay's
+//! `not_found`, as before.
+//!
 //! A checkout without an origin on a forge is `validation` before any link. A checkout without a
 //! `nexus-flow.toml` holds the session on no space: the link names no `space`, since the page
 //! creates or picks it.
@@ -34,7 +39,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use nexus_flow_facade::{DeviceSettings, Engine, Error, Options, SessionFiles, SessionId, SpaceId};
+use nexus_flow_facade::{
+    DeviceSettings, Engine, Error, Options, PairingRequested, SessionError, SessionFiles,
+    SessionId, SpaceId,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -88,6 +96,13 @@ pub(super) enum Line {
         positions: [usize; 2],
         words: [String; 2],
     },
+    MailboxAwaited {
+        session: String,
+        state: &'static str,
+        account_identity: String,
+        until: String,
+        next: &'static str,
+    },
     Paired {
         session: String,
         state: &'static str,
@@ -97,6 +112,12 @@ pub(super) enum Line {
         next: Option<&'static str>,
     },
 }
+
+/// What `mailbox_awaited` says while the relay holds no pairing mailbox for the account yet.
+const MAILBOX_NEXT: &str = "the relay holds no pairing mailbox for the account yet: the session asks again until the browser's device of the account reaches the relay, or until the request lapses";
+
+/// The first and the longest wait between two posts to a mailbox the relay does not hold yet.
+const BACKOFF: (Duration, Duration) = (Duration::from_millis(250), POLL);
 
 /// What `paired` says when no space the page added the session to has reached it in time.
 const SPACES_NEXT: &str = "no space has reached this session yet: the spaces the page added it to arrive with the next nxs sync, which also writes nexus-flow.toml";
@@ -203,13 +224,20 @@ pub fn run(
     let Some(identity) = committed else {
         let identity = signed_account(host.as_ref(), &signed, until)?;
         let mut engine = session_engine_in(checkout, &host, Some(&options))?;
-        let member = block_on(async {
-            let requested = engine
-                .request_pairing(&identity, remaining(host.as_ref()))
-                .await
-                .map_err(CliError::from)?;
-            follow(&engine, requested, (&session, &identity), None, &mut *out).await
-        })?;
+        let requested = posted(
+            &engine,
+            (&session, &identity),
+            || remaining(host.as_ref()),
+            (left(host.as_ref(), until), until),
+            &mut *out,
+        )?;
+        let member = block_on(follow(
+            &engine,
+            requested,
+            (&session, &identity),
+            None,
+            &mut *out,
+        ))?;
         return paired(
             &mut engine,
             member,
@@ -228,19 +256,21 @@ pub fn run(
     let watch = Watch::default();
     let member = std::thread::scope(|scope| {
         scope.spawn(|| watch.run(host.as_ref(), &signed, until));
-        let followed = block_on(async {
-            let requested = engine
-                .request_pairing(&identity, remaining(host.as_ref()))
-                .await
-                .map_err(CliError::from)?;
-            follow(
+        let followed = posted(
+            &engine,
+            (&session, &identity),
+            || remaining(host.as_ref()),
+            (left(host.as_ref(), until), until),
+            &mut *out,
+        )
+        .and_then(|requested| {
+            block_on(follow(
                 &engine,
                 requested,
                 (&session, &identity),
                 Some(&watch),
                 &mut *out,
-            )
-            .await
+            ))
         });
         watch.stop();
         followed
@@ -252,6 +282,45 @@ pub fn run(
         left(host.as_ref(), until),
         out,
     )
+}
+
+/// Posts the session's request to the account `identity`'s mailbox. A relay that holds no
+/// mailbox for the account yet, because the device the page signed in on has not reached it, is
+/// asked again, with a backoff of [`BACKOFF`], for at most `left`, the time left until `until`:
+/// the first refusal prints `mailbox_awaited`, and one that lasts the whole run is the relay's
+/// `not_found`. Any other refusal ends the run at once.
+fn posted<'e>(
+    engine: &'e Engine,
+    (session, identity): (&str, &str),
+    remaining: impl Fn() -> Option<Duration>,
+    (left, until): (Duration, SystemTime),
+    out: &mut dyn Write,
+) -> Result<PairingRequested<'e>, CliError> {
+    let deadline = Instant::now() + left;
+    let mut backoff = BACKOFF.0;
+    let mut said = false;
+    loop {
+        match block_on(engine.request_pairing(identity, remaining())) {
+            Err(Error::Pairing(SessionError::NoMailbox)) if Instant::now() < deadline => {
+                if !said {
+                    said = true;
+                    write(
+                        out,
+                        &Line::MailboxAwaited {
+                            session: session.to_owned(),
+                            state: "mailbox_awaited",
+                            account_identity: identity.to_owned(),
+                            until: rfc3339(seconds(until)),
+                            next: MAILBOX_NEXT,
+                        },
+                    );
+                }
+                std::thread::sleep(backoff.min(deadline.saturating_duration_since(Instant::now())));
+                backoff = (backoff * 2).min(BACKOFF.1);
+            }
+            requested => return requested.map_err(CliError::from),
+        }
+    }
 }
 
 /// How long is left of the run until `until`, by `host`'s clock.
