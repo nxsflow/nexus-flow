@@ -68,6 +68,6 @@ pub fn ended_unaccepted(error: &Error) -> bool {
 /// Whether `openForPairing` deletes what the browser holds under the name before it makes a new
 /// database there: a database left waiting by an earlier load, whose request that load could not
 /// withdraw any more. An account database is refused as before, and a paired one reopened.
-pub fn replaced_at_open(_kind: Option<DatabaseKind>) -> bool {
-    false
+pub fn replaced_at_open(kind: Option<DatabaseKind>) -> bool {
+    kind == Some(DatabaseKind::Waiting)
 }
