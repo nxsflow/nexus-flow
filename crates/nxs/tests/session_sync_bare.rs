@@ -59,7 +59,9 @@ fn the_account(s: &Setup) -> (String, SpaceId) {
 
 /// Runs `nxs session request-pairing <args>` in the setup's bare checkout while the test plays
 /// the page: it signs the account, and the account's device challenges the session's request and
-/// adds it to `space` with `Engine::add_session`. Gives every line the command wrote.
+/// adds it to `space` with `Engine::add_session`. The session, which holds no sign-in, prints
+/// `signed_in`, `waiting` and `challenged` to the page on the way. Gives the lines the page did
+/// not take: `open` and `paired`.
 fn paired_into(s: &Setup, args: &[&str], identity: &str, space: SpaceId) -> Vec<Value> {
     let mut device = device_in(s, &s.base.join("account"));
     block_on(device.sync(Some(WAIT))).unwrap();
@@ -70,11 +72,14 @@ fn paired_into(s: &Setup, args: &[&str], identity: &str, space: SpaceId) -> Vec<
     let _following = following(&mut device);
     let (outcome, lines) = request_pairing(s, args, |open, lines| {
         sign_on_the_page(s, open, identity);
-        lines.recv_timeout(WAIT).expect("the signed_in line");
-        lines.recv_timeout(WAIT).expect("the waiting line");
+        let signed_in = lines.recv_timeout(WAIT).expect("the signed_in line");
+        assert_eq!(signed_in["state"], "signed_in", "{signed_in}");
+        let waiting = lines.recv_timeout(WAIT).expect("the waiting line");
+        assert_eq!(waiting["state"], "waiting", "{waiting}");
         let pending = listed_once(&device, 1);
         block_on(pending[0].challenge()).unwrap();
         let challenged = lines.recv_timeout(WAIT).expect("the challenged line");
+        assert_eq!(challenged["state"], "challenged", "{challenged}");
         let words = &challenged["words"];
         let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
         let link: BTreeMap<String, String> = fragment(open["pair_url"].as_str().unwrap())
@@ -144,8 +149,13 @@ fn a_session_s_sync_in_a_bare_checkout_before_it_holds_a_space_of_its_origin_wri
 #[test]
 fn request_pairing_with_stage_signs_in_there_so_the_link_and_the_written_file_name_it() {
     let _env = env();
+    // `nxs session start --role pm --pairing` in a bare checkout, and no `nxs sign-in --device`
+    // before: one link signs the session in at the stage and pairs it.
     let s = Setup::bare_with_account("session-sync-bare-stage", ORIGIN);
     s.fake.state.lock().unwrap().hold_take = true;
+    assert!(!s.repo.join("nexus-flow.toml").exists());
+    assert!(!s.sign_in_keys().exists(), "no sign-in before");
+    assert!(!s.member_toml().contains("staging"), "{}", s.member_toml());
     let (identity, space) = the_account(&s);
 
     let lines = paired_into(
@@ -155,12 +165,31 @@ fn request_pairing_with_stage_signs_in_there_so_the_link_and_the_written_file_na
         space,
     );
 
-    let pair_url = lines[0]["pair_url"].as_str().unwrap();
+    let states: Vec<&str> = lines.iter().map(|l| l["state"].as_str().unwrap()).collect();
+    assert_eq!(
+        states,
+        ["open", "paired"],
+        "one link signs in and pairs, signed_in, waiting and challenged on the way: {lines:?}"
+    );
+    let open = &lines[0];
+    let pair_url = open["pair_url"].as_str().unwrap();
     let staging = s.fake.stage("staging").connect;
     assert!(
         pair_url.starts_with(&format!("{staging}/session#")),
         "{pair_url} on {staging}"
     );
+    let link: BTreeMap<String, String> = fragment(pair_url).into_iter().collect();
+    assert_eq!(
+        Some(link["code"].as_str()),
+        open["user_code"].as_str(),
+        "the link carries the device code: {open}"
+    );
+    assert_eq!(
+        s.fake.state.lock().unwrap().device_requests.len(),
+        1,
+        "one device code"
+    );
+    assert!(s.member_toml().contains("staging"), "{}", s.member_toml());
     ok(&s.session(&["sync", "--timeout", "60"]));
     assert_eq!(written(&s)["sync"]["stage"].as_str(), Some("staging"));
 }
