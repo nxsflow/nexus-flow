@@ -24,20 +24,16 @@ A goal changes only when the owner sets, changes or drops it. Each change gets a
 
 ## G1 · nexus-flow moves fully to NoCentralDB
 
-- **Goal:** nexus-flow moves fully to NoCentralDB and gives up no v1 feature except nxc.
-- **Set:** 2026-12-01
-- **Decision:** [2026-12-01 · NXS-302 · The goals are a full move to NoCentralDB and agents that coordinate through nexus-flow](decisions/2026-12-01-NXS-302-the-goals-are-a-full-move-to-nocentraldb-and-agents-that-coordinate-through-nexus-flow.md)
-- **Reached when:** v2 is merged into `main` and ships as the stable release; every v1 workspace migrates with `nxs migrate`, proven by the golden-workspace tests in CI (NXS-192); and every v1 feature except nxc has a v2 counterpart. Decided in [2026-12-04 · NXS-303 · G1 and G2 are reached when v2 ships stable and this factory runs on nexus-flow](decisions/2026-12-04-NXS-303-g1-and-g2-are-reached-when-v2-ships-stable-and-this-factory-runs-on-nexus-flow.md).
-- **Target date:** no date.
+- **Merged into G2** on 2026-12-24 by the owner: the move to NoCentralDB and the factory running on nexus-flow are one goal ([2026-12-24 · NXS-622 · G1 merges into G2](decisions/2026-12-24-NXS-622-g1-merges-into-g2.md)). Its conditions now stand under G2.
 
 ## G2 · Agents coordinate their work through nexus-flow
 
-- **Goal:** agents (Claude Code in the cloud) coordinate their work through nexus-flow, so the factory can move off Linear and onto nexus-flow.
+- **Goal:** agents (Claude Code in the cloud) coordinate their work through nexus-flow, so the factory can move off Linear and onto nexus-flow, on a nexus-flow that has moved fully to NoCentralDB and gives up no v1 feature except nxc. G1 is part of this goal since 2026-12-24 ([2026-12-24 · NXS-622 · G1 merges into G2](decisions/2026-12-24-NXS-622-g1-merges-into-g2.md)).
 - **Rank:** tracked by the coordinator below G4, not under miscellaneous. watch-bundestag's pm reports its findings with nxs here ([2026-12-16 · NXS-545 · G2 is a tracked goal below G4](decisions/2026-12-16-NXS-545-g2-is-a-tracked-goal-below-g4.md)).
 - **Set:** 2026-12-01
 - **Decision:** [2026-12-01 · NXS-302 · The goals are a full move to NoCentralDB and agents that coordinate through nexus-flow](decisions/2026-12-01-NXS-302-the-goals-are-a-full-move-to-nocentraldb-and-agents-that-coordinate-through-nexus-flow.md)
-- **Reached when:** this factory's pm and coders take their tickets, questions and daily note from nexus-flow, and Linear is no longer used for this repository. watch-bundestag is the test environment on the way: first without migration, later with migration. Decided in [2026-12-04 · NXS-303 · G1 and G2 are reached when v2 ships stable and this factory runs on nexus-flow](decisions/2026-12-04-NXS-303-g1-and-g2-are-reached-when-v2-ships-stable-and-this-factory-runs-on-nexus-flow.md). The roles, the goals and GENESIS live in the space, not as files in the repository, so a UI can show them; the design is NXS-561 ([2026-12-17 · NXS-570 · G2 is reached only when roles, goals and GENESIS live in the space](decisions/2026-12-17-NXS-570-g2-is-reached-only-when-roles-goals-and-genesis-live-in-the-space.md)).
-- **Target date:** Sunday, 2027-01-03 (the owner, 2026-12-16).
+- **Reached when:** this factory's pm and coders take their tickets, questions and daily note from nexus-flow, and Linear is no longer used for this repository. watch-bundestag is the test environment on the way: first without migration, later with migration. Decided in [2026-12-04 · NXS-303 · G1 and G2 are reached when v2 ships stable and this factory runs on nexus-flow](decisions/2026-12-04-NXS-303-g1-and-g2-are-reached-when-v2-ships-stable-and-this-factory-runs-on-nexus-flow.md). Also, from G1: v2 is merged into `main` and ships as the stable release; every v1 workspace migrates with `nxs migrate`, proven by the golden-workspace tests in CI (NXS-192); and every v1 feature except nxc has a v2 counterpart. The roles, the goals and GENESIS live in the space, not as files in the repository, so a UI can show them; the design is NXS-561 ([2026-12-17 · NXS-570 · G2 is reached only when roles, goals and GENESIS live in the space](decisions/2026-12-17-NXS-570-g2-is-reached-only-when-roles-goals-and-genesis-live-in-the-space.md)).
+- **Target date:** Sunday, 2027-01-03 (the owner, 2026-12-16). Whether it holds now that the goal includes the stable release is open (NXS-622).
 
 ## G5 · A pm grants and renews short-lived access for its sessions
 
