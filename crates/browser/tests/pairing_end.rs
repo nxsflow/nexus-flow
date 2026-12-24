@@ -234,3 +234,29 @@ fn a_device_of_the_account_is_never_discarded() {
         assert_eq!(end_pairing(&device, None).await, Ok(PairingEnd::Device));
     });
 }
+
+#[test]
+fn a_request_that_ended_unaccepted_is_told_from_other_failures() {
+    use nexus_flow_browser::ended_unaccepted;
+    use nexus_flow_facade::{Error, PairingError};
+
+    let ended = |e: PairingError| ended_unaccepted(&Error::RelayPairing(e));
+    assert!(ended(PairingError::Declined));
+    assert!(ended(PairingError::Lapsed));
+    assert!(ended(PairingError::Withdrawn));
+    assert!(ended(PairingError::NotWaiting {
+        message: "no longer open".to_owned()
+    }));
+    assert!(
+        !ended(PairingError::Database {
+            message: "the database failed".to_owned()
+        }),
+        "a failure of the database keeps it"
+    );
+    assert!(
+        !ended(PairingError::NotAllowed {
+            message: "a request is open".to_owned()
+        }),
+        "a refused call keeps it"
+    );
+}
