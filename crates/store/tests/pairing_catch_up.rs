@@ -4,7 +4,8 @@
 //! has not synced yet, such as one made while it was closed, would reach the new device only once
 //! the pairing device folded it, and not at all once it closed. Both ways a device pairs another
 //! hold to it: through the relay with the scanned invitation (`memory_pairing::pair_through_relay`,
-//! the browser's `pairThroughRelay`), and by accepting a request by two typed words
+//! the browser's `pairThroughRelay`, and `device_join::pair_through_relay`, as `nxs sync`'s setup
+//! pairs the browser), and by accepting a request by two typed words
 //! (`pairing_requests`, as `nxs member requests` does, and `memory_pairing::accept`, as the
 //! browser does). A catch-up that does not end in time refuses the pairing, naming the spaces
 //! still behind.
@@ -24,6 +25,7 @@ use common::{block_on, data_dir, keys, scratch};
 use ncdb_relay_server::local::{Options, TestRelay};
 use nexus_flow_store::config::Config;
 use nexus_flow_store::data_dir::DataDir;
+use nexus_flow_store::device_join;
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::memory::{self, CaughtUpError, Place};
 use nexus_flow_store::memory_pairing;
@@ -214,7 +216,25 @@ impl Drop for Account {
 
 #[test]
 fn a_pairing_through_the_relay_adds_the_new_device_to_a_space_not_synced_yet() {
-    let account = Account::new("pairing-catch-up-relay");
+    scanned("pairing-catch-up-relay", |browser, invitation| {
+        on_runtime(memory_pairing::pair_through_relay(browser, invitation)).unwrap();
+    });
+}
+
+#[test]
+fn a_device_join_through_the_relay_adds_the_new_device_to_a_space_not_synced_yet() {
+    // `device_join::pair_through_relay`, as `nxs sync`'s setup pairs the browser from the desktop.
+    // A browser opens paused; following the mailbox resumes it, as nxs's database syncs.
+    scanned("pairing-catch-up-device-join", |browser, invitation| {
+        let _following = on_runtime(memory_pairing::follow(browser)).unwrap();
+        on_runtime(device_join::pair_through_relay(browser, invitation)).unwrap();
+    });
+}
+
+/// A waiting device's invitation, paired by the browser with `pair` once it opened again behind
+/// the hold, adds the new device to both spaces.
+fn scanned(test: &str, pair: impl FnOnce(&Opened, &str)) {
+    let account = Account::new(test);
     let (hold, release) = account.hold();
     let new_device = account.base.join("new");
     let waiting = block_on(Waiting::device(
@@ -224,11 +244,7 @@ fn a_pairing_through_the_relay_adds_the_new_device_to_a_space_not_synced_yet() {
     ));
     {
         let mut browser = browser(&account.browser, hold.url());
-        on_runtime(memory_pairing::pair_through_relay(
-            &browser,
-            waiting.invitation(),
-        ))
-        .unwrap();
+        pair(&browser, waiting.invitation());
         confirmed(&mut browser);
     }
     waiting.outcome().unwrap();
