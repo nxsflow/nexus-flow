@@ -151,10 +151,18 @@ fn one_member_in_memory_syncs_reads_and_names_every_space_it_was_added_to() {
         },
     ];
     expected.sort_by_key(|l| l.space.to_string());
+    let (factories, listed): (Vec<Listed>, Vec<Listed>) = block_on(memory_spaces::listed(&browser))
+        .unwrap()
+        .into_iter()
+        .partition(|l| l.kind == Some(SpaceKind::Factory));
     assert_eq!(
-        block_on(memory_spaces::listed(&browser)).unwrap(),
-        expected,
+        listed, expected,
         "each space in the order of its id, a repository space named by the coordination space"
+    );
+    assert_eq!(
+        factories.len(),
+        3,
+        "the factory space of each, listed with kind factory (RFC 0013): {factories:?}"
     );
 
     block_on(memory_spaces::read_from(&mut browser, b)).unwrap();

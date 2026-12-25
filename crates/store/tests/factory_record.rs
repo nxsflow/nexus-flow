@@ -9,25 +9,24 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::{block_on, data_dir, keys, scratch};
+use nexus_flow_store::config::Config;
 use nexus_flow_store::factory::record;
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::opened::{self, Opened};
-use nexus_flow_store::space::{self, init};
+use nexus_flow_store::space;
 use nexus_flow_store::space_kind::SpaceKind;
 use nexus_flow_store::testing::factory::write_record;
 use nexus_flow_store::write::WriteError;
 use nocentraldb::Value;
 
-/// A repository space made by `nxs init`, opened in its checkout, and two factory spaces' ids.
+/// A repository space without a factory space, as one created before factory spaces existed,
+/// opened in its checkout, and two factory spaces' ids.
 fn repository(test: &str) -> (PathBuf, Opened, SpaceId, [SpaceId; 2]) {
     let base = scratch(test);
     let data = data_dir(&base.join("data"));
     let repo = base.join("repo");
-    let space: SpaceId = block_on(init(&repo, &data, keys(&data)))
-        .unwrap()
-        .space
-        .parse()
-        .unwrap();
+    let space = block_on(space::create(&data, keys(&data), SpaceKind::Repository)).unwrap();
+    Config::new(&space.to_string()).write_new(&repo).unwrap();
     let factories =
         [(); 2].map(|()| block_on(space::create(&data, keys(&data), SpaceKind::Factory)).unwrap());
     let opened = block_on(opened::repository(&repo, &data, keys(&data))).unwrap();

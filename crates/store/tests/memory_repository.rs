@@ -174,9 +174,13 @@ fn no_space_is_created_beside_the_only_space_of_the_origin_a_teammate_created() 
         "{refused:?}"
     );
     assert_eq!(
-        block_on(memory_spaces::listed(&browser)).unwrap().len(),
+        block_on(memory_spaces::listed(&browser))
+            .unwrap()
+            .iter()
+            .filter(|l| l.kind != Some(SpaceKind::Factory))
+            .count(),
         1,
-        "nothing created"
+        "nothing created beside the teammate's space and its factory space"
     );
     drop(browser);
     fs::remove_dir_all(&base).unwrap();

@@ -20,6 +20,7 @@ use ncdb_relay_server::local::{Options, TestRelay};
 use nexus_flow_store::challenge::MemberRole;
 use nexus_flow_store::config::Config;
 use nexus_flow_store::data_dir::DataDir;
+use nexus_flow_store::factory::record;
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::members::{self, MemberKind};
 use nexus_flow_store::memory;
@@ -103,6 +104,13 @@ impl Device {
     fn repository(&self) -> SpaceId {
         let root = RepoRoot::find(&self.repo).unwrap();
         Config::read(&root).unwrap().repository.parse().unwrap()
+    }
+
+    /// The repository's factory space `nxs init` created with it, where this device is admin too.
+    fn factory(&self) -> SpaceId {
+        block_on(record::read(&self.opened()))
+            .unwrap()
+            .expect("init made the repository's factory space")
     }
 }
 
@@ -551,6 +559,7 @@ fn a_devices_request_that_names_spaces_is_refused_and_stays_open() {
     let base = scratch("memory-pairing-device-spaces");
     let device = Device::new(&base);
     let repository = device.repository();
+    let factory = device.factory();
     let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
 
     on_runtime(async {
@@ -569,10 +578,14 @@ fn a_devices_request_that_names_spaces_is_refused_and_stays_open() {
             .accept_into([first, second], &[])
             .await
             .expect("the request stayed open, and without spaces the device pairs");
+        let mut admin = vec![repository, factory];
+        admin.sort_by_key(|s| s.to_string());
+        let mut added = added;
+        added.sort_by_key(|s| s.to_string());
         assert_eq!(
-            added,
-            vec![repository],
-            "NoCentralDB adds a device to the spaces where the device is admin"
+            added, admin,
+            "NoCentralDB adds a device to the spaces where the device is admin: the repository \
+             space and its factory space"
         );
         request.completed().await.expect("the request completes");
     });

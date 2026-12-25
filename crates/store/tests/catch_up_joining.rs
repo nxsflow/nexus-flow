@@ -26,6 +26,7 @@ use ncdb_relay_server::local::{Options, TestRelay};
 use nexus_flow_store::config::Config;
 use nexus_flow_store::data_dir::DataDir;
 use nexus_flow_store::device_join;
+use nexus_flow_store::factory::record;
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::memory::{self, CaughtUpError};
 use nexus_flow_store::memory_pairing;
@@ -68,7 +69,7 @@ fn token_relay(url: String) -> TokenRelay {
 
 /// The person's first device, whose `nxs init` made the repository space and, with it, the
 /// account space; it syncs through the relay directly. A hold in front of the same relay holds
-/// what a new device asks about any space but the repository space.
+/// what a new device asks about any space but the repository space and its factory space.
 struct Account {
     base: PathBuf,
     repo: PathBuf,
@@ -96,8 +97,14 @@ impl Account {
         sync::set_relay(&first, &relay.url().parse().unwrap()).unwrap();
         let root = RepoRoot::find(&repo).unwrap();
         let repository = Config::read(&root).unwrap().repository.parse().unwrap();
+        let factory = {
+            let opened = block_on(opened::repository(&repo, &first, keys(&first))).unwrap();
+            block_on(record::read(&opened))
+                .unwrap()
+                .expect("init made the repository's factory space")
+        };
         let hold = Arc::new(Hold::start(&relay.url()));
-        hold.hold_all_but(&[repository]);
+        hold.hold_all_but(&[repository, factory]);
         Account {
             base,
             repo,
