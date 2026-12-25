@@ -1,0 +1,6 @@
+# 2026-12-25 · NXS-630 · A device catches up on the spaces the relay names before it pairs a device, for up to a minute, and pairs nothing when it does not
+
+- Decided by: coder on NXS-630
+- Why: NoCentralDB adds the new device to the spaces the pairing device holds when it pairs, so the pairing device first waits until it is connected, no space is still being joined and none of nexus-flow's model it belongs to is behind; the relay's `welcome` names every space of the member, the only list of the account's spaces an app has until NoCentralDB names them (NOC-1048). It waits in `memory_pairing::pair_through_relay`, in `pairing_requests` for a device's request and in `memory_pairing::accept`, the browser's accept, opening no space in the pairing device's reads. A catch-up that outlasts 60 seconds refuses with `NotCaughtUp`, naming the spaces still behind, and answers nothing, so the request or wait stays open for another try. An agent's request is accepted without the wait, since it joins only the spaces named for it.
+- Instead of: pairing anyway once the wait runs out, which would bring back the missing spaces this ticket fixes; or a quiet period over the list of spaces, as `space_merge::catch_up` takes, which adds two seconds to every pairing and still misses a space the relay names late.
+- Topics: pairing, sync, browser
