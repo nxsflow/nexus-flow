@@ -142,6 +142,157 @@
       },
       "since": 3
     },
+    "factoryChange": {
+      "fields": {
+        "at": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "by": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "diff": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "previous": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "proposal": {
+          "rule": 1,
+          "since": 20,
+          "targets": ["factoryProposal"],
+          "type": "ncdb/ref"
+        },
+        "source": {
+          "options": ["person", "shipped-default", "import"],
+          "rule": 1,
+          "since": 20,
+          "type": "ncdb/choice"
+        },
+        "target": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "ticket": {
+          "rule": 1,
+          "since": 20,
+          "targets": ["ticketsTicket"],
+          "type": "ncdb/ref"
+        },
+        "version": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "why": { "rule": 1, "since": 20, "type": "ncdb/string" }
+      },
+      "indexes": {
+        "byTarget": {
+          "equal": 1,
+          "fields": [
+            { "direction": "asc", "field": "target" },
+            { "direction": "asc", "field": "at" }
+          ],
+          "scope": "space",
+          "since": 20
+        }
+      },
+      "since": 20
+    },
+    "factoryCopy": {
+      "fields": {
+        "body": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "copiedAt": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "source": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "target": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "version": { "rule": 1, "since": 20, "type": "ncdb/string" }
+      },
+      "indexes": {
+        "byTarget": {
+          "equal": 1,
+          "fields": [
+            { "direction": "asc", "field": "target" },
+            { "direction": "asc", "field": "copiedAt" }
+          ],
+          "scope": "space",
+          "since": 20
+        }
+      },
+      "since": 20
+    },
+    "factoryProposal": {
+      "fields": {
+        "baseVersion": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "body": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "createdAt": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "createdBy": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "key": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "status": {
+          "options": ["open", "accepted", "declined", "withdrawn"],
+          "rule": 1,
+          "since": 20,
+          "type": "ncdb/choice"
+        },
+        "statusAt": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "statusBy": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "statusComment": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "target": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "ticket": {
+          "rule": 1,
+          "since": 20,
+          "targets": ["ticketsTicket"],
+          "type": "ncdb/ref"
+        },
+        "why": { "rule": 1, "since": 20, "type": "ncdb/string" }
+      },
+      "indexes": {
+        "byKey": {
+          "equal": 1,
+          "fields": [{ "direction": "asc", "field": "key" }],
+          "scope": "space",
+          "since": 20
+        }
+      },
+      "since": 20
+    },
+    "factoryRole": {
+      "fields": {
+        "body": { "rule": 1, "since": 20, "type": "ncdb/richText" },
+        "createdAt": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "name": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "prime": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "retired": { "rule": 1, "since": 20, "type": "ncdb/boolean" },
+        "version": { "rule": 1, "since": 20, "type": "ncdb/string" }
+      },
+      "indexes": {
+        "byName": {
+          "equal": 1,
+          "fields": [
+            { "direction": "asc", "field": "name" },
+            { "direction": "asc", "field": "createdAt" }
+          ],
+          "scope": "space",
+          "since": 20
+        }
+      },
+      "since": 20
+    },
+    "factoryText": {
+      "fields": {
+        "body": { "rule": 1, "since": 20, "type": "ncdb/richText" },
+        "createdAt": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "part": {
+          "options": [
+            "factory",
+            "config",
+            "status-note",
+            "merge-gate-rules",
+            "merge-gate-prompt",
+            "merge-gate-schema"
+          ],
+          "rule": 1,
+          "since": 20,
+          "type": "ncdb/choice"
+        },
+        "version": { "rule": 1, "since": 20, "type": "ncdb/string" }
+      },
+      "indexes": {
+        "byPart": {
+          "equal": 1,
+          "fields": [
+            { "direction": "asc", "field": "part" },
+            { "direction": "asc", "field": "createdAt" }
+          ],
+          "scope": "space",
+          "since": 20
+        }
+      },
+      "since": 20
+    },
     "genesisText": {
       "fields": {
         "author": { "rule": 1, "since": 16, "type": "ncdb/string" },
@@ -156,7 +307,8 @@
         "committedAt": { "rule": 1, "since": 16, "type": "ncdb/string" },
         "copiedAt": { "rule": 1, "since": 16, "type": "ncdb/string" },
         "createdAt": { "rule": 1, "since": 16, "type": "ncdb/string" },
-        "subject": { "rule": 1, "since": 16, "type": "ncdb/string" }
+        "subject": { "rule": 1, "since": 16, "type": "ncdb/string" },
+        "version": { "rule": 1, "since": 20, "type": "ncdb/string" }
       },
       "indexes": {
         "byCreatedAt": {
@@ -483,10 +635,43 @@
       },
       "since": 13
     },
+    "spaceCoordination": {
+      "fields": {
+        "at": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "author": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "left": { "rule": 1, "since": 20, "type": "ncdb/boolean" },
+        "space": { "rule": 1, "since": 20, "type": "ncdb/string" }
+      },
+      "indexes": {
+        "byAt": {
+          "equal": 0,
+          "fields": [{ "direction": "asc", "field": "at" }],
+          "scope": "space",
+          "since": 20
+        }
+      },
+      "since": 20
+    },
+    "spaceFactory": {
+      "fields": {
+        "author": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "createdAt": { "rule": 1, "since": 20, "type": "ncdb/string" },
+        "space": { "rule": 1, "since": 20, "type": "ncdb/string" }
+      },
+      "indexes": {
+        "byCreatedAt": {
+          "equal": 0,
+          "fields": [{ "direction": "asc", "field": "createdAt" }],
+          "scope": "space",
+          "since": 20
+        }
+      },
+      "since": 20
+    },
     "spaceKind": {
       "fields": {
         "kind": {
-          "options": ["repository", "coordination", "ad-hoc"],
+          "options": ["repository", "coordination", "ad-hoc", "factory"],
           "rule": 1,
           "since": 9,
           "type": "ncdb/choice"
@@ -1105,9 +1290,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:aaa17c72738b8bb50a4d511a45cec7f823413ea7ddf7f725039c9e32f0283210",
+    "hash": "sha256:8340d5aa38ddbbb42b3177bbc1cfc3d23bcfe2dd39163384e59ac0bd2413214a",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 19
+    "version": 20
   },
   "plugins": {}
 }

@@ -8,6 +8,7 @@
 import { nc } from "@nocentraldb/sdk";
 
 import { decisions } from "./decisions.ts";
+import { factory } from "./factory.ts";
 import { genesis } from "./genesis.ts";
 import { goals } from "./goals.ts";
 import { migration } from "./migration.ts";
@@ -50,7 +51,7 @@ export const model = nc.model({
   // opens the space by id alone included. The storage crate writes it only when it creates the
   // space, and refuses every later write of it.
   spaceKind: nc.collection({
-    kind: nc.oneOf(["repository", "coordination", "ad-hoc"]),
+    kind: nc.oneOf(["repository", "coordination", "ad-hoc", "factory"]),
   }, {
     indexes: {
       // Every marker of one space: the storage crate reads the kind by it when it opens the space.
@@ -77,6 +78,39 @@ export const model = nc.model({
     indexes: {
       // The space's origin is the object created first, ties broken by the smaller object id.
       byCreatedAt: nc.index(["createdAt"], { scope: "space" }),
+    },
+  }),
+  // The factory space a repository or coordination space owns (RFC 0013, "The factory space",
+  // **Finding it.**): one object in the space it belongs to, written once, by the device that
+  // creates the factory space. The space's factory space is the object created first, ties broken
+  // by the smaller object id; the storage crate refuses every write of it through its write path.
+  spaceFactory: nc.collection({
+    // The factory space's id.
+    space: nc.string(),
+    // The member id of the device that wrote it: RFC 0001's author stop-gap.
+    author: nc.string(),
+    // When it was written, in UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+    createdAt: nc.string(),
+  }, {
+    indexes: {
+      byCreatedAt: nc.index(["createdAt"], { scope: "space" }),
+    },
+  }),
+  // The repository's side of its join to a coordination (RFC 0013, "The coordination join lives
+  // in the spaces"), in the repository space. The repository's coordination is the newest record
+  // whose `left` is unset, ordered by `at`, then by object id.
+  spaceCoordination: nc.collection({
+    // The coordination space's id.
+    space: nc.string(),
+    // Set when the repository left that coordination.
+    left: nc.boolean(),
+    // The member id of the member that wrote it: RFC 0001's author stop-gap.
+    author: nc.string(),
+    // When it was written, in UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+    at: nc.string(),
+  }, {
+    indexes: {
+      byAt: nc.index(["at"], { scope: "space" }),
     },
   }),
   // The merge of a second copy of the project into the account's space (RFC 0012, "When a second
@@ -126,4 +160,5 @@ export const model = nc.model({
   ...migration,
   ...status,
   ...genesis,
+  ...factory,
 });

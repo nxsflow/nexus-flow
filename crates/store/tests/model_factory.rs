@@ -17,8 +17,15 @@ fn db() -> (Db, Space) {
 }
 
 /// Creates an object of `collection` with the string fields `strings` and the extra `values`,
-/// reads it back, checks the strings, and checks that `index` finds it.
-fn holds(collection: &str, strings: &[(&str, &str)], values: Vec<(&str, Value)>, index: &str) {
+/// reads it back, checks the strings, and checks that `index` finds it, its equality prefix fixed
+/// to `equal`.
+fn holds(
+    collection: &str,
+    strings: &[(&str, &str)],
+    values: Vec<(&str, Value)>,
+    index: &str,
+    equal: &[&str],
+) {
     let (db, space) = db();
     let mut fields: Vec<(&str, Value)> =
         strings.iter().map(|(k, v)| (*k, Value::from(*v))).collect();
@@ -34,7 +41,9 @@ fn holds(collection: &str, strings: &[(&str, &str)], values: Vec<(&str, Value)>,
             "{collection}.{field}"
         );
     }
-    let found = block_on(space.find(db.index(collection, index).unwrap())).unwrap();
+    let equal: Vec<Value> = equal.iter().map(|v| Value::from(*v)).collect();
+    let query = db.index(collection, index).unwrap().equal(equal);
+    let found = block_on(space.find(query)).unwrap();
     assert_eq!(found.items.len(), 1, "{collection}.{index}");
 }
 
@@ -57,6 +66,7 @@ fn a_factory_text_holds_its_part_body_version_and_created_at() {
             ],
             vec![("body", RichText::from_markdown("# Factory\n"))],
             "byPart",
+            &[part],
         );
     }
 }
@@ -76,6 +86,7 @@ fn a_factory_role_holds_its_name_body_prime_retired_version_and_created_at() {
             ("retired", Value::from(false)),
         ],
         "byName",
+        &["coder"],
     );
 }
 
@@ -99,6 +110,7 @@ fn a_factory_proposal_holds_the_fields_of_the_rfc() {
             ],
             Vec::new(),
             "byKey",
+            &["ka.1"],
         );
     }
 }
@@ -120,6 +132,7 @@ fn a_factory_change_holds_the_fields_of_the_rfc() {
             ],
             Vec::new(),
             "byTarget",
+            &["config"],
         );
     }
 }
@@ -137,6 +150,7 @@ fn a_factory_copy_holds_the_fields_of_the_rfc() {
         ],
         Vec::new(),
         "byTarget",
+        &["role:coder"],
     );
 }
 
@@ -151,6 +165,7 @@ fn a_space_factory_record_holds_the_space_author_and_created_at() {
         ],
         Vec::new(),
         "byCreatedAt",
+        &[],
     );
 }
 
@@ -165,12 +180,19 @@ fn a_space_coordination_record_holds_the_space_left_author_and_at() {
         ],
         vec![("left", Value::from(true))],
         "byAt",
+        &[],
     );
 }
 
 #[test]
 fn the_kind_marker_names_a_factory_space() {
-    holds("spaceKind", &[("kind", "factory")], Vec::new(), "byKind");
+    holds(
+        "spaceKind",
+        &[("kind", "factory")],
+        Vec::new(),
+        "byKind",
+        &[],
+    );
 }
 
 #[test]
@@ -183,5 +205,6 @@ fn genesis_holds_a_version() {
         ],
         Vec::new(),
         "byCreatedAt",
+        &[],
     );
 }

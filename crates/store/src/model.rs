@@ -9,7 +9,8 @@ pub const LOCK: &str = include_str!("../../../model/model.lock.json");
 /// collections.**). The frame's own collections belong to [`Module::Space`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Module {
-    /// The frame itself: members and their role records, and the space's kind.
+    /// The frame itself: members and their role records, the space's kind, its origin, its
+    /// factory space and its coordination.
     Space,
     /// RFC 0002.
     Tickets,
@@ -25,11 +26,13 @@ pub enum Module {
     Migration,
     /// RFC 0004: GENESIS in the repository space.
     Genesis,
+    /// RFC 0013: the factory's rules, their proposals, history and copies.
+    Factory,
 }
 
 impl Module {
     /// Every module, in the order of the prefix table.
-    pub const ALL: [Module; 8] = [
+    pub const ALL: [Module; 9] = [
         Module::Space,
         Module::Tickets,
         Module::Decisions,
@@ -38,6 +41,7 @@ impl Module {
         Module::Status,
         Module::Migration,
         Module::Genesis,
+        Module::Factory,
     ];
 
     /// The prefix of the module's collection names: the module's name in lower case.
@@ -51,6 +55,7 @@ impl Module {
             Module::Status => "status",
             Module::Migration => "migration",
             Module::Genesis => "genesis",
+            Module::Factory => "factory",
         }
     }
 }
@@ -61,6 +66,8 @@ pub const COLLECTIONS: &[(&str, Module)] = &[
     ("spaceMember", Module::Space),
     ("spaceKind", Module::Space),
     ("spaceOrigin", Module::Space),
+    ("spaceFactory", Module::Space),
+    ("spaceCoordination", Module::Space),
     ("spaceMerge", Module::Space),
     ("spaceMergeRecord", Module::Space),
     ("ticketsTicket", Module::Tickets),
@@ -81,6 +88,11 @@ pub const COLLECTIONS: &[(&str, Module)] = &[
     ("statusItem", Module::Status),
     ("statusGoal", Module::Status),
     ("genesisText", Module::Genesis),
+    ("factoryText", Module::Factory),
+    ("factoryRole", Module::Factory),
+    ("factoryProposal", Module::Factory),
+    ("factoryChange", Module::Factory),
+    ("factoryCopy", Module::Factory),
 ];
 
 /// Whether `name` is a collection name of `module`: it matches `^[a-z][A-Za-z0-9]{0,62}$`
