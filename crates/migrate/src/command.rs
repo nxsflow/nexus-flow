@@ -76,8 +76,9 @@ pub enum CommandError {
     Reader(v1_reader::Error),
     Migrate(MigrateError),
     /// Verifying the run found mismatches (`verification_failed`), with the run's whole report.
+    /// Both are boxed, which keeps the error small enough to return.
     VerificationFailed {
-        error: MigrateError,
+        error: Box<MigrateError>,
         report: Box<MigrationReport>,
     },
     Undo(UndoError),
@@ -99,9 +100,8 @@ impl CommandError {
             CommandError::NotAdmin => Some("not_admin"),
             CommandError::NothingToMigrate => Some("nothing_to_migrate"),
             CommandError::Reader(e) | CommandError::Undo(UndoError::Reader(e)) => Some(e.code()),
-            CommandError::Migrate(e) | CommandError::VerificationFailed { error: e, .. } => {
-                e.code()
-            }
+            CommandError::Migrate(e) => e.code(),
+            CommandError::VerificationFailed { error, .. } => error.code(),
             CommandError::Undo(UndoError::Marker(e)) => e.refusal().map(v1_reader::Refusal::code),
             CommandError::Flow(FlowError::Fold(_)) => Some("v1_fold_failed"),
             CommandError::DecisionFiles(DecisionFilesError::Invalid { .. }) => {
@@ -132,9 +132,8 @@ impl fmt::Display for CommandError {
                 "nothing_to_migrate: there is neither a v1 workspace nor a factory/decisions/ folder to move",
             ),
             CommandError::Reader(e) => e.fmt(f),
-            CommandError::Migrate(e) | CommandError::VerificationFailed { error: e, .. } => {
-                e.fmt(f)
-            }
+            CommandError::Migrate(e) => e.fmt(f),
+            CommandError::VerificationFailed { error, .. } => error.fmt(f),
             CommandError::Undo(e) => e.fmt(f),
             CommandError::Open(e) => e.fmt(f),
             CommandError::Replay(e) => e.fmt(f),
@@ -408,7 +407,7 @@ async fn refused(
     report.state = ReportState::VerificationFailed;
     report.mismatches = mismatches.clone();
     Ok(CommandError::VerificationFailed {
-        error,
+        error: Box::new(error),
         report: Box::new(report),
     })
 }

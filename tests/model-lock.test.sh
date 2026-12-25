@@ -163,16 +163,30 @@ if [ "$RC" != 0 ] && grep -q "no-such-ref" <<<"$OUT"; then ok "a base git cannot
 # ---- pin -------------------------------------------------------------------------------------
 
 echo "pin: the version Cargo.lock pins, which model/package.json must name too"
-grep -q "^source = \"git+https://github.com/nocentraldb/nocentraldb?tag=v$PIN#" "$ROOT/Cargo.lock" ||
-  { echo "this checkout's Cargo.lock pins no tag v$PIN of NoCentralDB's repository: the cases below assume one" >&2; exit 2; }
+# This checkout pins nocentraldb at $PIN, from crates.io or at a tag of NoCentralDB's repository;
+# each case below writes the form it tests into its own fixture.
+awk -v pin="$PIN" '
+  /^name = "nocentraldb"$/ { found = 1; next }
+  found && /^version = / { v = $3; gsub(/"/, "", v) }
+  found && /^source = / { s = $3; gsub(/"/, "", s); exit }
+  END { exit !(s ~ ("[?]tag=v" pin "#") || (v == pin && s ~ /^registry[+]/)) }
+' "$ROOT/Cargo.lock" ||
+  { echo "this checkout's Cargo.lock does not pin nocentraldb at $PIN: the cases below assume it does" >&2; exit 2; }
 
 pin() { # <repo>
   RC=0
   OUT="$(cd "$1" && bash "$SCRIPT" pin 2>&1)" || RC=$?
 }
 
-r="$(fixture)"; pin "$r"
-if [ "$RC" = 0 ] && [ "$OUT" = "$PIN" ]; then ok "the pin is Cargo.lock's nocentraldb version"; else bad "the pin is Cargo.lock's nocentraldb version (exit $RC: $OUT, wanted $PIN)"; fi
+# A pin on a release tag of NoCentralDB's repository, as for its alpha line (NXS-578): the crate's
+# version is the line's, `0.7.0`, and the tag names the release.
+git_tag() { # <repo>
+  sed -i.bak "/^name = \"nocentraldb\"$/,/^$/{s|^version = .*|version = \"0.7.0\"|;s|^source = .*|source = \"git+https://github.com/nocentraldb/nocentraldb?tag=v$PIN#1f362578\"|;}" "$1/Cargo.lock"
+  rm "$1/Cargo.lock.bak"
+}
+
+r="$(fixture)"; git_tag "$r"; pin "$r"
+if [ "$RC" = 0 ] && [ "$OUT" = "$PIN" ]; then ok "a tag pin is the tag without its v"; else bad "a tag pin is the tag without its v (exit $RC: $OUT, wanted $PIN)"; fi
 
 r="$(fixture)"; sed -i.bak "s|\"@nocentraldb/sdk\": \"$PIN\"|\"@nocentraldb/sdk\": \"0.0.1\"|" "$r/model/package.json"; rm "$r/model/package.json.bak"; pin "$r"
 if [ "$RC" != 0 ] && grep -q "0.0.1" <<<"$OUT"; then ok "an SDK pin in model/package.json that differs fails, named"; else bad "an SDK pin in model/package.json that differs fails, named (exit $RC: $OUT)"; fi
@@ -186,7 +200,7 @@ crates_io() { # <repo>
 r="$(fixture)"; crates_io "$r"; pin "$r"
 if [ "$RC" = 0 ] && [ "$OUT" = "$PIN" ]; then ok "a crates.io pin is Cargo.lock's nocentraldb version"; else bad "a crates.io pin is Cargo.lock's nocentraldb version (exit $RC: $OUT, wanted $PIN)"; fi
 
-r="$(fixture)"; sed -i.bak "s|^source = \"git+https://github.com/nocentraldb/nocentraldb?tag=v$PIN#|source = \"git+https://github.com/elsewhere/nocentraldb?tag=v$PIN#|" "$r/Cargo.lock"; rm "$r/Cargo.lock.bak"; pin "$r"
+r="$(fixture)"; git_tag "$r"; sed -i.bak "s|^source = \"git+https://github.com/nocentraldb/nocentraldb?tag=v$PIN#|source = \"git+https://github.com/elsewhere/nocentraldb?tag=v$PIN#|" "$r/Cargo.lock"; rm "$r/Cargo.lock.bak"; pin "$r"
 if [ "$RC" != 0 ] && grep -q "elsewhere" <<<"$OUT"; then ok "a git pin on another repository fails, named"; else bad "a git pin on another repository fails, named (exit $RC: $OUT)"; fi
 
 r="$(fixture)"; sed -i.bak '/^name = "nocentraldb"$/,/^$/d' "$r/Cargo.lock"; rm "$r/Cargo.lock.bak"; pin "$r"
@@ -228,7 +242,7 @@ install() { # <repo> <root>
   OUT="$(cd "$1" && PATH="$STUB:$PATH" bash "$SCRIPT" install "$2" 2>&1)" || RC=$?
 }
 
-r="$(fixture)"
+r="$(fixture)"; git_tag "$r"
 install "$r" "$WORK/ncdb-empty"
 if [ "$RC" = 0 ] && grep -qx -- "install ncdb --git https://github.com/nocentraldb/nocentraldb --tag v$PIN --locked --root $WORK/ncdb-empty" "$STUB_LOG"; then
   ok "an empty root gets ncdb at exactly the pinned tag, --locked"

@@ -70,6 +70,19 @@ impl Asking {
             .into()
     }
 
+    /// Withdraws the request at the relay, as the asking side does when the person stops it, and
+    /// returns once the relay took the withdrawal. It runs on a runtime of its own, since the SDK's
+    /// call reads Tokio's timers.
+    pub fn withdraw(&self) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime for the withdrawal");
+        runtime
+            .block_on(self.request.withdraw())
+            .expect("the request is withdrawn");
+    }
+
     /// What became of the request once a device of the account answered it: `Ok` when it was
     /// accepted and the pairing completed, otherwise the SDK's error code, such as
     /// `PairingDeclined`. It waits on a runtime of its own, since the SDK's wait reads Tokio's

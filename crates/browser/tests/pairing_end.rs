@@ -244,6 +244,7 @@ fn a_request_that_ended_unaccepted_is_told_from_other_failures() {
     assert!(ended(PairingError::Declined));
     assert!(ended(PairingError::Lapsed));
     assert!(ended(PairingError::Withdrawn));
+    assert!(ended(PairingError::Answered));
     assert!(ended(PairingError::NotWaiting {
         message: "no longer open".to_owned()
     }));

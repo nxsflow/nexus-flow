@@ -19,7 +19,6 @@ use crate::opened::Opened;
 /// This device's open request, from [`request_pairing`].
 pub struct RelayRequest {
     until: String,
-    until_millis: i64,
     /// What becomes of the request, in order.
     steps: mpsc::UnboundedReceiver<Step>,
     _cancel: oneshot::Sender<()>,
@@ -50,8 +49,7 @@ pub async fn request_pairing(
     identity: &str,
 ) -> Result<RelayRequest, PairingError> {
     let request = opened.db().account().request_pairing(identity).await?;
-    let until_millis = request.until().as_millis();
-    let until = rfc3339(until_millis);
+    let until = rfc3339(request.until().as_millis());
     let (steps_tx, steps) = mpsc::unbounded_channel();
     let (cancel, cancelled) = oneshot::channel::<()>();
     let started = std::thread::Builder::new()
@@ -84,7 +82,6 @@ pub async fn request_pairing(
     drop(started);
     Ok(RelayRequest {
         until,
-        until_millis,
         steps,
         _cancel: cancel,
     })
@@ -103,28 +100,29 @@ impl RelayRequest {
         match self.steps.recv().await {
             Some(Step::Challenged(challenge)) => Ok(challenge),
             Some(Step::Done(done)) => Err(self.ended(done)),
-            None => Err(PairingError::Expired),
+            None => Err(PairingError::Expired { reason: None }),
         }
     }
 
     /// Waits until a device of the account accepted and the pairing completed: the database is
-    /// then a device of that account. A declined request is [`PairingError::Declined`], one past
-    /// its `until` [`PairingError::Lapsed`], one that ended otherwise [`PairingError::Expired`].
+    /// then a device of that account. A declined request is [`PairingError::Declined`], one that
+    /// lapsed after 10 minutes [`PairingError::Lapsed`], one that ended without NoCentralDB's word,
+    /// such as one this side stopped waiting for, [`PairingError::Expired`].
     pub async fn completed(mut self) -> Result<(), PairingError> {
         loop {
             match self.steps.recv().await {
                 Some(Step::Challenged(_)) => continue,
                 Some(Step::Done(done)) => return done.map_err(|e| self.ended(Err(e))),
-                None => return Err(PairingError::Expired),
+                None => return Err(PairingError::Expired { reason: None }),
             }
         }
     }
 
     fn ended(&self, done: Result<(), Option<SdkError>>) -> PairingError {
         match done {
-            Ok(()) => PairingError::Expired,
-            Err(None) => PairingError::Expired,
-            Err(Some(e)) => challenge::refused(e, Some(self.until_millis), false).into(),
+            Ok(()) => PairingError::Expired { reason: None },
+            Err(None) => PairingError::Expired { reason: None },
+            Err(Some(e)) => challenge::refused(e).into(),
         }
     }
 }

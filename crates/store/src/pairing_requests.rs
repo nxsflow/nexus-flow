@@ -28,7 +28,7 @@ use std::time::Duration;
 use futures_core::Stream;
 use nocentraldb::{Error as SdkError, ErrorCode, IncomingPairing, PairKind};
 
-use crate::challenge::{Answering, Refusal, TRIES};
+use crate::challenge::{self, Answering, Closed, Refusal};
 use crate::clock::{self, Instant};
 use crate::id::SpaceId;
 use crate::members::session::{self, Prepared};
@@ -212,10 +212,14 @@ pub enum PairingRequestsError {
         position: Option<usize>,
         tries_left: u8,
     },
-    /// The request is past its `until`.
+    /// The request lapsed after 10 minutes.
     Lapsed,
-    /// The request waits no more for this device: it was withdrawn or answered, another device
-    /// challenged it, or this device has not challenged it yet.
+    /// The side that asked withdrew the request.
+    Withdrawn,
+    /// Another device of the account answered, declined or challenged the request.
+    Answered,
+    /// The request waits no more for this device: another device challenged it, or this device
+    /// has not challenged it yet.
     NotWaiting { message: String },
     /// The request was declined: the third pair of words did not match.
     Declined,
@@ -231,10 +235,12 @@ impl fmt::Display for PairingRequestsError {
             PairingRequestsError::NotAllowed { message } => f.write_str(message),
             PairingRequestsError::WrongWord {
                 message,
+                position,
                 tries_left,
-                ..
-            } => write!(f, "{message} ({tries_left} of {TRIES} tries left)"),
-            PairingRequestsError::Lapsed => f.write_str("the pairing request lapsed"),
+            } => f.write_str(&challenge::wrong_word(message, *position, *tries_left)),
+            PairingRequestsError::Lapsed => write!(f, "{}", Closed::Lapsed),
+            PairingRequestsError::Withdrawn => write!(f, "{}", Closed::Withdrawn),
+            PairingRequestsError::Answered => write!(f, "{}", Closed::Answered),
             PairingRequestsError::NotWaiting { message } => write!(
                 f,
                 "the pairing request waits no more for this device: {message}"
@@ -264,9 +270,8 @@ impl From<Refusal> for PairingRequestsError {
     fn from(refusal: Refusal) -> Self {
         match refusal {
             Refusal::Lapsed => PairingRequestsError::Lapsed,
-            Refusal::Withdrawn => PairingRequestsError::NotWaiting {
-                message: "it was withdrawn".to_owned(),
-            },
+            Refusal::Withdrawn => PairingRequestsError::Withdrawn,
+            Refusal::Answered => PairingRequestsError::Answered,
             Refusal::NotWaiting { message } => PairingRequestsError::NotWaiting { message },
             Refusal::Declined => PairingRequestsError::Declined,
             Refusal::WrongWord {

@@ -24,6 +24,7 @@ use nocentraldb::{
     Db, Error as SdkError, ErrorCode, Invitation, OpenOptions, PairKind, PairingAnswer,
 };
 
+use crate::challenge::Closed;
 use crate::data_dir::DataDir;
 use crate::device::DeviceSettings;
 use crate::members;
@@ -106,8 +107,9 @@ pub enum DeviceJoinError {
     /// the invitation's member already has an account or asks to be paired as an agent.
     NotAllowed { message: String },
     /// The device of the invitation no longer waits for an answer from this account through the
-    /// relay: its wait lapsed or was withdrawn (RFC 0012, "Leg 2: the pairing").
-    Expired,
+    /// relay (RFC 0012, "Leg 2: the pairing"): `reason` says why, as NoCentralDB gave it, and is
+    /// `None` where the wait ended without NoCentralDB's word.
+    Expired { reason: Option<Closed> },
 }
 
 impl fmt::Display for DeviceJoinError {
@@ -135,8 +137,10 @@ impl fmt::Display for DeviceJoinError {
                 "the pairing was not completed, and the device still waits to be paired: {message}"
             ),
             DeviceJoinError::NotAllowed { message } => f.write_str(message),
-            DeviceJoinError::Expired => f.write_str(
-                "the device to pair no longer waits for this account: its wait lapsed or was withdrawn; start the pairing again",
+            DeviceJoinError::Expired { reason } => write!(
+                f,
+                "the device to pair no longer waits for this account: {}; start the pairing again",
+                reason.map_or("its wait lapsed or was withdrawn", Closed::clause)
             ),
         }
     }
@@ -296,7 +300,9 @@ pub async fn pair_through_relay(
         .pair_through_relay(PairKind::Device, &parsed)
         .await
         .map_err(|e| match e.code() {
-            ErrorCode::PairingExpired => DeviceJoinError::Expired,
+            ErrorCode::PairingExpired => DeviceJoinError::Expired {
+                reason: Closed::of(&e),
+            },
             ErrorCode::NotAllowed
             | ErrorCode::InvalidValue
             | ErrorCode::InvalidCertificate
@@ -394,9 +400,11 @@ impl RelayWait {
     pub async fn completed(self) -> Result<(), DeviceJoinError> {
         match self.done.await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(None)) | Err(_) => Err(DeviceJoinError::Expired),
+            Ok(Err(None)) | Err(_) => Err(DeviceJoinError::Expired { reason: None }),
             Ok(Err(Some(e))) => Err(match e.code() {
-                ErrorCode::PairingExpired => DeviceJoinError::Expired,
+                ErrorCode::PairingExpired => DeviceJoinError::Expired {
+                    reason: Closed::of(&e),
+                },
                 ErrorCode::InvalidCertificate | ErrorCode::InvalidValue => {
                     DeviceJoinError::Pairing {
                         message: e.to_string(),

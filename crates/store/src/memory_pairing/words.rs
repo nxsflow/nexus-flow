@@ -12,7 +12,6 @@
 
 use std::fmt;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_core::Stream;
 use nocentraldb::{IncomingPairing, PairKind, PairingRequest};
@@ -28,8 +27,6 @@ use crate::pairing_requests::SESSION_ROLE;
 pub struct Requested {
     request: PairingRequest,
     until: String,
-    until_millis: i64,
-    withdrawn: AtomicBool,
 }
 
 impl fmt::Debug for Requested {
@@ -52,34 +49,28 @@ impl Requested {
     pub async fn challenged(&self) -> Result<Challenge, PairingError> {
         match self.request.challenged().await {
             Ok(challenge) => Ok(challenge.into()),
-            Err(e) => Err(self.refused(e)),
+            Err(e) => Err(challenge::refused(e).into()),
         }
     }
 
     /// Waits until a device of the account answered, and completes the pairing on acceptance: the
     /// database is then a device of that account. A declined request is
-    /// [`PairingError::Declined`], one this side withdrew [`PairingError::Withdrawn`], one past
-    /// its `until` [`PairingError::Lapsed`].
+    /// [`PairingError::Declined`], one this side withdrew [`PairingError::Withdrawn`], one that
+    /// lapsed after 10 minutes [`PairingError::Lapsed`], as NoCentralDB names why it ended.
     pub async fn completed(&self) -> Result<(), PairingError> {
         match self.request.completed().await {
             Ok(_) => Ok(()),
-            Err(e) => Err(self.refused(e)),
+            Err(e) => Err(challenge::refused(e).into()),
         }
     }
 
     /// Withdraws the request: the relay deletes it, the account's devices stop showing it, and
     /// [`Requested::completed`] fails with [`PairingError::Withdrawn`].
     pub async fn withdraw(&self) -> Result<(), PairingError> {
-        self.withdrawn.store(true, Ordering::SeqCst);
-        match self.request.withdraw().await {
-            Ok(()) => Ok(()),
-            Err(e) => Err(challenge::refused(e, Some(self.until_millis), false).into()),
-        }
-    }
-
-    fn refused(&self, e: nocentraldb::Error) -> PairingError {
-        let withdrawn = self.withdrawn.load(Ordering::SeqCst);
-        challenge::refused(e, Some(self.until_millis), withdrawn).into()
+        self.request
+            .withdraw()
+            .await
+            .map_err(|e| challenge::refused(e).into())
     }
 }
 
@@ -93,8 +84,6 @@ pub async fn request_pairing(opened: &Opened, identity: &str) -> Result<Requeste
     let request = opened.db().account().request_pairing(identity).await?;
     Ok(Requested {
         until: request.until().to_string(),
-        until_millis: request.until().as_millis(),
-        withdrawn: AtomicBool::new(false),
         request,
     })
 }
@@ -187,8 +176,9 @@ impl Incoming {
 
     /// Challenges the request: draws two positions, counted from 1 and in order, whose words the
     /// requesting side then shows, and gives them. Only this device may then answer it. A request
-    /// with positions already, or no longer open, is [`PairingError::NotWaiting`]; one past its
-    /// `until` is [`PairingError::Lapsed`].
+    /// with positions already is [`PairingError::NotWaiting`]; one no longer open is
+    /// [`PairingError::Lapsed`], [`PairingError::Withdrawn`] or [`PairingError::Answered`], as
+    /// NoCentralDB names why it ended.
     pub async fn challenge(&self) -> Result<[usize; 2], PairingError> {
         Ok(self.answering.challenge().await?)
     }

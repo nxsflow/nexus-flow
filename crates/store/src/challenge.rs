@@ -6,18 +6,17 @@
 //!
 //! [`Answering`] is the device's side of one request, shared by `nxs member requests`
 //! (`crate::pairing_requests`) and the browser package (`crate::memory_pairing`). It keeps the
-//! positions it drew and counts the wrong answers given through it, so that a wrong word names its
-//! position and the tries left, never a word. [`Challenge`] is the new member's side: the two
-//! positions and its words at them.
+//! positions it drew, so that a wrong word names its position among the 32 words and the tries
+//! left NoCentralDB gives, never a word. [`Challenge`] is the new member's side: the two positions
+//! and its words at them. [`Closed`] says why a request or wait is no longer open, as NoCentralDB
+//! gives it on every `PairingExpired` (its RFC 0019, "In the protocol"; NOC-1035).
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::fmt;
 use std::sync::Mutex;
 
 use nocentraldb::{Error as SdkError, ErrorCode, IncomingPairing, PairingChallenge, Role};
 
 use crate::id::SpaceId;
-
-use crate::clock;
 
 /// How many pairs of words NoCentralDB takes before it declines a request.
 pub const TRIES: u8 = 3;
@@ -70,21 +69,109 @@ impl From<MemberRole> for Role {
     }
 }
 
+/// Why a pairing request or wait is no longer open, as NoCentralDB names it in the reason of every
+/// `PairingExpired` (`Error::reason`, NOC-1035).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    /// It lapsed after 10 minutes, or the device does not know how it ended.
+    Lapsed,
+    /// The side that asked withdrew it.
+    Withdrawn,
+    /// Another device of the account answered, declined or challenged it.
+    Answered,
+    /// The device scanned for a pairing waits for no answer from this account.
+    NotWaiting,
+}
+
+impl Closed {
+    /// Why `e` says a request ended: `None` unless it is `PairingExpired`.
+    pub fn of(e: &SdkError) -> Option<Closed> {
+        (e.code() == ErrorCode::PairingExpired).then(|| Closed::named(e.reason().unwrap_or("")))
+    }
+
+    /// The reason by NoCentralDB's name for it, `lapsed`, `withdrawn`, `answered` or
+    /// `notWaiting`; any other text is `lapsed`, as NoCentralDB counts a request whose end it does
+    /// not know.
+    pub fn named(reason: &str) -> Closed {
+        match reason {
+            "withdrawn" => Closed::Withdrawn,
+            "answered" => Closed::Answered,
+            "notWaiting" => Closed::NotWaiting,
+            _ => Closed::Lapsed,
+        }
+    }
+
+    /// NoCentralDB's name for the reason.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Closed::Lapsed => "lapsed",
+            Closed::Withdrawn => "withdrawn",
+            Closed::Answered => "answered",
+            Closed::NotWaiting => "notWaiting",
+        }
+    }
+
+    /// Why it ended, as a clause a message about the request goes on with.
+    pub fn clause(self) -> &'static str {
+        match self {
+            Closed::Lapsed => "it lapsed after 10 minutes",
+            Closed::Withdrawn => "the asking side withdrew it",
+            Closed::Answered => "another device of the account already answered it",
+            Closed::NotWaiting => {
+                "the other device no longer waits for an answer from this account"
+            }
+        }
+    }
+}
+
+/// What a person reads on the device: why the request ended, and what to do.
+impl fmt::Display for Closed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Closed::Lapsed => f.write_str(
+                "the pairing request lapsed after 10 minutes; start pairing again on the asking side",
+            ),
+            Closed::Answered => write!(
+                f,
+                "the pairing request is no longer open: {}, so there is nothing to do on this device",
+                self.clause()
+            ),
+            Closed::Withdrawn | Closed::NotWaiting => {
+                write!(f, "the pairing request is no longer open: {}", self.clause())
+            }
+        }
+    }
+}
+
+/// What a person reads for a typed word that does not match: its `position` among the 32 words,
+/// when known, else NoCentralDB's `message`, and the `tries_left`; never a word.
+pub fn wrong_word(message: &str, position: Option<usize>, tries_left: u8) -> String {
+    match position {
+        Some(position) => format!(
+            "word {position} does not match; {tries_left} of {TRIES} tries left, and the request stays open"
+        ),
+        None => format!("{message} ({tries_left} of {TRIES} tries left)"),
+    }
+}
+
 /// Why the device's call on a request failed.
 #[derive(Debug)]
 pub enum Refusal {
-    /// The request is past its `until`.
+    /// The request lapsed after 10 minutes.
     Lapsed,
-    /// The request waits no more for this device: no such request is open, another device
-    /// challenged it, this device has not challenged it yet, or it was withdrawn or answered
-    /// before `until`. NoCentralDB's message says which.
+    /// The request waits no more for this device: another device challenged it, this device has
+    /// not challenged it, or the scanned device waits for no answer from this account.
+    /// NoCentralDB's message says which.
     NotWaiting { message: String },
     /// The side that asked withdrew the request.
     Withdrawn,
+    /// Another device of the account answered, declined or challenged the request.
+    Answered,
     /// The request was declined, also by the third pair of words that did not match.
     Declined,
-    /// A typed word did not match: `position` is its position, when NoCentralDB named which of
-    /// the two it is, and `tries_left` how many pairs of words the request still takes.
+    /// A typed word did not match: `position` is its position among the 32 words, from which of
+    /// the two NoCentralDB named, and `tries_left` how many pairs of words the request still
+    /// takes, as NoCentralDB counts them.
     WrongWord {
         message: String,
         position: Option<usize>,
@@ -97,18 +184,14 @@ pub enum Refusal {
 /// The account device's side of one open request.
 pub struct Answering {
     incoming: IncomingPairing,
-    until_millis: i64,
     positions: Mutex<Option<[usize; 2]>>,
-    wrong: AtomicU8,
 }
 
 impl Answering {
     pub fn new(incoming: IncomingPairing) -> Answering {
         Answering {
-            until_millis: incoming.until().as_millis(),
             incoming,
             positions: Mutex::new(None),
-            wrong: AtomicU8::new(0),
         }
     }
 
@@ -121,11 +204,7 @@ impl Answering {
     /// at them. A request with positions already, this device's or another's, is
     /// [`Refusal::NotWaiting`].
     pub async fn challenge(&self) -> Result<[usize; 2], Refusal> {
-        let positions = self
-            .incoming
-            .challenge()
-            .await
-            .map_err(|e| self.refused(e))?;
+        let positions = self.incoming.challenge().await.map_err(refused)?;
         *self.positions.lock().unwrap_or_else(|e| e.into_inner()) = Some(positions);
         Ok(positions)
     }
@@ -155,62 +234,69 @@ impl Answering {
                 .into_iter()
                 .map(|(id, _)| SpaceId(id))
                 .collect()),
-            Err(e) if mismatch(&e) => Err(self.wrong_word(e)),
-            Err(e) => Err(self.refused(e)),
+            Err(e) if e.position().is_some() => Err(self.wrong_word(e)),
+            Err(e) => Err(refused(e)),
         }
     }
 
     /// Declines the request, also before it was challenged.
     pub async fn decline(&self) -> Result<(), Refusal> {
-        self.incoming.decline().await.map_err(|e| self.refused(e))
+        self.incoming.decline().await.map_err(refused)
     }
 
     fn wrong_word(&self, e: SdkError) -> Refusal {
-        let wrong = self.wrong.fetch_add(1, Ordering::SeqCst).saturating_add(1);
-        let message = e.to_string();
-        // NoCentralDB names the word only as "first" or "second" in its message (0.7.0-alpha.16).
-        let which = if message.contains("second word") {
-            Some(1)
-        } else if message.contains("first word") {
-            Some(0)
-        } else {
-            None
-        };
+        // NoCentralDB names the word as the first or the second typed, 1 or 2 (NOC-1039).
+        let which = e.position().and_then(|p| usize::from(p).checked_sub(1));
         let positions = *self.positions.lock().unwrap_or_else(|e| e.into_inner());
         Refusal::WrongWord {
-            message,
-            position: which.and_then(|i| positions.map(|p| p[i])),
-            tries_left: TRIES.saturating_sub(wrong).max(1),
+            position: which.and_then(|i| positions.and_then(|p| p.get(i).copied())),
+            tries_left: e.tries_left().unwrap_or(1),
+            message: e.to_string(),
         }
-    }
-
-    fn refused(&self, e: SdkError) -> Refusal {
-        refused(e, Some(self.until_millis), false)
     }
 }
 
-/// The SDK's refusal of a call on a request whose `until` is `until_millis`, when known;
-/// `withdrawn` when this side withdrew it.
-pub fn refused(e: SdkError, until_millis: Option<i64>, withdrawn: bool) -> Refusal {
-    match e.code() {
-        ErrorCode::PairingDeclined => Refusal::Declined,
-        ErrorCode::PairingExpired if withdrawn => Refusal::Withdrawn,
-        ErrorCode::PairingExpired if until_millis.is_some_and(past) => Refusal::Lapsed,
-        ErrorCode::PairingExpired | ErrorCode::NotAllowed => Refusal::NotWaiting {
+/// The SDK's refusal of a call on a request: why it ended, from NoCentralDB's reason, for a
+/// `PairingExpired`.
+pub fn refused(e: SdkError) -> Refusal {
+    match (e.code(), Closed::of(&e)) {
+        (ErrorCode::PairingDeclined, _) => Refusal::Declined,
+        (_, Some(Closed::Lapsed)) => Refusal::Lapsed,
+        (_, Some(Closed::Withdrawn)) => Refusal::Withdrawn,
+        (_, Some(Closed::Answered)) => Refusal::Answered,
+        (_, Some(Closed::NotWaiting)) | (ErrorCode::NotAllowed, _) => Refusal::NotWaiting {
             message: e.to_string(),
         },
         _ => Refusal::Sdk(e),
     }
 }
 
-/// Whether `until_millis`, since the Unix epoch, has passed by this machine's clock.
-fn past(until_millis: i64) -> bool {
-    i64::try_from(clock::since_epoch().as_millis()).unwrap_or(i64::MAX) >= until_millis
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Whether NoCentralDB refused typed words that do not match. It refuses spaces it will not add an
-/// agent to with the same `InvalidValue`, so the two are told apart by its message, which names a
-/// word only for a mismatch (0.7.0-alpha.16).
-fn mismatch(e: &SdkError) -> bool {
-    e.code() == ErrorCode::InvalidValue && e.to_string().contains("word does not match")
+    #[test]
+    fn each_reason_nocentraldb_names_is_one_of_its_own_and_any_other_is_lapsed() {
+        for ended in [
+            Closed::Lapsed,
+            Closed::Withdrawn,
+            Closed::Answered,
+            Closed::NotWaiting,
+        ] {
+            assert_eq!(Closed::named(ended.as_str()), ended);
+        }
+        assert_eq!(Closed::named("something new"), Closed::Lapsed);
+    }
+
+    #[test]
+    fn a_wrong_word_names_its_position_and_the_tries_left_or_else_the_sdks_message() {
+        assert_eq!(
+            wrong_word("the second word does not match", Some(21), 1),
+            "word 21 does not match; 1 of 3 tries left, and the request stays open"
+        );
+        assert_eq!(
+            wrong_word("the second word does not match", None, 2),
+            "the second word does not match (2 of 3 tries left)"
+        );
+    }
 }
