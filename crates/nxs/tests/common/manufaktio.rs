@@ -131,7 +131,8 @@ pub struct State {
     /// Every device authorization request, as its form.
     pub device_requests: Vec<BTreeMap<String, String>>,
     /// What the broker answers to the polls of a device code, one per poll: `tokens`, or an
-    /// OAuth error such as `authorization_pending`. Once it is empty, a poll gets tokens.
+    /// OAuth error such as `authorization_pending`, with its `error_description` after a `|`
+    /// when it has one. Once it is empty, a poll gets tokens.
     pub device_answers: VecDeque<&'static str>,
     /// How long a device code lasts, in seconds.
     pub device_expires_in: u64,
@@ -1233,12 +1234,22 @@ fn token(
                 false => "expired_token",
             };
             if answer != "tokens" {
-                if matches!(answer, "access_denied" | "expired_token" | "invalid_grant") {
+                let (error, description) = match answer.split_once('|') {
+                    Some((error, description)) => (error, Some(description)),
+                    None => (answer, None),
+                };
+                if matches!(error, "access_denied" | "expired_token" | "invalid_grant") {
                     if let Some(code) = form.get("device_code") {
                         state.device_codes.remove(code);
                     }
                 }
-                return Response::json(400, json!({"error": answer}));
+                let body = match description {
+                    Some(description) => {
+                        json!({"error": error, "error_description": description})
+                    }
+                    None => json!({"error": error}),
+                };
+                return Response::json(400, body);
             }
             if let Some(code) = form.get("device_code") {
                 state.device_codes.remove(code);

@@ -89,9 +89,11 @@ Run without a session, `nxs sign-in --device` refuses with `validation` and says
 | --- | --- |
 | `authorization_pending` | polls again |
 | tokens | keeps them, and prints the result below |
-| `access_denied` | fails with `sign_in_denied`: the person cancelled |
+| `access_denied` with the `error_description` "account is not a member of the group required by the client" | fails with `forbidden`: the person is not a member of manufakt.io (`manufaktio:member`) |
+| any other `access_denied` | fails with `sign_in_denied`: the person cancelled |
 | `expired_token`, or no code waits | fails with `sign_in_expired`, and says to run `nxs sign-in --device` again |
-| `invalid_grant` | fails with `forbidden`: the person is not a member of manufakt.io (`manufaktio:member`) |
+| `invalid_grant` at the code's end, or a few seconds before it | fails with `sign_in_expired`, as for `expired_token` |
+| `invalid_grant` earlier | fails with `forbidden`: the broker refused the code |
 
 Two steps instead of one command that shows the code and waits, because an agent's tool shows a command's output only when the command ends, and the person must see the code while the wait runs. It matches `nxs device join --request` and `--answer` (RFC 0001).
 
