@@ -46,7 +46,10 @@ use crate::write::WriteError;
 const PAGE: usize = 1000;
 
 /// How long the list of the account's spaces must stay the same, once every space in it is caught
-/// up, before [`catch_up`] ends: the relay hands a paired device the account's spaces one by one.
+/// up, before [`catch_up`] ends: the relay hands a paired device the account's spaces one by one,
+/// as the account's devices add it to each. It is a quiet period, not a signal: NoCentralDB tells
+/// an app no list of the account's spaces to wait for, since only the account space records them
+/// and the SDK does not let the app read it (NXS-627).
 const SETTLE: Duration = Duration::from_secs(2);
 
 /// How often [`catch_up`] looks at the list again while it settles.
@@ -658,6 +661,12 @@ async fn check_candidate(
 /// account space, of another model: the catch-up waits until it opened, and never opens it while
 /// it joins (NXS-621). With `timeout`, a wait that outlasts it ends in [`SyncError::TimedOut`].
 /// Gives how many records it wrote.
+///
+/// It takes the account's spaces as complete once their list stayed the same for [`SETTLE`], since
+/// NoCentralDB gives an app no signal that the device now holds all of them (NXS-627). A space a
+/// device of the account adds this device to later, such as one the pairing device had not synced
+/// yet when it paired, is missed: the setup then merges into the spaces it saw, and the next
+/// `nxs sync` finds the late space.
 pub async fn catch_up(opened: &mut Opened, timeout: Option<Duration>) -> Result<usize, MergeError> {
     let start = Instant::now();
     let left = || timeout.map(|t| t.saturating_sub(start.elapsed()));
