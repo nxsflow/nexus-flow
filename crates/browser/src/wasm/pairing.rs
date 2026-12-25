@@ -520,6 +520,7 @@ impl PairingRequests {
                 .into_iter()
                 .map(|request| {
                     JsValue::from(IncomingPairingRequest {
+                        inner: Rc::clone(&inner),
                         request: Rc::new(request),
                     })
                 })
@@ -537,6 +538,7 @@ impl PairingRequests {
 /// One open pairing request, as a device of the account shows it.
 #[wasm_bindgen]
 pub struct IncomingPairingRequest {
+    inner: Rc<Inner>,
     request: Rc<AccountRequest>,
 }
 
@@ -600,6 +602,7 @@ impl IncomingPairingRequest {
         #[wasm_bindgen(unchecked_param_type = "[string, string]")] words: Array,
         #[wasm_bindgen(unchecked_param_type = "PairingAcceptOptions | undefined")] options: JsValue,
     ) -> Promise {
+        let inner = Rc::clone(&self.inner);
         let request = Rc::clone(&self.request);
         future_to_promise(async move {
             let typed: Vec<String> = words.iter().filter_map(|w| w.as_string()).collect();
@@ -615,10 +618,12 @@ impl IncomingPairingRequest {
                     .unwrap_or(serde_json::Value::Bool(false)),
             };
             let spaces = accept_spaces(&options).map_err(rejected)?;
-            let added = request
-                .accept_into([first, second], &spaces)
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            let added = engine
+                .accept_account_request(&request, [first, second], &spaces)
                 .await
-                .map_err(|e| refused(e.into()))?;
+                .map_err(refused)?;
             let added: Vec<String> = added.iter().map(ToString::to_string).collect();
             Ok(super::js(&serde_json::json!({ "added": added })))
         })

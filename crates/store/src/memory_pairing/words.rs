@@ -216,6 +216,19 @@ impl Incoming {
     }
 }
 
+/// Accepts `incoming`, which `opened`'s database challenged, with the words the person typed, as
+/// [`Incoming::accept_into`] does with `spaces`, and gives the spaces the requesting member was
+/// added to.
+pub async fn accept(
+    opened: &Opened,
+    incoming: &Incoming,
+    words: [&str; 2],
+    spaces: &[(SpaceId, MemberRole)],
+) -> Result<Vec<SpaceId>, PairingError> {
+    let _ = opened;
+    incoming.accept_into(words, spaces).await
+}
+
 /// A pm session `add_session` added: its member id, and the spaces it joined, the repository space
 /// first, then its ad-hoc space.
 #[derive(Debug, Clone, PartialEq, Eq)]

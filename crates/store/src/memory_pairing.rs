@@ -36,7 +36,7 @@ mod words;
 pub use fingerprint::{fingerprint_words, fingerprint_words_match};
 
 pub use words::{
-    add_session, follow, open_requests, request_pairing, Following, Incoming, Requested,
+    accept, add_session, follow, open_requests, request_pairing, Following, Incoming, Requested,
     SessionAdded,
 };
 
