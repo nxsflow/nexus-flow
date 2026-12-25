@@ -325,9 +325,9 @@ struct Code<'a> {
 }
 
 /// Polls until the person confirms the code, each poll with a DPoP proof of its key, and gives
-/// the tokens. A code the person cancelled, that ended, or that the broker refuses for a person
-/// who is not a member of manufakt.io is removed from the sign-in file; a `--timeout` that runs
-/// out keeps it.
+/// the tokens. A code the person cancelled, that ended, that the broker refuses for a person who
+/// is not a member of manufakt.io, or that it refuses otherwise is removed from the sign-in file;
+/// a `--timeout` that runs out keeps it.
 fn poll(
     host: &dyn Host,
     session: &Session,
@@ -354,7 +354,11 @@ fn poll(
                 kind: Kind::SignInRequired,
                 msg: format!("the session's key sign-in.key: {e}: run nxs sign-in --device"),
             })?;
-        match device_code::poll(endpoints, device_code, proof.as_deref()).map_err(broker_error)? {
+        let answer =
+            device_code::poll(endpoints, device_code, proof.as_deref(), expires_at, || {
+                seconds(host.now())
+            });
+        match answer.map_err(broker_error)? {
             Poll::Tokens(tokens) => return Ok(tokens),
             Poll::Pending => {}
             Poll::SlowDown => interval += INTERVAL,
@@ -369,6 +373,12 @@ fn poll(
                 return Err(gone(CliError {
                     kind: Kind::Forbidden,
                     msg: "the broker refused the sign-in: the person who confirmed it is not a member of manufakt.io (manufaktio:member)".to_owned(),
+                }))
+            }
+            Poll::Refused => {
+                return Err(gone(CliError {
+                    kind: Kind::Forbidden,
+                    msg: "the broker refused the code: run nxs sign-in --device to ask again".to_owned(),
                 }))
             }
         }

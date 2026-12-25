@@ -150,17 +150,52 @@ pub(super) fn token_with(
     form: &[(&str, &str)],
     dpop: Option<&str>,
 ) -> Result<Tokens, BrokerError> {
+    token_described(endpoints, form, dpop).map_err(BrokerError::from)
+}
+
+/// Why the token endpoint gave no tokens, keeping an OAuth error's description (RFC 6749, 5.2),
+/// which tells central-infra's refusals of a device code apart (CEN-119).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum TokenError {
+    /// An OAuth error: its code, and its `error_description` when the broker gave one.
+    OAuth {
+        error: String,
+        description: Option<String>,
+    },
+    /// No OAuth error: the broker could not be reached or did not answer as one.
+    Broker(BrokerError),
+}
+
+impl From<TokenError> for BrokerError {
+    fn from(e: TokenError) -> Self {
+        match e {
+            TokenError::OAuth { error, .. } => BrokerError::Refused(error),
+            TokenError::Broker(e) => e,
+        }
+    }
+}
+
+/// [`token_with`], with an OAuth error's description.
+pub(super) fn token_described(
+    endpoints: &Endpoints,
+    form: &[(&str, &str)],
+    dpop: Option<&str>,
+) -> Result<Tokens, TokenError> {
     let mut request = crate::http::client().post(&endpoints.token_endpoint);
     if let Some(proof) = dpop {
         request = request.set("DPoP", proof);
     }
     match request.send_form(form) {
-        Ok(response) => super::json(response).map_err(BrokerError::Unreachable),
+        Ok(response) => {
+            super::json(response).map_err(|e| TokenError::Broker(BrokerError::Unreachable(e)))
+        }
         Err(ureq::Error::Status(400 | 401, response)) => {
             let body: serde_json::Value = super::json(response).unwrap_or_default();
-            let error = body["error"].as_str().unwrap_or("refused").to_owned();
-            Err(BrokerError::Refused(error))
+            Err(TokenError::OAuth {
+                error: body["error"].as_str().unwrap_or("refused").to_owned(),
+                description: body["error_description"].as_str().map(str::to_owned),
+            })
         }
-        Err(e) => Err(BrokerError::Unreachable(e.to_string())),
+        Err(e) => Err(TokenError::Broker(BrokerError::Unreachable(e.to_string()))),
     }
 }

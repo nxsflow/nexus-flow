@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-use super::broker::{self, BrokerError, Endpoints, Tokens};
+use super::broker::{self, BrokerError, Endpoints, TokenError, Tokens};
 use super::Stage;
 
 /// The broker's public client for agent sessions, on every stage; it has no secret.
@@ -17,6 +17,15 @@ pub const SCOPE: &str = "app:api";
 
 /// The grant type of a poll (RFC 8628, 3.4).
 const DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// How many seconds before the code's end by the session's clock an `invalid_grant` still counts
+/// as the code having ended: the session counts the code's life from the broker's answer, a little
+/// after the broker started it.
+const EXPIRY_SKEW: u64 = 5;
+
+/// central-infra's `error_description` of an `access_denied` for a person without
+/// `manufaktio:member` (CEN-119); any other `access_denied` is the person cancelling.
+const NOT_A_MEMBER: &str = "account is not a member of the group required by the client";
 
 /// The longest session name the broker's confirm page takes, in characters.
 const NAME_LIMIT: usize = 64;
@@ -48,10 +57,13 @@ pub enum Poll {
     SlowDown,
     /// `access_denied`: the person cancelled.
     Denied,
-    /// `expired_token`: the code ended.
+    /// `expired_token`, or an `invalid_grant` at the code's end: the code ended.
     Expired,
-    /// `invalid_grant`: the person is not a member of manufakt.io.
+    /// `access_denied` with central-infra's description for a person who is not a member of
+    /// manufakt.io.
     NotAMember,
+    /// `invalid_grant` before the code's end: the broker refused the code, for no reason it gave.
+    Refused,
 }
 
 /// Asks `stage`'s broker for a device code for the session `session_name`.
@@ -84,32 +96,39 @@ pub fn authorize(
 }
 
 /// Asks the token endpoint once whether the person confirmed `device_code`, with the DPoP proof
-/// `dpop` that binds the grant's refresh token to the session's key (RFC 9449; NXS-539). An OAuth
-/// error this grant does not name is [`BrokerError::Refused`].
+/// `dpop` that binds the grant's refresh token to the session's key (RFC 9449; NXS-539). The code
+/// ends at `expires_at`, in seconds since the Unix epoch by the session's clock `now`: today's
+/// broker answers an ended code with `invalid_grant` rather than `expired_token`, so an
+/// `invalid_grant` from a few seconds before that on is [`Poll::Expired`] (NXS-629). An OAuth error
+/// this grant does not name is [`BrokerError::Refused`].
 pub fn poll(
     endpoints: &Endpoints,
     device_code: &str,
     dpop: Option<&str>,
+    expires_at: u64,
+    now: impl FnOnce() -> u64,
 ) -> Result<Poll, BrokerError> {
     let form = [
         ("grant_type", DEVICE_CODE),
         ("device_code", device_code),
         ("client_id", AGENT_CLIENT),
     ];
-    match broker::token_with(endpoints, &form, dpop) {
+    match broker::token_described(endpoints, &form, dpop) {
         Ok(tokens) if tokens.refresh_token.is_some() => Ok(Poll::Tokens(tokens)),
         Ok(_) => Err(BrokerError::Refused(
             "the broker granted no refresh token".to_owned(),
         )),
-        Err(BrokerError::Refused(error)) => match error.as_str() {
+        Err(TokenError::OAuth { error, description }) => match error.as_str() {
             "authorization_pending" => Ok(Poll::Pending),
             "slow_down" => Ok(Poll::SlowDown),
+            "access_denied" if description.as_deref() == Some(NOT_A_MEMBER) => Ok(Poll::NotAMember),
             "access_denied" => Ok(Poll::Denied),
             "expired_token" => Ok(Poll::Expired),
-            "invalid_grant" => Ok(Poll::NotAMember),
+            "invalid_grant" if now() + EXPIRY_SKEW >= expires_at => Ok(Poll::Expired),
+            "invalid_grant" => Ok(Poll::Refused),
             _ => Err(BrokerError::Refused(error)),
         },
-        Err(e) => Err(e),
+        Err(TokenError::Broker(e)) => Err(e),
     }
 }
 
