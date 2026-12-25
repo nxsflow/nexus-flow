@@ -27,12 +27,13 @@ use js_sys::Promise;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
-use nexus_flow_facade::{Engine, Error, PairingError};
+use nexus_flow_facade::Engine;
 use wasm_bindgen_futures::JsFuture;
 
-use super::{closed, field, js, rejected, BrowserEngine, RELAYS};
+use super::{closed, field, js, rejected, BrowserEngine, Inner, RELAYS};
 use crate::{
-    create_repository_space, failure, find_repository_spaces, other, sign_session_account, Failure,
+    create_repository_space, end_pairing, failure, find_repository_spaces, other,
+    sign_session_account, Failure, PairingEnd,
 };
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -173,47 +174,61 @@ impl BrowserEngine {
 /// Ends the browser's own database that asked to be paired and was not accepted (RFC 0012,
 /// "manufakt.io's constraints for the page", point 3): withdraws the engine's open request, so the
 /// account's devices stop showing it, closes the engine, and deletes the database with its keys.
-/// A database that is a device of an account, paired or the account's own, is never deleted: it
-/// rejects with `not-allowed`, and its engine stays open. A request that no longer waits is
-/// already gone; one the relay could not withdraw rejects as `withdraw()` does, and nothing is
+/// It works in every state the request ended in: withdrawn, declined, lapsed or no longer waiting,
+/// and on a database reopened while it waits, which holds no request. A database that is a device
+/// of an account, paired or the account's own, is never deleted: it rejects with `not-allowed`,
+/// and its engine stays open; so does one whose accept arrived while it was discarded, which is
+/// then a device. One the relay could not withdraw rejects as `withdraw()` does, and nothing is
 /// closed or deleted.
 #[wasm_bindgen(js_name = discardPairing, unchecked_return_type = "Promise<void>")]
 pub fn discard_pairing(engine: &BrowserEngine) -> Promise {
     let inner = Rc::clone(&engine.inner);
     future_to_promise(async move {
-        {
-            let guard = inner.engine.lock().await;
-            let engine = guard.as_ref().ok_or_else(closed)?;
-            if engine.account_identity().is_some() {
-                return Err(rejected(Failure {
-                    kind: "not-allowed",
-                    message: "the database is a device of an account, which is never discarded"
-                        .to_owned(),
-                }));
-            }
+        match discard(&inner).await? {
+            Some(PairingEnd::Device) => Err(rejected(Failure {
+                kind: "not-allowed",
+                message: "the database is a device of an account, which is never discarded"
+                    .to_owned(),
+            })),
+            Some(PairingEnd::Discard) => Ok(JsValue::UNDEFINED),
+            None => Err(closed()),
         }
-        let request = inner.request.borrow().clone();
-        if let Some(request) = request {
-            match request.withdraw().await {
-                Ok(()) | Err(PairingError::Expired { .. }) => {}
-                Err(e) => return Err(rejected(failure(&Error::RelayPairing(e)))),
-            }
-        }
-        inner.request.borrow_mut().take();
-        inner.engine.lock().await.take();
-        RELAYS.with(|r| r.borrow_mut().remove(&inner.id));
-        inner.listeners.borrow_mut().clear();
-        inner.codes.borrow_mut().clear();
-        // Calls of the page still running on the request end at the next turns of the event loop,
-        // and give the database back with it.
-        for _ in 0..8 {
-            let _ = JsFuture::from(Promise::resolve(&JsValue::UNDEFINED)).await;
-        }
-        if let Some(name) = &inner.name {
-            Engine::delete_browser_database(name)
-                .await
-                .map_err(|e| rejected(failure(&e)))?;
-        }
-        Ok(JsValue::UNDEFINED)
     })
+}
+
+/// Ends the pairing of `inner`'s database as `discardPairing` has it: decides by [`end_pairing`],
+/// and unless the database is a device, closes the engine and deletes the database. `None` when
+/// the engine was closed or discarded already; the engine stays locked from the decision to the
+/// close, so a second end that runs meanwhile finds it closed.
+pub(super) async fn discard(inner: &Rc<Inner>) -> Result<Option<PairingEnd>, JsValue> {
+    let request = inner.request.borrow().clone();
+    {
+        let mut guard = inner.engine.lock().await;
+        let Some(engine) = guard.as_ref() else {
+            return Ok(None);
+        };
+        let end = end_pairing(engine, request.as_deref())
+            .await
+            .map_err(rejected)?;
+        if end == PairingEnd::Device {
+            return Ok(Some(end));
+        }
+        guard.take();
+    }
+    drop(request);
+    inner.request.borrow_mut().take();
+    RELAYS.with(|r| r.borrow_mut().remove(&inner.id));
+    inner.listeners.borrow_mut().clear();
+    inner.codes.borrow_mut().clear();
+    // Calls of the page still running on the request end at the next turns of the event loop,
+    // and give the database back with it.
+    for _ in 0..8 {
+        let _ = JsFuture::from(Promise::resolve(&JsValue::UNDEFINED)).await;
+    }
+    if let Some(name) = &inner.name {
+        Engine::delete_browser_database(name)
+            .await
+            .map_err(|e| rejected(failure(&e)))?;
+    }
+    Ok(Some(PairingEnd::Discard))
 }

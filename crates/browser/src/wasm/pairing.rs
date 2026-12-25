@@ -45,7 +45,10 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
 use super::{closed, field, rejected, relay_of, BrowserEngine, Inner, RELAYS};
-use crate::{accept_spaces, add_session, failure, other, rejection, typed_words};
+use crate::{
+    accept_spaces, add_session, ended_unaccepted, failure, other, rejection, typed_words, Failure,
+    PairingEnd,
+};
 
 #[wasm_bindgen(typescript_custom_section)]
 const PAIRING_TYPES: &str = r#"
@@ -261,7 +264,11 @@ impl BrowserEngine {
             let request = Rc::new(request);
             let weak = Rc::downgrade(&request);
             inner.request.borrow_mut().replace(request);
-            Ok(PairingRequest { request: weak }.into())
+            Ok(PairingRequest {
+                request: weak,
+                inner: Rc::downgrade(&inner),
+            }
+            .into())
         })
     }
 
@@ -383,16 +390,24 @@ impl PairingWait {
 }
 
 /// A database's open request to an account, by two typed words, from `requestPairing`. It reaches
-/// the request only weakly: the engine holds it, so `close()` and `discardPairing` end it with the
-/// database, and its calls then reject with `other`.
+/// the request and its engine only weakly: the engine holds the request, so `close()` and
+/// `discardPairing` end it with the database, and its calls then reject with `other`.
+///
+/// A request that ends unaccepted leaves nothing behind (RFC 0012, "manufakt.io's constraints for
+/// the page", point 3): once `withdraw()` withdrew it, or `completed()` rejects because it was
+/// declined, lapsed, withdrawn or waits no more, the package closes the engine and deletes the
+/// database with its keys, as `discardPairing` does. A page that asks again opens a new database
+/// with `openForPairing`.
 #[wasm_bindgen]
 pub struct PairingRequest {
     request: Weak<AccountPairingRequest>,
+    inner: Weak<Inner>,
 }
 
 #[wasm_bindgen]
 impl PairingRequest {
-    /// When the relay lets the request lapse: 10 minutes after it took it.
+    /// When the relay lets the request lapse: 10 minutes after it took it, an RFC 3339 time, by
+    /// which the page shows the time left.
     #[wasm_bindgen(getter)]
     pub fn until(&self) -> String {
         self.request
@@ -419,27 +434,54 @@ impl PairingRequest {
 
     /// Resolves once a device of the account accepted, and the database is a device of that
     /// account; rejects with `pairing-declined` when it was declined, `pairing-withdrawn` once
-    /// `withdraw()` ended it, `pairing-lapsed` past `until`, and `pairing-not-waiting` when it
-    /// ended otherwise.
+    /// `withdraw()` ended it, `pairing-lapsed` past `until`, `pairing-answered` when a device of
+    /// the account answered it and no accept reached this one, and `pairing-not-waiting` when it
+    /// ended otherwise. Before it rejects with one of these, it closes the engine and deletes the
+    /// database, so the page offers "Ask again" with a new `openForPairing`.
     #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
     pub fn completed(&self) -> Promise {
         let request = self.request.upgrade();
+        let inner = self.inner.clone();
         future_to_promise(async move {
             let request = request.ok_or_else(closed)?;
-            request.completed().await.map_err(|e| refused(e.into()))?;
-            Ok(JsValue::UNDEFINED)
+            let ended = request.completed().await;
+            drop(request);
+            match ended {
+                Ok(()) => Ok(JsValue::UNDEFINED),
+                Err(e) => {
+                    let error: nexus_flow_facade::Error = e.into();
+                    if ended_unaccepted(&error) {
+                        if let Some(inner) = inner.upgrade() {
+                            // The page learns why the request ended; a database that could not be
+                            // deleted now is deleted at the next load.
+                            let _ = super::session::discard(&inner).await;
+                        }
+                    }
+                    Err(refused(error))
+                }
+            }
         })
     }
 
-    /// Deletes the request at the relay: the account's devices stop showing it, and
-    /// `completed()` rejects with `pairing-withdrawn`.
+    /// Withdraws the request at the relay, so the account's devices stop showing it and
+    /// `completed()` rejects with `pairing-withdrawn`, then closes the engine and deletes the
+    /// database, as `discardPairing` does: the call for the page's `pagehide`. A request whose
+    /// database was discarded already resolves; one a device accepted meanwhile rejects with
+    /// `not-allowed`, and its database stays a device of the account.
     #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
     pub fn withdraw(&self) -> Promise {
-        let request = self.request.upgrade();
+        let inner = self.inner.upgrade();
         future_to_promise(async move {
-            let request = request.ok_or_else(closed)?;
-            request.withdraw().await.map_err(|e| refused(e.into()))?;
-            Ok(JsValue::UNDEFINED)
+            let Some(inner) = inner else {
+                return Ok(JsValue::UNDEFINED);
+            };
+            match super::session::discard(&inner).await? {
+                Some(PairingEnd::Device) => Err(rejected(Failure {
+                    kind: "not-allowed",
+                    message: "a device of the account accepted the request".to_owned(),
+                })),
+                Some(PairingEnd::Discard) | None => Ok(JsValue::UNDEFINED),
+            }
         })
     }
 }
