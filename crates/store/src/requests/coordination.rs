@@ -1,10 +1,12 @@
 //! Creating, joining and leaving the coordination space from a checkout (RFC 0009, "Creating
 //! it", "Repositories in the space"): each checks the file's edit and the name first, writes the
 //! repository record, then `nexus-flow.toml`. A create also writes the creating device's own
-//! `spaceMember` record in the new space, with role `owner`, before the repository record.
+//! `spaceMember` record in the new space, with role `owner`, and creates the coordination's
+//! factory space (RFC 0013), before the repository record.
 
 use crate::config::Config;
 use crate::coordination::{plan_join, plan_leave, JoinError};
+use crate::factory;
 use crate::id::SpaceId;
 use crate::members;
 use crate::open::InitError;
@@ -63,6 +65,13 @@ pub async fn create(
     // The account's other devices followed into the new space (NoCentralDB RFC 0010, "Which
     // spaces a new device joins"; NXS-552): they get their records with this device's role.
     members::own::write_account_in(opened, &space)
+        .await
+        .map_err(|e| CoordinationError::Database {
+            message: e.to_string(),
+        })?;
+    // The coordination's factory space, on this device, right after the space (RFC 0013, "The
+    // factory space", **Creating it.**).
+    factory::space::create(opened, &space)
         .await
         .map_err(|e| CoordinationError::Database {
             message: e.to_string(),

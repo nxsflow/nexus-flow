@@ -48,6 +48,7 @@ use crate::space_kind::WrongSpace;
 use crate::write::WriteError;
 
 pub(crate) mod ad_hoc;
+pub(crate) mod factory;
 pub(crate) mod own;
 mod owner;
 mod pair;
