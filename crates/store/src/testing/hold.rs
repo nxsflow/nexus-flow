@@ -1,11 +1,11 @@
 //! A hold in front of a test relay (NXS-621): a loopback TCP pipe that passes everything the relay
 //! sends at once, and holds each request a member sends about a space other than the ones it is
-//! told to pass, such as its request for that space's keys, while it passes the member's other
-//! messages. A member that the relay named such a space to then keeps joining it: it never learns
-//! the key that opens the space's genesis. The account space is one the SDK never names to the
-//! app once it opened (NoCentralDB RFC 0010, "The account space"), so a test holds it by naming
-//! the spaces it passes. Releasing the hold sends what it held, in order, and passes everything
-//! from then on.
+//! told to pass, or only those about the spaces it is told to hold (NXS-627), such as its request
+//! for that space's keys, while it passes the member's other messages. A member that the relay
+//! named such a space to then keeps joining it: it never learns the key that opens the space's
+//! genesis. The account space is one the SDK never names to the app once it opened (NoCentralDB
+//! RFC 0010, "The account space"), so a test holds it by naming the spaces it passes. Releasing the
+//! hold sends what it held, in order, and passes everything from then on.
 //!
 //! A member sends each message as one masked WebSocket text frame, the message's CBOR as base64,
 //! and a request about a space carries the space's id as the bytes at key 3 (NoCentralDB RFC
@@ -28,10 +28,28 @@ struct Held {
     space: [u8; 16],
 }
 
-/// The spaces whose requests pass while the hold is on, and what it holds.
+/// Which requests about a space the hold holds while it is on.
+enum Rule {
+    /// Every request about a space but these.
+    AllBut(Vec<[u8; 16]>),
+    /// Only the requests about these spaces.
+    Only(Vec<[u8; 16]>),
+}
+
+impl Rule {
+    /// Whether a request about `space` is held.
+    fn holds(&self, space: &[u8; 16]) -> bool {
+        match self {
+            Rule::AllBut(passing) => !passing.contains(space),
+            Rule::Only(held) => held.contains(space),
+        }
+    }
+}
+
+/// What the hold holds while it is on, and what it holds.
 #[derive(Default)]
 struct State {
-    passing: Option<Vec<[u8; 16]>>,
+    rule: Option<Rule>,
     held: Vec<Held>,
 }
 
@@ -79,13 +97,20 @@ impl Hold {
     /// Holds every request a member sends from now on about a space other than `passing`.
     pub fn hold_all_but(&self, passing: &[SpaceId]) {
         let passing = passing.iter().map(bytes).collect();
-        self.shared.state.lock().unwrap().passing = Some(passing);
+        self.shared.state.lock().unwrap().rule = Some(Rule::AllBut(passing));
+    }
+
+    /// Holds every request a member sends from now on about one of `held`, and passes the rest
+    /// (NXS-627).
+    pub fn hold_only(&self, held: &[SpaceId]) {
+        let held = held.iter().map(bytes).collect();
+        self.shared.state.lock().unwrap().rule = Some(Rule::Only(held));
     }
 
     /// Sends what the hold held, in order, and passes every message from now on.
     pub fn release(&self) {
         let mut state = self.shared.state.lock().unwrap();
-        state.passing = None;
+        state.rule = None;
         for held in state.held.drain(..) {
             let _ = held.to.lock().unwrap().write_all(&held.frame);
         }
@@ -147,8 +172,8 @@ fn pipe(client: TcpStream, upstream: SocketAddr, shared: Arc<Shared>) -> io::Res
         };
         let mut state = shared.state.lock().unwrap();
         let space = text.as_deref().and_then(space_of);
-        let held = |passing: &Vec<[u8; 16]>| space.filter(|s| !passing.contains(s));
-        if let Some(space) = state.passing.as_ref().and_then(held) {
+        let held = |rule: &Rule| space.filter(|s| rule.holds(s));
+        if let Some(space) = state.rule.as_ref().and_then(held) {
             state.held.push(Held {
                 to: Arc::clone(&to_server),
                 frame,

@@ -121,6 +121,29 @@ impl Waiting {
         }
     }
 
+    /// Whether the database lists `space` as open, not joining, within `timeout`: once paired, it
+    /// syncs the spaces the pairing added it to.
+    pub fn lists_within(&self, space: crate::id::SpaceId, timeout: Duration) -> bool {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime for the wait");
+        runtime.block_on(async {
+            self._db.sync().resume().await;
+            let until = Instant::now() + timeout;
+            loop {
+                let spaces = self._db.spaces().list().await.unwrap_or_default();
+                if spaces.iter().any(|s| s.id == space.0 && !s.joining) {
+                    return true;
+                }
+                if Instant::now() >= until {
+                    return false;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+    }
+
     /// The waiting database's invitation, which the device of the account pairs.
     pub fn invitation(&self) -> &str {
         &self.invitation
