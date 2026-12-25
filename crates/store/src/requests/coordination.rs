@@ -1,6 +1,7 @@
 //! Creating, joining and leaving the coordination space from a checkout (RFC 0009, "Creating
 //! it", "Repositories in the space"): each checks the file's edit and the name first, writes the
-//! repository record, then `nexus-flow.toml`. A create also writes the creating device's own
+//! repository record and the repository space's `spaceCoordination` record (RFC 0013), then
+//! `nexus-flow.toml`. A create also writes the creating device's own
 //! `spaceMember` record in the new space, with role `owner`, and creates the coordination's
 //! factory space (RFC 0013), before the repository record.
 
@@ -12,6 +13,7 @@ use crate::members;
 use crate::open::InitError;
 use crate::opened::Opened;
 use crate::repo_root::RepoRoot;
+use crate::space_coordination;
 use crate::space_kind::SpaceKind;
 use crate::space_marker;
 
@@ -77,6 +79,7 @@ pub async fn create(
             message: e.to_string(),
         })?;
     repositories::upsert(opened, &space, &[], &own, &name).await?;
+    space_coordination::write_joined(opened, &space).await?;
     if let Some(edit) = plan_join(&root, space)? {
         edit.apply()?;
     }
@@ -133,6 +136,10 @@ pub async fn join(
         }
     }
     let mut written = repositories::upsert(opened, &space, &mine, &own, &name).await?;
+    if space_coordination::read(opened).await? != Some(space) {
+        space_coordination::write_joined(opened, &space).await?;
+        written = true;
+    }
     if let Some(edit) = edit {
         edit.apply()?;
         written = true;
@@ -167,6 +174,7 @@ pub async fn leave(opened: &mut Opened) -> Result<Coordination, CoordinationErro
         .filter(|r| r.repository.space == own)
         .collect();
     repositories::set_left(opened, &space, &mine).await?;
+    space_coordination::write_left(opened, &space).await?;
     edit.apply()?;
     opened.close(&space);
     Ok(Coordination {
