@@ -668,9 +668,10 @@ fn a_declined_sessions_ad_hoc_space_is_taken_by_the_next_sessions_accept() {
     accepted.outcome().expect("the second session was paired");
 
     assert_eq!(
-        answered.spaces.last(),
+        answered.spaces.get(1),
         Some(&left[0]),
-        "the accept took the ad-hoc space the declined request left: {answered:?}"
+        "the accept took the ad-hoc space the declined request left, after the repository space \
+         and before its factory space: {answered:?}"
     );
     assert_eq!(
         block_on(memory::spaces(&opened)).unwrap(),
