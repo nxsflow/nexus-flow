@@ -25,8 +25,10 @@ use std::fmt;
 
 use crate::model::Module;
 
-/// The kinds of space nexus-flow writes into.
+/// The kinds of space nexus-flow writes into. A crate outside the store matches it with a
+/// wildcard arm: a new kind is no breaking change of the facade, which re-exports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum SpaceKind {
     /// A repository's own space, which `nexus-flow.toml` names as `[space] repository`.
     Repository,
