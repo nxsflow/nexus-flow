@@ -15,9 +15,14 @@
 //! `sign-in.keys`, asks the backend for the person's account identity, records the stage and
 //! `signed_in_until` in the session's `member.toml`, sets the session's relay to the stage's, and
 //! prints `{stage, session, state: "signed_in", signed_in_until, account_identity}`. The broker's
-//! `access_denied` is `sign_in_denied`, `expired_token`, a code that ended by the session's clock
-//! or no code at all `sign_in_expired`, and `invalid_grant` `forbidden`; a `--timeout` that runs
-//! out is `timeout` and keeps the code. `nxs sync --status` as the session reports
+//! `access_denied` is `sign_in_denied`, unless its `error_description` is central-infra's
+//! "account is not a member of the group required by the client", which is `forbidden` for a
+//! person who is not a member of manufakt.io (CEN-119; NXS-629); `expired_token`, a code that
+//! ended by the session's clock or no code at all is `sign_in_expired`, and so is an
+//! `invalid_grant` that comes at the code's end or within a few seconds of it, since today's
+//! broker answers an expired code so; an `invalid_grant` before that is `forbidden`, the broker
+//! refusing the code, without naming membership. A `--timeout` that runs out is `timeout` and
+//! keeps the code. `nxs sync --status` as the session reports
 //! `signed_in_until`.
 //!
 //! The broker and the backend are fakes (`common/manufaktio.rs`). The commands that run as the
@@ -321,12 +326,16 @@ fn wait_without_a_code_is_sign_in_expired() {
         .is_empty());
 }
 
+/// central-infra's `error_description` for a person without `manufaktio:member` (CEN-119).
+const NOT_A_MEMBER: &str =
+    "access_denied|account is not a member of the group required by the client";
+
 #[test]
 fn wait_reports_a_person_who_is_not_a_member_of_manufaktio_as_forbidden() {
     let _env = env();
     let s = Setup::new("sign-in-wait-forbidden");
     ok(&s.session(&["sign-in", "--device"]));
-    s.fake.state.lock().unwrap().device_answers = ["invalid_grant"].into();
+    s.fake.state.lock().unwrap().device_answers = [NOT_A_MEMBER].into();
 
     let err = error(&s.session(&["sign-in", "--device", "--wait"]));
 
@@ -335,6 +344,66 @@ fn wait_reports_a_person_who_is_not_a_member_of_manufaktio_as_forbidden() {
         err["msg"].as_str().unwrap().contains("manufaktio:member"),
         "{err}"
     );
+    assert!(!s.sign_in_keys().exists());
+}
+
+#[test]
+fn wait_reports_any_other_access_denied_as_a_cancelled_sign_in() {
+    let _env = env();
+    let s = Setup::new("sign-in-wait-aborted");
+    ok(&s.session(&["sign-in", "--device"]));
+    s.fake.state.lock().unwrap().device_answers =
+        ["access_denied|End-User aborted interaction"].into();
+
+    let err = error(&s.session(&["sign-in", "--device", "--wait"]));
+
+    assert_eq!(err["kind"], "sign_in_denied");
+    assert!(!err["msg"].as_str().unwrap().contains("member"), "{err}");
+}
+
+#[test]
+fn wait_reports_an_invalid_grant_at_the_codes_end_as_sign_in_expired() {
+    let _env = env();
+    let s = Setup::new("sign-in-wait-invalid-at-end");
+    s.fake.state.lock().unwrap().device_expires_in = 10;
+    ok(&s.session(&["sign-in", "--device"]));
+    s.fake.state.lock().unwrap().device_answers = ["authorization_pending", "invalid_grant"].into();
+
+    let err = error(&s.session(&["sign-in", "--device", "--wait"]));
+
+    assert_eq!(err["kind"], "sign_in_expired");
+    assert!(!err["msg"].as_str().unwrap().contains("member"), "{err}");
+    assert!(!s.sign_in_keys().exists());
+}
+
+#[test]
+fn wait_reports_an_invalid_grant_seconds_before_the_codes_end_as_sign_in_expired() {
+    let _env = env();
+    let s = Setup::new("sign-in-wait-invalid-near-end");
+    s.fake.state.lock().unwrap().device_expires_in = 12;
+    ok(&s.session(&["sign-in", "--device"]));
+    s.fake.state.lock().unwrap().device_answers = ["authorization_pending", "invalid_grant"].into();
+
+    let err = error(&s.session(&["sign-in", "--device", "--wait"]));
+
+    assert_eq!(err["kind"], "sign_in_expired");
+    assert_eq!(s.host.slept(), vec![5, 5]);
+}
+
+#[test]
+fn wait_reports_an_invalid_grant_well_before_the_codes_end_as_a_refused_code() {
+    let _env = env();
+    let s = Setup::new("sign-in-wait-invalid-early");
+    ok(&s.session(&["sign-in", "--device"]));
+    s.fake.state.lock().unwrap().device_answers = ["invalid_grant"].into();
+
+    let err = error(&s.session(&["sign-in", "--device", "--wait"]));
+
+    assert_eq!(err["kind"], "forbidden");
+    let msg = err["msg"].as_str().unwrap();
+    assert!(msg.contains("the broker refused the code"), "{err}");
+    assert!(!msg.contains("member"), "{err}");
+    assert!(!s.sign_in_keys().exists());
 }
 
 #[test]
