@@ -44,7 +44,7 @@ use nocentraldb::{
 
 use crate::id::SpaceId;
 use crate::opened::Opened;
-use crate::space_kind::WrongSpace;
+use crate::space_kind::{SpaceKind, WrongSpace};
 use crate::write::WriteError;
 
 pub(crate) mod ad_hoc;
@@ -346,11 +346,15 @@ pub async fn add(
     role_file::role_file(opened.checkout().map(|c| c.path.as_path()), role)?;
     let ticket = ticket.map(str::parse::<TicketRef>).transpose()?;
     let named = tag.map(parse_tag).transpose()?;
-    let targets = targets(opened, role)?;
-    for (_, space, _) in &targets {
-        admin(space).await?;
+    let targets = targets(opened, role).await?;
+    for target in &targets {
+        admin(&target.space).await?;
     }
-    let taken = Taken::read(opened.db(), targets.iter().map(|(_, space, _)| *space)).await?;
+    let taken = Taken::read(
+        opened.db(),
+        targets.iter().filter(|t| t.open).map(|t| &t.space),
+    )
+    .await?;
     match named {
         Some(tag) => taken.check(tag)?,
         None => taken.any_free()?,
@@ -360,7 +364,13 @@ pub async fn add(
     // is written; one a coordination admin already added there keeps that membership and gets its
     // record.
     let mut added: Option<(MemberId, Tag)> = None;
-    for (id, space, space_role) in &targets {
+    for Target {
+        id,
+        space,
+        role: space_role,
+        open,
+    } in &targets
+    {
         let before = ids(space).await?;
         let options = AddMember {
             role: space_role.sdk(),
@@ -380,7 +390,11 @@ pub async fn add(
             }
             (Err(e), _) => return Err(e.into()),
         };
-        record::write(opened, id, space, member, role, ticket.as_ref(), Some(&tag)).await?;
+        if *open {
+            record::write(opened, id, space, member, role, ticket.as_ref(), Some(&tag)).await?;
+        } else {
+            record::write_held(opened, space, member, role, ticket.as_ref(), None).await?;
+        }
         added = Some((member, tag));
     }
     let (member, tag) = added.expect("the repository space is always a target");
@@ -396,8 +410,7 @@ pub async fn add(
         )
         .await?;
     }
-    let (_, repository, _) = &targets[0];
-    listed(opened.db(), repository, member).await
+    listed(opened.db(), &targets[0].space, member).await
 }
 
 /// The fingerprint of `invitation`'s account, when `given` names it. The two are compared
@@ -575,13 +588,21 @@ pub(crate) fn parse_tag(text: &str) -> Result<Tag, MemberError> {
     })
 }
 
-/// The spaces `role` belongs in, among the open ones, each with the role it gets there: the
-/// repository space first, as `Opened` holds it. A space it belongs in that is not held is
-/// refused.
-fn targets<'a>(
-    opened: &'a Opened,
-    role: &str,
-) -> Result<Vec<(SpaceId, &'a Space, SpaceRole)>, MemberError> {
+/// A space a member is added to, with the role it gets there.
+pub(crate) struct Target {
+    pub(crate) id: SpaceId,
+    pub(crate) space: Space,
+    pub(crate) role: SpaceRole,
+    /// Whether it is one of the open spaces, whose writes take its configured kind. A factory
+    /// space is not: it is held, and its record carries no tag.
+    pub(crate) open: bool,
+}
+
+/// The spaces `role` belongs in, each with the role it gets there: among the open ones, the
+/// repository space first, as `Opened` holds it, then the factory spaces those open spaces name
+/// (RFC 0013, "Members and roles in the factory space"). A space it belongs in that is not held is
+/// refused; an open space that names no factory space adds none.
+pub(crate) async fn targets(opened: &Opened, role: &str) -> Result<Vec<Target>, MemberError> {
     let mut targets = Vec::new();
     for (id, space) in opened.spaces() {
         let Some(kind) = opened.kind(id) else {
@@ -591,8 +612,21 @@ fn targets<'a>(
             continue;
         };
         match space {
-            Some(space) => targets.push((*id, space, space_role)),
+            Some(space) => targets.push(Target {
+                id: *id,
+                space: space.clone(),
+                role: space_role,
+                open: true,
+            }),
             None => return Err(MemberError::NotHeld { space: *id }),
+        }
+    }
+    for (id, space) in opened.spaces() {
+        let (Some(kind), Some(space)) = (opened.kind(id), space) else {
+            continue;
+        };
+        if let Some(target) = factory_target(opened, space, kind, role).await? {
+            targets.push(target);
         }
     }
     if targets.is_empty() {
@@ -605,6 +639,32 @@ fn targets<'a>(
         });
     }
     Ok(targets)
+}
+
+/// The factory space the held space `space`, of kind `kind`, names, with the role `role` gets
+/// there; `None` when `role` gets none, or `space` names no factory space. One the database does
+/// not hold is refused.
+pub(crate) async fn factory_target(
+    opened: &Opened,
+    space: &Space,
+    kind: SpaceKind,
+    role: &str,
+) -> Result<Option<Target>, MemberError> {
+    let Some(factory_role) = factory_role(role, kind) else {
+        return Ok(None);
+    };
+    let Some(factory) = crate::factory::record::read_held(opened, space).await? else {
+        return Ok(None);
+    };
+    let Some(held) = opened.copy(&factory).await? else {
+        return Err(MemberError::NotHeld { space: factory });
+    };
+    Ok(Some(Target {
+        id: factory,
+        space: held,
+        role: factory_role,
+        open: false,
+    }))
 }
 
 /// Refuses unless this database's member is an admin of `space`.
