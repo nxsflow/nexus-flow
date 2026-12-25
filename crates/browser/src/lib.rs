@@ -592,7 +592,8 @@ pub fn accept_spaces(
 }
 
 /// What `engine.addSession` resolves with (RFC 0012): the session's member id, and the spaces it
-/// joined, the repository space first, then pm's ad-hoc space.
+/// joined, the repository space first, then pm's ad-hoc space, then the repository's factory space,
+/// where pm reads its rules (RFC 0013).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddedSession {

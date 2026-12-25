@@ -74,6 +74,7 @@ use nexus_flow_store::decisions::{
 };
 use nexus_flow_store::device::{Admission, RelayUrl, SettingsError, SignIn};
 use nexus_flow_store::device_join::DeviceJoinError;
+use nexus_flow_store::factory;
 use nexus_flow_store::genesis_text::{self, GenesisTextError};
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
@@ -972,12 +973,20 @@ impl Engine {
     /// state. With `timeout`, a wait that outlasts it fails with what is still behind. Without a
     /// relay it fails at once: there is nothing to sync with.
     ///
-    /// On an engine with a checkout, once nothing is behind, it runs the step from git into the
+    /// Once nothing is behind, a device that administers an open repository or coordination space
+    /// without a factory space creates one and waits again. On an engine with a checkout, it then
+    /// runs the step from git into the
     /// space that `nxs genesis copy` runs (RFC 0004, "When it is written"), so it merges onto the
     /// newest body it can see, and waits again for what the step wrote; the status carries the
     /// step's report, or its error, which fails no sync.
     pub async fn sync(&mut self, timeout: Option<Duration>) -> Result<SyncStatus, Error> {
         let mut status = sync::wait(&mut self.opened, timeout).await?;
+        // An admin device gives an open space created before factory spaces existed its factory
+        // space (RFC 0013, "The factory space", **Creating it.**); a failure fails no sync, and a
+        // later sync tries again.
+        if factory::space::ensure(&self.opened).await.unwrap_or(0) > 0 {
+            status = sync::wait(&mut self.opened, timeout).await?;
+        }
         if self.opened.checkout().is_none() {
             return Ok(status);
         }

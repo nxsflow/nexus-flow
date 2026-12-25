@@ -8,7 +8,19 @@ mod common;
 use std::fs;
 
 use common::{block_on, options, scratch};
-use nexus_flow_facade::{init_with, Engine, NewTicket, Own};
+use nexus_flow_facade::{init_with, Engine, NewTicket, Options, Own};
+use nexus_flow_store::factory::record;
+use nexus_flow_store::id::SpaceId;
+use nexus_flow_store::opened;
+use nexus_flow_store::testing::factory::write_config;
+
+/// The factory space of the repository at `repo`, from its `spaceFactory` record.
+fn factory_of(repo: &std::path::Path, setup: &Options) -> SpaceId {
+    let opened = block_on(opened::repository(repo, &setup.data, setup.keys.clone())).unwrap();
+    block_on(record::read(&opened))
+        .unwrap()
+        .expect("the repository space names its factory space")
+}
 
 #[test]
 fn a_device_without_a_database_is_fresh_and_reading_creates_none() {
@@ -32,6 +44,33 @@ fn a_space_only_init_wrote_is_fresh() {
 
     assert_eq!(own, Own::Fresh);
     assert_eq!(own.as_str(), "fresh");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_factory_space_that_holds_more_than_init_wrote_is_kept() {
+    let base = scratch("space-move-factory");
+    let repo = base.join("repo");
+    let setup = options(&base.join("data"));
+    block_on(init_with(&repo, setup.clone())).unwrap();
+    let factory = factory_of(&repo, &setup);
+    let opened = block_on(opened::space(
+        factory,
+        None,
+        &setup.data,
+        setup.keys.clone(),
+    ))
+    .unwrap();
+    block_on(write_config(&opened, &factory));
+    drop(opened);
+
+    let own = block_on(Engine::device_own_with(&repo, setup)).unwrap();
+
+    assert_eq!(
+        own,
+        Own::Kept,
+        "a rule written into the factory space keeps it"
+    );
     fs::remove_dir_all(&base).unwrap();
 }
 
@@ -93,6 +132,25 @@ fn the_moved_space_is_created_again_and_named_in_nexus_flow_toml() {
     let members = block_on(engine.members()).unwrap();
     assert_eq!(members.len(), 1, "{members:?}");
     assert_eq!(members[0].role.as_deref(), Some("owner"), "{members:?}");
+    drop(engine);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn the_moved_space_gets_a_factory_space_of_its_own() {
+    let base = scratch("space-move-move-factory");
+    let repo = base.join("repo");
+    let setup = options(&base.join("data"));
+    block_on(init_with(&repo, setup.clone())).unwrap();
+    let before = factory_of(&repo, &setup);
+
+    block_on(Engine::device_move_space_with(&repo, setup.clone())).unwrap();
+
+    assert_ne!(
+        factory_of(&repo, &setup),
+        before,
+        "the move creates the factory space again with the repository space, as nxs init does"
+    );
     fs::remove_dir_all(&base).unwrap();
 }
 

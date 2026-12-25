@@ -1,6 +1,6 @@
 //! A session's role names a role file (RFC 0006, "The factory's files"): the role `coder` is the
 //! file `factory/roles/coder.md` of the working tree. The frame's own roles (RFC 0001, "The role
-//! record") name no file. A role's name matches `^[a-z][a-z0-9-]{0,62}$`, so it never reaches
+//! record"; `ci`, RFC 0013, "Members and roles in the factory space") name no file. A role's name matches `^[a-z][a-z0-9-]{0,62}$`, so it never reaches
 //! outside `factory/roles/`.
 
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use super::MemberError;
 
 /// The roles of the frame itself, which name no role file.
-const FRAME_ROLES: [&str; 4] = ["owner", "developer", "app", "migration"];
+const FRAME_ROLES: [&str; 5] = ["owner", "developer", "app", "migration", "ci"];
 
 /// Whether `role` is a role of the frame itself, which names no role file.
 pub(super) fn is_frame_role(role: &str) -> bool {

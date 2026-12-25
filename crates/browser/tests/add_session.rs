@@ -202,7 +202,7 @@ fn the_session_joins_the_repository_space_as_admin_and_its_ad_hoc_space_as_reade
     drop(engine);
 
     assert_eq!(added.member_id, session.member(), "the request named it so");
-    assert_eq!(added.spaces.len(), 2, "{:?}", added.spaces);
+    assert_eq!(added.spaces.len(), 3, "{:?}", added.spaces);
     assert_eq!(
         added.spaces[0],
         repository.to_string(),
@@ -210,6 +210,21 @@ fn the_session_joins_the_repository_space_as_admin_and_its_ad_hoc_space_as_reade
     );
     let ad_hoc: SpaceId = added.spaces[1].parse().unwrap();
     assert!(!before.contains(&ad_hoc), "pm's ad-hoc space is new");
+    let factory: SpaceId = added.spaces[2].parse().unwrap();
+    assert!(
+        before.contains(&factory),
+        "the repository's factory space, which nxs init made, last"
+    );
+    let in_factory = device
+        .record(factory, &added.member_id)
+        .expect("the session's record in the repository's factory space");
+    assert_eq!(in_factory.role.as_deref(), Some("pm"), "{in_factory:?}");
+    assert_eq!(in_factory.tag, None, "no tag in a factory space");
+    assert_eq!(
+        in_factory.access.as_deref(),
+        Some("reader"),
+        "a reader of the factory space"
+    );
     let in_repository = device
         .record(repository, &added.member_id)
         .expect("the session's record in the repository space");

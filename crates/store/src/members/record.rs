@@ -134,20 +134,10 @@ pub(crate) async fn write_added(
     space: &Space,
     member: MemberId,
     role: &str,
-    tag: &Tag,
+    tag: Option<&Tag>,
     added: &Added,
 ) -> Result<(), MemberError> {
-    write_to(
-        opened,
-        id,
-        space,
-        member,
-        role,
-        None,
-        Some(tag),
-        Some(added),
-    )
-    .await
+    write_to(opened, id, space, member, role, None, tag, Some(added)).await
 }
 
 /// [`write`] into the open space `id`, or with `None` into the held space `space`; with `added`,

@@ -7,10 +7,12 @@
 //! - [`own`] says whether every space of the device's own account is fresh (`own=fresh` in the
 //!   connect URL) or one holds more (`own=kept`). A space is fresh when the device is its only
 //!   member, no relay can have confirmed a change of it, and it holds only what `nxs init` wrote:
-//!   its kind marker and the device's own `owner` record. The connect page and `nxs` both go by
+//!   its kind marker, the device's own `owner` record, its origin and the record of its factory
+//!   space; the factory space `nxs init` created with it must be as fresh (RFC 0013). The connect page and `nxs` both go by
 //!   it, and `nxs` asks it again before it moves anything.
 //! - [`move_into_account`] runs once the device was paired beside its old account (`device-<n>/`):
-//!   it creates the repository space again under the person's account, as `nxs init` does, and
+//!   it creates the repository space again under the person's account, as `nxs init` does, with
+//!   a factory space of its own, and
 //!   writes the new id into `nexus-flow.toml` in place of the old one. NoCentralDB adds the
 //!   account's other devices once the device syncs, and `crate::device_join::write_account_records`
 //!   writes their records then. The old database stays on the device,
@@ -24,6 +26,7 @@ use nocentraldb::{Db, Space};
 use crate::config::Config;
 use crate::data_dir::DataDir;
 use crate::device::DeviceSettings;
+use crate::factory;
 use crate::id::SpaceId;
 use crate::member_select::RunAs;
 use crate::members;
@@ -93,15 +96,25 @@ pub async fn own(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<Own, In
         Err(RootError::NotFound { .. }) => return Ok(Own::Kept),
         Err(e) => return Err(e.into()),
     };
-    if spaces.len() != 1 || spaces[0].0.to_string() != repository {
+    let Some(named) = spaces.iter().find(|s| s.0.to_string() == repository) else {
+        return Ok(Own::Kept);
+    };
+    let held = db.spaces().get(named.0).await?;
+    // `nxs init` creates the repository's factory space with it (RFC 0013).
+    let expected = factory::record::with_factory(&db, &held).await?;
+    let mut listed = spaces.clone();
+    listed.sort();
+    if listed != expected {
         return Ok(Own::Kept);
     }
     if !never_synced(data)? {
         return Ok(Own::Kept);
     }
-    let space = db.spaces().get(spaces[0].0).await?;
-    if !space.status().current().only_member || !only_init(&db, &space).await? {
-        return Ok(Own::Kept);
+    for id in expected {
+        let space = db.spaces().get(id.0).await?;
+        if !space.status().current().only_member || !only_init(&db, &space).await? {
+            return Ok(Own::Kept);
+        }
     }
     Ok(Own::Fresh)
 }
@@ -118,7 +131,7 @@ fn never_synced(data: &DataDir) -> Result<bool, InitError> {
 }
 
 /// Whether `space` holds only what `nxs init` wrote: one kind marker, the record of its one
-/// member and at most one repository's origin, and nothing in any other collection of the model that an index lists whole. The
+/// member, at most one repository's origin and at most one `spaceFactory` record, and nothing in any other collection of the model that an index lists whole. The
 /// collections no index lists whole hold records that hang from one that does, such as a ticket's
 /// notes, work and references, a decision's subjects and topics and a status note's items, or
 /// live in the coordination space, as goals and requests do.
@@ -126,10 +139,23 @@ async fn only_init(db: &Db, space: &Space) -> Result<bool, InitError> {
     for (collection, indexes) in indexes() {
         let held = objects(db, space, &collection, &indexes).await?;
         let allowed = match collection.as_str() {
-            space_marker::COLLECTION | members::record::COLLECTION | origin::COLLECTION => 1,
+            space_marker::COLLECTION
+            | members::record::COLLECTION
+            | origin::COLLECTION
+            | factory::record::COLLECTION => 1,
             _ => 0,
         };
         if held > allowed {
+            return Ok(false);
+        }
+    }
+    // A factory text is found by its part alone, one of a fixed few (RFC 0013).
+    for part in factory::guard::PARTS {
+        let query = db
+            .index(factory::guard::TEXT, "byPart")?
+            .equal([*part])
+            .take(1);
+        if !space.find(query).await?.items.is_empty() {
             return Ok(false);
         }
     }
@@ -184,7 +210,8 @@ fn indexes() -> Vec<(String, Vec<String>)> {
 
 /// Creates the repository space of the repository at or above `dir` again, in the device's
 /// database as it is now, the one paired into the person's account, in the same way `nxs init`
-/// does: its kind marker, the device's `owner` record and the repository's origin. Then writes the new id into
+/// does: its kind marker, the device's `owner` record, the repository's origin and its factory
+/// space. Then writes the new id into
 /// `nexus-flow.toml` in place of the old one.
 pub async fn move_into_account(
     dir: &Path,
@@ -203,6 +230,11 @@ pub async fn move_into_account(
     members::write_owner(&opened, &id).await.map_err(database)?;
     origin::write_at_init(&opened, &id, root.path()).await?;
     crate::space::write_account(&opened, &id).await?;
+    factory::space::create(&opened, &id)
+        .await
+        .map_err(|e| InitError::Database {
+            message: e.to_string(),
+        })?;
     let new = id.0.to_string();
     Config::write_repository(&root, &old, &new)?;
     let name = root

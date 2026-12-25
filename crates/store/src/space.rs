@@ -17,6 +17,7 @@ use std::path::Path;
 
 use crate::config::Config;
 use crate::data_dir::DataDir;
+use crate::factory;
 use crate::id::SpaceId;
 use crate::member_select::RunAs;
 use crate::members;
@@ -140,6 +141,11 @@ pub async fn init(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<InitRe
                 })?;
             origin::write_at_init(&opened, &id, root.path()).await?;
             write_account(&opened, &id).await?;
+            factory::space::create(&opened, &id)
+                .await
+                .map_err(|e| InitError::Database {
+                    message: e.to_string(),
+                })?;
             let space = space.id().to_string();
             Config::new(&space).write_new(root.path())?;
             (space, true)
