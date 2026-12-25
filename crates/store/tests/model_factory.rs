@@ -2,7 +2,8 @@
 //! "The factory texts", "Changing a rule", "How a role session reads its rules" and "The
 //! coordination join lives in the spaces"): each holds the fields the RFC names, with the indexes
 //! that find a part, a role, a proposal, a part's changes, a target's copies, a space's factory
-//! space and its coordination; the kind marker names `factory`; and GENESIS gains `version`.
+//! space and its coordination; every role and every change of a factory space is listed whole as
+//! well; the kind marker names `factory`; and GENESIS gains `version`.
 
 mod common;
 
@@ -205,6 +206,36 @@ fn genesis_holds_a_version() {
         ],
         Vec::new(),
         "byCreatedAt",
+        &[],
+    );
+}
+
+#[test]
+fn every_role_and_every_change_of_a_factory_space_is_listed_without_its_name() {
+    holds(
+        "factoryRole",
+        &[
+            ("name", "coder"),
+            ("version", "0123456789abcdef"),
+            ("createdAt", "2026-12-25T10:00:00Z"),
+        ],
+        vec![("body", RichText::from_markdown("# Role: coder\n"))],
+        "byCreatedAt",
+        &[],
+    );
+    holds(
+        "factoryChange",
+        &[
+            ("target", "role:coder"),
+            ("version", "0123456789abcdef"),
+            ("diff", ""),
+            ("why", "Because."),
+            ("source", "person"),
+            ("by", "9b2d"),
+            ("at", "2026-12-25T10:00:00Z"),
+        ],
+        Vec::new(),
+        "byAt",
         &[],
     );
 }
