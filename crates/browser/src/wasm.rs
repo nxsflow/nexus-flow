@@ -101,9 +101,10 @@
 //! `openForPairing(name)` (NXS-535; RFC 0012, "What the browser package builds") opens the
 //! database `name` on OPFS as `openPersistent` does, but for pairing: a name not opened before
 //! draws a member key and holds no account, so `identity()` is `null` until a device of the
-//! person's account paired it. A pairing database opened before is reopened as it is (NXS-586),
-//! with the same member, still waiting or with the account it was paired into, and
-//! `openPersistent(name)` reopens it the same way. Its invitation is there from the open. `waitForPairing({ identity, relayUrl, relayToken })` tells
+//! person's account paired it. A pairing database a device of the account paired is reopened as
+//! it is (NXS-586); one an earlier load left waiting is deleted and made new (NXS-608), since that
+//! load's request can no longer be withdrawn. `openPersistent(name)` reopens either as it is. Its
+//! invitation is there from the open. `waitForPairing({ identity, relayUrl, relayToken })` tells
 //! the relay that the database waits for an answer from the account `identity`, 64 hex digits,
 //! taking the relay as `sync` does, and resolves with the wait: `wait.invitation` is the
 //! invitation to hand to the device that pairs it, `wait.until` when the relay lets it lapse (10
@@ -157,7 +158,8 @@ mod recovery;
 mod session;
 
 use crate::{
-    database_kind, failure, other, read_of, relay_url, spaces, Board, Failure, Held, Turns,
+    database_kind, failure, other, read_of, relay_url, replaced_at_open, spaces, Board, Failure,
+    Held, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -579,12 +581,23 @@ pub async fn open_persistent(name: String) -> Result<BrowserEngine, JsValue> {
 /// Opens the database `name` in this browser for pairing (NXS-535): on OPFS, with its keys in
 /// IndexedDB, as `openPersistent` does. Under a name not opened before it makes a new database,
 /// which draws a member key and holds no account until a device of the person's account paired
-/// it. A pairing database opened before is reopened as it is (NXS-586): the same member, still
-/// waiting or with the account it was paired into; `openPersistent(name)` reopens it the same way
-/// (NXS-579). A database that created or recovered its account rejects with `not-for-pairing`,
-/// and nothing in it changes. One tab of the origin at a time.
+/// it. A database an earlier load left waiting to be paired is deleted first, and a new one made
+/// in its place (NXS-608; RFC 0012, "manufakt.io's constraints for the page", point 3): that load's
+/// request cannot be withdrawn any more and stays listed on the account's devices until it
+/// lapses, at most 10 minutes, and a new request needs a new member. A pairing database
+/// a device of the account paired is reopened as it is (NXS-586); `openPersistent(name)` reopens
+/// either kind as it is (NXS-579). A database that created or recovered its account rejects with
+/// `not-for-pairing`, and nothing in it changes. One tab of the origin at a time.
 #[wasm_bindgen(js_name = openForPairing)]
 pub async fn open_for_pairing(name: String) -> Result<BrowserEngine, JsValue> {
+    let held = Engine::browser_database(&name)
+        .await
+        .map_err(|e| rejected(failure(&e)))?;
+    if replaced_at_open(held) {
+        Engine::delete_browser_database(&name)
+            .await
+            .map_err(|e| rejected(failure(&e)))?;
+    }
     let id = next_id();
     let admission = move |identity| admission_of(id, identity);
     let engine = Engine::open_browser_for_pairing_with(&name, move || url_of(id), admission)
