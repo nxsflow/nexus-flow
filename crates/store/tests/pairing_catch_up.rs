@@ -5,8 +5,9 @@
 //! the pairing device folded it, and not at all once it closed. Both ways a device pairs another
 //! hold to it: through the relay with the scanned invitation (`memory_pairing::pair_through_relay`,
 //! the browser's `pairThroughRelay`), and by accepting a request by two typed words
-//! (`pairing_requests`, as `nxs member requests` does). A catch-up that does not end in time
-//! refuses the pairing, naming the spaces still behind.
+//! (`pairing_requests`, as `nxs member requests` does, and `memory_pairing::accept`, as the
+//! browser does). A catch-up that does not end in time refuses the pairing, naming the spaces
+//! still behind.
 //!
 //! A hold in front of the relay keeps the late space from the pairing device for a while
 //! (`testing::hold`).
@@ -246,33 +247,51 @@ fn a_pairing_through_the_relay_adds_the_new_device_to_a_space_not_synced_yet() {
 
 #[test]
 fn an_accepted_request_adds_the_new_device_to_a_space_not_synced_yet() {
-    // The browser challenges the request before the late space is made, and closes: the SDK keeps
-    // the challenge, and a challenge would wait for the hold. It accepts once it opened again.
-    let (account, (asking, words)) =
-        Account::with("pairing-catch-up-request", |browser, url, identity| {
-            let new_device = browser.with_file_name("new");
-            let asking = block_on(Asking::device(&new_device, url, identity));
-            let browser = self::browser(browser, url.to_owned());
-            let _following = on_runtime(memory_pairing::follow(&browser)).unwrap();
-            let incoming = on_runtime(first_request(&browser));
-            on_runtime(incoming.challenge()).unwrap();
-            let words = shown(&asking);
-            (asking, words)
-        });
-    let (hold, release) = account.hold();
-    {
-        let mut browser = browser(&account.browser, hold.url());
-        // A browser opens paused; following the mailbox resumes it, as nxs's database syncs.
-        let _following = on_runtime(memory_pairing::follow(&browser)).unwrap();
+    accepted_request("pairing-catch-up-request", |browser, [first, second]| {
         on_runtime(async {
-            let requests = pairing_requests::follow(&mut browser, WAIT).await.unwrap();
+            let requests = pairing_requests::follow(browser, WAIT).await.unwrap();
             let request = open_request(&requests).await;
-            let [first, second] = &words;
             requests
                 .accept(&request, [first.as_str(), second.as_str()])
                 .await
                 .unwrap();
         });
+    });
+}
+
+#[test]
+fn a_request_the_browser_accepts_adds_the_new_device_to_a_space_not_synced_yet() {
+    accepted_request("pairing-catch-up-browser", |browser, [first, second]| {
+        on_runtime(async {
+            let incoming = first_request(browser).await;
+            memory_pairing::accept(browser, &incoming, [first.as_str(), second.as_str()], &[])
+                .await
+                .unwrap();
+        });
+    });
+}
+
+/// A device's request, accepted by the browser with `accept` once it opened again behind the
+/// hold, adds the new device to both spaces. The browser challenges the request before the late
+/// space is made, and closes: the SDK keeps the challenge, and a challenge would wait for the
+/// hold.
+fn accepted_request(test: &str, accept: impl FnOnce(&mut Opened, [String; 2])) {
+    let (account, (asking, words)) = Account::with(test, |browser, url, identity| {
+        let new_device = browser.with_file_name("new");
+        let asking = block_on(Asking::device(&new_device, url, identity));
+        let browser = self::browser(browser, url.to_owned());
+        let _following = on_runtime(memory_pairing::follow(&browser)).unwrap();
+        let incoming = on_runtime(first_request(&browser));
+        on_runtime(incoming.challenge()).unwrap();
+        let words = shown(&asking);
+        (asking, words)
+    });
+    let (hold, release) = account.hold();
+    {
+        let mut browser = browser(&account.browser, hold.url());
+        // A browser opens paused; following the mailbox resumes it, as nxs's database syncs.
+        let _following = on_runtime(memory_pairing::follow(&browser)).unwrap();
+        accept(&mut browser, words);
         confirmed(&mut browser);
     }
     asking.outcome().unwrap();
