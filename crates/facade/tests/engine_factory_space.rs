@@ -26,7 +26,7 @@ fn an_older_space_gets_its_factory_space_at_the_admin_devices_sync() {
         SpaceKind::Repository,
     ))
     .unwrap();
-    Config::new(&older.to_string()).write_new(&repo).unwrap();
+    Config::new(older.to_string()).write_new(&repo).unwrap();
     let relay = block_on(Relay::allowing(&setup.data, setup.keys.clone()));
     let url: RelayUrl = relay.url().parse().unwrap();
     set_relay(&setup, &url).unwrap();

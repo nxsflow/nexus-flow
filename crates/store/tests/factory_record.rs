@@ -26,7 +26,7 @@ fn repository(test: &str) -> (PathBuf, Opened, SpaceId, [SpaceId; 2]) {
     let data = data_dir(&base.join("data"));
     let repo = base.join("repo");
     let space = block_on(space::create(&data, keys(&data), SpaceKind::Repository)).unwrap();
-    Config::new(&space.to_string()).write_new(&repo).unwrap();
+    Config::new(space.to_string()).write_new(&repo).unwrap();
     let factories =
         [(); 2].map(|()| block_on(space::create(&data, keys(&data), SpaceKind::Factory)).unwrap());
     let opened = block_on(opened::repository(&repo, &data, keys(&data))).unwrap();

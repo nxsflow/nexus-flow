@@ -86,7 +86,7 @@ fn create_coordination_creates_the_coordinations_factory_space() {
 /// no `spaceFactory` record.
 fn older_space(repo: &Path, data: &DataDir) -> SpaceId {
     let space = block_on(space::create(data, keys(data), SpaceKind::Repository)).unwrap();
-    Config::new(&space.to_string()).write_new(repo).unwrap();
+    Config::new(space.to_string()).write_new(repo).unwrap();
     space
 }
 
