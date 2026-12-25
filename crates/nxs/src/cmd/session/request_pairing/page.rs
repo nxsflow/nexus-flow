@@ -6,7 +6,11 @@
 //! member id, and a key drawn for this run (see [`link`](super::link)). A session that holds no
 //! sign-in yet first asks for a device code at the stage `--stage` names, else the one
 //! `nexus-flow.toml` names, else `prod`, as `nxs sign-in --device` does. The link and the `open` line carry its `user_code`, which the page
-//! confirms on the person's click, and a `signed_in` line follows once it is confirmed.
+//! confirms on the person's click, and a `signed_in` line follows once it is confirmed. A code that
+//! ends without a sign-in (it lapses, the person cancels it, or the broker refuses a person who is
+//! not a member of manufakt.io), a `--timeout` that runs out while it waits, and a key file that is
+//! lost fail as `nxs sign-in --device --wait` does, and say to run `nxs session request-pairing`
+//! again, with the `--stage` given (NXS-631).
 //!
 //! The session asks manufakt.io's backend with its bearer, every [`POLL`], for the account the
 //! page signed under that key (`sessionAccountApi.take({ id })`, `{ identity, sig }` or 404). It
@@ -162,6 +166,10 @@ pub fn run(
         kind: Kind::Io,
         msg: format!("the link's key: {e}"),
     })?;
+    let again = match &given {
+        Some(stage) => format!("nxs session request-pairing --stage {}", stage.name),
+        None => "nxs session request-pairing".to_owned(),
+    };
     let began = host.now();
     let mut until = began + timeout.map_or(WAIT, |t| Duration::from_secs(t).min(WAIT));
     let asked = if holds_sign_in(files)? {
@@ -202,8 +210,15 @@ pub fn run(
     );
     if asked.is_some() {
         let left = until.duration_since(host.now()).unwrap_or_default();
-        let signed_in =
-            sign_in_device::wait(Arc::clone(&host), options.clone(), Some(left.as_secs()))?;
+        let signed_in = sign_in_device::wait_for(
+            Arc::clone(&host),
+            options.clone(),
+            Some(left.as_secs()),
+            sign_in_device::Again {
+                code: &again,
+                wait: &again,
+            },
+        )?;
         write(
             out,
             &Line::SignedIn {

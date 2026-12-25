@@ -274,6 +274,13 @@ fn wait_reports_a_cancelled_sign_in_as_sign_in_denied_and_drops_the_code() {
     let err = error(&s.session(&["sign-in", "--device", "--wait"]));
 
     assert_eq!(err["kind"], "sign_in_denied");
+    assert!(
+        err["msg"]
+            .as_str()
+            .unwrap()
+            .contains("run nxs sign-in --device"),
+        "{err}"
+    );
     assert!(!s.sign_in_keys().exists());
     assert!(!s.member_toml().contains("manufaktio"));
 }
@@ -340,10 +347,9 @@ fn wait_reports_a_person_who_is_not_a_member_of_manufaktio_as_forbidden() {
     let err = error(&s.session(&["sign-in", "--device", "--wait"]));
 
     assert_eq!(err["kind"], "forbidden");
-    assert!(
-        err["msg"].as_str().unwrap().contains("manufaktio:member"),
-        "{err}"
-    );
+    let msg = err["msg"].as_str().unwrap();
+    assert!(msg.contains("manufaktio:member"), "{err}");
+    assert!(msg.contains("run nxs sign-in --device again"), "{err}");
     assert!(!s.sign_in_keys().exists());
 }
 
@@ -418,6 +424,13 @@ fn a_timeout_that_runs_out_keeps_the_code_for_the_next_wait() {
     let again = ok(&s.session(&["sign-in", "--device", "--wait"]));
 
     assert_eq!(err["kind"], "timeout");
+    assert!(
+        err["msg"]
+            .as_str()
+            .unwrap()
+            .ends_with("run nxs sign-in --device --wait again"),
+        "{err}"
+    );
     assert!(kept);
     assert_eq!(again["state"], "signed_in");
 }

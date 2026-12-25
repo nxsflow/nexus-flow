@@ -131,18 +131,17 @@ impl SessionSignIn {
         self.folder.join("sign-in.key")
     }
 
-    /// The key whose thumbprint is `jkt`, from `sign-in.key`; why the session must sign in
-    /// again when the file is missing, unreadable or holds another key.
+    /// The key whose thumbprint is `jkt`, from `sign-in.key`; why not, when the file is missing,
+    /// unreadable or holds another key, for the caller to add the command that signs in again.
     pub fn bound_key(&self, jkt: &str) -> Result<DpopKey, String> {
-        let again = "run nxs sign-in --device";
         let text = fs::read_to_string(self.key())
-            .map_err(|e| format!("the session's key sign-in.key cannot be read ({e}): {again}"))?;
+            .map_err(|e| format!("the session's key sign-in.key cannot be read ({e})"))?;
         let key = DpopKey::from_text(&text)
-            .map_err(|e| format!("the session's key sign-in.key is no key ({e}): {again}"))?;
+            .map_err(|e| format!("the session's key sign-in.key is no key ({e})"))?;
         if key.thumbprint() != jkt {
-            return Err(format!(
-                "the session's key sign-in.key is not the key its sign-in is bound to: {again}"
-            ));
+            return Err(
+                "the session's key sign-in.key is not the key its sign-in is bound to".to_owned(),
+            );
         }
         Ok(key)
     }
@@ -265,7 +264,9 @@ impl SessionSignIn {
             return Ok(access_token);
         }
         let key = match &dpop_jkt {
-            Some(jkt) => Some(self.bound_key(jkt).map_err(CallError::SignInRequired)?),
+            Some(jkt) => Some(self.bound_key(jkt).map_err(|why| {
+                CallError::SignInRequired(format!("{why}: run nxs sign-in --device"))
+            })?),
             None => None,
         };
         let stage = host.stage(&stage).ok_or_else(required)?;
