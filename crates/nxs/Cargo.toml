@@ -54,6 +54,11 @@ ring = "0.17"
 # edge.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "0.38", default-features = false, features = ["std", "termios"] }
+# SIGINT and SIGTERM while `nxs session request-pairing` holds its request open at the relay, which
+# it withdraws before the process ends (NXS-632): the versions Cargo.lock already resolves, so the
+# lockfile gains only edges.
+libc = "0.2"
+signal-hook-registry = "1.4"
 
 # Whether the keychain is unlocked before nxs searches it for a refused item (NXS-576): the
 # versions apple-native-keyring-store already resolves, so the lockfile gains only edges.

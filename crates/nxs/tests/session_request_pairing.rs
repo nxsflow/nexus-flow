@@ -434,7 +434,11 @@ fn a_signal_while_waiting_withdraws_the_request_so_the_next_run_asks_at_once() {
         assert_eq!(open_once(&requests, 1).len(), 1);
     });
     assert_eq!(lines[0]["state"], "waiting", "{lines:?}");
-    assert_eq!(error(&again)["kind"], "pairing_expired", "the timeout ran out");
+    assert_eq!(
+        error(&again)["kind"],
+        "pairing_expired",
+        "the timeout ran out"
+    );
 }
 
 #[test]
