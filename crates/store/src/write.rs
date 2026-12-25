@@ -13,6 +13,7 @@ use std::fmt;
 
 use nocentraldb::{ObjectId, Space, Transaction, Value, Written};
 
+use crate::factory::guard::ChangeMissing;
 use crate::id::SpaceId;
 use crate::migration::{self, MoveOnly};
 use crate::opened::Opened;
@@ -40,6 +41,9 @@ pub enum WriteError {
     Marker(MarkerWrite),
     /// The collection is the repository's origin, which only the store writes (RFC 0012).
     Origin(OriginWrite),
+    /// The change writes a text into a factory space without its `factoryChange` record
+    /// (RFC 0013).
+    FactoryChange(ChangeMissing),
     /// The space is not one of the open spaces.
     NotOpen(SpaceId),
     /// The space is open, but the database holds none of it yet.
@@ -57,6 +61,7 @@ impl fmt::Display for WriteError {
             WriteError::MergeOnly(e) => e.fmt(f),
             WriteError::Marker(e) => e.fmt(f),
             WriteError::Origin(e) => e.fmt(f),
+            WriteError::FactoryChange(e) => e.fmt(f),
             WriteError::NotOpen(space) => write!(f, "the space {space} is not open"),
             WriteError::NotHeld(space) => write!(
                 f,
