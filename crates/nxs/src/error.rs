@@ -273,13 +273,7 @@ impl From<Error> for CliError {
             Error::DataDir(_) | Error::Session(_) => Kind::Validation,
             Error::Open(open) => open_kind(open),
             Error::Sync(sync) => sync_kind(sync),
-            Error::CaughtUp(CaughtUpError::TimedOut(_)) => Kind::Timeout,
-            Error::CaughtUp(CaughtUpError::Open(open)) => open_kind(open),
-            Error::CaughtUp(
-                CaughtUpError::Removed { .. }
-                | CaughtUpError::Relay { .. }
-                | CaughtUpError::NotAdmitted { .. },
-            ) => Kind::Refused,
+            Error::CaughtUp(caught_up) => caught_up_kind(caught_up),
             Error::Root(root) => root_kind(root),
             Error::Install(_) => Kind::Io,
             Error::Genesis(genesis) => crate::cmd::genesis::genesis_kind(genesis),
@@ -402,10 +396,23 @@ fn session_kind(e: &SessionError) -> Kind {
 /// A device that belongs to an account already is `conflict`, as a pm paired already is: its
 /// state refuses it. A pairing this member may not make is `forbidden`, as for the member
 /// commands (NEX-99).
+/// A catch-up that did not end: `timeout` when it ran out of time, `refused` when the relay
+/// refused the member or a space.
+fn caught_up_kind(e: &CaughtUpError) -> Kind {
+    match e {
+        CaughtUpError::TimedOut(_) => Kind::Timeout,
+        CaughtUpError::Open(open) => open_kind(open),
+        CaughtUpError::Removed { .. }
+        | CaughtUpError::Relay { .. }
+        | CaughtUpError::NotAdmitted { .. } => Kind::Refused,
+    }
+}
+
 /// The account's pairing requests (RFC 0001, "Pairing through the relay"): a database that may
 /// follow no mailbox is `conflict`, a wrong word `validation`, a request that lapsed, was
 /// withdrawn, was answered by another device or waits no more for this device `pairing_expired`,
-/// one declined after the third wrong pair of words `pairing_declined`.
+/// one declined after the third wrong pair of words `pairing_declined`, and a device that did not
+/// catch up on the account's spaces before it accepted a device as its catch-up says (NXS-630).
 fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
     match e {
         PairingRequestsError::NotAllowed { .. } => Kind::Conflict,
@@ -424,6 +431,7 @@ fn pairing_requests_kind(e: &PairingRequestsError) -> Kind {
             Kind::KeyStoreAccessDenied
         }
         PairingRequestsError::Sync(SyncError::Open(open)) => open_kind(open),
+        PairingRequestsError::NotCaughtUp(caught_up) => caught_up_kind(caught_up),
         PairingRequestsError::Database { .. } => Kind::Io,
     }
 }
@@ -439,6 +447,7 @@ fn relay_pairing_kind(e: &PairingError) -> Kind {
         PairingError::Declined => Kind::PairingDeclined,
         PairingError::NoMailbox | PairingError::Certificate { .. } => Kind::Forbidden,
         PairingError::Invalid { .. } | PairingError::WrongWord { .. } => Kind::Validation,
+        PairingError::NotCaughtUp(caught_up) => caught_up_kind(caught_up),
         PairingError::Database { .. } => Kind::Io,
     }
 }
