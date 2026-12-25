@@ -51,12 +51,14 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::follow::{follow, Watch};
+use super::left_open::LeftOpen;
 use super::link::{on_a_forge, Key, Link};
 use super::{account_identity, signed_in, write};
 use crate::block_on::block_on;
 use crate::cmd::sign_in_device;
 use crate::cmd::sync::{rfc3339, session_engine_in};
 use crate::error::{CliError, Kind};
+use crate::interrupt::{self, Held};
 use crate::manufaktio::backend::BackendError;
 use crate::manufaktio::session::seconds;
 use crate::manufaktio::session_tokens::SessionSigned;
@@ -242,20 +244,28 @@ pub fn run(
     let Some(identity) = committed else {
         let identity = signed_account(host.as_ref(), &signed, until)?;
         let mut engine = session_engine_in(checkout, &host, Some(&options))?;
-        let requested = posted(
+        let left_open = LeftOpen::of(&files.folder);
+        let held = interrupt::hold();
+        let member = posted(
             &engine,
             (&session, &identity),
             || remaining(host.as_ref()),
             (left(host.as_ref(), until), until),
-            &mut *out,
-        )?;
-        let member = block_on(follow(
-            &engine,
-            requested,
-            (&session, &identity),
-            None,
-            &mut *out,
-        ))?;
+            (&held, &mut *out),
+        )
+        .and_then(|requested| {
+            let followed = block_on(follow(
+                &engine,
+                requested,
+                (&session, &identity),
+                (None, &held, &left_open),
+                &mut *out,
+            ));
+            left_open.close();
+            followed
+        });
+        drop(held);
+        let member = member?;
         return paired(
             &mut engine,
             member,
@@ -272,6 +282,8 @@ pub fn run(
     }
     let mut engine = session_engine_in(checkout, &host, Some(&options))?;
     let watch = Watch::default();
+    let left_open = LeftOpen::of(&files.folder);
+    let held = interrupt::hold();
     let member = std::thread::scope(|scope| {
         scope.spawn(|| watch.run(host.as_ref(), &signed, until));
         let followed = posted(
@@ -279,20 +291,24 @@ pub fn run(
             (&session, &identity),
             || remaining(host.as_ref()),
             (left(host.as_ref(), until), until),
-            &mut *out,
+            (&held, &mut *out),
         )
         .and_then(|requested| {
-            block_on(follow(
+            let followed = block_on(follow(
                 &engine,
                 requested,
                 (&session, &identity),
-                Some(&watch),
+                (Some(&watch), &held, &left_open),
                 &mut *out,
-            ))
+            ));
+            left_open.close();
+            followed
         });
         watch.stop();
         followed
-    })?;
+    });
+    drop(held);
+    let member = member?;
     paired(
         &mut engine,
         member,
@@ -306,19 +322,26 @@ pub fn run(
 /// mailbox for the account yet, because the device the page signed in on has not reached it, is
 /// asked again, with a backoff of [`BACKOFF`], for at most `left`, the time left until `until`:
 /// the first refusal prints `mailbox_awaited`, and one that lasts the whole run is the relay's
-/// `not_found`. Any other refusal ends the run at once.
+/// `not_found`. Any other refusal ends the run at once, and so does a signal `held` takes between
+/// two posts, with nothing posted.
 fn posted<'e>(
     engine: &'e Engine,
     (session, identity): (&str, &str),
     remaining: impl Fn() -> Option<Duration>,
     (left, until): (Duration, SystemTime),
-    out: &mut dyn Write,
+    (held, out): (&Held, &mut dyn Write),
 ) -> Result<PairingRequested<'e>, CliError> {
     let deadline = Instant::now() + left;
     let mut backoff = BACKOFF.0;
     let mut said = false;
     loop {
         match block_on(engine.request_pairing(identity, remaining())) {
+            Err(Error::Pairing(SessionError::NoMailbox)) if held.asked_now() => {
+                return Err(CliError {
+                    kind: Kind::PairingExpired,
+                    msg: "stopped by a signal before the relay took this session's pairing request: nothing is left open, and nxs session request-pairing can ask again at once".to_owned(),
+                });
+            }
             Err(Error::Pairing(SessionError::NoMailbox)) if Instant::now() < deadline => {
                 if !said {
                     said = true;

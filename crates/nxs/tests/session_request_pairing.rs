@@ -404,3 +404,73 @@ fn a_timeout_that_runs_out_withdraws_the_request_and_fails_with_pairing_expired(
         "the request was withdrawn"
     );
 }
+
+/// SIGINT's number, which [`nxs::interrupt::ask`] takes as the signal handler gives it.
+const SIGINT: i32 = 2;
+
+#[test]
+fn a_signal_while_waiting_withdraws_the_request_so_the_next_run_asks_at_once() {
+    let _env = env();
+    let s = committed("session-request-pairing-signal");
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let (outcome, _) = request_pairing(&s, &["--timeout", "20"], |_, _| {
+        assert_eq!(open_once(&requests, 1).len(), 1);
+        assert!(
+            nxs::interrupt::ask(SIGINT),
+            "the waiting run holds the signal"
+        );
+    });
+
+    let err = error(&outcome);
+    assert_eq!(err["kind"], "pairing_expired", "{err}");
+    assert!(err["msg"].as_str().unwrap().contains("withdrew"), "{err}");
+    assert!(
+        open_once(&requests, 0).is_empty(),
+        "the request was withdrawn at the relay"
+    );
+    let (again, lines) = request_pairing(&s, &["--timeout", "1"], |_, _| {
+        assert_eq!(open_once(&requests, 1).len(), 1);
+    });
+    assert_eq!(lines[0]["state"], "waiting", "{lines:?}");
+    assert_eq!(
+        error(&again)["kind"],
+        "pairing_expired",
+        "the timeout ran out"
+    );
+}
+
+#[test]
+fn a_run_while_a_request_of_the_session_is_open_fails_at_once_and_prints_no_link() {
+    let _env = env();
+    let s = committed("session-request-pairing-open");
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+
+    let (first, second) = thread::scope(|scope| {
+        let (sender, lines) = mpsc::channel();
+        let running = scope.spawn(|| {
+            let mut out = Lines(sender, Vec::new());
+            let argv = ["session", "request-pairing", "--timeout", "20"];
+            run_to(&s.host, &s.base, &s.repo, Some(&s.session), &argv, &mut out)
+        });
+        let open = lines.recv_timeout(WAIT).expect("the link's open line");
+        assert_eq!(open["state"], "open", "{open}");
+        let waiting = lines.recv_timeout(WAIT).expect("the waiting line");
+        assert_eq!(waiting["state"], "waiting", "{waiting}");
+
+        let second = s.session(&["session", "request-pairing", "--timeout", "20"]);
+
+        let open = open_once(&requests, 1);
+        block_on(requests.decline(&open[0])).unwrap();
+        (running.join().unwrap(), second)
+    });
+
+    let text = common::stdout(&second);
+    assert!(!text.contains("\"state\":\"open\""), "no link: {text}");
+    let err = error(&second);
+    assert_eq!(err["kind"], "conflict", "{err}");
+    assert!(err["msg"].as_str().unwrap().contains("until"), "{err}");
+    assert_eq!(error(&first)["kind"], "pairing_declined");
+}

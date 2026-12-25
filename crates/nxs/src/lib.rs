@@ -27,6 +27,7 @@ mod block_on;
 mod cmd;
 mod error;
 pub mod http;
+pub mod interrupt;
 pub mod manufaktio;
 mod output;
 mod retired;

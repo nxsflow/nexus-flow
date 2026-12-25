@@ -1,0 +1,6 @@
+# 2026-12-25 · NXS-632 · A request another run left open fails the next run before its link
+
+- Decided by: coder on NXS-632
+- Why: NoCentralDB 0.7.0-beta.1 keeps a pairing request's id only in the process that posted it (no call lists this database's own open request or withdraws one by id), and the relay takes no second request of the same member until the first is no longer open, at most 10 minutes after it was posted. So `nxs session request-pairing` withdraws its request itself on SIGINT or SIGTERM while it waits, bounded by 5 seconds, then ends with `pairing_expired`, saying so. It records the open request's `until` in the session's folder (`pairing-request-open`) while it waits and removes the record once the request ends in the process. A new run that finds a record whose `until` has not passed fails at once with `conflict`, before any link, and names when to ask again. A record whose request has lapsed is removed.
+- Instead of: withdrawing the earlier request and starting fresh, which no later process can do with this SDK; making the session a new member, as `openForPairing` does for a browser (NXS-608), which changes the session's member id and leaves the old request listed on the account's devices; learning of the open request only from the relay's refusal, after the link was printed.
+- Topics: pairing, cli, nocentraldb
