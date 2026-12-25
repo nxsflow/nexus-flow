@@ -165,9 +165,13 @@ fn a_withdrawn_wait_expires_and_a_new_one_works_at_once() {
         );
         wait.withdraw().await.expect("the wait is withdrawn");
         let ended = wait.completed().await;
+        let message = match ended {
+            Err(ref e @ PairingError::Expired { .. }) => e.to_string(),
+            other => panic!("a withdrawn wait expires: {other:?}"),
+        };
         assert!(
-            matches!(ended, Err(PairingError::Expired)),
-            "a withdrawn wait expires: {ended:?}"
+            message.contains("the asking side withdrew it"),
+            "the person reads why it ended: {message}"
         );
         let again = memory_pairing::wait_for_pairing(&browser, &device.identity).await;
         assert!(again.is_ok(), "a new wait works at once: {again:?}");
@@ -299,6 +303,12 @@ fn a_wrong_word_names_its_position_and_the_tries_left_and_the_third_declines() {
                 assert_eq!(position, Some(positions[1]), "the second word is wrong");
                 assert_eq!(tries_left, 2);
                 assert!(!message.contains(&first), "never a word: {message}");
+                let said = wrong.as_ref().unwrap_err().to_string();
+                assert!(
+                    said.contains(&format!("word {} does not match", positions[1]))
+                        && said.contains("2 of 3 tries left"),
+                    "the person reads the position and the tries left: {said}"
+                );
             }
             other => panic!("not a wrong word: {other:?}"),
         }
@@ -367,12 +377,76 @@ fn a_withdrawn_request_rejects_as_withdrawn_and_waits_no_more_on_the_device() {
         );
         let challenged = incoming.challenge().await;
         assert!(
-            matches!(challenged, Err(PairingError::NotWaiting { .. })),
-            "the device's request no longer waits: {challenged:?}"
+            matches!(challenged, Err(PairingError::Withdrawn)),
+            "the device learns why the request no longer waits: {challenged:?}"
         );
+        let message = challenged.unwrap_err().to_string();
+        assert!(message.contains("the asking side withdrew it"), "{message}");
     });
     drop(browser);
     fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_request_another_device_of_the_account_answered_rejects_as_answered() {
+    let base = scratch("memory-pairing-answered");
+    let device = Device::new(&base);
+    let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+    let late = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
+
+    on_runtime(async {
+        // The browser becomes a second device of the account.
+        let (request, opened, device_following, incoming) = asked(&browser, &device).await;
+        incoming.challenge().await.unwrap();
+        let challenge = request.challenged().await.unwrap();
+        let [first, second] = &challenge.words;
+        incoming.accept([first, second]).await.unwrap();
+        request.completed().await.unwrap();
+
+        // Both devices are shown a new request, and the first one declines it.
+        let request = memory_pairing::request_pairing(&late, &device.identity)
+            .await
+            .expect("another database asks the account");
+        let (_browser_following, on_browser) = following(&browser).await;
+        let mut open = arrived(&opened).await;
+        assert_eq!(open.len(), 1, "the second request arrived on the device");
+        let on_device = open.remove(0);
+        on_device
+            .decline()
+            .await
+            .expect("the first device declines");
+        let declined = request.completed().await;
+        assert!(
+            matches!(declined, Err(PairingError::Declined)),
+            "{declined:?}"
+        );
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while !memory_pairing::open_requests(&browser).unwrap().is_empty()
+            && std::time::Instant::now() < until
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let challenged = on_browser.challenge().await;
+        let message = match challenged {
+            Err(e) => e.to_string(),
+            Ok(positions) => panic!("challenged an answered request: {positions:?}"),
+        };
+        assert!(
+            message.contains("another device of the account already answered it"),
+            "the second device reads why it has nothing to do: {message}"
+        );
+        drop(device_following);
+    });
+    drop(browser);
+    drop(late);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_lapsed_request_says_it_lapsed_after_ten_minutes() {
+    let lapsed = PairingError::Lapsed.to_string();
+    assert!(lapsed.contains("lapsed after 10 minutes"), "{lapsed}");
 }
 
 #[test]

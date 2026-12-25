@@ -434,7 +434,8 @@ impl PairingRequest {
 
     /// Resolves once a device of the account accepted, and the database is a device of that
     /// account; rejects with `pairing-declined` when it was declined, `pairing-withdrawn` once
-    /// `withdraw()` ended it, `pairing-lapsed` past `until`, and `pairing-not-waiting` when it
+    /// `withdraw()` ended it, `pairing-lapsed` past `until`, `pairing-answered` when a device of
+    /// the account answered it and no accept reached this one, and `pairing-not-waiting` when it
     /// ended otherwise. Before it rejects with one of these, it closes the engine and deletes the
     /// database, so the page offers "Ask again" with a new `openForPairing`.
     #[wasm_bindgen(unchecked_return_type = "Promise<void>")]

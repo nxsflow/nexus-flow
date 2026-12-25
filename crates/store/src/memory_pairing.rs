@@ -23,7 +23,7 @@ use nocentraldb::{
     AccountOrigin, Error as SdkError, ErrorCode, Invitation, OpenOptions, PairKind, PairingWait,
 };
 
-use crate::challenge::Refusal;
+use crate::challenge::{Closed, Refusal};
 use crate::memory::Place;
 use crate::model;
 use crate::open::InitError;
@@ -47,18 +47,21 @@ pub enum PairingError {
     /// the database is already of the account, holds no account key to pair with, or syncs with
     /// no relay.
     NotAllowed { message: String },
-    /// The wait or request is no longer open: it lapsed after 10 minutes, was withdrawn, or the
-    /// device no longer waits for this account's answer.
-    Expired,
+    /// The wait or request is no longer open: `reason` says why, as NoCentralDB gave it, and is
+    /// `None` where the wait ended without NoCentralDB's word, such as a wait whose answer never
+    /// came.
+    Expired { reason: Option<Closed> },
     /// A device of the account declined the request, also after the third pair of words that did
     /// not match.
     Declined,
-    /// The request is past its `until` (NXS-578).
+    /// The request lapsed after 10 minutes (NXS-578).
     Lapsed,
     /// The side that asked withdrew the request.
     Withdrawn,
-    /// The request waits no more for this device: no such request is open, another device
-    /// challenged it, this device has not challenged it yet, or it was answered before `until`.
+    /// Another device of the account answered, declined or challenged the request.
+    Answered,
+    /// The request waits no more for this device: another device challenged it, or this device
+    /// has not challenged it yet.
     NotWaiting { message: String },
     /// A typed word does not match: its position, when NoCentralDB named which, and how many pairs
     /// of words the request still takes; never a word. The request stays open.
@@ -90,12 +93,16 @@ impl fmt::Display for PairingError {
             | PairingError::Database { message } => f.write_str(message),
             PairingError::WrongWord {
                 message,
+                position,
                 tries_left,
-                ..
-            } => write!(f, "{message} ({tries_left} of {} tries left)", crate::challenge::TRIES),
-            PairingError::Lapsed => f.write_str("the pairing request lapsed"),
-            PairingError::Withdrawn => f.write_str("the pairing request was withdrawn"),
-            PairingError::Expired => f.write_str(
+            } => f.write_str(&crate::challenge::wrong_word(message, *position, *tries_left)),
+            PairingError::Lapsed => write!(f, "{}", Closed::Lapsed),
+            PairingError::Withdrawn => write!(f, "{}", Closed::Withdrawn),
+            PairingError::Answered => write!(f, "{}", Closed::Answered),
+            PairingError::Expired {
+                reason: Some(reason),
+            } => write!(f, "the pairing is no longer open: {}", reason.clause()),
+            PairingError::Expired { reason: None } => f.write_str(
                 "the pairing is no longer open: it lapsed, was withdrawn, or the other device no longer waits",
             ),
             PairingError::Declined => f.write_str("a device of the account declined the pairing"),
@@ -113,7 +120,9 @@ impl From<SdkError> for PairingError {
         let message = e.to_string();
         match e.code() {
             ErrorCode::NotAllowed => PairingError::NotAllowed { message },
-            ErrorCode::PairingExpired => PairingError::Expired,
+            ErrorCode::PairingExpired => PairingError::Expired {
+                reason: Closed::of(&e),
+            },
             ErrorCode::PairingDeclined => PairingError::Declined,
             ErrorCode::UnknownMailbox => PairingError::NoMailbox,
             ErrorCode::InvalidValue => PairingError::Invalid { message },
@@ -145,6 +154,7 @@ impl From<Refusal> for PairingError {
         match refusal {
             Refusal::Lapsed => PairingError::Lapsed,
             Refusal::Withdrawn => PairingError::Withdrawn,
+            Refusal::Answered => PairingError::Answered,
             Refusal::NotWaiting { message } => PairingError::NotWaiting { message },
             Refusal::Declined => PairingError::Declined,
             Refusal::WrongWord {
