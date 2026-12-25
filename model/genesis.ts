@@ -1,8 +1,10 @@
-// The genesis module's copy of GENESIS in the repository space (RFC 0004, "GENESIS in the
-// repository space"; NXS-426): one object per repository space, written into the repository space
-// only; the storage crate refuses it elsewhere. Its body is rich text, written from the base
-// branch's factory/GENESIS.md as the smallest edits of the blocks a change touches, never as a
-// second full copy; manufakt.io reads it, and edits it through NoCentralDB's editor binding.
+// The genesis module's GENESIS (RFC 0004, "GENESIS in the repository space"; NXS-426; RFC 0013,
+// "The factory texts"): one object per space, in the repository's factory space, where people
+// write it; the copy in the repository space stays readable and is written from the base branch's
+// factory/GENESIS.md until the switch retires that copy. The storage crate refuses it in every
+// other kind of space. Its body is rich text, written as the smallest edits of the blocks a change
+// touches, never as a second full copy; manufakt.io reads it, and edits it through NoCentralDB's
+// editor binding.
 import { nc } from "@nocentraldb/sdk";
 
 const space = { scope: "space" } as const;
@@ -27,6 +29,9 @@ export const genesis = {
       copiedAt: nc.string(),
       // The member id of the member that wrote that change: RFC 0001's author stop-gap.
       author: nc.string(),
+      // In a factory space (RFC 0013, "The factory texts"): the first 16 hex digits of the SHA-256
+      // of the body rendered as Markdown with LF line endings.
+      version: nc.string(),
       // When the object was created, in UTC; written once.
       createdAt: nc.string(),
     },

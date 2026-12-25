@@ -289,6 +289,12 @@ impl From<WriteError> for MemberError {
             WriteError::Origin(e) => MemberError::Invalid {
                 message: e.to_string(),
             },
+            WriteError::FactoryChange(e) => MemberError::Invalid {
+                message: e.to_string(),
+            },
+            WriteError::FactoryRecord(e) => MemberError::Invalid {
+                message: e.to_string(),
+            },
             WriteError::Database(e) => e.into(),
         }
     }
