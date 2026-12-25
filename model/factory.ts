@@ -59,6 +59,9 @@ export const factory = {
       indexes: {
         // A role by its name: the object created first, ties broken by the smaller object id.
         byName: nc.index(["name", "createdAt"], { equal: 1, ...space }),
+        // Every role of the space, oldest first: what a list of every part and the check that a
+        // space holds only what `nxs init` wrote read (beyond RFC 0013's one index, NXS-635).
+        byCreatedAt: nc.index(["createdAt"], space),
       },
     },
   ),
@@ -125,6 +128,8 @@ export const factory = {
       indexes: {
         // The changes of one part, oldest first.
         byTarget: nc.index(["target", "at"], { equal: 1, ...space }),
+        // Every change of the space, oldest first, for the same readers (NXS-635).
+        byAt: nc.index(["at"], space),
       },
     },
   ),

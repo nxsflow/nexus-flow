@@ -171,6 +171,12 @@
         "why": { "rule": 1, "since": 20, "type": "ncdb/string" }
       },
       "indexes": {
+        "byAt": {
+          "equal": 0,
+          "fields": [{ "direction": "asc", "field": "at" }],
+          "scope": "space",
+          "since": 21
+        },
         "byTarget": {
           "equal": 1,
           "fields": [
@@ -249,6 +255,12 @@
         "version": { "rule": 1, "since": 20, "type": "ncdb/string" }
       },
       "indexes": {
+        "byCreatedAt": {
+          "equal": 0,
+          "fields": [{ "direction": "asc", "field": "createdAt" }],
+          "scope": "space",
+          "since": 21
+        },
         "byName": {
           "equal": 1,
           "fields": [
@@ -1290,9 +1302,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:8340d5aa38ddbbb42b3177bbc1cfc3d23bcfe2dd39163384e59ac0bd2413214a",
+    "hash": "sha256:f6f485b00718ac8c5a6396a7592af96560628599664777f22e0a22017d3eeba0",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 20
+    "version": 21
   },
   "plugins": {}
 }
