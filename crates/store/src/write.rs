@@ -15,6 +15,7 @@ use std::fmt;
 use nocentraldb::{ObjectId, Space, Transaction, Value, Written};
 
 use crate::factory::guard::{self, ChangeMissing};
+use crate::factory::record::FactoryRecordWrite;
 use crate::id::SpaceId;
 use crate::migration::{self, MoveOnly};
 use crate::opened::Opened;
@@ -45,6 +46,9 @@ pub enum WriteError {
     /// The change writes a text into a factory space without its `factoryChange` record
     /// (RFC 0013).
     FactoryChange(ChangeMissing),
+    /// The collection is the record of the space's factory space, which only the device that
+    /// creates the factory space writes (RFC 0013).
+    FactoryRecord(FactoryRecordWrite),
     /// The space is not one of the open spaces.
     NotOpen(SpaceId),
     /// The space is open, but the database holds none of it yet.
@@ -63,6 +67,7 @@ impl fmt::Display for WriteError {
             WriteError::Marker(e) => e.fmt(f),
             WriteError::Origin(e) => e.fmt(f),
             WriteError::FactoryChange(e) => e.fmt(f),
+            WriteError::FactoryRecord(e) => e.fmt(f),
             WriteError::NotOpen(space) => write!(f, "the space {space} is not open"),
             WriteError::NotHeld(space) => write!(
                 f,

@@ -20,6 +20,7 @@ const MERGE_RECORDS: [&str; 1] = ["spaceMergeRecord"];
 
 /// The factory module's history (RFC 0013, "Changing a rule").
 const FACTORY: [&str; 1] = ["factoryChange"];
+
 const STATUS: [&str; 3] = ["statusNote", "statusItem", "statusGoal"];
 
 const CHANGES: [Change; 3] = [Change::Set, Change::Delete, Change::Restore];
