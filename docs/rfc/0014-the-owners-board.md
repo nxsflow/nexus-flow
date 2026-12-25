@@ -371,4 +371,4 @@ Until then, pms keep sending cards to the coordinator, as the owner decided on 2
 
 ## History
 
-- 2026-12-25: published as a draft in #<pull request>.
+- 2026-12-25: published as a draft in #607.
