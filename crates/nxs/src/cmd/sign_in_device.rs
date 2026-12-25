@@ -58,6 +58,10 @@ const NXS_SESSION: &str = "NXS_SESSION";
 /// each `slow_down` (RFC 8628, 3.5).
 const INTERVAL: u64 = 5;
 
+/// The command a person runs again for a new code after `nxs sign-in --device --wait` ends without
+/// a sign-in.
+const SIGN_IN_AGAIN: &str = "nxs sign-in --device";
+
 /// What `nxs sign-in --device` prints.
 #[derive(Debug, Serialize)]
 pub struct Waiting {
@@ -196,6 +200,17 @@ pub fn wait(
     options: Options,
     timeout: Option<u64>,
 ) -> Result<SignedIn, CliError> {
+    wait_for(host, options, timeout, SIGN_IN_AGAIN)
+}
+
+/// [`wait`] for the command `again`, which an error that ends the code tells the person to run
+/// again for a new one: `nxs session request-pairing` waits in the same loop (NXS-631).
+pub(crate) fn wait_for(
+    host: Arc<dyn Host>,
+    options: Options,
+    timeout: Option<u64>,
+    again: &str,
+) -> Result<SignedIn, CliError> {
     let session = session(&options)?;
     let Some(SignInFile::Waiting {
         stage,
@@ -205,7 +220,7 @@ pub fn wait(
         dpop_jkt,
     }) = session.sign_in.read().map_err(io)?
     else {
-        return Err(expired("no code waits for this session"));
+        return Err(expired("no code waits for this session", again));
     };
     let key = match &dpop_jkt {
         Some(jkt) => Some(session.sign_in.bound_key(jkt).map_err(|msg| CliError {
@@ -223,6 +238,7 @@ pub fn wait(
         expires_at,
         interval,
         key: key.as_ref(),
+        again,
     };
     let tokens = poll(host.as_ref(), &session, &endpoints, code, deadline)?;
     let now = seconds(host.now());
@@ -322,12 +338,14 @@ struct Code<'a> {
     interval: u64,
     /// `None` for a code asked for before sign-ins were bound.
     key: Option<&'a DpopKey>,
+    /// The command the person runs again for a new code.
+    again: &'a str,
 }
 
 /// Polls until the person confirms the code, each poll with a DPoP proof of its key, and gives
 /// the tokens. A code the person cancelled, that ended, that the broker refuses for a person who
-/// is not a member of manufakt.io, or that it refuses otherwise is removed from the sign-in file;
-/// a `--timeout` that runs out keeps it.
+/// is not a member of manufakt.io, or that it refuses otherwise is removed from the sign-in file,
+/// and its error names the code's command to run again; a `--timeout` that runs out keeps it.
 fn poll(
     host: &dyn Host,
     session: &Session,
@@ -340,6 +358,7 @@ fn poll(
         expires_at,
         mut interval,
         key,
+        again,
     } = code;
     let gone = |e: CliError| {
         let _ = session.sign_in.remove();
@@ -365,20 +384,20 @@ fn poll(
             Poll::Denied => {
                 return Err(gone(CliError {
                     kind: Kind::SignInDenied,
-                    msg: "the person cancelled the sign-in on the broker's page: run nxs sign-in --device to ask again".to_owned(),
+                    msg: format!("the person cancelled the sign-in on the broker's page: run {again} to ask again"),
                 }))
             }
-            Poll::Expired => return Err(gone(expired("the code ended before the person confirmed it"))),
+            Poll::Expired => return Err(gone(expired("the code ended before the person confirmed it", again))),
             Poll::NotAMember => {
                 return Err(gone(CliError {
                     kind: Kind::Forbidden,
-                    msg: "the broker refused the sign-in: the person who confirmed it is not a member of manufakt.io (manufaktio:member)".to_owned(),
+                    msg: format!("the broker refused the sign-in: the person who confirmed it is not a member of manufakt.io (manufaktio:member): once they are, run {again} again"),
                 }))
             }
             Poll::Refused => {
                 return Err(gone(CliError {
                     kind: Kind::Forbidden,
-                    msg: "the broker refused the code: run nxs sign-in --device to ask again".to_owned(),
+                    msg: format!("the broker refused the code: run {again} to ask again"),
                 }))
             }
         }
@@ -386,6 +405,7 @@ fn poll(
         if now >= expires_at {
             return Err(gone(expired(
                 "the code ended before the person confirmed it",
+                again,
             )));
         }
         if deadline.is_some_and(|d| now >= d) {
@@ -471,10 +491,10 @@ fn stage_named(host: &dyn Host, name: &str) -> Result<Stage, CliError> {
     })
 }
 
-fn expired(why: &str) -> CliError {
+fn expired(why: &str, again: &str) -> CliError {
     CliError {
         kind: Kind::SignInExpired,
-        msg: format!("{why}: run nxs sign-in --device again"),
+        msg: format!("{why}: run {again} again"),
     }
 }
 
