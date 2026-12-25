@@ -24,7 +24,7 @@ use nocentraldb::{
 };
 
 use crate::challenge::{Closed, Refusal};
-use crate::memory::Place;
+use crate::memory::{CaughtUpError, Place};
 use crate::model;
 use crate::open::InitError;
 use crate::opened::{self, Opened};
@@ -79,6 +79,10 @@ pub enum PairingError {
     /// An answer or a mailbox record does not hold for the account: it is not of the account
     /// asked, or not for this database's keys.
     Certificate { message: String },
+    /// The database did not catch up on the account's spaces before it paired a device
+    /// (NXS-630), within [`crate::pairing_catch_up::CATCH_UP`]: nothing was paired, and the other
+    /// device still waits.
+    NotCaughtUp(CaughtUpError),
     /// The database failed.
     Database { message: String },
 }
@@ -106,6 +110,7 @@ impl fmt::Display for PairingError {
                 "the pairing is no longer open: it lapsed, was withdrawn, or the other device no longer waits",
             ),
             PairingError::Declined => f.write_str("a device of the account declined the pairing"),
+            PairingError::NotCaughtUp(e) => f.write_str(&crate::pairing_catch_up::refusal(e)),
             PairingError::NoMailbox => f.write_str(
                 "the relay holds no pairing mailbox for the account: no device of the account follows it there",
             ),
@@ -266,12 +271,16 @@ pub async fn wait_for_pairing(opened: &Opened, identity: &str) -> Result<Waiting
 /// Pairs the device whose invitation is `invitation` into `opened`'s account and sends it the
 /// answer through the relay, sealed to its keys; returns the new device's member id, 64 hex
 /// digits. NoCentralDB adds it as admin wherever this device is admin; this writes no
-/// `spaceMember` record. A device that no longer waits for this account is
+/// `spaceMember` record. It catches up on the account's spaces first, so the new device joins
+/// every one of them in the pairing (NXS-630); one that does not within
+/// [`crate::pairing_catch_up::CATCH_UP`] is [`PairingError::NotCaughtUp`], and nothing is paired. A device that no longer waits for this account is
 /// [`PairingError::Expired`]; a text that is no invitation is [`PairingError::Invalid`]; a
 /// database that holds no account key, or syncs with no relay, is [`PairingError::NotAllowed`].
 pub async fn pair_through_relay(opened: &Opened, invitation: &str) -> Result<String, PairingError> {
     let invitation: Invitation = invitation.trim().parse()?;
-    opened.db().sync().resume().await;
+    crate::pairing_catch_up::caught_up(opened, crate::pairing_catch_up::CATCH_UP)
+        .await
+        .map_err(PairingError::NotCaughtUp)?;
     opened
         .db()
         .account()
