@@ -424,6 +424,13 @@ fn a_timeout_that_runs_out_keeps_the_code_for_the_next_wait() {
     let again = ok(&s.session(&["sign-in", "--device", "--wait"]));
 
     assert_eq!(err["kind"], "timeout");
+    assert!(
+        err["msg"]
+            .as_str()
+            .unwrap()
+            .ends_with("run nxs sign-in --device --wait again"),
+        "{err}"
+    );
     assert!(kept);
     assert_eq!(again["state"], "signed_in");
 }
