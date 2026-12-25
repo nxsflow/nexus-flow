@@ -58,9 +58,19 @@ const NXS_SESSION: &str = "NXS_SESSION";
 /// each `slow_down` (RFC 8628, 3.5).
 const INTERVAL: u64 = 5;
 
-/// The command a person runs again for a new code after `nxs sign-in --device --wait` ends without
-/// a sign-in.
-const SIGN_IN_AGAIN: &str = "nxs sign-in --device";
+/// What an error of the wait tells the person to run: `code` for a new code, after the code
+/// ended or its key is lost, and `wait` to go on waiting, after a `--timeout` ran out (NXS-631).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Again<'a> {
+    pub(crate) code: &'a str,
+    pub(crate) wait: &'a str,
+}
+
+/// What `nxs sign-in --device --wait` tells the person to run.
+const SIGN_IN_AGAIN: Again<'static> = Again {
+    code: "nxs sign-in --device",
+    wait: "nxs sign-in --device --wait",
+};
 
 /// What `nxs sign-in --device` prints.
 #[derive(Debug, Serialize)]
@@ -203,13 +213,13 @@ pub fn wait(
     wait_for(host, options, timeout, SIGN_IN_AGAIN)
 }
 
-/// [`wait`] for the command `again`, which an error that ends the code tells the person to run
-/// again for a new one: `nxs session request-pairing` waits in the same loop (NXS-631).
+/// [`wait`], whose errors tell the person to run `again`: `nxs session request-pairing` waits in
+/// the same loop and names itself (NXS-631).
 pub(crate) fn wait_for(
     host: Arc<dyn Host>,
     options: Options,
     timeout: Option<u64>,
-    again: &str,
+    again: Again<'_>,
 ) -> Result<SignedIn, CliError> {
     let session = session(&options)?;
     let Some(SignInFile::Waiting {
@@ -220,12 +230,12 @@ pub(crate) fn wait_for(
         dpop_jkt,
     }) = session.sign_in.read().map_err(io)?
     else {
-        return Err(expired("no code waits for this session", again));
+        return Err(expired("no code waits for this session", again.code));
     };
     let key = match &dpop_jkt {
-        Some(jkt) => Some(session.sign_in.bound_key(jkt).map_err(|msg| CliError {
+        Some(jkt) => Some(session.sign_in.bound_key(jkt).map_err(|why| CliError {
             kind: Kind::SignInRequired,
-            msg,
+            msg: format!("{why}: run {}", again.code),
         })?),
         None => None,
     };
@@ -338,14 +348,15 @@ struct Code<'a> {
     interval: u64,
     /// `None` for a code asked for before sign-ins were bound.
     key: Option<&'a DpopKey>,
-    /// The command the person runs again for a new code.
-    again: &'a str,
+    /// What the person runs again.
+    again: Again<'a>,
 }
 
 /// Polls until the person confirms the code, each poll with a DPoP proof of its key, and gives
 /// the tokens. A code the person cancelled, that ended, that the broker refuses for a person who
 /// is not a member of manufakt.io, or that it refuses otherwise is removed from the sign-in file,
-/// and its error names the code's command to run again; a `--timeout` that runs out keeps it.
+/// and its error names the command that asks for a new code; a `--timeout` that runs out keeps it,
+/// and its error names the command that goes on waiting.
 fn poll(
     host: &dyn Host,
     session: &Session,
@@ -371,7 +382,7 @@ fn poll(
             .transpose()
             .map_err(|e| CliError {
                 kind: Kind::SignInRequired,
-                msg: format!("the session's key sign-in.key: {e}: run nxs sign-in --device"),
+                msg: format!("the session's key sign-in.key: {e}: run {}", again.code),
             })?;
         let answer =
             device_code::poll(endpoints, device_code, proof.as_deref(), expires_at, || {
@@ -384,20 +395,20 @@ fn poll(
             Poll::Denied => {
                 return Err(gone(CliError {
                     kind: Kind::SignInDenied,
-                    msg: format!("the person cancelled the sign-in on the broker's page: run {again} to ask again"),
+                    msg: format!("the person cancelled the sign-in on the broker's page: run {} to ask again", again.code),
                 }))
             }
-            Poll::Expired => return Err(gone(expired("the code ended before the person confirmed it", again))),
+            Poll::Expired => return Err(gone(expired("the code ended before the person confirmed it", again.code))),
             Poll::NotAMember => {
                 return Err(gone(CliError {
                     kind: Kind::Forbidden,
-                    msg: format!("the broker refused the sign-in: the person who confirmed it is not a member of manufakt.io (manufaktio:member): once they are, run {again} again"),
+                    msg: format!("the broker refused the sign-in: the person who confirmed it is not a member of manufakt.io (manufaktio:member): once they are, run {} again", again.code),
                 }))
             }
             Poll::Refused => {
                 return Err(gone(CliError {
                     kind: Kind::Forbidden,
-                    msg: format!("the broker refused the code: run {again} to ask again"),
+                    msg: format!("the broker refused the code: run {} to ask again", again.code),
                 }))
             }
         }
@@ -405,15 +416,16 @@ fn poll(
         if now >= expires_at {
             return Err(gone(expired(
                 "the code ended before the person confirmed it",
-                again,
+                again.code,
             )));
         }
         if deadline.is_some_and(|d| now >= d) {
             return Err(CliError {
                 kind: Kind::Timeout,
                 msg: format!(
-                    "the person has not confirmed the code yet; it waits until {}: run nxs sign-in --device --wait again",
-                    rfc3339(expires_at)
+                    "the person has not confirmed the code yet; it waits until {}: run {} again",
+                    rfc3339(expires_at),
+                    again.wait
                 ),
             });
         }

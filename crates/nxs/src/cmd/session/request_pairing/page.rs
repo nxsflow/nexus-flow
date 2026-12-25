@@ -8,8 +8,9 @@
 //! `nexus-flow.toml` names, else `prod`, as `nxs sign-in --device` does. The link and the `open` line carry its `user_code`, which the page
 //! confirms on the person's click, and a `signed_in` line follows once it is confirmed. A code that
 //! ends without a sign-in (it lapses, the person cancels it, or the broker refuses a person who is
-//! not a member of manufakt.io) fails as `nxs sign-in --device --wait` does, and says to run
-//! `nxs session request-pairing` again, with the `--stage` given (NXS-631).
+//! not a member of manufakt.io), a `--timeout` that runs out while it waits, and a key file that is
+//! lost fail as `nxs sign-in --device --wait` does, and say to run `nxs session request-pairing`
+//! again, with the `--stage` given (NXS-631).
 //!
 //! The session asks manufakt.io's backend with its bearer, every [`POLL`], for the account the
 //! page signed under that key (`sessionAccountApi.take({ id })`, `{ identity, sig }` or 404). It
@@ -211,7 +212,10 @@ pub fn run(
             Arc::clone(&host),
             options.clone(),
             Some(left.as_secs()),
-            &again,
+            sign_in_device::Again {
+                code: &again,
+                wait: &again,
+            },
         )?;
         write(
             out,
