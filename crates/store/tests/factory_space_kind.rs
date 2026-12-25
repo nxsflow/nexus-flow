@@ -103,3 +103,14 @@ fn proposals_and_the_factory_spaces_record_go_where_a_proposer_and_its_owner_wri
     );
     assert_eq!(space_kind::check("factoryCopy", Some(AdHoc)), Ok(()));
 }
+
+#[test]
+fn a_copy_written_outside_an_ad_hoc_space_is_refused_with_not_a_factory_space() {
+    for space in [Repository, Coordination, Factory] {
+        assert_eq!(
+            code("factoryCopy", space),
+            "not_a_factory_space",
+            "factoryCopy in {space:?}"
+        );
+    }
+}
