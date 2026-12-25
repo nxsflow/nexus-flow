@@ -17,7 +17,11 @@
 //! numbered (NXS-540's account check), which the person checks once per session with `nxs account
 //! confirm-session` on a device of the account. The SDK keeps the request in this process only, so the command
 //! runs until the request is answered, declined or lapsed, bounded by `--timeout`; a timeout that
-//! runs out withdraws it. Its errors are the RFC's: `pairing_declined`, `pairing_expired`,
+//! runs out withdraws it, and so does SIGINT or SIGTERM while it waits, which ends the run with
+//! `pairing_expired` and says that the request was withdrawn ([`crate::interrupt`]; NXS-632). A
+//! request an earlier run left open, because its process ended without withdrawing it, makes the
+//! run fail at once with `conflict`, before any link, naming when that request lapses
+//! ([`left_open`]). Its errors are the RFC's: `pairing_declined`, `pairing_expired`,
 //! `not_found` for a relay that holds no mailbox of the account or a backend that knows no
 //! account, `forbidden` for a mailbox record that does not hold, `sign_in_required`, and
 //! `validation` for a role session or no session at all.
@@ -29,6 +33,7 @@
 //! the run with `forbidden`. Both need the checkout's origin on a forge.
 
 mod follow;
+mod left_open;
 mod link;
 mod page;
 
@@ -118,6 +123,8 @@ pub fn run(
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let (id, files) = pm_session(&options)?;
+    let now = crate::cmd::sync::rfc3339(crate::manufaktio::session::seconds(host.now()));
+    left_open::LeftOpen::of(&files.folder).check(&now)?;
     let stage = stage
         .map(|name| given_stage(dir, &host, &files, &name))
         .transpose()?;

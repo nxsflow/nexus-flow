@@ -20,9 +20,11 @@ use std::time::SystemTime;
 
 use nexus_flow_facade::{Engine, Error, PairingEvent, PairingRequested};
 
+use super::left_open::LeftOpen;
 use super::page::{asked, Line, Signed, POLL};
 use super::write;
 use crate::error::{CliError, Kind};
+use crate::interrupt::Held;
 use crate::manufaktio::Host;
 
 /// The account the page signed, handed from the thread that asks the backend to the one that
@@ -69,10 +71,11 @@ impl Watch {
     }
 }
 
-/// What came first: the request's next event, or the account the page signed.
+/// What came first: the request's next event, the account the page signed, or a signal.
 enum Step<T> {
     Event(Option<T>),
     Signed(String),
+    Interrupted,
 }
 
 /// Prints the lines of `requested`, posted to `identity`, as its events come. `watch` is the watch
@@ -80,11 +83,14 @@ enum Step<T> {
 /// the session's member once it was paired on the page, whose `paired` line the caller prints when
 /// the spaces the page added it to have arrived ([`super::page`]); RFC 0011's `paired` and
 /// `confirm` lines it prints itself.
+///
+/// The request is recorded in `left_open` while it waits. A signal `held` takes withdraws it and
+/// ends with `pairing_expired`, which says so ([`crate::interrupt`]; NXS-632).
 pub async fn follow(
     engine: &Engine,
     mut requested: PairingRequested<'_>,
     (session, identity): (&str, &str),
-    watch: Option<&Watch>,
+    (watch, held, left_open): (Option<&Watch>, &Held, &LeftOpen),
     out: &mut dyn std::io::Write,
 ) -> Result<Option<String>, CliError> {
     let mut on_the_page = watch.is_none();
@@ -94,6 +100,9 @@ pub async fn follow(
         let step = {
             let mut next = pin!(requested.next());
             poll_fn(|cx| {
+                if held.asked(cx) {
+                    return Poll::Ready(Step::Interrupted);
+                }
                 if let Some(w) = watch {
                     *w.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(cx.waker().clone());
                     if let Some(signed) = w.found.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -117,19 +126,29 @@ pub async fn follow(
                     msg: "manufakt.io's page signed another account for this session than the repository's nexus-flow.toml names: this session joins only the account nexus-flow.toml names, and withdrew its request; check [sync] account in nexus-flow.toml against nxs account identity on a device of your account".to_owned(),
                 });
             }
+            Step::Interrupted => {
+                requested.withdraw().await;
+                return Err(CliError {
+                    kind: Kind::PairingExpired,
+                    msg: "stopped by a signal while it waited: this session withdrew its pairing request at the relay, so nxs session request-pairing can ask again at once".to_owned(),
+                });
+            }
             Step::Event(None) => break,
             Step::Event(Some(event)) => event.map_err(|e| CliError::from(Error::Pairing(e)))?,
         };
         match event {
-            PairingEvent::Waiting(w) => write(
-                out,
-                &Line::Waiting {
-                    session: w.session.to_string(),
-                    state: "waiting",
-                    account_identity: identity.to_owned(),
-                    until: w.until,
-                },
-            ),
+            PairingEvent::Waiting(w) => {
+                left_open.open(&w.until);
+                write(
+                    out,
+                    &Line::Waiting {
+                        session: w.session.to_string(),
+                        state: "waiting",
+                        account_identity: identity.to_owned(),
+                        until: w.until,
+                    },
+                )
+            }
             PairingEvent::Challenged { session, challenge } => write(
                 out,
                 &Line::Challenged {
