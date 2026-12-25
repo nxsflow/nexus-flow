@@ -193,8 +193,11 @@ impl AccountDevice {
     }
 
     /// Pairs the waiting device of `invitation` through the relay: `Ok`, or the SDK's error code.
-    /// Returns once the relay confirmed the changes the pairing wrote here, such as the spaces
-    /// it added the new device to, so they reach the new device although this database closes.
+    /// It catches up first, since the SDK adds the new device to the spaces this database holds
+    /// when it pairs: a space it has not synced yet would reach the new device only once this
+    /// database folded it, and not at all once it closed (NXS-627). Returns once the relay
+    /// confirmed the changes the pairing wrote here, such as the spaces it added the new device
+    /// to, so they reach the new device although this database closes.
     pub fn pair(&self, invitation: &str) -> Result<(), String> {
         let invitation: nocentraldb::Invitation = invitation
             .parse()
@@ -203,6 +206,7 @@ impl AccountDevice {
             .enable_all()
             .build()
             .expect("a runtime for the pairing");
+        runtime.block_on(self.caught_up())?;
         runtime
             .block_on(
                 self.db
@@ -215,6 +219,55 @@ impl AccountDevice {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         Ok(())
+    }
+}
+
+impl AccountDevice {
+    /// Syncs until this database holds every space the relay named to it, each caught up: once it
+    /// is connected, so the relay named every space it is a member of in `welcome`, no space is
+    /// still being joined and none of its own model is behind. `Err` when that takes longer than
+    /// [`POSTING`].
+    async fn caught_up(&self) -> Result<(), String> {
+        self.db.sync().resume().await;
+        let until = Instant::now() + POSTING;
+        loop {
+            let connected =
+                self.db.sync().current().connection == nocentraldb::Connection::Connected;
+            let spaces = self
+                .db
+                .spaces()
+                .list()
+                .await
+                .map_err(|e| format!("{:?}", e.code()))?;
+            let mut behind = false;
+            for info in &spaces {
+                if info.joining {
+                    behind = true;
+                    break;
+                }
+                if info.model != Some(nocentraldb::SpaceModel::Ours) || info.role.is_none() {
+                    continue;
+                }
+                let status = match self.db.spaces().get(info.id).await {
+                    Ok(space) => space.status().current(),
+                    Err(_) => {
+                        behind = true;
+                        break;
+                    }
+                };
+                if !status.initial_sync_complete || status.behind > 0 {
+                    behind = true;
+                    break;
+                }
+            }
+            if connected && !behind {
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                return Err("the browser did not catch up before it paired".to_owned());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 }
 
