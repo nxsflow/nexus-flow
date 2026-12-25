@@ -57,7 +57,7 @@ fn in_factory(repo: &Repo, of: &opened::Opened, member: &str) -> members::Sessio
     let opened = repo.opened();
     block_on(members::record_of(&opened, factory, member))
         .unwrap()
-        .unwrap_or_else(|| members::SessionRecord {
+        .unwrap_or(members::SessionRecord {
             role: None,
             tag: None,
             added: None,
