@@ -4,7 +4,8 @@
 //! in the space's kind ([`Opened::check_write`]); it must not be the marker that names the
 //! space's kind (`crate::space_marker`), which only the creation of a space writes; and a set,
 //! delete or restore of an existing object must not be one of a write-once collection
-//! (`crate::write_once`), such as a decision. A collection only the move from v1 writes
+//! (`crate::write_once`), such as a decision. A change that writes a text into a factory space
+//! must record its `factoryChange` too (`crate::factory::guard`). A collection only the move from v1 writes
 //! (`crate::migration`) is written only through [`Opened::write_as_move`]. A refused write
 //! refuses the whole change, so nothing of it is written. A change waits while another open of
 //! the database writes, as NoCentralDB's write transactions take the lock before they read.
@@ -13,7 +14,7 @@ use std::fmt;
 
 use nocentraldb::{ObjectId, Space, Transaction, Value, Written};
 
-use crate::factory::guard::ChangeMissing;
+use crate::factory::guard::{self, ChangeMissing};
 use crate::id::SpaceId;
 use crate::migration::{self, MoveOnly};
 use crate::opened::Opened;
@@ -104,6 +105,12 @@ impl From<MarkerWrite> for WriteError {
     }
 }
 
+impl From<ChangeMissing> for WriteError {
+    fn from(e: ChangeMissing) -> Self {
+        WriteError::FactoryChange(e)
+    }
+}
+
 impl From<OriginWrite> for WriteError {
     fn from(e: OriginWrite) -> Self {
         WriteError::Origin(e)
@@ -122,6 +129,9 @@ pub struct Write<'t, 'm> {
     kind: Option<SpaceKind>,
     /// Whose change it is: the move's and the merge's alone write their own collections.
     by: By,
+    /// What the change wrote, for the factory space's check that a text comes with its change
+    /// record.
+    written: guard::Written,
 }
 
 /// Whose change a write is.
@@ -143,6 +153,7 @@ impl Write<'_, '_> {
         values: impl IntoIterator<Item = (&'v str, Value)>,
     ) -> Result<ObjectId, WriteError> {
         self.check(collection)?;
+        self.written.note(collection);
         Ok(self.tx.create(collection, values)?)
     }
 
@@ -155,6 +166,7 @@ impl Write<'_, '_> {
         values: impl IntoIterator<Item = (&'v str, Value)>,
     ) -> Result<(), WriteError> {
         self.check_change(collection, Change::Set)?;
+        self.written.note(collection);
         Ok(self.tx.update(collection, id, values)?)
     }
 
@@ -162,6 +174,7 @@ impl Write<'_, '_> {
     /// write-once.
     pub fn delete(&mut self, collection: &str, id: ObjectId) -> Result<(), WriteError> {
         self.check_change(collection, Change::Delete)?;
+        self.written.note(collection);
         Ok(self.tx.delete(collection, id)?)
     }
 
@@ -169,6 +182,7 @@ impl Write<'_, '_> {
     /// write-once.
     pub fn restore(&mut self, collection: &str, id: ObjectId) -> Result<(), WriteError> {
         self.check_change(collection, Change::Restore)?;
+        self.written.note(collection);
         Ok(self.tx.restore(collection, id)?)
     }
 
@@ -290,7 +304,15 @@ where
     let mut refused = None;
     let written = target
         .write(|tx| {
-            let outcome = record(&mut Write { tx, kind, by });
+            let outcome = {
+                let mut write = Write {
+                    tx,
+                    kind,
+                    by,
+                    written: guard::Written::default(),
+                };
+                record(&mut write).and_then(|()| Ok(write.written.check(kind)?))
+            };
             outcome.map_err(|e| {
                 refused = Some(e);
                 abort(tx)

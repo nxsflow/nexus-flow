@@ -14,6 +14,7 @@ use std::fmt;
 /// Every table of write-once collections, one per module that keeps write-once records.
 pub const WRITE_ONCE: &[&[&str]] = &[
     crate::decisions::guard::WRITE_ONCE,
+    crate::factory::guard::WRITE_ONCE,
     crate::migration::WRITE_ONCE,
     crate::space_merge_guard::WRITE_ONCE,
     crate::status::WRITE_ONCE,
