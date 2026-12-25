@@ -3,6 +3,7 @@
 //! paired it through the relay, and an engine on a device of the account, which pairs a waiting
 //! device. The browser package reaches the SDK's pairing only through these.
 
+use nexus_flow_store::challenge::MemberRole;
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::memory_pairing::{
     self, Following, Incoming, Requested, SessionAdded, Waiting,
@@ -128,6 +129,18 @@ impl Engine {
         session_name: &str,
     ) -> Result<SessionAdded, Error> {
         Ok(memory_pairing::add_session(&self.opened, request, words, space, session_name).await?)
+    }
+
+    /// Accepts `request`, which this engine challenged, with the words the person typed, and for
+    /// an agent's request adds it to each of `spaces` with its role; gives the spaces it was added
+    /// to. A wrong word leaves the request open.
+    pub async fn accept_account_request(
+        &self,
+        request: &Incoming,
+        words: [&str; 2],
+        spaces: &[(SpaceId, MemberRole)],
+    ) -> Result<Vec<SpaceId>, Error> {
+        Ok(memory_pairing::accept(&self.opened, request, words, spaces).await?)
     }
 
     /// The open pairing requests this engine's database last received while it follows the

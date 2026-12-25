@@ -33,7 +33,9 @@ use crate::clock::{self, Instant};
 use crate::id::SpaceId;
 use crate::members::session::{self, Prepared};
 use crate::members::{self, MemberError};
+use crate::memory::CaughtUpError;
 use crate::opened::Opened;
+use crate::pairing_catch_up;
 use crate::sync::{self, SyncError};
 
 /// How long the list waits, once the sync has caught up, for the requests the relay sends when
@@ -225,6 +227,10 @@ pub enum PairingRequestsError {
     Declined,
     /// The device's sync did not catch up.
     Sync(SyncError),
+    /// The device did not catch up on the account's spaces before it accepted a device's request
+    /// (NXS-630), within [`crate::pairing_catch_up::CATCH_UP`]: nothing was answered, and the
+    /// request stays open.
+    NotCaughtUp(CaughtUpError),
     /// The database failed.
     Database { message: String },
 }
@@ -249,6 +255,7 @@ impl fmt::Display for PairingRequestsError {
                 "the third pair of words did not match, so this device declined the request",
             ),
             PairingRequestsError::Sync(e) => e.fmt(f),
+            PairingRequestsError::NotCaughtUp(e) => f.write_str(&pairing_catch_up::refusal(e)),
             PairingRequestsError::Database { message } => f.write_str(message),
         }
     }
@@ -338,7 +345,9 @@ impl PairingRequests<'_> {
 
     /// Accepts `request`, which this device challenged, with the words the person typed from the
     /// asking side's screen, in order: a new device is paired and its `spaceMember` records
-    /// written; a pm session is paired as an agent and added to its spaces, with its records, as
+    /// written, once this device caught up on the account's spaces, so the new device joins every
+    /// one of them in the pairing (NXS-630; [`PairingRequestsError::NotCaughtUp`] when it does
+    /// not in time, with nothing answered); a pm session is paired as an agent and added to its spaces, with its records, as
     /// `nxs member add --role pm` adds it, where the working tree has pm's role file, and paired as
     /// an agent alone otherwise. A wrong word is
     /// [`PairingRequestsError::WrongWord`] and leaves the request open for another try, until the
@@ -350,6 +359,9 @@ impl PairingRequests<'_> {
     ) -> Result<Answered, PairingRequestsError> {
         let member = request.incoming().member_id();
         if request.kind() == PairingKind::Device {
+            pairing_catch_up::caught_up(self.opened, pairing_catch_up::CATCH_UP)
+                .await
+                .map_err(PairingRequestsError::NotCaughtUp)?;
             let before = members::paired::before(self.opened).await?;
             request.answering.accept(words).await?;
             members::paired::write(self.opened, &before, member).await?;

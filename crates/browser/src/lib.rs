@@ -417,7 +417,8 @@ fn encode(text: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Failure {
     /// `pairing-refused` when the member is not, or no longer, a member of the space;
-    /// `relay` when the relay cannot be used, its token could not be had, or a sync timed out;
+    /// `relay` when the relay cannot be used, its token could not be had, or a sync timed out,
+    /// also the catch-up on the account's spaces a pairing waits for (NXS-630);
     /// `not-admitted` when a sync ended because the relay did not admit a space this database
     /// created, as one `createRepositorySpace` created, since the relay options' `admission` gave
     /// no admission it takes, or none was given (NXS-607);
@@ -450,10 +451,8 @@ pub struct Failure {
 /// The failure of `error`.
 pub fn failure(error: &Error) -> Failure {
     let kind = match error {
-        Error::CaughtUp(CaughtUpError::Removed { .. }) => "pairing-refused",
-        Error::CaughtUp(CaughtUpError::NotAdmitted { .. }) => "not-admitted",
-        Error::CaughtUp(CaughtUpError::Relay { .. } | CaughtUpError::TimedOut(_))
-        | Error::Sync(_) => "relay",
+        Error::CaughtUp(caught_up) => caught_up_kind(caught_up),
+        Error::Sync(_) => "relay",
         Error::Open(InitError::Storage { reason, .. }) => match reason {
             StorageReason::Unavailable => "storage-unavailable",
             StorageReason::Failed => "storage-failed",
@@ -472,6 +471,7 @@ pub fn failure(error: &Error) -> Failure {
             PairingError::NoMailbox => "no-mailbox",
             PairingError::Invalid { .. } => "invalid",
             PairingError::Certificate { .. } => "invalid-certificate",
+            PairingError::NotCaughtUp(caught_up) => caught_up_kind(caught_up),
             PairingError::Database { .. } => "other",
         },
         Error::Recovery(RecoveryError::WrongWord { .. }) => "invalid",
@@ -480,6 +480,16 @@ pub fn failure(error: &Error) -> Failure {
     Failure {
         kind,
         message: error.to_string(),
+    }
+}
+
+/// The kind of a catch-up that did not end, also one before a pairing (NXS-630).
+fn caught_up_kind(error: &CaughtUpError) -> &'static str {
+    match error {
+        CaughtUpError::Removed { .. } => "pairing-refused",
+        CaughtUpError::NotAdmitted { .. } => "not-admitted",
+        CaughtUpError::Relay { .. } | CaughtUpError::TimedOut(_) => "relay",
+        CaughtUpError::Open(_) => "other",
     }
 }
 
