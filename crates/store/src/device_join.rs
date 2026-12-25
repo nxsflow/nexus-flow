@@ -28,6 +28,7 @@ use crate::challenge::Closed;
 use crate::data_dir::DataDir;
 use crate::device::DeviceSettings;
 use crate::members;
+use crate::memory::CaughtUpError;
 use crate::model;
 use crate::open::{DeviceKeys, InitError};
 use crate::opened::Opened;
@@ -110,6 +111,10 @@ pub enum DeviceJoinError {
     /// relay (RFC 0012, "Leg 2: the pairing"): `reason` says why, as NoCentralDB gave it, and is
     /// `None` where the wait ended without NoCentralDB's word.
     Expired { reason: Option<Closed> },
+    /// This device did not catch up on the account's spaces before it paired the device of the
+    /// invitation (NXS-630), within [`crate::pairing_catch_up::CATCH_UP`]: nothing was paired,
+    /// and the other device still waits.
+    NotCaughtUp(CaughtUpError),
 }
 
 impl fmt::Display for DeviceJoinError {
@@ -142,6 +147,7 @@ impl fmt::Display for DeviceJoinError {
                 "the device to pair no longer waits for this account: {}; start the pairing again",
                 reason.map_or("its wait lapsed or was withdrawn", Closed::clause)
             ),
+            DeviceJoinError::NotCaughtUp(e) => f.write_str(&crate::pairing_catch_up::refusal(e)),
         }
     }
 }
@@ -281,7 +287,10 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
 /// returning it (RFC 0012, "Leg 2: the pairing"; NoCentralDB RFC 0019, "One scan, the answer
 /// through the mailbox"). The device of the invitation must wait for an answer from this account;
 /// one that waits no longer is [`DeviceJoinError::Expired`]. This device writes the new device's
-/// records with its own role, as it does for [`pair`].
+/// records with its own role, as it does for [`pair`]. It catches up on the account's spaces
+/// first, so the new device joins every one of them in the pairing (NXS-630); one that does not
+/// within [`crate::pairing_catch_up::CATCH_UP`] is [`DeviceJoinError::NotCaughtUp`], and nothing
+/// is paired.
 pub async fn pair_through_relay(
     opened: &Opened,
     invitation: &str,
@@ -293,6 +302,9 @@ pub async fn pair_through_relay(
             .map_err(|e: SdkError| DeviceJoinError::NotAnInvitation {
                 message: e.to_string(),
             })?;
+    crate::pairing_catch_up::caught_up(opened, crate::pairing_catch_up::CATCH_UP)
+        .await
+        .map_err(DeviceJoinError::NotCaughtUp)?;
     let before = members::paired::before(opened).await.map_err(database)?;
     opened
         .db()
