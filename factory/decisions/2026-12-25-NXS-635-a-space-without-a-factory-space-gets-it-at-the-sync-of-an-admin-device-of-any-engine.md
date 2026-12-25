@@ -1,0 +1,6 @@
+# 2026-12-25 · NXS-635 · A space without a factory space gets it at the sync of an admin device, on any engine
+
+- Decided by: coder on NXS-635
+- Why: RFC 0013 gives a space created before it its factory space "on the first `nxs sync` of a device of the person's account that holds the space as admin". The store's `factory::space::ensure` does it for every open repository or coordination space that holds no `spaceFactory` record, when the engine's own member is of kind `device` and NoCentralDB's admin there; `Engine::sync` calls it after its first wait, for an engine with or without a checkout, and waits once more when it created one, so the new space and the record reach the relay in the same `nxs sync`. A failure to create is not a failure of the sync: the next sync tries again. Agents, readers and writers never create one, so a space gets at most the one its admin device creates; two admin devices that sync at once can each create one, and the first record created wins, as for `spaceOrigin`.
+- Instead of: a separate command (a person would have to know to run it, and the RFC names the sync); creating it in `nxs` only (manufakt.io, an admin device too, syncs through the same engine and would leave the space without one); failing the sync when the create fails (the sync's own work is done, and the next one retries).
+- Topics: store, factory, sync, facade
