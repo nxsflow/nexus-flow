@@ -12,7 +12,7 @@ use nexus_flow_facade::{init_with, Engine, NewTicket, Options, Own};
 use nexus_flow_store::factory::record;
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::opened;
-use nocentraldb::{RichText, Value};
+use nexus_flow_store::testing::factory::write_config;
 
 /// The factory space of the repository at `repo`, from its `spaceFactory` record.
 fn factory_of(repo: &std::path::Path, setup: &Options) -> SpaceId {
@@ -61,31 +61,7 @@ fn a_factory_space_that_holds_more_than_init_wrote_is_kept() {
         setup.keys.clone(),
     ))
     .unwrap();
-    block_on(opened.write(&factory, |w| {
-        w.create(
-            "factoryText",
-            [
-                ("part", Value::from("config")),
-                ("body", RichText::from_markdown("# Config\n")),
-                ("version", Value::from("0123456789abcdef")),
-                ("createdAt", Value::from("2026-12-25T10:00:00Z")),
-            ],
-        )?;
-        w.create(
-            "factoryChange",
-            [
-                ("target", Value::from("config")),
-                ("version", Value::from("0123456789abcdef")),
-                ("diff", Value::from("")),
-                ("why", Value::from("Written before the sign-in.")),
-                ("source", Value::from("person")),
-                ("by", Value::from("9b2d")),
-                ("at", Value::from("2026-12-25T10:00:00Z")),
-            ],
-        )
-        .map(drop)
-    }))
-    .unwrap();
+    block_on(write_config(&opened, &factory));
     drop(opened);
 
     let own = block_on(Engine::device_own_with(&repo, setup)).unwrap();

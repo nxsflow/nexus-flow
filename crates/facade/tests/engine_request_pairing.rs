@@ -206,8 +206,9 @@ fn a_device_of_the_account_accepts_and_pm_is_paired_with_its_certified_invitatio
     // `nxs member add --role pm` would from the invitation (NOC-1004).
     assert_eq!(
         answered.spaces.len(),
-        2,
-        "the repository space and pm's ad-hoc space: {answered:?}"
+        3,
+        "the repository space, pm's ad-hoc space and the repository's factory space, where pm \
+         reads (RFC 0013): {answered:?}"
     );
     drop(requests);
     let members = block_on(device.members()).unwrap();

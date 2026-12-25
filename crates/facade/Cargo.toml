@@ -37,5 +37,3 @@ nexus-flow-store = { path = "../store", features = ["test-support"] }
 nexus-flow-migrate = { path = "../migrate", features = ["test-support"] }
 # The seam's migrate tests read a report's entries as JSON prints them.
 serde_json.workspace = true
-# The seam's space-move tests write a rule into a factory space with the SDK's values.
-nocentraldb.workspace = true

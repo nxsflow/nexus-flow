@@ -121,12 +121,18 @@ async fn prepared(
 
 impl Prepared {
     /// The spaces the accept names, each with the session's NoCentralDB role there: the spaces its
-    /// role belongs in, then its ad-hoc space as a reader.
+    /// role belongs in, then its ad-hoc space as a reader, then the factory spaces its role reads
+    /// (RFC 0013), last, so the ad-hoc space keeps its place after the spaces of its role.
     pub fn spaces(&self) -> Vec<(SpaceId, Role)> {
-        self.targets
-            .iter()
-            .map(|t| (t.id, t.role.sdk()))
+        let of = |open: bool| {
+            self.targets
+                .iter()
+                .filter(move |t| t.open == open)
+                .map(|t| (t.id, t.role.sdk()))
+        };
+        of(true)
             .chain(std::iter::once((SpaceId(self.ad_hoc.id()), Role::Reader)))
+            .chain(of(false))
             .collect()
     }
 
