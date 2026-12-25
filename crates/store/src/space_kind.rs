@@ -118,7 +118,8 @@ impl WrongSpace {
     /// The error code of this refusal, one per kind the write needs (RFC 0001, decided by the
     /// owner, NXS-225): `not_a_ticket_space` for a ticket collection (RFC 0002),
     /// `not_a_repository_space` for every other collection of the repository space (RFC 0007),
-    /// `not_a_coordination_space` for a collection of the coordination space, and
+    /// `not_a_coordination_space` for a collection of the coordination space,
+    /// `not_a_factory_space` for a collection of the factory space alone (RFC 0013), and
     /// `space_kind_unknown` for a space whose kind the store cannot read. `None` for a collection
     /// the table does not name, which is no wrong-kind refusal.
     pub fn code(&self) -> Option<&'static str> {
@@ -133,6 +134,9 @@ impl WrongSpace {
                 return Some("not_a_ticket_space");
             }
             return Some("not_a_repository_space");
+        }
+        if self.belongs_in == [SpaceKind::Factory] {
+            return Some("not_a_factory_space");
         }
         Some("not_a_coordination_space")
     }
