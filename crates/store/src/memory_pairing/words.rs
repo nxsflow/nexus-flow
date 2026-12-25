@@ -20,6 +20,7 @@ use super::PairingError;
 use crate::challenge::{self, Answering, Challenge, MemberRole};
 use crate::id::SpaceId;
 use crate::opened::Opened;
+use crate::pairing_catch_up;
 use crate::pairing_requests::SESSION_ROLE;
 
 /// A pairing request this database posted, from [`request_pairing`]. It lives in this process
@@ -218,14 +219,21 @@ impl Incoming {
 
 /// Accepts `incoming`, which `opened`'s database challenged, with the words the person typed, as
 /// [`Incoming::accept_into`] does with `spaces`, and gives the spaces the requesting member was
-/// added to.
+/// added to. For a device's request it catches up on the account's spaces first, so the new
+/// device joins every one of them in the pairing (NXS-630); one that does not within
+/// [`crate::pairing_catch_up::CATCH_UP`] is [`PairingError::NotCaughtUp`], with nothing answered
+/// and the request still open.
 pub async fn accept(
     opened: &Opened,
     incoming: &Incoming,
     words: [&str; 2],
     spaces: &[(SpaceId, MemberRole)],
 ) -> Result<Vec<SpaceId>, PairingError> {
-    let _ = opened;
+    if incoming.kind() == "device" {
+        pairing_catch_up::caught_up(opened, pairing_catch_up::CATCH_UP)
+            .await
+            .map_err(PairingError::NotCaughtUp)?;
+    }
     incoming.accept_into(words, spaces).await
 }
 

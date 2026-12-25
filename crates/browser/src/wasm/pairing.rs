@@ -595,7 +595,10 @@ impl IncomingPairingRequest {
     /// `not-allowed`, one it does not hold, the account space, one named twice, or any space for a
     /// device's request with `invalid`; the request then stays open, and nothing is added or
     /// answered. Without spaces it accepts as before; for a device `added` lists the spaces
-    /// NoCentralDB added it to, those where this device is an admin.
+    /// NoCentralDB added it to, those where this device is an admin. A device's request is
+    /// accepted once this database caught up on the account's spaces, so the new device joins
+    /// every one of them (NXS-630); one that does not catch up within a minute rejects with
+    /// `relay`, and the request stays open.
     #[wasm_bindgen(unchecked_return_type = "Promise<{ added: string[] }>")]
     pub fn accept(
         &self,
