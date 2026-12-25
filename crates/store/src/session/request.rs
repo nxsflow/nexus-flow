@@ -18,7 +18,7 @@ use nocentraldb::{ErrorCode, PairingRequest};
 use tokio::sync::{mpsc, oneshot};
 
 use super::{SessionError, Started};
-use crate::challenge::Challenge;
+use crate::challenge::{Challenge, Closed};
 use crate::id::SessionId;
 use crate::open::InitError;
 use crate::opened::Opened;
@@ -104,7 +104,7 @@ enum Outcome {
 /// mailbox of the account `identity`, 64 hex digits, at the session's relay, and returns the
 /// handle whose events say what becomes of it. `timeout` bounds the wait for an answer, from
 /// the moment the request is posted; once it runs out, the request is withdrawn and the wait
-/// fails with [`SessionError::Expired`].
+/// fails with [`SessionError::Expired`], without a reason.
 ///
 /// The device's member is no session, a role session is added by pm and never paired, and a pm
 /// paired already is no longer waiting; each is refused before anything reaches the relay. A
@@ -199,7 +199,9 @@ impl PairingRequested<'_> {
         self.wait = Wait::Over;
         match step {
             Some(Step::Done(Ok(()))) => {}
-            Some(Step::Done(Err(Outcome::TimedOut))) => return Err(SessionError::Expired),
+            Some(Step::Done(Err(Outcome::TimedOut))) => {
+                return Err(SessionError::Expired { reason: None })
+            }
             Some(Step::Done(Err(Outcome::Sdk(e)))) => return Err(refused(e, &self.session)),
             Some(Step::Challenged(_)) | None => {
                 return Err(SessionError::Open(InitError::Database {
@@ -284,7 +286,9 @@ fn refused(e: nocentraldb::Error, session: &SessionId) -> SessionError {
             message: e.to_string(),
         },
         ErrorCode::PairingDeclined => SessionError::Declined,
-        ErrorCode::PairingExpired => SessionError::Expired,
+        ErrorCode::PairingExpired => SessionError::Expired {
+            reason: Closed::of(&e),
+        },
         ErrorCode::InvalidValue => SessionError::Pairing {
             message: e.to_string(),
         },

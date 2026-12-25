@@ -27,8 +27,8 @@
 //!
 //! A promise rejects with `{ kind, message }`, `kind` one of `pairing-refused`, `relay`,
 //! `storage-unavailable`, `storage-failed`, `storage-lost`, `not-for-pairing`, `not-allowed`,
-//! `pairing-expired`, `pairing-lapsed`, `pairing-withdrawn`, `pairing-not-waiting`,
-//! `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`, `invalid-certificate`,
+//! `pairing-expired`, `pairing-lapsed`, `pairing-withdrawn`, `pairing-answered`,
+//! `pairing-not-waiting`, `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`, `invalid-certificate`,
 //! `loopback-blocked` or `other` ([`crate::Failure`]); a `wrong-word` carries `position` and
 //! `triesLeft` too ([`crate::Rejection`]).
 //!

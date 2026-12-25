@@ -37,9 +37,10 @@ pub async fn end_pairing(
         match request.withdraw().await {
             Ok(()) => {}
             Err(
-                PairingError::Expired
+                PairingError::Expired { .. }
                 | PairingError::Lapsed
                 | PairingError::Withdrawn
+                | PairingError::Answered
                 | PairingError::Declined
                 | PairingError::NotWaiting { .. },
             ) => {
@@ -56,12 +57,17 @@ pub async fn end_pairing(
 }
 
 /// Whether `error`, from a request's `completed()`, says the request ended without being
-/// accepted: declined, lapsed, withdrawn, or waiting no more. The package then discards the
+/// accepted: declined, lapsed, withdrawn, answered by a device of the account without an accept
+/// reaching this one, or waiting no more. The package then discards the
 /// database.
 pub fn ended_unaccepted(error: &Error) -> bool {
     matches!(
         failure(error).kind,
-        "pairing-declined" | "pairing-lapsed" | "pairing-withdrawn" | "pairing-not-waiting"
+        "pairing-declined"
+            | "pairing-lapsed"
+            | "pairing-withdrawn"
+            | "pairing-answered"
+            | "pairing-not-waiting"
     )
 }
 

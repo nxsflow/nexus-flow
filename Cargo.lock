@@ -1538,8 +1538,9 @@ dependencies = [
 
 [[package]]
 name = "ncdb-core"
-version = "0.7.0"
-source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.16#8810ff4b4b20c00a17cac2468a855e46bf051611"
+version = "0.7.0-beta.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d52ef507f8e801036606e6664ccb123d75d5b1cbb9fd3115a503207b038624c"
 dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
@@ -1566,16 +1567,18 @@ dependencies = [
 
 [[package]]
 name = "ncdb-plugin"
-version = "0.7.0"
-source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.16#8810ff4b4b20c00a17cac2468a855e46bf051611"
+version = "0.7.0-beta.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e6aba662fed6f32a848b55a87b53dafa64d195cae6128a824eae6cbc8e94132"
 dependencies = [
  "minicbor",
 ]
 
 [[package]]
 name = "ncdb-relay"
-version = "0.7.0"
-source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.16#8810ff4b4b20c00a17cac2468a855e46bf051611"
+version = "0.7.0-beta.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59e44a1f01c5b118d1f813a4b1340a5913a544f6e5aee2c35099327254bddc27"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -1587,8 +1590,9 @@ dependencies = [
 
 [[package]]
 name = "ncdb-relay-server"
-version = "0.7.0"
-source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.16#8810ff4b4b20c00a17cac2468a855e46bf051611"
+version = "0.7.0-beta.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "776c6efdcd64254f749bbd84abcab8b46d846acde734d5af00ca3134739de333"
 dependencies = [
  "ed25519-dalek",
  "futures-util",
@@ -1705,8 +1709,9 @@ dependencies = [
 
 [[package]]
 name = "nocentraldb"
-version = "0.7.0"
-source = "git+https://github.com/nocentraldb/nocentraldb?tag=v0.7.0-alpha.16#8810ff4b4b20c00a17cac2468a855e46bf051611"
+version = "0.7.0-beta.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11b84a13caaaf3e886b470c3cde387c1137834791916d9746f9cc48e81edadfa"
 dependencies = [
  "apple-native-keyring-store",
  "base64",
