@@ -20,6 +20,8 @@ use crate::space_kind::SpaceKind;
 /// and rights"). Only a role session's ad-hoc space has a reader (`super::ad_hoc`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpaceRole {
+    /// Reads content only.
+    Reader,
     /// Writes content.
     Writer,
     /// Also adds and removes members.
@@ -29,6 +31,7 @@ pub enum SpaceRole {
 impl SpaceRole {
     pub(crate) fn sdk(self) -> nocentraldb::Role {
         match self {
+            SpaceRole::Reader => nocentraldb::Role::Reader,
             SpaceRole::Writer => nocentraldb::Role::Writer,
             SpaceRole::Admin => nocentraldb::Role::Admin,
         }
@@ -47,4 +50,10 @@ pub fn space_role(role: &str, kind: SpaceKind) -> Option<SpaceRole> {
         (SpaceKind::Repository, _) => Some(Writer),
         (SpaceKind::Coordination, _) => None,
     }
+}
+
+/// The role a member of nexus-flow role `role` gets in the factory space of a space of kind
+/// `belongs_to`; `None` when it is not added there.
+pub fn factory_role(_role: &str, _belongs_to: SpaceKind) -> Option<SpaceRole> {
+    None
 }

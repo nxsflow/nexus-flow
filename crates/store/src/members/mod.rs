@@ -67,7 +67,7 @@ pub(crate) use owner::write as write_owner;
 pub use owner::OWNER;
 pub use pair::pair;
 pub use retag::retag;
-pub use roles::{space_role, SpaceRole};
+pub use roles::{factory_role, space_role, SpaceRole};
 pub use session_role::{session_role, SessionRole};
 
 use tags::Tag;
