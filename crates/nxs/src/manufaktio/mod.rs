@@ -25,6 +25,7 @@ mod keystore;
 pub(crate) mod pkce;
 pub mod relay;
 pub mod ring;
+pub mod role_sessions;
 pub mod session;
 pub mod session_tokens;
 mod sign_in_item;

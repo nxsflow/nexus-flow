@@ -5,24 +5,34 @@
 //!   grant, which pm hands the role session with its task;
 //! - `nxs sign-in --confirm <user_code>` confirms the code the role session's `nxs sign-in
 //!   --device --grant <id>` printed, and prints `{stage, session, state: "confirmed",
-//!   session_name, session_id}`; the broker's cap of 20 session grants is `too_many_sessions`.
+//!   session_name, session_id, member}`; the broker's cap of 20 session grants is
+//!   `too_many_sessions`. With `--member <member>` it keeps the `session_id` for that member in
+//!   pm's folder ([`crate::manufaktio::role_sessions`]); `member` is `null` without it.
 //!
 //! Both run only as pm's session, signed in, with its own access token: a role session is refused
 //! with `validation`, and a pm that is not signed in with `sign_in_required`. An access token the
 //! broker does not take is renewed once through the session's serialized refresh, and tried again.
+//!
+//! [`revoke_member`] and [`revoke_all`] end role sessions' grants under pm's (CEN-123), for `nxs
+//! member remove` and pm's `nxs session end`: they try again after a 500, and a revocation that
+//! still fails is reported, never fatal.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use nexus_flow_facade::Options;
 use serde::Serialize;
 
 use crate::cmd::sign_in_device::{self, Session};
 use crate::error::{CliError, Kind};
-use crate::manufaktio::agents::{self, AgentsError};
+use crate::manufaktio::agents::{self, AgentsError, Revoke};
 use crate::manufaktio::session::SignInFile;
 use crate::manufaktio::tokens::CallError;
 use crate::manufaktio::{Host, Stage};
 use crate::output::Render;
+
+/// How often a revocation is asked for, in all, when the broker fails (CEN-123: retry on 500).
+const REVOKE_TRIES: u32 = 3;
 
 /// What `nxs sign-in --grant` prints.
 #[derive(Debug, Serialize)]
@@ -49,6 +59,8 @@ pub struct Confirmed {
     state: &'static str,
     session_name: String,
     session_id: String,
+    /// The member pm kept the session grant for; `null` without `--member`.
+    member: Option<String>,
 }
 
 impl Render for Confirmed {
@@ -78,18 +90,86 @@ pub fn confirm(
     host: Arc<dyn Host>,
     options: Options,
     user_code: &str,
+    member: Option<&str>,
 ) -> Result<Confirmed, CliError> {
     let (session, stage) = pm("--confirm", host.as_ref(), &options)?;
     let confirmed = with_access(host.as_ref(), &session, &stage, |access| {
         agents::confirm(&stage, access, user_code)
     })?;
+    if let Some(member) = member {
+        session
+            .sign_in
+            .keep_role_session(member, &confirmed.session_id)
+            .map_err(|e| CliError {
+                kind: Kind::Io,
+                msg: format!(
+                    "pm confirmed the code, but could not keep its session grant for {member} in role-sessions.toml: {e}"
+                ),
+            })?;
+    }
     Ok(Confirmed {
         stage: stage.name,
         session: session.id.to_string(),
         state: "confirmed",
         session_name: confirmed.session_name,
         session_id: confirmed.session_id,
+        member: member.map(str::to_owned),
     })
+}
+
+/// Revokes the session grant pm confirmed for `member`, when the command runs as that pm and it
+/// holds one: `Some(true)` when the broker took it, and the grant is forgotten, `Some(false)` when
+/// it failed after its tries; `None` when there was none to revoke.
+pub fn revoke_member(host: &dyn Host, options: &Options, member: &str) -> Option<bool> {
+    let (session, stage) = pm("", host, options).ok()?;
+    let session_id = session.sign_in.role_session(member).ok().flatten()?;
+    let revoked = retried(host, || {
+        with_access(host, &session, &stage, |access| {
+            agents::revoke(&stage, access, Revoke::Session(&session_id))
+        })
+    });
+    if revoked {
+        let _ = session.sign_in.forget_role_session(member);
+    }
+    Some(revoked)
+}
+
+/// pm's access token and stage, read before `nxs session end` removes pm's folder, for
+/// [`PmToken::revoke_all`]; `None` outside pm's session and for a pm not signed in.
+pub fn pm_token(host: &dyn Host, options: &Options) -> Option<PmToken> {
+    let (session, stage) = pm("", host, options).ok()?;
+    let access = session.sign_in.access_token_of(host, &stage.name).ok()?;
+    Some(PmToken { stage, access })
+}
+
+/// pm's access token on its stage, held past its session folder.
+pub struct PmToken {
+    stage: Stage,
+    access: String,
+}
+
+impl PmToken {
+    /// Revokes every session grant under pm's (`all=true`); whether the broker took it.
+    pub fn revoke_all(&self, host: &dyn Host) -> bool {
+        retried(host, || {
+            agents::revoke(&self.stage, &self.access, Revoke::All).map_err(agents_error)
+        })
+    }
+}
+
+/// Runs `revoke` until it succeeds, at most [`REVOKE_TRIES`] times, again only after a broker
+/// that failed or could not be reached; whether it succeeded.
+fn retried(host: &dyn Host, revoke: impl Fn() -> Result<u64, CliError>) -> bool {
+    for tries in 1..=REVOKE_TRIES {
+        match revoke() {
+            Ok(_) => return true,
+            Err(e) if e.kind == Kind::Io && tries < REVOKE_TRIES => {
+                host.sleep(Duration::from_secs(u64::from(tries)));
+            }
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 /// pm's session that `options` runs as, and the stage it is signed in to; `validation` in any

@@ -114,6 +114,10 @@ pub struct Row {
 pub struct Changed {
     #[serde(flatten)]
     row: Row,
+    /// For `remove` run as pm: whether the broker revoked the session grant pm confirmed for
+    /// the member (RFC 0011; NXS-463); absent when pm holds none for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_revoked: Option<bool>,
     #[serde(skip)]
     verb: Verb,
 }
@@ -128,7 +132,11 @@ enum Verb {
 
 impl Verb {
     fn with(self, row: Row) -> Changed {
-        Changed { row, verb: self }
+        Changed {
+            row,
+            session_revoked: None,
+            verb: self,
+        }
     }
 }
 
@@ -155,7 +163,15 @@ pub fn run(
     if let MemberCommand::Requests(args) = command {
         return requests::run(dir, host, options, args, ask).map(Printed::Requests);
     }
-    let engine = crate::run_as::engine(dir, options)?;
+    // A session's engine opens without the device's options; pm's session reads its own folder
+    // through them to revoke the session grant of a member it removes.
+    let in_session = std::env::var_os("NXS_SESSION").is_some_and(|v| !v.is_empty());
+    let (engine, options_for_revocation) = if in_session {
+        let options = options().ok();
+        (block_on(Engine::open(dir))?, options)
+    } else {
+        (crate::run_as::engine(dir, options)?, None)
+    };
     Ok(match command {
         MemberCommand::Add(args) => Printed::One(
             Verb::Add.with(
@@ -170,7 +186,15 @@ pub fn run(
             ),
         ),
         MemberCommand::Remove(args) => {
-            Printed::One(Verb::Remove.with(block_on(engine.member_remove(&args.member))?.into()))
+            let removed = block_on(engine.member_remove(&args.member))?;
+            // The removal stands whatever the broker answers: a revocation that fails is reported.
+            let session_revoked = options_for_revocation.as_ref().and_then(|options| {
+                crate::cmd::sign_in_grant::revoke_member(host.as_ref(), options, &args.member)
+            });
+            Printed::One(Changed {
+                session_revoked,
+                ..Verb::Remove.with(removed.into())
+            })
         }
         MemberCommand::Retag(args) => Printed::One(
             Verb::Retag.with(block_on(engine.member_retag(&args.member, &args.tag))?.into()),
@@ -245,6 +269,13 @@ impl Render for Printed {
                 row.account,
                 cell(&row.account_identity)
             ));
+        }
+        if let Printed::One(changed) = self {
+            text.push_str(match changed.session_revoked {
+                Some(true) => "\n- the session grant pm confirmed for this member is revoked\n",
+                Some(false) => "\n- the session grant pm confirmed for this member could not be revoked at the broker; it ends with pm's grant, or the person revokes it on the broker's agents page\n",
+                None => "",
+            });
         }
         text
     }

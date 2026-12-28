@@ -62,6 +62,10 @@ pub struct SignInArgs {
     /// As pm: confirm the code a role session printed for its sign-in under pm's grant.
     #[arg(long, value_name = "user_code", conflicts_with_all = ["device", "grant", "stage"])]
     confirm: Option<String>,
+    /// With --confirm: the role session's member id, for which pm keeps the session grant, so
+    /// nxs member remove revokes it.
+    #[arg(long, value_name = "member", requires = "confirm")]
+    member: Option<String>,
 }
 
 /// What `nxs sign-in` prints: a device's sign-in, a session's code or sign-in, pm's grant, or
@@ -96,7 +100,8 @@ pub fn run(
     args: SignInArgs,
 ) -> Result<Printed, CliError> {
     if let Some(user_code) = &args.confirm {
-        return sign_in_grant::confirm(host, options()?, user_code).map(Printed::Confirmed);
+        return sign_in_grant::confirm(host, options()?, user_code, args.member.as_deref())
+            .map(Printed::Confirmed);
     }
     match (args.device, args.wait, args.grant) {
         (false, false, Some(None)) => sign_in_grant::grant(host, options()?).map(Printed::Grant),

@@ -124,6 +124,11 @@ impl SessionSignIn {
         }
     }
 
+    /// The session's folder.
+    pub(super) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// `sign-in.keys`.
     pub fn keys(&self) -> PathBuf {
         self.folder.join("sign-in.keys")
@@ -189,7 +194,7 @@ impl SessionSignIn {
 
     /// Writes `text` over `path` through a temporary file that is synced to disk and renamed
     /// over it, so a reader never sees half of it.
-    fn replace(&self, path: &Path, text: &str) -> io::Result<()> {
+    pub(super) fn replace(&self, path: &Path, text: &str) -> io::Result<()> {
         let mut name = path.file_name().unwrap_or_default().to_os_string();
         name.push(".tmp");
         let temporary = self.folder.join(name);
@@ -340,7 +345,7 @@ impl SessionSignIn {
 }
 
 /// The lock file at `path`, created empty when it is missing.
-fn locked_file(path: &Path) -> io::Result<File> {
+pub(super) fn locked_file(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .create(true)
         .truncate(false)

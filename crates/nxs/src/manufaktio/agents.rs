@@ -6,6 +6,8 @@
 //! - [`pm_grant`]: `GET pm-grant`, the non-secret reference of pm's grant;
 //! - [`confirm`]: `POST sessions/confirm`, form `user_code`, pm's confirmation of a role session's
 //!   code, which gives the session's name and `session_id`, a non-secret hash of its grant;
+//! - [`revoke`]: `POST sessions/revoke`, form `session_id` or `all=true`, which ends session grants
+//!   under pm's and answers how many it ended; idempotent.
 //!
 //! A role session asks for its own code under pm's grant through the device authorization request
 //! with [`PM_GRANT`] ([`super::device_code::authorize`]).
@@ -66,6 +68,20 @@ pub struct Confirmed {
     pub session_id: String,
 }
 
+/// Which session grants [`revoke`] ends.
+#[derive(Debug, Clone, Copy)]
+pub enum Revoke<'a> {
+    /// The one whose `session_id` this is.
+    Session(&'a str),
+    /// Every one under pm's grant.
+    All,
+}
+
+#[derive(Deserialize)]
+struct Revoked {
+    revoked: u64,
+}
+
 /// The reference of the grant whose access token is `access`.
 pub fn pm_grant(stage: &Stage, access: &str) -> Result<PmGrant, AgentsError> {
     let request = crate::http::client()
@@ -82,6 +98,15 @@ pub fn confirm(stage: &Stage, access: &str, user_code: &str) -> Result<Confirmed
         "sessions/confirm",
         &[("user_code", user_code)],
     )
+}
+
+/// Ends the session grants `which` names under the grant of `access`, once; how many it ended.
+pub fn revoke(stage: &Stage, access: &str, which: Revoke<'_>) -> Result<u64, AgentsError> {
+    let form = match which {
+        Revoke::Session(id) => [("session_id", id)],
+        Revoke::All => [("all", "true")],
+    };
+    post::<Revoked>(stage, access, "sessions/revoke", &form).map(|r| r.revoked)
 }
 
 fn url(stage: &Stage, path: &str) -> String {
