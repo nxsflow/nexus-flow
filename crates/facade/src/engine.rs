@@ -821,7 +821,10 @@ impl Engine {
     /// those spaces adds, and a refusal changes nothing. `fingerprint` is the invitation's account
     /// fingerprint as a person compared it (RFC 0001, "Adding another developer's device"): a
     /// member of an account this device does not know is added only with it, and one that does
-    /// not match the invitation's is refused.
+    /// not match the invitation's is refused. A member already in the repository space with
+    /// `role` is added to the spaces it belongs in and is missing from, such as a coordination
+    /// space joined after pm was added, with its tag and no second record (NXS-652); with
+    /// another role it is refused.
     pub async fn member_add(
         &self,
         invitation: &str,

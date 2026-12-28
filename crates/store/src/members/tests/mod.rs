@@ -10,6 +10,7 @@ mod fingerprint;
 mod list;
 mod owner;
 mod prime_block;
+mod readd;
 mod remove;
 mod retag;
 mod role_file;
