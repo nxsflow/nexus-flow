@@ -1,0 +1,6 @@
+# 2026-12-28 · NXS-651 · The account's default coordination is created like a named one, and a repository joins it by the name of its origin or folder
+
+- Decided by: coder on NXS-651
+- Why: the default is a coordination space like every other (RFC 0014, "Where the board lives"), so the device that creates it takes the steps of `nxs space create-coordination`: the space, the device's `owner` record, the records of the account's other devices, the factory space, and then the `coordinationDefault` record with the device's member id and the time as `createdAt`. A repository joins it as `nxs space join-coordination` joins one. The name comes from the origin, as a join's does; a repository without an origin takes its folder's name, since a sync must not fail for want of a name nobody asked for. The store's `coordination_default::ensure` does nothing in a session's database, for a repository whose `nexus-flow.toml` or space already names a coordination, or for one already in the default; `coordination_default::caught_up` tells the caller whether every space the database holds is caught up, the condition under which it runs.
+- Instead of: a lighter space without a factory space or member records, which would be a second kind of coordination; failing the join of a repository without an origin, which would leave it with no board.
+- Topics: board, coordination, sync
