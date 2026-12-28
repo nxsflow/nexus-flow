@@ -431,6 +431,8 @@ The frame's usage text, printed first, under the module name `nxs` (RFC 0003, "`
     nxs prime                              # this text again, after a compaction
 
 `nxs` prints JSON to an agent and Markdown with `--md`; `nxs <command> --help` lists the flags. A command runs as the session `NXS_SESSION` names.
+
+When `nxs session request-pairing` prints `challenged`, show its two words at their positions at once, unasked, and only to the person you are talking with, in that conversation: never in a ticket, a decision, a note or a log.
 ```
 
 RFC 0003 places it in `nxs prime`'s output; this RFC owns its text, and a change to it is a change to this RFC (decided by the owner on 2026-12-05, NXS-339). The text is a first one, for the owner to change.
@@ -619,3 +621,4 @@ The owner answered the questions of the first draft on 2026-11-17 (NEX-38), and 
 - 2026-12-13: the owner's answer to NXS-464 (the person's device is an admin of every ad-hoc space, so pm is never the last admin and a later pm is made admin by the device) written into "Roles in a space" and "Decisions", and the question removed from "Open questions".
 - 2026-12-13: the owner's answers to NXS-451 (the recovery code stays readable until the person types two of its words back; it passes only through the terminal; a device that an app paired by scan writes its own role record, copying the role another device of its account holds in that space, a departure from the NXS-275 rule) written into "The role record", "Pairing through the relay", "Recovering an account and removing a lost device" and "Decisions", and the three questions removed from "Open questions" (NXS-448).
 - 2026-12-23: the owner's answer to NXS-615: an alpha-only NoCentralDB line is pinned at one exact release tag, back to crates.io once it has a beta (NXS-578).
+- 2026-12-28: the frame's usage text under "In `nxs prime`" gains a line telling pm to show the two words of `nxs session request-pairing`'s `challenged` line at once, unasked, and only to the person it is talking with, after a session on manufakt.io's page showed them only when asked (NXS-649).
