@@ -1,5 +1,6 @@
 //! `nxs prime` (RFC 0003, "`nxs prime`"): what a session reads before it starts, and again after
-//! its context is compacted. It has six parts, in this order.
+//! its context is compacted. It has six parts, in this order: the usage, the role, the genesis,
+//! the goals, the tickets and the decisions. The genesis and the goals share a paragraph below.
 //!
 //! **The usage**, through `Engine::usage`: one fixed text per module, compiled into the binary, under the
 //! key `usage` in JSON and the heading "Using nxs" in Markdown. It is the same with or without a
