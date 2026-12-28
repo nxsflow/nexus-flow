@@ -900,7 +900,7 @@ impl BrowserEngine {
     pub fn factory_proposals(
         &self,
         space: String,
-        #[wasm_bindgen(unchecked_param_type = "ProposalStatus")] status: Option<String>,
+        #[wasm_bindgen(unchecked_optional_param_type = "ProposalStatus")] status: Option<String>,
     ) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
