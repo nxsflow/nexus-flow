@@ -5,6 +5,8 @@
 //! in its order. Each reads or writes the coordination space the page names, as a person's
 //! device; a space that is no coordination space has no board, no repositories and no goals.
 //! `entryLink` opens the entry on the relay's own site, built from the relay the page gave `sync`.
+//! A refused write rejects with the package's kebab-case `kind` and RFC 0014's code verbatim as
+//! `code`. `goals` lists every goal, as `nxs goal list --all`.
 
 use std::fs;
 use std::future::Future;
@@ -19,8 +21,8 @@ use nexus_flow_browser::{
     repositories_of, BoardQuery, BoardWrite,
 };
 use nexus_flow_facade::{
-    init_with, BoardPost, DataDir, DeviceKeys, Engine, GoalChoice, NewGoal, Options, SpaceId,
-    SpaceKind,
+    init_with, BoardPost, DataDir, DeviceKeys, Engine, GoalChoice, GoalStatus, NewGoal, Options,
+    SpaceId, SpaceKind, StatusChange,
 };
 use nexus_flow_store::data_dir::Platform;
 use serde_json::Value;
@@ -353,9 +355,23 @@ fn goals_and_goal_read_the_coordination_space_s_goals_with_their_target_date() {
         ..NewGoal::default()
     }))
     .unwrap();
+    let dropped = block_on(engine.goal_add(NewGoal {
+        title: "An old plan".to_owned(),
+        ..NewGoal::default()
+    }))
+    .unwrap();
+    block_on(engine.goal_status(
+        &dropped.key,
+        StatusChange {
+            status: GoalStatus::Dropped,
+            place: None,
+            comment: Some("Superseded".to_owned()),
+        },
+    ))
+    .unwrap();
 
     let goals = block_on(goals_of(&mut engine, coordination)).unwrap();
-    assert_eq!(goals.len(), 1);
+    assert_eq!(goals.len(), 2, "every goal, as nxs goal list --all");
     assert_eq!(
         keys(&goals[0]),
         [
@@ -408,7 +424,14 @@ fn a_write_the_entry_s_state_does_not_allow_rejects_with_the_rfc_s_code() {
     };
     let refused = block_on(board_write(&mut engine, coordination, &key, reopen, RELAY))
         .expect_err("an open entry cannot be reopened");
-    assert_eq!(failure(&refused).kind, "board_transition_not_allowed");
+    let refused = failure(&refused);
+    assert_eq!(refused.kind, "board-transition-not-allowed");
+    assert_eq!(refused.code, Some("board_transition_not_allowed"));
+    let text = serde_json::to_string(&refused).unwrap();
+    assert!(
+        text.contains(r#""code":"board_transition_not_allowed""#),
+        "{text}"
+    );
     let done = BoardWrite::Done { comment: None };
     let missing = block_on(board_write(
         &mut engine,
@@ -418,5 +441,7 @@ fn a_write_the_entry_s_state_does_not_allow_rejects_with_the_rfc_s_code() {
         RELAY,
     ))
     .expect_err("no such entry");
-    assert_eq!(failure(&missing).kind, "entry_not_found");
+    let missing = failure(&missing);
+    assert_eq!(missing.kind, "entry-not-found");
+    assert_eq!(missing.code, Some("entry_not_found"));
 }

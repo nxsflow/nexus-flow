@@ -74,7 +74,8 @@ assert.deepEqual(await projects.repositories(project.spaceId), []);
 assert.deepEqual(await projects.goals(project.spaceId), []);
 assert.equal(await projects.goal(project.spaceId, "zz.1"), null);
 const badPriority = await projects.boardPriority(project.spaceId, "zz.1", 7).then(() => null, (e) => e);
-assert.equal(badPriority?.kind, "priority_invalid", `priority 7: ${JSON.stringify(badPriority)}`);
+assert.equal(badPriority?.kind, "priority-invalid", `priority 7: ${JSON.stringify(badPriority)}`);
+assert.equal(badPriority?.code, "priority_invalid", "RFC 0014's code, verbatim");
 for (const name of ["BoardEntry", "BoardFilter", "Repository", "Goal"]) {
   assert.match(types, new RegExp(`export interface ${name} \\{`), `the types have ${name}`);
 }
