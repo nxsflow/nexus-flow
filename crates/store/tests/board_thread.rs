@@ -1,7 +1,8 @@
 //! NXS-651: an entry's thread and its changes by a person (RFC 0014, "The reply", "Who may read and
 //! write what"): a reply, done, reopen, close and a new priority, each of the last four with a
 //! `state` reply that records the new value and the reason; whose turn it is; and the transitions
-//! `nxs` refuses with `board_transition_not_allowed`.
+//! `nxs` refuses with `board_transition_not_allowed`. The record of a change carries the new
+//! state or priority in fields of its own, so a reader never parses it from the body.
 
 mod common;
 
@@ -231,4 +232,39 @@ fn an_unknown_entry_is_not_found() {
     let opened = checkout.opened();
     let refused = block_on(board::show(&opened, "zz.9")).unwrap_err();
     assert_eq!(refused.code(), "entry_not_found");
+}
+
+#[test]
+fn a_state_reply_records_the_new_state_or_priority_in_fields_of_its_own() {
+    let checkout = coordinated("board-thread-structured");
+    let opened = checkout.opened();
+    let key = post(&opened, "Pick an option").entry.key;
+
+    let prioritized = change(
+        &opened,
+        &key,
+        BoardChange::Priority {
+            priority: 0,
+            reason: Some("P1 waits".to_owned()),
+        },
+    );
+    let record = prioritized.thread.last().unwrap();
+    assert_eq!(record.kind, ReplyKind::State);
+    assert_eq!(record.priority, Some(0));
+    assert_eq!(record.state, None);
+
+    let done = change(
+        &opened,
+        &key,
+        BoardChange::Done {
+            comment: Some("P0 shipped".to_owned()),
+        },
+    );
+    let record = done.thread.last().unwrap();
+    assert_eq!(record.state, Some(EntryState::Done));
+    assert_eq!(record.priority, None);
+
+    let reply = block_on(board::reply(&opened, Some(&own(&opened)), &key, "P2 next?")).unwrap();
+    let record = reply.thread.last().unwrap();
+    assert_eq!((record.state, record.priority), (None, None));
 }
