@@ -22,6 +22,10 @@
 //! engine.factoryHistory(spaceId, target): Promise<FactoryChange[]>
 //! engine.factoryProposals(spaceId, status?): Promise<FactoryProposal[]>
 //! engine.factoryProposal(spaceId, key): Promise<FactoryProposal | null>
+//! engine.goals(spaceId): Promise<Goal[]>
+//! engine.goal(spaceId, key): Promise<Goal | null>
+//! engine.decisions(spaceId, filter?): Promise<DecisionItem[]>
+//! engine.decision(spaceId, handle): Promise<Decision | null>
 //! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
 //! engine.findRepositorySpaces({ host, org, repo }): Promise<{ own: FoundSpace[]; others: FoundSpace[] }>
 //! engine.createRepositorySpace({ host, org, repo }): Promise<HeldSpace>
@@ -88,9 +92,12 @@
 //! `changed` names what did, any of `tickets`, `goals`, `decisions`, `factory` and `proposals`; a
 //! change in a factory space is named under the space it belongs to, as `factory`, and the first
 //! sync of a space names every kind (RFC 0013, "The browser package"). A listener that takes only
-//! `spaceId` keeps working. The `factory*` reads are [`crate::factory`]'s. `relayToken` is called before
-//! each connection; its token goes into the relay URL as `access_token`, and a token it fails to
-//! give makes `sync` reject with `relay`. `admission`, when given, is called with the account's
+//! `spaceId` keeps working. The `factory*` reads are [`crate::factory`]'s, `goals` and `goal`
+//! [`crate::goals`]'s, `decisions` and `decision` [`crate::decisions`]'s; a ticket's `goals` are
+//! the goals it serves, resolved in the coordination space that holds them.
+//!
+//! `relayToken` is called before each connection; its token goes into the relay URL as
+//! `access_token`, and a token it fails to give makes `sync` reject with `relay`. `admission`, when given, is called with the account's
 //! identity when the relay refused the genesis of a space the database created, as
 //! `createRepositorySpace` creates one, and gives the admission manufakt.io's backend signs; the
 //! space is admitted at that sync (NXS-607). Each call that reaches the relay replaces the
@@ -169,9 +176,9 @@ mod recovery;
 mod session;
 
 use crate::{
-    changed, database_kind, factory_history, factory_part, factory_parts, factory_proposal,
-    factory_proposals, failure, other, read_of, relay_url, replaced_at_open, snapshot, spaces,
-    Board, Failure, Held, Snapshot, Turns,
+    changed, database_kind, decision, decisions, factory_history, factory_part, factory_parts,
+    factory_proposal, factory_proposals, failure, goal, goals, other, read_of, relay_url,
+    replaced_at_open, snapshot, spaces, Board, DecisionsFilter, Failure, Held, Snapshot, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -487,6 +494,18 @@ export interface TicketItem {
   dependents: Link[];
   /** Oldest first. */
   notes: Remark[];
+  /** The goals it serves, in the order of its references, a moved goal followed to where it went. */
+  goals: GoalLink[];
+}
+
+/** A goal a ticket serves; key and title null, status "unknown", for a goal the database does not hold. */
+export interface GoalLink {
+  key: string | null;
+  title: string | null;
+  status: GoalStatus | "unknown";
+  space: "repository" | "coordination";
+  /** The repository goal a moved goal came through; null until goals move (NXS-640). */
+  movedFrom: { repository: string; key: string } | null;
 }
 
 /** Who holds a ticket or wrote a note, by name; never a member id or an account fingerprint. */
@@ -600,6 +619,80 @@ export interface FactoryProposal {
   /** Left out by `factoryProposals`. */
   markdown?: string;
   diff?: string;
+}
+
+/** A goal's status. */
+export type GoalStatus = "proposed" | "focus" | "later" | "reached" | "dropped" | "moved";
+
+/** A goal of a space (RFC 0013, "The browser package"). */
+export interface Goal {
+  key: string;
+  title: string;
+  description: string | null;
+  reachedWhen: string | null;
+  status: GoalStatus;
+  /** Its place among the goals in focus, 1 first; null out of focus. */
+  position: number | null;
+  statusAt: string | null;
+  statusBy: Person | null;
+  statusComment: string | null;
+  owner: Person | null;
+  /** In a coordination space: the repository it serves, by name; null until NXS-640. */
+  consumer: string | null;
+  /** In a coordination space: the contributing repositories, by name; empty until NXS-640. */
+  contributors: string[];
+  /** Where a moved goal went; null unless `moved`. Key and title null where the database does not hold it. */
+  movedTo: { key: string | null; title: string | null } | null;
+  /** Where it came from: the repository's name and the repository goal's key; null unless moved here. */
+  movedFrom: { repository: string; key: string } | null;
+  conflict: boolean;
+}
+
+/** What `decisions` selects; the filters combine. */
+export interface DecisionsFilter {
+  /** Leave out the decisions another decision supersedes. */
+  current?: boolean;
+  /** Only the decisions about this ticket, goal or request, by its label as written. */
+  ticket?: string;
+  topic?: string;
+  /** Only the decisions made on or after this day, YYYY-MM-DD. */
+  since?: string;
+}
+
+/** Another decision, by object id and handle. */
+export interface DecisionLink {
+  id: string;
+  handle: string;
+}
+
+/** One line of the decisions' index, as `nxs decision list` prints it. */
+export interface DecisionItem {
+  id: string;
+  handle: string;
+  date: string;
+  /** The ticket part as written: "no ticket", a list or a range. */
+  tickets: string;
+  title: string;
+  inForce: boolean;
+  /** null when it is not known. */
+  onMain: boolean | null;
+  supersededBy: DecisionLink[];
+}
+
+/** One decision in full, as `nxs decision show` prints it. */
+export interface Decision extends DecisionItem {
+  subjects: { label: string; kind: "ticket" | "goal" | "request"; space: string | null; object: string | null; status: "ok" | "notAccessible" | "missing" | null }[];
+  decidedBy: string;
+  why: string;
+  insteadOf: string;
+  topics: string[];
+  /** Markdown; empty when there is none. */
+  body: string;
+  supersedes: DecisionLink[];
+  pr: string | null;
+  author: Person;
+  edited: boolean | null;
+  deleted: boolean;
 }
 
 /** The options of `sync`. */
@@ -754,6 +847,25 @@ fn relay_of(options: &JsValue) -> Result<Relay, JsValue> {
         token,
         admission,
     })
+}
+
+/// The filter of `decisions`, `None` when the page gave none; anything but such an object is
+/// `invalid`.
+fn filter_of(filter: &JsValue) -> Result<Option<DecisionsFilter>, JsValue> {
+    if filter.is_undefined() || filter.is_null() {
+        return Ok(None);
+    }
+    let invalid = || {
+        rejected(Failure {
+            kind: "invalid",
+            message: "the filter is { current?, ticket?, topic?, since? }".to_owned(),
+        })
+    };
+    let text = JSON::stringify(filter)
+        .ok()
+        .and_then(|t| t.as_string())
+        .ok_or_else(invalid)?;
+    serde_json::from_str(&text).map(Some).map_err(|_| invalid())
 }
 
 fn space_id(text: Option<String>) -> Result<SpaceId, JsValue> {
@@ -925,6 +1037,60 @@ impl BrowserEngine {
             let space = space_id(Some(space))?;
             inner
                 .read(async move |e: &mut Engine| factory_proposal(e, space, &key).await)
+                .await
+        })
+    }
+
+    /// The goals of the space, in focus first (RFC 0013, "The browser package"); empty for a
+    /// space that holds none, a repository space until NXS-640.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Goal[]>")]
+    pub fn goals(&self, space: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| goals(e, space).await)
+                .await
+        })
+    }
+
+    /// The goal `key`, by key or object id; `null` when the space holds none.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Goal | null>")]
+    pub fn goal(&self, space: String, key: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| goal(e, space, &key).await)
+                .await
+        })
+    }
+
+    /// The index lines of the space's decisions `filter` selects, oldest first.
+    #[wasm_bindgen(unchecked_return_type = "Promise<DecisionItem[]>")]
+    pub fn decisions(
+        &self,
+        space: String,
+        #[wasm_bindgen(unchecked_optional_param_type = "DecisionsFilter")] filter: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let filter = filter_of(&filter)?;
+            inner
+                .read(async move |e: &mut Engine| decisions(e, space, filter).await)
+                .await
+        })
+    }
+
+    /// The decision `handle`, by handle or object id, in full; `null` when the space holds none.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Decision | null>")]
+    pub fn decision(&self, space: String, handle: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| decision(e, space, &handle).await)
                 .await
         })
     }
