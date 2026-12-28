@@ -91,7 +91,7 @@ impl Repo {
             ticket: None,
         }))
         .unwrap();
-        assert_eq!(proposed.base_version.is_some(), true);
+        assert!(proposed.base_version.is_some());
         drop(engine);
         block_on(write_rule(
             &repo,

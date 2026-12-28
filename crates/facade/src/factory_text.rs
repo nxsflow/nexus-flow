@@ -19,6 +19,12 @@ impl Engine {
         Ok(read::parts(&self.opened).await?)
     }
 
+    /// [`Engine::factory_parts`] with the retired roles among the roles, `factory`, `config` and
+    /// GENESIS first, as the browser package lists them.
+    pub async fn factory_parts_with_retired(&self) -> Result<Vec<Part>, Error> {
+        Ok(read::parts_with_retired(&self.opened).await?)
+    }
+
     /// The text of `target` as it stands, or at the version `at`, rebuilt from its history:
     /// `nxs factory show`. A database that is no member of the factory space, such as a role
     /// session's, fails with `factory_space_not_held`.

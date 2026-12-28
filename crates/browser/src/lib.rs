@@ -21,6 +21,7 @@ use nexus_flow_facade::{
 };
 use serde::Serialize;
 
+mod factory;
 mod hand_over;
 mod one_page;
 mod pairing_end;
@@ -28,6 +29,10 @@ mod session_account;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
+pub use factory::{
+    factory_history, factory_part, factory_parts, factory_proposal, factory_proposals,
+    FactoryChange, FactoryPart, FactoryProposal, LastChange,
+};
 pub use hand_over::{hand_over_message, loopback_blocked, loopback_url, HandOverAnswer};
 pub use one_page::{
     checked_origin, create_repository_space, find_repository_spaces, repository_space_failure,
@@ -289,7 +294,7 @@ fn holder(holder: &Holder, members: &[Member]) -> Person {
 }
 
 /// The member `id` by its tag and role, without either when it is no longer one of `members`.
-fn member(id: &str, members: &[Member]) -> Person {
+pub(crate) fn member(id: &str, members: &[Member]) -> Person {
     let found = members.iter().find(|m| m.member == id);
     Person {
         kind: "member",
