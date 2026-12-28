@@ -1,6 +1,6 @@
 # 2026-12-28 · NXS-637 · A proposal is checked when it is written, and refuses with codes of its own
 
-- Decided by: coder on NXS-637, agreed by pm for the key
+- Decided by: coder on NXS-637, agreed by pm for the key and for the role session's refusal
 - Why: RFC 0013 names what a proposal holds and who may change it, but not what a proposal that no rule could take does, nor the codes of its refusals. `nxs factory propose` checks before it writes:
   - the target names a part, `genesis`, `role:<name>` or `retire-role:<name>`, with a role's name never one of the frame's (`owner`, `developer`, `app`, `migration`, `ci`), otherwise `factory_target_invalid`;
   - a retirement names a role that exists, otherwise `factory_part_missing`;
