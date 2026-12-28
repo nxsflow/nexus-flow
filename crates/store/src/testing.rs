@@ -22,6 +22,7 @@ use crate::open::{open_db, DeviceKeys};
 
 pub mod ad_hoc;
 pub mod authors;
+pub mod factory;
 #[cfg(feature = "test-support")]
 pub mod gate;
 pub mod genesis;

@@ -11,7 +11,7 @@
 //! | a role session (`coder`, `legal`, …) | writer | not a member |
 //!
 //! A developer's device the owner makes an admin is raised afterwards. No member gets a role in an
-//! ad-hoc space from this table: `nxs member add` creates a role session's ad-hoc space and adds
+//! ad-hoc space or a factory space from this table: `nxs member add` creates a role session's ad-hoc space and adds
 //! the session there as a reader itself (`super::ad_hoc`; RFC 0001, "Roles in a space"; NXS-342).
 
 use crate::space_kind::SpaceKind;
@@ -40,7 +40,7 @@ impl SpaceRole {
 pub fn space_role(role: &str, kind: SpaceKind) -> Option<SpaceRole> {
     use SpaceRole::{Admin, Writer};
     match (kind, role) {
-        (SpaceKind::AdHoc, _) => None,
+        (SpaceKind::AdHoc | SpaceKind::Factory, _) => None,
         (_, "owner") => Some(Admin),
         (SpaceKind::Repository, "pm") => Some(Admin),
         (_, "developer" | "pm" | "app") => Some(Writer),
