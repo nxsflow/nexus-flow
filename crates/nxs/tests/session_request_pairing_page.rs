@@ -255,6 +255,15 @@ fn the_page_signs_the_account_and_the_session_posts_to_it_shows_the_words_and_is
         assert_eq!(challenged["positions"], json!(positions));
         let words = &challenged["words"];
         let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
+        let shown = format!(
+            "Show the person these two words now: word {} is \"{}\", word {} is \"{}\".",
+            positions[0], typed[0], positions[1], typed[1]
+        );
+        let next = challenged["next"].as_str().unwrap_or_default();
+        assert!(
+            next.starts_with(&shown) && next.contains("without waiting to be asked"),
+            "the line tells the agent to show the words the page drew at once: {challenged}"
+        );
         block_on(requests.accept(&pending[0], typed)).unwrap();
     });
 
