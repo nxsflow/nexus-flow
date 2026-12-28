@@ -184,7 +184,7 @@ pub fn install(root: &Path, defaults: &Defaults, update: bool) -> Result<Report,
 }
 
 /// The bytes at `file`, or `None` when nothing is there; a link counts as something there.
-fn read(file: &Path) -> Result<Option<Vec<u8>>, InstallError> {
+pub(crate) fn read(file: &Path) -> Result<Option<Vec<u8>>, InstallError> {
     let error = |source| InstallError {
         path: file.to_path_buf(),
         source,
@@ -199,7 +199,7 @@ fn read(file: &Path) -> Result<Option<Vec<u8>>, InstallError> {
 
 /// Writes `text` to the new file `file`, creating its folders; a file that appeared since it was
 /// read is not overwritten.
-fn create(file: &Path, text: &[u8]) -> io::Result<()> {
+pub(crate) fn create(file: &Path, text: &[u8]) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
