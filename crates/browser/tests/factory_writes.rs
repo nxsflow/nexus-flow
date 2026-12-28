@@ -198,6 +198,16 @@ fn the_writes_refuse_what_nxs_refuses() {
     ))
     .unwrap_err();
     assert_eq!(why.kind, "invalid");
+    let html = block_on(factory_edit(
+        &mut repo.engine,
+        space,
+        "config",
+        "# A\n\n<!-- to fill in -->\n",
+        "Why.",
+    ))
+    .unwrap_err();
+    assert_eq!(html.kind, "invalid", "{}", html.message);
+    assert!(html.message.contains("line 3"), "{}", html.message);
     let reason = repo.propose("# Config\n");
     let no_reason = block_on(factory_decline(&mut repo.engine, space, &reason, "")).unwrap_err();
     assert_eq!(no_reason.kind, "invalid");
