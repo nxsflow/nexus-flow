@@ -86,6 +86,9 @@ pub struct Waiting {
     /// Whether the broker took the revocation of the sign-in this code replaces; `null` when it
     /// replaces none.
     previous_revoked: Option<bool>,
+    /// Whether the code was asked under pm's grant, so pm, not the person, confirms it.
+    #[serde(skip)]
+    under_grant: bool,
 }
 
 impl Render for Waiting {
@@ -94,9 +97,19 @@ impl Render for Waiting {
             .verification_uri_complete
             .as_deref()
             .unwrap_or(&self.verification_uri);
+        let confirms = match self.under_grant {
+            true => format!(
+                "- hand pm the code `{}`: pm runs `nxs sign-in --confirm {}` before {}",
+                self.user_code, self.user_code, self.expires_at
+            ),
+            false => format!(
+                "- the person opens {page} and confirms the code `{}` before {}",
+                self.user_code, self.expires_at
+            ),
+        };
         format!(
-            "- session `{}` asks to sign in to manufakt.io's {} stage\n- the person opens {page} and confirms the code `{}` before {}\n- then run `nxs sign-in --device --wait`\n",
-            self.session, self.stage, self.user_code, self.expires_at
+            "- session `{}` asks to sign in to manufakt.io's {} stage\n{confirms}\n- then run `nxs sign-in --device --wait`\n",
+            self.session, self.stage
         ) + match self.previous_revoked {
             Some(true) => "- the sign-in this code replaces is revoked\n",
             Some(false) => "- the sign-in this code replaces could not be revoked at the broker; it ends on its own\n",
@@ -225,6 +238,7 @@ fn ask_under(
         verification_uri_complete: asked.verification_uri_complete,
         expires_at: rfc3339(expires_at),
         previous_revoked,
+        under_grant: pm_grant.is_some(),
     };
     Ok((waiting, expires_at))
 }
