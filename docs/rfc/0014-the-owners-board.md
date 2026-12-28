@@ -272,7 +272,7 @@ On an opened `Engine`, each the counterpart of its command (the decision on CLI 
 | `boardEntry(spaceId, key)` | `BoardEntry` with `thread` and `check`, or `null` |
 | `boardForTicket(spaceId, repository, ticket)` | The open entries that name that ticket, through `byTicket`, for a ticket card |
 | `repositories(spaceId)` | The repository records of a coordination space, each `{ name, left, ticketLink }`, as `nxs repository list`, so a page can label a board by its repositories, since a space has no name (RFC 0009, "Creating it") |
-| `goals(spaceId)`, `goal(spaceId, key)` | RFC 0013's, unchanged |
+| `goals(spaceId)`, `goal(spaceId, key)` | RFC 0013's, with `Goal.targetDate` (see "A goal's target date") |
 
 ```ts
 interface BoardEntry {
@@ -327,10 +327,22 @@ type HeldReason = "merged" | "not_checked" | "head_moved" | "checks_pending" | "
 
 The board ships in four steps. Each step is usable on its own, and manufakt.io's G3 needs the first two.
 
-1. **Goals and entries.** The collections `boardEntry` and `boardReply` with their guards, `nxs board post | list | show | reply | done | reopen | close | priority | watch`, the seam's counterparts, and in the browser package `board`, `boardEntry`, `boardForTicket`, the five writes, `repositories`, and RFC 0013's `goals` and `goal`, which this step ships ahead of the factory space, with the ticket link and `nxs repository set`. Every field of `BoardEntry` is present from this step on, so a page needs no change at step 3. Every open entry with the owner's turn is shown, in the board's order; `held` is present and `null`; `waitingSince` is set, from the posting or the newest reply by a pm; `windowsWaited` is `0` and `overdue` `false` until step 3 reads the windows. pm posts a PR entry only when its head is green and mergeable, as it hands the coordinator a card today.
+1. **Goals and entries.** The collections `boardEntry` and `boardReply` with their guards, `nxs board post | list | show | reply | done | reopen | close | priority | watch`, the seam's counterparts, and in the browser package `board`, `boardEntry`, `boardForTicket`, the five writes, `repositories`, and RFC 0013's `goals` and `goal` with the goal's `targetDate` and `nxs goal add | edit --target-date`, which this step ships ahead of the factory space, with the ticket link and `nxs repository set`. Every field of `BoardEntry` is present from this step on, so a page needs no change at step 3. Every open entry with the owner's turn is shown, in the board's order; `held` is present and `null`; `waitingSince` is set, from the posting or the newest reply by a pm; `windowsWaited` is `0` and `overdue` `false` until step 3 reads the windows. pm posts a PR entry only when its head is green and mergeable, as it hands the coordinator a card today.
 2. **Changes.** `onChange`'s second argument with `"board"` and `"goals"`, so manufakt.io's page follows the board without polling.
 3. **The coordinator's rules.** `boardCheck` and `nxs board check | head`, the holds, the lanes, the conflicts, the expedite lane, `board-rules` with its defaults, and the waiting counts. The part `board-rules` is read from the factory spaces once RFC 0013 builds them, and the defaults apply until then.
 4. **The factory switches.** pm's role, FACTORY and CONFIG move from the coordinator to the board, GENESIS names the board, and the coordinator's session ends (see "Migration").
+
+### A goal's target date
+
+The owner's board shows each goal with its date, and every goal the owner sets has one. `goalsGoal` gains one field, an additive change in both kinds of space (NoCentralDB RFC 0005, "The additive-change rule"):
+
+| Field | Type | Holds |
+| --- | --- | --- |
+| `targetDate` | `nc.string()` | The date the goal is to be reached by, `YYYY-MM-DD`, a calendar day without a time zone; unset for none |
+
+`nxs goal add --target-date <YYYY-MM-DD>` sets it, and `nxs goal edit <goal> --target-date <YYYY-MM-DD>` changes it, with `--target-date ""` clearing it. `nxs` refuses another form with `target_date_invalid`. It follows the rule for a goal's text (RFC 0013, "Goals"): an agent may set it on a goal it adds or on a `proposed` goal, and only a person changes it on any other goal, refused otherwise with `goal_change_needs_a_person`. `nxs goal move` carries it to the coordination goal. A goal's JSON gains `target_date` (the date, or `null`), and the browser package's `Goal` gains `targetDate: string | null`, read by `goals` and `goal` from the board's first step on. RFC 0013's goal writes take it once they ship (RFC 0013, "The browser package", step 2).
+
+Whether a goal is on course is not stored. A page computes its light from `targetDate`, the date and what it reads of the goal's work, so a stored light could not go stale. *Not taken:* a stored light, which someone would have to keep current; a date with a time, which the owner's goals do not have.
 
 ### What nexus-flow needs from NoCentralDB
 
@@ -340,20 +352,20 @@ Nothing new. The collections, links, references, indexes and the change event ex
 
 When this RFC is decided, these are rewritten to match:
 
-- **RFC 0013:** `factoryText.part` gains `board-rules`; the browser package's goals reads ship in the board's first step, ahead of the factory space; `onChange`'s `changed` gains `"board"`; "The coordinator's duties go to `nxs`" points here.
+- **RFC 0013:** `factoryText.part` gains `board-rules`; the browser package's goals reads ship in the board's first step, ahead of the factory space; the interface `Goal` gains `targetDate`; `onChange`'s `changed` gains `"board"`; "The coordinator's duties go to `nxs`" points here.
 - **RFC 0009:** the coordination space holds the board's collections; the numbering per tag counts entries too; `requestsRepository` gains `ticketLink`, set by `nxs repository set`, and a repository's JSON gains `ticket_link`; a question for the owner still stands in a ticket, and the board is the queue that points to it.
-- **RFC 0005:** the numbering per tag in the coordination space counts entries.
+- **RFC 0005:** the numbering per tag in the coordination space counts entries; `goalsGoal` gains `targetDate`, with `--target-date` on `nxs goal add` and `nxs goal edit` and `target_date` in a goal's JSON.
 - **RFC 0007:** what waits for the owner is the board.
 
 ### Public surfaces this RFC brings
 
 GENESIS.md reserves these for the owner:
 
-- **Commands:** `nxs board post | list | show | reply | done | reopen | close | priority | head | check | watch`; `nxs repository set --ticket-link`.
-- **JSON output:** the entry, thread and check above; the `nxs board watch` line; the errors above.
-- **Stored formats:** the collections `boardEntry`, `boardReply` and `boardCheck` with their fields and indexes; `ticketLink` on `requestsRepository` and its `{ticket}` template; the `factoryText` part `board-rules` and its format 1.
+- **Commands:** `nxs board post | list | show | reply | done | reopen | close | priority | head | check | watch`; `nxs repository set --ticket-link`; `--target-date` on `nxs goal add` and `nxs goal edit`.
+- **JSON output:** the entry, thread and check above; the `nxs board watch` line; the errors above; a goal's `target_date` and the error `target_date_invalid`.
+- **Stored formats:** the collections `boardEntry`, `boardReply` and `boardCheck` with their fields and indexes; `ticketLink` on `requestsRepository` and its `{ticket}` template; `targetDate` on `goalsGoal`; the `factoryText` part `board-rules` and its format 1.
 - **Library seam:** the methods and types in "The seam".
-- **Browser package:** `board`, `boardEntry`, `boardForTicket`, `repositories`, `boardDone`, `boardReply`, `boardPriority`, `boardReopen`, `boardClose`, the types `BoardEntry` and `HeldReason`, and `"board"` in `onChange`'s `changed`.
+- **Browser package:** `board`, `boardEntry`, `boardForTicket`, `repositories`, `boardDone`, `boardReply`, `boardPriority`, `boardReopen`, `boardClose`, the types `BoardEntry` and `HeldReason`, `Goal.targetDate`, and `"board"` in `onChange`'s `changed`.
 
 ## What it does not do
 
@@ -404,3 +416,4 @@ The owner answered the ten open questions on 2026-12-28 in NXS-610: question 1 i
 - 2026-12-25: published as a draft in #607.
 - 2026-12-25: manufakt.io's review for its G3: the ticket link, several boards per account through `spaces()`, `repositories`, every field of `BoardEntry` present from step 1, and the relay webhook as a follow-up, in #607.
 - 2026-12-28: the owner's answers to the ten open questions written into the text and under "Decisions" (NXS-610): questions 2 to 10 as recommended; question 1, a pm marks its own `pr` and `ticket` entries done, and every entry has a link for a needs-owner ticket, in #607.
+- 2026-12-28: a goal's target date (`targetDate` on `goalsGoal`, `--target-date`, `Goal.targetDate`), read from the board's first step, for manufakt.io's goal dates, in #607.
