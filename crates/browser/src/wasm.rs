@@ -809,10 +809,10 @@ fn relay_of(options: &JsValue) -> Result<Relay, JsValue> {
 }
 
 /// The filter `board(spaceId, filter?)` was given; none gives the default.
-fn board_query(filter: &JsValue) -> Result<BoardQuery, JsValue> {
-    if filter.is_undefined() || filter.is_null() {
+fn board_query(filter: Option<&js_sys::Object>) -> Result<BoardQuery, JsValue> {
+    let Some(filter) = filter else {
         return Ok(BoardQuery::default());
-    }
+    };
     let text = JSON::stringify(filter)
         .ok()
         .and_then(|t| t.as_string())
@@ -922,12 +922,14 @@ impl BrowserEngine {
     pub fn board(
         &self,
         space: String,
-        #[wasm_bindgen(unchecked_param_type = "BoardFilter | undefined")] filter: JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "BoardFilter")] filter: Option<
+            js_sys::Object,
+        >,
     ) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let space = space_id(Some(space))?;
-            let filter = board_query(&filter)?;
+            let filter = board_query(filter.as_ref())?;
             let relay = inner.relay();
             let mut guard = inner.engine.lock().await;
             let engine = guard.as_mut().ok_or_else(closed)?;
@@ -1018,7 +1020,7 @@ impl BrowserEngine {
 
     /// The repository records of the coordination space `spaceId`, each `{ name, left,
     /// ticketLink }`, as `nxs repository list`; none for a space that is no coordination space.
-    #[wasm_bindgen(unchecked_return_type = "Promise<BoardRepository[]>")]
+    #[wasm_bindgen(unchecked_return_type = "Promise<Repository[]>")]
     pub fn repositories(&self, space: String) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {

@@ -79,6 +79,8 @@ for (const name of ["BoardEntry", "BoardFilter", "Repository", "Goal"]) {
   assert.match(types, new RegExp(`export interface ${name} \\{`), `the types have ${name}`);
 }
 assert.match(types, /targetDate: string \| null;/, "a goal has its target date");
+assert.match(types, /board\(space: string, filter\?: BoardFilter\): Promise<BoardEntry\[\]>/, "board's filter is optional");
+assert.match(types, /repositories\(space: string\): Promise<Repository\[\]>/, "repositories answers Repository[]");
 assert.match(held, /\bisDefault: boolean;/, "HeldSpace has isDefault");
 // The relay options take an admission function (NXS-607); anything else in its place is refused.
 const noAdmission = await projects
