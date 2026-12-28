@@ -1,24 +1,33 @@
-//! `nxs factory install [--update]` (RFC 0006, "Installing the shipped defaults"): installs the
-//! factory's shipped defaults through the seam's `Engine::factory_install`, and prints each
-//! shipped file's state and the factory's paths no CODEOWNERS rule covers. It opens no database,
-//! so it needs no key store (NXS-300).
+//! `nxs factory` (RFC 0013, "Commands and the seam"). `install [--update]` (RFC 0006, "Installing
+//! the shipped defaults") installs the factory's shipped defaults through the seam's
+//! `Engine::factory_install`, and prints each shipped file's state and the factory's paths no
+//! CODEOWNERS rule covers; it opens no database, so it needs no key store (NXS-300). `list`,
+//! `show` and `history` read the factory space ([`factory_read`]).
 
 use std::path::Path;
 
 use clap::{Args, Subcommand};
 use nexus_flow_facade::install::factory::Report;
-use nexus_flow_facade::Engine;
+use nexus_flow_facade::{DataDirError, Engine, Options};
 use serde::Serialize;
 
+use crate::cmd::factory_read;
 use crate::cmd::init::checklist::{self, Row};
 use crate::error::CliError;
-use crate::output::{Render, Style};
+use crate::output::{Format, Render, Style};
+use crate::Outcome;
 
 /// The subcommands of `nxs factory`.
 #[derive(Debug, Subcommand)]
 pub enum FactoryCommand {
     /// Write the factory's shipped defaults that are missing under factory/, and report CODEOWNERS gaps.
     Install(InstallArgs),
+    /// Print every part of the factory space, with its version, last change and open proposal.
+    List,
+    /// Print one text of the factory space, or an earlier version with --at.
+    Show(factory_read::ShowArgs),
+    /// Print the changes of one part, newest first.
+    History(factory_read::HistoryArgs),
 }
 
 /// The flags of `nxs factory install`.
@@ -50,10 +59,33 @@ struct Codeowners {
     uncovered: Vec<String>,
 }
 
-/// Runs `nxs factory <command>` in `dir`.
-pub fn run(dir: &Path, command: FactoryCommand) -> Result<Install, CliError> {
-    let FactoryCommand::Install(args) = command;
-    Ok(Engine::factory_install(dir, args.update)?.into())
+/// Runs `nxs factory <command>` in `dir` and returns what it prints.
+pub fn run(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    command: FactoryCommand,
+    format: Format,
+) -> Outcome {
+    let printed = match command {
+        FactoryCommand::Install(args) => Engine::factory_install(dir, args.update)
+            .map_err(CliError::from)
+            .map(|r| format.render(&Install::from(r))),
+        FactoryCommand::List => factory_read::list(dir, options).map(|r| format.render(&r)),
+        FactoryCommand::Show(args) => {
+            factory_read::show(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::History(args) => {
+            factory_read::history(dir, options, args).map(|r| format.render(&r))
+        }
+    };
+    match printed {
+        Ok(stdout) => Outcome {
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+            code: 0,
+        },
+        Err(e) => e.outcome(format),
+    }
 }
 
 impl From<Report> for Install {

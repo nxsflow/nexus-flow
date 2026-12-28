@@ -687,8 +687,8 @@ fn decision_kind(e: &DecisionError) -> Kind {
 #[cfg(test)]
 mod tests {
     use nexus_flow_facade::{
-        DecisionError, Error, GoalError, InitError, MemberError, RequestError, SpaceKind,
-        TicketError, WrongSpace,
+        DecisionError, Error, FactoryReadError, GoalError, InitError, MemberError, RequestError,
+        SpaceId, SpaceKind, TicketError, WrongSpace,
     };
 
     use super::CliError;
@@ -716,6 +716,29 @@ mod tests {
         assert_eq!(
             printed(Error::Member(MemberError::WrongSpace(e))),
             "space_kind_unknown"
+        );
+    }
+
+    /// RFC 0013: a database that is no member of the factory space, such as a role session's,
+    /// prints `factory_space_not_held`; a write into another kind of space where a factory space
+    /// is needed prints `not_a_factory_space`.
+    #[test]
+    fn the_factory_s_refusals_print_their_codes() {
+        let id: SpaceId = "0123456789abcdef0123456789abcdef".parse().unwrap();
+        assert_eq!(
+            printed(Error::Factory(FactoryReadError::SpaceNotHeld { space: id })),
+            "factory_space_not_held"
+        );
+        assert_eq!(
+            printed(Error::Factory(FactoryReadError::Database {
+                message: "failed".to_owned()
+            })),
+            "io"
+        );
+        let e = refusal(Some(SpaceKind::Repository), &[SpaceKind::Factory]);
+        assert_eq!(
+            printed(Error::Decision(DecisionError::WrongSpace(e))),
+            "not_a_factory_space"
         );
     }
 

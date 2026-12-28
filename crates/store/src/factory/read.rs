@@ -80,6 +80,10 @@ pub struct Change {
     pub source: String,
     pub by: String,
     pub at: String,
+    /// The proposal the change accepted; `None` for a direct change.
+    pub proposal: Option<String>,
+    /// The ticket the change serves; `None` when it names none.
+    pub ticket: Option<String>,
     /// Whether `previous` is not the version of the change before it.
     pub gap: bool,
 }
@@ -185,6 +189,8 @@ pub async fn history(opened: &Opened, target: &str) -> Result<History, ReadError
             source: field(&object, "source"),
             by: field(&object, "by"),
             at: field(&object, "at"),
+            proposal: Some(field(&object, "proposal")).filter(|p| !p.is_empty()),
+            ticket: Some(field(&object, "ticket")).filter(|t| !t.is_empty()),
         };
         before = Some(change.version.clone());
         out.push(change);
