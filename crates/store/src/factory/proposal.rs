@@ -485,6 +485,8 @@ pub enum ProposalError {
     /// The proposal and a change since its base both change these blocks of the text as it
     /// stands, each named by its first line; or the text it was written against is gone.
     Conflict { key: String, blocks: Vec<String> },
+    /// The role is retired: a shipped default is never written over it.
+    RoleRetired { name: String },
     /// The space written into holds no proposals.
     WrongSpace(WrongSpace),
     /// The database failed.
@@ -511,6 +513,7 @@ impl ProposalError {
             ProposalError::NotTheProposer { .. } => "not_the_proposer",
             ProposalError::NeedsAPerson { .. } => "factory_change_needs_a_person",
             ProposalError::Conflict { .. } => "conflict",
+            ProposalError::RoleRetired { .. } => "role_retired",
             ProposalError::WrongSpace(e) => e.code().unwrap_or("validation"),
             ProposalError::Database { .. } => "io",
         }
@@ -550,6 +553,10 @@ impl fmt::Display for ProposalError {
                 "the proposal {key} and a change since it was written both change {}; nothing \
                  was written: propose again against the text as it stands",
                 blocks.join("; ")
+            ),
+            ProposalError::RoleRetired { name } => write!(
+                f,
+                "the role {name} is retired; a shipped default is not written over it"
             ),
             ProposalError::WrongSpace(e) => e.fmt(f),
             ProposalError::Database { message } => f.write_str(message),

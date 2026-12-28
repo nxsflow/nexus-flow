@@ -78,6 +78,7 @@ pub async fn accept(opened: &Opened, key: &str) -> Result<Proposal, ProposalErro
     let ticket = object.get::<Reference>("ticket")?;
     let record = Record {
         change: open.target.clone(),
+        source: "person",
         why: open.why.clone(),
         proposal: Some(Reference::new(repository.0, object.id())),
         ticket,
@@ -163,6 +164,7 @@ pub async fn edit(opened: &Opened, edit: Edit) -> Result<Changed, ProposalError>
     };
     let record = Record {
         change: target.to_string(),
+        source: "person",
         why: why.to_owned(),
         proposal: None,
         ticket,
@@ -218,12 +220,14 @@ pub(crate) async fn repair(opened: &Opened) -> Result<(), ProposalError> {
 }
 
 /// What the `factoryChange` of a change records besides the texts.
-struct Record {
+pub(crate) struct Record {
     /// The change's `target`, as on the proposal.
-    change: String,
-    why: String,
-    proposal: Option<Reference>,
-    ticket: Option<Reference>,
+    pub(crate) change: String,
+    /// `person`, or `shipped-default` for a default `install` wrote.
+    pub(crate) source: &'static str,
+    pub(crate) why: String,
+    pub(crate) proposal: Option<Reference>,
+    pub(crate) ticket: Option<Reference>,
 }
 
 /// The three-way merge of `new` onto `current` from `base`, each a whole text in its file form;
@@ -351,7 +355,7 @@ fn first_line(block: &str) -> &str {
 
 /// Writes `markdown`, in its file form, as the text of `target` in the held factory space
 /// `factory`, over `current`, with its `factoryChange`, in one transaction.
-async fn write(
+pub(crate) async fn write(
     opened: &Opened,
     factory: &Space,
     target: &Target,
@@ -439,7 +443,7 @@ async fn retire(
     Ok(())
 }
 
-/// The fields of a `factoryChange` of source `person`.
+/// The fields of a `factoryChange`.
 fn change_values<'v>(
     record: &Record,
     previous: Option<&str>,
@@ -453,7 +457,7 @@ fn change_values<'v>(
         ("version", Value::from(version)),
         ("diff", Value::from(diff)),
         ("why", Value::from(record.why.as_str())),
-        ("source", Value::from("person")),
+        ("source", Value::from(record.source)),
         ("by", Value::from(by)),
         ("at", Value::from(at)),
     ];

@@ -75,7 +75,7 @@ fn a_shipped_default_is_written_with_its_change_and_read_back() {
         "a new factory space holds no text"
     );
 
-    let role = "---\nprime:\n  genesis: outline\n---\n# Coder\n\nDo the ticket.\n";
+    let role = "---\nprime:\n  genesis: outline\n---\n\n# Coder\n\nDo the ticket.\n";
     block_on(write_default(
         &opened,
         "role:coder",

@@ -167,6 +167,11 @@ fn first(objects: Vec<Object>) -> Option<Object> {
         .min_by_key(|o| (field(o, "createdAt"), o.id().to_string()))
 }
 
+/// Whether `object`, the text of `target`, is a retired role.
+pub(crate) fn is_retired(target: &Target, object: &Object) -> bool {
+    matches!(target, Target::Role(_)) && retired(object)
+}
+
 fn retired(object: &Object) -> bool {
     object
         .get::<bool>("retired")
