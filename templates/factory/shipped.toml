@@ -45,6 +45,7 @@ path = "roles/pm.md"
 sha256 = [
     "8e7ccf0a2c5a36a26f780ff2d9d55fbea095dd4bb5d72cb62c5088bbcd60433a",
     "02bddda6ae899b7e0ea607ccd44627fedc7d51e5294e972ecbec5ade196f2214",
+    "e241b9e56e79dadbdedcf1b0e32e16efd9bef0224ec04dd4b5828fe52504ee06",
 ]
 
 [[file]]
