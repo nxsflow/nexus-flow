@@ -32,7 +32,7 @@ Out of scope, each covered elsewhere:
 
 The board is the open entries of one coordination space. Every pm of the group writes there and every owner's device is admin there (RFC 0001, "Roles in a space"), so one board holds what every repository of the group brings to the owner, which the coordinator served for all factories. manufakt.io reads it as a device of the person's account.
 
-A repository in no group has no board until it creates a coordination space of one with `nxs space create-coordination`. `nxs board post` refuses there with `no_coordination_space` and names that command. *Not taken:* entries in the repository space as well. The repository space has every coder as a writer, and a board per repository would split the owner's one queue (see "Open questions", question 5).
+A repository in no group has no board until it creates a coordination space of one with `nxs space create-coordination`. `nxs board post` refuses there with `no_coordination_space` and names that command. *Not taken:* entries in the repository space as well. The repository space has every coder as a writer, and a board per repository would split the owner's one queue (decided by the owner, 2026-12-28, NXS-610).
 
 ### The entry
 
@@ -56,7 +56,7 @@ An entry is one object in the collection `boardEntry` of the coordination space.
 | `state` | `nc.oneOf(["open", "done", "closed"])` | Open; done by a person; or closed by its pm |
 | `stateAt`, `stateBy` | `nc.string()` | When and by which member `state` last changed |
 | `priorityBy` | `nc.string()` | The member that last set `priority` |
-| `chat` | `nc.string()` | Optional: a link to the posting pm's chat, for "go to chat" (see "Open questions", question 4) |
+| `chat` | `nc.string()` | Optional: a link to the posting pm's chat, for "go to chat"; readable by every member of the coordination space, and shown by manufakt.io on a person's device only (decided by the owner, 2026-12-28, NXS-610) |
 | `createdAt`, `createdBy` | `nc.string()` | RFC 0001's author stop-gap, until R6 |
 
 **The reader derives the link and the goal.** pm gives no URL for a pull request or a ticket. The reader builds the link from the repository's origin, which the repository space records (RFC 0012, "The repository's origin in the space"), and the number or key. A ticket in a tracker outside nexus-flow, such as Linear today, is linked through its repository's ticket link (see "The ticket link"), so the page links a ticket from its key alone, as the owner asked on 2026-12-17. Without one, it is shown as its key. *Not taken:* a URL on every entry, which pm would have to get right each time and which could point anywhere.
@@ -81,6 +81,10 @@ An entry is never deleted. A mistaken one is closed.
 
 *Not taken:* an entry as an RFC 0009 request addressed to the owner. RFC 0009 addresses requests to repositories only, and its statuses (accepted, declined) say what a receiving pm does with work. The owner neither accepts nor declines an entry: they merge, answer the ticket, or ask back. A record of its own keeps both models plain.
 
+### The entry's link
+
+Every entry has a stable link that opens it in a browser, so a needs-owner ticket can carry it and the owner marks the entry done from there (owner, 2026-12-28, NXS-610). `entryLink` is derived, never stored: the browser interface of the relay the reader syncs through, then `/coordination/<spaceId>/entries/<key>`. For manufakt.io's relay that interface is `https://app.<stage>.manufakt.io`, the stage `nxs sync` chose (RFC 0012). It is `null` when the relay has no browser interface, such as a person's own relay, and the entry is then opened with `nxs board show`. The link names no member and holds nothing secret: it opens only for a device that holds the coordination space. pm puts it in the needs-owner ticket the entry stands for.
+
 ### The reply
 
 Below each entry is a thread, each item an object in `boardReply`:
@@ -97,7 +101,7 @@ Its index `byEntry` on `entry` and `at`, `equal: 1`, reads a thread in order. A 
 
 **Whose turn it is** is derived, never stored. On an open entry, it is the owner's turn when the thread holds no reply, or the newest reply is from a pm. It is pm's turn when the newest reply is from a person: that is a "Rückfrage". A pm answers with a reply of its own, and the turn goes back to the owner. A stored "asked back" state would conflict when the owner asks back while pm replies, and would duplicate what the thread already says.
 
-**A decision stays in the ticket.** A reply is not where the owner decides (GENESIS.md, "Decide first, then build"). When a reply settles a question on a ticket, pm writes it into the ticket, and closes the entry once the ticket holds the answer.
+**A decision stays in the ticket.** A reply is not where the owner decides (GENESIS.md, "Decide first, then build"). When a reply settles a question on a ticket, pm writes it into the ticket, and marks the entry done once the ticket holds the answer.
 
 ### Who may write what
 
@@ -105,15 +109,18 @@ Its index `byEntry` on `entry` and `at`, `equal: 1`, reads a thread in order. A 
 | --- | --- | --- | --- | --- |
 | Post an entry (`open`) | yes | yes | no | no |
 | Reply | yes | yes | yes | no |
-| Mark `done` | yes | refused: `board_change_needs_a_person` | refused | no |
+| Mark `done` a `pr` or `ticket` entry | yes | yes | refused: `board_not_your_entry` | no |
+| Mark `done` an `other` entry | yes | refused: `board_change_needs_a_person` | refused | no |
 | Reopen a `done` entry | yes | refused: `board_change_needs_a_person` | refused | no |
 | Close (`closed`) | yes | yes | refused: `board_not_your_entry` | no |
 | Set `priority` after posting | yes | refused: `board_change_needs_a_person` | refused | no |
 | Update `head` and `stack`, record a check | yes | yes | refused: `board_not_your_entry` | no |
 
+**Done means what was asked has happened.** For a `pr` entry that is the merge, for a `ticket` entry the answer in the ticket. Both are facts a pm can see, so the posting pm marks such an entry done, as the owner decided for tickets (2026-12-28, NXS-610): "Falls Du Tickets meinst, dann kann das ein Agent machen." An `other` entry asks the owner for something only the owner can confirm, so only a person marks it done. A goal is not an entry: only a person marks a goal reached, as RFC 0005 and RFC 0013 have it, and an entry that names a goal changes nothing about it. `closed` means the entry is withdrawn without what it asked having happened.
+
 A pm sets `priority` once, when it posts. Afterwards only a person moves it, as only a person moves a goal (RFC 0005, "Status"), so no agent reorders the owner's board. A pm acts for the posting repository as RFC 0009 has a side act: it runs `nxs` in a checkout of that repository. A role session is not a member of the coordination space (RFC 0009, "Members and roles") and reaches none of this.
 
-NoCentralDB grants rights per space, and every pm is a writer of the coordination space. So the rules marked "refused" are `nxs`'s and the seam's, as for goals and requests, and a writer that uses another client is not stopped (see "What it does not do"). Once R6 lands, a reader ignores a `done`, a reopening or a priority whose change a pm signed (see "Open questions", question 1).
+NoCentralDB grants rights per space, and every pm is a writer of the coordination space. So the rules marked "refused" are `nxs`'s and the seam's, as for goals and requests, and a writer that uses another client is not stopped (see "What it does not do"). Once R6 lands, a reader ignores a reopening, a priority, or a `done` on an `other` entry whose change a pm signed. The owner chose this guard over a space no agent writes (2026-12-28, NXS-610).
 
 Each change of `state` or `priority` writes a `state` reply with the new value and the reason, so the entry's history stays readable until R6.
 
@@ -125,7 +132,7 @@ An entry whose state is `open` and whose turn is the owner's is **shown**, unles
 
 | Reason | When |
 | --- | --- |
-| `merged` | The latest check found the pull request merged; pm closes the entry |
+| `merged` | The latest check found the pull request merged; pm marks the entry done |
 | `not_checked` | A `pr` entry has no check of its `head` yet |
 | `head_moved` | The latest check found another head than `head`: a push since pm posted. pm updates `head` with `nxs board head` when the new head is to be merged |
 | `checks_pending` | CI has not finished on `head`: a new run started |
@@ -138,7 +145,7 @@ An entry whose state is `open` and whose turn is the owner's is **shown**, unles
 
 **The merge lane.** A PR entry is a **code PR** when it changes a path the repository's rules name as code. Of a repository's code PRs, at most the lane's size (1 by default) are shown at a time: the first on the board. The others are held with `lane_busy`. A PR that changes no code path takes no place in the lane. This is "one Rust PR at a time" as a rule, with "code" in the repository's rules instead of "Rust".
 
-**The expedite lane.** A PR entry is **expedite** when every path it changes is one the repository's rules name as expedite, such as a change to the goals or the factory's rules while they are files. An expedite PR takes no place in the lane, and stands at the top of the board. It is still checked like every PR.
+**The expedite lane** (decided by the owner, 2026-12-28, NXS-610). A PR entry is **expedite** when every path it changes is one the repository's rules name as expedite, such as a change to the goals or the factory's rules while they are files. An expedite PR takes no place in the lane, and stands at the top of the board. It is still checked like every PR.
 
 **Conflicts are judged by paths.** Two PR entries conflict when they change a path in common. That is stricter than git, which merges changes to different parts of one file, but it needs no merge on the read path, and the owner never sees two cards one of which breaks the other.
 
@@ -176,7 +183,7 @@ Its index `byEntry` on `entry` and `at`, `equal: 1`, gives the latest check. For
 
 `nxs board check <entry> --pull <file> --check-runs <file> --files <file>` reads the forge's JSON: the pull request (`head.sha`, `state`, `merged`, `mergeable`), the check runs of its head (`status`, `conclusion`), and its files (`filename`, `previous_filename`), all pages as one array each. It derives the fields above and writes the record. It never takes `checks` or `mergeable` as a flag, so what it records is what the forge said. `pending` covers the case the coordinator handled as "a new run starts": the card is held until the run ends green.
 
-**Who runs it.** The posting repository's pm, whenever its subscription to the pull request reports a push, a check run or a merge, and once before it posts. A pm that does not run it leaves the board with its last check (see "What it does not do", and "Open questions", question 2).
+**Who runs it.** The posting repository's pm, whenever its subscription to the pull request reports a push, a check run or a merge, and once before it posts. A pm that does not run it leaves the board with its last check (see "What it does not do"). The owner chose the posting pm over a workflow on the forge that writes the coordination space (2026-12-28, NXS-610); that workflow can follow once the merge gate moves its judge into the workflow (RFC 0010).
 
 ### The board's rules
 
@@ -238,7 +245,8 @@ All print JSON by default and Markdown with `--md`. `<entry>` is an entry's key 
 | `nxs board list [--mine] [--held] [--all]` | The board: the shown entries in order. `--held` adds the held ones with their reasons; `--mine`, the posting repository's open entries, with the turn; `--all`, every entry of every state | every member |
 | `nxs board show <entry>` | One entry with its thread and its latest check | every member |
 | `nxs board reply <entry> --body <text>` | A reply | a pm or a person |
-| `nxs board done <entry> [--comment <text>]`, `nxs board reopen <entry> --reason <text>` | Done; back to open | a person |
+| `nxs board done <entry> [--comment <text>]` | Done | a person; the posting side for a `pr` or `ticket` entry |
+| `nxs board reopen <entry> --reason <text>` | Back to open | a person |
 | `nxs board close <entry> --reason <text>` | Closes it | the posting side, or a person |
 | `nxs board priority <entry> <P0..P4> [--reason <text>]` | Moves it | a person |
 | `nxs board head <entry> <sha> [--stack <n> …]` | A new head to hand the owner, after a push | the posting side |
@@ -246,7 +254,7 @@ All print JSON by default and Markdown with `--md`. `<entry>` is an entry's key 
 | `nxs board watch [--once] [--mine]` | As above | every member |
 | `nxs repository set --ticket-link <template>` | Sets or clears the repository's ticket link (see "The ticket link") | a pm or a person of that repository |
 
-**JSON.** An entry, in `list` and as the head of `show`: `id`, `key`, `kind`, `repository` (RFC 0009's repository), `pr`, `head`, `stack` (a list of numbers), `ticket`, `url`, `link` (the derived link, or `null`), `summary`, `goal` (`{id, key, title, position, space}` or `null`), `priority`, `ticket_priority`, `state`, `turn` (`owner`, `pm` or `null` when not open), `shown`, `held` (`{reason, entries}` or `null`), `code`, `expedite`, `waiting_since`, `windows_waited`, `overdue`, `replies` (their number), `chat`, `created_at`, `created_by`, `state_at`, `state_by`, `conflict`. Members are given as RFC 0013's `Person`, a tag and a role, never a member id. `show` adds `thread`, each `{id, kind, body, side, author, at}`, and `check`, the latest check, or `null`. Errors: `no_coordination_space`, `board_change_needs_a_person`, `board_not_your_entry`, `board_goal_required`, `board_transition_not_allowed` (with `state`), `ticket_link_invalid`, and `board_rules_invalid` (with the part and the errors; the defaults apply meanwhile).
+**JSON.** An entry, in `list` and as the head of `show`: `id`, `key`, `kind`, `repository` (RFC 0009's repository), `pr`, `head`, `stack` (a list of numbers), `ticket`, `url`, `link` (the derived link, or `null`), `entry_link` (see "The entry's link", or `null`), `summary`, `goal` (`{id, key, title, position, space}` or `null`), `priority`, `ticket_priority`, `state`, `turn` (`owner`, `pm` or `null` when not open), `shown`, `held` (`{reason, entries}` or `null`), `code`, `expedite`, `waiting_since`, `windows_waited`, `overdue`, `replies` (their number), `chat`, `created_at`, `created_by`, `state_at`, `state_by`, `conflict`. Members are given as RFC 0013's `Person`, a tag and a role, never a member id. `show` adds `thread`, each `{id, kind, body, side, author, at}`, and `check`, the latest check, or `null`. Errors: `no_coordination_space`, `board_change_needs_a_person`, `board_not_your_entry`, `board_goal_required`, `board_transition_not_allowed` (with `state`), `ticket_link_invalid`, and `board_rules_invalid` (with the part and the errors; the defaults apply meanwhile).
 
 ### The seam
 
@@ -280,6 +288,8 @@ interface BoardEntry {
   url: string | null;
   /** Derived from the repository's origin and `pr` or `ticket`; null when none can be built. */
   link: string | null;
+  /** Opens the entry in the relay's browser interface; null without one. */
+  entryLink: string | null;
   summary: string;
   goal: { key: string; title: string; position: number | null; space: "coordination" | "repository" } | null;
   /** 0 to 4. */
@@ -348,7 +358,7 @@ GENESIS.md reserves these for the owner:
 ## What it does not do
 
 - **The board is as fresh as the last sync and the last check.** A pm that has not run `nxs board check` since a push leaves a card shown on the old head. The forge's own rules still stop a merge that its required checks do not allow.
-- **The person rule is `nxs`'s until R6.** A pm that writes through another client can mark an entry done, reopen it or move its priority. The thread shows the changes `nxs` made, and until R6 nothing shows who changed a field. A pm can always close its own entry, so it can take an entry off the board, but never put one above another.
+- **The person rule is `nxs`'s until R6.** A pm that writes through another client can mark an `other` entry done, reopen an entry or move its priority. A pm marks its own `pr` and `ticket` entries done by design, so it can take such an entry off the board before the owner saw it. The thread shows the changes `nxs` made, and until R6 nothing shows who changed a field. A pm can always close its own entry, so it can take an entry off the board, but never put one above another.
 - **A check says what the forge said, through pm.** pm hands `nxs` the forge's JSON. `nxs` derives the result and takes no claim as a flag, but it cannot tell a file pm altered from the forge's answer.
 - **Conflicts are judged by paths,** so two PRs that change different parts of one file are held as conflicting, and a conflict git would find in two files that only depend on each other is not seen.
 - **An idle pm learns of an answer only when it reads or watches.** A pm whose session is not running hears of the owner's reply on its next start, and nothing escalates an unanswered "Rückfrage" but `overdue`.
@@ -364,7 +374,7 @@ The factory moves in step 4 of the order of delivery, after steps 1 to 3 run and
 
 1. Each pm posts its open cards with `nxs board post`, and checks each PR entry once.
 2. The owner writes this repository's and this coordination's `board-rules`, as files before RFC 0013's switch and as factory texts after it.
-3. One pull request rewrites pm's role (cards become entries; the coordinator no longer tells pm of the owner's action, `nxs board watch` does), FACTORY and CONFIG (the merge rule's announcements to the coordinator, see question 7), removes `factory/roles/coordinator.md`, and records the switch in a decision file. Where RFC 0013's switch has already run, the same changes are factory proposals the owner accepts.
+3. One pull request rewrites pm's role (cards become entries; the coordinator no longer tells pm of the owner's action, `nxs board watch` does), FACTORY and CONFIG (the merge rule's announcements to the coordinator are dropped: the daily note counts pm's own merges), removes `factory/roles/coordinator.md`, and records the switch in a decision file. Where RFC 0013's switch has already run, the same changes are factory proposals the owner accepts.
 4. GENESIS names the board as the place where the owner reads what waits for them, in a change the owner writes.
 5. The coordinator's session is ended.
 
@@ -372,19 +382,25 @@ Until then, pms keep sending cards to the coordinator, as the owner decided on 2
 
 ## Open questions
 
-1. **Who may mark an entry done.** (a) Any writer, with `nxs`'s person rule, until R6 lets readers ignore a pm's signature: no new space, the same guard as goals. (b) The owner's marks in a space no agent writes, such as the coordination's factory space: NoCentralDB enforces it now, but a second space for every answer, and the factory space holds rules, not records. *Recommendation: (a).*
-2. **Who feeds the forge's state.** (a) The posting pm runs `nxs board check` with the forge's JSON on every event its PR subscription reports: no new member or secret, the board as fresh as pm's attention. (b) A workflow on the forge runs it on every push and check run, as a member that writes to the coordination space: fresh without pm, but a key that writes the coordination space lives in CI. *Recommendation: (a) now, (b) when the merge gate moves its judge into the workflow.*
-3. **How an idle pm learns of an answer.** (a) `nxs board watch --once` as a background command the framework re-invokes on: no change to the relay. (b) The relay calls a webhook the pm registered, content-free: wakes a session that is not running, but needs NoCentralDB's or manufakt.io's relay to build and run it. (c) `nxs check --quiet` on a schedule (NXS-571): works everywhere, but is polling. *Recommendation: (a) in this RFC; (c) as NXS-571's fallback; (b) as the follow-up named in "Learning of an answer without polling", which manufakt.io's pm also favours.*
-4. **The link to the posting pm's chat.** The owner accepted it on 2026-12-17 as owner-only. A field cannot be hidden from other members of a space until NoCentralDB builds personal fields. (a) Store `chat`, readable by every member of the coordination space; manufakt.io shows it to people only. (b) Leave it out until personal fields exist. *Recommendation: (a): the link opens only for the account that owns the chat.*
-5. **A board for a repository in no group.** (a) Only in a coordination space; a repository in no group creates one of one. (b) In the repository space too, with `nxs`'s rule that role sessions do not post. *Recommendation: (a): one queue for the owner, and no coder can write it.*
-6. **Goals in the browser before the factory space.** RFC 0013 ships the goals reads in the first alpha after the factory space is built. (a) Ship them in this RFC's first step, ahead of it, which RFC 0013's order of delivery then says. (b) Keep RFC 0013's order, and manufakt.io waits for the factory space to show goals. *Recommendation: (a): goals need no factory space, and manufakt.io's G3 needs them first.*
-7. **pm's own merges.** Today pm announces each merge it makes itself to the coordinator, and "Merge stack" requires the announcement first. (a) Drop the announcements: the daily note counts pm's merges, and the board holds only what waits for the owner. (b) pm posts an `other` entry for each, which the owner marks done. *Recommendation: (a).*
-8. **What the expedite lane means.** (a) Expedite PRs take no place in the lane and stand at the top of the board. (b) They take no place in the lane, and are ordered by their goal like every other entry. *Recommendation: (a): a change to the goals or the rules changes the order of everything else.*
-9. **The command's name.** (a) `nxs board`, for what it is. (b) `nxs coordination`, as NXS-569 named it, for the space it lives in, which also holds goals and requests. *Recommendation: (a).*
-10. **The RFC's number.** The ticket named none; 0014 is the next free. *Recommendation: 0014.*
+None. The owner answered the draft's ten questions on 2026-12-28 at 09:41 UTC in NXS-610, and the answers are written into the text above and listed under "Decisions".
 
 ## Decisions
+
+The owner answered the ten open questions on 2026-12-28 in NXS-610: question 1 in words of their own, questions 2 to 10 "wie empfohlen" (as recommended).
+
+- **A pm marks its own `pr` and `ticket` entries done; a person marks an `other` entry done; only a person marks a goal reached; every entry has a link a needs-owner ticket can carry** ("Who may write what", "The entry's link"). Decided by the owner, 2026-12-28, verbatim: "Falls Du Tickets meinst, dann kann das ein Agent machen. Ziele müssen von einer Person als erledigt markiert werden; ein \"needs-owner-Ticket\" kann aber einen Deeplink zu dem Eintrag enthalten, so dass ich es im Browser öffnen und den EIntrag als erledigt markieren kann (falls über ein Relay gesynct wird, das eine Browser-Oberfläche hat)." The draft asked who may mark an entry done; the text reads the answer as: a merge and an answered ticket are facts a pm sees, so the posting pm marks those entries done, and what only the owner can confirm stays a person's. Why: the owner's board then empties itself as the work lands, and the owner keeps the last word on goals and on asks only they can confirm. *Not taken:* `done` for a person alone, which the draft recommended; the owner's marks in a space no agent writes.
+- **The posting pm feeds the forge's state with `nxs board check`** ("Checks from the forge"). Decided by the owner, 2026-12-28. Why: no new member and no key that writes the coordination space lives in CI. *Not taken, for now:* a workflow on the forge that writes the checks.
+- **An idle pm learns of an answer through `nxs board watch --once`; a relay webhook is a follow-up** ("Learning of an answer without polling"). Decided by the owner, 2026-12-28. Why: it needs no change to a relay; `nxs check --quiet` (NXS-571) is the fallback. *Not taken here:* the relay webhook, asked of NoCentralDB and manufakt.io in a ticket of its own.
+- **The chat link is stored, readable by every member of the coordination space** ("The entry"). Decided by the owner, 2026-12-28. Why: a field cannot be hidden from other members until NoCentralDB builds personal fields, and manufakt.io shows it on a person's device only. *Not taken:* leaving it out until personal fields exist.
+- **The board lives in a coordination space only** ("Where the board lives"). Decided by the owner, 2026-12-28. Why: one queue for the owner, which no coder can write. *Not taken:* boards in repository spaces.
+- **The goals reads ship in the board's first step, ahead of the factory space** ("The order of delivery"). Decided by the owner, 2026-12-28. Why: goals need no factory space, and manufakt.io's G3 needs them first. *Not taken:* RFC 0013's order, under which manufakt.io waits for the factory space.
+- **pm no longer announces its own merges** ("Migration"). Decided by the owner, 2026-12-28. Why: the daily note counts them, and the board holds only what waits for the owner. *Not taken:* an `other` entry for each.
+- **Expedite PRs take no place in the lane and stand at the top of the board** ("Whether an entry is shown", "The order"). Decided by the owner, 2026-12-28. Why: a change to the goals or the rules changes the order of everything else. *Not taken:* expedite PRs ordered by goal.
+- **The commands are `nxs board`** ("Commands"). Decided by the owner, 2026-12-28. *Not taken:* `nxs coordination`, the name of the space, which also holds goals and requests.
+- **The RFC's number is 0014** (the heading). Decided by the owner, 2026-12-28. Why: the next free number.
 
 ## History
 
 - 2026-12-25: published as a draft in #607.
+- 2026-12-25: manufakt.io's review for its G3: the ticket link, several boards per account through `spaces()`, `repositories`, every field of `BoardEntry` present from step 1, and the relay webhook as a follow-up, in #607.
+- 2026-12-28: the owner's answers to the ten open questions written into the text and under "Decisions" (NXS-610): questions 2 to 10 as recommended; question 1, a pm marks its own `pr` and `ticket` entries done, and every entry has a link for a needs-owner ticket, in #607.
