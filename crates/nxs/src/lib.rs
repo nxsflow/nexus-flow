@@ -527,7 +527,9 @@ fn dispatch(
         Command::Genesis(command) => return cmd::genesis::run(dir, options, command, format),
         Command::ReleaseNotes(args) => return cmd::release_notes::run(args, format),
         Command::SelfUpdate(args) => cmd::self_update::run(args).map(|r| (format.render(&r), 0)),
-        Command::Factory(command) => return cmd::factory::run(dir, options, command, format),
+        Command::Factory(command) => {
+            return cmd::factory::run(dir, options, command, format, stdin)
+        }
         Command::Migrate(args) => return cmd::migrate::run(dir, options, args, format),
         Command::Repository(command) => {
             cmd::repository::run(dir, options, command).map(|r| (format.render(&r), 0))

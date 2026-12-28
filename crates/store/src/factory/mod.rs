@@ -5,6 +5,7 @@
 
 pub mod diff;
 pub mod guard;
+pub mod proposal;
 pub mod read;
 pub mod record;
 pub mod space;

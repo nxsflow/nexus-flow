@@ -11,7 +11,7 @@ use super::MemberError;
 const FRAME_ROLES: [&str; 5] = ["owner", "developer", "app", "migration", "ci"];
 
 /// Whether `role` is a role of the frame itself, which names no role file.
-pub(super) fn is_frame_role(role: &str) -> bool {
+pub(crate) fn is_frame_role(role: &str) -> bool {
     FRAME_ROLES.contains(&role)
 }
 

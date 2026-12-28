@@ -243,7 +243,7 @@ async fn current(opened: &Opened, space: &Space, target: &Target) -> Result<text
 }
 
 /// The held factory space of the open repository space.
-async fn factory(opened: &Opened) -> Result<Space, ReadError> {
+pub(crate) async fn factory(opened: &Opened) -> Result<Space, ReadError> {
     let id = record::read(opened).await?.ok_or(ReadError::SpaceMissing)?;
     opened
         .copy(&id)

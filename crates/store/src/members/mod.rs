@@ -56,7 +56,7 @@ pub(crate) mod paired;
 pub mod prime_block;
 pub(crate) mod record;
 mod retag;
-mod role_file;
+pub(crate) mod role_file;
 mod roles;
 pub mod session;
 mod session_role;
