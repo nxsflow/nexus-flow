@@ -199,10 +199,12 @@ pub struct NotAdded {
 impl NotAdded {
     pub fn new(space: String, kind: &'static str) -> NotAdded {
         NotAdded {
+            hint: format!(
+                "this member is not in the {kind} space, so nxs did not wait for it: ask a person's device that is an admin there to add it"
+            ),
             space,
             kind,
             code: "not_added",
-            hint: String::new(),
         }
     }
 }
@@ -633,7 +635,11 @@ impl From<SyncStatus> for Status {
                     changes: r.changes,
                 })
                 .collect(),
-            not_added: Vec::new(),
+            not_added: status
+                .not_added
+                .into_iter()
+                .map(|s| NotAdded::new(s.space.to_string(), s.kind))
+                .collect(),
             genesis: status
                 .genesis
                 .as_ref()
@@ -695,6 +701,11 @@ impl Render for Status {
             .chain(admission)
             .chain([unconfirmed, synced])
             .chain(refused)
+            .chain(
+                self.not_added
+                    .iter()
+                    .map(|n| format!("space `{}` ({}): `{}`; {}", n.space, n.kind, n.code, n.hint)),
+            )
             .map(|line| format!("- {line}\n"))
             .chain(self.genesis.iter().flatten().map(Render::markdown))
             .collect()
