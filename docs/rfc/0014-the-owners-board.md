@@ -251,7 +251,7 @@ Patterns are matched as CODEOWNERS patterns are, with RFC 0006's matcher. A key 
 
 **`waitingSince`** is when the entry was last shown with the owner's turn: since it was posted, since the newest reply by a pm, or since it was shown again after a hold. A page sorts and labels by it. For a pm, `nxs needs-owner list --mine` gives the same for its entries where the turn is pm's, so it sees how long a "Rückfrage" has waited.
 
-*Not taken, for now:* counting the owner's working windows and marking an entry overdue after a number of them. The owner does not want it yet (2026-12-28, NXS-610), and it may come back in a later change to this RFC.
+*Not taken, for now:* counting the owner's working windows and marking an entry overdue after a number of them. The owner does not want it yet (2026-12-28, NXS-610), and it may come back in a later change to this RFC. Only those fields go: `held` and its reasons stay as "Whether an entry is shown" has them (a moved head, checks pending or failed, conflicts, the lane).
 
 ### Learning of an answer without polling
 
@@ -295,7 +295,7 @@ On an opened `Engine`, each the counterpart of its command (the decision on CLI 
 
 ### The browser package
 
-`spaceId` is the coordination space the person opened. An account can hold several, one per group of repositories, and the default for the repositories in no group. The page finds them with the existing `spaces()`, which answers each space's `kind`: every entry with `kind: "coordination"` is a board, and `isDefault: true` marks the account's default. Each board orders its own entries by its own coordination's goals, and the package merges no boards. Every write runs the same checks as `nxs`, from the same Rust, as a person's device.
+`spaceId` is the coordination space the person opened. An account can hold several, one per group of repositories, and the default for the repositories in no group. The page finds them with the existing `spaces()`, which answers each space's `kind`: every entry with `kind: "coordination"` is a board, and `isDefault: true` marks the account's default, which `board(spaceId)` reads like every other; there is no board without a space id. Each board orders its own entries by its own coordination's goals, and the package merges no boards. Every write runs the same checks as `nxs`, from the same Rust, as a person's device.
 
 **Reads**, each a promise over the local copy:
 
