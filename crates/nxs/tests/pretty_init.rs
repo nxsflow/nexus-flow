@@ -114,9 +114,18 @@ fn init_run_again_finds_the_space_and_writes_nothing() {
         ),
         "{text}"
     );
-    assert!(lines.contains(&"  ✓ factory space  nothing written"), "{text}");
-    assert!(lines.contains(&"  ✓ factory        nothing written"), "{text}");
-    assert!(lines.contains(&"  ✓ genesis        nothing written"), "{text}");
+    assert!(
+        lines.contains(&"  ✓ factory space  nothing written"),
+        "{text}"
+    );
+    assert!(
+        lines.contains(&"  ✓ factory        nothing written"),
+        "{text}"
+    );
+    assert!(
+        lines.contains(&"  ✓ genesis        nothing written"),
+        "{text}"
+    );
     assert!(
         lines.contains(&"  ✓ AGENTS.md      asks for nxs prime"),
         "{text}"

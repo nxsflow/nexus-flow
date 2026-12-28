@@ -19,7 +19,11 @@ fn the_rules_are_read_through_the_engine() {
     let repo = base.join("repo");
     let setup = options(&base.join("data"));
     // The factory space empty: `init` would fill it with the shipped defaults.
-    block_on(init_without_defaults(&repo, &setup.data, setup.keys.clone()));
+    block_on(init_without_defaults(
+        &repo,
+        &setup.data,
+        setup.keys.clone(),
+    ));
     {
         let opened = block_on(opened::repository(&repo, &setup.data, setup.keys.clone())).unwrap();
         let factory = block_on(record::read(&opened)).unwrap().unwrap();
