@@ -35,6 +35,7 @@ use crate::device::{
 use crate::genesis_text::{Copied, GenesisTextError};
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::{RunAs, SessionFiles};
+use crate::not_added;
 use crate::open::{DeviceKeys, InitError, Network};
 use crate::opened::{repository_on, Opened};
 use crate::token_relay::RelayError;
@@ -460,6 +461,7 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
     let deadline = timeout.map(|t| Instant::now() + t);
     let mut stuck = Stuck::default();
     let mut unheld = Unheld::default();
+    let mut welcomed = false;
     loop {
         match opened.token().and_then(|t| t.lapse()) {
             Some(RelayError::SignInRequired(reason)) => {
@@ -471,7 +473,8 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
             }
             Some(RelayError::Unavailable) | None => {}
         }
-        let behind = behind(opened).await?;
+        let mut behind = behind(opened).await?;
+        let not_added = not_added::take(opened, &mut behind, welcomed).await?;
         // A genesis the relay did not admit on this connection holds the space's later changes
         // back, unconfirmed, until the next connection (NOC-984): nothing more comes of waiting.
         if behind.as_ref().is_some_and(only_unconfirmed) {
@@ -486,6 +489,7 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
         }
         if unheld.reconnect(behind.as_ref().is_some_and(unheld_space)) {
             unheld::reconnect(opened).await;
+            welcomed = true;
             continue;
         }
         match behind {
@@ -497,7 +501,9 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
                 if let Some(file) = settings_file(opened) {
                     record(&file)?;
                 }
-                return report(opened).await;
+                let mut status = report(opened).await?;
+                status.not_added = not_added;
+                return Ok(status);
             }
             Some(behind) if deadline.is_some_and(|d| Instant::now() >= d) => {
                 return Err(SyncError::TimedOut(behind))
