@@ -19,7 +19,7 @@
 //! the repository space. Should that fail, [`repair`] sets it on the next listing of the
 //! proposals on a person's device, from the `factoryChange` that names the proposal.
 
-use nocentraldb::{MemberId, ObjectId, Reference, RichText, Space, Value};
+use nocentraldb::{ErrorCode, MemberId, ObjectId, Reference, RichText, Space, Value};
 
 use super::diff;
 use super::guard::CHANGE;
@@ -35,6 +35,7 @@ use crate::members::prime_block;
 use crate::opened::Opened;
 use crate::tickets::keys;
 use crate::tickets::time;
+use crate::write::WriteError;
 
 /// A person's direct change, as `nxs factory edit` gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -372,6 +373,8 @@ pub(crate) async fn write(
         Target::Genesis => (String::new(), into_space(markdown)),
         Target::Part(_) => (String::new(), markdown.to_owned()),
     };
+    let by = member(factory).await?.to_string();
+    let now = time::now_micros();
     let body_value = match current {
         None => Some(RichText::from_markdown(body.as_str())),
         Some(current) => {
@@ -381,14 +384,96 @@ pub(crate) async fn write(
             rewrite(&reading, &body).map(Value::from)
         }
     };
-    let by = member(factory).await?.to_string();
-    let now = time::now_micros();
+    let written = commit(
+        opened,
+        factory,
+        target,
+        Replace::Field(current),
+        &version,
+        &prime,
+        body_value,
+        &record,
+        previous.as_deref(),
+        &diff,
+        &by,
+        &now,
+    )
+    .await;
+    match (written, current) {
+        // The core edits no body that holds a table, nor HTML, from Markdown yet: the text's object
+        // is replaced by a new one with the whole text, in the same change as its record. The
+        // history is the chain of the part's changes, which this keeps.
+        (Err(WriteError::Database(e)), Some(current))
+            if matches!(
+                e.code(),
+                ErrorCode::AnchorInsideMarkup | ErrorCode::EditNotSupported
+            ) =>
+        {
+            commit(
+                opened,
+                factory,
+                target,
+                Replace::Object(current),
+                &version,
+                &prime,
+                Some(RichText::from_markdown(body.as_str())),
+                &record,
+                previous.as_deref(),
+                &diff,
+                &by,
+                &now,
+            )
+            .await?;
+        }
+        (written, _) => written?,
+    }
+    Ok(Changed {
+        target: target.to_string(),
+        previous,
+        version,
+    })
+}
+
+/// How [`commit`] writes over the text as it stands.
+#[derive(Clone, Copy)]
+enum Replace<'t> {
+    /// Into its body field, or as a new object where there is none.
+    Field(Option<&'t Text>),
+    /// As a new object, the one that holds it deleted.
+    Object(&'t Text),
+}
+
+/// Writes the text of `target` with `body`, the field's new value or edit, and its
+/// `factoryChange`, in one transaction.
+#[allow(clippy::too_many_arguments)]
+async fn commit(
+    opened: &Opened,
+    factory: &Space,
+    target: &Target,
+    replace: Replace<'_>,
+    version: &str,
+    prime: &str,
+    body: Option<Value>,
+    record: &Record,
+    previous: Option<&str>,
+    diff: &str,
+    by: &str,
+    now: &str,
+) -> Result<(), WriteError> {
+    let collection = target.collection();
     opened
         .write_held(factory, |w| {
-            let mut values = vec![("version", Value::from(version.as_str()))];
-            values.extend(body_value.map(|body| ("body", body)));
+            let mut values = vec![("version", Value::from(version))];
+            values.extend(body.map(|body| ("body", body)));
+            let current = match replace {
+                Replace::Field(current) => current,
+                Replace::Object(old) => {
+                    w.delete(collection, old.object.id())?;
+                    None
+                }
+            };
             if let Target::Role(name) = target {
-                values.push(("prime", Value::from(prime.as_str())));
+                values.push(("prime", Value::from(prime)));
                 if current.is_none() {
                     values.push(("name", Value::from(name.as_str())));
                 }
@@ -396,10 +481,10 @@ pub(crate) async fn write(
             match current {
                 Some(current) => w.update(collection, current.object.id(), values)?,
                 None => {
-                    values.push(("createdAt", Value::from(now.as_str())));
+                    values.push(("createdAt", Value::from(now)));
                     match target {
                         Target::Part(part) => values.push(("part", Value::from(*part))),
-                        Target::Genesis => values.push(("author", Value::from(by.as_str()))),
+                        Target::Genesis => values.push(("author", Value::from(by))),
                         Target::Role(_) => {}
                     }
                     w.create(collection, values).map(drop)?;
@@ -407,16 +492,12 @@ pub(crate) async fn write(
             }
             w.create(
                 CHANGE,
-                change_values(&record, previous.as_deref(), &version, &diff, &by, &now),
+                change_values(record, previous, version, diff, by, now),
             )
             .map(drop)
         })
-        .await?;
-    Ok(Changed {
-        target: target.to_string(),
-        previous,
-        version,
-    })
+        .await
+        .map(drop)
 }
 
 /// Retires the role `current` in the held factory space `factory`, with its `factoryChange`.
