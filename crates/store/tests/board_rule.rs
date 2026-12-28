@@ -104,3 +104,19 @@ fn a_role_session_reads_only() {
         }
     }
 }
+
+#[test]
+fn a_role_session_is_told_the_board_is_not_available_to_it_yet() {
+    let refused = board::rule(
+        BoardAction::Reply,
+        MemberKind::SubAgent,
+        EntryKind::Other,
+        false,
+    )
+    .unwrap_err();
+    let message = refused.to_string();
+    assert!(
+        message.contains("not available in a role session yet"),
+        "{message}"
+    );
+}
