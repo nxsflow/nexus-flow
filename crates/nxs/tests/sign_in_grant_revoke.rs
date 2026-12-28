@@ -215,7 +215,7 @@ fn pm_s_session_end_revokes_every_session_grant_under_its_own() {
     let revokes = a.revokes();
     assert_eq!(revokes.len(), 1, "{revokes:?}");
     assert_eq!(revokes[0].1["all"], "true");
-    assert!(revokes[0].1.get("session_id").is_none());
+    assert!(!revokes[0].1.contains_key("session_id"));
     let bearer = revokes[0].0.clone().unwrap();
     assert!(bearer.starts_with("access"), "{bearer}");
     assert!(!a.live(confirmed["session_id"].as_str().unwrap()));
