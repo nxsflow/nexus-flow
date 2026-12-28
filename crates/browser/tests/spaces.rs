@@ -142,12 +142,8 @@ fn the_account_s_default_coordination_space_is_marked_is_default() {
             Some("app"),
         ),
     ];
-    let value = serde_json::to_value(spaces(
-        &held,
-        None,
-        Some(space("ffeeddccbbaa99887766554433221100")),
-    ))
-    .unwrap();
+    let listed = spaces(&held, None, Some(space("ffeeddccbbaa99887766554433221100")));
+    let value = serde_json::to_value(&listed).unwrap();
     let marked: Vec<&serde_json::Value> = value
         .as_array()
         .unwrap()
@@ -155,10 +151,10 @@ fn the_account_s_default_coordination_space_is_marked_is_default() {
         .map(|s| &s["isDefault"])
         .collect();
     assert_eq!(marked, [&json!(false), &json!(true), &json!(false)]);
-    let text = serde_json::to_string(&value[1]).unwrap();
+    let text = serde_json::to_string(&listed[1]).unwrap();
+    let at = |key: &str| text.find(&format!("\"{key}\"")).unwrap();
     assert!(
-        text.find("\"kind\"").unwrap() < text.find("\"isDefault\"").unwrap()
-            && text.find("\"isDefault\"").unwrap() < text.find("\"name\"").unwrap(),
+        at("kind") < at("isDefault") && at("isDefault") < at("name"),
         "isDefault follows kind: {text}"
     );
 }

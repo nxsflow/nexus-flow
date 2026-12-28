@@ -62,6 +62,24 @@ assert.equal(project.kind, "repository");
 assert.deepEqual([project.host, project.org, project.repo], ["github.com", "Smoke", "Project"]);
 const found = await projects.findRepositorySpaces({ host: "github.com", org: "smoke", repo: "project" });
 assert.deepEqual(found, { own: [{ ...project, tickets: 0, lastChange: null }], others: [] }, "found by the origin's key as its own, with its tickets");
+// The owner's board (NXS-651; RFC 0014, "The browser package"): a repository space is no default
+// coordination and has no board, no repository records and no goals; a priority outside 0 to 4 is
+// refused before it is written; and the package's types carry the RFC's interfaces.
+assert.equal(project.isDefault, false, "a repository space is no default coordination");
+assert.deepEqual(await projects.board(project.spaceId), [], "a repository space has no board");
+assert.deepEqual(await projects.board(project.spaceId, { all: true, held: true }), []);
+assert.equal(await projects.boardEntry(project.spaceId, "zz.1"), null);
+assert.deepEqual(await projects.boardForTicket(project.spaceId, "app", "NXS-1"), []);
+assert.deepEqual(await projects.repositories(project.spaceId), []);
+assert.deepEqual(await projects.goals(project.spaceId), []);
+assert.equal(await projects.goal(project.spaceId, "zz.1"), null);
+const badPriority = await projects.boardPriority(project.spaceId, "zz.1", 7).then(() => null, (e) => e);
+assert.equal(badPriority?.kind, "priority_invalid", `priority 7: ${JSON.stringify(badPriority)}`);
+for (const name of ["BoardEntry", "BoardFilter", "Repository", "Goal"]) {
+  assert.match(types, new RegExp(`export interface ${name} \\{`), `the types have ${name}`);
+}
+assert.match(types, /targetDate: string \| null;/, "a goal has its target date");
+assert.match(held, /\bisDefault: boolean;/, "HeldSpace has isDefault");
 // The relay options take an admission function (NXS-607); anything else in its place is refused.
 const noAdmission = await projects
   .sync({ relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t", admission: "not a function" })

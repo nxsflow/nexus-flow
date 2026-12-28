@@ -15,8 +15,8 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 
 use nexus_flow_browser::{
-    board_entry_of, board_for_ticket_of, board_of, board_write, goal_of, goals_of, repositories_of,
-    BoardQuery, BoardWrite,
+    board_entry_of, board_for_ticket_of, board_of, board_write, failure, goal_of, goals_of,
+    repositories_of, BoardQuery, BoardWrite,
 };
 use nexus_flow_facade::{
     init_with, BoardPost, DataDir, DeviceKeys, Engine, GoalChoice, NewGoal, Options, SpaceId,
@@ -305,7 +305,11 @@ fn the_five_writes_answer_the_entry_as_a_person_s_device_changed_it() {
         reason: "Moot".to_owned(),
     });
     assert_eq!(closed["state"], "closed");
-    assert_eq!(keys(&closed), ENTRY);
+    let reply = BoardWrite::Reply {
+        body: "Why closed?".to_owned(),
+    };
+    let item = block_on(board_write(&mut engine, coordination, &key, reply, RELAY)).unwrap();
+    assert_eq!(keys(&item), ENTRY);
 }
 
 #[test]
@@ -391,4 +395,28 @@ fn goals_and_goal_read_the_coordination_space_s_goals_with_their_target_date() {
         none.is_empty(),
         "a repository space holds no goals in the board's first step"
     );
+}
+
+#[test]
+fn a_write_the_entry_s_state_does_not_allow_rejects_with_the_rfc_s_code() {
+    let group = Group::new("owners-board-refused");
+    let mut engine = group.engine();
+    let key = post(&engine, "Pick an option");
+    let coordination = space(&engine, SpaceKind::Coordination);
+    let reopen = BoardWrite::Reopen {
+        reason: "It is open".to_owned(),
+    };
+    let refused = block_on(board_write(&mut engine, coordination, &key, reopen, RELAY))
+        .expect_err("an open entry cannot be reopened");
+    assert_eq!(failure(&refused).kind, "board_transition_not_allowed");
+    let done = BoardWrite::Done { comment: None };
+    let missing = block_on(board_write(
+        &mut engine,
+        coordination,
+        "zz.999",
+        done,
+        RELAY,
+    ))
+    .expect_err("no such entry");
+    assert_eq!(failure(&missing).kind, "entry_not_found");
 }

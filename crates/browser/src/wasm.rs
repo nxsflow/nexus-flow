@@ -17,7 +17,16 @@
 //! engine.sync({ spaceId?, relayUrl, relayToken: () => Promise<string>, admission?: (identity) => Promise<string>, onStatus?: (status) => void }): Promise<void>
 //! engine.tickets(spaceId): Promise<Board>
 //! engine.onChange((spaceId) => void): () => void
-//! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
+//! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; isDefault: boolean; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
+//! engine.board(spaceId, filter?: { held?, repository?, all? }): Promise<BoardEntry[]>
+//! engine.boardEntry(spaceId, key): Promise<BoardEntry | null>
+//! engine.boardForTicket(spaceId, repository, ticket): Promise<BoardEntry[]>
+//! engine.boardDone(spaceId, key, comment?), boardReply(spaceId, key, body),
+//!   boardPriority(spaceId, key, priority, reason?), boardReopen(spaceId, key, reason),
+//!   boardClose(spaceId, key, reason): Promise<BoardEntry>
+//! engine.repositories(spaceId): Promise<{ name: string; left: boolean; ticketLink: string | null }[]>
+//! engine.goals(spaceId): Promise<Goal[]>
+//! engine.goal(spaceId, key): Promise<Goal | null>
 //! engine.findRepositorySpaces({ host, org, repo }): Promise<{ own: FoundSpace[]; others: FoundSpace[] }>
 //! engine.createRepositorySpace({ host, org, repo }): Promise<HeldSpace>
 //! engine.close(): Promise<void>
@@ -137,7 +146,16 @@
 //! `repo` are a repository space's origin, the git remote `origin` cut into its parts, case kept
 //! but the host's, from which a page names a board `<org>/<repo>`; all three are `null` for a space
 //! without an origin, never empty strings (NXS-553; RFC 0012, "The repository's origin in the
-//! space").
+//! space"). `isDefault` marks the account's default coordination space (NXS-651).
+//!
+//! **The owner's board** (NXS-651; RFC 0014, "The browser package"): `board`, `boardEntry` and
+//! `boardForTicket` read the board of the coordination space the page names, `repositories` its
+//! repository records and `goals`/`goal` its goals with their `targetDate`; a space that is no
+//! coordination space answers `[]` or `null`. The five writes run the same checks as
+//! `nxs needs-owner`, as a person's device, and answer the entry as it now is; a refusal rejects
+//! with RFC 0014's code as `kind`, such as `board_transition_not_allowed`. `entryLink` is built
+//! from the relay URL the page last gave `sync`. `onChange` also calls a listener for a space whose
+//! board a sync changed.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -158,8 +176,9 @@ mod recovery;
 mod session;
 
 use crate::{
-    database_kind, failure, other, read_of, relay_url, replaced_at_open, spaces, Board, Failure,
-    Held, Turns,
+    board_entry_of, board_for_ticket_of, board_of, board_write, database_kind, failure, goal_of,
+    goals_of, other, read_of, relay_url, replaced_at_open, repositories_of, spaces, Board,
+    BoardItem, BoardQuery, BoardWrite, Failure, Held, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -249,6 +268,9 @@ struct Inner {
     invited: Invited,
     /// The board the last sync read of each space, to tell whether a sync changed it.
     shown: RefCell<HashMap<SpaceId, Board>>,
+    /// The owner's board the last sync read of each coordination space, every entry of every
+    /// state, to tell whether a sync changed it (NXS-651).
+    entries: RefCell<HashMap<SpaceId, Vec<BoardItem>>>,
     listeners: RefCell<Vec<(u32, Function)>>,
     next_listener: Cell<u32>,
     /// The recovery codes `recoveryCode` gave, which hold the database open: the page's objects
@@ -279,8 +301,31 @@ impl Inner {
             .listed_spaces()
             .await
             .map_err(|e| rejected(failure(&e)))?;
-        let relay = RELAYS.with(|r| r.borrow().get(&self.id).map(|relay| relay.url.clone()));
-        Ok(spaces(&held, relay.as_deref()))
+        let default = engine
+            .default_coordination()
+            .await
+            .map_err(|e| rejected(failure(&e)))?;
+        Ok(spaces(&held, self.relay().as_deref(), default))
+    }
+
+    /// The relay URL the page last gave `sync`, without the token; `None` before a sync.
+    fn relay(&self) -> Option<String> {
+        RELAYS.with(|r| r.borrow().get(&self.id).map(|relay| relay.url.clone()))
+    }
+
+    /// Every entry of the owner's board of the space `space`, of every state; none for a space
+    /// that is no coordination space.
+    async fn entries(&self, space: SpaceId) -> Result<Vec<BoardItem>, JsValue> {
+        let all = BoardQuery {
+            all: true,
+            ..BoardQuery::default()
+        };
+        let relay = self.relay();
+        let mut guard = self.engine.lock().await;
+        let engine = guard.as_mut().ok_or_else(closed)?;
+        board_of(engine, space, &all, relay.as_deref())
+            .await
+            .map_err(|e| rejected(failure(&e)))
     }
 
     /// Syncs the space `space`, or every space the database holds when it is `None`, through
@@ -322,9 +367,16 @@ impl Inner {
         };
         for space in synced {
             let now = self.board(space).await?;
-            let changed = self.shown.borrow().get(&space) != Some(&now);
-            if changed {
+            let tickets = self.shown.borrow().get(&space) != Some(&now);
+            if tickets {
                 self.shown.borrow_mut().insert(space, now);
+            }
+            let entries = self.entries(space).await?;
+            let board = self.entries.borrow().get(&space) != Some(&entries);
+            if board {
+                self.entries.borrow_mut().insert(space, entries);
+            }
+            if tickets || board {
                 self.changed(space);
             }
         }
@@ -485,6 +537,11 @@ export interface HeldSpace {
   /** The space's kind, as its marker names it; null when it is not known. */
   kind: "repository" | "coordination" | "ad-hoc" | null;
   /**
+   * Whether it is the account's default coordination space, which holds the repositories in no
+   * group (RFC 0014, "The browser package"); false for every other space.
+   */
+  isDefault: boolean;
+  /**
    * A repository space's name, as a coordination space the database holds records it; null for
    * every other space, and for a repository space no held coordination space names.
    */
@@ -495,6 +552,105 @@ export interface HeldSpace {
   org: string | null;
   /** The repository's name, without ".git"; null without an origin. */
   repo: string | null;
+}
+
+/** The filter of `board(spaceId, filter?)`, as the flags of `nxs needs-owner list`. */
+export interface BoardFilter {
+  /** Adds the held entries. */
+  held?: boolean;
+  /** Only the entries of the repository of this name. */
+  repository?: string;
+  /** Every entry of every state. */
+  all?: boolean;
+}
+
+/** An entry of the owner's board (RFC 0014, "The browser package"). */
+export interface BoardEntry {
+  key: string;
+  kind: "pr" | "ticket" | "other";
+  /** The posting repository, by its record's name. */
+  repository: string;
+  pr: number | null;
+  /** The head pm handed over, and the first one checked; null until the first check. */
+  head: string | null;
+  firstHead: string | null;
+  /** head differs from firstHead: "new since posted". */
+  changed: boolean;
+  /** The ticket's key and priority (0 to 4), from the ticket or its snapshot. */
+  ticket: string | null;
+  ticketPriority: number | null;
+  /** Shown as plain text; never fetched. */
+  url: string | null;
+  /** Derived from the repository's origin and `pr`, or from `ticket`; null when none can be built. */
+  link: string | null;
+  /** Opens the entry in the relay's browser interface; null without one. */
+  entryLink: string | null;
+  summary: string;
+  goal: {
+    key: string;
+    title: string;
+    /** Its place among the goals in focus of its space; null when not in focus. */
+    position: number | null;
+    targetDate: string | null;
+    space: "coordination" | "repository";
+    /** Read from the goal itself, or from the entry's snapshot. */
+    source: "ref" | "snapshot";
+  } | null;
+  /** 0 to 4. */
+  priority: number;
+  state: "open" | "done" | "closed";
+  turn: "owner" | "pm" | null;
+  shown: boolean;
+  held: { reason: HeldReason; entries: string[] } | null;
+  code: boolean;
+  expedite: boolean;
+  waitingSince: string | null;
+  replies: number;
+  chat: string | null;
+  createdAt: string;
+  createdBy: Person;
+  stateAt: string | null;
+  stateBy: Person | null;
+  conflict: boolean;
+  /** Only from `boardEntry`. */
+  thread?: { kind: "reply" | "state"; body: string; side: "person" | "pm"; author: Person; at: string }[];
+  check?: { head: string; state: "open" | "closed" | "merged"; checks: "green" | "pending" | "failed"; mergeable: "clean" | "conflict" | "unknown"; at: string } | null;
+}
+
+export type HeldReason = "merged" | "not_checked" | "head_moved" | "checks_pending" | "checks_failed" | "conflict_base" | "conflicts_with" | "lane_busy";
+
+/** A repository record of a coordination space, as `nxs repository list` gives it. */
+export interface Repository {
+  name: string;
+  left: boolean;
+  /** The ticket link, with `{ticket}` where the ticket's key goes; null without one. */
+  ticketLink: string | null;
+}
+
+/** A goal (RFC 0013, "The browser package"), with its target date (RFC 0014). */
+export interface Goal {
+  key: string;
+  title: string;
+  description: string | null;
+  reachedWhen: string | null;
+  /** The date it is to be reached by, `YYYY-MM-DD`; null for none. */
+  targetDate: string | null;
+  status: "proposed" | "focus" | "later" | "reached" | "dropped" | "moved";
+  /** Its place among the goals in focus, 1 first; null out of focus. Not the stored rank string. */
+  position: number | null;
+  statusAt: string | null;
+  statusBy: Person | null;
+  statusComment: string | null;
+  owner: Person | null;
+  /** In a coordination space: the repository it serves, by its record's name; null in a repository space. */
+  consumer: string | null;
+  /** In a coordination space: the contributing repositories, by name, in the order they were added. */
+  contributors: string[];
+  /** Where a moved goal went, resolved: the coordination goal's key and title; null unless `moved`. */
+  movedTo: { key: string | null; title: string | null } | null;
+  /** Where it came from: the repository's name and the repository goal's key; null unless moved here. */
+  movedFrom: { repository: string; key: string } | null;
+  conflict: boolean;
 }
 
 /** The options of `sync`. */
@@ -543,6 +699,7 @@ async fn bound(id: u32, engine: Engine, name: Option<String>) -> BrowserEngine {
             engine: Mutex::new(Some(engine)),
             invited,
             shown: RefCell::new(HashMap::new()),
+            entries: RefCell::new(HashMap::new()),
             listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(0),
             codes: RefCell::new(Vec::new()),
@@ -651,6 +808,36 @@ fn relay_of(options: &JsValue) -> Result<Relay, JsValue> {
     })
 }
 
+/// The filter `board(spaceId, filter?)` was given; none gives the default.
+fn board_query(filter: &JsValue) -> Result<BoardQuery, JsValue> {
+    if filter.is_undefined() || filter.is_null() {
+        return Ok(BoardQuery::default());
+    }
+    let text = JSON::stringify(filter)
+        .ok()
+        .and_then(|t| t.as_string())
+        .ok_or_else(|| rejected(other("the filter is no object")))?;
+    serde_json::from_str(&text)
+        .map_err(|e| rejected(other(&format!("the filter is not a board filter: {e}"))))
+}
+
+impl BrowserEngine {
+    /// Runs `write` on the entry `key` of the coordination space `space`, as a person's device.
+    fn write(&self, space: String, key: String, write: BoardWrite) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let relay = inner.relay();
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let entry = board_write(engine, space, &key, write, relay.as_deref())
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&entry))
+        })
+    }
+}
+
 fn space_id(text: Option<String>) -> Result<SpaceId, JsValue> {
     text.and_then(|t| t.parse().ok())
         .ok_or_else(|| rejected(other("spaceId is no space id")))
@@ -725,6 +912,155 @@ impl BrowserEngine {
     pub fn spaces(&self) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move { Ok(js(&inner.spaces().await?)) })
+    }
+
+    /// The owner's board of the coordination space `spaceId` (NXS-651; RFC 0014, "The browser
+    /// package"): the entries `filter` names, `{ held?, repository?, all? }` as the flags of
+    /// `nxs needs-owner list`, by default the open entries with the owner's turn, in the board's
+    /// order; none for a space that is no coordination space.
+    #[wasm_bindgen(unchecked_return_type = "Promise<BoardEntry[]>")]
+    pub fn board(
+        &self,
+        space: String,
+        #[wasm_bindgen(unchecked_param_type = "BoardFilter | undefined")] filter: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let filter = board_query(&filter)?;
+            let relay = inner.relay();
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let entries = board_of(engine, space, &filter, relay.as_deref())
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&entries))
+        })
+    }
+
+    /// The entry `key` of the board of `spaceId`, with its thread and its check, or `null`.
+    #[wasm_bindgen(js_name = boardEntry, unchecked_return_type = "Promise<BoardEntry | null>")]
+    pub fn board_entry(&self, space: String, key: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let relay = inner.relay();
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let entry = board_entry_of(engine, space, &key, relay.as_deref())
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&entry))
+        })
+    }
+
+    /// The open entries of the board of `spaceId` that name the ticket `ticket` of the
+    /// repository named `repository`, in the board's order, for a ticket card.
+    #[wasm_bindgen(js_name = boardForTicket, unchecked_return_type = "Promise<BoardEntry[]>")]
+    pub fn board_for_ticket(&self, space: String, repository: String, ticket: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let relay = inner.relay();
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let entries =
+                board_for_ticket_of(engine, space, &repository, &ticket, relay.as_deref())
+                    .await
+                    .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&entries))
+        })
+    }
+
+    /// Marks the open entry `key` done, with `comment` in its thread.
+    #[wasm_bindgen(js_name = boardDone, unchecked_return_type = "Promise<BoardEntry>")]
+    pub fn board_done(&self, space: String, key: String, comment: Option<String>) -> Promise {
+        self.write(space, key, BoardWrite::Done { comment })
+    }
+
+    /// Replies `body` to the entry `key`, which gives the turn to pm.
+    #[wasm_bindgen(js_name = boardReply, unchecked_return_type = "Promise<BoardEntry>")]
+    pub fn board_reply(&self, space: String, key: String, body: String) -> Promise {
+        self.write(space, key, BoardWrite::Reply { body })
+    }
+
+    /// Gives the entry `key` the priority `priority`, 0 to 4, for `reason`.
+    #[wasm_bindgen(js_name = boardPriority, unchecked_return_type = "Promise<BoardEntry>")]
+    pub fn board_priority(
+        &self,
+        space: String,
+        key: String,
+        priority: f64,
+        reason: Option<String>,
+    ) -> Promise {
+        if priority.fract() != 0.0 || !(0.0..=4.0).contains(&priority) {
+            let refused = rejected(Failure {
+                kind: "priority_invalid",
+                message: format!("{priority} is not a priority: give 0 to 4"),
+            });
+            return Promise::reject(&refused);
+        }
+        let priority = priority as i64;
+        self.write(space, key, BoardWrite::Priority { priority, reason })
+    }
+
+    /// Opens the done entry `key` again, for `reason`.
+    #[wasm_bindgen(js_name = boardReopen, unchecked_return_type = "Promise<BoardEntry>")]
+    pub fn board_reopen(&self, space: String, key: String, reason: String) -> Promise {
+        self.write(space, key, BoardWrite::Reopen { reason })
+    }
+
+    /// Closes the open entry `key`, for `reason`.
+    #[wasm_bindgen(js_name = boardClose, unchecked_return_type = "Promise<BoardEntry>")]
+    pub fn board_close(&self, space: String, key: String, reason: String) -> Promise {
+        self.write(space, key, BoardWrite::Close { reason })
+    }
+
+    /// The repository records of the coordination space `spaceId`, each `{ name, left,
+    /// ticketLink }`, as `nxs repository list`; none for a space that is no coordination space.
+    #[wasm_bindgen(unchecked_return_type = "Promise<BoardRepository[]>")]
+    pub fn repositories(&self, space: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let listed = repositories_of(engine, space)
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&listed))
+        })
+    }
+
+    /// The goals of the coordination space `spaceId`, as `nxs goal list` gives them, each with
+    /// its `targetDate`; none for a space that is no coordination space.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Goal[]>")]
+    pub fn goals(&self, space: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let goals = goals_of(engine, space)
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&goals))
+        })
+    }
+
+    /// The goal `key` of the coordination space `spaceId`, or `null`.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Goal | null>")]
+    pub fn goal(&self, space: String, key: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let goal = goal_of(engine, space, &key)
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&goal))
+        })
     }
 
     /// Calls `listener(spaceId)` after each sync, once per space whose board it changed; returns

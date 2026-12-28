@@ -15,14 +15,15 @@
 //! reads the derived state the store computed and computes none of its own.
 
 use nexus_flow_facade::{
-    AccountRequest, Behind, CaughtUpError, DatabaseKind, Engine, Error, Holder, InitError,
-    ListedSpace, Member, PairingError, PairingSpaceRole, RecoveryError, SpaceId, SpaceKind,
-    StorageReason, Ticket, TicketError, TicketQuery,
+    AccountRequest, Behind, BoardError, CaughtUpError, DatabaseKind, Engine, Error, Holder,
+    InitError, ListedSpace, Member, PairingError, PairingSpaceRole, RecoveryError, SpaceId,
+    SpaceKind, StorageReason, Ticket, TicketError, TicketQuery,
 };
 use serde::Serialize;
 
 mod hand_over;
 mod one_page;
+mod owners_board;
 mod pairing_end;
 mod session_account;
 #[cfg(target_arch = "wasm32")]
@@ -32,6 +33,11 @@ pub use hand_over::{hand_over_message, loopback_blocked, loopback_url, HandOverA
 pub use one_page::{
     checked_origin, create_repository_space, find_repository_spaces, repository_space_failure,
     FoundSpace, FoundSpaces,
+};
+pub use owners_board::{
+    board_entry_of, board_for_ticket_of, board_item, board_of, board_write, detailed_item,
+    goal_item, goal_of, goals_of, repositories_of, BoardItem, BoardQuery, BoardWrite,
+    EntryGoalItem, GoalItem, HeldItem, MovedFrom, MovedTo, RepositoryItem, ThreadItem,
 };
 pub use pairing_end::{end_pairing, ended_unaccepted, replaced_at_open, PairingEnd};
 pub use session_account::{sign_session_account, SessionAccount};
@@ -352,6 +358,9 @@ pub struct Held {
     /// `repository`, `coordination` or `ad-hoc`, as the space's marker names it; `None` for a
     /// space whose kind is not known.
     pub kind: Option<&'static str>,
+    /// Whether it is the account's default coordination space, which holds the repositories in
+    /// no group (NXS-651; RFC 0014, "The browser package"); `false` for every other space.
+    pub is_default: bool,
     /// A repository space's name, as a coordination space the database holds records it; `None`
     /// for every other space, and for a repository space no held coordination space names.
     pub name: Option<String>,
@@ -365,13 +374,15 @@ pub struct Held {
     pub repo: Option<String>,
 }
 
-/// What `spaces()` answers: each space of `held`, in that order, with the relay `relay`.
-pub fn spaces(held: &[ListedSpace], relay: Option<&str>) -> Vec<Held> {
+/// What `spaces()` answers: each space of `held`, in that order, with the relay `relay`, and
+/// `default` the account's default coordination space marked `isDefault`.
+pub fn spaces(held: &[ListedSpace], relay: Option<&str>, default: Option<SpaceId>) -> Vec<Held> {
     held.iter()
         .map(|listed| Held {
             space_id: listed.space.to_string(),
             relay_url: relay.map(str::to_owned),
             kind: listed.kind.map(SpaceKind::name),
+            is_default: Some(listed.space) == default,
             name: listed.name.clone(),
             host: listed.origin.as_ref().map(|o| o.host.clone()),
             org: listed.origin.as_ref().map(|o| o.org.clone()),
@@ -442,7 +453,9 @@ pub struct Failure {
     /// the third wrong pair of words, and `wrong-word` when a typed word does not match, which
     /// [`Rejection`] carries with its position and the tries left; for `handOver` (NXS-564), `loopback-blocked` when the browser blocked the request
     /// to the loopback or the person denied the permission, and `invalid` for a `mac` that is no
-    /// key; `other` for anything else.
+    /// key; for the board's writes (NXS-651), RFC 0014's code of the refusal, as `nxs needs-owner`
+    /// prints it, such as `board_transition_not_allowed` or `entry_not_found`; `other` for
+    /// anything else.
     pub kind: &'static str,
     /// What went wrong, for a person; never a key.
     pub message: String,
@@ -475,6 +488,14 @@ pub fn failure(error: &Error) -> Failure {
             PairingError::Database { .. } => "other",
         },
         Error::Recovery(RecoveryError::WrongWord { .. }) => "invalid",
+        Error::Board(board) => match board {
+            BoardError::Repository(_)
+            | BoardError::Key(_)
+            | BoardError::Ticket(_)
+            | BoardError::WrongSpace(_)
+            | BoardError::Database { .. } => "other",
+            refused => refused.code(),
+        },
         _ => "other",
     };
     Failure {

@@ -168,5 +168,5 @@ fn held(listed: &[ListedSpace], ids: &[SpaceId], relay: Option<&str>) -> Vec<Hel
         .iter()
         .filter_map(|id| listed.iter().find(|l| l.space == *id).cloned())
         .collect();
-    spaces(&picked, relay)
+    spaces(&picked, relay, None)
 }
