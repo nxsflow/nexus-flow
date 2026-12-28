@@ -20,8 +20,8 @@
 //! person-only rule: the browser is a person's device, so NoCentralDB's rules are the only limit.
 //! They reject with `conflict` when an accept's merge collides, naming the blocks as the command
 //! does; `not-open` for a proposal that is no longer open; `not-found` for a key no proposal
-//! holds; `invalid` for an empty text, a target that names no part, a prime block the parser
-//! refuses, or a missing reason; `not-allowed` where only a person may write. A refusal writes
+//! holds; `invalid` for an empty text, a text that holds HTML (naming its line), a target that
+//! names no part, a prime block the parser refuses, or a missing reason; `not-allowed` where only a person may write. A refusal writes
 //! nothing.
 
 use nexus_flow_facade::install::space::PartReport;
@@ -336,6 +336,7 @@ fn refused(error: &Error) -> Failure {
             FactoryProposalError::Validation { .. }
             | FactoryProposalError::Empty { .. }
             | FactoryProposalError::InvalidPrime { .. }
+            | FactoryProposalError::HasHtml { .. }
             | FactoryProposalError::Read(FactoryReadError::TargetInvalid { .. }) => "invalid",
             FactoryProposalError::NeedsAPerson { .. }
             | FactoryProposalError::NotTheProposer { .. } => "not-allowed",
