@@ -178,10 +178,10 @@ impl BoardWatch<'_> {
                 };
                 self.known.insert(entry);
                 let reply = reply_of(self.opened, &board, &object).await?;
-                let kind = match reply.kind {
-                    ReplyKind::Reply => EntryChange::Reply,
-                    ReplyKind::State if is_priority(&reply.body) => EntryChange::Priority,
-                    ReplyKind::State => EntryChange::State,
+                let kind = match (reply.kind, reply.priority) {
+                    (ReplyKind::Reply, _) => EntryChange::Reply,
+                    (ReplyKind::State, Some(_)) => EntryChange::Priority,
+                    (ReplyKind::State, None) => EntryChange::State,
                 };
                 self.queue(&board, entry, kind, origin, Some(reply)).await?;
             }
@@ -214,10 +214,4 @@ impl BoardWatch<'_> {
         }
         Ok(())
     }
-}
-
-/// Whether the body of a `state` item records a priority, `P0` to `P4`, rather than a state.
-fn is_priority(body: &str) -> bool {
-    let mut chars = body.chars();
-    chars.next() == Some('P') && chars.next().is_some_and(|c| c.is_ascii_digit())
 }

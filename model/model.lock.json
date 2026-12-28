@@ -114,8 +114,15 @@
           "since": 22,
           "type": "ncdb/choice"
         },
+        "priority": { "rule": 1, "since": 22, "type": "ncdb/int" },
         "side": {
           "options": ["person", "pm"],
+          "rule": 1,
+          "since": 22,
+          "type": "ncdb/choice"
+        },
+        "state": {
+          "options": ["open", "done", "closed"],
           "rule": 1,
           "since": 22,
           "type": "ncdb/choice"
@@ -1453,7 +1460,7 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:5cdfaf92acb94d1e75572bc16e0aa2a3494dc48e188836d7a022cbdcf1ad26f4",
+    "hash": "sha256:fecc5f435e951c9371f5bdee342473d612c83f5cc9a0e8ee232ee4422b99789a",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
     "version": 22
   },

@@ -205,6 +205,10 @@ pub(super) async fn reply_of(
         },
         author: board.person(opened, &author).await,
         at: text(object, "at")?.unwrap_or_default(),
+        state: text(object, "state")?
+            .as_deref()
+            .and_then(EntryState::parse),
+        priority: object.get::<i64>("priority")?,
     })
 }
 

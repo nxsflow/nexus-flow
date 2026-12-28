@@ -118,7 +118,7 @@ impl fmt::Display for BoardError {
                 verb(*action)
             ),
             BoardError::ReadOnly => f.write_str(
-                "a role session reads the board and never writes it: tell your pm what is wrong",
+                "the board is not available in a role session yet: ask your pm, which reads and writes it",
             ),
             BoardError::GoalRequired => f.write_str(
                 "nxs cannot resolve this ticket, so it cannot take its goal: name it with --goal <goal>, or post with --no-goal",

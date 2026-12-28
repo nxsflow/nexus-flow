@@ -273,6 +273,10 @@ pub struct BoardReply {
     pub side: Side,
     pub author: Person,
     pub at: String,
+    /// On the record of a change of state, the new state; `None` otherwise.
+    pub state: Option<EntryState>,
+    /// On the record of a change of priority, the new priority, 0 to 4; `None` otherwise.
+    pub priority: Option<i64>,
 }
 
 /// An entry as `nxs needs-owner show` prints it: the entry and its thread, oldest first. Its latest

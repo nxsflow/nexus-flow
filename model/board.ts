@@ -84,6 +84,11 @@ export const board = {
       kind: nc.oneOf(["reply", "state"]),
       // The reply, or the new value and the reason for the change, Markdown.
       body: nc.string(),
+      // On the record of a change of state: the new state. A reader takes what changed from these
+      // two fields, never from the body.
+      state: nc.oneOf(["open", "done", "closed"]),
+      // On the record of a change of priority: the new priority, 0 to 4.
+      priority: nc.int(),
       // Who wrote it: a person's device or a pm; written by `nxs` from the member's kind.
       side: nc.oneOf(["person", "pm"]),
       // The member and when: RFC 0001's author stop-gap.

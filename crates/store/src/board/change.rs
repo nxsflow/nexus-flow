@@ -122,8 +122,15 @@ pub async fn change(
     opened
         .write(&board.id, |w| {
             w.update(ENTRIES, id, values)?;
-            w.create(REPLIES, item(id, "state", &body, side(member), &me, &at))
-                .map(drop)
+            let mut record = item(id, "state", &body, side(member), &me, &at);
+            match (&change, next) {
+                (BoardChange::Priority { priority, .. }, _) => {
+                    record.push(("priority", Value::from(*priority)))
+                }
+                (_, Some(next)) => record.push(("state", Value::from(next.as_str()))),
+                (_, None) => {}
+            }
+            w.create(REPLIES, record).map(drop)
         })
         .await?;
     detail(opened, &board, id).await
