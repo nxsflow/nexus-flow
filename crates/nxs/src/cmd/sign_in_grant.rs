@@ -26,7 +26,8 @@ use serde::Serialize;
 use crate::cmd::sign_in_device::{self, Session};
 use crate::error::{CliError, Kind};
 use crate::manufaktio::agents::{self, AgentsError, Revoke};
-use crate::manufaktio::session::SignInFile;
+use crate::manufaktio::role_sessions::Pending;
+use crate::manufaktio::session::{seconds, SignInFile};
 use crate::manufaktio::tokens::CallError;
 use crate::manufaktio::{Host, Stage};
 use crate::output::Render;
@@ -61,6 +62,9 @@ pub struct Confirmed {
     session_id: String,
     /// The member pm kept the session grant for; `null` without `--member`.
     member: Option<String>,
+    /// Whether the grant is linked to a member, so `nxs member remove` revokes it; without
+    /// `--member` it is kept pending by its session name.
+    linked: bool,
 }
 
 impl Render for Confirmed {
@@ -68,7 +72,10 @@ impl Render for Confirmed {
         format!(
             "- pm confirmed `{}` on manufakt.io's {} stage, as session grant `{}`\n- the role session now runs `nxs sign-in --device --wait`\n",
             self.session_name, self.stage, self.session_id
-        )
+        ) + &match &self.member {
+            Some(member) => format!("- linked to member `{member}`: nxs member remove revokes it\n"),
+            None => "- not linked to a member: confirm the next code with --member <member id> once pm added the session, so nxs member remove revokes it\n".to_owned(),
+        }
     }
 }
 
@@ -96,17 +103,23 @@ pub fn confirm(
     let confirmed = with_access(host.as_ref(), &session, &stage, |access| {
         agents::confirm(&stage, access, user_code)
     })?;
-    if let Some(member) = member {
-        session
+    let kept = match member {
+        Some(member) => session
             .sign_in
-            .keep_role_session(member, &confirmed.session_id)
-            .map_err(|e| CliError {
-                kind: Kind::Io,
-                msg: format!(
-                    "pm confirmed the code, but could not keep its session grant for {member} in role-sessions.toml: {e}"
-                ),
-            })?;
-    }
+            .keep_role_session(member, &confirmed.session_id),
+        None => session.sign_in.keep_pending_role_session(
+            Pending {
+                session_name: confirmed.session_name.clone(),
+                session_id: confirmed.session_id.clone(),
+                expires_at: confirmed.expires_at.as_ref().and_then(|v| v.as_u64()),
+            },
+            seconds(host.now()),
+        ),
+    };
+    kept.map_err(|e| CliError {
+        kind: Kind::Io,
+        msg: format!("pm confirmed the code, but could not keep its session grant in role-sessions.toml: {e}"),
+    })?;
     Ok(Confirmed {
         stage: stage.name,
         session: session.id.to_string(),
@@ -114,6 +127,7 @@ pub fn confirm(
         session_name: confirmed.session_name,
         session_id: confirmed.session_id,
         member: member.map(str::to_owned),
+        linked: member.is_some(),
     })
 }
 
@@ -224,7 +238,7 @@ fn with_access<T>(
     call(&access).map_err(|e| match e {
         AgentsError::InvalidToken => CliError {
             kind: Kind::SignInRequired,
-            msg: "the broker did not take pm's access token after it was renewed (invalid_token): run nxs sign-in --device".to_owned(),
+            msg: "pm must sign in again: the broker did not take pm's access token after it was renewed (invalid_token); run nxs sign-in --device, then nxs sign-in --device --wait".to_owned(),
         },
         other => agents_error(other),
     })
@@ -234,7 +248,7 @@ fn call_error(e: CallError) -> CliError {
     match e {
         CallError::SignInRequired(why) => CliError {
             kind: Kind::SignInRequired,
-            msg: why,
+            msg: format!("pm must sign in again ({why}): run nxs sign-in --device, then nxs sign-in --device --wait"),
         },
         other => CliError {
             kind: Kind::Io,

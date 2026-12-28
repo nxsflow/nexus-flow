@@ -275,7 +275,7 @@ pub(super) fn confirm(request: &Request, state: &mut State) -> Response {
     );
     Response::json(
         200,
-        json!({"session_name": session_name, "session_id": id, "expires_at": "2027-01-27T10:00:00Z"}),
+        json!({"session_name": session_name, "session_id": id, "expires_at": 1_800_000_000u64}),
     )
 }
 

@@ -274,6 +274,11 @@ impl Render for Printed {
             text.push_str(match changed.session_revoked {
                 Some(true) => "\n- the session grant pm confirmed for this member is revoked\n",
                 Some(false) => "\n- the session grant pm confirmed for this member could not be revoked at the broker; it ends with pm's grant, or the person revokes it on the broker's agents page\n",
+                None if matches!(changed.verb, Verb::Remove)
+                    && matches!(changed.row.kind, "agent" | "subAgent") =>
+                {
+                    "\n- nothing was revoked at the broker: this pm holds no session grant for the member, so the session's sign-in lasts until 12 hours without a refresh or until pm's grant ends\n"
+                }
                 None => "",
             });
         }

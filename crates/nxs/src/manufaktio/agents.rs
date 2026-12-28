@@ -66,6 +66,10 @@ pub struct PmGrant {
 pub struct Confirmed {
     pub session_name: String,
     pub session_id: String,
+    /// When the session grant ends at the latest, in seconds since the Unix epoch; any other
+    /// form is not read.
+    #[serde(default)]
+    pub expires_at: Option<serde_json::Value>,
 }
 
 /// Which session grants [`revoke`] ends.

@@ -300,8 +300,8 @@ impl SessionSignIn {
             proof.as_deref(),
         )
         .map_err(|e| match (e, &pm_grant) {
-            (BrokerError::Refused(why), Some(_)) => CallError::SignInRequired(format!(
-                "the broker refused the sign-in ({why}): it came from pm's grant, which may have ended; ask pm for its grant id (nxs sign-in --grant) and run nxs sign-in --device --grant <id>, which pm confirms"
+            (BrokerError::Refused(why), Some(grant)) => CallError::SignInRequired(format!(
+                "the broker refused the sign-in ({why}), which came from pm's grant: after 12 hours without a refresh, run nxs sign-in --device --grant {grant} again; once pm's grant ended, ask pm for its new grant id (nxs sign-in --grant) and run nxs sign-in --device --grant <id>; pm confirms either"
             )),
             (BrokerError::Refused(why), None) => {
                 CallError::SignInRequired(format!("the broker refused the sign-in ({why})"))
