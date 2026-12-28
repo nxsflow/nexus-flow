@@ -196,7 +196,18 @@ fn a_member_pm_holds_no_session_grant_for_is_removed_without_a_revocation() {
 fn pm_s_session_end_revokes_every_session_grant_under_its_own() {
     let _env = env();
     let a = Added::new("grant-revoke-end");
-    let confirmed = a.confirmed();
+    // Confirmed without --member, so removing the member revokes nothing; pm removes it, since
+    // pm's session does not end while it is the last admin of the member's ad-hoc space.
+    let grant = ok(&a.s.session(&["sign-in", "--grant"]));
+    let grant = grant["grant"].as_str().unwrap();
+    let asked = ok(&a.role(&[
+        "sign-in", "--device", "--grant", grant, "--stage", "staging",
+    ]));
+    let code = asked["user_code"].as_str().unwrap();
+    let confirmed = ok(&a.s.session(&["sign-in", "--confirm", code]));
+    assert!(confirmed["member"].is_null(), "{confirmed}");
+    ok(&a.s.session(&["member", "remove", &a.member]));
+    assert!(a.revokes().is_empty());
 
     let ended = ok(&a.s.session(&["session", "end", "--timeout", "20"]));
 
