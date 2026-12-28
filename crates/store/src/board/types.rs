@@ -227,7 +227,10 @@ pub struct BoardEntry {
     /// Whether concurrent writes left its fields in conflict; `false` until NoCentralDB can
     /// inspect a space (NEX-209).
     pub conflict: bool,
-    /// The coordination space it lives in, for the entry's link (RFC 0014, "The entry's link").
+    /// The link that opens the entry in the browser interface of the relay the reader syncs
+    /// through; `None` for a relay without one (RFC 0014, "The entry's link").
+    pub entry_link: Option<String>,
+    /// The coordination space it lives in.
     pub space: String,
 }
 

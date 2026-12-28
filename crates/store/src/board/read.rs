@@ -260,9 +260,10 @@ pub(super) async fn entry_of(
         Some(by) => Some(board.person(opened, &by).await),
         None => None,
     };
+    let key = text(object, "key")?.unwrap_or_default();
     Ok(BoardEntry {
         id: id.to_string(),
-        key: text(object, "key")?.unwrap_or_default(),
+        key: key.clone(),
         kind,
         repository,
         pr,
@@ -290,6 +291,11 @@ pub(super) async fn entry_of(
         state_at: text(object, "stateAt")?,
         state_by,
         conflict: false,
+        entry_link: entry_link(
+            opened.relay().map(|r| r.as_str()),
+            &board.id.to_string(),
+            &key,
+        ),
         space: board.id.to_string(),
     })
 }
@@ -400,6 +406,22 @@ async fn pr_link(
 /// replaced by the key, percent-encoded.
 pub(super) fn ticket_link(template: Option<&str>, key: &str) -> Option<String> {
     Some(template?.replace("{ticket}", &percent_encoded(key)))
+}
+
+/// The link that opens the entry `key` of the coordination space `space` in the browser interface
+/// of the relay `relay`: for manufakt.io's relay of a stage, `sync.<stage host>`, its app at
+/// `app.<stage host>`; `None` for any other relay, which has none, and without a relay.
+pub fn entry_link(relay: Option<&str>, space: &str, key: &str) -> Option<String> {
+    let rest = relay?.strip_prefix("wss://")?;
+    let host = rest.split(['/', '?']).next()?;
+    let stage = host.strip_prefix("sync.")?;
+    if stage != "manufakt.io" && !stage.ends_with(".manufakt.io") {
+        return None;
+    }
+    Some(format!(
+        "https://app.{stage}/coordination/{space}?entry={}",
+        percent_encoded(key)
+    ))
 }
 
 /// `text` with every byte but the unreserved characters of RFC 3986 percent-encoded.

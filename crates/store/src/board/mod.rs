@@ -30,7 +30,7 @@ mod watch;
 pub use change::{change, reply};
 pub use error::BoardError;
 pub use post::post;
-pub use read::{for_ticket, list, show};
+pub use read::{entry_link, for_ticket, list, show};
 pub use rule::rule;
 pub use ticket_link::{is_ticket_link, set_ticket_link};
 pub use types::{
