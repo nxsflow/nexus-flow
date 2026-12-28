@@ -17,7 +17,7 @@ use nexus_flow_store::data_dir::DataDir;
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::repo_root::RepoRoot;
-use nexus_flow_store::requests;
+use nexus_flow_store::requests::{self, CoordinationError};
 use nexus_flow_store::space::init;
 use nexus_flow_store::space_kind::SpaceKind;
 
@@ -178,5 +178,36 @@ fn an_agent_never_creates_or_joins_the_default() {
     let joined = block_on(coordination_default::ensure(&mut opened)).unwrap();
     assert!(joined.is_none(), "an agent creates no default: {joined:?}");
     assert_eq!(block_on(coordination_default::find(&opened)).unwrap(), None);
+    assert!(config(&repo).coordination.is_none());
+}
+
+#[test]
+fn join_creates_the_default_for_a_person_s_device_and_refuses_an_agent() {
+    let group = Group::new("default-join");
+    let first = group.repo("first");
+    let mut opened = group.open(&first);
+    let joined = block_on(coordination_default::join(&mut opened, Some("first"))).unwrap();
+    assert_eq!(
+        block_on(coordination_default::find(&opened)).unwrap(),
+        Some(joined.coordination)
+    );
+    assert_eq!(config(&first).coordination, Some(joined.coordination));
+
+    let agent = data_dir(&group.base.join("agent"));
+    block_on(nexus_flow_store::testing::paired_agent_data_dir(
+        &group.data,
+        keys(&group.data),
+        &agent,
+        &agent.root().join("device.keys"),
+    ));
+    let repo = group.base.join("pm-repo");
+    fs::create_dir_all(&repo).unwrap();
+    block_on(init(&repo, &agent, keys(&agent))).unwrap();
+    let mut pm = block_on(opened::repository(&repo, &agent, keys(&agent))).unwrap();
+    let refused = block_on(coordination_default::join(&mut pm, Some("pm-repo")));
+    assert!(
+        matches!(refused, Err(CoordinationError::DefaultNeedsAPerson)),
+        "{refused:?}"
+    );
     assert!(config(&repo).coordination.is_none());
 }
