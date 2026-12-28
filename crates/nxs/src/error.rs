@@ -392,6 +392,9 @@ fn factory_proposal_kind(e: &FactoryProposalError) -> Kind {
         FactoryProposalError::WrongSpace(e) => wrong_space_kind(e),
         FactoryProposalError::Validation { .. } => Kind::Validation,
         FactoryProposalError::Database { .. } => Kind::Io,
+        // The proposal and a change since it was written both change a block: the rule's state
+        // refuses it, as a stale write is refused.
+        FactoryProposalError::Conflict { .. } => Kind::Conflict,
         e => Kind::Factory(e.code()),
     }
 }
