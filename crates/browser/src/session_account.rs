@@ -43,6 +43,7 @@ pub fn sign_session_account(
         .ok_or_else(|| Failure {
             kind: "invalid",
             message: "key is not the link's key of 32 bytes in base64url".to_owned(),
+            code: None,
         })?;
     let signed = format!(
         "{SIGNED_PREFIX}identity={identity}&member={member}&code={}",

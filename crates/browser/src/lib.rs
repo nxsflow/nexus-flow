@@ -453,12 +453,42 @@ pub struct Failure {
     /// the third wrong pair of words, and `wrong-word` when a typed word does not match, which
     /// [`Rejection`] carries with its position and the tries left; for `handOver` (NXS-564), `loopback-blocked` when the browser blocked the request
     /// to the loopback or the person denied the permission, and `invalid` for a `mac` that is no
-    /// key; for the board's writes (NXS-651), RFC 0014's code of the refusal, as `nxs needs-owner`
-    /// prints it, such as `board_transition_not_allowed` or `entry_not_found`; `other` for
-    /// anything else.
+    /// key; for the board's reads and writes (NXS-651), RFC 0014's code of the refusal in kebab
+    /// case, such as `board-transition-not-allowed` or `entry-not-found`, with the code itself in
+    /// [`Failure::code`]; `other` for anything else.
     pub kind: &'static str,
     /// What went wrong, for a person; never a key.
     pub message: String,
+    /// For a refusal of the board's (NXS-651), RFC 0014's code verbatim, as `nxs needs-owner`
+    /// prints it, such as `board_transition_not_allowed`; left out for every other failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
+}
+
+/// The board's refusal with RFC 0014's code `code`: its kebab-case `kind`, and the code itself.
+pub fn board_refusal(code: &'static str, message: String) -> Failure {
+    let kind = match code {
+        "board_change_needs_a_person" => "board-change-needs-a-person",
+        "board_not_your_entry" => "board-not-your-entry",
+        "board_read_only" => "board-read-only",
+        "goal_required" => "goal-required",
+        "board_transition_not_allowed" => "board-transition-not-allowed",
+        "ticket_link_invalid" => "ticket-link-invalid",
+        "kind_missing" => "kind-missing",
+        "kind_ambiguous" => "kind-ambiguous",
+        "missing" => "missing",
+        "not_one_line" => "not-one-line",
+        "priority_invalid" => "priority-invalid",
+        "pr_invalid" => "pr-invalid",
+        "goal_not_found" => "goal-not-found",
+        "entry_not_found" => "entry-not-found",
+        _ => "other",
+    };
+    Failure {
+        kind,
+        message,
+        code: Some(code),
+    }
 }
 
 /// The failure of `error`.
@@ -494,13 +524,14 @@ pub fn failure(error: &Error) -> Failure {
             | BoardError::Ticket(_)
             | BoardError::WrongSpace(_)
             | BoardError::Database { .. } => "other",
-            refused => refused.code(),
+            refused => return board_refusal(refused.code(), error.to_string()),
         },
         _ => "other",
     };
     Failure {
         kind,
         message: error.to_string(),
+        code: None,
     }
 }
 
@@ -530,7 +561,7 @@ pub struct Rejection {
 
 /// The rejection of `error`: its failure, with the position and the tries left of a wrong word.
 pub fn rejection(error: &Error) -> Rejection {
-    let Failure { kind, message } = failure(error);
+    let Failure { kind, message, .. } = failure(error);
     let (position, tries_left) = match error {
         Error::RelayPairing(PairingError::WrongWord {
             position,
@@ -554,6 +585,7 @@ pub fn typed_words(value: &serde_json::Value) -> Result<Vec<(usize, String)>, Fa
     let invalid = || Failure {
         kind: "invalid",
         message: "the words are not a list of { position, word }".to_owned(),
+        code: None,
     };
     let list = value.as_array().ok_or_else(invalid)?;
     list.iter()
@@ -580,6 +612,7 @@ pub fn accept_spaces(
     let invalid = |message: &str| Failure {
         kind: "invalid",
         message: message.to_owned(),
+        code: None,
     };
     let spaces = match options {
         serde_json::Value::Null => return Ok(Vec::new()),
@@ -667,6 +700,7 @@ pub fn other(message: &str) -> Failure {
     Failure {
         kind: "other",
         message: message.to_owned(),
+        code: None,
     }
 }
 

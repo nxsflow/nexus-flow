@@ -7,7 +7,8 @@
 //! first ([`Engine::read_space`]), so the seam's board, repositories and goals are that space's.
 //! A space that is no coordination space has no board, no repository records and no goals: its
 //! reads answer an empty list or `null`, and a write is refused as the seam refuses one without a
-//! coordination space. The writes are a person's device's, as the browser is one, and run the
+//! coordination space. A refusal of the board's rejects with the package's kebab-case `kind` and
+//! RFC 0014's code verbatim as `code` ([`crate::board_refusal`]). The writes are a person's device's, as the browser is one, and run the
 //! seam's checks, the same as `nxs needs-owner`'s.
 //!
 //! `entryLink` opens an entry on the relay's own site: it is built from the relay URL the page
@@ -148,9 +149,9 @@ pub struct MovedFrom {
     pub key: String,
 }
 
-/// A goal as RFC 0013's `Goal` has it, with RFC 0014's `targetDate`. The goals of a coordination
-/// space serve no consumer, have no contributors and were moved neither to nor from anywhere until
-/// the store holds goal moves and contributors, so those fields read `null` and `[]`.
+/// A goal as RFC 0013's `Goal` has it, with RFC 0014's `targetDate`, in the shape #616 (NXS-641)
+/// gives it too. Until the store holds goal moves and contributors (NXS-640), `consumer`,
+/// `movedTo` and `movedFrom` read `null` and `contributors` `[]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalItem {
@@ -387,13 +388,19 @@ pub async fn repositories_of(
         .collect())
 }
 
-/// What `goals(spaceId)` answers: the coordination space's goals as `nxs goal list` gives them,
-/// the goals in focus in their order first; none for a space that is no coordination space.
+/// What `goals(spaceId)` answers: every goal of the coordination space as `nxs goal list --all`
+/// gives them, the goals in focus in their order first, then the others by status and when it was
+/// set; none for a space that is no coordination space, since a repository space holds no goals
+/// until NXS-640.
 pub async fn goals_of(engine: &mut Engine, space: SpaceId) -> Result<Vec<GoalItem>, Error> {
     if !coordination(engine, space).await? {
         return Ok(Vec::new());
     }
-    let goals = engine.goals(&GoalFilter::default()).await?;
+    let all = GoalFilter {
+        all: true,
+        ..GoalFilter::default()
+    };
+    let goals = engine.goals(&all).await?;
     let members = engine.members().await?;
     Ok(goals.iter().map(|g| goal_item(g, &members)).collect())
 }

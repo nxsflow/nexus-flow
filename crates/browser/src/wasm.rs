@@ -38,8 +38,10 @@
 //! `storage-unavailable`, `storage-failed`, `storage-lost`, `not-for-pairing`, `not-allowed`,
 //! `pairing-expired`, `pairing-lapsed`, `pairing-withdrawn`, `pairing-answered`,
 //! `pairing-not-waiting`, `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`, `invalid-certificate`,
-//! `loopback-blocked` or `other` ([`crate::Failure`]); a `wrong-word` carries `position` and
-//! `triesLeft` too ([`crate::Rejection`]).
+//! `loopback-blocked`, one of the board's refusals in kebab case such as
+//! `board-transition-not-allowed`, or `other` ([`crate::Failure`]); a `wrong-word` carries
+//! `position` and `triesLeft` too ([`crate::Rejection`]), and a refusal of the board's `code`,
+//! RFC 0014's code verbatim (NXS-651).
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it
@@ -153,7 +155,8 @@
 //! repository records and `goals`/`goal` its goals with their `targetDate`; a space that is no
 //! coordination space answers `[]` or `null`. The five writes run the same checks as
 //! `nxs needs-owner`, as a person's device, and answer the entry as it now is; a refusal rejects
-//! with RFC 0014's code as `kind`, such as `board_transition_not_allowed`. `entryLink` is built
+//! with a kebab-case `kind`, such as `board-transition-not-allowed`, and RFC 0014's code verbatim
+//! as `code`, such as `board_transition_not_allowed`. `entryLink` is built
 //! from the relay URL the page last gave `sync`. `onChange` also calls a listener for a space whose
 //! board a sync changed.
 
@@ -176,9 +179,9 @@ mod recovery;
 mod session;
 
 use crate::{
-    board_entry_of, board_for_ticket_of, board_of, board_write, database_kind, failure, goal_of,
-    goals_of, other, read_of, relay_url, replaced_at_open, repositories_of, spaces, Board,
-    BoardItem, BoardQuery, BoardWrite, Failure, Held, Turns,
+    board_entry_of, board_for_ticket_of, board_of, board_refusal, board_write, database_kind,
+    failure, goal_of, goals_of, other, read_of, relay_url, replaced_at_open, repositories_of,
+    spaces, Board, BoardItem, BoardQuery, BoardWrite, Failure, Held, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -564,7 +567,12 @@ export interface BoardFilter {
   all?: boolean;
 }
 
-/** An entry of the owner's board (RFC 0014, "The browser package"). */
+/**
+ * An entry of the owner's board (RFC 0014, "The browser package"). `board`, `boardEntry` and
+ * `boardForTicket` read the board of a coordination space; any other space has none, and they
+ * answer `[]` and `null` there. A refused write rejects with a kebab-case `kind`, such as
+ * `board-transition-not-allowed`, and RFC 0014's code verbatim as `code`.
+ */
 export interface BoardEntry {
   key: string;
   kind: "pr" | "ticket" | "other";
@@ -619,7 +627,10 @@ export interface BoardEntry {
 
 export type HeldReason = "merged" | "not_checked" | "head_moved" | "checks_pending" | "checks_failed" | "conflict_base" | "conflicts_with" | "lane_busy";
 
-/** A repository record of a coordination space, as `nxs repository list` gives it. */
+/**
+ * A repository record of a coordination space, as `nxs repository list` gives it; `repositories`
+ * answers `[]` for any other space.
+ */
 export interface Repository {
   name: string;
   left: boolean;
@@ -627,7 +638,13 @@ export interface Repository {
   ticketLink: string | null;
 }
 
-/** A goal (RFC 0013, "The browser package"), with its target date (RFC 0014). */
+/**
+ * A goal (RFC 0013, "The browser package"), with its target date (RFC 0014). `goals` and `goal`
+ * read the goals of a coordination space; a repository space holds none until NXS-640, so they
+ * answer `[]` and `null` there. Until goal moves and contributors are stored (NXS-640),
+ * `consumer`, `movedTo` and `movedFrom` are always null, `contributors` always `[]`, and `status`
+ * is never `"moved"`.
+ */
 export interface Goal {
   key: string;
   title: string;
@@ -996,10 +1013,10 @@ impl BrowserEngine {
         reason: Option<String>,
     ) -> Promise {
         if priority.fract() != 0.0 || !(0.0..=4.0).contains(&priority) {
-            let refused = rejected(Failure {
-                kind: "priority_invalid",
-                message: format!("{priority} is not a priority: give 0 to 4"),
-            });
+            let refused = rejected(board_refusal(
+                "priority_invalid",
+                format!("{priority} is not a priority: give 0 to 4"),
+            ));
             return Promise::reject(&refused);
         }
         let priority = priority as i64;
