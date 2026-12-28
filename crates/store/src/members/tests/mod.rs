@@ -5,6 +5,7 @@
 
 mod account;
 mod add;
+mod factory;
 mod fingerprint;
 mod list;
 mod owner;

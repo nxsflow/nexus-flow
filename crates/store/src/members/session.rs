@@ -26,9 +26,10 @@ use super::record;
 use super::record::Added;
 use super::role_file;
 use super::taken::Taken;
-use super::{admin, targets, MemberError, SpaceRole};
+use super::{admin, factory_target, targets, MemberError, SpaceRole, Target};
 use crate::id::SpaceId;
 use crate::opened::Opened;
+use crate::space_kind::SpaceKind;
 use crate::space_marker;
 
 /// The spaces a role session is accepted into, with its ad-hoc space already created.
@@ -36,15 +37,6 @@ pub struct Prepared {
     role: String,
     targets: Vec<Target>,
     ad_hoc: Space,
-}
-
-/// A space the session joins besides its ad-hoc space.
-struct Target {
-    id: SpaceId,
-    role: SpaceRole,
-    space: Space,
-    /// Whether it is one of the spaces `Opened` has open, whose writes take its configured kind.
-    open: bool,
 }
 
 impl std::fmt::Debug for Prepared {
@@ -70,15 +62,7 @@ pub async fn prepare(opened: &Opened, role: &str) -> Result<Option<Prepared>, Me
         }
         Err(e) => return Err(e),
     }
-    let targets = targets(opened, role)?
-        .into_iter()
-        .map(|(id, space, role)| Target {
-            id,
-            role,
-            space: space.clone(),
-            open: true,
-        })
-        .collect();
+    let targets = targets(opened, role).await?;
     Ok(Some(prepared(opened, role, targets).await?))
 }
 
@@ -96,13 +80,19 @@ pub async fn prepare_in(
         .spaces()
         .iter()
         .any(|(id, held)| *id == space && held.is_some());
+    let factory = factory_target(opened, &held, SpaceKind::Repository, role).await?;
     let target = Target {
         id: space,
         role: SpaceRole::Admin,
         space: held,
         open,
     };
-    prepared(opened, role, vec![target]).await
+    prepared(
+        opened,
+        role,
+        std::iter::once(target).chain(factory).collect(),
+    )
+    .await
 }
 
 /// Checks that this member is an admin of each of `targets` and a tag is free there, and takes or
@@ -131,12 +121,18 @@ async fn prepared(
 
 impl Prepared {
     /// The spaces the accept names, each with the session's NoCentralDB role there: the spaces its
-    /// role belongs in, then its ad-hoc space as a reader.
+    /// role belongs in, then its ad-hoc space as a reader, then the factory spaces its role reads
+    /// (RFC 0013), last, so the ad-hoc space keeps its place after the spaces of its role.
     pub fn spaces(&self) -> Vec<(SpaceId, Role)> {
-        self.targets
-            .iter()
-            .map(|t| (t.id, t.role.sdk()))
+        let of = |open: bool| {
+            self.targets
+                .iter()
+                .filter(move |t| t.open == open)
+                .map(|t| (t.id, t.role.sdk()))
+        };
+        of(true)
             .chain(std::iter::once((SpaceId(self.ad_hoc.id()), Role::Reader)))
+            .chain(of(false))
             .collect()
     }
 
@@ -149,7 +145,11 @@ impl Prepared {
         member: MemberId,
         session_name: Option<&str>,
     ) -> Result<(), MemberError> {
-        let taken = Taken::read(opened.db(), self.targets.iter().map(|t| &t.space)).await?;
+        let taken = Taken::read(
+            opened.db(),
+            self.targets.iter().filter(|t| t.open).map(|t| &t.space),
+        )
+        .await?;
         let tag = taken.choose(None, None, member)?;
         let added = Added {
             at: crate::tickets::time::now(),
@@ -157,9 +157,18 @@ impl Prepared {
         };
         for target in &self.targets {
             let id = target.open.then_some(&target.id);
-            record::write_added(opened, id, &target.space, member, &self.role, &tag, &added)
-                .await?;
+            let tag = target.open.then_some(&tag);
+            record::write_added(opened, id, &target.space, member, &self.role, tag, &added).await?;
         }
-        record::write_added(opened, None, &self.ad_hoc, member, &self.role, &tag, &added).await
+        record::write_added(
+            opened,
+            None,
+            &self.ad_hoc,
+            member,
+            &self.role,
+            Some(&tag),
+            &added,
+        )
+        .await
     }
 }

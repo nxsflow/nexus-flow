@@ -74,6 +74,7 @@ use nexus_flow_store::decisions::{
 };
 use nexus_flow_store::device::{Admission, RelayUrl, SettingsError, SignIn};
 use nexus_flow_store::device_join::{self, DeviceJoinError};
+use nexus_flow_store::factory;
 use nexus_flow_store::genesis_text::{self, GenesisTextError};
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
@@ -974,7 +975,8 @@ impl Engine {
     ///
     /// On a device's engine, once nothing is behind, it writes the device's own role record in
     /// each open space that holds none of it, or one without a role (NXS-451, NXS-647), and waits
-    /// again for what it wrote.
+    /// again for what it wrote. Then a device that administers an open repository or coordination
+    /// space without a factory space creates one and waits again.
     ///
     /// On an engine with a checkout, once nothing is behind, it runs the step from git into the
     /// space that `nxs genesis copy` runs (RFC 0004, "When it is written"), so it merges onto the
@@ -992,6 +994,12 @@ impl Engine {
                 .unwrap_or(0)
                 > 0
         {
+            status = sync::wait(&mut self.opened, timeout).await?;
+        }
+        // An admin device gives an open space created before factory spaces existed its factory
+        // space (RFC 0013, "The factory space", **Creating it.**), once its own role record is
+        // there; a failure fails no sync, and a later sync tries again.
+        if factory::space::ensure(&self.opened).await.unwrap_or(0) > 0 {
             status = sync::wait(&mut self.opened, timeout).await?;
         }
         if self.opened.checkout().is_none() {
