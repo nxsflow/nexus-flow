@@ -1,7 +1,7 @@
 //! A factory text's version (RFC 0013, "The factory texts"): the first 16 hex digits of the
 //! SHA-256 of the text rendered as Markdown with LF line endings. A role's is computed from its
-//! `prime` block and its body together, in the form a proposal of a role takes: the block as front
-//! matter before the body.
+//! `prime` block and its body together, in the form a role file and a proposal of a role take: the
+//! block as front matter before the body.
 
 use sha2::{Digest, Sha256};
 
@@ -16,8 +16,13 @@ pub fn of_role(prime: &str, body: &str) -> String {
     of_text(&with_prime(prime, body))
 }
 
-/// A role's text as one Markdown document: its `prime` block as front matter, then its body.
+/// A role's text as one Markdown document, as its role file holds it: the `prime` field, the YAML
+/// of the front matter (`prime:` with its mapping), between `---` lines, then the body; the body
+/// alone when the field is empty.
 pub fn with_prime(prime: &str, body: &str) -> String {
+    if prime.trim().is_empty() {
+        return body.to_owned();
+    }
     let prime = if prime.is_empty() || prime.ends_with('\n') {
         prime.to_owned()
     } else {
