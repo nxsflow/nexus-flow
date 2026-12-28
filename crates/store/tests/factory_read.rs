@@ -18,7 +18,9 @@ use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::space::{self, init};
 use nexus_flow_store::space_kind::SpaceKind;
-use nexus_flow_store::testing::factory::{retire_role, write_role, write_text, write_unrecorded};
+use nexus_flow_store::testing::factory::{
+    retire_role, write_proposal, write_role, write_text, write_unrecorded,
+};
 
 /// A repository `nxs init` made, with its factory space.
 struct Repo {
@@ -129,7 +131,23 @@ fn every_part_is_listed_with_its_version_and_its_last_change() {
         block_on(retire_role(o, f, "gone", "2026-12-28T12:00:00Z"));
     });
 
-    let parts = block_on(read::parts(&repo.opened())).unwrap();
+    let opened = repo.opened();
+    block_on(write_proposal(
+        &opened,
+        "ka.1",
+        "config",
+        "open",
+        "2026-12-28T13:00:00Z",
+    ));
+    block_on(write_proposal(
+        &opened,
+        "ka.2",
+        "factory",
+        "declined",
+        "2026-12-28T13:00:00Z",
+    ));
+
+    let parts = block_on(read::parts(&opened)).unwrap();
 
     let targets: Vec<&str> = parts.iter().map(|p| p.target.as_str()).collect();
     assert_eq!(
@@ -138,7 +156,13 @@ fn every_part_is_listed_with_its_version_and_its_last_change() {
         "the texts in their order, GENESIS, then the roles by name; no part without a text, and \
          no retired role"
     );
+    assert_eq!(parts[0].open, None, "a declined proposal is not open");
     let config = &parts[1];
+    assert_eq!(
+        config.open.as_deref(),
+        Some("ka.1"),
+        "the open proposal's key"
+    );
     assert_eq!(config.version, version::of_text("# Config\n\nTwo.\n"));
     assert_eq!(config.changed_at.as_deref(), Some("2026-12-28T11:00:00Z"));
     assert_eq!(
