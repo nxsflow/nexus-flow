@@ -5,11 +5,11 @@
 //! - [`find`] reads the coordination spaces the device's database holds and takes the one with a
 //!   `coordinationDefault` record; of two, the one created first, ties broken by the smaller space
 //!   id ([`earliest`]).
-//! - [`ensure`] is the step a person's device runs at `nxs sync` for a repository whose space
-//!   names no coordination: it finds the default, or creates it, and joins the repository to it
-//!   as `nxs space join-coordination` does. The caller runs it only once the account's spaces have
-//!   caught up, so it does not create a second default it could not yet see. pm and the role
-//!   sessions never run it: an agent creates no space.
+//! - [`ensure`] is the step a person's device is to run at `nxs sync` (NXS-652) for a repository
+//!   whose space names no coordination: it finds the default, or creates it, and joins the
+//!   repository to it as `nxs space join-coordination` does. The caller runs it only once the
+//!   account's spaces have caught up ([`caught_up`]), so it does not create a second default it
+//!   could not yet see. For pm and the role sessions it does nothing: an agent creates no space.
 
 use nocentraldb::Value;
 
@@ -19,7 +19,7 @@ use crate::coordination::JoinError;
 use crate::factory;
 use crate::genesis_text::utc;
 use crate::id::SpaceId;
-use crate::members;
+use crate::members::{self, MemberKind};
 use crate::opened::Opened;
 use crate::repo_root::RepoRoot;
 use crate::requests::{self, name, Coordination, CoordinationError};
@@ -67,10 +67,11 @@ pub fn earliest(defaults: &[(SpaceId, String)]) -> Option<SpaceId> {
 
 /// Joins the checkout's repository to the account's default coordination, which it creates when
 /// the database holds none, if its `nexus-flow.toml` and its space name no coordination; returns
-/// the join, or `None` when there was nothing to do. Only a device runs it: a session's database
-/// returns `None`. A repository without an origin joins under the name of its folder.
+/// the join, or `None` when there was nothing to do. Only a person's device runs it: a session's
+/// database and an agent's, pm's included, return `None`. A repository without an origin joins
+/// under the name of its folder.
 pub async fn ensure(opened: &mut Opened) -> Result<Option<Coordination>, CoordinationError> {
-    if opened.session().is_some() || opened.device_keys().is_none() {
+    if opened.session().is_some() || opened.device_keys().is_none() || !device(opened).await? {
         return Ok(None);
     }
     let Some(checkout) = opened.checkout() else {
@@ -105,6 +106,19 @@ pub async fn ensure(opened: &mut Opened) -> Result<Option<Coordination>, Coordin
     requests::join(opened, default, folder.as_deref())
         .await
         .map(Some)
+}
+
+/// Whether the database runs as a person's device in the spaces it holds; an agent's database does
+/// not, and one that holds no space yet cannot tell.
+async fn device(opened: &Opened) -> Result<bool, CoordinationError> {
+    for (_, space) in opened.spaces() {
+        let Some(space) = space else { continue };
+        let members = space.members().list().await?;
+        if let Some(me) = members.iter().find(|m| m.is_self) {
+            return Ok(members::kind(me.kind) == MemberKind::Device);
+        }
+    }
+    Ok(false)
 }
 
 /// Creates the default: a coordination space with this device as its first admin and `owner`, the
