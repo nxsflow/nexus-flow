@@ -2,6 +2,7 @@
 type: fix
 tickets: [NXS-649]
 introduced: 0.703.0-alpha.13
+facade: none
 ---
 A session that joins your account through manufakt.io's page now shows you the two words the page asks for as soon as the page draws them, without your asking.
 
