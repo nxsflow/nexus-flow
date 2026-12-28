@@ -192,6 +192,33 @@ pub(crate) fn edits(body: &[String], hunks: &[Hunk]) -> Vec<Edit> {
     out
 }
 
+/// The planned edits as one anchored edit at the version read.
+pub(crate) fn anchored(
+    reading: &nocentraldb::RichTextReading,
+    planned: &[Edit],
+) -> nocentraldb::RichTextEdit {
+    planned.iter().fold(
+        nocentraldb::RichTextEdit::at(reading.version()),
+        |edit, step| match step {
+            Edit::Replace { quote, replacement } => {
+                edit.replace(quote.as_str(), replacement.as_str())
+            }
+            Edit::Append { markdown } => edit.append(markdown.as_str()),
+        },
+    )
+}
+
+/// The anchored edit that turns the body read into `markdown`, block by block; `None` when the
+/// two have the same blocks.
+pub(crate) fn rewrite(
+    reading: &nocentraldb::RichTextReading,
+    markdown: &str,
+) -> Option<nocentraldb::RichTextEdit> {
+    let body = blocks(reading.markdown());
+    let planned = edits(&body, &merge(&body, &body, &blocks(markdown)));
+    (!planned.is_empty()).then(|| anchored(reading, &planned))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

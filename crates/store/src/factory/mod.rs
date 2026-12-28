@@ -5,6 +5,8 @@
 
 pub mod diff;
 pub mod guard;
+pub mod read;
 pub mod record;
 pub mod space;
+pub mod text;
 pub mod version;
