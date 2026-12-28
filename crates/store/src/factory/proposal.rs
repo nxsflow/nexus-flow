@@ -5,7 +5,7 @@
 //! oldest first; [`proposal`] shows one with its diff against the current text. [`decline`] sets
 //! `declined` with the reason, on a person's device only, and [`withdraw`] sets `withdrawn`, by the
 //! proposer only. Only an open proposal changes, and a proposal is never deleted. Accepting one
-//! writes into the factory space, and comes with `nxs factory accept`.
+//! writes into the factory space ([`super::change`]).
 
 use std::fmt;
 
@@ -114,13 +114,13 @@ pub struct ProposalDetail {
 }
 
 /// What a proposal targets.
-enum Proposed {
+pub(crate) enum Proposed {
     Text(Target),
     Retire(String),
 }
 
 impl Proposed {
-    fn parse(target: &str) -> Result<Proposed, ProposalError> {
+    pub(crate) fn parse(target: &str) -> Result<Proposed, ProposalError> {
         let invalid = || {
             ProposalError::Read(ReadError::TargetInvalid {
                 target: target.to_owned(),
@@ -136,7 +136,7 @@ impl Proposed {
     }
 
     /// The text it changes.
-    fn text(&self) -> Target {
+    pub(crate) fn text(&self) -> Target {
         match self {
             Proposed::Text(target) => target.clone(),
             Proposed::Retire(name) => Target::Role(name.clone()),
@@ -187,7 +187,7 @@ pub async fn propose(opened: &Opened, new: NewProposal) -> Result<Proposal, Prop
     let key = mint::mint_among(opened, &space_id, every_key)
         .await?
         .to_string();
-    let now = time::now();
+    let now = time::now_micros();
     let me = me.to_string();
     opened
         .write(&space_id, |w| {
@@ -217,6 +217,9 @@ pub async fn proposals(
     opened: &Opened,
     status: Option<ProposalStatus>,
 ) -> Result<Vec<Proposal>, ProposalError> {
+    if matches!(status, None | Some(ProposalStatus::Open)) {
+        super::change::repair(opened).await?;
+    }
     let (space_id, _) = repository(opened)?;
     let objects = match status {
         Some(status) => {
@@ -322,7 +325,7 @@ pub fn needs_a_person(kind: MemberKind) -> Result<(), ProposalError> {
 
 /// Sets the open proposal `key` to `status`, with `comment`, once `allowed` passes for it and this
 /// member.
-async fn set_status(
+pub(crate) async fn set_status(
     opened: &Opened,
     key: &str,
     status: ProposalStatus,
@@ -340,7 +343,7 @@ async fn set_status(
         });
     }
     allowed(&proposal, &me)?;
-    let now = time::now();
+    let now = time::now_micros();
     let id = object.id();
     opened
         .write(&space_id, |w| {
@@ -359,14 +362,14 @@ async fn set_status(
 }
 
 /// The proposal `key` of the repository space.
-async fn find(opened: &Opened, key: &str) -> Result<Proposal, ProposalError> {
+pub(crate) async fn find(opened: &Opened, key: &str) -> Result<Proposal, ProposalError> {
     let (space_id, _) = repository(opened)?;
     Ok(find_object(opened, &space_id, key).await?.1)
 }
 
 /// The object of the proposal `key` in the open space `space`, the one created first should two
 /// hold the key, and the proposal it holds.
-async fn find_object(
+pub(crate) async fn find_object(
     opened: &Opened,
     space: &SpaceId,
     key: &str,
@@ -433,7 +436,7 @@ pub(crate) async fn every_key(
 }
 
 /// The repository space of `opened`, the first open space, held.
-fn repository(opened: &Opened) -> Result<(SpaceId, &Space), ProposalError> {
+pub(crate) fn repository(opened: &Opened) -> Result<(SpaceId, &Space), ProposalError> {
     match opened.spaces().first() {
         Some((id, Some(held))) => Ok((*id, held)),
         Some((id, None)) => Err(ProposalError::Key(KeyError::NotHeld { space: *id })),
@@ -444,7 +447,7 @@ fn repository(opened: &Opened) -> Result<(SpaceId, &Space), ProposalError> {
 }
 
 /// This database's member in `space`, and its kind.
-async fn me(space: &Space) -> Result<(MemberId, MemberKind), ProposalError> {
+pub(crate) async fn me(space: &Space) -> Result<(MemberId, MemberKind), ProposalError> {
     space
         .members()
         .list()
@@ -479,6 +482,9 @@ pub enum ProposalError {
     NotTheProposer { key: String },
     /// Only a person's device accepts or declines a proposal, or edits a rule directly.
     NeedsAPerson { kind: MemberKind },
+    /// The proposal and a change since its base both change these blocks of the text as it
+    /// stands, each named by its first line; or the text it was written against is gone.
+    Conflict { key: String, blocks: Vec<String> },
     /// The space written into holds no proposals.
     WrongSpace(WrongSpace),
     /// The database failed.
@@ -504,6 +510,7 @@ impl ProposalError {
             ProposalError::NotOpen { .. } => "factory_proposal_not_open",
             ProposalError::NotTheProposer { .. } => "not_the_proposer",
             ProposalError::NeedsAPerson { .. } => "factory_change_needs_a_person",
+            ProposalError::Conflict { .. } => "conflict",
             ProposalError::WrongSpace(e) => e.code().unwrap_or("validation"),
             ProposalError::Database { .. } => "io",
         }
@@ -537,6 +544,12 @@ impl fmt::Display for ProposalError {
                     MemberKind::Agent => "an agent",
                     MemberKind::SubAgent => "a role session",
                 }
+            ),
+            ProposalError::Conflict { key, blocks } => write!(
+                f,
+                "the proposal {key} and a change since it was written both change {}; nothing \
+                 was written: propose again against the text as it stands",
+                blocks.join("; ")
             ),
             ProposalError::WrongSpace(e) => e.fmt(f),
             ProposalError::Database { message } => f.write_str(message),

@@ -49,6 +49,17 @@ impl Target {
     }
 }
 
+impl Target {
+    /// The collection that holds the text.
+    pub(crate) fn collection(&self) -> &'static str {
+        match self {
+            Target::Part(_) => TEXT,
+            Target::Genesis => GENESIS,
+            Target::Role(_) => ROLE,
+        }
+    }
+}
+
 impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -72,7 +83,6 @@ pub(crate) fn valid_role(name: &str) -> bool {
 /// A text as it stands: its object and its Markdown.
 #[derive(Debug, Clone)]
 pub(crate) struct Text {
-    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(crate) object: Object,
     pub(crate) markdown: String,
 }

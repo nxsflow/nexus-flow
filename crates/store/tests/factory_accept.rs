@@ -199,12 +199,12 @@ fn a_role_is_created_changed_and_retired_by_accepting_proposals() {
     let changed = propose(
         &opened,
         "role:coder",
-        "---\nprime:\n  genesis: outline\n---\n\n# Role: coder\n\nCode well.\n",
+        "---\nprime:\n  genesis: none\n---\n\n# Role: coder\n\nCode well.\n",
     );
     block_on(change::accept(&opened, &changed)).unwrap();
     assert_eq!(
         current(&opened, "role:coder"),
-        "---\nprime:\n  genesis: outline\n---\n\n# Role: coder\n\nCode well.\n"
+        "---\nprime:\n  genesis: none\n---\n\n# Role: coder\n\nCode well.\n"
     );
     assert!(
         !block_on(read::history(&opened, "role:coder"))
@@ -233,7 +233,7 @@ fn a_prime_block_changed_both_ways_is_a_conflict() {
     let key = propose(
         &opened,
         "role:coder",
-        "---\nprime:\n  genesis: outline\n---\n\n# Role: coder\n\nCode.\n",
+        "---\nprime:\n  genesis: none\n---\n\n# Role: coder\n\nCode.\n",
     );
     edit(
         &opened,

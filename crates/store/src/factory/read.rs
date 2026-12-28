@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use nocentraldb::{Object, Space, Value};
+use nocentraldb::{Object, Reference, Space, Value};
 
 use super::diff;
 use super::guard::{CHANGE, PARTS};
@@ -23,6 +23,7 @@ use super::text::{self, field, Target};
 use super::version;
 use crate::id::SpaceId;
 use crate::opened::Opened;
+use crate::tickets::keys::TICKETS;
 
 /// The collection of proposals, in a repository or coordination space.
 const PROPOSAL: &str = "factoryProposal";
@@ -189,8 +190,8 @@ pub async fn history(opened: &Opened, target: &str) -> Result<History, ReadError
             source: field(&object, "source"),
             by: field(&object, "by"),
             at: field(&object, "at"),
-            proposal: Some(field(&object, "proposal")).filter(|p| !p.is_empty()),
-            ticket: Some(field(&object, "ticket")).filter(|t| !t.is_empty()),
+            proposal: key_of(opened, &object, "proposal", PROPOSAL).await?,
+            ticket: key_of(opened, &object, "ticket", TICKETS).await?,
         };
         before = Some(change.version.clone());
         out.push(change);
@@ -224,6 +225,28 @@ async fn open_proposals(opened: &Opened) -> Result<BTreeMap<String, String>, Rea
         out.entry(target).or_insert(key);
     }
     Ok(out)
+}
+
+/// The key of the object the reference `name` of `object` names in the repository space, of
+/// `collection`; its object id when the repository space does not hold it, and `None` when the
+/// field holds no reference.
+async fn key_of(
+    opened: &Opened,
+    object: &Object,
+    name: &str,
+    collection: &str,
+) -> Result<Option<String>, ReadError> {
+    let Some(target) = object.get::<Reference>(name)? else {
+        return Ok(None);
+    };
+    let found = match opened.spaces().first() {
+        Some((space, _)) => opened.get(space, collection, target.id).await?,
+        None => None,
+    };
+    Ok(Some(match found {
+        Some(found) => field(&found, "key"),
+        None => target.id.to_string(),
+    }))
 }
 
 /// `target` as a proposal's `target` writes it, or the refusal.
