@@ -200,7 +200,7 @@ impl NotAdded {
     pub fn new(space: String, kind: &'static str) -> NotAdded {
         NotAdded {
             hint: format!(
-                "this member is not in the {kind} space, so nxs did not wait for it: ask a person's device that is an admin there to add it"
+                "this member is not in the {kind} space, so nxs did not wait for it: a person's device that is an admin there adds it with `nxs member add <invitation> --role <role>`, pm with the invitation `nxs session invitation` prints"
             ),
             space,
             kind,
