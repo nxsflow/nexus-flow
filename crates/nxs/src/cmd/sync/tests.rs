@@ -1,7 +1,7 @@
 //! The screen of `nxs sync` (NXS-333, card B8): a first line like a traffic light, the member's
 //! fields aligned, then each space whose changes the relay refused, with what to do.
 
-use super::{AdmissionOutput, Refused, Status};
+use super::{AdmissionOutput, NotAdded, Refused, Status};
 use crate::output::{Render, Style};
 
 /// 2026-12-05T12:00:00Z.
@@ -29,6 +29,7 @@ fn status(unconfirmed: u64, refused: Vec<Refused>) -> Status {
         unconfirmed,
         synced_at: Some("2026-12-05T11:57:00Z".to_owned()),
         refused,
+        not_added: Vec::new(),
         genesis: None,
         warning: None,
         setup: None,
@@ -100,6 +101,7 @@ fn without_a_relay_it_is_an_island_dimmed() {
         unconfirmed: 0,
         synced_at: None,
         refused: Vec::new(),
+        not_added: Vec::new(),
         genesis: None,
         warning: None,
         setup: None,
@@ -212,4 +214,72 @@ fn the_screen_and_the_markdown_say_how_the_last_admission_call_ended() {
         text.contains("- manufakt.io's relayApi.admission last answered 503 Unavailable\n"),
         "{text}"
     );
+}
+
+fn not_added_coordination() -> Status {
+    let mut synced = status(0, Vec::new());
+    synced.not_added = vec![NotAdded::new(SPACE.to_owned(), "coordination")];
+    synced
+}
+
+const HINT: &str = "this member is not in the coordination space, so nxs did not wait for it: ask a person's device that is an admin there to add it";
+
+#[test]
+fn the_json_names_a_space_the_member_is_not_in_with_its_code_and_a_hint() {
+    let json = serde_json::to_value(not_added_coordination()).unwrap();
+
+    assert_eq!(
+        json["not_added"],
+        serde_json::json!([{
+            "space": SPACE,
+            "kind": "coordination",
+            "code": "not_added",
+            "hint": HINT,
+        }])
+    );
+}
+
+#[test]
+fn the_screen_and_the_markdown_name_a_space_the_member_is_not_in() {
+    let screen = not_added_coordination().pretty(&style(false, false));
+    let text = not_added_coordination().markdown();
+
+    assert_eq!(screen.lines().next(), Some("✓ in sync"));
+    assert!(
+        screen.ends_with(&format!(
+            "\n  not added  space 9c1e…  coordination\n             {HINT}\n"
+        )),
+        "{screen}"
+    );
+    assert!(
+        text.contains(&format!(
+            "- space `{SPACE}` (coordination): `not_added`; {HINT}\n"
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_space_the_sync_did_not_wait_for_reaches_the_output() {
+    let space = SPACE.parse().unwrap();
+    let synced = nexus_flow_facade::SyncStatus {
+        member: Some(MEMBER.to_owned()),
+        relay: None,
+        sign_in: None,
+        signed_in_until: None,
+        admission: None,
+        unconfirmed: 0,
+        synced_at: None,
+        refused: Vec::new(),
+        genesis: None,
+        not_added: vec![nexus_flow_facade::SpaceNotAdded {
+            space,
+            kind: "coordination",
+        }],
+    };
+
+    let json = serde_json::to_value(Status::from(synced)).unwrap();
+
+    assert_eq!(json["not_added"][0]["space"], SPACE);
+    assert_eq!(json["not_added"][0]["code"], "not_added");
 }
