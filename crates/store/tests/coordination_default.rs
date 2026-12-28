@@ -2,7 +2,8 @@
 //! device, at the sync of a repository whose space names no coordination, finds the default among
 //! the coordination spaces it holds, the one with a `coordinationDefault` record, or creates it,
 //! and joins the repository to it as a join does. Of two defaults, the one created first counts,
-//! ties broken by the smaller space id. A repository in a named coordination is left alone.
+//! ties broken by the smaller space id. A repository in a named coordination is left alone, and an
+//! agent, pm included, never creates or joins the default: only a person's device does.
 
 mod common;
 
@@ -157,4 +158,25 @@ fn of_two_defaults_the_one_created_first_counts_ties_by_the_smaller_space_id() {
         Some(a)
     );
     assert_eq!(coordination_default::earliest(&[]), None);
+}
+
+#[test]
+fn an_agent_never_creates_or_joins_the_default() {
+    let group = Group::new("default-agent");
+    let agent = data_dir(&group.base.join("agent"));
+    block_on(nexus_flow_store::testing::paired_agent_data_dir(
+        &group.data,
+        keys(&group.data),
+        &agent,
+        &agent.root().join("device.keys"),
+    ));
+    let repo = group.base.join("pm-repo");
+    fs::create_dir_all(&repo).unwrap();
+    block_on(init(&repo, &agent, keys(&agent))).unwrap();
+    let mut opened = block_on(opened::repository(&repo, &agent, keys(&agent))).unwrap();
+
+    let joined = block_on(coordination_default::ensure(&mut opened)).unwrap();
+    assert!(joined.is_none(), "an agent creates no default: {joined:?}");
+    assert_eq!(block_on(coordination_default::find(&opened)).unwrap(), None);
+    assert!(config(&repo).coordination.is_none());
 }
