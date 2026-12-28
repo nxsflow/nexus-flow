@@ -90,6 +90,7 @@ pub async fn create(
             name,
             space: own,
             left: false,
+            ticket_link: None,
         }),
     })
 }
@@ -120,6 +121,7 @@ pub async fn join(
         .filter(|r| r.repository.space == own)
         .collect();
     let kept = mine.first().map(|r| r.repository.name.clone());
+    let ticket_link = mine.first().and_then(|r| r.repository.ticket_link.clone());
     let name = match (given, &kept) {
         (Some(given), _) => given,
         (None, Some(kept)) => kept.clone(),
@@ -151,6 +153,7 @@ pub async fn join(
             name,
             space: own,
             left: false,
+            ticket_link,
         }),
     })
 }

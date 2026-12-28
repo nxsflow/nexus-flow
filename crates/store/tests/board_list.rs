@@ -94,9 +94,10 @@ fn the_board_orders_by_goal_place_ticket_priority_entry_priority_and_age() {
             "first-p2-entry-p3",
             "first-unset",
             "second",
-            "later-goal",
             "no-goal",
-        ]
+            "later-goal",
+        ],
+        "a goal not in focus and no goal are one group, where the older entry goes first"
     );
 
     block_on(goals::edit(
@@ -125,8 +126,12 @@ fn a_repositorys_entries_and_a_tickets_entries_are_listed_apart() {
     let infra_repo = checkout.base.join("infra");
     fs::create_dir_all(&infra_repo).unwrap();
     block_on(init(&infra_repo, &checkout.data, keys(&checkout.data))).unwrap();
-    let mut infra =
-        block_on(opened::repository(&infra_repo, &checkout.data, keys(&checkout.data))).unwrap();
+    let mut infra = block_on(opened::repository(
+        &infra_repo,
+        &checkout.data,
+        keys(&checkout.data),
+    ))
+    .unwrap();
     block_on(requests::join(&mut infra, coordination, Some("infra"))).unwrap();
     assert_ne!(own(&infra).space, own(&opened).space);
 
@@ -147,6 +152,11 @@ fn a_repositorys_entries_and_a_tickets_entries_are_listed_apart() {
     assert_eq!(summaries(&opened, None, &BoardFilter::default()).len(), 3);
 
     let card = block_on(board::for_ticket(&opened, "app", "NXS-651")).unwrap();
-    assert_eq!(card.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), [app_key.as_str()]);
-    assert!(block_on(board::for_ticket(&opened, "infra", "NXS-651")).unwrap().is_empty());
+    assert_eq!(
+        card.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(),
+        [app_key.as_str()]
+    );
+    assert!(block_on(board::for_ticket(&opened, "infra", "NXS-651"))
+        .unwrap()
+        .is_empty());
 }

@@ -88,7 +88,11 @@ fn a_ticket_entry_outside_nexus_flow_is_posted_open_with_its_goal_snapshot() {
     let shown = block_on(board::post(&opened, &own(&opened), post)).unwrap();
 
     let entry = &shown.entry;
-    assert!(entry.key.ends_with(".2"), "goals and entries share one numbering: {}", entry.key);
+    assert!(
+        entry.key.ends_with(".2"),
+        "goals and entries share one numbering: {}",
+        entry.key
+    );
     assert_eq!(entry.kind, EntryKind::Ticket);
     assert_eq!(entry.repository.name, "app");
     assert_eq!(entry.pr, None);
@@ -100,9 +104,15 @@ fn a_ticket_entry_outside_nexus_flow_is_posted_open_with_its_goal_snapshot() {
     assert_eq!(entry.turn, Some(Turn::Owner));
     assert!(entry.shown);
     assert_eq!(entry.held, None);
-    assert_eq!((entry.head.as_deref(), entry.first_head.as_deref()), (None, None));
+    assert_eq!(
+        (entry.head.as_deref(), entry.first_head.as_deref()),
+        (None, None)
+    );
     assert!(!entry.changed && !entry.code && !entry.expedite && !entry.conflict);
-    assert_eq!(entry.waiting_since.as_deref(), Some(entry.created_at.as_str()));
+    assert_eq!(
+        entry.waiting_since.as_deref(),
+        Some(entry.created_at.as_str())
+    );
     assert_eq!(entry.replies, 0);
     assert_eq!(entry.link, None, "the repository has no ticket link");
     let goal = entry.goal.as_ref().unwrap();
@@ -131,7 +141,9 @@ fn a_ticket_outside_nexus_flow_needs_a_goal_or_no_goal() {
     let refused = block_on(board::post(&opened, &own(&opened), post.clone())).unwrap_err();
     assert!(matches!(refused, BoardError::GoalRequired), "{refused:?}");
     assert_eq!(refused.code(), "goal_required");
-    assert!(block_on(board::list(&opened, None, &Default::default())).unwrap().is_empty());
+    assert!(block_on(board::list(&opened, None, &Default::default()))
+        .unwrap()
+        .is_empty());
 
     let posted = block_on(board::post(
         &opened,
@@ -169,7 +181,10 @@ fn a_ticket_of_the_repository_is_copied_with_its_priority_and_the_goal_it_ranks_
     let entry = &shown.entry;
     assert_eq!(entry.ticket.as_deref(), Some(ticket.key.as_str()));
     assert_eq!(entry.ticket_priority, Some(1));
-    assert_eq!(entry.goal.as_ref().map(|g| g.key.as_str()), Some(first.key.as_str()));
+    assert_eq!(
+        entry.goal.as_ref().map(|g| g.key.as_str()),
+        Some(first.key.as_str())
+    );
     assert_ne!(first.key, later.key);
 
     let explicit = block_on(board::post(
@@ -296,7 +311,9 @@ fn a_post_names_one_kind_one_line_and_a_priority_of_p0_to_p4() {
         let refused = block_on(board::post(&opened, &own, post)).unwrap_err();
         assert_eq!(refused.code(), code, "{refused}");
     }
-    assert!(block_on(board::list(&opened, None, &Default::default())).unwrap().is_empty());
+    assert!(block_on(board::list(&opened, None, &Default::default()))
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -304,11 +321,19 @@ fn a_ticket_link_makes_the_entrys_link_from_the_key() {
     let checkout = coordinated("board-post-ticket-link");
     let opened = checkout.opened();
     let own = own(&opened);
-    let refused = block_on(board::set_ticket_link(&opened, &own, "http://linear.app/{ticket}"))
-        .unwrap_err();
+    let refused = block_on(board::set_ticket_link(
+        &opened,
+        &own,
+        "http://linear.app/{ticket}",
+    ))
+    .unwrap_err();
     assert_eq!(refused.code(), "ticket_link_invalid");
-    let refused =
-        block_on(board::set_ticket_link(&opened, &own, "https://linear.app/x/issue/")).unwrap_err();
+    let refused = block_on(board::set_ticket_link(
+        &opened,
+        &own,
+        "https://linear.app/x/issue/",
+    ))
+    .unwrap_err();
     assert_eq!(refused.code(), "ticket_link_invalid");
 
     let set = block_on(board::set_ticket_link(
@@ -317,7 +342,10 @@ fn a_ticket_link_makes_the_entrys_link_from_the_key() {
         "https://linear.app/acme/issue/{ticket}",
     ))
     .unwrap();
-    assert_eq!(set.ticket_link.as_deref(), Some("https://linear.app/acme/issue/{ticket}"));
+    assert_eq!(
+        set.ticket_link.as_deref(),
+        Some("https://linear.app/acme/issue/{ticket}")
+    );
     let entry = block_on(board::post(
         &opened,
         &own,
@@ -338,5 +366,11 @@ fn a_ticket_link_makes_the_entrys_link_from_the_key() {
 
     let cleared = block_on(board::set_ticket_link(&opened, &own, "")).unwrap();
     assert_eq!(cleared.ticket_link, None);
-    assert_eq!(block_on(board::show(&opened, &entry.key)).unwrap().entry.link, None);
+    assert_eq!(
+        block_on(board::show(&opened, &entry.key))
+            .unwrap()
+            .entry
+            .link,
+        None
+    );
 }

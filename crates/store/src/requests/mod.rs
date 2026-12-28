@@ -49,7 +49,7 @@ mod link;
 mod name;
 mod read;
 pub(crate) mod repositories;
-mod side;
+pub(crate) mod side;
 mod status;
 mod types;
 mod watch;
@@ -85,6 +85,9 @@ pub struct Repository {
     pub space: String,
     /// Whether it has left the group.
     pub left: bool,
+    /// How its ticket keys become links: a template with `{ticket}`, for a repository whose
+    /// tickets live outside nexus-flow (RFC 0014, "The ticket link"); `None` otherwise.
+    pub ticket_link: Option<String>,
 }
 
 /// What a create, a join or a leave did.

@@ -51,6 +51,7 @@ fn record(object: &Object) -> Result<Record, CoordinationError> {
             name: object.get::<&str>("name")?.unwrap_or_default().to_owned(),
             space: object.get::<&str>("space")?.unwrap_or_default().to_owned(),
             left: object.get::<bool>("left")?.unwrap_or(false),
+            ticket_link: object.get::<&str>("ticketLink")?.map(str::to_owned),
         },
     })
 }

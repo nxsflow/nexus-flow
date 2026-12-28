@@ -49,7 +49,13 @@ fn a_reply_by_a_person_asks_back_and_gives_pm_the_turn() {
     let opened = checkout.opened();
     let key = post(&opened, "Answer").entry.key;
 
-    let shown = block_on(board::reply(&opened, Some(&own(&opened)), &key, "Which option?")).unwrap();
+    let shown = block_on(board::reply(
+        &opened,
+        Some(&own(&opened)),
+        &key,
+        "Which option?",
+    ))
+    .unwrap();
 
     assert_eq!(shown.entry.turn, Some(Turn::Pm));
     assert!(!shown.entry.shown, "pm's turn: not on the owner's board");
@@ -61,13 +67,21 @@ fn a_reply_by_a_person_asks_back_and_gives_pm_the_turn() {
     assert_eq!(reply.side, Side::Person);
     assert_eq!(reply.author.role.as_deref(), Some("owner"));
     assert!(reply.at.ends_with('Z'));
-    assert!(block_on(board::list(&opened, None, &BoardFilter::default())).unwrap().is_empty());
+    assert!(
+        block_on(board::list(&opened, None, &BoardFilter::default()))
+            .unwrap()
+            .is_empty()
+    );
     let mine = BoardFilter {
         mine: true,
         ..BoardFilter::default()
     };
     let listed = block_on(board::list(&opened, Some(&own(&opened)), &mine)).unwrap();
-    assert_eq!(listed.len(), 1, "--mine lists the repository's open entries with either turn");
+    assert_eq!(
+        listed.len(),
+        1,
+        "--mine lists the repository's open entries with either turn"
+    );
 
     let refused = block_on(board::reply(&opened, None, &key, " ")).unwrap_err();
     assert_eq!(refused.code(), "missing");
@@ -89,8 +103,14 @@ fn done_reopen_and_close_move_the_state_with_a_state_reply() {
     assert_eq!(done.entry.state, EntryState::Done);
     assert_eq!(done.entry.turn, None);
     assert!(!done.entry.shown);
-    assert_eq!(done.entry.state_at.as_deref().map(|t| t.ends_with('Z')), Some(true));
-    assert_eq!(done.entry.state_by.as_ref().and_then(|p| p.role.as_deref()), Some("owner"));
+    assert_eq!(
+        done.entry.state_at.as_deref().map(|t| t.ends_with('Z')),
+        Some(true)
+    );
+    assert_eq!(
+        done.entry.state_by.as_ref().and_then(|p| p.role.as_deref()),
+        Some("owner")
+    );
     let record = done.thread.last().unwrap();
     assert_eq!(record.kind, ReplyKind::State);
     assert_eq!(record.body, "done: Answered in the ticket");
@@ -105,7 +125,10 @@ fn done_reopen_and_close_move_the_state_with_a_state_reply() {
     );
     assert_eq!(reopened.entry.state, EntryState::Open);
     assert_eq!(reopened.entry.turn, Some(Turn::Owner));
-    assert_eq!(reopened.thread.last().unwrap().body, "open: Not answered yet");
+    assert_eq!(
+        reopened.thread.last().unwrap().body,
+        "open: Not answered yet"
+    );
 
     let closed = change(
         &opened,
@@ -137,15 +160,25 @@ fn a_transition_the_rule_has_no_row_for_is_refused_with_the_state() {
     assert_eq!(refused.code(), "board_transition_not_allowed");
     assert_eq!(refused.state(), Some(EntryState::Open));
 
-    change(&opened, &key, BoardChange::Close { reason: "gone".to_owned() });
+    change(
+        &opened,
+        &key,
+        BoardChange::Close {
+            reason: "gone".to_owned(),
+        },
+    );
     for refused_change in [BoardChange::Done { comment: None }, reopen] {
         let refused = block_on(board::change(&opened, None, &key, refused_change)).unwrap_err();
         assert_eq!(refused.code(), "board_transition_not_allowed");
         assert_eq!(refused.state(), Some(EntryState::Closed));
     }
     for needs_reason in [
-        BoardChange::Close { reason: " ".to_owned() },
-        BoardChange::Reopen { reason: String::new() },
+        BoardChange::Close {
+            reason: " ".to_owned(),
+        },
+        BoardChange::Reopen {
+            reason: String::new(),
+        },
     ] {
         let refused = block_on(board::change(&opened, None, &key, needs_reason)).unwrap_err();
         assert_eq!(refused.code(), "missing");

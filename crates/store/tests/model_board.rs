@@ -103,7 +103,10 @@ fn an_entry_holds_every_field_of_the_rfc() {
 
     let read = block_on(space.get("boardEntry", id)).unwrap().unwrap();
     assert_eq!(read.get::<i64>("pr").unwrap(), Some(42));
-    assert_eq!(read.get::<ObjectId>("repository").unwrap(), Some(repository));
+    assert_eq!(
+        read.get::<ObjectId>("repository").unwrap(),
+        Some(repository)
+    );
     assert_eq!(read.get::<Reference>("goalRef").unwrap(), Some(target));
     assert_eq!(read.get::<&str>("goalSpace").unwrap(), Some("coordination"));
     assert_eq!(read.get::<&str>("chat").unwrap(), Some("chat"));
@@ -125,7 +128,11 @@ fn an_entry_holds_every_field_of_the_rfc() {
 #[test]
 fn an_entry_takes_the_three_kinds_and_states_and_no_other() {
     let (_db, space) = open();
-    for (field, value) in [("kind", "card"), ("state", "held"), ("goalSpace", "factory")] {
+    for (field, value) in [
+        ("kind", "card"),
+        ("state", "held"),
+        ("goalSpace", "factory"),
+    ] {
         let refused = block_on(space.create("boardEntry", vec![(field, Value::from(value))]));
         assert!(refused.is_err(), "{field} = {value} is refused");
     }
@@ -134,13 +141,24 @@ fn an_entry_takes_the_three_kinds_and_states_and_no_other() {
 #[test]
 fn entries_are_found_by_key_state_ticket_and_repository() {
     let (db, space) = open();
-    let app = create(&space, "requestsRepository", vec![("name", Value::from("app"))]);
-    let infra = create(&space, "requestsRepository", vec![("name", Value::from("infra"))]);
+    let app = create(
+        &space,
+        "requestsRepository",
+        vec![("name", Value::from("app"))],
+    );
+    let infra = create(
+        &space,
+        "requestsRepository",
+        vec![("name", Value::from("infra"))],
+    );
     entry(&space, "ka.2", app, "open", "2026-12-28T10:00:02Z");
     entry(&space, "ka.1", app, "open", "2026-12-28T10:00:01Z");
     entry(&space, "ka.3", infra, "done", "2026-12-28T10:00:03Z");
 
-    assert_eq!(found(&db, &space, "boardEntry", "byKey", vec!["ka.3".into()]), ["ka.3"]);
+    assert_eq!(
+        found(&db, &space, "boardEntry", "byKey", vec!["ka.3".into()]),
+        ["ka.3"]
+    );
     assert_eq!(
         found(&db, &space, "boardEntry", "byState", vec!["open".into()]),
         ["ka.1", "ka.2"],
@@ -154,7 +172,11 @@ fn entries_are_found_by_key_state_ticket_and_repository() {
         vec![Value::from(app), "NXS-651".into(), "open".into()],
     );
     by_ticket.sort();
-    assert_eq!(by_ticket, ["ka.1", "ka.2"], "every field fixed: in object id order");
+    assert_eq!(
+        by_ticket,
+        ["ka.1", "ka.2"],
+        "every field fixed: in object id order"
+    );
     assert_eq!(
         found(
             &db,
@@ -170,7 +192,11 @@ fn entries_are_found_by_key_state_ticket_and_repository() {
 #[test]
 fn a_thread_is_read_in_order() {
     let (db, space) = open();
-    let app = create(&space, "requestsRepository", vec![("name", Value::from("app"))]);
+    let app = create(
+        &space,
+        "requestsRepository",
+        vec![("name", Value::from("app"))],
+    );
     let id = entry(&space, "ka.1", app, "open", "2026-12-28T10:00:00Z");
     for (key, at, kind, side) in [
         ("b", "2026-12-28T10:00:02.000000Z", "state", "pm"),
@@ -189,7 +215,10 @@ fn a_thread_is_read_in_order() {
             ],
         );
     }
-    let query = db.index("boardReply", "byEntry").unwrap().equal(vec![Value::from(id)]);
+    let query = db
+        .index("boardReply", "byEntry")
+        .unwrap()
+        .equal(vec![Value::from(id)]);
     let page = block_on(space.find(query)).unwrap();
     let bodies: Vec<&str> = page
         .items
@@ -224,7 +253,11 @@ fn the_board_belongs_to_its_modules_and_the_coordination_space() {
         ("coordinationDefault", Module::Coordination),
     ] {
         assert!(model::COLLECTIONS.contains(&(name, module)), "{name}");
-        let kinds = space_kind::KINDS.iter().find(|(n, _)| *n == name).unwrap().1;
+        let kinds = space_kind::KINDS
+            .iter()
+            .find(|(n, _)| *n == name)
+            .unwrap()
+            .1;
         assert_eq!(kinds, [SpaceKind::Coordination], "{name}");
     }
 }

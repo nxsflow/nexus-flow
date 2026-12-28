@@ -19,6 +19,7 @@ mod types;
 pub use add::add;
 pub use edit::edit;
 pub use error::GoalError;
+pub(crate) use order::focus_order;
 pub use read::{list, show};
 pub use status::{person_rule, status};
 pub use types::{
