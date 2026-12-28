@@ -73,7 +73,7 @@ use nexus_flow_store::decisions::{
     self, Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, NewDecision,
 };
 use nexus_flow_store::device::{Admission, RelayUrl, SettingsError, SignIn};
-use nexus_flow_store::device_join::DeviceJoinError;
+use nexus_flow_store::device_join::{self, DeviceJoinError};
 use nexus_flow_store::factory;
 use nexus_flow_store::genesis_text::{self, GenesisTextError};
 use nexus_flow_store::goals::GoalError;
@@ -973,17 +973,32 @@ impl Engine {
     /// state. With `timeout`, a wait that outlasts it fails with what is still behind. Without a
     /// relay it fails at once: there is nothing to sync with.
     ///
-    /// Once nothing is behind, a device that administers an open repository or coordination space
-    /// without a factory space creates one and waits again. On an engine with a checkout, it then
-    /// runs the step from git into the
+    /// On a device's engine, once nothing is behind, it writes the device's own role record in
+    /// each open space that holds none of it, or one without a role (NXS-451, NXS-647), and waits
+    /// again for what it wrote. Then a device that administers an open repository or coordination
+    /// space without a factory space creates one and waits again.
+    ///
+    /// On an engine with a checkout, once nothing is behind, it runs the step from git into the
     /// space that `nxs genesis copy` runs (RFC 0004, "When it is written"), so it merges onto the
     /// newest body it can see, and waits again for what the step wrote; the status carries the
     /// step's report, or its error, which fails no sync.
     pub async fn sync(&mut self, timeout: Option<Duration>) -> Result<SyncStatus, Error> {
         let mut status = sync::wait(&mut self.opened, timeout).await?;
+        // A device writes its own records in the spaces it holds that have none of it, with the
+        // role another device of its account holds there (NXS-451): the setup's step may never
+        // have reached a space, so every sync does it again (NXS-647). A failure fails no sync,
+        // and a later sync tries again.
+        if self.opened.session().is_none()
+            && device_join::write_own_records(&self.opened)
+                .await
+                .unwrap_or(0)
+                > 0
+        {
+            status = sync::wait(&mut self.opened, timeout).await?;
+        }
         // An admin device gives an open space created before factory spaces existed its factory
-        // space (RFC 0013, "The factory space", **Creating it.**); a failure fails no sync, and a
-        // later sync tries again.
+        // space (RFC 0013, "The factory space", **Creating it.**), once its own role record is
+        // there; a failure fails no sync, and a later sync tries again.
         if factory::space::ensure(&self.opened).await.unwrap_or(0) > 0 {
             status = sync::wait(&mut self.opened, timeout).await?;
         }
