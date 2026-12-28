@@ -16,7 +16,10 @@ fn a_version_is_the_first_16_hex_digits_of_the_sha256_of_the_markdown() {
 
 #[test]
 fn a_version_reads_crlf_as_lf() {
-    assert_eq!(version::of_text("# Config\r\n"), version::of_text("# Config\n"));
+    assert_eq!(
+        version::of_text("# Config\r\n"),
+        version::of_text("# Config\n")
+    );
 }
 
 #[test]
@@ -76,11 +79,17 @@ fn the_text_before_is_rebuilt_from_the_text_after_and_the_diff() {
 fn a_diff_that_does_not_fit_the_text_is_refused() {
     let d = diff::unified("a\nb\nc\n", "a\nB\nc\n");
     assert!(
-        matches!(diff::revert("x\ny\nz\n", &d), Err(DiffError::DoesNotFit { .. })),
+        matches!(
+            diff::revert("x\ny\nz\n", &d),
+            Err(DiffError::DoesNotFit { .. })
+        ),
         "the context and the added lines must stand in the text"
     );
     assert!(
-        matches!(diff::revert("a\nB\nc\n", "@@ nonsense\n"), Err(DiffError::Malformed { .. })),
+        matches!(
+            diff::revert("a\nB\nc\n", "@@ nonsense\n"),
+            Err(DiffError::Malformed { .. })
+        ),
         "a hunk header that is no header"
     );
 }
