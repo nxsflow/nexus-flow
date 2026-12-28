@@ -220,3 +220,19 @@ fn pm_s_session_end_revokes_every_session_grant_under_its_own() {
     assert!(bearer.starts_with("access"), "{bearer}");
     assert!(!a.live(confirmed["session_id"].as_str().unwrap()));
 }
+
+#[test]
+fn a_session_member_removed_without_a_kept_grant_says_nothing_was_revoked() {
+    let _env = env();
+    let a = Added::new("grant-revoke-none-said");
+
+    let out = a.s.session(&["member", "remove", &a.member, "--md"]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let text = stdout(&out);
+    assert!(text.contains("nothing was revoked"), "{text}");
+    assert!(
+        text.contains("12 hours") && text.contains("pm's grant"),
+        "{text}"
+    );
+}

@@ -306,3 +306,65 @@ fn a_code_under_pm_s_grant_tells_the_role_session_to_hand_it_to_pm_not_the_perso
     assert!(text.contains("nxs sign-in --confirm"), "{text}");
     assert!(!text.contains("the person opens"), "{text}");
 }
+
+#[test]
+fn a_confirmation_without_member_is_kept_pending_by_its_session_name_and_not_linked() {
+    let _env = env();
+    let l = Lanes::new("sign-in-grant-pending");
+    let user_code = l.ask(&l.grant());
+
+    let confirmed = ok(&l.pm(&["sign-in", "--confirm", &user_code]));
+
+    assert!(confirmed["member"].is_null(), "{confirmed}");
+    assert_eq!(confirmed["linked"], false, "{confirmed}");
+    let kept = std::fs::read_to_string(l.s.folder().join("role-sessions.toml")).unwrap();
+    let session_id = confirmed["session_id"].as_str().unwrap();
+    let session_name = confirmed["session_name"].as_str().unwrap();
+    assert!(
+        kept.contains(session_id) && kept.contains(session_name),
+        "{kept}"
+    );
+}
+
+#[test]
+fn a_pm_whose_sign_in_ended_is_told_that_pm_must_sign_in_again() {
+    let _env = env();
+    let l = Lanes::new("sign-in-grant-pm-ended");
+    l.s.fake.state.lock().unwrap().agents.end_pm_grants();
+    l.s.fake.expire_access_tokens();
+
+    let err = error(&l.pm(&["sign-in", "--grant"]));
+
+    assert_eq!(err["kind"], "sign_in_required", "{err}");
+    assert!(
+        err["msg"]
+            .as_str()
+            .unwrap()
+            .contains("pm must sign in again"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_lapsed_role_session_names_its_grant_and_both_ways_back() {
+    let _env = env();
+    let l = Lanes::new("sign-in-grant-lapsed");
+    let grant = l.grant();
+    let code = l.ask(&grant);
+    ok(&l.pm(&["sign-in", "--confirm", &code]));
+    ok(&l.role(&["sign-in", "--device", "--wait"]));
+    l.s.fake.state.lock().unwrap().refuse_refresh = true;
+    l.s.fake.expire_access_tokens();
+
+    let err = error(&l.role(&["sync", "--timeout", "60"]));
+
+    let msg = err["msg"].as_str().unwrap();
+    assert!(
+        msg.contains(&format!("nxs sign-in --device --grant {grant}")),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("12 hours") && msg.contains("new grant id"),
+        "{msg}"
+    );
+}
