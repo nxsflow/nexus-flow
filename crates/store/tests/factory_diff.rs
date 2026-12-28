@@ -25,14 +25,19 @@ fn a_version_reads_crlf_as_lf() {
 #[test]
 fn a_roles_version_is_computed_from_its_prime_block_and_its_body_together() {
     assert_eq!(
-        version::of_role("factory: full\n", "# Role: coder\n"),
-        "7c948580ea20d1df",
+        version::of_role("prime:\n  factory: full\n", "# Role: coder\n"),
+        "91612c048de8642a",
         "the prime block as front matter before the body"
     );
     assert_ne!(
-        version::of_role("factory: full\n", "# Role: coder\n"),
-        version::of_role("factory: summary\n", "# Role: coder\n"),
+        version::of_role("prime:\n  factory: full\n", "# Role: coder\n"),
+        version::of_role("prime:\n  factory: summary\n", "# Role: coder\n"),
         "a change of the prime block alone is a new version"
+    );
+    assert_eq!(
+        version::of_role("", "# Role: coder\n"),
+        version::of_text("# Role: coder\n"),
+        "a role without a prime block is its body alone, as its file is"
     );
 }
 

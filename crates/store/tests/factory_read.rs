@@ -108,7 +108,7 @@ fn every_part_is_listed_with_its_version_and_its_last_change() {
             o,
             f,
             "pm",
-            "factory: full\n",
+            "prime:\n  factory: full\n",
             "# Role: pm\n",
             "2026-12-28T10:00:00Z",
         ));
@@ -167,7 +167,7 @@ fn every_part_is_listed_with_its_version_and_its_last_change() {
     assert_eq!(config.changed_at.as_deref(), Some("2026-12-28T11:00:00Z"));
     assert_eq!(
         parts[4].version,
-        version::of_role("factory: full\n", "# Role: pm\n"),
+        version::of_role("prime:\n  factory: full\n", "# Role: pm\n"),
         "a role's version covers its prime block"
     );
 }
@@ -222,7 +222,7 @@ fn a_role_is_shown_with_its_prime_block_as_front_matter() {
             o,
             f,
             "pm",
-            "factory: full\n",
+            "prime:\n  factory: full\n",
             "# Role: pm\n",
             "2026-12-28T10:00:00Z",
         ));
@@ -230,10 +230,13 @@ fn a_role_is_shown_with_its_prime_block_as_front_matter() {
 
     let shown = block_on(read::part(&repo.opened(), "role:pm", None)).unwrap();
 
-    assert_eq!(shown.markdown, "---\nfactory: full\n---\n\n# Role: pm\n");
+    assert_eq!(
+        shown.markdown,
+        "---\nprime:\n  factory: full\n---\n\n# Role: pm\n"
+    );
     assert_eq!(
         shown.version,
-        version::of_role("factory: full\n", "# Role: pm\n")
+        version::of_role("prime:\n  factory: full\n", "# Role: pm\n")
     );
 }
 
