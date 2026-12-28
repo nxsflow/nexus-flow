@@ -321,3 +321,100 @@ fn a_space_without_a_factory_space_reads_as_missing() {
     drop(opened);
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn every_part_with_the_retired_roles_is_listed_in_the_browser_s_order() {
+    let repo = Repo::new("factory-read-all");
+    repo.in_factory(|o, f| {
+        block_on(write_text(
+            o,
+            f,
+            "status-note",
+            "# Status\n",
+            "2026-12-28T10:00:00Z",
+        ));
+        block_on(write_text(
+            o,
+            f,
+            "config",
+            "# Config\n",
+            "2026-12-28T10:00:00Z",
+        ));
+        block_on(write_text(
+            o,
+            f,
+            "genesis",
+            "# Genesis\n",
+            "2026-12-28T10:00:00Z",
+        ));
+        block_on(write_role(
+            o,
+            f,
+            "coder",
+            "",
+            "# Role: coder\n",
+            "2026-12-28T10:00:00Z",
+        ));
+        block_on(write_role(
+            o,
+            f,
+            "gone",
+            "",
+            "# Role: gone\n",
+            "2026-12-28T10:00:00Z",
+        ));
+        block_on(retire_role(o, f, "gone", "2026-12-28T12:00:00Z"));
+    });
+    let opened = repo.opened();
+    block_on(write_proposal(
+        &opened,
+        "ka.2",
+        "config",
+        "open",
+        "2026-12-28T14:00:00Z",
+    ));
+    block_on(write_proposal(
+        &opened,
+        "ka.1",
+        "config",
+        "open",
+        "2026-12-28T13:00:00Z",
+    ));
+
+    let parts = block_on(read::parts_with_retired(&opened)).unwrap();
+
+    let targets: Vec<(&str, bool)> = parts
+        .iter()
+        .map(|p| (p.target.as_str(), p.retired))
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            ("config", false),
+            ("genesis", false),
+            ("status-note", false),
+            ("role:coder", false),
+            ("role:gone", true),
+        ],
+        "the texts with GENESIS after CONFIG, then every role by name, the retired ones marked"
+    );
+    assert_eq!(
+        parts[0].proposals,
+        ["ka.1", "ka.2"],
+        "every open proposal, oldest first"
+    );
+    assert_eq!(parts[0].open.as_deref(), Some("ka.1"));
+    assert_eq!(parts[0].changed_why.as_deref(), Some("A rule of the test."));
+    assert_eq!(parts[0].changed_source.as_deref(), Some("person"));
+    assert_eq!(parts[4].changed_at.as_deref(), Some("2026-12-28T12:00:00Z"));
+    let listed: Vec<String> = block_on(read::parts(&opened))
+        .unwrap()
+        .into_iter()
+        .map(|p| p.target)
+        .collect();
+    assert_eq!(
+        listed,
+        ["config", "genesis", "status-note", "role:coder"],
+        "nxs factory list leaves the retired roles out, in the same order"
+    );
+}
