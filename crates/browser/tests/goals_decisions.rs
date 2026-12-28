@@ -80,7 +80,7 @@ impl Repo {
         let repo = base.join("repo");
         let setup = options(&base.join("data"));
         block_on(init(&repo, &setup.data, setup.keys.clone())).unwrap();
-        let engine = block_on(Engine::open_with(&repo, setup.clone())).unwrap();
+        let mut engine = block_on(Engine::open_with(&repo, setup.clone())).unwrap();
         block_on(engine.coordination_create(Some("app"))).unwrap();
         drop(engine);
         let engine = block_on(Engine::open_with(&repo, setup)).unwrap();

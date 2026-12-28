@@ -7,9 +7,11 @@
 //! `factory`. A proposal's `stale` is part of the snapshot, so a changed rule also names
 //! `proposals`. The first snapshot of a space names every kind.
 
-use nexus_flow_facade::{DecisionFilter, DecisionIndexLine, Engine, Goal, GoalFilter, SpaceId};
+use nexus_flow_facade::{Engine, SpaceId};
 
+use crate::decisions::{decisions, DecisionItem};
 use crate::factory::{factory_parts, factory_proposals, FactoryPart, FactoryProposal};
+use crate::goals::{goals, Goal};
 use crate::{failure, read_of, Board, Failure};
 
 /// Every kind of change `onChange` names, in the order it names them.
@@ -20,24 +22,17 @@ pub const CHANGES: [&str; 5] = ["tickets", "goals", "decisions", "factory", "pro
 pub struct Snapshot {
     tickets: Board,
     goals: Vec<Goal>,
-    decisions: Vec<DecisionIndexLine>,
+    decisions: Vec<DecisionItem>,
     factory: Vec<FactoryPart>,
     proposals: Vec<FactoryProposal>,
 }
 
-/// The snapshot of the space `space`, from the local copy. A kind the space does not hold, such
-/// as the goals of a repository space without a coordination space, is empty.
+/// The snapshot of the space `space`, from the local copy, as the reads answer it. A kind the
+/// space does not hold, such as the goals of a repository space, is empty.
 pub async fn snapshot(engine: &mut Engine, space: SpaceId) -> Result<Snapshot, Failure> {
     let tickets = read_of(engine, space).await.map_err(|e| failure(&e))?;
-    let all = GoalFilter {
-        all: true,
-        ..GoalFilter::default()
-    };
-    let goals = engine.goals(&all).await.unwrap_or_default();
-    let decisions = engine
-        .decisions(&DecisionFilter::default())
-        .await
-        .unwrap_or_default();
+    let goals = goals(engine, space).await?;
+    let decisions = decisions(engine, space, None).await?;
     let factory = factory_parts(engine, space).await?;
     let proposals = factory_proposals(engine, space, None).await?;
     Ok(Snapshot {
