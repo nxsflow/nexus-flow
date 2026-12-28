@@ -1,7 +1,8 @@
-//! `Engine::factory_install(repository, update)` (RFC 0006, "Public surfaces this RFC brings";
-//! NXS-300): the seam's counterpart of `nxs factory install`, which installs the defaults `nxs`
-//! embeds from `templates/factory/` into the `factory/` at the root of the repository at or above
-//! `repository`. It opens no database, so it needs neither a data directory nor the device's keys.
+//! `engine.factory_install(repository, update)` (RFC 0013, "Installing the shipped defaults"):
+//! the seam's counterpart of `nxs factory install`, which installs the defaults `nxs` embeds from
+//! `templates/factory/` into the repository's factory space, each with RFC 0006's states, and the
+//! merge gate's workflow into `.github/workflows/` of the checkout, the one file it still writes.
+//! `init` runs it as its last step, after it created the factory space.
 
 mod common;
 
@@ -11,7 +12,8 @@ use std::path::{Path, PathBuf};
 use common::{block_on, options, scratch};
 use nexus_flow_facade::install::factory::Defaults;
 use nexus_flow_facade::install::shipped::{Shipped, State};
-use nexus_flow_facade::{init_with, Engine, Error, RootError};
+use nexus_flow_facade::install::space::{PartReport, Report};
+use nexus_flow_facade::{init_with, Engine, FactoryEdit, NewFactoryProposal, Options};
 
 /// The shipped defaults in nexus-flow's source tree.
 fn templates() -> PathBuf {
@@ -37,166 +39,202 @@ fn tree(dir: &Path) -> Vec<String> {
     out
 }
 
-/// A repository given its space, without the `factory/` `init` installs, and without the data
-/// directory `init` made: the install must not need it.
-fn repository(test: &str) -> PathBuf {
-    let base = scratch(test);
-    let repo = base.join("repo");
-    block_on(init_with(&repo, options(&base.join("data")))).unwrap();
-    fs::remove_dir_all(repo.join("factory")).unwrap();
-    fs::remove_dir_all(base.join("data")).unwrap();
-    repo
-}
-
-// --- the embedded defaults -----------------------------------------------------------------------
-
-#[test]
-fn the_embedded_defaults_are_the_files_in_templates_factory() {
-    let defaults = Defaults::embedded();
-    let on_disk = fs::read_to_string(templates().join("shipped.toml")).unwrap();
-    assert_eq!(defaults.shipped(), &Shipped::parse(&on_disk).unwrap());
-
-    let files: Vec<String> = tree(&templates())
-        .into_iter()
-        .filter(|p| p != "shipped.toml")
-        .collect();
-    let shipped: Vec<&str> = defaults
-        .shipped()
-        .paths()
-        .filter(|p| !defaults.shipped().is_retired(p))
-        .collect();
-    assert_eq!(files, shipped, "every file in templates/factory is shipped");
-    for path in &files {
-        let text = fs::read(templates().join(path)).unwrap();
-        assert_eq!(defaults.text(path), Some(text.as_slice()), "{path}");
-    }
-}
-
-#[test]
-fn the_shipped_defaults_are_the_least_a_factory_needs() {
-    let defaults = Defaults::embedded();
-    let paths: Vec<&str> = defaults.shipped().paths().collect();
-    for path in [
-        "CONFIG.md",
-        "FACTORY.md",
-        "roles/coder.md",
-        "roles/pm.md",
-        "status-note.md",
-        "merge-gate/gate.toml",
-        "merge-gate/verdict.schema.json",
-        "merge-gate/prompt.md",
-        "merge-gate/github-workflow.yml",
-    ] {
-        assert!(paths.contains(&path), "{path} is shipped: {paths:?}");
-    }
-}
-
-#[test]
-fn neither_genesis_nor_the_genesis_guide_is_a_factory_default() {
-    let defaults = Defaults::embedded();
-    for path in defaults.shipped().paths() {
-        assert!(
-            !path.to_ascii_lowercase().contains("genesis"),
-            "{path} belongs to RFC 0004's genesis, not to the factory"
-        );
-    }
-}
-
 // --- the seam ------------------------------------------------------------------------------------
 
+/// Every part the defaults ship, by target, in bytewise order, and the workflow's path.
+const PARTS: [&str; 8] = [
+    "config",
+    "factory",
+    "merge-gate-prompt",
+    "merge-gate-rules",
+    "merge-gate-schema",
+    "role:coder",
+    "role:pm",
+    "status-note",
+];
+const WORKFLOW: &str = ".github/workflows/merge-gate.yml";
+
+/// The default of `target` as the factory space holds it: the file's text, the merge gate's rules
+/// and schema in a fenced block of their language.
+fn default_of(target: &str) -> String {
+    let file = |path: &str| fs::read_to_string(templates().join(path)).unwrap();
+    match target {
+        "config" => file("CONFIG.md"),
+        "factory" => file("FACTORY.md"),
+        "status-note" => file("status-note.md"),
+        "merge-gate-prompt" => file("merge-gate/prompt.md"),
+        "merge-gate-rules" => format!("```toml\n{}```\n", file("merge-gate/gate.toml")),
+        "merge-gate-schema" => {
+            format!("```json\n{}```\n", file("merge-gate/verdict.schema.json"))
+        }
+        role => file(&format!("roles/{}.md", role.trim_start_matches("role:"))),
+    }
+}
+
+/// The placeholder NEX-137 shipped as CONFIG.md, the first version shipped.toml lists for it.
+const CONFIG_PLACEHOLDER: &str = "<!-- nexus-flow: placeholder. The owner decides this \
+    default's text (NEX-140); until then nexus-flow ships this placeholder. -->\n\n# Config\n\n\
+    The values this team fills in: the owner, the tracker, the lanes, the base branch, the gate \
+    command and the merge rule.\n";
+
+struct Repo {
+    base: PathBuf,
+    repo: PathBuf,
+    setup: Options,
+}
+
+impl Repo {
+    /// A repository `init` gave its space, its factory space and the defaults.
+    fn new(test: &str) -> (Repo, Report) {
+        let base = scratch(test);
+        let repo = base.join("repo");
+        let setup = options(&base.join("data"));
+        let init = block_on(init_with(&repo, setup.clone())).unwrap();
+        (Repo { base, repo, setup }, init.factory_space)
+    }
+
+    fn engine(&self) -> Engine {
+        block_on(Engine::open_with(&self.repo, self.setup.clone())).unwrap()
+    }
+}
+
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+fn states(report: &Report) -> Vec<(String, State)> {
+    report
+        .parts
+        .iter()
+        .map(|PartReport { part, state }| (part.clone(), *state))
+        .collect()
+}
+
+fn all(state: State) -> Vec<(String, State)> {
+    PARTS.iter().map(|p| (p.to_string(), state)).collect()
+}
+
+fn edit(engine: &Engine, target: &str, markdown: &str) {
+    block_on(engine.factory_edit(FactoryEdit {
+        target: target.to_owned(),
+        markdown: markdown.to_owned(),
+        why: "Ours.".to_owned(),
+        ticket: None,
+    }))
+    .unwrap();
+}
+
 #[test]
-fn factory_install_writes_the_embedded_defaults_into_the_checkout() {
-    let repo = repository("engine-factory-install");
+fn init_installs_every_default_part_into_the_factory_space() {
+    let (repo, report) = Repo::new("engine-install-init");
+    assert_eq!(states(&report), all(State::Written));
+    assert_eq!(report.files.len(), 1);
+    assert_eq!(report.files[0].path, WORKFLOW);
+    assert_eq!(report.files[0].state, State::Written);
+    assert_eq!(
+        fs::read_to_string(repo.repo.join(WORKFLOW)).unwrap(),
+        fs::read_to_string(templates().join("merge-gate/github-workflow.yml")).unwrap()
+    );
 
-    let report = Engine::factory_install(&repo, false).unwrap();
-
-    let defaults = Defaults::embedded();
-    let expected: Vec<String> = defaults
-        .shipped()
-        .paths()
-        .map(|p| format!("factory/{p}"))
-        .collect();
-    let paths: Vec<String> = report.files.iter().map(|f| f.path.clone()).collect();
-    assert_eq!(paths, expected);
-    assert!(report.files.iter().all(|f| f.state == State::Written));
-    assert_eq!(report.codeowners, None);
-    for path in defaults.shipped().paths() {
-        let written = fs::read(repo.join("factory").join(path)).unwrap();
-        assert_eq!(Some(written.as_slice()), defaults.text(path), "{path}");
+    let engine = repo.engine();
+    for part in PARTS {
+        let shown = block_on(engine.factory_part(part, None)).unwrap();
+        assert_eq!(shown.markdown, default_of(part), "{part}");
+        let history = block_on(engine.factory_history(part)).unwrap();
+        assert_eq!(history.changes.len(), 1, "{part}");
+        assert_eq!(history.changes[0].source, "shipped-default", "{part}");
     }
 }
 
 #[test]
-fn factory_install_again_with_update_finds_every_file_current() {
-    let repo = repository("engine-factory-again");
-    Engine::factory_install(&repo, false).unwrap();
-
-    let report = Engine::factory_install(&repo, true).unwrap();
-
-    assert!(report.files.iter().all(|f| f.state == State::Current));
+fn install_again_finds_every_part_and_the_workflow_current() {
+    let (repo, _) = Repo::new("engine-install-again");
+    let engine = repo.engine();
+    for update in [false, true] {
+        let report = block_on(engine.factory_install(Some(&repo.repo), update)).unwrap();
+        assert_eq!(states(&report), all(State::Current));
+        assert_eq!(report.files[0].state, State::Current);
+    }
+    let history = block_on(engine.factory_history("config")).unwrap();
+    assert_eq!(history.changes.len(), 1, "nothing was written again");
 }
 
 #[test]
-fn factory_install_keeps_a_team_changed_role_file_byte_identical() {
-    let repo = repository("engine-factory-team");
-    let file = repo.join("factory/roles/coder.md");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, "# Our coder\n").unwrap();
-
+fn a_part_the_team_changed_is_kept_with_or_without_update() {
+    let (repo, _) = Repo::new("engine-install-team");
+    let engine = repo.engine();
+    edit(&engine, "role:coder", "# Our coder\n");
+    fs::write(repo.repo.join(WORKFLOW), "name: ours\n").unwrap();
     for update in [false, true] {
-        let report = Engine::factory_install(&repo, update).unwrap();
+        let report = block_on(engine.factory_install(Some(&repo.repo), update)).unwrap();
         let coder = report
-            .files
+            .parts
             .iter()
-            .find(|f| f.path == "factory/roles/coder.md")
+            .find(|p| p.part == "role:coder")
             .unwrap();
         assert_eq!(coder.state, State::Team);
-        assert_eq!(fs::read_to_string(&file).unwrap(), "# Our coder\n");
+        assert_eq!(report.files[0].state, State::Team);
     }
-}
-
-#[test]
-fn factory_install_opens_no_database() {
-    // A repository that only names its space, as a cloud session's checkout does: no data
-    // directory, no keys, no database on this machine.
-    let base = scratch("engine-factory-no-database");
-    let repo = base.join("repo");
-    block_on(init_with(&repo, options(&base.join("data")))).unwrap();
-    let toml = fs::read(repo.join("nexus-flow.toml")).unwrap();
-    fs::remove_dir_all(&base).unwrap();
-    fs::create_dir_all(&repo).unwrap();
-    fs::write(repo.join("nexus-flow.toml"), toml).unwrap();
-
-    let report = Engine::factory_install(&repo, false).unwrap();
-
-    assert!(report.files.iter().all(|f| f.state == State::Written));
-    assert!(repo.join("factory/roles/coder.md").is_file());
-    assert!(!base.join("data").exists(), "no data directory was made");
-}
-
-#[test]
-fn factory_install_finds_the_root_from_a_folder_inside_it() {
-    let repo = repository("engine-factory-subfolder");
-    let inside = repo.join("src/deep");
-    fs::create_dir_all(&inside).unwrap();
-
-    let report = Engine::factory_install(&inside, false).unwrap();
-
-    assert!(report.files.iter().all(|f| f.path.starts_with("factory/")));
-    assert!(repo.join("factory/FACTORY.md").is_file());
-    assert!(!inside.join("factory").exists());
-}
-
-#[test]
-fn factory_install_outside_a_repository_is_refused_and_writes_nothing() {
-    let base = scratch("engine-factory-no-repo");
-    let repo = base.join("repo");
-
-    let result = Engine::factory_install(&repo, false);
-
-    assert!(
-        matches!(result, Err(Error::Root(RootError::NotFound { .. }))),
-        "{result:?}"
+    let shown = block_on(engine.factory_part("role:coder", None)).unwrap();
+    assert_eq!(shown.markdown, "# Our coder\n");
+    assert_eq!(
+        fs::read_to_string(repo.repo.join(WORKFLOW)).unwrap(),
+        "name: ours\n"
     );
-    assert!(!repo.join("factory").exists());
+}
+
+#[test]
+fn an_earlier_default_is_replaced_only_with_update() {
+    let (repo, _) = Repo::new("engine-install-older");
+    let engine = repo.engine();
+    edit(&engine, "config", CONFIG_PLACEHOLDER);
+
+    let report = block_on(engine.factory_install(Some(&repo.repo), false)).unwrap();
+    let config = report.parts.iter().find(|p| p.part == "config").unwrap();
+    assert_eq!(config.state, State::OlderDefault);
+    let shown = block_on(engine.factory_part("config", None)).unwrap();
+    assert_eq!(shown.markdown, CONFIG_PLACEHOLDER);
+
+    let report = block_on(engine.factory_install(Some(&repo.repo), true)).unwrap();
+    let config = report.parts.iter().find(|p| p.part == "config").unwrap();
+    assert_eq!(config.state, State::Updated);
+    let shown = block_on(engine.factory_part("config", None)).unwrap();
+    assert_eq!(shown.markdown, default_of("config"));
+    let history = block_on(engine.factory_history("config")).unwrap();
+    assert_eq!(history.changes[0].source, "shipped-default");
+    assert_eq!(history.changes.len(), 3);
+}
+
+#[test]
+fn a_retired_role_is_reported_retired_and_never_written() {
+    let (repo, _) = Repo::new("engine-install-retired");
+    let engine = repo.engine();
+    let retire = block_on(engine.factory_propose(NewFactoryProposal {
+        target: "retire-role:pm".to_owned(),
+        markdown: String::new(),
+        why: "We need none.".to_owned(),
+        ticket: None,
+    }))
+    .unwrap();
+    block_on(engine.factory_accept(&retire.key)).unwrap();
+
+    let report = block_on(engine.factory_install(Some(&repo.repo), true)).unwrap();
+    let pm = report.parts.iter().find(|p| p.part == "role:pm").unwrap();
+    assert_eq!(pm.state, State::Retired);
+    let parts = block_on(engine.factory_parts()).unwrap();
+    assert!(
+        parts.iter().all(|p| p.target != "role:pm"),
+        "pm stays retired"
+    );
+}
+
+#[test]
+fn without_a_checkout_only_the_parts_are_installed() {
+    let (repo, _) = Repo::new("engine-install-no-checkout");
+    let engine = repo.engine();
+    let report = block_on(engine.factory_install(None, false)).unwrap();
+    assert_eq!(states(&report), all(State::Current));
+    assert!(report.files.is_empty(), "no workflow without a checkout");
 }
