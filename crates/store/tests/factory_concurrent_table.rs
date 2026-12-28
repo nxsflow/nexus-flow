@@ -25,7 +25,8 @@ use nocentraldb::{Db, OpenOptions};
 
 const WAIT: Option<Duration> = Some(Duration::from_secs(30));
 
-const TABLE: &str = "# Config\n\nThe values.\n\n| Setting | Value |\n| --- | --- |\n| Lanes | 2 |\n";
+const TABLE: &str =
+    "# Config\n\nThe values.\n\n| Setting | Value |\n| --- | --- |\n| Lanes | 2 |\n";
 
 fn identity(data: &DataDir) -> String {
     let options = OpenOptions::new(model::LOCK)
