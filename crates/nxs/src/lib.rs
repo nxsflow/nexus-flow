@@ -82,9 +82,12 @@ enum Command {
     /// Add, remove and list the members of the repository's spaces, with their role records.
     #[command(subcommand)]
     Member(cmd::member::MemberCommand),
-    /// List the repositories of the coordination space.
+    /// List the repositories of the coordination space, or set this repository's ticket link.
     #[command(subcommand)]
     Repository(cmd::repository::RepositoryCommand),
+    /// Post what needs the owner to the board, read it, reply, and mark an entry done.
+    #[command(subcommand)]
+    NeedsOwner(cmd::needs_owner::NeedsOwnerCommand),
     /// Ask another repository of the group for work, list and show requests, and comment on one.
     #[command(subcommand)]
     Request(cmd::request::RequestCommand),
@@ -426,6 +429,9 @@ fn dispatch(
         Command::Request(command) => {
             return cmd::request::run(dir, options, command, format, stdin, out)
         }
+        Command::NeedsOwner(command) => {
+            return cmd::needs_owner::run(dir, options, command, format, out)
+        }
         Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
         Command::Status(command) => return cmd::status::run(dir, options, command, format, stdin),
         Command::Init => return cmd::init::run(dir, options, format),
@@ -532,7 +538,7 @@ fn dispatch(
         }
         Command::Migrate(args) => return cmd::migrate::run(dir, options, args, format),
         Command::Repository(command) => {
-            cmd::repository::run(dir, options, command).map(|r| (format.render(&r), 0))
+            cmd::repository::run(dir, options, command, format).map(|r| (r, 0))
         }
         Command::Space(command) => {
             cmd::space::run(dir, options, command).map(|r| (format.render(&r), 0))

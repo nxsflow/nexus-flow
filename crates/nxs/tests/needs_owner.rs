@@ -2,7 +2,9 @@
 //! `nxs repository set --ticket-link` and `nxs goal add | edit --target-date` (RFC 0014,
 //! "Commands"). Each prints what its `Engine` counterpart returns, as JSON by default with the keys
 //! in the order RFC 0014 lists them, and Markdown with `--md`; members as RFC 0013's `Person`. The
-//! refusals print RFC 0014's codes, `board_transition_not_allowed` with the entry's `state`.
+//! refusals print RFC 0014's codes, `board_transition_not_allowed` with the entry's `state`. The
+//! watch's change lines are those of `Engine::board_watch`, which its own tests cover; here, the
+//! line format of its snapshot.
 
 mod common;
 
@@ -117,6 +119,8 @@ fn post(repo: &Repo, summary: &str) -> Value {
         "--no-goal",
         "--summary",
         summary,
+        "--priority",
+        "P2",
     ])
 }
 
@@ -132,7 +136,7 @@ fn post_prints_the_entry_with_the_rfcs_keys_and_list_and_show_read_it() {
         "--summary",
         "Pick an option",
         "--priority",
-        "1",
+        "P1",
     ]);
     assert_eq!(out.code, 0, "{}", stdout(&out));
     let text = stdout(&out);
@@ -207,7 +211,7 @@ fn reply_done_reopen_close_and_priority_change_the_entry_and_its_thread() {
         "needs-owner",
         "priority",
         &key,
-        "0",
+        "P0",
         "--reason",
         "Blocks G2",
     ]);
@@ -246,9 +250,19 @@ fn a_post_refuses_what_rfc_0014_refuses() {
         "NXS-9",
         "--summary",
         "Which goal?",
+        "--priority",
+        "P2",
     ]);
     assert_eq!(no_goal["kind"], "goal_required");
-    let no_kind = repo.error(&["needs-owner", "post", "--summary", "What?", "--no-goal"]);
+    let no_kind = repo.error(&[
+        "needs-owner",
+        "post",
+        "--summary",
+        "What?",
+        "--no-goal",
+        "--priority",
+        "P2",
+    ]);
     assert_eq!(no_kind["kind"], "validation");
     let priority = repo.error(&[
         "needs-owner",
@@ -259,7 +273,7 @@ fn a_post_refuses_what_rfc_0014_refuses() {
         "Read this",
         "--no-goal",
         "--priority",
-        "7",
+        "P7",
     ]);
     assert_eq!(priority["kind"], "validation");
 }
@@ -342,7 +356,7 @@ impl Write for Pipe {
 }
 
 #[test]
-fn watch_prints_a_snapshot_line_then_a_line_per_change() {
+fn watch_prints_a_snapshot_line_per_open_entry_in_rfc_0009s_line_format() {
     let repo = Repo::new("needs-owner-watch");
     let first = post(&repo, "Waiting")["key"].as_str().unwrap().to_owned();
     let (sender, receiver) = mpsc::channel();
@@ -373,21 +387,11 @@ fn watch_prints_a_snapshot_line_then_a_line_per_change() {
     let line = next();
     in_order(&line, &["change", "origin", "entry", "reply"]);
     let snapshot: Value = serde_json::from_str(&line).unwrap();
-    let second = post(&repo, "Also waiting")["key"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let posted: Value = serde_json::from_str(&next()).unwrap();
-    repo.ok(&["needs-owner", "reply", &first, "--body", "Which?"]);
-    let replied: Value = serde_json::from_str(&next()).unwrap();
     drop(closed);
 
     assert_eq!(snapshot["change"], "snapshot");
     assert_eq!(snapshot["origin"], "local");
     assert_eq!(snapshot["entry"]["key"], first.as_str());
     assert_eq!(snapshot["reply"], Value::Null);
-    assert_eq!(posted["change"], "posted");
-    assert_eq!(posted["entry"]["key"], second.as_str());
-    assert_eq!(replied["change"], "reply");
-    assert_eq!(replied["reply"]["body"], "Which?");
+    assert_eq!(snapshot["entry"]["summary"], "Waiting");
 }

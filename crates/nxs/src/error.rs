@@ -26,10 +26,11 @@
 
 use nexus_flow_facade::merge_gate::GitError;
 use nexus_flow_facade::{
-    CaughtUpError, ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError,
-    Error, GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MergeError,
-    MigrateError, PairingError, PairingRequestsError, Problem, RecoveryError, RequestError,
-    RootError, SessionError, StatusError, SyncError, TicketError, WrongSpace,
+    BoardError, CaughtUpError, ConfigError, CoordinationError, DataDirError, DecisionError,
+    DeviceJoinError, Error, GenesisTextError, GoalError, InitError, JoinError, KeyError,
+    MemberError, MergeError, MigrateError, PairingError, PairingRequestsError, Problem,
+    RecoveryError, RequestError, RootError, SessionError, StatusError, SyncError, TicketError,
+    WrongSpace,
 };
 
 use crate::manufaktio::KeyStoreError;
@@ -138,6 +139,14 @@ pub enum Kind {
     /// A refusal of `nxs migrate` with the code RFC 0008 gives it, such as `no_space`,
     /// `not_admin` or `nothing_to_migrate`.
     Migration(&'static str),
+    /// A goal's target date is not a calendar day `YYYY-MM-DD` (RFC 0014).
+    TargetDateInvalid,
+    /// A refusal of a board command with the code RFC 0014 gives it: `board_change_needs_a_person`,
+    /// `board_not_your_entry`, `board_read_only`, `goal_required` or `ticket_link_invalid`.
+    Board(&'static str),
+    /// `nxs`'s rule has no row for the change from the entry's state, which the error object
+    /// carries as `state` (RFC 0014).
+    BoardTransitionNotAllowed(&'static str),
 }
 
 impl Kind {
@@ -183,7 +192,9 @@ impl Kind {
             Kind::SecretInNote => "secret_in_note",
             Kind::StatusWriterNotAllowed => "status_writer_not_allowed",
             Kind::HealthOverrideNeedsReason => "health_override_needs_reason",
-            Kind::Migration(code) => code,
+            Kind::Migration(code) | Kind::Board(code) => code,
+            Kind::TargetDateInvalid => "target_date_invalid",
+            Kind::BoardTransitionNotAllowed(_) => "board_transition_not_allowed",
         }
     }
 }
@@ -210,9 +221,12 @@ impl CliError {
     pub fn outcome(&self, format: Format) -> Outcome {
         match format {
             Format::Json => {
-                let object = serde_json::json!({
+                let mut object = serde_json::json!({
                     "error": { "kind": self.kind.as_str(), "msg": self.msg }
                 });
+                if let Kind::BoardTransitionNotAllowed(state) = self.kind {
+                    object["error"]["state"] = serde_json::Value::from(state);
+                }
                 Outcome {
                     stdout: format!("{object}\n").into_bytes(),
                     stderr: Vec::new(),
@@ -285,6 +299,7 @@ impl From<Error> for CliError {
             Error::Ticket(ticket) => ticket_kind(ticket),
             Error::Goal(goal) => goal_kind(goal),
             Error::Request(request) => request_kind(request),
+            Error::Board(board) => board_kind(board),
             Error::Status(status) => status_kind(status),
             Error::GenesisText(genesis) => genesis_text_kind(genesis),
             Error::MergeGateInput(_) => Kind::Validation,
@@ -600,12 +615,40 @@ fn ticket_kind(e: &TicketError) -> Kind {
     }
 }
 
+/// RFC 0014's codes for the board's own refusals, with the entry's state for a transition the rule
+/// does not allow; a post's input that breaks a rule is `validation`, an entry the copy does not
+/// hold `not_found`, and the rest what the module it came from gives.
+fn board_kind(e: &BoardError) -> Kind {
+    match e {
+        BoardError::ChangeNeedsAPerson { .. }
+        | BoardError::NotYourEntry { .. }
+        | BoardError::ReadOnly
+        | BoardError::GoalRequired
+        | BoardError::TicketLinkInvalid { .. } => Kind::Board(e.code()),
+        BoardError::TransitionNotAllowed { state, .. } => {
+            Kind::BoardTransitionNotAllowed(state.as_str())
+        }
+        BoardError::GoalNotFound { .. } => Kind::GoalNotFound,
+        BoardError::EntryNotFound { .. } => Kind::NotFound,
+        BoardError::Repository(request) => request_kind(request),
+        BoardError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
+        BoardError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
+        BoardError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
+        BoardError::Key(KeyError::KeyNotFound { .. }) => Kind::NotFound,
+        BoardError::Key(KeyError::Database { .. }) | BoardError::Database { .. } => Kind::Io,
+        BoardError::Ticket(ticket) => ticket_kind(ticket),
+        BoardError::WrongSpace(e) => wrong_space_kind(e),
+        _ => Kind::Validation,
+    }
+}
+
 /// RFC 0005's codes; a key two goals hold is RFC 0002's `ambiguous_key`.
 fn goal_kind(e: &GoalError) -> Kind {
     match e {
         GoalError::NoCoordinationSpace => Kind::NoCoordinationSpace,
         GoalError::GoalNotFound { .. } => Kind::GoalNotFound,
         GoalError::GoalChangeNeedsAPerson { .. } => Kind::GoalChangeNeedsAPerson,
+        GoalError::TargetDateInvalid { .. } => Kind::TargetDateInvalid,
         GoalError::WrongSpace(e) => wrong_space_kind(e),
         GoalError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
         GoalError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,

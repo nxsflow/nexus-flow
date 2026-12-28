@@ -27,6 +27,7 @@ fn repository(name: &str) -> RepositoryRow {
         name: name.to_owned(),
         space: "9c1e0000000000000000000000000077".to_owned(),
         left: false,
+        ticket_link: None,
     }
 }
 
