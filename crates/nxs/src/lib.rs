@@ -461,7 +461,13 @@ fn dispatch(
         }
         Command::Session(cmd::session::SessionCommand::RequestPairing { timeout, stage }) => {
             return match options().map_err(CliError::from).and_then(|options| {
-                cmd::session::request_pairing::run(dir, host, options, (timeout, stage), out)
+                cmd::session::request_pairing::run(
+                    dir,
+                    host,
+                    options,
+                    (timeout, stage),
+                    (format, out),
+                )
             }) {
                 Ok(()) => Outcome {
                     stdout: Vec::new(),

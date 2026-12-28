@@ -13,24 +13,41 @@ use serde::Serialize;
 
 use crate::output::Format;
 
-/// The `challenged` line as it is printed today: the positions and the words, in every format.
+/// The `challenged` line, with its keys in the order RFC 0011 lists them.
 #[derive(Debug, Serialize)]
 struct Line<'a> {
     session: &'a str,
     state: &'static str,
     positions: [usize; 2],
     words: &'a [String; 2],
+    next: String,
+}
+
+/// The sentence that tells the person which words to type: both positions, each with its word.
+fn shown(challenge: &PairingChallenge) -> String {
+    let [first, second] = challenge.positions;
+    let [one, two] = &challenge.words;
+    format!(
+        "Show the person these two words now: word {first} is \"{one}\", word {second} is \"{two}\". They type them on manufakt.io's page, which drew these positions."
+    )
 }
 
 /// The `challenged` event of the session `session` as `format` prints it, ending in a newline.
-pub(super) fn line(_format: Format, session: &str, challenge: &PairingChallenge) -> String {
-    let mut text = serde_json::to_string(&Line {
-        session,
-        state: "challenged",
-        positions: challenge.positions,
-        words: &challenge.words,
-    })
-    .expect("a line serializes");
+pub(super) fn line(format: Format, session: &str, challenge: &PairingChallenge) -> String {
+    let mut text = match format {
+        Format::Json => serde_json::to_string(&Line {
+            session,
+            state: "challenged",
+            positions: challenge.positions,
+            words: &challenge.words,
+            next: format!(
+                "{} Show them only to this person, in this conversation, without waiting to be asked; never in a ticket, a decision, a note or a log.",
+                shown(challenge)
+            ),
+        })
+        .expect("a line serializes"),
+        Format::Md | Format::Pretty(_) => shown(challenge),
+    };
     text.push('\n');
     text
 }
