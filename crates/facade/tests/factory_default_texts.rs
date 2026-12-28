@@ -226,3 +226,18 @@ fn the_roles_carry_a_prime_block() {
     assert_eq!(coder.goals, Some(PrimeMode::Pointer));
     assert_eq!(coder.tickets, Some(PrimeTickets::Own));
 }
+
+#[test]
+fn no_default_holds_html() {
+    // A factory text in the space holds no HTML (NOC-588): the store refuses it.
+    for path in EVERY_PART {
+        if path.ends_with(".md") {
+            let text = template(path);
+            assert_eq!(
+                nexus_flow_store::factory::text::html_line(&text),
+                None,
+                "{path} holds HTML"
+            );
+        }
+    }
+}
