@@ -23,6 +23,7 @@ use serde::Serialize;
 
 mod factory;
 mod hand_over;
+mod on_change;
 mod one_page;
 mod pairing_end;
 mod session_account;
@@ -34,6 +35,7 @@ pub use factory::{
     FactoryChange, FactoryPart, FactoryProposal, LastChange,
 };
 pub use hand_over::{hand_over_message, loopback_blocked, loopback_url, HandOverAnswer};
+pub use on_change::{changed, snapshot, Snapshot, CHANGES};
 pub use one_page::{
     checked_origin, create_repository_space, find_repository_spaces, repository_space_failure,
     FoundSpace, FoundSpaces,

@@ -16,7 +16,12 @@
 //! engine.handOver({ port, state, mac }): Promise<{ status: number; text: string }>
 //! engine.sync({ spaceId?, relayUrl, relayToken: () => Promise<string>, admission?: (identity) => Promise<string>, onStatus?: (status) => void }): Promise<void>
 //! engine.tickets(spaceId): Promise<Board>
-//! engine.onChange((spaceId) => void): () => void
+//! engine.onChange((spaceId, changed: Change[]) => void): () => void
+//! engine.factoryParts(spaceId): Promise<FactoryPart[]>
+//! engine.factoryPart(spaceId, target, at?): Promise<FactoryPart | null>
+//! engine.factoryHistory(spaceId, target): Promise<FactoryChange[]>
+//! engine.factoryProposals(spaceId, status?): Promise<FactoryProposal[]>
+//! engine.factoryProposal(spaceId, key): Promise<FactoryProposal | null>
 //! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
 //! engine.findRepositorySpaces({ host, org, repo }): Promise<{ own: FoundSpace[]; others: FoundSpace[] }>
 //! engine.createRepositorySpace({ host, org, repo }): Promise<HeldSpace>
@@ -78,8 +83,12 @@
 //! here; NXS-572). Either
 //! takes the engine in short turns, so a `tickets` call meanwhile answers from what the database
 //! holds. `tickets(spaceId)` reads any space the database holds, an empty board for one it does
-//! not hold yet. `onChange(listener)` calls `listener(spaceId)` once per space whose board a sync
-//! changed: the space it named, or each space the database holds. `relayToken` is called before
+//! not hold yet. `onChange(listener)` calls `listener(spaceId, changed)` once per space whose data
+//! a sync changed: the space it named, or each space the database holds but its factory spaces.
+//! `changed` names what did, any of `tickets`, `goals`, `decisions`, `factory` and `proposals`; a
+//! change in a factory space is named under the space it belongs to, as `factory`, and the first
+//! sync of a space names every kind (RFC 0013, "The browser package"). A listener that takes only
+//! `spaceId` keeps working. The `factory*` reads are [`crate::factory`]'s. `relayToken` is called before
 //! each connection; its token goes into the relay URL as `access_token`, and a token it fails to
 //! give makes `sync` reject with `relay`. `admission`, when given, is called with the account's
 //! identity when the relay refused the genesis of a space the database created, as
@@ -145,7 +154,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use js_sys::{Function, Promise, Reflect, JSON};
-use nexus_flow_facade::{CaughtUpError, Engine, Error, Invited, RecoveryCode, RelayError, SpaceId};
+use nexus_flow_facade::{
+    CaughtUpError, Engine, Error, Invited, RecoveryCode, RelayError, SpaceId, SpaceKind,
+};
 use serde::Serialize;
 use tokio::sync::Mutex;
 use wasm_bindgen::prelude::*;
@@ -158,8 +169,9 @@ mod recovery;
 mod session;
 
 use crate::{
-    database_kind, failure, other, read_of, relay_url, replaced_at_open, spaces, Board, Failure,
-    Held, Turns,
+    changed, database_kind, factory_history, factory_part, factory_parts, factory_proposal,
+    factory_proposals, failure, other, read_of, relay_url, replaced_at_open, snapshot, spaces,
+    Board, Failure, Held, Snapshot, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -247,8 +259,8 @@ struct Inner {
     id: u32,
     engine: Mutex<Option<Engine>>,
     invited: Invited,
-    /// The board the last sync read of each space, to tell whether a sync changed it.
-    shown: RefCell<HashMap<SpaceId, Board>>,
+    /// What the last sync read of each space, to tell what a sync changed.
+    shown: RefCell<HashMap<SpaceId, Snapshot>>,
     listeners: RefCell<Vec<(u32, Function)>>,
     next_listener: Cell<u32>,
     /// The recovery codes `recoveryCode` gave, which hold the database open: the page's objects
@@ -312,27 +324,41 @@ impl Inner {
                 Err(error) => return Err(rejected(failure(&error))),
             }
         }
-        let synced = match space {
-            Some(space) => vec![space],
-            None => {
-                let guard = self.engine.lock().await;
-                let engine = guard.as_ref().ok_or_else(closed)?;
-                engine.spaces().await.map_err(|e| rejected(failure(&e)))?
+        let synced = {
+            let guard = self.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            let listed = engine
+                .listed_spaces()
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            // A factory space's changes are named under the space it belongs to.
+            let read: Vec<SpaceId> = listed
+                .iter()
+                .filter(|l| l.kind != Some(SpaceKind::Factory))
+                .map(|l| l.space)
+                .collect();
+            match space {
+                Some(space) => read.into_iter().filter(|s| *s == space).collect(),
+                None => read,
             }
         };
         for space in synced {
-            let now = self.board(space).await?;
-            let changed = self.shown.borrow().get(&space) != Some(&now);
-            if changed {
+            let now = {
+                let mut guard = self.engine.lock().await;
+                let engine = guard.as_mut().ok_or_else(closed)?;
+                snapshot(engine, space).await.map_err(rejected)?
+            };
+            let changed = changed(self.shown.borrow().get(&space), &now);
+            if !changed.is_empty() {
                 self.shown.borrow_mut().insert(space, now);
-                self.changed(space);
+                self.changed(space, &changed);
             }
         }
         Ok(())
     }
 
-    /// Calls every listener with the space `space`, whose board changed.
-    fn changed(&self, space: SpaceId) {
+    /// Calls every listener with the space `space` and what of it changed.
+    fn changed(&self, space: SpaceId, changed: &[&str]) {
         let listeners: Vec<Function> = self
             .listeners
             .borrow()
@@ -340,9 +366,20 @@ impl Inner {
             .map(|(_, f)| f.clone())
             .collect();
         let id = JsValue::from_str(&space.to_string());
+        let changed = js(&changed);
         for listener in listeners {
-            let _ = listener.call1(&JsValue::UNDEFINED, &id);
+            let _ = listener.call2(&JsValue::UNDEFINED, &id, &changed);
         }
+    }
+
+    /// Runs `read` on the engine, once it has the turn.
+    async fn read<T: Serialize>(
+        &self,
+        read: impl AsyncFnOnce(&mut Engine) -> Result<T, Failure>,
+    ) -> Result<JsValue, JsValue> {
+        let mut guard = self.engine.lock().await;
+        let engine = guard.as_mut().ok_or_else(closed)?;
+        Ok(js(&read(engine).await.map_err(rejected)?))
     }
 }
 
@@ -482,8 +519,8 @@ export interface HeldSpace {
   spaceId: string;
   /** The relay URL the page last gave `sync`, without the token; null before a sync. */
   relayUrl: string | null;
-  /** The space's kind, as its marker names it; null when it is not known. */
-  kind: "repository" | "coordination" | "ad-hoc" | null;
+  /** The space's kind, as its marker names it; null when it is not known. A factory space is no board. */
+  kind: "repository" | "coordination" | "ad-hoc" | "factory" | null;
   /**
    * A repository space's name, as a coordination space the database holds records it; null for
    * every other space, and for a repository space no held coordination space names.
@@ -495,6 +532,74 @@ export interface HeldSpace {
   org: string | null;
   /** The repository's name, without ".git"; null without an origin. */
   repo: string | null;
+}
+
+/** What `onChange` names as changed in a space, its factory space's changes under it. */
+export type Change = "tickets" | "goals" | "decisions" | "factory" | "proposals";
+
+/** A proposal's status. */
+export type ProposalStatus = "open" | "accepted" | "declined" | "withdrawn";
+
+/** Where a change to a rule came from. */
+export type ChangeSource = "person" | "shipped-default" | "import";
+
+/** A part of a space's factory (RFC 0013, "The browser package"). */
+export interface FactoryPart {
+  /** As a proposal names it: "factory", "config", "genesis", "role:pm", … */
+  target: string;
+  kind: "text" | "genesis" | "role";
+  /** The role's name, for a role; null otherwise. */
+  name: string | null;
+  /** For a role: whether it is retired. Always false for a text. */
+  retired: boolean;
+  /** The version, as a change's `version`. */
+  version: string;
+  /** The text as Markdown, a role with its `prime` block as front matter. Left out by `factoryParts`. */
+  markdown?: string;
+  /** The newest change; null for a text no change record names. */
+  lastChange: { at: string; by: Person; why: string; source: ChangeSource } | null;
+  /** The keys of the open proposals for this part, oldest first. */
+  openProposals: string[];
+  /** The `nxs factory install` state, from the shipped hashes; null until the shipped defaults are installed into the space. */
+  installState: "current" | "older_default" | "team" | "retired" | null;
+}
+
+/** One change of a part. */
+export interface FactoryChange {
+  target: string;
+  previous: string | null;
+  version: string;
+  /** The unified diff, as stored. */
+  diff: string;
+  why: string;
+  source: ChangeSource;
+  /** The proposal's key, the ticket's key; null when none. */
+  proposal: string | null;
+  ticket: string | null;
+  by: Person;
+  at: string;
+  /** true when `previous` is not the version before it in the chain. */
+  gap: boolean;
+}
+
+/** A proposal to change a part. */
+export interface FactoryProposal {
+  key: string;
+  target: string;
+  baseVersion: string | null;
+  /** Whether the target moved on since `baseVersion`, so accepting may conflict. */
+  stale: boolean;
+  why: string;
+  ticket: string | null;
+  status: ProposalStatus;
+  statusAt: string | null;
+  statusBy: Person | null;
+  statusComment: string | null;
+  createdAt: string;
+  createdBy: Person;
+  /** Left out by `factoryProposals`. */
+  markdown?: string;
+  diff?: string;
 }
 
 /** The options of `sync`. */
@@ -727,10 +832,14 @@ impl BrowserEngine {
         future_to_promise(async move { Ok(js(&inner.spaces().await?)) })
     }
 
-    /// Calls `listener(spaceId)` after each sync, once per space whose board it changed; returns
-    /// the function that unsubscribes it.
+    /// Calls `listener(spaceId, changed)` after each sync, once per space whose data it changed,
+    /// `changed` naming what did; returns the function that unsubscribes it.
     #[wasm_bindgen(js_name = onChange)]
-    pub fn on_change(&self, listener: Function) -> Function {
+    pub fn on_change(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "(spaceId: string, changed: Change[]) => void")]
+        listener: Function,
+    ) -> Function {
         let id = self.inner.next_listener.get();
         self.inner.next_listener.set(id.wrapping_add(1));
         self.inner.listeners.borrow_mut().push((id, listener));
@@ -741,6 +850,83 @@ impl BrowserEngine {
             }
         });
         unsubscribe.into_js_value().unchecked_into()
+    }
+
+    /// Every part of the space's factory space, without its text (RFC 0013, "The browser
+    /// package"); empty while the database holds no factory space for it.
+    #[wasm_bindgen(js_name = factoryParts, unchecked_return_type = "Promise<FactoryPart[]>")]
+    pub fn factory_parts(&self, space: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_parts(e, space).await)
+                .await
+        })
+    }
+
+    /// The part `target` with its text, as it stands or at the version `at`; `null` when the
+    /// space holds no such part, or no change reaches `at`.
+    #[wasm_bindgen(js_name = factoryPart, unchecked_return_type = "Promise<FactoryPart | null>")]
+    pub fn factory_part(&self, space: String, target: String, at: Option<String>) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| {
+                    factory_part(e, space, &target, at.as_deref()).await
+                })
+                .await
+        })
+    }
+
+    /// The changes of the part `target`, newest first.
+    #[wasm_bindgen(js_name = factoryHistory, unchecked_return_type = "Promise<FactoryChange[]>")]
+    pub fn factory_history(&self, space: String, target: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_history(e, space, &target).await)
+                .await
+        })
+    }
+
+    /// The proposals of the space, in the status `status`, newest first, without text and diff.
+    #[wasm_bindgen(
+        js_name = factoryProposals,
+        unchecked_return_type = "Promise<FactoryProposal[]>"
+    )]
+    pub fn factory_proposals(
+        &self,
+        space: String,
+        #[wasm_bindgen(unchecked_param_type = "ProposalStatus")] status: Option<String>,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| {
+                    factory_proposals(e, space, status.as_deref()).await
+                })
+                .await
+        })
+    }
+
+    /// The proposal `key` with its text and its diff against the text as it stands; `null` when
+    /// the space holds none.
+    #[wasm_bindgen(
+        js_name = factoryProposal,
+        unchecked_return_type = "Promise<FactoryProposal | null>"
+    )]
+    pub fn factory_proposal(&self, space: String, key: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_proposal(e, space, &key).await)
+                .await
+        })
     }
 
     /// Closes the database. One in memory takes its keys and data with it; a persistent one keeps
