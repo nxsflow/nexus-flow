@@ -11,7 +11,7 @@ use nocentraldb::{Object, RichText, Space, Value};
 
 use super::guard::{PARTS, TEXT};
 use super::version;
-use crate::genesis_text::mark::out_of_space;
+use crate::genesis_text::mark::{is_mark, out_of_space};
 use crate::members::role_file::is_frame_role;
 use crate::opened::Opened;
 
@@ -211,4 +211,56 @@ pub(crate) fn field(object: &Object, name: &str) -> String {
         .flatten()
         .unwrap_or_default()
         .to_owned()
+}
+
+/// The line, counted from 1, of the first HTML in `markdown`: a comment, a tag or an HTML block,
+/// outside code, as CommonMark reads it. `None` when it holds none. NoCentralDB keeps HTML out of
+/// rich text (NOC-588), so a factory text holds none; an autolink and angle brackets in code are
+/// no HTML.
+pub fn html_line(markdown: &str) -> Option<usize> {
+    first_html(markdown, false)
+}
+
+/// [`html_line`] for a text of `target`: GENESIS may hold the owner-rules mark, which the body
+/// holds as a node of its own.
+pub(crate) fn html_line_of(target: &Target, markdown: &str) -> Option<usize> {
+    first_html(markdown, matches!(target, Target::Genesis))
+}
+
+fn first_html(markdown: &str, mark: bool) -> Option<usize> {
+    use pulldown_cmark::{Event, Options, Parser};
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    Parser::new_ext(markdown, options)
+        .into_offset_iter()
+        .find_map(|(event, range)| match event {
+            Event::Html(text) | Event::InlineHtml(text) if !(mark && is_mark(&text)) => {
+                Some(markdown[..range.start].matches('\n').count() + 1)
+            }
+            _ => None,
+        })
+}
+
+#[cfg(test)]
+mod html_tests {
+    use super::*;
+
+    #[test]
+    fn genesis_alone_may_hold_the_owner_rules_mark() {
+        let marked = "# Product\n\n<!-- nexus-flow: owner-rules -->\n\n- Pricing.\n";
+        assert_eq!(html_line_of(&Target::Genesis, marked), None);
+        assert_eq!(html_line_of(&Target::Part("config"), marked), Some(3));
+        assert_eq!(html_line(marked), Some(3));
+        let other = "# Product\n\n<!-- nexus-flow: owner-rules -->\n\n<!-- a note -->\n";
+        assert_eq!(html_line_of(&Target::Genesis, other), Some(5));
+    }
+
+    #[test]
+    fn front_matter_code_and_autolinks_are_no_html() {
+        let role = "---\nprime:\n  genesis: full\n---\n\n# Role\n\n`<part>` and <https://example.invalid>.\n";
+        assert_eq!(html_line(role), None);
+        assert_eq!(html_line("# A\n\n    <b>indented code</b>\n"), None);
+    }
 }

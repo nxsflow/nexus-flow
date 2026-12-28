@@ -60,6 +60,7 @@ pub async fn write_default(
     why: &str,
 ) -> Result<Changed, ProposalError> {
     let parsed = parse(&[target])?.remove(0);
+    proposal::no_html(&parsed, markdown)?;
     let (_, space) = proposal::repository(opened)?;
     needs_a_person(proposal::me(space).await?.1)?;
     let factory = read::factory(opened).await?;

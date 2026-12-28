@@ -1,0 +1,163 @@
+//! NXS-636: a text the core cannot edit from Markdown (CONFIG with a table, NOC-1052) is written
+//! whole: its object is deleted and created anew in the transaction of its change. Two devices
+//! that change it concurrently both do so; after both sync, they read the same text, the part
+//! resolves to one object, and the change that lost shows in the history (a `gap`, or a text no
+//! newest change records), never silently.
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use common::{block_on, data_dir, keys, scratch};
+use ncdb_relay_server::local::{Options, TestRelay};
+use nexus_flow_store::data_dir::DataDir;
+use nexus_flow_store::device_join;
+use nexus_flow_store::factory::change::{self, Edit};
+use nexus_flow_store::factory::{read, record};
+use nexus_flow_store::model;
+use nexus_flow_store::opened::{self, Opened};
+use nexus_flow_store::space::init;
+use nexus_flow_store::sync;
+use nexus_flow_store::testing::factory::write_text;
+use nocentraldb::{Db, OpenOptions};
+
+const WAIT: Option<Duration> = Some(Duration::from_secs(30));
+
+const TABLE: &str =
+    "# Config\n\nThe values.\n\n| Setting | Value |\n| --- | --- |\n| Lanes | 2 |\n";
+
+fn identity(data: &DataDir) -> String {
+    let options = OpenOptions::new(model::LOCK)
+        .path(data.device())
+        .key_file(data.root().join("device.keys"));
+    let db = block_on(Db::open(options)).unwrap();
+    db.account().identity().expect("the device has an account")
+}
+
+/// Two devices of one developer on one repository, syncing through one relay.
+struct TwoDevices {
+    base: PathBuf,
+    repo: PathBuf,
+    first: DataDir,
+    second: DataDir,
+    _relay: TestRelay,
+}
+
+impl TwoDevices {
+    fn new(test: &str) -> TwoDevices {
+        let base = scratch(test);
+        let repo = base.join("repo");
+        let first = data_dir(&base.join("first"));
+        let second = data_dir(&base.join("second"));
+        block_on(init(&repo, &first, keys(&first))).unwrap();
+        let requested = block_on(device_join::request(&repo, &second, keys(&second))).unwrap();
+        let opened = block_on(opened::repository(&repo, &first, keys(&first))).unwrap();
+        let paired = block_on(device_join::pair(&opened, &requested.invitation)).unwrap();
+        drop(opened);
+        block_on(device_join::complete(
+            &repo,
+            &second,
+            keys(&second),
+            &paired.answer,
+        ))
+        .unwrap();
+        let relay = TestRelay::start(Options::new().allow_identity(&identity(&first))).unwrap();
+        for data in [&first, &second] {
+            sync::set_relay(data, &relay.url().parse().unwrap()).unwrap();
+        }
+        TwoDevices {
+            base,
+            repo,
+            first,
+            second,
+            _relay: relay,
+        }
+    }
+
+    fn sync(&self, data: &DataDir) {
+        block_on(sync::sync(&self.repo, data, keys(data), WAIT))
+            .unwrap_or_else(|e| panic!("sync failed: {e}"));
+    }
+
+    /// The factory space of the repository, opened on `data`'s device.
+    fn factory(&self, data: &DataDir) -> (Opened, nexus_flow_store::id::SpaceId) {
+        let opened = block_on(opened::repository(&self.repo, data, keys(data))).unwrap();
+        let space = block_on(record::read(&opened)).unwrap().unwrap();
+        drop(opened);
+        let factory = block_on(opened::space(space, None, data, keys(data))).unwrap();
+        (factory, space)
+    }
+
+    /// Edits CONFIG to `markdown` on `data`'s device, through the repository as `nxs factory
+    /// edit` does.
+    fn edit(&self, data: &DataDir, markdown: &str) {
+        let opened = block_on(opened::repository(&self.repo, data, keys(data))).unwrap();
+        block_on(change::edit(
+            &opened,
+            Edit {
+                target: "config".to_owned(),
+                markdown: markdown.to_owned(),
+                why: "Our lanes.".to_owned(),
+                ticket: None,
+            },
+        ))
+        .unwrap();
+    }
+
+    fn history(&self, data: &DataDir) -> read::History {
+        let opened = block_on(opened::repository(&self.repo, data, keys(data))).unwrap();
+        block_on(read::history(&opened, "config")).unwrap()
+    }
+
+    fn text(&self, data: &DataDir) -> String {
+        let opened = block_on(opened::repository(&self.repo, data, keys(data))).unwrap();
+        block_on(read::part(&opened, "config", None))
+            .unwrap()
+            .markdown
+    }
+}
+
+impl Drop for TwoDevices {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+#[test]
+fn two_devices_that_change_a_table_text_at_once_converge_and_the_loser_shows_in_history() {
+    let devices = TwoDevices::new("factory-concurrent-table");
+    {
+        let (factory, space) = devices.factory(&devices.first);
+        block_on(write_text(
+            &factory,
+            &space,
+            "config",
+            TABLE,
+            "2026-12-28T10:00:00Z",
+        ));
+    }
+    for data in [&devices.first, &devices.second, &devices.first] {
+        devices.sync(data);
+    }
+    assert_eq!(devices.text(&devices.second), TABLE, "both start from it");
+
+    let three = TABLE.replace("| Lanes | 2 |", "| Lanes | 3 |");
+    let four = TABLE.replace("| Lanes | 2 |", "| Lanes | 4 |");
+    devices.edit(&devices.first, &three);
+    devices.edit(&devices.second, &four);
+    for data in [&devices.first, &devices.second, &devices.first] {
+        devices.sync(data);
+    }
+
+    let first = devices.text(&devices.first);
+    let second = devices.text(&devices.second);
+    assert_eq!(first, second, "both devices read the same text");
+    assert!(first == three || first == four, "{first}");
+    let history = devices.history(&devices.first);
+    assert_eq!(history.changes.len(), 3, "{history:?}");
+    let shown = history.unrecorded || history.changes.iter().any(|c| c.gap);
+    assert!(shown, "the change that lost shows: {history:?}");
+    assert_eq!(history, devices.history(&devices.second));
+}
