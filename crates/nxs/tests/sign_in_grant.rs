@@ -290,3 +290,19 @@ fn once_pm_s_grant_ends_the_role_session_signs_in_again_under_the_new_one_pm_con
         "the person was asked through a browser"
     );
 }
+
+#[test]
+fn a_code_under_pm_s_grant_tells_the_role_session_to_hand_it_to_pm_not_the_person() {
+    let _env = env();
+    let l = Lanes::new("sign-in-grant-markdown");
+    let grant = l.grant();
+
+    let out = l.role(&[
+        "sign-in", "--device", "--grant", &grant, "--stage", "staging", "--md",
+    ]);
+
+    assert_eq!(out.code, 0, "{}", common::stdout(&out));
+    let text = common::stdout(&out);
+    assert!(text.contains("nxs sign-in --confirm"), "{text}");
+    assert!(!text.contains("the person opens"), "{text}");
+}
