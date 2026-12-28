@@ -1,0 +1,6 @@
+# 2026-12-25 · NXS-635 · Every write of a text into a factory space needs its change record, checked once the change is recorded
+
+- Decided by: coder on NXS-635
+- Why: RFC 0013 has the storage crate refuse "a text write in a factory space that does not write a `factoryChange` in the same transaction". The store reads a text as a `factoryText`, a `factoryRole` or GENESIS, and a text write as any create, field set, delete or restore of one, since each changes what the part reads. `Write` notes every collection a change writes, and once the caller's record returns, a change into a factory space that wrote a text and created no `factoryChange` is refused whole, as `WriteError::FactoryChange`; the store does not check that the change record names the text's target, which the writers of RFC 0013's commands set. `factoryChange` joins the write-once tables, as decisions did.
+- Instead of: refusing only the create of a text (a field set would then change a rule with no history); matching each text to a change of the same target in the store (every writer that writes a change already names its target, and the check would need the target's name from every collection's fields).
+- Topics: store, factory, write-once
