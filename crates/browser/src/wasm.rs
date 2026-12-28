@@ -26,6 +26,9 @@
 //! engine.goal(spaceId, key): Promise<Goal | null>
 //! engine.decisions(spaceId, filter?): Promise<DecisionItem[]>
 //! engine.decision(spaceId, handle): Promise<Decision | null>
+//! engine.factoryAccept(spaceId, key): Promise<FactoryProposal>
+//! engine.factoryDecline(spaceId, key, why): Promise<FactoryProposal>
+//! engine.factoryEdit(spaceId, target, markdown, why): Promise<FactoryPart>
 //! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
 //! engine.findRepositorySpaces({ host, org, repo }): Promise<{ own: FoundSpace[]; others: FoundSpace[] }>
 //! engine.createRepositorySpace({ host, org, repo }): Promise<HeldSpace>
@@ -37,8 +40,9 @@
 //! A promise rejects with `{ kind, message }`, `kind` one of `pairing-refused`, `relay`,
 //! `storage-unavailable`, `storage-failed`, `storage-lost`, `not-for-pairing`, `not-allowed`,
 //! `pairing-expired`, `pairing-lapsed`, `pairing-withdrawn`, `pairing-answered`,
-//! `pairing-not-waiting`, `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`, `invalid-certificate`,
-//! `loopback-blocked` or `other` ([`crate::Failure`]); a `wrong-word` carries `position` and
+//! `pairing-not-waiting`, `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`,
+//! `invalid-certificate`, `loopback-blocked`, `conflict`, `not-open`, `not-found` or `other`
+//! ([`crate::Failure`]); a `wrong-word` carries `position` and
 //! `triesLeft` too ([`crate::Rejection`]).
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
@@ -94,11 +98,14 @@
 //! sync of a space names every kind (RFC 0013, "The browser package"). A listener that takes only
 //! `spaceId` keeps working. The `factory*` reads are [`crate::factory`]'s, `goals` and `goal`
 //! [`crate::goals`]'s, `decisions` and `decision` [`crate::decisions`]'s; a ticket's `goals` are
-//! the goals it serves, resolved in the coordination space that holds them.
+//! the goals it serves, resolved in the coordination space that holds them. `factoryAccept`,
+//! `factoryDecline` and `factoryEdit` write as `nxs factory accept`, `decline` and `edit` do, on
+//! the person's device the browser is; an accept whose merge collides rejects with `conflict` and
+//! names the blocks, and changes nothing.
 //!
 //! `relayToken` is called before each connection; its token goes into the relay URL as
-//! `access_token`, and a token it fails to give makes `sync` reject with `relay`. `admission`, when given, is called with the account's
-//! identity when the relay refused the genesis of a space the database created, as
+//! `access_token`, and a token it fails to give makes `sync` reject with `relay`. `admission`,
+//! when given, is called with the account's identity when the relay refused the genesis of a space the database created, as
 //! `createRepositorySpace` creates one, and gives the admission manufakt.io's backend signs; the
 //! space is admitted at that sync (NXS-607). Each call that reaches the relay replaces the
 //! functions the last one gave. Without `admission`, or when it throws, is rejected or gives no
@@ -176,9 +183,10 @@ mod recovery;
 mod session;
 
 use crate::{
-    changed, database_kind, decision, decisions, factory_history, factory_part, factory_parts,
-    factory_proposal, factory_proposals, failure, goal, goals, other, read_of, relay_url,
-    replaced_at_open, snapshot, spaces, Board, DecisionsFilter, Failure, Held, Snapshot, Turns,
+    changed, database_kind, decision, decisions, factory_accept, factory_decline, factory_edit,
+    factory_history, factory_part, factory_parts, factory_proposal, factory_proposals, failure,
+    goal, goals, other, read_of, relay_url, replaced_at_open, snapshot, spaces, Board,
+    DecisionsFilter, Failure, Held, Snapshot, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -379,7 +387,7 @@ impl Inner {
         }
     }
 
-    /// Runs `read` on the engine, once it has the turn.
+    /// Runs `read`, a read or a write, on the engine once it has the turn.
     async fn read<T: Serialize>(
         &self,
         read: impl AsyncFnOnce(&mut Engine) -> Result<T, Failure>,
@@ -1037,6 +1045,53 @@ impl BrowserEngine {
             let space = space_id(Some(space))?;
             inner
                 .read(async move |e: &mut Engine| factory_proposal(e, space, &key).await)
+                .await
+        })
+    }
+
+    /// Accepts the open proposal `key`, merging it into its part on this person's device (RFC
+    /// 0013, "The browser package", **Writes.**); answers the accepted proposal. Rejects with
+    /// `conflict`, naming the blocks, when the merge collides, and changes nothing.
+    #[wasm_bindgen(js_name = factoryAccept, unchecked_return_type = "Promise<FactoryProposal>")]
+    pub fn factory_accept(&self, space: String, key: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_accept(e, space, &key).await)
+                .await
+        })
+    }
+
+    /// Declines the open proposal `key` with the reason `why`; answers the declined proposal.
+    #[wasm_bindgen(js_name = factoryDecline, unchecked_return_type = "Promise<FactoryProposal>")]
+    pub fn factory_decline(&self, space: String, key: String, why: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_decline(e, space, &key, &why).await)
+                .await
+        })
+    }
+
+    /// Writes `markdown`, the whole new text, into the part `target` with the reason `why`, as
+    /// anchored edits with its change record; answers the part with its new text.
+    #[wasm_bindgen(js_name = factoryEdit, unchecked_return_type = "Promise<FactoryPart>")]
+    pub fn factory_edit(
+        &self,
+        space: String,
+        target: String,
+        markdown: String,
+        why: String,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| {
+                    factory_edit(e, space, &target, &markdown, &why).await
+                })
                 .await
         })
     }
