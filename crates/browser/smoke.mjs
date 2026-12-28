@@ -145,6 +145,9 @@ const unheld = await engine.factoryAccept(space, "ka.1").then(() => null, (e) =>
 assert.ok(unheld?.kind, "an accept in a space the database does not hold is refused");
 const declineUnheld = await engine.factoryDecline(space, "ka.1", "No.").then(() => null, (e) => e);
 assert.ok(declineUnheld?.kind, "a decline in a space the database does not hold is refused");
+// The install (NXS-636) writes nothing into a space the database does not hold.
+const installUnheld = await engine.factoryInstall(space).then(() => null, (e) => e);
+assert.ok(installUnheld?.kind, "an install in a space the database does not hold is refused");
 const badTarget = await engine.factoryPart(space, "nonsense").then(() => null, (e) => e);
 assert.equal(badTarget?.kind, "invalid", `a target that names no part: ${badTarget?.kind}`);
 const badStatus = await engine.factoryProposals(space, "maybe").then(() => null, (e) => e);

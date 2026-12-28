@@ -1,7 +1,8 @@
 //! Installing the shipped defaults into a repository's factory space (RFC 0013, "Installing the
 //! shipped defaults"): [`installed`] reads the text each part holds, and [`write_default`]
 //! writes a shipped default into a part with a `factoryChange` of source `shipped-default`. Both
-//! run on a person's device only, as every write into the factory space does. Which part gets
+//! run on a person's device only, as every write into the factory space does; [`texts`] reads the
+//! same for anyone. Which part gets
 //! which state, and so which default is written, is the seam's: it holds the shipped list.
 
 use super::change::{self, Changed, Record};
@@ -19,15 +20,24 @@ pub struct Installed {
 }
 
 /// The text of each of `targets` in the repository's factory space, in their order, `None` for a
-/// part that holds none. A target that names no part is refused with `factory_target_invalid`,
-/// and a member that is no person with `factory_change_needs_a_person`.
+/// part that holds none, for an install that may then write. A target that names no part is
+/// refused with `factory_target_invalid`, and a member that is no person with
+/// `factory_change_needs_a_person`.
 pub async fn installed(
     opened: &crate::opened::Opened,
     targets: &[&str],
 ) -> Result<Vec<Option<Installed>>, ProposalError> {
-    let targets = parse(targets)?;
     let (_, space) = proposal::repository(opened)?;
     needs_a_person(proposal::me(space).await?.1)?;
+    texts(opened, targets).await
+}
+
+/// [`installed`] for a reader: anyone who holds the factory space may read the parts' states.
+pub async fn texts(
+    opened: &crate::opened::Opened,
+    targets: &[&str],
+) -> Result<Vec<Option<Installed>>, ProposalError> {
+    let targets = parse(targets)?;
     let factory = read::factory(opened).await?;
     let mut found = Vec::with_capacity(targets.len());
     for target in &targets {

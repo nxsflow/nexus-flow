@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use nexus_flow_store::factory::install::{installed, write_default};
+use nexus_flow_store::factory::install::{installed, texts, write_default, Installed};
 use nexus_flow_store::opened::Opened;
 
 use super::factory::{create, read, Defaults, FileReport, InstallError};
@@ -90,26 +90,10 @@ pub async fn install(
     update: bool,
 ) -> Result<Report, Error> {
     let shipped = defaults.shipped();
-    let paths: Vec<(&str, String, Option<&'static str>)> = shipped
-        .paths()
-        .filter_map(|path| part_of(path).map(|(part, fence)| (path, part, fence)))
-        .collect();
+    let paths = parts(defaults);
     let targets: Vec<&str> = paths.iter().map(|(_, part, _)| part.as_str()).collect();
     let found = installed(opened, &targets).await?;
-    let mut plan: Vec<(&str, String, Option<&'static str>, State)> = Vec::new();
-    for ((path, part, fence), found) in paths.into_iter().zip(found) {
-        let state = match &found {
-            Some(text) if text.retired => Some(State::Retired),
-            Some(text) => {
-                let bytes = unfenced(&text.markdown, fence);
-                shipped.state(path, Some(bytes.as_bytes()), update)
-            }
-            None => shipped.state(path, None, update),
-        };
-        if let Some(state) = state {
-            plan.push((path, part, fence, state));
-        }
-    }
+    let plan = planned(defaults, paths, found, update);
     let mut files = Vec::new();
     let mut workflow = None;
     if let Some(root) = root {
@@ -143,10 +127,65 @@ pub async fn install(
         };
         written.map_err(|source| Error::Install(InstallError { path: file, source }))?;
     }
+    Ok(Report {
+        parts: reported(plan),
+        files,
+    })
+}
+
+/// The state each shipped part has in the factory space of `opened`'s repository space, as
+/// `install` without `update` would report it, without writing anything. Anyone who holds the
+/// factory space may read it.
+pub async fn states(opened: &Opened, defaults: &Defaults) -> Result<Vec<PartReport>, Error> {
+    let paths = parts(defaults);
+    let targets: Vec<&str> = paths.iter().map(|(_, part, _)| part.as_str()).collect();
+    let found = texts(opened, &targets).await?;
+    Ok(reported(planned(defaults, paths, found, false)))
+}
+
+/// A shipped path, the part it installs into, and the fence of its text in the part.
+type ShippedPart<'d> = (&'d str, String, Option<&'static str>);
+
+/// Every shipped path that installs into a part.
+fn parts(defaults: &Defaults) -> Vec<ShippedPart<'_>> {
+    defaults
+        .shipped()
+        .paths()
+        .filter_map(|path| part_of(path).map(|(part, fence)| (path, part, fence)))
+        .collect()
+}
+
+/// Each shipped part with its state, given the text `found` for it.
+fn planned<'d>(
+    defaults: &'d Defaults,
+    paths: Vec<ShippedPart<'d>>,
+    found: Vec<Option<Installed>>,
+    update: bool,
+) -> Vec<(&'d str, String, Option<&'static str>, State)> {
+    let shipped = defaults.shipped();
+    let mut plan = Vec::new();
+    for ((path, part, fence), found) in paths.into_iter().zip(found) {
+        let state = match &found {
+            Some(text) if text.retired => Some(State::Retired),
+            Some(text) => {
+                let bytes = unfenced(&text.markdown, fence);
+                shipped.state(path, Some(bytes.as_bytes()), update)
+            }
+            None => shipped.state(path, None, update),
+        };
+        if let Some(state) = state {
+            plan.push((path, part, fence, state));
+        }
+    }
+    plan
+}
+
+/// The parts of `plan` with their states, in bytewise order of part.
+fn reported(plan: Vec<(&str, String, Option<&'static str>, State)>) -> Vec<PartReport> {
     let mut parts: Vec<PartReport> = plan
         .into_iter()
         .map(|(_, part, _, state)| PartReport { part, state })
         .collect();
     parts.sort_by(|a, b| a.part.cmp(&b.part));
-    Ok(Report { parts, files })
+    parts
 }

@@ -1064,6 +1064,13 @@ impl Engine {
         .await
     }
 
+    /// The state each shipped part has in the factory space, as [`Engine::factory_install`]
+    /// without `update` would report it, without writing: for a page that shows them. A session
+    /// may read it too.
+    pub async fn factory_install_states(&self) -> Result<Vec<space_install::PartReport>, Error> {
+        space_install::states(&self.opened, &Defaults::embedded()).await
+    }
+
     /// The release notes of `version`, or of the installed version without one, from the notes
     /// embedded in this build (NXS-415). It touches no file and opens no database.
     pub fn release_notes(
