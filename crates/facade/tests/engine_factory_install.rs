@@ -39,6 +39,60 @@ fn tree(dir: &Path) -> Vec<String> {
     out
 }
 
+// --- the embedded defaults -----------------------------------------------------------------------
+
+#[test]
+fn the_embedded_defaults_are_the_files_in_templates_factory() {
+    let defaults = Defaults::embedded();
+    let on_disk = fs::read_to_string(templates().join("shipped.toml")).unwrap();
+    assert_eq!(defaults.shipped(), &Shipped::parse(&on_disk).unwrap());
+
+    let files: Vec<String> = tree(&templates())
+        .into_iter()
+        .filter(|p| p != "shipped.toml")
+        .collect();
+    let shipped: Vec<&str> = defaults
+        .shipped()
+        .paths()
+        .filter(|p| !defaults.shipped().is_retired(p))
+        .collect();
+    assert_eq!(files, shipped, "every file in templates/factory is shipped");
+    for path in &files {
+        let text = fs::read(templates().join(path)).unwrap();
+        assert_eq!(defaults.text(path), Some(text.as_slice()), "{path}");
+    }
+}
+
+#[test]
+fn the_shipped_defaults_are_the_least_a_factory_needs() {
+    let defaults = Defaults::embedded();
+    let paths: Vec<&str> = defaults.shipped().paths().collect();
+    for path in [
+        "CONFIG.md",
+        "FACTORY.md",
+        "roles/coder.md",
+        "roles/pm.md",
+        "status-note.md",
+        "merge-gate/gate.toml",
+        "merge-gate/verdict.schema.json",
+        "merge-gate/prompt.md",
+        "merge-gate/github-workflow.yml",
+    ] {
+        assert!(paths.contains(&path), "{path} is shipped: {paths:?}");
+    }
+}
+
+#[test]
+fn neither_genesis_nor_the_genesis_guide_is_a_factory_default() {
+    let defaults = Defaults::embedded();
+    for path in defaults.shipped().paths() {
+        assert!(
+            !path.to_ascii_lowercase().contains("genesis"),
+            "{path} belongs to RFC 0004's genesis, not to the factory"
+        );
+    }
+}
+
 // --- the seam ------------------------------------------------------------------------------------
 
 /// Every part the defaults ship, by target, in bytewise order, and the workflow's path.
@@ -71,11 +125,15 @@ fn default_of(target: &str) -> String {
     }
 }
 
-/// The placeholder NEX-137 shipped as CONFIG.md, the first version shipped.toml lists for it.
-const CONFIG_PLACEHOLDER: &str = "<!-- nexus-flow: placeholder. The owner decides this \
-    default's text (NEX-140); until then nexus-flow ships this placeholder. -->\n\n# Config\n\n\
-    The values this team fills in: the owner, the tracker, the lanes, the base branch, the gate \
-    command and the merge rule.\n";
+/// The coder role as nexus-flow shipped it before NXS-636, an earlier default shipped.toml lists.
+/// (NEX-137's placeholders are earlier defaults too, but no factory space can hold one: their HTML
+/// comment does not fit a rich-text body.)
+fn earlier_coder() -> String {
+    fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/earlier-defaults/coder.md"),
+    )
+    .unwrap()
+}
 
 struct Repo {
     base: PathBuf,
@@ -189,20 +247,29 @@ fn a_part_the_team_changed_is_kept_with_or_without_update() {
 fn an_earlier_default_is_replaced_only_with_update() {
     let (repo, _) = Repo::new("engine-install-older");
     let engine = repo.engine();
-    edit(&engine, "config", CONFIG_PLACEHOLDER);
+    let earlier = earlier_coder();
+    edit(&engine, "role:coder", &earlier);
 
     let report = block_on(engine.factory_install(Some(&repo.repo), false)).unwrap();
-    let config = report.parts.iter().find(|p| p.part == "config").unwrap();
-    assert_eq!(config.state, State::OlderDefault);
-    let shown = block_on(engine.factory_part("config", None)).unwrap();
-    assert_eq!(shown.markdown, CONFIG_PLACEHOLDER);
+    let coder = report
+        .parts
+        .iter()
+        .find(|p| p.part == "role:coder")
+        .unwrap();
+    assert_eq!(coder.state, State::OlderDefault);
+    let shown = block_on(engine.factory_part("role:coder", None)).unwrap();
+    assert_eq!(shown.markdown, earlier);
 
     let report = block_on(engine.factory_install(Some(&repo.repo), true)).unwrap();
-    let config = report.parts.iter().find(|p| p.part == "config").unwrap();
-    assert_eq!(config.state, State::Updated);
-    let shown = block_on(engine.factory_part("config", None)).unwrap();
-    assert_eq!(shown.markdown, default_of("config"));
-    let history = block_on(engine.factory_history("config")).unwrap();
+    let coder = report
+        .parts
+        .iter()
+        .find(|p| p.part == "role:coder")
+        .unwrap();
+    assert_eq!(coder.state, State::Updated);
+    let shown = block_on(engine.factory_part("role:coder", None)).unwrap();
+    assert_eq!(shown.markdown, default_of("role:coder"));
+    let history = block_on(engine.factory_history("role:coder")).unwrap();
     assert_eq!(history.changes[0].source, "shipped-default");
     assert_eq!(history.changes.len(), 3);
 }
