@@ -11,6 +11,7 @@
 //! stands; a diff that does not fit, or an unrecorded edit on the way, refuses the rebuild as a
 //! broken history instead of guessing.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use nocentraldb::{Object, Space, Value};
@@ -23,6 +24,9 @@ use super::version;
 use crate::id::SpaceId;
 use crate::opened::Opened;
 
+/// The collection of proposals, in a repository or coordination space.
+const PROPOSAL: &str = "factoryProposal";
+
 /// A part as [`parts`] lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
@@ -34,6 +38,9 @@ pub struct Part {
     pub changed_at: Option<String>,
     /// The member id that recorded its newest change; `None` when it has none.
     pub changed_by: Option<String>,
+    /// The key of the proposal open for it in the repository space, the oldest if several are;
+    /// `None` when none is.
+    pub open: Option<String>,
 }
 
 /// A part's text as [`part`] shows it.
@@ -89,6 +96,7 @@ pub async fn parts(opened: &Opened) -> Result<Vec<Part>, ReadError> {
             .into_iter()
             .map(Target::Role),
     );
+    let open = open_proposals(opened).await?;
     let mut out = Vec::new();
     for target in targets {
         let Some(text) = text::find(opened, &space, &target).await? else {
@@ -100,6 +108,7 @@ pub async fn parts(opened: &Opened) -> Result<Vec<Part>, ReadError> {
             version: text.version(),
             changed_at: newest.as_ref().map(|c| field(c, "at")),
             changed_by: newest.as_ref().map(|c| field(c, "by")),
+            open: open.get(&target.to_string()).cloned(),
         });
     }
     Ok(out)
@@ -188,6 +197,27 @@ pub async fn history(opened: &Opened, target: &str) -> Result<History, ReadError
         unrecorded,
         changes: out,
     })
+}
+
+/// The key of the oldest open proposal of the repository space for each target, ties broken by
+/// the smaller key.
+async fn open_proposals(opened: &Opened) -> Result<BTreeMap<String, String>, ReadError> {
+    let Some((space, _)) = opened.spaces().first() else {
+        return Ok(BTreeMap::new());
+    };
+    let mut open: Vec<(String, String, String)> = opened
+        .find(space, PROPOSAL, "byStatus", vec![Value::from("open")])
+        .await?
+        .iter()
+        .filter(|o| !o.deleted())
+        .map(|o| (field(o, "createdAt"), field(o, "key"), field(o, "target")))
+        .collect();
+    open.sort();
+    let mut out = BTreeMap::new();
+    for (_, key, target) in open {
+        out.entry(target).or_insert(key);
+    }
+    Ok(out)
 }
 
 /// `target` as a proposal's `target` writes it, or the refusal.

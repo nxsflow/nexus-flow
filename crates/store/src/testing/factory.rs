@@ -271,3 +271,34 @@ fn change<'v>(
     }
     values
 }
+
+/// Writes a `factoryProposal` with the key `key` for `target`, in the status `status`, into the
+/// open repository space of `opened`, created at `created_at`.
+pub async fn write_proposal(
+    opened: &Opened,
+    key: &str,
+    target: &str,
+    status: &str,
+    created_at: &str,
+) {
+    let space = opened.spaces().first().expect("a space is open").0;
+    opened
+        .write(&space, |w| {
+            w.create(
+                "factoryProposal",
+                [
+                    ("key", Value::from(key)),
+                    ("target", Value::from(target)),
+                    ("baseVersion", Value::from("0123456789abcdef")),
+                    ("body", Value::from("# A proposal\n")),
+                    ("why", Value::from("A proposal of the test.")),
+                    ("status", Value::from(status)),
+                    ("createdAt", Value::from(created_at)),
+                    ("createdBy", Value::from("a member")),
+                ],
+            )
+            .map(drop)
+        })
+        .await
+        .expect("the proposal is written");
+}
