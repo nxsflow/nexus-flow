@@ -130,6 +130,7 @@ fn a_device_adds_a_goal_later_with_every_field_it_was_given() {
             reached_when: Some("20 customers pay a monthly plan".to_owned()),
             owner: Some(format!("member:{me}")),
             focus: None,
+            target_date: None,
         })
         .unwrap();
 

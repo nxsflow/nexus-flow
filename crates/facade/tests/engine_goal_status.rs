@@ -266,6 +266,7 @@ fn edit_changes_the_text_fields_and_a_blank_one_unsets_it() {
                 reached_when: Some("It is checked".to_owned()),
                 owner: Some(format!("member:{}", goal.created_by.clone().unwrap())),
                 place: None,
+                target_date: None,
             },
         )
         .unwrap();

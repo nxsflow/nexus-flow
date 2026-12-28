@@ -54,7 +54,10 @@ fn an_edit_changes_or_clears_the_target_date() {
     let checkout = coordinated("goal-target-edit");
     let goal = add(&checkout, Some("2027-01-03")).unwrap();
     assert_eq!(
-        edit(&checkout, &goal.key, "2027-02-01").unwrap().target_date.as_deref(),
+        edit(&checkout, &goal.key, "2027-02-01")
+            .unwrap()
+            .target_date
+            .as_deref(),
         Some("2027-02-01")
     );
     assert_eq!(edit(&checkout, &goal.key, "").unwrap().target_date, None);
@@ -64,11 +67,23 @@ fn an_edit_changes_or_clears_the_target_date() {
 fn a_target_date_in_another_form_is_refused() {
     let checkout = coordinated("goal-target-invalid");
     let goal = add(&checkout, None).unwrap();
-    for text in ["2027-1-3", "03.01.2027", "2027-13-01", "2027-02-30", "2027-01-03T00:00:00Z"] {
+    for text in [
+        "2027-1-3",
+        "03.01.2027",
+        "2027-13-01",
+        "2027-02-30",
+        "2027-01-03T00:00:00Z",
+    ] {
         let refused = add(&checkout, Some(text)).unwrap_err();
-        assert!(matches!(refused, GoalError::TargetDateInvalid { .. }), "{text}: {refused:?}");
+        assert!(
+            matches!(refused, GoalError::TargetDateInvalid { .. }),
+            "{text}: {refused:?}"
+        );
         let refused = edit(&checkout, &goal.key, text).unwrap_err();
-        assert!(matches!(refused, GoalError::TargetDateInvalid { .. }), "{text}: {refused:?}");
+        assert!(
+            matches!(refused, GoalError::TargetDateInvalid { .. }),
+            "{text}: {refused:?}"
+        );
     }
     assert!(goals::is_target_date("2028-02-29"));
     assert!(!goals::is_target_date("2027-02-29"));
