@@ -148,12 +148,18 @@ impl Engine {
     /// Creates the repository space of the repository at or above `repository` again under the
     /// account this device was just paired into beside its old one, as `nxs init` does, and writes
     /// the new id into `nexus-flow.toml` in place of the old one (RFC 0012, "When the device
-    /// already holds an account"). The old database stays on the device, untouched.
+    /// already holds an account"). The old database stays on the device, untouched. The new
+    /// factory space gets the shipped defaults, as `nxs init`'s did.
     pub async fn device_move_space_with(
         repository: &Path,
         options: Options,
     ) -> Result<Moved, Error> {
-        Ok(space_move::move_into_account(repository, &options.data, options.keys).await?)
+        let moved =
+            space_move::move_into_account(repository, &options.data, options.keys.clone()).await?;
+        let engine = Engine::open_with(repository, options).await?;
+        engine.factory_install(Some(repository), false).await?;
+        drop(engine);
+        Ok(moved)
     }
 
     /// Whether the copy of the project this device's own account holds may merge into a space of

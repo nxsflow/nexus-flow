@@ -18,6 +18,7 @@ use nexus_flow_store::space::{self, InitError, InitReport, SyncMode};
 
 use nexus_flow_store::factory::proposal::ProposalError;
 use nexus_flow_store::factory::read::ReadError;
+use nexus_flow_store::tickets::keys::KeyError;
 
 use crate::engine::{Engine, Error, Options};
 use crate::genesis;
@@ -80,17 +81,24 @@ pub async fn init_with(dir: &Path, options: Options) -> Result<Init, Error> {
         account_identity,
     } = space::init(dir, &options.data, options.keys.clone()).await?;
     let root = RepoRoot::find(dir).map_err(InitError::Root)?;
-    let engine = Engine::open_with(root.path(), options).await?;
-    let factory_space = match engine.factory_install(Some(root.path()), false).await {
-        Err(Error::FactoryProposal(ProposalError::Read(
-            ReadError::SpaceMissing | ReadError::SpaceNotHeld { .. },
-        ))) => space_install::Report {
-            parts: Vec::new(),
-            files: Vec::new(),
-        },
-        report => report?,
+    let empty = || space_install::Report {
+        parts: Vec::new(),
+        files: Vec::new(),
     };
-    drop(engine);
+    // A space `nexus-flow.toml` names that this database does not hold yet gets its defaults
+    // once a sync brought it; an agent's init, such as pm's, leaves the install to a person's device: only a person
+    // writes into the factory space.
+    let factory_space = match Engine::open_with(root.path(), options).await {
+        Err(e) => return Err(e),
+        Ok(engine) => match engine.factory_install(Some(root.path()), false).await {
+            Err(Error::FactoryProposal(
+                ProposalError::Read(ReadError::SpaceMissing | ReadError::SpaceNotHeld { .. })
+                | ProposalError::Key(KeyError::NotHeld { .. })
+                | ProposalError::NeedsAPerson { .. },
+            )) => empty(),
+            report => report?,
+        },
+    };
     let factory =
         factory::install(root.path(), &Defaults::embedded(), false).map_err(Error::Install)?;
     let genesis = genesis::create(root.path(), false).map_err(Error::Genesis)?;
