@@ -9,7 +9,8 @@
 use nexus_flow_store::board::{
     self, BoardChange, BoardDetail, BoardEntry, BoardFilter, BoardPost, BoardWatch,
 };
-use nexus_flow_store::requests::Repository;
+use nexus_flow_store::coordination_default;
+use nexus_flow_store::requests::{Coordination, Repository};
 
 use crate::engine::{Engine, Error};
 
@@ -136,5 +137,17 @@ impl Engine {
         template: &str,
     ) -> Result<Repository, Error> {
         Ok(board::set_ticket_link(&self.opened, repository, template).await?)
+    }
+
+    /// Joins the checkout's repository to the account's default coordination space, which it
+    /// creates when the database holds none, under `name` or the name of the git remote `origin`,
+    /// else the folder's: the counterpart of `nxs space join-coordination --default`. Only a
+    /// person's device may; run it once the account's spaces are synced, so the default another
+    /// device created is seen.
+    pub async fn coordination_join_default(
+        &mut self,
+        name: Option<&str>,
+    ) -> Result<Coordination, Error> {
+        Ok(coordination_default::join(&mut self.opened, name).await?)
     }
 }

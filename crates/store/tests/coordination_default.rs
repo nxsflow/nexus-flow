@@ -191,7 +191,10 @@ fn join_creates_the_default_for_a_person_s_device_and_refuses_an_agent() {
         block_on(coordination_default::find(&opened)).unwrap(),
         Some(joined.coordination)
     );
-    assert_eq!(config(&first).coordination, Some(joined.coordination));
+    assert_eq!(
+        config(&first).coordination,
+        Some(joined.coordination.to_string())
+    );
 
     let agent = data_dir(&group.base.join("agent"));
     block_on(nexus_flow_store::testing::paired_agent_data_dir(
