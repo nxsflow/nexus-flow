@@ -25,6 +25,7 @@ mod side;
 mod snapshot;
 mod ticket_link;
 mod types;
+mod watch;
 
 pub use change::{change, reply};
 pub use error::BoardError;
@@ -37,3 +38,4 @@ pub use types::{
     EntryGoal, EntryKind, EntryState, GoalChoice, GoalSource, GoalSpace, Held, HeldReason, Person,
     ReplyKind, Side, Turn,
 };
+pub use watch::{watch, BoardEvent, BoardWatch, EntryChange};
