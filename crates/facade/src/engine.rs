@@ -75,6 +75,7 @@ use nexus_flow_store::decisions::{
 use nexus_flow_store::device::{Admission, RelayUrl, SettingsError, SignIn};
 use nexus_flow_store::device_join::DeviceJoinError;
 use nexus_flow_store::factory;
+use nexus_flow_store::factory::proposal::ProposalError;
 use nexus_flow_store::factory::read::ReadError;
 use nexus_flow_store::genesis_text::{self, GenesisTextError};
 use nexus_flow_store::goals::GoalError;
@@ -161,6 +162,8 @@ pub enum Error {
     GenesisText(GenesisTextError),
     /// A rule could not be read from the repository's factory space (RFC 0013).
     Factory(ReadError),
+    /// A proposal of a change to a rule was refused, or could not be written (RFC 0013).
+    FactoryProposal(ProposalError),
     /// A session could not be ended: the engine is the device's, or its member's writes would be
     /// lost.
     SessionEnd(SessionError),
@@ -211,6 +214,7 @@ impl fmt::Display for Error {
             Error::Status(e) => e.fmt(f),
             Error::GenesisText(e) => e.fmt(f),
             Error::Factory(e) => e.fmt(f),
+            Error::FactoryProposal(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::Merge(e) => e.fmt(f),
@@ -343,6 +347,12 @@ impl From<GoalError> for Error {
 impl From<RequestError> for Error {
     fn from(e: RequestError) -> Self {
         Error::Request(e)
+    }
+}
+
+impl From<ProposalError> for Error {
+    fn from(e: ProposalError) -> Self {
+        Error::FactoryProposal(e)
     }
 }
 

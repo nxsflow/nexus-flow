@@ -27,10 +27,10 @@
 use nexus_flow_facade::merge_gate::GitError;
 use nexus_flow_facade::{
     CaughtUpError, ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError,
-    Error, FactoryReadError, GenesisTextError, GoalError, InitError, JoinError, KeyError,
-    MemberError, MergeError, MigrateError, PairingError, PairingRequestsError, Problem,
-    RecoveryError, RequestError, RootError, SessionError, StatusError, SyncError, TicketError,
-    WrongSpace,
+    Error, FactoryProposalError, FactoryReadError, GenesisTextError, GoalError, InitError,
+    JoinError, KeyError, MemberError, MergeError, MigrateError, PairingError, PairingRequestsError,
+    Problem, RecoveryError, RequestError, RootError, SessionError, StatusError, SyncError,
+    TicketError, WrongSpace,
 };
 
 use crate::manufaktio::KeyStoreError;
@@ -296,6 +296,7 @@ impl From<Error> for CliError {
             Error::Status(status) => status_kind(status),
             Error::GenesisText(genesis) => genesis_text_kind(genesis),
             Error::Factory(factory) => factory_kind(factory),
+            Error::FactoryProposal(proposal) => factory_proposal_kind(proposal),
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
@@ -377,6 +378,20 @@ fn genesis_text_kind(e: &GenesisTextError) -> Kind {
 fn factory_kind(e: &FactoryReadError) -> Kind {
     match e {
         FactoryReadError::Database { .. } => Kind::Io,
+        e => Kind::Factory(e.code()),
+    }
+}
+
+/// A proposal of a change to a rule (RFC 0013): the database failing is `io`; a ticket that
+/// cannot be resolved or a key that cannot be minted the kind a ticket's would be; a write into
+/// the wrong kind of space its wrong-space code; every other refusal its own code.
+fn factory_proposal_kind(e: &FactoryProposalError) -> Kind {
+    match e {
+        FactoryProposalError::Read(read) => factory_kind(read),
+        FactoryProposalError::Key(key) => key_kind(key),
+        FactoryProposalError::WrongSpace(e) => wrong_space_kind(e),
+        FactoryProposalError::Validation { .. } => Kind::Validation,
+        FactoryProposalError::Database { .. } => Kind::Io,
         e => Kind::Factory(e.code()),
     }
 }
@@ -597,6 +612,18 @@ fn member_kind(e: &MemberError) -> Kind {
         | MemberError::NotHeld { .. }
         | MemberError::Invalid { .. } => Kind::Validation,
         MemberError::WrongSpace(e) => wrong_space_kind(e),
+    }
+}
+
+/// A key that could not be resolved or minted, as a ticket's would print.
+fn key_kind(e: &KeyError) -> Kind {
+    match e {
+        KeyError::KeyNotFound { .. } => Kind::KeyNotFound,
+        KeyError::AmbiguousKey { .. } => Kind::AmbiguousKey,
+        KeyError::NotSynced { .. } => Kind::NotSynced,
+        KeyError::NoTag { .. } => Kind::NoTag,
+        KeyError::Database { .. } => Kind::Io,
+        KeyError::NotHeld { .. } => Kind::Validation,
     }
 }
 
