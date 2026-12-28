@@ -27,9 +27,10 @@
 use nexus_flow_facade::merge_gate::GitError;
 use nexus_flow_facade::{
     CaughtUpError, ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError,
-    Error, GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MergeError,
-    MigrateError, PairingError, PairingRequestsError, Problem, RecoveryError, RequestError,
-    RootError, SessionError, StatusError, SyncError, TicketError, WrongSpace,
+    Error, FactoryReadError, GenesisTextError, GoalError, InitError, JoinError, KeyError,
+    MemberError, MergeError, MigrateError, PairingError, PairingRequestsError, Problem,
+    RecoveryError, RequestError, RootError, SessionError, StatusError, SyncError, TicketError,
+    WrongSpace,
 };
 
 use crate::manufaktio::KeyStoreError;
@@ -138,6 +139,11 @@ pub enum Kind {
     /// A refusal of `nxs migrate` with the code RFC 0008 gives it, such as `no_space`,
     /// `not_admin` or `nothing_to_migrate`.
     Migration(&'static str),
+    /// The write needs a factory space, and the space is of another kind (RFC 0013).
+    NotAFactorySpace,
+    /// A read of the factory refused with the store's code, such as `factory_space_missing`,
+    /// `factory_space_not_held` or `factory_part_missing` (RFC 0013).
+    Factory(&'static str),
 }
 
 impl Kind {
@@ -184,6 +190,8 @@ impl Kind {
             Kind::StatusWriterNotAllowed => "status_writer_not_allowed",
             Kind::HealthOverrideNeedsReason => "health_override_needs_reason",
             Kind::Migration(code) => code,
+            Kind::NotAFactorySpace => "not_a_factory_space",
+            Kind::Factory(code) => code,
         }
     }
 }
@@ -287,6 +295,7 @@ impl From<Error> for CliError {
             Error::Request(request) => request_kind(request),
             Error::Status(status) => status_kind(status),
             Error::GenesisText(genesis) => genesis_text_kind(genesis),
+            Error::Factory(factory) => factory_kind(factory),
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
@@ -360,6 +369,15 @@ fn genesis_text_kind(e: &GenesisTextError) -> Kind {
         GenesisTextError::NotHeld { .. } => Kind::NotSynced,
         GenesisTextError::WrongSpace(e) => wrong_space_kind(e),
         GenesisTextError::Git | GenesisTextError::Database { .. } => Kind::Io,
+    }
+}
+
+/// A read of the factory (RFC 0013): the database failing is `io`, every other refusal its own
+/// code.
+fn factory_kind(e: &FactoryReadError) -> Kind {
+    match e {
+        FactoryReadError::Database { .. } => Kind::Io,
+        e => Kind::Factory(e.code()),
     }
 }
 
@@ -652,6 +670,7 @@ fn wrong_space_kind(e: &WrongSpace) -> Kind {
         Some("not_a_repository_space") => Kind::NotARepositorySpace,
         Some("not_a_coordination_space") => Kind::NotACoordinationSpace,
         Some("space_kind_unknown") => Kind::SpaceKindUnknown,
+        Some("not_a_factory_space") => Kind::NotAFactorySpace,
         _ => Kind::Validation,
     }
 }
@@ -668,8 +687,8 @@ fn decision_kind(e: &DecisionError) -> Kind {
 #[cfg(test)]
 mod tests {
     use nexus_flow_facade::{
-        DecisionError, Error, GoalError, InitError, MemberError, RequestError, SpaceKind,
-        TicketError, WrongSpace,
+        DecisionError, Error, FactoryReadError, GoalError, InitError, MemberError, RequestError,
+        SpaceId, SpaceKind, TicketError, WrongSpace,
     };
 
     use super::CliError;
@@ -697,6 +716,29 @@ mod tests {
         assert_eq!(
             printed(Error::Member(MemberError::WrongSpace(e))),
             "space_kind_unknown"
+        );
+    }
+
+    /// RFC 0013: a database that is no member of the factory space, such as a role session's,
+    /// prints `factory_space_not_held`; a write into another kind of space where a factory space
+    /// is needed prints `not_a_factory_space`.
+    #[test]
+    fn the_factory_s_refusals_print_their_codes() {
+        let id: SpaceId = "0123456789abcdef0123456789abcdef".parse().unwrap();
+        assert_eq!(
+            printed(Error::Factory(FactoryReadError::SpaceNotHeld { space: id })),
+            "factory_space_not_held"
+        );
+        assert_eq!(
+            printed(Error::Factory(FactoryReadError::Database {
+                message: "failed".to_owned()
+            })),
+            "io"
+        );
+        let e = refusal(Some(SpaceKind::Repository), &[SpaceKind::Factory]);
+        assert_eq!(
+            printed(Error::Decision(DecisionError::WrongSpace(e))),
+            "not_a_factory_space"
         );
     }
 
