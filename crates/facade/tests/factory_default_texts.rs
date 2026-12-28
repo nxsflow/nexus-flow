@@ -3,6 +3,11 @@
 //! `roles/coder.md` and `status-note.md` replace the placeholders NEX-137 shipped, and
 //! `shipped.toml` lists each text's hash after its placeholder's, so a repository that installed a
 //! placeholder sees it as an earlier default.
+//!
+//! NXS-636 (RFC 0013, "The default factory holds for any repository"): every shipped part names
+//! nothing of nexus-flow's own factory and no path under `factory/`, since the rules live in the
+//! factory space; the roles name the commands that read them, and carry a `prime` block
+//! (NXS-609).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -125,6 +130,19 @@ fn the_status_note_asks_the_writer_not_to_name_customers_or_third_parties() {
     assert!(flat.contains("secrets"), "{flat}");
 }
 
+/// Every text the defaults ship, the merge gate's workflow included.
+const EVERY_PART: [&str; 9] = [
+    "CONFIG.md",
+    "FACTORY.md",
+    "roles/coder.md",
+    "roles/pm.md",
+    "status-note.md",
+    "merge-gate/gate.toml",
+    "merge-gate/prompt.md",
+    "merge-gate/verdict.schema.json",
+    "merge-gate/github-workflow.yml",
+];
+
 #[test]
 fn the_defaults_name_nothing_of_nexus_flows_own_factory() {
     // Every team installs these; nothing in them may be this repository's own way of working.
@@ -139,8 +157,14 @@ fn the_defaults_name_nothing_of_nexus_flows_own_factory() {
         "Claude Code",
         "v2",
         "RFC 0",
+        "Europe/Berlin",
+        "manufakt",
+        "Claude Docs",
+        "skip-changes",
+        "promotion-check",
+        "release/",
     ];
-    for path in TEXTS {
+    for path in EVERY_PART {
         let text = template(path);
         for word in own {
             assert!(!text.contains(word), "{path} names {word:?}");
@@ -149,18 +173,56 @@ fn the_defaults_name_nothing_of_nexus_flows_own_factory() {
 }
 
 #[test]
-fn the_roles_point_at_the_files_a_session_reads_first() {
+fn no_default_names_a_path_under_factory() {
+    // NXS-544: the rules live in the factory space, not in files a session could read.
+    for path in EVERY_PART {
+        let text = template(path);
+        assert!(
+            !text.contains("factory/"),
+            "{path} names a path under factory/"
+        );
+    }
+}
+
+#[test]
+fn the_roles_name_the_commands_that_read_the_rules() {
     for role in ["roles/pm.md", "roles/coder.md"] {
         let text = template(role);
-        for file in [
-            "factory/FACTORY.md",
-            "factory/CONFIG.md",
-            "GENESIS.md",
+        for command in [
             "nxs prime",
+            "nxs factory show factory",
+            "nxs factory show config",
+            "nxs factory propose",
         ] {
-            assert!(text.contains(file), "{role} does not point at {file}");
+            assert!(text.contains(command), "{role} does not name {command}");
         }
     }
-    assert!(template("roles/pm.md").contains("factory/status-note.md"));
-    assert!(template("roles/pm.md").contains("factory/merge-gate/prompt.md"));
+    let pm = template("roles/pm.md");
+    assert!(pm.contains("nxs factory show status-note"));
+    assert!(pm.contains("nxs factory show merge-gate-prompt"));
+    let factory = template("FACTORY.md");
+    for command in ["nxs factory propose", "nxs factory accept"] {
+        assert!(
+            factory.contains(command),
+            "FACTORY.md does not name {command}"
+        );
+    }
+}
+
+#[test]
+fn the_roles_carry_a_prime_block() {
+    // NXS-609: without one, a fresh install's `nxs prime` has no genesis or goals part.
+    use nexus_flow_store::members::prime_block::{parse, PrimeMode, PrimeTickets};
+    let pm = parse("roles/pm.md", &template("roles/pm.md"))
+        .unwrap()
+        .expect("pm has a prime block");
+    assert_eq!(pm.genesis, Some(PrimeMode::Full));
+    assert_eq!(pm.goals, Some(PrimeMode::Full));
+    assert!(matches!(pm.tickets, Some(PrimeTickets::Next { .. })));
+    let coder = parse("roles/coder.md", &template("roles/coder.md"))
+        .unwrap()
+        .expect("coder has a prime block");
+    assert_eq!(coder.genesis, Some(PrimeMode::Pointer));
+    assert_eq!(coder.goals, Some(PrimeMode::Pointer));
+    assert_eq!(coder.tickets, Some(PrimeTickets::Own));
 }
