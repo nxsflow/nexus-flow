@@ -32,6 +32,7 @@
 //! anything; one that names an account posts at once, and a page that signs another account ends
 //! the run with `forbidden`. Both need the checkout's origin on a forge.
 
+mod challenged;
 mod follow;
 mod left_open;
 mod link;
