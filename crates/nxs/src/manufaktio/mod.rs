@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use nexus_flow_facade::KEYCHAIN_ADVICE;
 
+pub mod agents;
 pub mod backend;
 pub mod broker;
 pub mod connect;

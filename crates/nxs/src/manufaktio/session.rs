@@ -75,6 +75,10 @@ pub enum SignInFile {
         /// sign-ins were bound.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dpop_jkt: Option<String>,
+        /// The grant of pm's the code was asked under, for a role session (RFC 0011, "Role
+        /// sessions sign in on pm's grant"); `None` for a code the person confirms.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pm_grant: Option<String>,
     },
     /// The tokens of a sign-in.
     SignedIn {
@@ -90,6 +94,10 @@ pub enum SignInFile {
         /// When the person confirmed the sign-in; `None` before sign-ins were bound.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         confirmed_at: Option<u64>,
+        /// The grant of pm's the sign-in came from, which ends it when it ends; `None` for a
+        /// sign-in the person confirmed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pm_grant: Option<String>,
     },
 }
 
@@ -250,6 +258,7 @@ impl SessionSignIn {
             access_expires_at,
             dpop_jkt,
             confirmed_at,
+            pm_grant,
         }) = self.read().map_err(io)?
         else {
             return Err(required());
@@ -285,11 +294,14 @@ impl SessionSignIn {
             &refresh_token,
             proof.as_deref(),
         )
-        .map_err(|e| match e {
-            BrokerError::Refused(why) => {
+        .map_err(|e| match (e, &pm_grant) {
+            (BrokerError::Refused(why), Some(_)) => CallError::SignInRequired(format!(
+                "the broker refused the sign-in ({why}): it came from pm's grant, which may have ended; ask pm for its grant id (nxs sign-in --grant) and run nxs sign-in --device --grant <id>, which pm confirms"
+            )),
+            (BrokerError::Refused(why), None) => {
                 CallError::SignInRequired(format!("the broker refused the sign-in ({why})"))
             }
-            other => CallError::Unavailable(other.to_string()),
+            (other, _) => CallError::Unavailable(other.to_string()),
         })?;
         let bound = dpop_jkt.is_some();
         let renewed = SignInFile::SignedIn {
@@ -299,6 +311,7 @@ impl SessionSignIn {
             access_expires_at: now + tokens.expires_in.unwrap_or(ACCESS_LIFETIME),
             dpop_jkt,
             confirmed_at,
+            pm_grant,
         };
         self.store(&renewed).map_err(io)?;
         if let (true, Some(confirmed_at)) = (bound, confirmed_at) {
