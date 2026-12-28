@@ -222,7 +222,7 @@ fn not_added_coordination() -> Status {
     synced
 }
 
-const HINT: &str = "this member is not in the coordination space, so nxs did not wait for it: ask a person's device that is an admin there to add it";
+const HINT: &str = "this member is not in the coordination space, so nxs did not wait for it: a person's device that is an admin there adds it with `nxs member add <invitation> --role <role>`, pm with the invitation `nxs session invitation` prints";
 
 #[test]
 fn the_json_names_a_space_the_member_is_not_in_with_its_code_and_a_hint() {
