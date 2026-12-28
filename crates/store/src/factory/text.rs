@@ -69,6 +69,7 @@ fn valid_role(name: &str) -> bool {
 /// A text as it stands: its object and its Markdown.
 #[derive(Debug, Clone)]
 pub(crate) struct Text {
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(crate) object: Object,
     pub(crate) markdown: String,
 }

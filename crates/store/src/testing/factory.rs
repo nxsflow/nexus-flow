@@ -302,3 +302,28 @@ pub async fn write_proposal(
         .await
         .expect("the proposal is written");
 }
+
+/// Writes `markdown` as the text of the part or GENESIS `target` into the factory space of the
+/// repository at `repo`, with its change record at `at`, as [`write_text`] does: for the tests
+/// above the seam, which open no space themselves.
+pub async fn write_rule(
+    repo: &std::path::Path,
+    data: &crate::data_dir::DataDir,
+    keys: crate::open::DeviceKeys,
+    target: &str,
+    markdown: &str,
+    at: &str,
+) {
+    let opened = crate::opened::repository(repo, data, keys.clone())
+        .await
+        .expect("the repository opens");
+    let factory = crate::factory::record::read(&opened)
+        .await
+        .expect("the record reads")
+        .expect("the repository space names its factory space");
+    drop(opened);
+    let opened = crate::opened::space(factory, None, data, keys)
+        .await
+        .expect("the factory space opens");
+    write_text(&opened, &factory, target, markdown, at).await;
+}

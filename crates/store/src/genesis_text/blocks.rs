@@ -210,6 +210,7 @@ pub(crate) fn anchored(
 
 /// The anchored edit that turns the body read into `markdown`, block by block; `None` when the
 /// two have the same blocks.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn rewrite(
     reading: &nocentraldb::RichTextReading,
     markdown: &str,

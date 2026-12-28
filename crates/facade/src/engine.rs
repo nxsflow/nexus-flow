@@ -75,6 +75,7 @@ use nexus_flow_store::decisions::{
 use nexus_flow_store::device::{Admission, RelayUrl, SettingsError, SignIn};
 use nexus_flow_store::device_join::DeviceJoinError;
 use nexus_flow_store::factory;
+use nexus_flow_store::factory::read::ReadError;
 use nexus_flow_store::genesis_text::{self, GenesisTextError};
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
@@ -158,6 +159,8 @@ pub enum Error {
     Status(StatusError),
     /// GENESIS could not be read from the repository space or written into it.
     GenesisText(GenesisTextError),
+    /// A rule could not be read from the repository's factory space (RFC 0013).
+    Factory(ReadError),
     /// A session could not be ended: the engine is the device's, or its member's writes would be
     /// lost.
     SessionEnd(SessionError),
@@ -207,6 +210,7 @@ impl fmt::Display for Error {
             Error::Request(e) => e.fmt(f),
             Error::Status(e) => e.fmt(f),
             Error::GenesisText(e) => e.fmt(f),
+            Error::Factory(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::Merge(e) => e.fmt(f),
@@ -339,6 +343,12 @@ impl From<GoalError> for Error {
 impl From<RequestError> for Error {
     fn from(e: RequestError) -> Self {
         Error::Request(e)
+    }
+}
+
+impl From<ReadError> for Error {
+    fn from(e: ReadError) -> Self {
+        Error::Factory(e)
     }
 }
 
