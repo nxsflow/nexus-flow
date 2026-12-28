@@ -77,6 +77,19 @@ pub struct SyncStatus {
     /// "When it is written"): `None` when it did not run, such as for a status read from the local
     /// database alone, and an error when it failed, which fails no sync.
     pub genesis: Option<Result<Copied, GenesisTextError>>,
+    /// The spaces `nexus-flow.toml` names beside the repository space that this member was never
+    /// added to, such as the coordination space for a pm paired before it existed (NXS-652): the
+    /// sync does not wait for them. Empty when there is none.
+    pub not_added: Vec<SpaceNotAdded>,
+}
+
+/// A space `nexus-flow.toml` names, beside the repository space, that this member is not a
+/// member of: the relay's `welcome` on a fresh connection did not name it (NXS-652).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceNotAdded {
+    pub space: SpaceId,
+    /// Its kind as the store names it, such as `coordination`.
+    pub kind: &'static str,
 }
 
 /// Changes of one space that the relay refused, by the relay's code. They stay on this device
@@ -658,6 +671,7 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
         synced_at: settings.synced_at,
         refused: refused(opened),
         genesis: None,
+        not_added: Vec::new(),
     })
 }
 
