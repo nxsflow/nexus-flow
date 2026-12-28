@@ -151,6 +151,7 @@ pub async fn edit(opened: &Opened, edit: Edit) -> Result<Changed, ProposalError>
         prime_block::parse(&edit.target, &markdown)
             .map_err(|e| ProposalError::InvalidPrime { message: e.message })?;
     }
+    proposal::no_html(&target, &markdown)?;
     let (repository, space) = proposal::repository(opened)?;
     let (_, kind) = proposal::me(space).await?;
     needs_a_person(kind)?;

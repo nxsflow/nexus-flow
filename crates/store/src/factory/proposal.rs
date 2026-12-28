@@ -167,6 +167,7 @@ pub async fn propose(opened: &Opened, new: NewProposal) -> Result<Proposal, Prop
                 prime_block::parse(&new.target, &body)
                     .map_err(|e| ProposalError::InvalidPrime { message: e.message })?;
             }
+            no_html(target, &body)?;
             body
         }
     };
@@ -315,6 +316,17 @@ pub async fn withdraw(opened: &Opened, key: &str) -> Result<Proposal, ProposalEr
 
 /// Whether a member of `kind` may accept or decline a proposal, or edit a rule directly: a
 /// person's device only. NoCentralDB refuses an agent's write into the factory space as well; this
+/// Refuses a text of `target` that holds HTML with the first line that holds it.
+pub(crate) fn no_html(target: &Target, markdown: &str) -> Result<(), ProposalError> {
+    match text::html_line_of(target, markdown) {
+        Some(line) => Err(ProposalError::HasHtml {
+            target: target.to_string(),
+            line,
+        }),
+        None => Ok(()),
+    }
+}
+
 /// refuses it first, with a clear code (RFC 0013, "Who may do what with `nxs`").
 pub fn needs_a_person(kind: MemberKind) -> Result<(), ProposalError> {
     match kind {
@@ -485,6 +497,9 @@ pub enum ProposalError {
     /// The proposal and a change since its base both change these blocks of the text as it
     /// stands, each named by its first line; or the text it was written against is gone.
     Conflict { key: String, blocks: Vec<String> },
+    /// The text holds HTML, which no factory text may hold (NOC-588); `line` is the first line
+    /// that holds it, counted from 1.
+    HasHtml { target: String, line: usize },
     /// The role is retired: a shipped default is never written over it.
     RoleRetired { name: String },
     /// The space written into holds no proposals.
@@ -514,6 +529,7 @@ impl ProposalError {
             ProposalError::NeedsAPerson { .. } => "factory_change_needs_a_person",
             ProposalError::Conflict { .. } => "conflict",
             ProposalError::RoleRetired { .. } => "role_retired",
+            ProposalError::HasHtml { .. } => "factory_text_has_html",
             ProposalError::WrongSpace(e) => e.code().unwrap_or("validation"),
             ProposalError::Database { .. } => "io",
         }
@@ -557,6 +573,10 @@ impl fmt::Display for ProposalError {
             ProposalError::RoleRetired { name } => write!(
                 f,
                 "the role {name} is retired; a shipped default is not written over it"
+            ),
+            ProposalError::HasHtml { target, line } => write!(
+                f,
+                "the text of {target} holds HTML at line {line}; a factory text holds none, so write it as plain Markdown"
             ),
             ProposalError::WrongSpace(e) => e.fmt(f),
             ProposalError::Database { message } => f.write_str(message),
