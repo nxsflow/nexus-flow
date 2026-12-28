@@ -59,11 +59,12 @@ pub struct SignInArgs {
     /// a role session: ask for a code under pm's grant <id>, which pm confirms.
     #[arg(long, value_name = "id", num_args = 0..=1, conflicts_with = "wait")]
     grant: Option<Option<String>>,
-    /// As pm: confirm the code a role session printed for its sign-in under pm's grant.
+    /// As pm: confirm the code a role session printed for its sign-in under pm's grant. Add the
+    /// session first with nxs member add, then confirm with --member <member id>.
     #[arg(long, value_name = "user_code", conflicts_with_all = ["device", "grant", "stage"])]
     confirm: Option<String>,
-    /// With --confirm: the role session's member id, for which pm keeps the session grant, so
-    /// nxs member remove revokes it.
+    /// With --confirm: the role session's member id, as nxs member add printed it, for which pm
+    /// keeps the session grant, so nxs member remove revokes it.
     #[arg(long, value_name = "member", requires = "confirm")]
     member: Option<String>,
 }
