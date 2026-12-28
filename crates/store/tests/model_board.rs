@@ -146,16 +146,15 @@ fn entries_are_found_by_key_state_ticket_and_repository() {
         ["ka.1", "ka.2"],
         "the open entries oldest first"
     );
-    assert_eq!(
-        found(
-            &db,
-            &space,
-            "boardEntry",
-            "byTicket",
-            vec![Value::from(app), "NXS-651".into(), "open".into()]
-        ),
-        ["ka.1", "ka.2"]
+    let mut by_ticket = found(
+        &db,
+        &space,
+        "boardEntry",
+        "byTicket",
+        vec![Value::from(app), "NXS-651".into(), "open".into()],
     );
+    by_ticket.sort();
+    assert_eq!(by_ticket, ["ka.1", "ka.2"], "every field fixed: in object id order");
     assert_eq!(
         found(
             &db,

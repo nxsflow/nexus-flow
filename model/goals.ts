@@ -40,6 +40,9 @@ export const goals = {
       createdBy: nc.string(),
       // The member id of the member that set the status and the rank.
       statusBy: nc.string(),
+      // The date the goal is to be reached by, `YYYY-MM-DD`, a calendar day without a time zone;
+      // unset for none (RFC 0014, "A goal's target date").
+      targetDate: nc.string(),
     },
     {
       indexes: {
