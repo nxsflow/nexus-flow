@@ -50,3 +50,25 @@ fn usage_returns_each_modules_text_as_its_rfc_writes_it_without_a_database() {
         assert_eq!(module.text, rfc_text(rfc), "the text of {name}, RFC {rfc}");
     }
 }
+
+#[test]
+fn the_frame_tells_pm_to_show_the_challenged_words_at_once_and_only_to_that_person() {
+    // NXS-649: a session that joins through manufakt.io's page showed the two words only when the
+    // person asked for them.
+    let frame = Engine::usage()
+        .iter()
+        .find(|m| m.module == "nxs")
+        .expect("the frame's text")
+        .text;
+
+    let line = frame
+        .lines()
+        .find(|l| l.contains("challenged"))
+        .unwrap_or_else(|| panic!("a line on the challenged event: {frame}"));
+    assert!(line.contains("nxs session request-pairing"), "{line}");
+    assert!(line.contains("at once, unasked"), "{line}");
+    assert!(
+        line.contains("only to the person you are talking with"),
+        "{line}"
+    );
+}
