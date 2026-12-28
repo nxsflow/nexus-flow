@@ -164,3 +164,17 @@ fn the_roles_point_at_the_files_a_session_reads_first() {
     assert!(template("roles/pm.md").contains("factory/status-note.md"));
     assert!(template("roles/pm.md").contains("factory/merge-gate/prompt.md"));
 }
+
+#[test]
+fn pms_role_tells_it_to_show_the_challenged_words_at_once_and_only_to_that_person() {
+    // NXS-649: pm joined through manufakt.io's page showed the two words only when asked.
+    let pm = template("roles/pm.md");
+
+    let passage = pm
+        .split("\n\n")
+        .find(|p| p.contains("`challenged`"))
+        .unwrap_or_else(|| panic!("a passage on the challenged event"));
+    assert!(passage.contains("nxs session request-pairing"), "{passage}");
+    assert!(passage.contains("at once, unasked"), "{passage}");
+    assert!(passage.contains("only to the person"), "{passage}");
+}
