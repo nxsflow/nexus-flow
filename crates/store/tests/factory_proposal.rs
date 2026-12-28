@@ -51,7 +51,7 @@ impl Repo {
                 o,
                 f,
                 "coder",
-                "prime:\n  factory: full\n",
+                "prime:\n  genesis: full\n",
                 "# Role: coder\n",
                 "2026-12-28T10:00:00Z",
             ));
@@ -199,7 +199,7 @@ fn a_role_is_proposed_new_changed_or_retired() {
         &opened,
         new(
             "role:reviewer",
-            "---\nprime:\n  factory: full\n---\n\n# Role: reviewer\n",
+            "---\nprime:\n  genesis: full\n---\n\n# Role: reviewer\n",
         ),
     ))
     .unwrap();
@@ -209,13 +209,13 @@ fn a_role_is_proposed_new_changed_or_retired() {
         &opened,
         new(
             "role:coder",
-            "---\nprime:\n  factory: full\n---\n\n# Role: coder\n\nMore.\n",
+            "---\nprime:\n  genesis: full\n---\n\n# Role: coder\n\nMore.\n",
         ),
     ))
     .unwrap();
     assert_eq!(
         changed.base_version.as_deref(),
-        Some(version::of_role("prime:\n  factory: full\n", "# Role: coder\n").as_str())
+        Some(version::of_role("prime:\n  genesis: full\n", "# Role: coder\n").as_str())
     );
 
     let retired = block_on(proposal::propose(&opened, new("retire-role:coder", ""))).unwrap();
@@ -235,7 +235,7 @@ fn a_proposal_that_no_rule_could_take_is_refused() {
         ("retire-role:nobody", "", "factory_part_missing"),
         (
             "role:reviewer",
-            "---\nprime:\n  factory: everything\n---\n\n# Role: reviewer\n",
+            "---\nprime:\n  genesis: everything\n---\n\n# Role: reviewer\n",
             "invalid_prime_block",
         ),
         ("config", "", "factory_proposal_empty"),

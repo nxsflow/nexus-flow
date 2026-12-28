@@ -12,6 +12,7 @@ use nocentraldb::{Object, RichText, Space, Value};
 use super::guard::{PARTS, TEXT};
 use super::version;
 use crate::genesis_text::mark::out_of_space;
+use crate::members::role_file::is_frame_role;
 use crate::opened::Opened;
 
 /// The collection of a factory space's roles.
@@ -58,10 +59,12 @@ impl fmt::Display for Target {
     }
 }
 
-/// Whether `name` is a role's name, `^[a-z][a-z0-9-]{0,62}$` (RFC 0006).
-fn valid_role(name: &str) -> bool {
+/// Whether `name` is a role's name, `^[a-z][a-z0-9-]{0,62}$` (RFC 0006), and no role of the
+/// frame (RFC 0013, "The factory texts").
+pub(crate) fn valid_role(name: &str) -> bool {
     let mut chars = name.chars();
-    matches!(chars.next(), Some('a'..='z'))
+    !is_frame_role(name)
+        && matches!(chars.next(), Some('a'..='z'))
         && name.len() <= 63
         && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-'))
 }
@@ -169,7 +172,7 @@ fn markdown(target: &Target, object: &Object) -> Result<String, nocentraldb::Err
 
 /// `markdown` as a file holds it: LF line endings, and one newline at the end unless it is empty.
 /// NoCentralDB renders a body without the newline after its last block.
-fn file_form(markdown: &str) -> String {
+pub(crate) fn file_form(markdown: &str) -> String {
     let markdown = markdown.replace("\r\n", "\n");
     let trimmed = markdown.trim_end_matches('\n');
     if trimmed.is_empty() {
