@@ -107,7 +107,7 @@ say "1/6 The release"
 case "$version" in
 alpha | beta)
 	tag="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" |
-		jq -r --arg kind "-$version." '[.[] | select(.tag_name | contains($kind))][0].tag_name')"
+		jq -r --arg kind "-$version." '[.[] | select(.tag_name | contains($kind))] | sort_by(.published_at) | last | .tag_name')"
 	[ -n "$tag" ] && [ "$tag" != "null" ] || die "no $version release found in $REPO"
 	;;
 *) tag="$version" ;;
