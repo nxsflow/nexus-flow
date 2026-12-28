@@ -564,6 +564,7 @@ fn coordination_kind(e: &CoordinationError) -> Kind {
         CoordinationError::NotFound { .. } => Kind::NotFound,
         CoordinationError::Ambiguous { .. } => Kind::RepositoryNameAmbiguous,
         CoordinationError::Database { .. } => Kind::Io,
+        CoordinationError::DefaultNeedsAPerson => Kind::Board("default_needs_a_person"),
         CoordinationError::Write(_)
         | CoordinationError::NoCheckout
         | CoordinationError::NotJoined

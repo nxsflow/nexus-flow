@@ -17,7 +17,7 @@ pub enum BoardError {
     ChangeNeedsAPerson { action: BoardAction },
     /// Only the posting side takes this action on the entry (`board_not_your_entry`).
     NotYourEntry { action: BoardAction },
-    /// A role session reads the board and never writes it (`board_read_only`).
+    /// A role session neither reads nor writes the board until its copies exist (`board_read_only`).
     ReadOnly,
     /// A ticket `nxs` cannot resolve needs `--goal` or `--no-goal` (`goal_required`).
     GoalRequired,

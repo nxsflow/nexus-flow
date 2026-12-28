@@ -90,22 +90,58 @@ pub async fn ensure(opened: &mut Opened) -> Result<Option<Coordination>, Coordin
     }
     let folder = match name::from_origin(root.path()) {
         Ok(_) => None,
-        Err(_) => {
-            let folder = root
-                .path()
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .ok_or(CoordinationError::NoName)?;
-            Some(name::check(&folder)?)
-        }
+        Err(_) => Some(folder_name(&root)?),
     };
+    find_or_create_and_join(opened, folder.as_deref())
+        .await
+        .map(Some)
+}
+
+/// Joins the checkout's repository to the account's default coordination, which it creates when
+/// the database holds none, as `nxs space join-coordination --default` does: under `name`, else
+/// the name of the git remote `origin`, else the folder's. Only a person's device may: a session's
+/// or an agent's database is refused with [`CoordinationError::DefaultNeedsAPerson`]. Joining
+/// again writes nothing; a `nexus-flow.toml` that names another coordination is refused, as a
+/// join refuses it.
+pub async fn join(
+    opened: &mut Opened,
+    name: Option<&str>,
+) -> Result<Coordination, CoordinationError> {
+    if opened.session().is_some() || opened.device_keys().is_none() || !device(opened).await? {
+        return Err(CoordinationError::DefaultNeedsAPerson);
+    }
+    let checkout = opened.checkout().ok_or(CoordinationError::NoCheckout)?;
+    let root = RepoRoot::find(&checkout.path).map_err(JoinError::Root)?;
+    let name = match name {
+        Some(name) => Some(name.to_owned()),
+        None => match name::from_origin(root.path()) {
+            Ok(_) => None,
+            Err(_) => Some(folder_name(&root)?),
+        },
+    };
+    find_or_create_and_join(opened, name.as_deref()).await
+}
+
+/// The folder's name, as a repository name.
+fn folder_name(root: &RepoRoot) -> Result<String, CoordinationError> {
+    let folder = root
+        .path()
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or(CoordinationError::NoName)?;
+    name::check(&folder)
+}
+
+/// Finds the default, or creates it, and joins the checkout's repository to it under `name`.
+async fn find_or_create_and_join(
+    opened: &mut Opened,
+    name: Option<&str>,
+) -> Result<Coordination, CoordinationError> {
     let default = match find(opened).await? {
         Some(default) => default,
         None => create(opened).await?,
     };
-    requests::join(opened, default, folder.as_deref())
-        .await
-        .map(Some)
+    requests::join(opened, default, name).await
 }
 
 /// Whether the database runs as a person's device in the spaces it holds; an agent's database does
