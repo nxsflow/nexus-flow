@@ -2,8 +2,11 @@
 //! the shipped defaults") installs the factory's shipped defaults through the seam's
 //! `Engine::factory_install`, and prints each shipped file's state and the factory's paths no
 //! CODEOWNERS rule covers; it opens no database, so it needs no key store (NXS-300). `list`,
-//! `show` and `history` read the factory space ([`factory_read`]).
+//! `show` and `history` read the factory space ([`factory_read`]); `propose`, `proposals`,
+//! `proposal`, `decline` and `withdraw` handle the proposals to change a rule
+//! ([`factory_proposal`]).
 
+use std::io::Read;
 use std::path::Path;
 
 use clap::{Args, Subcommand};
@@ -11,8 +14,8 @@ use nexus_flow_facade::install::factory::Report;
 use nexus_flow_facade::{DataDirError, Engine, Options};
 use serde::Serialize;
 
-use crate::cmd::factory_read;
 use crate::cmd::init::checklist::{self, Row};
+use crate::cmd::{factory_proposal, factory_read};
 use crate::error::CliError;
 use crate::output::{Format, Render, Style};
 use crate::Outcome;
@@ -28,6 +31,16 @@ pub enum FactoryCommand {
     Show(factory_read::ShowArgs),
     /// Print the changes of one part, newest first.
     History(factory_read::HistoryArgs),
+    /// Propose a change to a rule, for a person to accept.
+    Propose(factory_proposal::ProposeArgs),
+    /// List the proposals, oldest first.
+    Proposals(factory_proposal::ProposalsArgs),
+    /// Print one proposal, with its diff against the text as it stands.
+    Proposal(factory_proposal::KeyArgs),
+    /// Decline an open proposal, with the reason; a person's device only.
+    Decline(factory_proposal::DeclineArgs),
+    /// Withdraw an open proposal you made.
+    Withdraw(factory_proposal::KeyArgs),
 }
 
 /// The flags of `nxs factory install`.
@@ -65,6 +78,7 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: FactoryCommand,
     format: Format,
+    stdin: &mut dyn Read,
 ) -> Outcome {
     let printed = match command {
         FactoryCommand::Install(args) => Engine::factory_install(dir, args.update)
@@ -76,6 +90,21 @@ pub fn run(
         }
         FactoryCommand::History(args) => {
             factory_read::history(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Propose(args) => {
+            factory_proposal::propose(dir, options, args, stdin).map(|r| format.render(&r))
+        }
+        FactoryCommand::Proposals(args) => {
+            factory_proposal::proposals(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Proposal(args) => {
+            factory_proposal::proposal(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Decline(args) => {
+            factory_proposal::decline(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Withdraw(args) => {
+            factory_proposal::withdraw(dir, options, args).map(|r| format.render(&r))
         }
     };
     match printed {
