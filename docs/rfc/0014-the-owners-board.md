@@ -1,6 +1,6 @@
 # RFC 0014: The owner's board
 
-Status: Draft
+Status: Decided (2026-12-28)
 
 This RFC designs how `nxs` does by rule what the coordinator session does today by judgement, following the owner's decision of 2026-12-23 that there is no coordinator any more (RFC 0013, "The coordinator's duties go to `nxs`"), and the owner's board of 2026-12-17 (NXS-569). It covers the board's entries and their replies in the coordination space, the board for repositories in no group, who may read and write what, the `nxs needs-owner` commands, how a pm learns of the owner's answer without polling, the browser package's reads and writes, and the rules that decide whether an entry is shown: the goals' order, one code PR at a time per repository, the expedite lane, and the checks on head, CI and conflicts. Once it is decided, coding tickets can build the board in three steps manufakt.io can use one after the other, and the factory can switch from the coordinator to the board.
 
@@ -469,3 +469,4 @@ The owner answered the ten open questions on 2026-12-28 in NXS-610: question 1 i
 - 2026-12-28: the owner's answers to the ten open questions written into the text and under "Decisions" (NXS-610): questions 2 to 10 as recommended; question 1, a pm marks its own `pr` and `ticket` entries done, and every entry has a link for a needs-owner ticket, in #607.
 - 2026-12-28: a goal's target date (`targetDate` on `goalsGoal`, `--target-date`, `Goal.targetDate`), read from the board's first step, for manufakt.io's goal dates, in #607.
 - 2026-12-28: the owner's review (NXS-610): the account's default coordination for repositories in no group; role sessions read the board through copies; no stack, and the head taken from the forge and confirmed by pm; references with snapshots of the ticket and the goal; no working windows or reminders; the commands renamed `nxs needs-owner`, in #607.
+- 2026-12-28: decided by the owner, who merged #607.
