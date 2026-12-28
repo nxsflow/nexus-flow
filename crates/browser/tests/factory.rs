@@ -268,3 +268,29 @@ fn a_space_without_a_factory_space_reads_empty_and_factory_spaces_are_listed_by_
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn a_space_the_database_does_not_hold_reads_empty() {
+    let mut repo = Repo::new("factory-unheld");
+    let unheld: SpaceId = "00112233445566778899aabbccddeeff".parse().unwrap();
+
+    assert!(block_on(factory_parts(&mut repo.engine, unheld))
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        json_of(&block_on(factory_part(&mut repo.engine, unheld, "config", None)).unwrap()),
+        Value::Null
+    );
+    assert!(
+        block_on(factory_history(&mut repo.engine, unheld, "config"))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(block_on(factory_proposals(&mut repo.engine, unheld, None))
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        json_of(&block_on(factory_proposal(&mut repo.engine, unheld, "ka.1")).unwrap()),
+        Value::Null
+    );
+}
