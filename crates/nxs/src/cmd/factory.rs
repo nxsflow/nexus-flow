@@ -1,24 +1,46 @@
-//! `nxs factory install [--update]` (RFC 0006, "Installing the shipped defaults"): installs the
-//! factory's shipped defaults through the seam's `Engine::factory_install`, and prints each
-//! shipped file's state and the factory's paths no CODEOWNERS rule covers. It opens no database,
-//! so it needs no key store (NXS-300).
+//! `nxs factory` (RFC 0013, "Commands and the seam"). `install [--update]` (RFC 0006, "Installing
+//! the shipped defaults") installs the factory's shipped defaults through the seam's
+//! `Engine::factory_install`, and prints each shipped file's state and the factory's paths no
+//! CODEOWNERS rule covers; it opens no database, so it needs no key store (NXS-300). `list`,
+//! `show` and `history` read the factory space ([`factory_read`]); `propose`, `proposals`,
+//! `proposal`, `decline` and `withdraw` handle the proposals to change a rule
+//! ([`factory_proposal`]).
 
+use std::io::Read;
 use std::path::Path;
 
 use clap::{Args, Subcommand};
 use nexus_flow_facade::install::factory::Report;
-use nexus_flow_facade::Engine;
+use nexus_flow_facade::{DataDirError, Engine, Options};
 use serde::Serialize;
 
 use crate::cmd::init::checklist::{self, Row};
+use crate::cmd::{factory_proposal, factory_read};
 use crate::error::CliError;
-use crate::output::{Render, Style};
+use crate::output::{Format, Render, Style};
+use crate::Outcome;
 
 /// The subcommands of `nxs factory`.
 #[derive(Debug, Subcommand)]
 pub enum FactoryCommand {
     /// Write the factory's shipped defaults that are missing under factory/, and report CODEOWNERS gaps.
     Install(InstallArgs),
+    /// Print every part of the factory space, with its version, last change and open proposal.
+    List,
+    /// Print one text of the factory space, or an earlier version with --at.
+    Show(factory_read::ShowArgs),
+    /// Print the changes of one part, newest first.
+    History(factory_read::HistoryArgs),
+    /// Propose a change to a rule, for a person to accept.
+    Propose(factory_proposal::ProposeArgs),
+    /// List the proposals, oldest first.
+    Proposals(factory_proposal::ProposalsArgs),
+    /// Print one proposal, with its diff against the text as it stands.
+    Proposal(factory_proposal::KeyArgs),
+    /// Decline an open proposal, with the reason; a person's device only.
+    Decline(factory_proposal::DeclineArgs),
+    /// Withdraw an open proposal you made.
+    Withdraw(factory_proposal::KeyArgs),
 }
 
 /// The flags of `nxs factory install`.
@@ -50,10 +72,49 @@ struct Codeowners {
     uncovered: Vec<String>,
 }
 
-/// Runs `nxs factory <command>` in `dir`.
-pub fn run(dir: &Path, command: FactoryCommand) -> Result<Install, CliError> {
-    let FactoryCommand::Install(args) = command;
-    Ok(Engine::factory_install(dir, args.update)?.into())
+/// Runs `nxs factory <command>` in `dir` and returns what it prints.
+pub fn run(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    command: FactoryCommand,
+    format: Format,
+    stdin: &mut dyn Read,
+) -> Outcome {
+    let printed = match command {
+        FactoryCommand::Install(args) => Engine::factory_install(dir, args.update)
+            .map_err(CliError::from)
+            .map(|r| format.render(&Install::from(r))),
+        FactoryCommand::List => factory_read::list(dir, options).map(|r| format.render(&r)),
+        FactoryCommand::Show(args) => {
+            factory_read::show(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::History(args) => {
+            factory_read::history(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Propose(args) => {
+            factory_proposal::propose(dir, options, args, stdin).map(|r| format.render(&r))
+        }
+        FactoryCommand::Proposals(args) => {
+            factory_proposal::proposals(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Proposal(args) => {
+            factory_proposal::proposal(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Decline(args) => {
+            factory_proposal::decline(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Withdraw(args) => {
+            factory_proposal::withdraw(dir, options, args).map(|r| format.render(&r))
+        }
+    };
+    match printed {
+        Ok(stdout) => Outcome {
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+            code: 0,
+        },
+        Err(e) => e.outcome(format),
+    }
 }
 
 impl From<Report> for Install {

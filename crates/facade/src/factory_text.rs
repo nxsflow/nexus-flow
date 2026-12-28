@@ -1,0 +1,63 @@
+//! A repository's rules and the proposals to change them on the seam (RFC 0013, "Commands and the
+//! seam"): each method the counterpart of its `nxs factory` command. Each read takes the factory space from the open
+//! engine's repository space and its `spaceFactory` record, from the local copy, so an engine
+//! without a checkout, such as a browser's, reads the same as `nxs`. A later read of another
+//! space's factory, such as a coordination's, comes as a method of its own beside these.
+
+use nexus_flow_store::factory::proposal::{
+    self, NewProposal, Proposal, ProposalDetail, ProposalStatus,
+};
+use nexus_flow_store::factory::read::{self, History, Part, Shown};
+
+use crate::engine::{Engine, Error};
+
+impl Engine {
+    /// Every part of the repository's factory space that holds a text, with its version, its last
+    /// change and the proposal open for it: `nxs factory list`.
+    pub async fn factory_parts(&self) -> Result<Vec<Part>, Error> {
+        Ok(read::parts(&self.opened).await?)
+    }
+
+    /// The text of `target` as it stands, or at the version `at`, rebuilt from its history:
+    /// `nxs factory show`. A database that is no member of the factory space, such as a role
+    /// session's, fails with `factory_space_not_held`.
+    pub async fn factory_part(&self, target: &str, at: Option<&str>) -> Result<Shown, Error> {
+        Ok(read::part(&self.opened, target, at).await?)
+    }
+
+    /// The changes of `target`, newest first, with their gaps: `nxs factory history`.
+    pub async fn factory_history(&self, target: &str) -> Result<History, Error> {
+        Ok(read::history(&self.opened, target).await?)
+    }
+
+    /// Writes a proposal open into the repository space, against the version of its target as it
+    /// stands: `nxs factory propose`. Every writer of the repository space may propose.
+    pub async fn factory_propose(&self, new: NewProposal) -> Result<Proposal, Error> {
+        Ok(proposal::propose(&self.opened, new).await?)
+    }
+
+    /// The repository space's proposals, oldest first; with `status`, only those in it:
+    /// `nxs factory proposals`.
+    pub async fn factory_proposals(
+        &self,
+        status: Option<ProposalStatus>,
+    ) -> Result<Vec<Proposal>, Error> {
+        Ok(proposal::proposals(&self.opened, status).await?)
+    }
+
+    /// The proposal `key`, with its diff against the text as it stands: `nxs factory proposal`.
+    pub async fn factory_proposal(&self, key: &str) -> Result<ProposalDetail, Error> {
+        Ok(proposal::proposal(&self.opened, key).await?)
+    }
+
+    /// Declines the open proposal `key` with the reason `why`, on a person's device only:
+    /// `nxs factory decline`.
+    pub async fn factory_decline(&self, key: &str, why: &str) -> Result<Proposal, Error> {
+        Ok(proposal::decline(&self.opened, key, why).await?)
+    }
+
+    /// Withdraws the open proposal `key`, by the member that proposed it: `nxs factory withdraw`.
+    pub async fn factory_withdraw(&self, key: &str) -> Result<Proposal, Error> {
+        Ok(proposal::withdraw(&self.opened, key).await?)
+    }
+}

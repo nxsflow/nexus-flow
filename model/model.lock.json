@@ -236,11 +236,26 @@
         "why": { "rule": 1, "since": 20, "type": "ncdb/string" }
       },
       "indexes": {
+        "byCreatedAt": {
+          "equal": 0,
+          "fields": [{ "direction": "asc", "field": "createdAt" }],
+          "scope": "space",
+          "since": 22
+        },
         "byKey": {
           "equal": 1,
           "fields": [{ "direction": "asc", "field": "key" }],
           "scope": "space",
           "since": 20
+        },
+        "byStatus": {
+          "equal": 1,
+          "fields": [
+            { "direction": "asc", "field": "status" },
+            { "direction": "asc", "field": "createdAt" }
+          ],
+          "scope": "space",
+          "since": 22
         }
       },
       "since": 20
@@ -1302,9 +1317,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:f6f485b00718ac8c5a6396a7592af96560628599664777f22e0a22017d3eeba0",
+    "hash": "sha256:5304d07df9337fab9f0ef31d46e24a11117f08696fb4d34f66e7ad8dcd844eb7",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 21
+    "version": 22
   },
   "plugins": {}
 }
