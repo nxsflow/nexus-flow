@@ -1,9 +1,10 @@
 //! A repository's rules and the proposals to change them on the seam (RFC 0013, "Commands and the
-//! seam"): each method the counterpart of its `nxs factory` command. Each read takes the factory space from the open
-//! engine's repository space and its `spaceFactory` record, from the local copy, so an engine
-//! without a checkout, such as a browser's, reads the same as `nxs`. A later read of another
+//! seam"): each method the counterpart of its `nxs factory` command. Each read takes the factory
+//! space from the open engine's repository space and its `spaceFactory` record, from the local
+//! copy, so an engine without a checkout, such as a browser's, reads the same as `nxs`. A later read of another
 //! space's factory, such as a coordination's, comes as a method of its own beside these.
 
+use nexus_flow_store::factory::change::{self, Changed, Edit};
 use nexus_flow_store::factory::proposal::{
     self, NewProposal, Proposal, ProposalDetail, ProposalStatus,
 };
@@ -59,5 +60,16 @@ impl Engine {
     /// Withdraws the open proposal `key`, by the member that proposed it: `nxs factory withdraw`.
     pub async fn factory_withdraw(&self, key: &str) -> Result<Proposal, Error> {
         Ok(proposal::withdraw(&self.opened, key).await?)
+    }
+
+    /// Accepts the open proposal `key` on a person's device, merging it into its rule:
+    /// `nxs factory accept`.
+    pub async fn factory_accept(&self, key: &str) -> Result<Proposal, Error> {
+        Ok(change::accept(&self.opened, key).await?)
+    }
+
+    /// Writes a person's text into a rule directly: `nxs factory edit`.
+    pub async fn factory_edit(&self, edit: Edit) -> Result<Changed, Error> {
+        Ok(change::edit(&self.opened, edit).await?)
     }
 }

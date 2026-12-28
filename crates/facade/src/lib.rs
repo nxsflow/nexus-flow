@@ -76,6 +76,7 @@ pub use nexus_flow_store::device_join::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_store::device_join::{RelayRequest, RelayWait};
+pub use nexus_flow_store::factory::change::{Changed as FactoryChanged, Edit as FactoryEdit};
 pub use nexus_flow_store::factory::proposal::{
     NewProposal as NewFactoryProposal, Proposal as FactoryProposal,
     ProposalDetail as FactoryProposalDetail, ProposalError as FactoryProposalError,
