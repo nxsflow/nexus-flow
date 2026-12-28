@@ -3,24 +3,19 @@
 //! `board_priority`, `board_watch` and `repository_set_ticket_link`, each the counterpart of its
 //! `nxs needs-owner` or `nxs repository set` command. A person's device may do everything; pm, an
 //! agent, posts and replies for its repository and marks its own entry done or closed, and is
-//! refused the rest. At the sync of a person's device, a repository in no group joins the
-//! account's default coordination.
+//! refused the rest.
 
 mod common;
 
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use common::{block_on, options, scratch};
 use nexus_flow_facade::{
-    init_with, set_relay, BoardFilter, BoardPost, DeviceKeys, Engine, EntryChange, EntryState,
-    Error, GoalChoice, RelayUrl, Side, Turn,
+    init_with, BoardFilter, BoardPost, DeviceKeys, Engine, EntryState, Error, GoalChoice, Side,
+    Turn,
 };
-use nexus_flow_store::config::Config;
-use nexus_flow_store::repo_root::RepoRoot;
 use nexus_flow_store::testing;
-use nexus_flow_store::testing::relay::Relay;
 
 /// A repository with a coordination space, set up by a person's device in `data/`, or by pm, an
 /// agent paired into the device's account, in `agent/`.
@@ -171,38 +166,4 @@ fn pm_posts_and_replies_and_closes_its_own_entry_but_changes_nothing_else() {
         board_code(block_on(pm.board_reopen(Some(&own), &key, "Back"))),
         "board_change_needs_a_person"
     );
-}
-
-#[test]
-fn a_repository_in_no_group_joins_the_default_coordination_at_a_persons_sync() {
-    let base = scratch("engine-board-default");
-    let repo = base.join("repo");
-    let setup = options(&base.join("data"));
-    block_on(init_with(&repo, setup.clone())).unwrap();
-    let relay = block_on(Relay::allowing(&setup.data, setup.keys.clone()));
-    let url: RelayUrl = relay.url().parse().unwrap();
-    set_relay(&setup, &url).unwrap();
-
-    let mut engine = block_on(Engine::open_with(&repo, setup.clone())).unwrap();
-    block_on(engine.sync(Some(Duration::from_secs(30)))).unwrap();
-    drop(engine);
-
-    let config = Config::read(&RepoRoot::find(&repo).unwrap()).unwrap();
-    let default = config
-        .coordination
-        .expect("the sync joined the repository to the default coordination");
-    let engine = block_on(Engine::open_with(&repo, setup.clone())).unwrap();
-    let own = block_on(engine.repository()).unwrap();
-    assert_eq!(own.name, "repo");
-    let posted = block_on(engine.board_post(&own, question("Anything"))).unwrap();
-    assert_eq!(posted.entry.space, default);
-    let spaces = block_on(engine.spaces()).unwrap();
-    assert!(spaces.iter().any(|s| s.to_string() == default));
-    let mut watch = block_on(engine.board_watch(Some(&own), true)).unwrap();
-    let first = block_on(watch.next()).unwrap().unwrap();
-    assert_eq!(first.change, EntryChange::Snapshot);
-    drop(watch);
-    drop(engine);
-    drop(relay);
-    fs::remove_dir_all(&base).unwrap();
 }

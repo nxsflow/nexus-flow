@@ -67,6 +67,7 @@ use nexus_flow_merge_gate::decide::InputError;
 use nexus_flow_merge_gate::rules::GitError;
 #[cfg(not(target_arch = "wasm32"))]
 use nexus_flow_migrate::command::CommandError as MigrateError;
+use nexus_flow_store::board::BoardError;
 use nexus_flow_store::config::AccountWrite;
 use nexus_flow_store::data_dir::{DataDir, DataDirError};
 use nexus_flow_store::decisions::{
@@ -154,6 +155,8 @@ pub enum Error {
     Goal(GoalError),
     /// A request was refused, could not be written, or is not in the local copy.
     Request(RequestError),
+    /// A board entry was refused, could not be written, or is not in the local copy.
+    Board(BoardError),
     /// A status draft was refused, or could not be read.
     Status(StatusError),
     /// GENESIS could not be read from the repository space or written into it.
@@ -205,6 +208,7 @@ impl fmt::Display for Error {
             Error::Ticket(e) => e.fmt(f),
             Error::Goal(e) => e.fmt(f),
             Error::Request(e) => e.fmt(f),
+            Error::Board(e) => e.fmt(f),
             Error::Status(e) => e.fmt(f),
             Error::GenesisText(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
@@ -333,6 +337,12 @@ impl From<TicketError> for Error {
 impl From<GoalError> for Error {
     fn from(e: GoalError) -> Self {
         Error::Goal(e)
+    }
+}
+
+impl From<BoardError> for Error {
+    fn from(e: BoardError) -> Self {
+        Error::Board(e)
     }
 }
 
