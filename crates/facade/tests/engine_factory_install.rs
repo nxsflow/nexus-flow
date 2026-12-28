@@ -305,3 +305,22 @@ fn without_a_checkout_only_the_parts_are_installed() {
     assert_eq!(states(&report), all(State::Current));
     assert!(report.files.is_empty(), "no workflow without a checkout");
 }
+
+#[test]
+fn the_install_states_are_read_without_writing() {
+    // NXS-636: the browser shows each part's state; reading it writes nothing.
+    let (repo, _) = Repo::new("engine-install-states");
+    let engine = repo.engine();
+    edit(&engine, "role:coder", &earlier_coder());
+    edit(&engine, "config", "# Our config\n");
+
+    let read = block_on(engine.factory_install_states()).unwrap();
+
+    let state = |part: &str| read.iter().find(|p| p.part == part).unwrap().state;
+    assert_eq!(state("role:coder"), State::OlderDefault);
+    assert_eq!(state("config"), State::Team);
+    assert_eq!(state("factory"), State::Current);
+    assert_eq!(read.len(), PARTS.len());
+    let shown = block_on(engine.factory_part("role:coder", None)).unwrap();
+    assert_eq!(shown.markdown, earlier_coder(), "nothing was written");
+}
