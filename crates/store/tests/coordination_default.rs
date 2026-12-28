@@ -115,7 +115,7 @@ fn a_repository_in_a_named_coordination_or_already_in_the_default_is_left_alone(
     let named = group.repo("named");
     let coordination = {
         let mut opened = group.open(&named);
-        block_on(requests::create(&mut opened, None))
+        block_on(requests::create(&mut opened, Some("named")))
             .unwrap()
             .coordination
     };

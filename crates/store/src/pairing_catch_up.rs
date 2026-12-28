@@ -77,7 +77,7 @@ pub async fn caught_up(opened: &Opened, timeout: Duration) -> Result<(), CaughtU
 
 /// The spaces of `opened`'s database that are not caught up: those it is still joining, and those
 /// of nexus-flow's model it is a member of whose first sync is not complete or that are behind.
-async fn behind(opened: &Opened) -> Result<Vec<SpaceBehind>, InitError> {
+pub(crate) async fn behind(opened: &Opened) -> Result<Vec<SpaceBehind>, InitError> {
     let mut behind = Vec::new();
     for info in opened.db().spaces().list().await? {
         let space = SpaceId(info.id);

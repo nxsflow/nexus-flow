@@ -46,7 +46,7 @@ use crate::write::WriteError;
 mod coordination;
 mod error;
 mod link;
-mod name;
+pub(crate) mod name;
 mod read;
 pub(crate) mod repositories;
 pub(crate) mod side;
