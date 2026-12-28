@@ -11,7 +11,7 @@
 
 use nexus_flow_facade::{
     Engine, Error, FactoryChange as Change, FactoryPart as Part, FactoryProposal as Proposal,
-    FactoryProposalError, FactoryProposalStatus, FactoryReadError, Member, SpaceId,
+    FactoryProposalError, FactoryProposalStatus, FactoryReadError, KeyError, Member, SpaceId,
 };
 use serde::Serialize;
 
@@ -212,7 +212,9 @@ fn held<T>(read: Result<T, Error>) -> Result<Option<T>, Failure> {
         Err(Error::Factory(e)) => missing(e),
         Err(Error::FactoryProposal(e)) => match e {
             FactoryProposalError::Read(e) => missing(e),
-            FactoryProposalError::NotFound { .. } | FactoryProposalError::WrongSpace(_) => true,
+            FactoryProposalError::NotFound { .. }
+            | FactoryProposalError::WrongSpace(_)
+            | FactoryProposalError::Key(KeyError::NotHeld { .. }) => true,
             _ => false,
         },
         Err(_) => false,

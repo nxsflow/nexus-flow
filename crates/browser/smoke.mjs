@@ -119,6 +119,20 @@ assert.equal(await engine.recoveryCode(), null, "a confirmed code is forgotten")
 const board = await engine.tickets("00112233445566778899aabbccddeeff");
 assert.deepEqual(board, { projects: [], unassigned: [] }, "nothing before a sync");
 
+// The factory's reads (NXS-641) answer from what the database holds: nothing before a sync.
+const space = "00112233445566778899aabbccddeeff";
+assert.deepEqual(await engine.factoryParts(space), [], "no factory before a sync");
+assert.equal(await engine.factoryPart(space, "config"), null, "no part before a sync");
+assert.equal(await engine.factoryPart(space, "config", "0123456789abcdef"), null);
+assert.deepEqual(await engine.factoryHistory(space, "config"), []);
+assert.deepEqual(await engine.factoryProposals(space), []);
+assert.deepEqual(await engine.factoryProposals(space, "open"), []);
+assert.equal(await engine.factoryProposal(space, "ka.1"), null);
+const badTarget = await engine.factoryPart(space, "nonsense").then(() => null, (e) => e);
+assert.equal(badTarget?.kind, "invalid", `a target that names no part: ${badTarget?.kind}`);
+const badStatus = await engine.factoryProposals(space, "maybe").then(() => null, (e) => e);
+assert.equal(badStatus?.kind, "invalid", `a status that is none: ${badStatus?.kind}`);
+
 let calls = 0;
 const unsubscribe = engine.onChange(() => calls++);
 assert.equal(typeof unsubscribe, "function");
