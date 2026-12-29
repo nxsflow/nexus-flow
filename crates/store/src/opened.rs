@@ -130,6 +130,14 @@ impl Opened {
             .map(|&(_, kind)| kind)
     }
 
+    /// The open space `nexus-flow.toml` names as being of the kind `kind`, if it names one.
+    pub fn named_as(&self, kind: SpaceKind) -> Option<SpaceId> {
+        self.kinds
+            .iter()
+            .find(|&&(_, named)| named == kind)
+            .map(|&(id, _)| id)
+    }
+
     /// Whether `collection` may be written into the open space `id` (RFC 0001, "The model"):
     /// every write checks this first.
     pub fn check_write(&self, id: &SpaceId, collection: &str) -> Result<(), WrongSpace> {
