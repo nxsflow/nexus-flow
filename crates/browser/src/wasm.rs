@@ -36,7 +36,7 @@
 //! engine.boardDone(spaceId, key, comment?), boardReply(spaceId, key, body),
 //!   boardPriority(spaceId, key, priority, reason?), boardReopen(spaceId, key, reason),
 //!   boardClose(spaceId, key, reason): Promise<BoardEntry>
-//! engine.repositories(spaceId): Promise<{ name: string; left: boolean; ticketLink: string | null }[]>
+//! engine.repositories(spaceId): Promise<{ name: string; space: string; left: boolean; ticketLink: string | null }[]>
 //! engine.findRepositorySpaces({ host, org, repo }): Promise<{ own: FoundSpace[]; others: FoundSpace[] }>
 //! engine.createRepositorySpace({ host, org, repo }): Promise<HeldSpace>
 //! engine.close(): Promise<void>
@@ -828,6 +828,11 @@ export type HeldReason = "merged" | "not_checked" | "head_moved" | "checks_pendi
  */
 export interface Repository {
   name: string;
+  /**
+   * The repository's space id, as `nxs repository list` gives it: names can repeat across
+   * coordination spaces, the id does not.
+   */
+  space: string;
   left: boolean;
   /** The ticket link, with `{ticket}` where the ticket's key goes; null without one. */
   ticketLink: string | null;
@@ -1230,7 +1235,7 @@ impl BrowserEngine {
         self.write(space, key, BoardWrite::Close { reason })
     }
 
-    /// The repository records of the coordination space `spaceId`, each `{ name, left,
+    /// The repository records of the coordination space `spaceId`, each `{ name, space, left,
     /// ticketLink }`, as `nxs repository list`; none for a space that is no coordination space.
     #[wasm_bindgen(unchecked_return_type = "Promise<Repository[]>")]
     pub fn repositories(&self, space: String) -> Promise {

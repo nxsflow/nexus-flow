@@ -127,11 +127,13 @@ pub struct BoardItem {
     pub check: Option<Option<()>>,
 }
 
-/// A repository record of a coordination space, as `repositories(spaceId)` answers it.
+/// A repository record of a coordination space, as `repositories(spaceId)` answers it: the keys
+/// of `nxs repository list`, in its order, `space` the repository's space id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryItem {
     pub name: String,
+    pub space: String,
     pub left: bool,
     pub ticket_link: Option<String>,
 }
@@ -330,6 +332,7 @@ pub async fn repositories_of(
         .into_iter()
         .map(|r| RepositoryItem {
             name: r.name,
+            space: r.space,
             left: r.left,
             ticket_link: r.ticket_link,
         })
