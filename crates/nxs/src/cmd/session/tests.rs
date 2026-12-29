@@ -99,6 +99,7 @@ fn end_is_one_tick_line() {
     let screen = Printed::Ended {
         session: SESSION.to_owned(),
         dropped: None,
+        sessions_revoked: None,
     }
     .pretty(&style(false));
 
