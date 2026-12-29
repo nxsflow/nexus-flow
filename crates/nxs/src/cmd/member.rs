@@ -10,7 +10,9 @@
 //! `account_identity`; `add`, `remove` and `retag` print the member they changed as the same
 //! object. `account_identity` is the 64 hex digits a relay's allowlist admits the account by, on
 //! the members of this device's own account, and `null` on another's (NXS-294). A ticket is written
-//! `<space id>/<object id>`. `pair` pairs a pm session into this device's account as an agent and
+//! `<space id>/<object id>`. `add` with the invitation of a member already in the repository
+//! space, with the same role, adds it to the spaces it is missing from, with its tag (NXS-652).
+//! `pair` pairs a pm session into this device's account as an agent and
 //! prints `response`, which pm completes its pairing with; pm joins no space by it.
 
 use std::path::Path;
@@ -29,7 +31,9 @@ pub mod requests;
 /// The verbs of `nxs member`.
 #[derive(Debug, Subcommand)]
 pub enum MemberCommand {
-    /// Add a member from its invitation, with its role record.
+    /// Add a member from its invitation, with its role record. A member already in the
+    /// repository space with the same role is added to the spaces it is missing from, such as a
+    /// coordination space joined after pm was added.
     Add(AddArgs),
     /// Remove a member, by its id, from the repository's spaces.
     Remove(RemoveArgs),

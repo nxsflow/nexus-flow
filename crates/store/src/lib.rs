@@ -34,6 +34,7 @@ pub mod memory_repository;
 pub mod memory_spaces;
 pub mod migration;
 pub mod model;
+mod not_added;
 mod open;
 pub mod opened;
 pub mod origin;

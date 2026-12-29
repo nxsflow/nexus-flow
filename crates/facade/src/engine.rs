@@ -75,6 +75,8 @@ use nexus_flow_store::decisions::{
 use nexus_flow_store::device::{Admission, RelayUrl, SettingsError, SignIn};
 use nexus_flow_store::device_join::{self, DeviceJoinError};
 use nexus_flow_store::factory;
+use nexus_flow_store::factory::proposal::ProposalError;
+use nexus_flow_store::factory::read::ReadError;
 use nexus_flow_store::genesis_text::{self, GenesisTextError};
 use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
@@ -158,6 +160,10 @@ pub enum Error {
     Status(StatusError),
     /// GENESIS could not be read from the repository space or written into it.
     GenesisText(GenesisTextError),
+    /// A rule could not be read from the repository's factory space (RFC 0013).
+    Factory(ReadError),
+    /// A proposal of a change to a rule was refused, or could not be written (RFC 0013).
+    FactoryProposal(ProposalError),
     /// A session could not be ended: the engine is the device's, or its member's writes would be
     /// lost.
     SessionEnd(SessionError),
@@ -207,6 +213,8 @@ impl fmt::Display for Error {
             Error::Request(e) => e.fmt(f),
             Error::Status(e) => e.fmt(f),
             Error::GenesisText(e) => e.fmt(f),
+            Error::Factory(e) => e.fmt(f),
+            Error::FactoryProposal(e) => e.fmt(f),
             Error::SessionEnd(e) | Error::Pairing(e) => e.fmt(f),
             Error::DeviceJoin(e) => e.fmt(f),
             Error::Merge(e) => e.fmt(f),
@@ -339,6 +347,18 @@ impl From<GoalError> for Error {
 impl From<RequestError> for Error {
     fn from(e: RequestError) -> Self {
         Error::Request(e)
+    }
+}
+
+impl From<ProposalError> for Error {
+    fn from(e: ProposalError) -> Self {
+        Error::FactoryProposal(e)
+    }
+}
+
+impl From<ReadError> for Error {
+    fn from(e: ReadError) -> Self {
+        Error::Factory(e)
     }
 }
 
@@ -801,7 +821,10 @@ impl Engine {
     /// those spaces adds, and a refusal changes nothing. `fingerprint` is the invitation's account
     /// fingerprint as a person compared it (RFC 0001, "Adding another developer's device"): a
     /// member of an account this device does not know is added only with it, and one that does
-    /// not match the invitation's is refused.
+    /// not match the invitation's is refused. A member already in the repository space with
+    /// `role` is added to the spaces it belongs in and is missing from, such as a coordination
+    /// space joined after pm was added, with its tag and no second record (NXS-652); with
+    /// another role it is refused.
     pub async fn member_add(
         &self,
         invitation: &str,

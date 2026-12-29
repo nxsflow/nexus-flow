@@ -2,68 +2,68 @@
   "collections": {
     "boardEntry": {
       "fields": {
-        "chat": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "createdAt": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "createdBy": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "firstHead": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "goalKey": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "goalPosition": { "rule": 1, "since": 22, "type": "ncdb/int" },
+        "chat": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "createdAt": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "createdBy": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "firstHead": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "goalKey": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "goalPosition": { "rule": 1, "since": 23, "type": "ncdb/int" },
         "goalRef": {
           "rule": 1,
-          "since": 22,
+          "since": 23,
           "targets": ["goalsGoal"],
           "type": "ncdb/ref"
         },
         "goalSpace": {
           "options": ["coordination", "repository"],
           "rule": 1,
-          "since": 22,
+          "since": 23,
           "type": "ncdb/choice"
         },
-        "goalTargetDate": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "goalTitle": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "head": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "key": { "rule": 1, "since": 22, "type": "ncdb/string" },
+        "goalTargetDate": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "goalTitle": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "head": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "key": { "rule": 1, "since": 23, "type": "ncdb/string" },
         "kind": {
           "options": ["pr", "ticket", "other"],
           "rule": 1,
-          "since": 22,
+          "since": 23,
           "type": "ncdb/choice"
         },
-        "pr": { "rule": 1, "since": 22, "type": "ncdb/int" },
-        "priority": { "rule": 1, "since": 22, "type": "ncdb/int" },
-        "priorityBy": { "rule": 1, "since": 22, "type": "ncdb/string" },
+        "pr": { "rule": 1, "since": 23, "type": "ncdb/int" },
+        "priority": { "rule": 1, "since": 23, "type": "ncdb/int" },
+        "priorityBy": { "rule": 1, "since": 23, "type": "ncdb/string" },
         "repository": {
           "rule": 1,
-          "since": 22,
+          "since": 23,
           "targets": ["requestsRepository"],
           "type": "ncdb/link"
         },
         "state": {
           "options": ["open", "done", "closed"],
           "rule": 1,
-          "since": 22,
+          "since": 23,
           "type": "ncdb/choice"
         },
-        "stateAt": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "stateBy": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "summary": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "ticket": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "ticketPriority": { "rule": 1, "since": 22, "type": "ncdb/int" },
+        "stateAt": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "stateBy": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "summary": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "ticket": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "ticketPriority": { "rule": 1, "since": 23, "type": "ncdb/int" },
         "ticketRef": {
           "rule": 1,
-          "since": 22,
+          "since": 23,
           "targets": ["ticketsTicket"],
           "type": "ncdb/ref"
         },
-        "url": { "rule": 1, "since": 22, "type": "ncdb/string" }
+        "url": { "rule": 1, "since": 23, "type": "ncdb/string" }
       },
       "indexes": {
         "byKey": {
           "equal": 1,
           "fields": [{ "direction": "asc", "field": "key" }],
           "scope": "space",
-          "since": 22
+          "since": 23
         },
         "byRepository": {
           "equal": 2,
@@ -73,7 +73,7 @@
             { "direction": "asc", "field": "createdAt" }
           ],
           "scope": "space",
-          "since": 22
+          "since": 23
         },
         "byState": {
           "equal": 1,
@@ -82,7 +82,7 @@
             { "direction": "asc", "field": "createdAt" }
           ],
           "scope": "space",
-          "since": 22
+          "since": 23
         },
         "byTicket": {
           "equal": 3,
@@ -92,39 +92,39 @@
             { "direction": "asc", "field": "state" }
           ],
           "scope": "space",
-          "since": 22
+          "since": 23
         }
       },
-      "since": 22
+      "since": 23
     },
     "boardReply": {
       "fields": {
-        "at": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "author": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "body": { "rule": 1, "since": 22, "type": "ncdb/string" },
+        "at": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "author": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "body": { "rule": 1, "since": 23, "type": "ncdb/string" },
         "entry": {
           "rule": 1,
-          "since": 22,
+          "since": 23,
           "targets": ["boardEntry"],
           "type": "ncdb/link"
         },
         "kind": {
           "options": ["reply", "state"],
           "rule": 1,
-          "since": 22,
+          "since": 23,
           "type": "ncdb/choice"
         },
-        "priority": { "rule": 1, "since": 22, "type": "ncdb/int" },
+        "priority": { "rule": 1, "since": 23, "type": "ncdb/int" },
         "side": {
           "options": ["person", "pm"],
           "rule": 1,
-          "since": 22,
+          "since": 23,
           "type": "ncdb/choice"
         },
         "state": {
           "options": ["open", "done", "closed"],
           "rule": 1,
-          "since": 22,
+          "since": 23,
           "type": "ncdb/choice"
         }
       },
@@ -136,25 +136,25 @@
             { "direction": "asc", "field": "at" }
           ],
           "scope": "space",
-          "since": 22
+          "since": 23
         }
       },
-      "since": 22
+      "since": 23
     },
     "coordinationDefault": {
       "fields": {
-        "author": { "rule": 1, "since": 22, "type": "ncdb/string" },
-        "createdAt": { "rule": 1, "since": 22, "type": "ncdb/string" }
+        "author": { "rule": 1, "since": 23, "type": "ncdb/string" },
+        "createdAt": { "rule": 1, "since": 23, "type": "ncdb/string" }
       },
       "indexes": {
         "byCreatedAt": {
           "equal": 0,
           "fields": [{ "direction": "asc", "field": "createdAt" }],
           "scope": "space",
-          "since": 22
+          "since": 23
         }
       },
-      "since": 22
+      "since": 23
     },
     "decisionsDecision": {
       "fields": {
@@ -392,11 +392,26 @@
         "why": { "rule": 1, "since": 20, "type": "ncdb/string" }
       },
       "indexes": {
+        "byCreatedAt": {
+          "equal": 0,
+          "fields": [{ "direction": "asc", "field": "createdAt" }],
+          "scope": "space",
+          "since": 22
+        },
         "byKey": {
           "equal": 1,
           "fields": [{ "direction": "asc", "field": "key" }],
           "scope": "space",
           "since": 20
+        },
+        "byStatus": {
+          "equal": 1,
+          "fields": [
+            { "direction": "asc", "field": "status" },
+            { "direction": "asc", "field": "createdAt" }
+          ],
+          "scope": "space",
+          "since": 22
         }
       },
       "since": 20
@@ -506,7 +521,7 @@
         "statusAt": { "rule": 1, "since": 4, "type": "ncdb/string" },
         "statusBy": { "rule": 1, "since": 4, "type": "ncdb/string" },
         "statusComment": { "rule": 1, "since": 4, "type": "ncdb/string" },
-        "targetDate": { "rule": 1, "since": 22, "type": "ncdb/string" },
+        "targetDate": { "rule": 1, "since": 23, "type": "ncdb/string" },
         "title": { "rule": 1, "since": 4, "type": "ncdb/string" }
       },
       "indexes": {
@@ -700,7 +715,7 @@
         "left": { "rule": 1, "since": 10, "type": "ncdb/boolean" },
         "name": { "rule": 1, "since": 10, "type": "ncdb/string" },
         "space": { "rule": 1, "since": 10, "type": "ncdb/string" },
-        "ticketLink": { "rule": 1, "since": 22, "type": "ncdb/string" }
+        "ticketLink": { "rule": 1, "since": 23, "type": "ncdb/string" }
       },
       "indexes": {
         "byName": {
@@ -1460,9 +1475,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:fecc5f435e951c9371f5bdee342473d612c83f5cc9a0e8ee232ee4422b99789a",
+    "hash": "sha256:2d0fa53af9ea63b6f4debe77e351fd6fe5feb2f83e4e7d78f558de4e892c23f2",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 22
+    "version": 23
   },
   "plugins": {}
 }
