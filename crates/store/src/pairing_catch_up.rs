@@ -43,11 +43,7 @@ pub(crate) fn refusal(error: &CaughtUpError) -> String {
 /// joined and none of nexus-flow's model it is a member of is behind. A space still being joined
 /// is waited for without being opened, since it may be the account space, of another model
 /// (NXS-621). A connection that goes on without a space it is joining is connected again
-/// (NXS-598, [`crate::unheld`]), and so is one that goes on with a space behind: a change too
-/// large to come inline, such as a factory text the device itself pushed (NXS-636), comes as a
-/// download link, and the SDK pulls it only in its next round, which an idle connection starts
-/// only after minutes; a new connection pulls every space at once. That reconnect is a stop-gap
-/// for NoCentralDB's NOC-1057 and goes once the SDK pulls such a change in the same round. A wait that outlasts `timeout` fails with
+/// (NXS-598, [`crate::unheld`]). A wait that outlasts `timeout` fails with
 /// [`CaughtUpError::TimedOut`] and the spaces still behind; a relay that cannot be used with
 /// [`CaughtUpError::Relay`].
 pub async fn caught_up(opened: &Opened, timeout: Duration) -> Result<(), CaughtUpError> {
@@ -62,8 +58,7 @@ pub async fn caught_up(opened: &Opened, timeout: Duration) -> Result<(), CaughtU
         if connected && behind.is_empty() {
             return Ok(());
         }
-        let waiting =
-            connected && syncing(&sync.error) && behind.iter().any(|s| !s.held || s.behind > 0);
+        let waiting = connected && syncing(&sync.error) && behind.iter().any(|s| !s.held);
         if unheld.reconnect(waiting) {
             unheld::reconnect(opened).await;
             continue;
