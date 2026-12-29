@@ -156,6 +156,16 @@ assert.deepEqual(await engine.decisions(space, { current: true, topic: "factory"
 assert.equal(await engine.decision(space, "2026-12-28-a-decision"), null);
 const badFilter = await engine.decisions(space, { current: "yes" }).then(() => null, (e) => e);
 assert.equal(badFilter?.kind, "invalid", `a filter that is none: ${badFilter?.kind}`);
+// The factory's writes (NXS-641) refuse what nxs refuses, and write nothing into a space the
+// database does not hold.
+const badEdit = await engine.factoryEdit(space, "nonsense", "# A\n", "Why.").then(() => null, (e) => e);
+assert.equal(badEdit?.kind, "invalid", `an edit of no part: ${badEdit?.kind}`);
+const noWhy = await engine.factoryEdit(space, "config", "# A\n", " ").then(() => null, (e) => e);
+assert.equal(noWhy?.kind, "invalid", `an edit without a reason: ${noWhy?.kind}`);
+const unheld = await engine.factoryAccept(space, "ka.1").then(() => null, (e) => e);
+assert.ok(unheld?.kind, "an accept in a space the database does not hold is refused");
+const declineUnheld = await engine.factoryDecline(space, "ka.1", "No.").then(() => null, (e) => e);
+assert.ok(declineUnheld?.kind, "a decline in a space the database does not hold is refused");
 const badTarget = await engine.factoryPart(space, "nonsense").then(() => null, (e) => e);
 assert.equal(badTarget?.kind, "invalid", `a target that names no part: ${badTarget?.kind}`);
 const badStatus = await engine.factoryProposals(space, "maybe").then(() => null, (e) => e);

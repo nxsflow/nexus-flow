@@ -8,10 +8,20 @@
 //! answers `null`. A target that names no part, and a status that is none, reject with `invalid`.
 //!
 //! `installState` is `null` until the shipped defaults are installed into the space (NXS-636).
+//!
+//! **Writes.** `factoryAccept`, `factoryDecline` and `factoryEdit` run the same storage-crate
+//! checks as `nxs factory accept`, `decline` and `edit`, from the same Rust, with the same
+//! person-only rule: the browser is a person's device, so NoCentralDB's rules are the only limit.
+//! They reject with `conflict` when an accept's merge collides, naming the blocks as the command
+//! does; `not-open` for a proposal that is no longer open; `not-found` for a key no proposal
+//! holds; `invalid` for an empty text, a target that names no part, a prime block the parser
+//! refuses, or a missing reason; `not-allowed` where only a person may write. A refusal writes
+//! nothing.
 
 use nexus_flow_facade::{
-    Engine, Error, FactoryChange as Change, FactoryPart as Part, FactoryProposal as Proposal,
-    FactoryProposalError, FactoryProposalStatus, FactoryReadError, KeyError, Member, SpaceId,
+    Engine, Error, FactoryChange as Change, FactoryEdit, FactoryPart as Part,
+    FactoryProposal as Proposal, FactoryProposalError, FactoryProposalStatus, FactoryReadError,
+    KeyError, Member, SpaceId,
 };
 use serde::Serialize;
 
@@ -203,6 +213,92 @@ pub async fn factory_proposal(
     out.markdown = Some(markdown);
     out.diff = Some(detail.diff.unwrap_or_default());
     Ok(Some(out))
+}
+
+/// What `factoryAccept(spaceId, key)` answers: the proposal, accepted, once its text was merged
+/// into its part with its change record.
+pub async fn factory_accept(
+    engine: &mut Engine,
+    space: SpaceId,
+    key: &str,
+) -> Result<FactoryProposal, Failure> {
+    engine.read_space(space).await.map_err(|e| failure(&e))?;
+    let accepted = engine.factory_accept(key).await.map_err(|e| refused(&e))?;
+    shown(engine, accepted).await
+}
+
+/// What `factoryDecline(spaceId, key, why)` answers: the proposal, declined with `why`.
+pub async fn factory_decline(
+    engine: &mut Engine,
+    space: SpaceId,
+    key: &str,
+    why: &str,
+) -> Result<FactoryProposal, Failure> {
+    engine.read_space(space).await.map_err(|e| failure(&e))?;
+    let declined = engine
+        .factory_decline(key, why)
+        .await
+        .map_err(|e| refused(&e))?;
+    shown(engine, declined).await
+}
+
+/// What `factoryEdit(spaceId, target, markdown, why)` answers: the part with its new text, after
+/// the whole new Markdown was written as anchored edits with its change record.
+pub async fn factory_edit(
+    engine: &mut Engine,
+    space: SpaceId,
+    target: &str,
+    markdown: &str,
+    why: &str,
+) -> Result<FactoryPart, Failure> {
+    engine.read_space(space).await.map_err(|e| failure(&e))?;
+    let changed = engine
+        .factory_edit(FactoryEdit {
+            target: target.to_owned(),
+            markdown: markdown.to_owned(),
+            why: why.to_owned(),
+            ticket: None,
+        })
+        .await
+        .map_err(|e| refused(&e))?;
+    factory_part(engine, space, &changed.target, None)
+        .await?
+        .ok_or_else(|| Failure {
+            kind: "other",
+            message: format!("{} was written but cannot be read back", changed.target),
+            code: None,
+        })
+}
+
+/// A proposal a write returned, as the reads show it.
+async fn shown(engine: &Engine, written: Proposal) -> Result<FactoryProposal, Failure> {
+    let versions = versions(engine).await?;
+    let members = members(engine).await?;
+    Ok(proposal(written, &versions, &members))
+}
+
+/// What a write rejects with for `error`.
+fn refused(error: &Error) -> Failure {
+    let kind = match error {
+        Error::FactoryProposal(e) => match e {
+            FactoryProposalError::Conflict { .. } => "conflict",
+            FactoryProposalError::NotOpen { .. } => "not-open",
+            FactoryProposalError::NotFound { .. } => "not-found",
+            FactoryProposalError::Validation { .. }
+            | FactoryProposalError::Empty { .. }
+            | FactoryProposalError::InvalidPrime { .. }
+            | FactoryProposalError::Read(FactoryReadError::TargetInvalid { .. }) => "invalid",
+            FactoryProposalError::NeedsAPerson { .. }
+            | FactoryProposalError::NotTheProposer { .. } => "not-allowed",
+            _ => return failure(error),
+        },
+        _ => return failure(error),
+    };
+    Failure {
+        kind,
+        message: error.to_string(),
+        code: None,
+    }
 }
 
 /// The answer of a read, `None` for what the database does not hold: no factory space, no such
