@@ -606,6 +606,7 @@ fn coordination_kind(e: &CoordinationError) -> Kind {
         CoordinationError::Write(_)
         | CoordinationError::NoCheckout
         | CoordinationError::NotJoined
+        | CoordinationError::NotACoordination { .. }
         | CoordinationError::NotHeld { .. }
         | CoordinationError::NoName
         | CoordinationError::NotAName { .. } => Kind::Validation,
