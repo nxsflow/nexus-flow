@@ -30,7 +30,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::block_on::block_on;
-use crate::cmd::sign_in_device;
+use crate::cmd::{sign_in_device, sign_in_grant};
 use crate::error::{CliError, Kind};
 use crate::manufaktio::broker::{self, BrokerError};
 use crate::manufaktio::connect::{self, Callback, Run};
@@ -55,15 +55,30 @@ pub struct SignInArgs {
     /// Stop waiting after this many seconds; the code keeps waiting.
     #[arg(long, value_name = "seconds", requires = "wait")]
     timeout: Option<u64>,
+    /// As pm: print the id of pm's grant, which a role session signs in under. With --device, as
+    /// a role session: ask for a code under pm's grant <id>, which pm confirms.
+    #[arg(long, value_name = "id", num_args = 0..=1, conflicts_with = "wait")]
+    grant: Option<Option<String>>,
+    /// As pm: confirm the code a role session printed for its sign-in under pm's grant. Add the
+    /// session first with nxs member add, then confirm with --member <member id>.
+    #[arg(long, value_name = "user_code", conflicts_with_all = ["device", "grant", "stage"])]
+    confirm: Option<String>,
+    /// With --confirm: the role session's member id, as nxs member add printed it, for which pm
+    /// keeps the session grant, so nxs member remove revokes it.
+    #[arg(long, value_name = "member", requires = "confirm")]
+    member: Option<String>,
 }
 
-/// What `nxs sign-in` prints: a device's sign-in, or a session's code or sign-in.
+/// What `nxs sign-in` prints: a device's sign-in, a session's code or sign-in, pm's grant, or
+/// pm's confirmation of a role session's code.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Printed {
     Device(SignedIn),
     Waiting(sign_in_device::Waiting),
     Session(sign_in_device::SignedIn),
+    Grant(sign_in_grant::Grant),
+    Confirmed(sign_in_grant::Confirmed),
 }
 
 impl Render for Printed {
@@ -72,6 +87,8 @@ impl Render for Printed {
             Printed::Device(p) => p.markdown(),
             Printed::Waiting(p) => p.markdown(),
             Printed::Session(p) => p.markdown(),
+            Printed::Grant(p) => p.markdown(),
+            Printed::Confirmed(p) => p.markdown(),
         }
     }
 }
@@ -83,14 +100,27 @@ pub fn run(
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: SignInArgs,
 ) -> Result<Printed, CliError> {
-    match (args.device, args.wait) {
-        (true, true) => sign_in_device::wait(host, options()?, args.timeout).map(Printed::Session),
-        (true, false) => {
+    if let Some(user_code) = &args.confirm {
+        return sign_in_grant::confirm(host, options()?, user_code, args.member.as_deref())
+            .map(Printed::Confirmed);
+    }
+    match (args.device, args.wait, args.grant) {
+        (false, false, Some(None)) => sign_in_grant::grant(host, options()?).map(Printed::Grant),
+        (false, _, Some(Some(_))) | (true, _, Some(None)) => Err(CliError {
+            kind: Kind::Validation,
+            msg: "pm prints its grant with nxs sign-in --grant; a role session asks under it with nxs sign-in --device --grant <id>".to_owned(),
+        }),
+        (true, true, _) => {
+            sign_in_device::wait(host, options()?, args.timeout).map(Printed::Session)
+        }
+        (true, false, grant) => {
             let stage = args
                 .stage
                 .or_else(|| nexus_flow_facade::repository_stage(dir).ok().flatten())
                 .unwrap_or_else(|| "prod".to_owned());
-            sign_in_device::code(dir, host, options()?, &stage).map(Printed::Waiting)
+            let grant = grant.flatten();
+            sign_in_device::code(dir, host, options()?, &stage, grant.as_deref())
+                .map(Printed::Waiting)
         }
         _ => {
             let stage = chosen(dir, &host, args.stage.as_deref())?;

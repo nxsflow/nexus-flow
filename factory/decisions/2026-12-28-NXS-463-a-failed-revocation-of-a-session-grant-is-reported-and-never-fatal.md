@@ -1,0 +1,6 @@
+# 2026-12-28 · NXS-463 · A failed revocation of a session grant is reported in the output, and never fails the command
+
+- Decided by: coder on NXS-463
+- Why: CEN-123 asks to retry a 500 and the brief to report, not block, a failed revoke. A revocation is asked up to three times, again after a broker that failed or could not be reached (after 1 and 2 seconds). `nxs member remove` revokes only after the member is removed and prints `session_revoked: true|false` when pm held a grant for the member, and nothing when it held none. pm's `nxs session end` reads its access token before the session ends (it may refresh, so it is read before the refresh token the RFC 7009 revocation names), revokes `all=true` once the session ended, and prints `sessions_revoked: false` only when that failed, so the output of every other end stays as it was. A token that ended during a long end makes the revocation fail and say so; the session grants still end with pm's grant, which the RFC 7009 revocation of pm's refresh token ends.
+- Instead of: failing the command or keeping the member when the broker fails; revoking `all=true` before the end, which would cut off the role sessions of a pm whose end is then refused.
+- Topics: manufaktio, sessions, errors

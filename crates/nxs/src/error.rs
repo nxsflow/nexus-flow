@@ -65,6 +65,9 @@ pub enum Kind {
     SignInDenied,
     /// A session's device code ended, or none waits: run `nxs sign-in --device` again (RFC 0011).
     SignInExpired,
+    /// pm's grant holds the 20 session grants it may: a role session's sign-in past the broker's
+    /// cap (RFC 0011, "Role sessions sign in on pm's grant"; NXS-463).
+    TooManySessions,
     /// The person declined pm's pairing request on a device of the account (RFC 0011).
     PairingDeclined,
     /// The pairing request is no longer open: it lapsed, was withdrawn, or another device
@@ -168,6 +171,7 @@ impl Kind {
             Kind::SignInRequired => "sign_in_required",
             Kind::SignInDenied => "sign_in_denied",
             Kind::SignInExpired => "sign_in_expired",
+            Kind::TooManySessions => "too_many_sessions",
             Kind::PairingDeclined => "pairing_declined",
             Kind::PairingExpired => "pairing_expired",
             Kind::AccountNotConfirmed => "account_not_confirmed",
