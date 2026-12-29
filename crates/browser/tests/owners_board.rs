@@ -17,8 +17,8 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 
 use nexus_flow_browser::{
-    board_entry_of, board_for_ticket_of, board_of, board_write, failure, goal_of, goals_of,
-    repositories_of, BoardQuery, BoardWrite,
+    board_entry_of, board_for_ticket_of, board_of, board_write, failure, goal as goal_of,
+    goals as goals_of, repositories_of, BoardQuery, BoardWrite,
 };
 use nexus_flow_facade::{
     init_with, BoardPost, DataDir, DeviceKeys, Engine, GoalChoice, GoalStatus, NewGoal, Options,

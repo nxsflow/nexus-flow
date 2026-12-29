@@ -1,27 +1,28 @@
 //! The owner's board in the browser package (NXS-651; RFC 0014, "The browser package"): what
 //! `board(spaceId, filter?)`, `boardEntry`, `boardForTicket`, the five writes `boardDone`,
-//! `boardReply`, `boardPriority`, `boardReopen` and `boardClose`, `repositories`, and
-//! `goals`/`goal` answer, in the shapes of the RFC's interfaces.
+//! `boardReply`, `boardPriority`, `boardReopen` and `boardClose`, and `repositories` answer, in
+//! the shapes of the RFC's interfaces. `goals`/`goal` are RFC 0013's ([`crate::goals`]), with
+//! RFC 0014's `targetDate`.
 //!
 //! Each reads or writes the coordination space the page names: the engine reads from that space
-//! first ([`Engine::read_space`]), so the seam's board, repositories and goals are that space's.
-//! A space that is no coordination space has no board, no repository records and no goals: its
+//! first ([`Engine::read_space`]), so the seam's board and repositories are that space's.
+//! A space that is no coordination space has no board and no repository records: its
 //! reads answer an empty list or `null`, and a write is refused as the seam refuses one without a
 //! coordination space. A refusal of the board's rejects with the package's kebab-case `kind` and
-//! RFC 0014's code verbatim as `code` ([`crate::board_refusal`]). The writes are a person's device's, as the browser is one, and run the
-//! seam's checks, the same as `nxs needs-owner`'s.
+//! RFC 0014's code verbatim as `code` ([`crate::board_refusal`]). The writes are a person's
+//! device's, as the browser is one, and run the seam's checks, the same as `nxs needs-owner`'s.
 //!
 //! `entryLink` opens an entry on the relay's own site: it is built from the relay URL the page
 //! gave `sync`, since a database in the browser reaches its relay through the page, and is `null`
 //! before a sync.
 
 use nexus_flow_facade::{
-    entry_link, BoardDetail, BoardEntry, BoardError, BoardFilter, BoardReply, Engine, Error, Goal,
-    GoalError, GoalFilter, Member, SpaceId, SpaceKind,
+    entry_link, BoardDetail, BoardEntry, BoardError, BoardFilter, BoardReply, Engine, Error,
+    SpaceId, SpaceKind,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{author, member, Person};
+use crate::Person;
 
 /// The filter `board(spaceId, filter?)` takes, as `nxs needs-owner list`'s flags: `held` adds the
 /// held entries, `repository` keeps the entries of the repository of that name, and `all` gives
@@ -135,44 +136,6 @@ pub struct RepositoryItem {
     pub ticket_link: Option<String>,
 }
 
-/// A moved goal's target, as RFC 0013's `Goal.movedTo` has it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct MovedTo {
-    pub key: Option<String>,
-    pub title: Option<String>,
-}
-
-/// Where a moved goal came from, as RFC 0013's `Goal.movedFrom` has it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct MovedFrom {
-    pub repository: String,
-    pub key: String,
-}
-
-/// A goal as RFC 0013's `Goal` has it, with RFC 0014's `targetDate`, in the shape #616 (NXS-641)
-/// gives it too. Until the store holds goal moves and contributors (NXS-640), `consumer`,
-/// `movedTo` and `movedFrom` read `null` and `contributors` `[]`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GoalItem {
-    pub key: String,
-    pub title: String,
-    pub description: Option<String>,
-    pub reached_when: Option<String>,
-    pub target_date: Option<String>,
-    pub status: &'static str,
-    pub position: Option<u32>,
-    pub status_at: Option<String>,
-    pub status_by: Option<Person>,
-    pub status_comment: Option<String>,
-    pub owner: Option<Person>,
-    pub consumer: Option<String>,
-    pub contributors: Vec<String>,
-    pub moved_to: Option<MovedTo>,
-    pub moved_from: Option<MovedFrom>,
-    pub conflict: bool,
-}
-
 /// A person of the board, as the tickets' board names one.
 fn person(person: &nexus_flow_facade::Person) -> Person {
     Person {
@@ -249,29 +212,6 @@ pub fn detailed_item(detail: &BoardDetail, relay: Option<&str>) -> BoardItem {
         thread: Some(detail.thread.iter().map(thread_item).collect()),
         check: Some(None),
         ..board_item(&detail.entry, relay)
-    }
-}
-
-/// `goal` as RFC 0013's `Goal` has it, with `members` the space's members, which name who set its
-/// status.
-pub fn goal_item(goal: &Goal, members: &[Member]) -> GoalItem {
-    GoalItem {
-        key: goal.key.clone(),
-        title: goal.title.clone(),
-        description: goal.description.clone(),
-        reached_when: goal.reached_when.clone(),
-        target_date: goal.target_date.clone(),
-        status: goal.status.as_str(),
-        position: goal.position,
-        status_at: goal.status_at.clone(),
-        status_by: goal.status_by.as_deref().map(|id| member(id, members)),
-        status_comment: goal.status_comment.clone(),
-        owner: goal.owner.as_deref().map(|owner| author(owner, members)),
-        consumer: None,
-        contributors: Vec::new(),
-        moved_to: None,
-        moved_from: None,
-        conflict: goal.conflict.unwrap_or(false),
     }
 }
 
@@ -386,39 +326,4 @@ pub async fn repositories_of(
             ticket_link: r.ticket_link,
         })
         .collect())
-}
-
-/// What `goals(spaceId)` answers: every goal of the coordination space as `nxs goal list --all`
-/// gives them, the goals in focus in their order first, then the others by status and when it was
-/// set; none for a space that is no coordination space, since a repository space holds no goals
-/// until NXS-640.
-pub async fn goals_of(engine: &mut Engine, space: SpaceId) -> Result<Vec<GoalItem>, Error> {
-    if !coordination(engine, space).await? {
-        return Ok(Vec::new());
-    }
-    let all = GoalFilter {
-        all: true,
-        ..GoalFilter::default()
-    };
-    let goals = engine.goals(&all).await?;
-    let members = engine.members().await?;
-    Ok(goals.iter().map(|g| goal_item(g, &members)).collect())
-}
-
-/// What `goal(spaceId, key)` answers: the goal, or `None` for one the space does not hold.
-pub async fn goal_of(
-    engine: &mut Engine,
-    space: SpaceId,
-    key: &str,
-) -> Result<Option<GoalItem>, Error> {
-    if !coordination(engine, space).await? {
-        return Ok(None);
-    }
-    let goal = match engine.goal(key).await {
-        Ok(detail) => detail.goal,
-        Err(Error::Goal(GoalError::GoalNotFound { .. })) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let members = engine.members().await?;
-    Ok(Some(goal_item(&goal, &members)))
 }

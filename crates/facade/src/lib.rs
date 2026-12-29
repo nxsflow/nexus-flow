@@ -3,6 +3,7 @@
 mod board;
 mod device;
 mod engine;
+mod factory_text;
 pub mod genesis;
 mod genesis_text;
 mod goals;
@@ -81,6 +82,16 @@ pub use nexus_flow_store::device_join::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_store::device_join::{RelayRequest, RelayWait};
+pub use nexus_flow_store::factory::change::{Changed as FactoryChanged, Edit as FactoryEdit};
+pub use nexus_flow_store::factory::proposal::{
+    NewProposal as NewFactoryProposal, Proposal as FactoryProposal,
+    ProposalDetail as FactoryProposalDetail, ProposalError as FactoryProposalError,
+    ProposalStatus as FactoryProposalStatus,
+};
+pub use nexus_flow_store::factory::read::{
+    Change as FactoryChange, History as FactoryHistory, Part as FactoryPart,
+    ReadError as FactoryReadError, Shown as FactoryText,
+};
 pub use nexus_flow_store::genesis_text::{
     Copied as GenesisCopied, Genesis, GenesisFile, GenesisSpace, GenesisTextError,
 };
@@ -150,7 +161,9 @@ pub use nexus_flow_store::status::read::{
 pub use nexus_flow_store::status::secrets::{SecretInNote, SecretPattern};
 pub use nexus_flow_store::status::StatusError;
 pub use nexus_flow_store::subscribe::{Change, Origin, Subscription};
-pub use nexus_flow_store::sync::{Behind, SpaceBehind, SpaceRefused, SyncError, SyncStatus};
+pub use nexus_flow_store::sync::{
+    Behind, SpaceBehind, SpaceNotAdded, SpaceRefused, SyncError, SyncStatus,
+};
 pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
 pub use nexus_flow_store::tickets::{
     ArchiveReason, BatchResult, Derived, Edge, Focus, FocusGoal, GoalReference, History, Holder,

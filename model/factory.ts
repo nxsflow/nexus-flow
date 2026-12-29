@@ -96,6 +96,12 @@ export const factory = {
     {
       indexes: {
         byKey: nc.index(["key"], { equal: 1, ...space }),
+        // The proposals of one status, oldest first: `nxs factory proposals --status` and the open
+        // proposal `nxs factory list` names for each part. Beyond the RFC, as the list indexes of
+        // the roles and the changes are (NXS-637).
+        byStatus: nc.index(["status", "createdAt"], { equal: 1, ...space }),
+        // Every proposal, oldest first: `nxs factory proposals` without `--status`.
+        byCreatedAt: nc.index(["createdAt"], space),
       },
     },
   ),
