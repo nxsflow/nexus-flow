@@ -763,7 +763,55 @@ fn named_coordination(s: &Setup) -> SpaceId {
 #[test]
 fn add_session_with_the_coordination_lets_pm_post_to_the_board_with_no_terminal_step() {
     let _env = env();
-    let s = committed("session-page-add-session-coordination");
+    let s = paired_with_the_coordination("session-page-add-session-coordination");
+
+    ok(&s.session(&["sync", "--timeout", "30"]));
+    let entry = ok(&post(&s));
+    assert_eq!(entry["summary"], "May pm ship it?", "{entry}");
+}
+
+/// NXS-643: a checkout whose `nexus-flow.toml` has no `[space] coordination` line, such as one
+/// committed before the coordination existed, follows the repository space's `spaceCoordination`
+/// record: pm's session, paired with the coordination, posts to the owner's board before any sync
+/// has rewritten the file (RFC 0013, "The coordination join lives in the spaces").
+#[test]
+fn a_checkout_without_the_coordination_line_follows_the_repository_space_s_record() {
+    let _env = env();
+    let s = paired_with_the_coordination("session-page-coordination-no-line");
+    ok(&s.session(&["sync", "--timeout", "30"]));
+    let file = s.repo.join("nexus-flow.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let without: String = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("coordination"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_ne!(text, without, "the file named the coordination: {text}");
+    std::fs::write(&file, without).unwrap();
+
+    let entry = ok(&post(&s));
+    assert_eq!(entry["summary"], "May pm ship it?", "{entry}");
+}
+
+/// pm's session posts an entry to the owner's board.
+fn post(s: &Setup) -> nxs::Outcome {
+    s.session(&[
+        "needs-owner",
+        "post",
+        "--url",
+        "https://example.com/question",
+        "--summary",
+        "May pm ship it?",
+        "--priority",
+        "P2",
+        "--no-goal",
+    ])
+}
+
+/// A committed setup whose device created the coordination `app`, and pm's session paired on the
+/// page and added there with `addSession`'s `coordination` (NXS-659).
+fn paired_with_the_coordination(name: &str) -> Setup {
+    let s = committed(name);
     s.fake.state.lock().unwrap().hold_take = true;
     ok(&s.device(&["space", "create-coordination", "--name", "app"]));
     let identity = device_identity(&s);
@@ -800,20 +848,5 @@ fn add_session_with_the_coordination_lets_pm_post_to_the_board_with_no_terminal_
     assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
     assert_eq!(lines.last().unwrap()["state"], "paired", "{lines:?}");
     drop(device);
-
-    ok(&s.session(&["sync", "--timeout", "30"]));
-    let posted = s.session(&[
-        "needs-owner",
-        "post",
-        "--url",
-        "https://example.com/question",
-        "--summary",
-        "May pm ship it?",
-        "--priority",
-        "P2",
-        "--no-goal",
-    ]);
-
-    let entry = ok(&posted);
-    assert_eq!(entry["summary"], "May pm ship it?", "{entry}");
+    s
 }
