@@ -77,6 +77,8 @@ pub fn run(
         reached_when: args.reached_when,
         owner: args.owner,
         place,
+
+        target_date: None,
     };
     let engine = crate::run_as::engine(dir, options)?;
     let goal = block_on(engine.goal_edit(&args.goal, edit))?;

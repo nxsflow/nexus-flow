@@ -61,6 +61,7 @@ impl Group<'_> {
                 name: String::new(),
                 space: String::new(),
                 left: false,
+                ticket_link: None,
             })
     }
 
@@ -82,7 +83,7 @@ impl Group<'_> {
 
 /// Refuses a database that runs as a role session, with its role from its record in the
 /// repository space, when that space is held.
-pub(super) async fn refuse_role_session(opened: &Opened) -> Result<(), RequestError> {
+pub(crate) async fn refuse_role_session(opened: &Opened) -> Result<(), RequestError> {
     if opened.session().is_none() {
         return Ok(());
     }

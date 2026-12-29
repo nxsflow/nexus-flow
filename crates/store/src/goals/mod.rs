@@ -19,8 +19,9 @@ mod types;
 pub use add::add;
 pub use edit::edit;
 pub use error::GoalError;
+pub(crate) use order::focus_order;
 pub use read::{list, show};
-pub use status::{person_rule, status};
+pub use status::{is_target_date, person_rule, status, target_date_rule};
 pub use types::{
     Goal, GoalDetail, GoalEdit, GoalFilter, GoalPlace, GoalStatus, GoalTicket, NewGoal,
     NotAGoalStatus, StatusChange,

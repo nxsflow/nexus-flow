@@ -81,6 +81,7 @@ fn repository(name: &str, repo: &Path, left: bool) -> Repository {
         name: name.to_owned(),
         space: config(repo).repository,
         left,
+        ticket_link: None,
     }
 }
 
