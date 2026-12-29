@@ -4,7 +4,8 @@
 // identity, and refuses a wait for pairing for an identity that is no identity (NXS-535). It gives
 // the recovery code of the account it created, until the code is confirmed (NXS-572). A sync
 // of every space, without `spaceId` (NXS-551), reports its wait as a sync of one space does.
-// `exists` is there and rejects outside a worker (NXS-586). It signs the account for a session,
+// `exists` is there and rejects outside a worker (NXS-586). `syncState` and `reconnect` (NXS-667)
+// read the sync and connect again. It signs the account for a session,
 // and finds and creates the repository space of a session's project (NXS-607). Node
 // stands in for the worker: the in-memory open needs no OPFS and no relay. Usage: node crates/browser/smoke.mjs <package dir>
 import { readFile } from "node:fs/promises";
@@ -17,6 +18,12 @@ const pkg = await import(pathToFileURL(join(dir, "nexus_flow_browser.js")).href)
 await pkg.default({ module_or_path: await readFile(join(dir, "nexus_flow_browser_bg.wasm")) });
 
 const engine = await pkg.openInMemory();
+// What a page reads of the sync (NXS-667): the connection, the member's own changes the relay has
+// not confirmed, and the SDK's sync error. Before the first sync the database is paused, and a
+// reconnect connects nothing: the first sync connects.
+assert.deepEqual(await engine.syncState(), { connection: "paused", unconfirmed: 0, error: null });
+assert.equal(await engine.reconnect(), undefined, "a reconnect before the first sync resolves");
+assert.equal((await engine.syncState()).connection, "paused", "and connects nothing");
 const { invitation, fingerprint } = engine.invitation();
 assert.ok(invitation.length > 0, "an invitation");
 assert.equal(fingerprint.split(/\s+/).length, 12, `twelve blocks: ${fingerprint}`);
@@ -206,6 +213,11 @@ assert.deepEqual(Object.keys(statuses[0]).sort(), [
 ]);
 assert.equal(statuses[0].spaceId, "00112233445566778899aabbccddeeff");
 assert.equal(statuses[0].held, false, "nothing held without a relay");
+// A reconnect while a sync waits drops the attempt and connects again; the sync keeps waiting.
+const turns = statuses.length;
+await engine.reconnect();
+while (statuses.length === turns) await new Promise((r) => setTimeout(r, 50));
+assert.notEqual((await engine.syncState()).connection, "paused", "connecting again after a reconnect");
 assert.deepEqual(await engine.spaces(), [], "a space not held yet is not listed");
 
 // A sync of every space the database holds (NXS-551): without a relay it waits to connect, with
@@ -232,6 +244,10 @@ const closed = await engine
   .sync({ spaceId: "00112233445566778899aabbccddeeff", relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" })
   .then(() => null, (e) => e);
 assert.equal(closed?.kind, "other", "a closed engine rejects");
+const reconnectClosed = await engine.reconnect().then(() => null, (e) => e);
+assert.equal(reconnectClosed?.kind, "other", "a closed engine does not reconnect");
+const stateClosed = await engine.syncState().then(() => null, (e) => e);
+assert.equal(stateClosed?.kind, "other", "a closed engine has no sync state");
 const spacesClosed = await engine.spaces().then(() => null, (e) => e);
 assert.equal(spacesClosed?.kind, "other", "a closed engine lists no spaces");
 const identityClosed = await engine.identity().then(() => null, (e) => e);
