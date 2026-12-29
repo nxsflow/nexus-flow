@@ -10,7 +10,7 @@
 //! NXS-659: with `coordination`, the repository's coordination space, the same accept adds the
 //! session there as writer, with the `pm` role record and the same tag as in the repository space,
 //! and to the coordination's factory space as reader, also while the coordination is held but not
-//! open; a space that is no coordination rejects with `not-a-coordination` and leaves the request
+//! open; a space that is no coordination rejects with `not-a-coordination-space` and leaves the request
 //! open.
 
 use std::fs;
@@ -475,8 +475,12 @@ fn a_coordination_that_is_no_coordination_space_rejects_and_leaves_the_request_o
         )
         .await
         .unwrap_err();
-        assert_eq!(refused.kind, "not-a-coordination", "{}", refused.message);
-        assert_eq!(refused.code, Some("not_a_coordination"));
+        assert_eq!(
+            refused.kind, "not-a-coordination-space",
+            "{}",
+            refused.message
+        );
+        assert_eq!(refused.code, Some("not_a_coordination_space"));
         add_session(
             &engine,
             &request,

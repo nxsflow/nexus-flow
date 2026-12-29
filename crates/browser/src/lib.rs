@@ -651,6 +651,13 @@ pub fn failure(error: &Error) -> Failure {
             PairingError::Invalid { .. } => "invalid",
             PairingError::Certificate { .. } => "invalid-certificate",
             PairingError::NotCaughtUp(caught_up) => caught_up_kind(caught_up),
+            PairingError::NotACoordination { .. } => {
+                return Failure {
+                    kind: "not-a-coordination-space",
+                    message: error.to_string(),
+                    code: Some("not_a_coordination_space"),
+                }
+            }
             PairingError::Database { .. } => "other",
         },
         Error::Recovery(RecoveryError::WrongWord { .. }) => "invalid",
@@ -689,6 +696,9 @@ fn caught_up_kind(error: &CaughtUpError) -> &'static str {
 pub struct Rejection {
     pub kind: &'static str,
     pub message: String,
+    /// The code of a refusal that has one, such as `not_a_coordination_space`, as `nxs` names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -697,7 +707,11 @@ pub struct Rejection {
 
 /// The rejection of `error`: its failure, with the position and the tries left of a wrong word.
 pub fn rejection(error: &Error) -> Rejection {
-    let Failure { kind, message, .. } = failure(error);
+    let Failure {
+        kind,
+        message,
+        code,
+    } = failure(error);
     let (position, tries_left) = match error {
         Error::RelayPairing(PairingError::WrongWord {
             position,
@@ -709,6 +723,7 @@ pub fn rejection(error: &Error) -> Rejection {
     Rejection {
         kind,
         message,
+        code,
         position,
         tries_left,
     }
@@ -783,7 +798,8 @@ pub fn accept_spaces(
 
 /// What `engine.addSession` resolves with (RFC 0012): the session's member id, and the spaces it
 /// joined, the repository space first, then pm's ad-hoc space, then the repository's factory space,
-/// where pm reads its rules (RFC 0013).
+/// where pm reads its rules (RFC 0013), then, with `coordination`, the coordination space and its
+/// factory space.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddedSession {
@@ -791,11 +807,15 @@ pub struct AddedSession {
     pub spaces: Vec<String>,
 }
 
-/// `engine.addSession(request, answers, { spaceId, role: "pm", sessionName })` (RFC 0012, "The
+/// `engine.addSession(request, answers, { spaceId, role: "pm", sessionName, coordination? })` (RFC 0012, "The
 /// browser package's calls for the one page"; NoCentralDB NOC-1004): accepts the pm session's
 /// `request`, which this engine challenged, with the two typed `answers`, adding it to the space
 /// `spaceId` as admin and to pm's ad-hoc space as reader, and then writes its `pm` role record in
-/// both, with `added` and `sessionName`, as `nxs` writes them. pm's ad-hoc space is one this device
+/// both, with `added` and `sessionName`, as `nxs` writes them. With `coordination`, the
+/// repository's coordination space, the same accept adds it there as writer, with the role record
+/// and the same tag, and to the coordination's factory space as reader (NXS-659); a space that is
+/// no coordination space rejects with `not-a-coordination-space` and its code, before anything is
+/// answered. pm's ad-hoc space is one this device
 /// left empty after a request that did not complete, or a new one. A wrong word rejects with
 /// `wrong-word`, its position and the tries left, and leaves the request open; options that are not
 /// `{ spaceId, role: "pm", sessionName }` reject as `invalid` before anything is answered.
@@ -808,6 +828,7 @@ pub async fn add_session(
     let invalid = |message: &str| Rejection {
         kind: "invalid",
         message: message.to_owned(),
+        code: None,
         position: None,
         tries_left: None,
     };
@@ -821,8 +842,17 @@ pub async fn add_session(
     let session_name = field("sessionName")
         .filter(|name| !name.trim().is_empty())
         .ok_or_else(|| invalid("sessionName is the name the session's sign-in showed"))?;
+    let coordination = match options.get("coordination") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .and_then(|id| id.parse::<SpaceId>().ok())
+                .ok_or_else(|| invalid("coordination is no space id"))?,
+        ),
+    };
     let added = engine
-        .add_session(request, answers, space, session_name)
+        .add_session_with(request, answers, space, coordination, session_name)
         .await
         .map_err(|e| rejection(&e))?;
     Ok(AddedSession {

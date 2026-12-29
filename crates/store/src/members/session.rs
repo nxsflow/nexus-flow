@@ -17,7 +17,9 @@
 //!
 //! [`prepare_in`] is the same for the browser's `addSession` (RFC 0012, "Roles: nexus-flow's and
 //! NoCentralDB's"): the page names the repository space, the session joins it as admin and its
-//! ad-hoc space as reader, and no role file is read, since the browser has no working tree.
+//! ad-hoc space as reader, and no role file is read, since the browser has no working tree. With
+//! the repository's coordination space, the session joins it as writer, with the same tag, and
+//! its factory space as reader, as `nxs member add --role pm` adds pm (NXS-659).
 
 use nocentraldb::{MemberId, Role, Space};
 
@@ -37,6 +39,10 @@ pub struct Prepared {
     role: String,
     targets: Vec<Target>,
     ad_hoc: Space,
+    /// The repository's coordination space the browser named, then its factory space, if any
+    /// (NXS-659): accepted after the other spaces, the coordination with the session's tag
+    /// whether or not it is open.
+    coordination: Vec<Target>,
 }
 
 impl std::fmt::Debug for Prepared {
@@ -46,6 +52,14 @@ impl std::fmt::Debug for Prepared {
             .field("role", &self.role)
             .field("targets", &targets)
             .field("ad_hoc", &SpaceId(self.ad_hoc.id()))
+            .field(
+                "coordination",
+                &self
+                    .coordination
+                    .iter()
+                    .map(|t| (t.id, t.role))
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -63,15 +77,19 @@ pub async fn prepare(opened: &Opened, role: &str) -> Result<Option<Prepared>, Me
         Err(e) => return Err(e),
     }
     let targets = targets(opened, role).await?;
-    Ok(Some(prepared(opened, role, targets).await?))
+    Ok(Some(prepared(opened, role, targets, Vec::new()).await?))
 }
 
 /// Prepares the spaces of a session of `role` that the browser adds: the repository space `space`,
-/// which the database must hold, as admin, and the session's ad-hoc space as reader.
+/// which the database must hold, as admin, and the session's ad-hoc space as reader; with
+/// `coordination`, the repository's coordination space as writer and its factory space as reader
+/// too (NXS-659). The coordination must be held and marked a coordination space
+/// ([`MemberError::NotACoordination`]), and this member an admin there.
 pub async fn prepare_in(
     opened: &Opened,
     role: &str,
     space: SpaceId,
+    coordination: Option<SpaceId>,
 ) -> Result<Prepared, MemberError> {
     let Some(held) = opened.copy(&space).await? else {
         return Err(MemberError::NotHeld { space });
@@ -87,12 +105,49 @@ pub async fn prepare_in(
         space: held,
         open,
     };
+    let coordination = match coordination {
+        Some(id) => coordination_targets(opened, role, id).await?,
+        None => Vec::new(),
+    };
     prepared(
         opened,
         role,
         std::iter::once(target).chain(factory).collect(),
+        coordination,
     )
     .await
+}
+
+/// The coordination space `id` the browser named, as the writer target of a session of `role`,
+/// then its factory space; refused unless the database holds it and its markers name it a
+/// coordination space.
+async fn coordination_targets(
+    opened: &Opened,
+    role: &str,
+    id: SpaceId,
+) -> Result<Vec<Target>, MemberError> {
+    let Some(held) = opened.copy(&id).await? else {
+        return Err(MemberError::NotHeld { space: id });
+    };
+    match space_marker::read_held(opened, &held).await? {
+        space_marker::Marked::Kind(SpaceKind::Coordination) => {}
+        _ => return Err(MemberError::NotACoordination { space: id }),
+    }
+    let Some(space_role) = super::roles::space_role(role, SpaceKind::Coordination) else {
+        return Err(MemberError::NotACoordination { space: id });
+    };
+    let open = opened
+        .spaces()
+        .iter()
+        .any(|(open, held)| *open == id && held.is_some());
+    let factory = factory_target(opened, &held, SpaceKind::Coordination, role).await?;
+    let target = Target {
+        id,
+        role: space_role,
+        space: held,
+        open,
+    };
+    Ok(std::iter::once(target).chain(factory).collect())
 }
 
 /// Checks that this member is an admin of each of `targets` and a tag is free there, and takes or
@@ -101,13 +156,17 @@ async fn prepared(
     opened: &Opened,
     role: &str,
     targets: Vec<Target>,
+    coordination: Vec<Target>,
 ) -> Result<Prepared, MemberError> {
-    for target in &targets {
+    for target in targets.iter().chain(&coordination) {
         admin(&target.space).await?;
     }
-    Taken::read(opened.db(), targets.iter().map(|t| &t.space))
-        .await?
-        .any_free()?;
+    Taken::read(
+        opened.db(),
+        targets.iter().chain(coordination.first()).map(|t| &t.space),
+    )
+    .await?
+    .any_free()?;
     let ad_hoc = match ad_hoc::unused(opened).await? {
         Some(space) => space,
         None => space_marker::create_ad_hoc(opened.db()).await?,
@@ -116,13 +175,15 @@ async fn prepared(
         role: role.to_owned(),
         targets,
         ad_hoc,
+        coordination,
     })
 }
 
 impl Prepared {
     /// The spaces the accept names, each with the session's NoCentralDB role there: the spaces its
     /// role belongs in, then its ad-hoc space as a reader, then the factory spaces its role reads
-    /// (RFC 0013), last, so the ad-hoc space keeps its place after the spaces of its role.
+    /// (RFC 0013), so the ad-hoc space keeps its place after the spaces of its role, and last the
+    /// coordination the browser named and its factory space.
     pub fn spaces(&self) -> Vec<(SpaceId, Role)> {
         let of = |open: bool| {
             self.targets
@@ -133,6 +194,7 @@ impl Prepared {
         of(true)
             .chain(std::iter::once((SpaceId(self.ad_hoc.id()), Role::Reader)))
             .chain(of(false))
+            .chain(self.coordination.iter().map(|t| (t.id, t.role.sdk())))
             .collect()
     }
 
@@ -147,7 +209,11 @@ impl Prepared {
     ) -> Result<(), MemberError> {
         let taken = Taken::read(
             opened.db(),
-            self.targets.iter().filter(|t| t.open).map(|t| &t.space),
+            self.targets
+                .iter()
+                .filter(|t| t.open)
+                .chain(self.coordination.first())
+                .map(|t| &t.space),
         )
         .await?;
         let tag = taken.choose(None, None, member)?;
@@ -158,6 +224,13 @@ impl Prepared {
         for target in &self.targets {
             let id = target.open.then_some(&target.id);
             let tag = target.open.then_some(&tag);
+            record::write_added(opened, id, &target.space, member, &self.role, tag, &added).await?;
+        }
+        // The coordination carries the tag whether or not it is open, since pm writes to its
+        // board under it; its factory space carries none.
+        for (n, target) in self.coordination.iter().enumerate() {
+            let id = target.open.then_some(&target.id);
+            let tag = (n == 0).then_some(&tag);
             record::write_added(opened, id, &target.space, member, &self.role, tag, &added).await?;
         }
         record::write_added(

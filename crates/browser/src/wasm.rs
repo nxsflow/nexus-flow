@@ -48,11 +48,13 @@
 //! `storage-unavailable`, `storage-failed`, `storage-lost`, `not-for-pairing`, `not-allowed`,
 //! `pairing-expired`, `pairing-lapsed`, `pairing-withdrawn`, `pairing-answered`,
 //! `pairing-not-waiting`, `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`,
-//! `invalid-certificate`, `loopback-blocked`, `conflict`, `not-open`, `not-found`, one of the
+//! `invalid-certificate`, `not-a-coordination-space`, `loopback-blocked`, `conflict`, `not-open`,
+//! `not-found`, one of the
 //! board's refusals in kebab case such as `board-transition-not-allowed`, or `other`
 //! ([`crate::Failure`]); a `wrong-word` carries `position` and `triesLeft` too
 //! ([`crate::Rejection`]), and a refusal of the board's `code`, RFC 0014's code verbatim
-//! (NXS-651). A malformed space id is `invalid` in every call that takes one.
+//! (NXS-651), as does `not-a-coordination-space` from `addSession` (NXS-659). A malformed space
+//! id is `invalid` in every call that takes one.
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it

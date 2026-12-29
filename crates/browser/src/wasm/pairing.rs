@@ -14,7 +14,7 @@
 //! incoming.challenge(): Promise<{ positions: [number, number] }>;
 //! incoming.accept([word, word], { spaces?: [{ space, role }] }?): Promise<{ added: string[] }>;
 //! incoming.decline(): Promise<void>
-//! engine.addSession(request, [word, word], { spaceId, role: "pm", sessionName }):
+//! engine.addSession(request, [word, word], { spaceId, role: "pm", sessionName, coordination? }):
 //!   Promise<{ memberId: string; spaces: string[] }>
 //! engine.fingerprintWords(): Promise<string[] | null>
 //! engine.fingerprintWordsMatch([{ position, word }]): Promise<boolean>
@@ -87,6 +87,16 @@ export interface AddSessionOptions {
   role: "pm";
   /** The name the session's sign-in showed, written into its role records as `sessionName`. */
   sessionName: string;
+  /**
+   * The repository's coordination space, the one whose `repositories()` lists the repository
+   * with `spaceId` as its `space` (NXS-659):
+   * the same accept adds the session there as writer, with its `pm` role record and the same tag
+   * as in the repository space, and to the coordination's factory space as reader, so pm posts to
+   * the owner's board with no step in a terminal. A space that is no coordination space rejects
+   * with `not-a-coordination-space` and the code `not_a_coordination_space`, and leaves the
+   * request open. Without it, the session joins no coordination.
+   */
+  coordination?: string;
 }
 
 /** The options of `waitForPairing` and `requestPairing`. */
@@ -280,9 +290,12 @@ impl BrowserEngine {
     /// NOC-1004): to `options.spaceId` as admin and to pm's ad-hoc space as reader, which it takes
     /// from an earlier request that did not complete or creates, and then writes the session's `pm`
     /// role record in both, with `added` and `sessionName`. Resolves with the session's member id
-    /// and the two spaces, the repository space first. A wrong word rejects with `wrong-word`, its
-    /// `position` and `triesLeft`, and leaves the request open; options that are not
-    /// `{ spaceId, role: "pm", sessionName }` reject as `invalid`.
+    /// and the spaces it joined, the repository space first, then the ad-hoc space and the
+    /// repository's factory space, then with `options.coordination` the coordination and its
+    /// factory space (NXS-659). A wrong word rejects with `wrong-word`, its `position` and
+    /// `triesLeft`, and leaves the request open; options that are not
+    /// `{ spaceId, role: "pm", sessionName, coordination? }` reject as `invalid`, and a
+    /// coordination that is no coordination space with `not-a-coordination-space` and its `code`.
     #[wasm_bindgen(
         js_name = addSession,
         unchecked_return_type = "Promise<{ memberId: string; spaces: string[] }>"
