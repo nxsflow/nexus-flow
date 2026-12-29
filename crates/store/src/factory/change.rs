@@ -27,7 +27,7 @@ use super::proposal::{
     self, needs_a_person, Proposal, ProposalError, ProposalStatus, Proposed, COLLECTION,
 };
 use super::read::{self, ReadError};
-use super::text::{self, field, file_form, Target, Text};
+use super::text::{self, field, file_form, holds_table, Target, Text};
 use super::version;
 use crate::genesis_text::blocks::{blocks, matches, rewrite};
 use crate::genesis_text::mark::into_space;
@@ -376,57 +376,69 @@ pub(crate) async fn write(
     };
     let by = member(factory).await?.to_string();
     let now = time::now_micros();
-    let body_value = match current {
-        None => Some(RichText::from_markdown(body.as_str())),
-        Some(current) => {
-            let reading = factory
-                .read_rich_text(collection, current.object.id(), "body")
-                .await?;
-            rewrite(&reading, &body).map(Value::from)
-        }
-    };
-    let written = commit(
-        opened,
-        factory,
-        target,
-        Replace::Field(current),
-        &version,
-        &prime,
-        body_value,
-        &record,
-        previous.as_deref(),
-        &diff,
-        &by,
-        &now,
-    )
-    .await;
-    match (written, current) {
-        // The core edits no body that holds a table, nor HTML, from Markdown yet: the text's object
-        // is replaced by a new one with the whole text, in the same change as its record. The
-        // history is the chain of the part's changes, which this keeps.
-        (Err(WriteError::Database(e)), Some(current))
-            if matches!(
-                e.code(),
-                ErrorCode::AnchorInsideMarkup | ErrorCode::EditNotSupported
-            ) =>
-        {
-            commit(
+    // A text that holds a table is written whole: its object is replaced by a new one with the
+    // whole text, in the same change as its record. Edited in place, two devices that change one
+    // cell at once would merge their edits character by character into a value neither wrote;
+    // written whole, the text is one device's, and the change that lost shows in the history,
+    // which is the chain of the part's changes.
+    let table = current.filter(|c| holds_table(&c.markdown) || holds_table(&body));
+    let written = match table {
+        Some(current) => Err(current),
+        None => {
+            let body_value = match current {
+                None => Some(RichText::from_markdown(body.as_str())),
+                Some(current) => {
+                    let reading = factory
+                        .read_rich_text(collection, current.object.id(), "body")
+                        .await?;
+                    rewrite(&reading, &body).map(Value::from)
+                }
+            };
+            let written = commit(
                 opened,
                 factory,
                 target,
-                Replace::Object(current),
+                Replace::Field(current),
                 &version,
                 &prime,
-                Some(RichText::from_markdown(body.as_str())),
+                body_value,
                 &record,
                 previous.as_deref(),
                 &diff,
                 &by,
                 &now,
             )
-            .await?;
+            .await;
+            match (written, current) {
+                // The core edits no body that holds HTML from Markdown: written whole too.
+                (Err(WriteError::Database(e)), Some(current))
+                    if matches!(
+                        e.code(),
+                        ErrorCode::AnchorInsideMarkup | ErrorCode::EditNotSupported
+                    ) =>
+                {
+                    Err(current)
+                }
+                (written, _) => Ok(written?),
+            }
         }
-        (written, _) => written?,
+    };
+    if let Err(current) = written {
+        commit(
+            opened,
+            factory,
+            target,
+            Replace::Object(current),
+            &version,
+            &prime,
+            Some(RichText::from_markdown(body.as_str())),
+            &record,
+            previous.as_deref(),
+            &diff,
+            &by,
+            &now,
+        )
+        .await?;
     }
     Ok(Changed {
         target: target.to_string(),
