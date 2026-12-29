@@ -15,20 +15,31 @@
 //! reads the derived state the store computed and computes none of its own.
 
 use nexus_flow_facade::{
-    AccountRequest, Behind, CaughtUpError, DatabaseKind, Engine, Error, Holder, InitError,
-    ListedSpace, Member, PairingError, PairingSpaceRole, RecoveryError, SpaceId, SpaceKind,
-    StorageReason, Ticket, TicketError, TicketQuery,
+    AccountRequest, Behind, CaughtUpError, DatabaseKind, Engine, Error, GoalFilter, Holder,
+    InitError, ListedSpace, Member, PairingError, PairingSpaceRole, RecoveryError, SpaceId,
+    SpaceKind, StorageReason, Ticket, TicketError, TicketQuery,
 };
 use serde::Serialize;
 
+mod decisions;
+mod factory;
+mod goals;
 mod hand_over;
+mod on_change;
 mod one_page;
 mod pairing_end;
 mod session_account;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
+pub use decisions::{decision, decisions, Decision, DecisionItem, DecisionsFilter};
+pub use factory::{
+    factory_history, factory_part, factory_parts, factory_proposal, factory_proposals,
+    FactoryChange, FactoryPart, FactoryProposal, LastChange,
+};
+pub use goals::{goal, goals, Goal, MovedTo};
 pub use hand_over::{hand_over_message, loopback_blocked, loopback_url, HandOverAnswer};
+pub use on_change::{changed, snapshot, Snapshot, CHANGES};
 pub use one_page::{
     checked_origin, create_repository_space, find_repository_spaces, repository_space_failure,
     FoundSpace, FoundSpaces,
@@ -102,6 +113,32 @@ pub struct Item {
     pub dependents: Vec<Link>,
     /// Oldest first.
     pub notes: Vec<Remark>,
+    /// The goals it serves, in the order of its references, a moved goal followed to where it
+    /// went (RFC 0013, "The browser package").
+    pub goals: Vec<GoalLink>,
+}
+
+/// A goal a ticket serves, as its board shows it: the goal's key, title and status as the space
+/// that holds it reads them; `key` and `title` `None`, and `status` `unknown`, for a goal the
+/// database does not hold. The ticket's stored reference is never rewritten.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalLink {
+    pub key: Option<String>,
+    pub title: Option<String>,
+    /// The goal's status, or `unknown`.
+    pub status: String,
+    /// `repository` or `coordination`: the kind of space that holds the goal.
+    pub space: &'static str,
+    /// The repository goal a moved goal came through; `None` until goals move (NXS-640).
+    pub moved_from: Option<MovedFrom>,
+}
+
+/// Where a goal came from: the repository's name and the repository goal's key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MovedFrom {
+    pub repository: String,
+    pub key: String,
 }
 
 /// Who holds a ticket or wrote a note, by name, never by a member id or an account
@@ -165,7 +202,83 @@ pub async fn read(engine: &Engine) -> Result<Board, Error> {
 /// does not hold.
 pub async fn read_of(engine: &mut Engine, space: SpaceId) -> Result<Board, Error> {
     engine.read_space(space).await?;
-    read(engine).await
+    let query = TicketQuery {
+        details: true,
+        sort: Some(RANK.to_owned()),
+        ..TicketQuery::default()
+    };
+    let tickets = match engine.tickets(query).await {
+        Ok(page) => page.items,
+        Err(Error::Ticket(TicketError::NotHeld { .. })) => return Ok(Board::default()),
+        Err(error) => return Err(error),
+    };
+    let members = engine.members().await?;
+    let held = goals_served(engine, &tickets).await?;
+    engine.read_space(space).await?;
+    let mut board = board(tickets.clone(), &members);
+    for item in board
+        .projects
+        .iter_mut()
+        .flat_map(|p| p.tickets.iter_mut())
+        .chain(board.unassigned.iter_mut())
+    {
+        let Some(ticket) = tickets.iter().find(|t| t.id == item.id) else {
+            continue;
+        };
+        let served = ticket.references.iter().filter(|r| r.kind == SERVES);
+        for (link, reference) in item.goals.iter_mut().zip(served) {
+            if let Some((key, title, status)) = held
+                .iter()
+                .find(|(space, id, ..)| *space == reference.space && *id == reference.id)
+                .map(|(_, _, key, title, status)| (key, title, status))
+            {
+                link.key = Some(key.clone());
+                link.title = Some(title.clone());
+                link.status = status.clone();
+            }
+        }
+    }
+    Ok(board)
+}
+
+/// The goals of each coordination space the database holds that `tickets` serve: `(space, goal
+/// id, key, title, status)`. The engine reads from the last of those spaces afterwards.
+async fn goals_served(
+    engine: &mut Engine,
+    tickets: &[Ticket],
+) -> Result<Vec<(String, String, String, String, String)>, Error> {
+    let mut spaces: Vec<String> = tickets
+        .iter()
+        .flat_map(|t| t.references.iter())
+        .filter(|r| r.kind == SERVES)
+        .map(|r| r.space.clone())
+        .collect();
+    spaces.sort();
+    spaces.dedup();
+    let mut out = Vec::new();
+    for space in spaces {
+        let Ok(id) = space.parse::<SpaceId>() else {
+            continue;
+        };
+        engine.read_space(id).await?;
+        let all = GoalFilter {
+            all: true,
+            ..GoalFilter::default()
+        };
+        let Ok(goals) = engine.goals(&all).await else {
+            continue;
+        };
+        out.extend(goals.into_iter().map(|g| {
+            (
+                space.clone(),
+                g.id,
+                g.key,
+                g.title,
+                g.status.as_str().to_owned(),
+            )
+        }));
+    }
+    Ok(out)
 }
 
 /// The board of `tickets`, in the order the seam listed them, each ticket ranked by its position
@@ -208,6 +321,12 @@ const RANK: &str = "rank";
 const DEPENDS_ON: &str = "dependsOn";
 
 const CONTRIBUTES_TO: &str = "contributesTo";
+
+/// The kind of a reference from a ticket to the goal it serves (RFC 0005).
+const SERVES: &str = "serves";
+
+/// A goal link's status for a goal the database does not hold.
+const UNKNOWN: &str = "unknown";
 
 /// `ticket` as the board shows it, at `rank` among `tickets`, every ticket listed.
 fn item(ticket: &Ticket, rank: usize, tickets: &[Ticket], members: &[Member]) -> Item {
@@ -259,6 +378,18 @@ fn item(ticket: &Ticket, rank: usize, tickets: &[Ticket], members: &[Member]) ->
         closed_at: ticket.closed_at.clone(),
         deps,
         dependents,
+        goals: ticket
+            .references
+            .iter()
+            .filter(|r| r.kind == SERVES)
+            .map(|_| GoalLink {
+                key: None,
+                title: None,
+                status: UNKNOWN.to_owned(),
+                space: "coordination",
+                moved_from: None,
+            })
+            .collect(),
         notes: ticket
             .notes
             .iter()
@@ -289,7 +420,7 @@ fn holder(holder: &Holder, members: &[Member]) -> Person {
 }
 
 /// The member `id` by its tag and role, without either when it is no longer one of `members`.
-fn member(id: &str, members: &[Member]) -> Person {
+pub(crate) fn member(id: &str, members: &[Member]) -> Person {
     let found = members.iter().find(|m| m.member == id);
     Person {
         kind: "member",
@@ -300,7 +431,7 @@ fn member(id: &str, members: &[Member]) -> Person {
 
 /// The author of a note by name: `by` is the member id the note was written as, or, for a note
 /// moved from v1, its author as v1 kept it.
-fn author(by: &str, members: &[Member]) -> Person {
+pub(crate) fn author(by: &str, members: &[Member]) -> Person {
     let id = by.strip_prefix("member:").unwrap_or(by);
     let member_id = id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     if member_id {

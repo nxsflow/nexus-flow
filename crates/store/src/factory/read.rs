@@ -42,6 +42,15 @@ pub struct Part {
     /// The key of the proposal open for it in the repository space, the oldest if several are;
     /// `None` when none is.
     pub open: Option<String>,
+    /// For a role, whether it is retired; always `false` for a text.
+    pub retired: bool,
+    /// Why its newest change was made; `None` when it has none.
+    pub changed_why: Option<String>,
+    /// The source of its newest change, `person`, `shipped-default` or `import`; `None` when it
+    /// has none.
+    pub changed_source: Option<String>,
+    /// The keys of every proposal open for it, oldest first.
+    pub proposals: Vec<String>,
 }
 
 /// A part's text as [`part`] shows it.
@@ -89,31 +98,51 @@ pub struct Change {
     pub gap: bool,
 }
 
-/// Every part of the repository's factory space that holds a text: the parts in the model's
-/// order, then GENESIS, then the roles that are not retired, by name.
+/// Every part of the repository's factory space that holds a text: `factory`, `config`, GENESIS,
+/// the other parts in the model's order, then the roles that are not retired, by name.
 pub async fn parts(opened: &Opened) -> Result<Vec<Part>, ReadError> {
+    Ok(parts_with_retired(opened)
+        .await?
+        .into_iter()
+        .filter(|p| !p.retired)
+        .collect())
+}
+
+/// [`parts`] with the retired roles among the roles, as the browser package lists them (RFC 0013,
+/// "The browser package").
+pub async fn parts_with_retired(opened: &Opened) -> Result<Vec<Part>, ReadError> {
     let space = factory(opened).await?;
-    let mut targets: Vec<Target> = PARTS.iter().map(|p| Target::Part(p)).collect();
-    targets.push(Target::Genesis);
-    targets.extend(
-        text::roles(opened, &space)
-            .await?
-            .into_iter()
-            .map(Target::Role),
-    );
-    let open = open_proposals(opened).await?;
+    let mut targets: Vec<Target> = Vec::new();
+    for part in PARTS {
+        targets.push(Target::Part(part));
+        if *part == "config" {
+            targets.push(Target::Genesis);
+        }
+    }
+    let roles = text::every_role(opened, &space).await?;
+    targets.extend(roles.iter().map(|(name, _)| Target::Role(name.clone())));
+    let mut open = open_proposals(opened).await?;
     let mut out = Vec::new();
     for target in targets {
-        let Some(text) = text::find(opened, &space, &target).await? else {
+        let Some(text) = text::find_retired_too(opened, &space, &target).await? else {
             continue;
         };
         let newest = changes(opened, &space, &target).await?.pop();
+        let retired = match &target {
+            Target::Role(name) => roles.iter().any(|(n, retired)| n == name && *retired),
+            _ => false,
+        };
+        let proposals = open.remove(&target.to_string()).unwrap_or_default();
         out.push(Part {
             target: target.to_string(),
             version: text.version(),
             changed_at: newest.as_ref().map(|c| field(c, "at")),
             changed_by: newest.as_ref().map(|c| field(c, "by")),
-            open: open.get(&target.to_string()).cloned(),
+            open: proposals.first().cloned(),
+            retired,
+            changed_why: newest.as_ref().map(|c| field(c, "why")),
+            changed_source: newest.as_ref().map(|c| field(c, "source")),
+            proposals,
         });
     }
     Ok(out)
@@ -208,7 +237,7 @@ pub async fn history(opened: &Opened, target: &str) -> Result<History, ReadError
 
 /// The key of the oldest open proposal of the repository space for each target, ties broken by
 /// the smaller key.
-async fn open_proposals(opened: &Opened) -> Result<BTreeMap<String, String>, ReadError> {
+async fn open_proposals(opened: &Opened) -> Result<BTreeMap<String, Vec<String>>, ReadError> {
     let Some((space, _)) = opened.spaces().first() else {
         return Ok(BTreeMap::new());
     };
@@ -220,9 +249,9 @@ async fn open_proposals(opened: &Opened) -> Result<BTreeMap<String, String>, Rea
         .map(|o| (field(o, "createdAt"), field(o, "key"), field(o, "target")))
         .collect();
     open.sort();
-    let mut out = BTreeMap::new();
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (_, key, target) in open {
-        out.entry(target).or_insert(key);
+        out.entry(target).or_default().push(key);
     }
     Ok(out)
 }
@@ -258,7 +287,7 @@ fn parse(target: &str) -> Result<Target, ReadError> {
 
 /// The text of `target`, or the refusal for a part that has none.
 async fn current(opened: &Opened, space: &Space, target: &Target) -> Result<text::Text, ReadError> {
-    text::find(opened, space, target)
+    text::find_retired_too(opened, space, target)
         .await?
         .ok_or_else(|| ReadError::PartMissing {
             target: target.to_string(),
