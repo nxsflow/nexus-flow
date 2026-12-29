@@ -492,3 +492,46 @@ fn a_coordination_that_is_no_coordination_space_rejects_and_leaves_the_request_o
     });
     session.outcome().unwrap();
 }
+
+/// A repository space the page's database holds without having opened it gets the session's tag
+/// too, as the coordination does: here the engine is opened on the coordination alone.
+#[test]
+fn a_repository_space_held_but_not_open_gets_the_same_tag() {
+    let device = Device::new("add-session-repository-not-open");
+    let repository = device.repository();
+    let coordination = device.coordination();
+    let session = device.session("pm");
+    let engine = on_runtime(Engine::open_space_with(
+        coordination,
+        None,
+        device.options.clone(),
+    ))
+    .unwrap();
+
+    let added: AddedSession = on_runtime(async {
+        let (_following, request) = arrived(&engine).await;
+        request.challenge().await.unwrap();
+        let [first, second] = shown(&session);
+        add_session(
+            &engine,
+            &request,
+            [first.as_str(), second.as_str()],
+            &options_with(repository, coordination),
+        )
+        .await
+        .expect("the session is added")
+    });
+    session.outcome().unwrap();
+    drop(engine);
+
+    let in_repository = device.record(repository, &added.member_id).unwrap();
+    let in_coordination = device.record(coordination, &added.member_id).unwrap();
+    assert!(
+        in_repository.tag.is_some(),
+        "a tag in the repository space, though it is not open: {in_repository:?}"
+    );
+    assert_eq!(
+        in_repository.tag, in_coordination.tag,
+        "the same tag in both"
+    );
+}
