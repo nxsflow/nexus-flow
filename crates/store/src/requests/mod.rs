@@ -138,6 +138,9 @@ pub enum CoordinationError {
     Write(WriteError),
     /// The database failed, a write of the record included.
     Database { message: String },
+    /// Only a person's device creates or joins the account's default coordination (RFC 0014,
+    /// "Where the board lives").
+    DefaultNeedsAPerson,
 }
 
 impl fmt::Display for CoordinationError {
@@ -181,6 +184,9 @@ impl fmt::Display for CoordinationError {
             CoordinationError::Open(e) => e.fmt(f),
             CoordinationError::Write(e) => e.fmt(f),
             CoordinationError::Database { message } => f.write_str(message),
+            CoordinationError::DefaultNeedsAPerson => f.write_str(
+                "only a person's device creates or joins the default coordination: run nxs space join-coordination --default on your device",
+            ),
         }
     }
 }

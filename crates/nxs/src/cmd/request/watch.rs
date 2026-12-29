@@ -11,15 +11,17 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 
 use clap::Args;
 use nexus_flow_facade::{DataDirError, Error, Options, Origin, RequestChange, RequestEvent};
 use serde::Serialize;
 
-use super::open;
+use super::open_relayed;
 use super::record::{Entry, Row};
 use crate::block_on::block_on;
 use crate::error::CliError;
+use crate::manufaktio::Host;
 
 /// The arguments of `nxs request watch`.
 #[derive(Debug, Args)]
@@ -55,11 +57,12 @@ impl From<RequestEvent> for Line {
 /// Writes the watch's lines to `out` until it ends.
 pub fn watch(
     dir: &Path,
+    host: &Arc<dyn Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: WatchArgs,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let (engine, repository) = open(dir, options)?;
+    let (engine, repository) = open_relayed(dir, host, options)?;
     block_on(async {
         let mut watch = engine.request_watch(&repository).await?;
         while let Some(event) = watch.next().await {

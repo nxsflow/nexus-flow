@@ -23,6 +23,7 @@ fn record(verb: Verb) -> Record {
         title: "Keys rotate by themselves".to_owned(),
         description: Some("No person rotates a key by hand.\n".to_owned()),
         reached_when: Some("a key older than 90 days is rotated".to_owned()),
+        target_date: None,
         status: "focus",
         position: Some(1),
         status_at: Some("2026-12-05T11:57:00Z".to_owned()),

@@ -21,6 +21,7 @@ pub struct Record {
     title: String,
     description: Option<String>,
     reached_when: Option<String>,
+    target_date: Option<String>,
     status: &'static str,
     position: Option<u32>,
     status_at: Option<String>,
@@ -107,6 +108,7 @@ impl From<Goal> for Record {
             title: goal.title,
             description: goal.description,
             reached_when: goal.reached_when,
+            target_date: goal.target_date,
             status: goal.status.as_str(),
             position: goal.position,
             status_at: goal.status_at,
@@ -167,6 +169,7 @@ impl Render for Record {
             }
         };
         line("Reached when", &self.reached_when);
+        line("Target date", &self.target_date);
         line("Owner", &self.owner);
         line("Status set", &self.status_at);
         line("Status set by", &self.status_by);
@@ -209,6 +212,7 @@ impl Render for Record {
             }
         };
         some("reached when", &self.reached_when);
+        some("target date", &self.target_date);
         some("owner", &self.owner);
         if style.verbose {
             some("created", &self.created_at);
