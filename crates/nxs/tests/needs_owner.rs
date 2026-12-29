@@ -395,3 +395,22 @@ fn watch_prints_a_snapshot_line_per_open_entry_in_rfc_0009s_line_format() {
     assert_eq!(snapshot["reply"], Value::Null);
     assert_eq!(snapshot["entry"]["summary"], "Waiting");
 }
+
+/// NXS-651: the watch syncs while it runs, so pm needs no `nxs sync --watch` beside it, which would
+/// take the owner's answer into the database where the watch does not see it (NXS-656).
+#[test]
+fn watch_help_says_the_watch_syncs_itself_and_needs_no_sync_watch_beside_it() {
+    let repo = Repo::new("needs-owner-watch-help");
+
+    let out = repo.nxs(&["needs-owner", "watch", "--help"]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let help = stdout(&out)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        help.contains("syncs while it runs") && help.contains("nxs sync --watch"),
+        "{help}"
+    );
+}
