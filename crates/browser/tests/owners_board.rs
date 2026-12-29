@@ -6,7 +6,8 @@
 //! device; a space that is no coordination space has no board, no repositories and no goals.
 //! `entryLink` opens the entry on the relay's own site, built from the relay the page gave `sync`.
 //! A refused write rejects with the package's kebab-case `kind` and RFC 0014's code verbatim as
-//! `code`. `goals` lists every goal, as `nxs goal list --all`.
+//! `code`. A write on a space that is no coordination space, held or not, is `entry-not-found`,
+//! with no word of `nxs` or `nexus-flow.toml`, which a browser has neither of. `goals` lists every goal, as `nxs goal list --all`.
 
 use std::fs;
 use std::future::Future;
@@ -22,7 +23,7 @@ use nexus_flow_browser::{
 };
 use nexus_flow_facade::{
     init_with, BoardPost, DataDir, DeviceKeys, Engine, GoalChoice, GoalStatus, NewGoal, Options,
-    SpaceId, SpaceKind, StatusChange,
+    RelayError, SpaceId, SpaceKind, StatusChange,
 };
 use nexus_flow_store::data_dir::Platform;
 use serde_json::Value;
@@ -444,4 +445,63 @@ fn a_write_the_entry_s_state_does_not_allow_rejects_with_the_rfc_s_code() {
     let missing = failure(&missing);
     assert_eq!(missing.kind, "entry-not-found");
     assert_eq!(missing.code, Some("entry_not_found"));
+}
+
+async fn nowhere() -> Result<String, RelayError> {
+    Err(RelayError::Unavailable)
+}
+
+/// The five writes, each on the entry `key`.
+fn writes() -> [BoardWrite; 5] {
+    [
+        BoardWrite::Done { comment: None },
+        BoardWrite::Reply {
+            body: "Yes".to_owned(),
+        },
+        BoardWrite::Priority {
+            priority: 1,
+            reason: None,
+        },
+        BoardWrite::Reopen {
+            reason: "Again".to_owned(),
+        },
+        BoardWrite::Close {
+            reason: "Not needed".to_owned(),
+        },
+    ]
+}
+
+/// What a write on `space` rejects with, as the package names it.
+fn refused_on(
+    engine: &mut Engine,
+    space: SpaceId,
+    write: BoardWrite,
+) -> nexus_flow_browser::Failure {
+    let refused = block_on(board_write(engine, space, "ka.1", write, RELAY))
+        .expect_err("a space that is no coordination space has no entry");
+    failure(&refused)
+}
+
+#[test]
+fn a_write_on_a_space_that_is_no_coordination_space_is_entry_not_found_without_cli_words() {
+    let mut browser = block_on(Engine::open_in_memory(nowhere)).unwrap();
+    let unheld: SpaceId = "00112233445566778899aabbccddeeff".parse().unwrap();
+    let group = Group::new("owners-board-no-coordination");
+    let mut device = group.engine();
+    let repository = space(&device, SpaceKind::Repository);
+
+    let mut refusals = Vec::new();
+    for write in writes() {
+        refusals.push(refused_on(&mut browser, unheld, write));
+    }
+    for write in writes() {
+        refusals.push(refused_on(&mut device, repository, write));
+    }
+    for refused in refusals {
+        assert_eq!(refused.kind, "entry-not-found", "{refused:?}");
+        assert_eq!(refused.code, Some("entry_not_found"), "{refused:?}");
+        for cli in ["nexus-flow.toml", "nxs "] {
+            assert!(!refused.message.contains(cli), "{refused:?}");
+        }
+    }
 }

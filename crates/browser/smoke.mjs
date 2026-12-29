@@ -76,6 +76,12 @@ assert.equal(await projects.goal(project.spaceId, "zz.1"), null);
 const badPriority = await projects.boardPriority(project.spaceId, "zz.1", 7).then(() => null, (e) => e);
 assert.equal(badPriority?.kind, "priority-invalid", `priority 7: ${JSON.stringify(badPriority)}`);
 assert.equal(badPriority?.code, "priority_invalid", "RFC 0014's code, verbatim");
+const badSpace = await projects.board("not-a-space").then(() => null, (e) => e);
+assert.equal(badSpace?.kind, "invalid", `a malformed space id: ${JSON.stringify(badSpace)}`);
+assert.ok(!badSpace.message.includes("spaceId"), `the parameter is space: ${badSpace.message}`);
+const notCoordination = await projects.boardDone(project.spaceId, "ka.1").then(() => null, (e) => e);
+assert.equal(notCoordination?.kind, "entry-not-found", `boardDone on a repository space: ${JSON.stringify(notCoordination)}`);
+assert.equal(notCoordination?.code, "entry_not_found");
 for (const name of ["BoardEntry", "BoardFilter", "Repository", "Goal"]) {
   assert.match(types, new RegExp(`export interface ${name} \\{`), `the types have ${name}`);
 }
