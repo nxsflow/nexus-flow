@@ -9,6 +9,7 @@ mod common;
 use std::fs;
 
 use common::{block_on, data_dir, keys, scratch};
+use nexus_flow_store::board::{self, BoardFilter};
 use nexus_flow_store::opened;
 use nexus_flow_store::requests;
 use nexus_flow_store::space::init;
@@ -84,11 +85,12 @@ fn a_record_whose_space_the_database_does_not_hold_is_refused_as_not_held() {
     drop(opened);
 
     let opened = block_on(opened::repository(&repo, &data, keys(&data))).unwrap();
-    let err = block_on(requests::list(&opened)).unwrap_err();
+    let err = block_on(board::list(&opened, None, &BoardFilter::default())).unwrap_err();
 
     assert!(
-        matches!(err, requests::CoordinationError::NotHeld { space } if space == unheld),
-        "{err:?}"
+        err.to_string()
+            .contains(&format!("holds none of the coordination space {unheld}")),
+        "{err}"
     );
     fs::remove_dir_all(&base).unwrap();
 }
