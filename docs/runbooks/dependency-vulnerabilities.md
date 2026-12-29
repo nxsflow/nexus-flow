@@ -199,6 +199,17 @@ Recorded on 2026-12-07 by NXS-349:
 Recorded on 2026-12-28 by NXS-648, when RUSTSEC-2026-0724 (zbus 5.19.0) turned `dependency-audit`
 red; gone on 2026-12-29 (NXS-636), when the lockfile moved zbus to 5.19.1, which is patched.
 
+Recorded on 2026-12-29 by NXS-666, when RUSTSEC-2026-0740 (zbus 5 and 6) and RUSTSEC-2026-0741
+(zvariant up to 5.15.1) turned `dependency-audit` red:
+
+| Advisory | Crate | Kind | Expires | Item |
+|---|---|---|---|---|
+| RUSTSEC-2026-0740 | zbus 6.9.0, via nocentraldb (nocentraldb → zbus 6.9.0; → secret-service 6 → zbus) (nxs) | vulnerability, medium | 2027-01-12 | NXS-666, NOC-1079 |
+
+A lockfile update moved nxs's own zbus 5 to 5.19.2 and zvariant to 5.15.2, which clears both
+advisories on the 5.x line and RUSTSEC-2026-0741 everywhere. nocentraldb 0.7.0-beta.3 pins zbus
+=6.9.0, so the exception goes with the pin of 0.7.0-beta.4, which takes zbus 6.10.
+
 Found on 2026-11-29 by NEX-266, once `unsound = "all"` was restored: RUSTSEC-2026-0486 (unsound,
 rustix 1.1.4's xattr functions, via xattr → tar → nexus-flow-cli). Fixed in the same change by
 moving rustix to 1.1.6; no exception was recorded.
