@@ -43,7 +43,7 @@ ignore = [
     { id = "RUSTSEC-2026-0372", reason = "expires 2027-02-21: zvariant_derive 5.x is unmaintained (merged into zbus 6); no exploitable defect reported; reaches nxs only via nocentraldb's Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), dropped at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214)" },
     # medium, denial of service, no patched zbus 5: reaches nxs only via the same keyring path,
     # where nxs is a D-Bus client on Linux. Patched in zbus 6.9; dropped with the three above.
-    { id = "RUSTSEC-2026-0724", reason = "expires 2027-01-31: zbus 5.19.0 (patched only in zbus >= 6.9); reaches nxs only via nocentraldb's Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), where nxs is a D-Bus client; exposure reading on NXS-648; dropped at the pin move that takes NoCentralDB's zbus 6 keystore (NEX-214)" },
+    { id = "RUSTSEC-2026-0724", reason = "expires 2027-01-31: zbus 5.19.0 (patched only in zbus >= 6.9); reaches nxs only via nxs's own Linux keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5), where nxs is a D-Bus client; exposure reading on NXS-648; dropped once our keyring store moves to zbus 6" },
     # unmaintained, not a vulnerability, no fixed version: reaches nxs only through nocentraldb,
     # whose CRDT dependency yrs 0.28 uses it. Dropping it is a request to NoCentralDB (NXS-293).
     { id = "RUSTSEC-2026-0215", reason = "expires 2027-02-28: smallstr 0.3.1 is unmaintained; no exploitable defect reported; reaches nxs only via nocentraldb (ncdb-core → yrs 0.28.2), dropped when NoCentralDB's graph no longer carries it (NXS-293)" },

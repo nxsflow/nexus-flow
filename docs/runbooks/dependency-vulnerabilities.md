@@ -200,10 +200,10 @@ Recorded on 2026-12-28 by NXS-648, when RUSTSEC-2026-0724 turned `dependency-aud
 
 | Advisory | Crate | Kind | Expires | Item |
 |---|---|---|---|---|
-| RUSTSEC-2026-0724 | zbus 5.19.0, via nocentraldb (zbus-secret-service-keyring-store → secret-service → zbus 5) (nxs) | vulnerability, medium; exposure reading on NXS-648 | 2027-01-31 | NXS-648, NEX-214 |
+| RUSTSEC-2026-0724 | zbus 5.19.0, via nxs's own keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5) (nxs) | vulnerability, medium; exposure reading on NXS-648 | 2027-01-31 | NXS-648, NEX-214 |
 
 Only zbus 6.9 and later are patched, and the keyring store pins zbus 5, so no safe upgrade
-exists on our side. It goes at the same pin move as RUSTSEC-2026-0370 to 0372.
+exists on our side. It goes once our keyring store moves to zbus 6.
 
 Found on 2026-11-29 by NEX-266, once `unsound = "all"` was restored: RUSTSEC-2026-0486 (unsound,
 rustix 1.1.4's xattr functions, via xattr → tar → nexus-flow-cli). Fixed in the same change by
