@@ -10,15 +10,17 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 
 use clap::Args;
 use nexus_flow_facade::{BoardEvent, DataDirError, EntryChange, Error, Options, Origin};
 use serde::Serialize;
 
-use super::open;
+use super::open_relayed;
 use super::record::{Reply, Row};
 use crate::block_on::block_on;
 use crate::error::CliError;
+use crate::manufaktio::Host;
 
 /// The arguments of `nxs needs-owner watch`.
 #[derive(Debug, Args)]
@@ -57,11 +59,12 @@ impl From<BoardEvent> for Line {
 /// Writes the watch's lines to `out` until it ends.
 pub fn watch(
     dir: &Path,
+    host: &Arc<dyn Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     args: WatchArgs,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let (engine, repository) = open(dir, options)?;
+    let (engine, repository) = open_relayed(dir, host, options)?;
     block_on(async {
         let mut watch = engine.board_watch(repository.as_ref(), args.mine).await?;
         while let Some(event) = watch.next().await {

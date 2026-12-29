@@ -10,6 +10,7 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 
 use clap::{Args, Subcommand};
 use nexus_flow_facade::{
@@ -18,6 +19,7 @@ use nexus_flow_facade::{
 
 use crate::block_on::block_on;
 use crate::error::CliError;
+use crate::manufaktio::Host;
 use crate::output::Format;
 use crate::Outcome;
 
@@ -46,6 +48,10 @@ pub enum NeedsOwnerCommand {
     /// Give an entry another priority, P0 to P4.
     Priority(PriorityArgs),
     /// Print the open entries, then one JSON line per post, reply and change, as it arrives.
+    ///
+    /// The watch syncs while it runs, through the relay `nxs sync` uses: run no `nxs sync --watch`
+    /// beside it, since a change another process syncs into the database first does not reach
+    /// the watch.
     Watch(watch::WatchArgs),
 }
 
@@ -161,6 +167,7 @@ fn priority(text: &str) -> Result<i64, String> {
 /// Runs `nxs needs-owner <verb>` in `dir`, with `out` for the lines `watch` writes as they come.
 pub fn run(
     dir: &Path,
+    host: &Arc<dyn Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: NeedsOwnerCommand,
     format: Format,
@@ -168,7 +175,7 @@ pub fn run(
 ) -> Outcome {
     let printed = match command {
         NeedsOwnerCommand::Watch(args) => {
-            watch::watch(dir, options, args, out).map(|()| String::new())
+            watch::watch(dir, host, options, args, out).map(|()| String::new())
         }
         NeedsOwnerCommand::List(args) => list(dir, options, args).map(|r| format.render(&r)),
         command => entry(dir, options, command).map(|r| format.render(&r)),
@@ -190,6 +197,18 @@ fn open(
     options: impl FnOnce() -> Result<Options, DataDirError>,
 ) -> Result<(Engine, Option<Repository>), CliError> {
     let engine = crate::run_as::engine(dir, options)?;
+    let repository = block_on(engine.repository()).ok();
+    Ok((engine, repository))
+}
+
+/// [`open`], syncing through the stage's relay with a relay token when the member signed in to
+/// manufakt.io, as `nxs needs-owner watch` keeps it open ([`crate::run_as::relayed_engine`]).
+fn open_relayed(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+) -> Result<(Engine, Option<Repository>), CliError> {
+    let engine = crate::run_as::relayed_engine(dir, host, options)?;
     let repository = block_on(engine.repository()).ok();
     Ok((engine, repository))
 }
