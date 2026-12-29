@@ -146,6 +146,7 @@ fn an_item_carries_the_fields_the_board_shows() {
                 { "key": "A-3", "kind": "contributesTo" }
             ],
             "dependents": [{ "key": "A-4", "kind": "dependsOn" }],
+            "goals": [],
             "notes": [{
                 "author": { "kind": "member", "name": "ka", "role": "coder" },
                 "createdAt": "2026-12-16T10:00:00.000000Z",
@@ -181,6 +182,7 @@ fn an_item_without_them_has_every_key_with_null_or_empty() {
             "closedAt": null,
             "deps": [],
             "dependents": [],
+            "goals": [],
             "notes": []
         })
     );

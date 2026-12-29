@@ -119,6 +119,37 @@ assert.equal(await engine.recoveryCode(), null, "a confirmed code is forgotten")
 const board = await engine.tickets("00112233445566778899aabbccddeeff");
 assert.deepEqual(board, { projects: [], unassigned: [] }, "nothing before a sync");
 
+// The factory's reads (NXS-641) answer from what the database holds: nothing before a sync.
+const space = "00112233445566778899aabbccddeeff";
+assert.deepEqual(await engine.factoryParts(space), [], "no factory before a sync");
+assert.equal(await engine.factoryPart(space, "config"), null, "no part before a sync");
+assert.equal(await engine.factoryPart(space, "config", "0123456789abcdef"), null);
+assert.deepEqual(await engine.factoryHistory(space, "config"), []);
+assert.deepEqual(await engine.factoryProposals(space), []);
+assert.deepEqual(await engine.factoryProposals(space, "open"), []);
+assert.equal(await engine.factoryProposal(space, "ka.1"), null);
+assert.deepEqual(await engine.goals(space), [], "no goals before a sync");
+assert.equal(await engine.goal(space, "ka.1"), null);
+assert.deepEqual(await engine.decisions(space), [], "no decisions before a sync");
+assert.deepEqual(await engine.decisions(space, { current: true, topic: "factory" }), []);
+assert.equal(await engine.decision(space, "2026-12-28-a-decision"), null);
+const badFilter = await engine.decisions(space, { current: "yes" }).then(() => null, (e) => e);
+assert.equal(badFilter?.kind, "invalid", `a filter that is none: ${badFilter?.kind}`);
+// The factory's writes (NXS-641) refuse what nxs refuses, and write nothing into a space the
+// database does not hold.
+const badEdit = await engine.factoryEdit(space, "nonsense", "# A\n", "Why.").then(() => null, (e) => e);
+assert.equal(badEdit?.kind, "invalid", `an edit of no part: ${badEdit?.kind}`);
+const noWhy = await engine.factoryEdit(space, "config", "# A\n", " ").then(() => null, (e) => e);
+assert.equal(noWhy?.kind, "invalid", `an edit without a reason: ${noWhy?.kind}`);
+const unheld = await engine.factoryAccept(space, "ka.1").then(() => null, (e) => e);
+assert.ok(unheld?.kind, "an accept in a space the database does not hold is refused");
+const declineUnheld = await engine.factoryDecline(space, "ka.1", "No.").then(() => null, (e) => e);
+assert.ok(declineUnheld?.kind, "a decline in a space the database does not hold is refused");
+const badTarget = await engine.factoryPart(space, "nonsense").then(() => null, (e) => e);
+assert.equal(badTarget?.kind, "invalid", `a target that names no part: ${badTarget?.kind}`);
+const badStatus = await engine.factoryProposals(space, "maybe").then(() => null, (e) => e);
+assert.equal(badStatus?.kind, "invalid", `a status that is none: ${badStatus?.kind}`);
+
 let calls = 0;
 const unsubscribe = engine.onChange(() => calls++);
 assert.equal(typeof unsubscribe, "function");

@@ -49,6 +49,17 @@ impl Target {
     }
 }
 
+impl Target {
+    /// The collection that holds the text.
+    pub(crate) fn collection(&self) -> &'static str {
+        match self {
+            Target::Part(_) => TEXT,
+            Target::Genesis => GENESIS,
+            Target::Role(_) => ROLE,
+        }
+    }
+}
+
 impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -72,7 +83,6 @@ pub(crate) fn valid_role(name: &str) -> bool {
 /// A text as it stands: its object and its Markdown.
 #[derive(Debug, Clone)]
 pub(crate) struct Text {
-    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(crate) object: Object,
     pub(crate) markdown: String,
 }
@@ -87,6 +97,17 @@ impl Text {
 /// The text of `target` in the held factory space `space`; `None` when it has none, or a role is
 /// retired.
 pub(crate) async fn find(
+    opened: &Opened,
+    space: &Space,
+    target: &Target,
+) -> Result<Option<Text>, nocentraldb::Error> {
+    Ok(find_retired_too(opened, space, target)
+        .await?
+        .filter(|text| !(matches!(target, Target::Role(_)) && retired(&text.object))))
+}
+
+/// [`find`], a retired role's text included: the reads show it.
+pub(crate) async fn find_retired_too(
     opened: &Opened,
     space: &Space,
     target: &Target,
@@ -111,18 +132,15 @@ pub(crate) async fn find(
     let Some(object) = first(objects) else {
         return Ok(None);
     };
-    if matches!(target, Target::Role(_)) && retired(&object) {
-        return Ok(None);
-    }
     let markdown = markdown(target, &object)?;
     Ok(Some(Text { object, markdown }))
 }
 
-/// Every role of the held factory space `space` that is not retired, by name.
-pub(crate) async fn roles(
+/// Every role of the factory space `space` by name, with whether it is retired.
+pub(crate) async fn every_role(
     opened: &Opened,
     space: &Space,
-) -> Result<Vec<String>, nocentraldb::Error> {
+) -> Result<Vec<(String, bool)>, nocentraldb::Error> {
     let mut by_name: std::collections::BTreeMap<String, Vec<Object>> = Default::default();
     for object in opened
         .find_in(space, ROLE, "byCreatedAt", Vec::new())
@@ -135,10 +153,8 @@ pub(crate) async fn roles(
     }
     Ok(by_name
         .into_iter()
-        .filter(|(name, objects)| {
-            valid_role(name) && first(objects.clone()).is_some_and(|o| !retired(&o))
-        })
-        .map(|(name, _)| name)
+        .filter(|(name, _)| valid_role(name))
+        .filter_map(|(name, objects)| first(objects).map(|o| (name, retired(&o))))
         .collect())
 }
 

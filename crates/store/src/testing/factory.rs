@@ -327,3 +327,28 @@ pub async fn write_rule(
         .expect("the factory space opens");
     write_text(&opened, &factory, target, markdown, at).await;
 }
+
+/// Writes a `factoryChange` into the open factory space `factory` (`space`) that names the
+/// proposal `key` of the repository space of `opened`, and leaves the proposal open: an accept
+/// whose last step did not land.
+pub async fn write_accepted_change(opened: &Opened, factory: &Opened, space: &SpaceId, key: &str) {
+    let repository = opened.spaces().first().expect("a space is open").0;
+    let (object, _) = crate::factory::proposal::find_object(opened, &repository, key)
+        .await
+        .expect("the proposal exists");
+    let proposal = nocentraldb::Reference::new(repository.0, object.id());
+    factory
+        .write(space, |w| {
+            let mut values = change(
+                "config",
+                None,
+                "0123456789abcdef",
+                "",
+                "2026-12-28T12:00:00Z",
+            );
+            values.push(("proposal", Value::from(proposal)));
+            w.create(CHANGE, values).map(drop)
+        })
+        .await
+        .expect("the change is written");
+}

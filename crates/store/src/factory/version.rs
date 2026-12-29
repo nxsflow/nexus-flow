@@ -30,3 +30,22 @@ pub fn with_prime(prime: &str, body: &str) -> String {
     };
     format!("---\n{prime}---\n\n{body}")
 }
+
+/// A role's text split into its `prime` field and its body: the inverse of [`with_prime`]. A
+/// text without front matter has an empty field.
+pub fn split_prime(markdown: &str) -> (String, String) {
+    let Some(rest) = markdown.strip_prefix("---\n") else {
+        return (String::new(), markdown.to_owned());
+    };
+    let (prime, body) = if let Some(body) = rest.strip_prefix("---\n") {
+        ("", body)
+    } else if let Some(end) = rest.find("\n---\n") {
+        (&rest[..=end], &rest[end + 5..])
+    } else {
+        return (String::new(), markdown.to_owned());
+    };
+    (
+        prime.to_owned(),
+        body.strip_prefix('\n').unwrap_or(body).to_owned(),
+    )
+}
