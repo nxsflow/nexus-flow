@@ -3,7 +3,9 @@
 //! device. It opens a member database in memory with a fresh identity, gives its invitation and
 //! account fingerprint for `nxs member add <invitation> --role app --fingerprint <fingerprint>`,
 //! syncs every space it holds through manufakt.io's token-gated relay, and reads the tickets of
-//! any of them (NXS-551). It writes nothing.
+//! any of them (NXS-551). It writes nothing but the factory's changes a person makes
+//! (`factoryAccept`, `factoryDecline` and `factoryEdit`, NXS-641) and the repository spaces it
+//! creates.
 //!
 //! This module holds what the bindings (`wasm`, on wasm32 only) answer, so it is tested
 //! natively: the board [`board`] shapes from the tickets the seam lists, each ticket with the
@@ -34,8 +36,8 @@ mod wasm;
 
 pub use decisions::{decision, decisions, Decision, DecisionItem, DecisionsFilter};
 pub use factory::{
-    factory_history, factory_part, factory_parts, factory_proposal, factory_proposals,
-    FactoryChange, FactoryPart, FactoryProposal, LastChange,
+    factory_accept, factory_decline, factory_edit, factory_history, factory_part, factory_parts,
+    factory_proposal, factory_proposals, FactoryChange, FactoryPart, FactoryProposal, LastChange,
 };
 pub use goals::{goal, goals, Goal, MovedTo};
 pub use hand_over::{hand_over_message, loopback_blocked, loopback_url, HandOverAnswer};
@@ -573,7 +575,10 @@ pub struct Failure {
     /// the third wrong pair of words, and `wrong-word` when a typed word does not match, which
     /// [`Rejection`] carries with its position and the tries left; for `handOver` (NXS-564), `loopback-blocked` when the browser blocked the request
     /// to the loopback or the person denied the permission, and `invalid` for a `mac` that is no
-    /// key; `other` for anything else.
+    /// key; for the factory's reads and writes (NXS-641), `invalid` for a target, status, filter
+    /// or text they refuse, `conflict` when an accept's merge collides, `not-open` for a proposal
+    /// that is no longer open, `not-found` for a key no proposal holds, and `not-allowed` where
+    /// only a person may write; `other` for anything else.
     pub kind: &'static str,
     /// What went wrong, for a person; never a key.
     pub message: String,
