@@ -427,10 +427,10 @@ fn dispatch(
         Command::Ticket(command) => return cmd::ticket::run(dir, options, command, format, stdin),
         Command::Goal(command) => return cmd::goal::run(dir, options, command, format, stdin),
         Command::Request(command) => {
-            return cmd::request::run(dir, options, command, format, stdin, out)
+            return cmd::request::run(dir, &host, options, command, format, stdin, out)
         }
         Command::NeedsOwner(command) => {
-            return cmd::needs_owner::run(dir, options, command, format, out)
+            return cmd::needs_owner::run(dir, &host, options, command, format, out)
         }
         Command::Decision(command) => return cmd::decision::run(dir, options, command, format),
         Command::Status(command) => return cmd::status::run(dir, options, command, format, stdin),

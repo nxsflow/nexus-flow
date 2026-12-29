@@ -16,12 +16,14 @@
 
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 use clap::Subcommand;
 use nexus_flow_facade::{DataDirError, Engine, Options, Repository, RequestTransition};
 
 use crate::block_on::block_on;
 use crate::error::CliError;
+use crate::manufaktio::Host;
 use crate::output::Format;
 use crate::Outcome;
 
@@ -65,6 +67,7 @@ pub enum RequestCommand {
 /// lines `watch` writes as they come.
 pub fn run(
     dir: &Path,
+    host: &Arc<dyn Host>,
     options: impl FnOnce() -> Result<Options, DataDirError>,
     command: RequestCommand,
     format: Format,
@@ -95,7 +98,7 @@ pub fn run(
         RequestCommand::Link(args) => link::link(dir, options, args).map(|r| format.render(&r)),
         RequestCommand::Unlink(args) => link::unlink(dir, options, args).map(|r| format.render(&r)),
         RequestCommand::Watch(args) => {
-            watch::watch(dir, options, args, out).map(|()| String::new())
+            watch::watch(dir, host, options, args, out).map(|()| String::new())
         }
     };
     match printed {
@@ -114,6 +117,18 @@ fn open(
     options: impl FnOnce() -> Result<Options, DataDirError>,
 ) -> Result<(Engine, Repository), CliError> {
     let engine = crate::run_as::engine(dir, options)?;
+    let repository = block_on(engine.repository())?;
+    Ok((engine, repository))
+}
+
+/// [`open`], syncing through the stage's relay with a relay token when the member signed in to
+/// manufakt.io, as `nxs request watch` keeps it open ([`crate::run_as::relayed_engine`]).
+fn open_relayed(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+) -> Result<(Engine, Repository), CliError> {
+    let engine = crate::run_as::relayed_engine(dir, host, options)?;
     let repository = block_on(engine.repository())?;
     Ok((engine, repository))
 }
