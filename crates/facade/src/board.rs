@@ -10,6 +10,7 @@ use nexus_flow_store::board::{
     self, BoardChange, BoardDetail, BoardEntry, BoardFilter, BoardPost, BoardWatch,
 };
 use nexus_flow_store::coordination_default;
+use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::requests::{Coordination, Repository};
 
 use crate::engine::{Engine, Error};
@@ -137,6 +138,13 @@ impl Engine {
         template: &str,
     ) -> Result<Repository, Error> {
         Ok(board::set_ticket_link(&self.opened, repository, template).await?)
+    }
+
+    /// The account's default coordination space among the coordination spaces the database
+    /// holds: the one with a `coordinationDefault` record, the earliest of two; `None` without
+    /// one (RFC 0014, "The default coordination"). `spaces()` in the browser marks it `isDefault`.
+    pub async fn default_coordination(&self) -> Result<Option<SpaceId>, Error> {
+        Ok(coordination_default::find(&self.opened).await?)
     }
 
     /// Joins the checkout's repository to the account's default coordination space, which it

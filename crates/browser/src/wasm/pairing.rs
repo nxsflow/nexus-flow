@@ -479,6 +479,7 @@ impl PairingRequest {
                 Some(PairingEnd::Device) => Err(rejected(Failure {
                     kind: "not-allowed",
                     message: "a device of the account accepted the request".to_owned(),
+                    code: None,
                 })),
                 Some(PairingEnd::Discard) | None => Ok(JsValue::UNDEFINED),
             }

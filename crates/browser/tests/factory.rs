@@ -245,7 +245,7 @@ fn a_space_without_a_factory_space_reads_empty_and_factory_spaces_are_listed_by_
         .find(|s| s.kind == Some(SpaceKind::Factory))
         .expect("init made the factory space")
         .space;
-    let listed = json_of(&spaces(&held, None));
+    let listed = json_of(&spaces(&held, None, None));
     assert!(listed
         .as_array()
         .unwrap()

@@ -179,6 +179,7 @@ pub async fn factory_proposals(
         Some(text) => Some(FactoryProposalStatus::parse(text).ok_or_else(|| Failure {
             kind: "invalid",
             message: format!("{text} is no status: open, accepted, declined or withdrawn"),
+            code: None,
         })?),
     };
     engine.read_space(space).await.map_err(|e| failure(&e))?;
@@ -265,6 +266,7 @@ pub async fn factory_edit(
         .ok_or_else(|| Failure {
             kind: "other",
             message: format!("{} was written but cannot be read back", changed.target),
+            code: None,
         })
 }
 
@@ -295,6 +297,7 @@ fn refused(error: &Error) -> Failure {
     Failure {
         kind,
         message: error.to_string(),
+        code: None,
     }
 }
 
@@ -321,6 +324,7 @@ fn held<T>(read: Result<T, Error>) -> Result<Option<T>, Failure> {
         Err(Error::Factory(FactoryReadError::TargetInvalid { target })) => Err(Failure {
             kind: "invalid",
             message: format!("{target} names no part of the factory"),
+            code: None,
         }),
         Err(e) => Err(failure(&e)),
     }
