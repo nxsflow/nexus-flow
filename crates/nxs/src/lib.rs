@@ -534,7 +534,7 @@ fn dispatch(
         Command::ReleaseNotes(args) => return cmd::release_notes::run(args, format),
         Command::SelfUpdate(args) => cmd::self_update::run(args).map(|r| (format.render(&r), 0)),
         Command::Factory(command) => {
-            cmd::factory::run(dir, command).map(|r| (format.render(&r), 0))
+            return cmd::factory::run(dir, options, command, format, stdin)
         }
         Command::Migrate(args) => return cmd::migrate::run(dir, options, args, format),
         Command::Repository(command) => {

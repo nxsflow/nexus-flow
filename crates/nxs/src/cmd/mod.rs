@@ -4,6 +4,8 @@ pub mod account;
 pub mod decision;
 pub mod device;
 pub mod factory;
+pub mod factory_proposal;
+pub mod factory_read;
 pub mod genesis;
 pub mod genesis_copy;
 pub mod goal;

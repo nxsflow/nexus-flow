@@ -3,6 +3,12 @@
 //! module holds the store's guards on that space's history ([`guard`]), and the record by which
 //! the space it belongs to finds it ([`record`]).
 
+pub mod change;
+pub mod diff;
 pub mod guard;
+pub mod proposal;
+pub mod read;
 pub mod record;
 pub mod space;
+pub mod text;
+pub mod version;

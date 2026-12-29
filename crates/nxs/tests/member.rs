@@ -195,7 +195,7 @@ fn each_refusal_has_its_error_kind() {
 
     let cases = [
         (
-            vec!["member", "add", &invitation, "--role", "pm"],
+            vec!["member", "add", &invitation, "--role", "developer"],
             "conflict",
         ),
         (vec!["member", "add", "nope", "--role", "pm"], "validation"),
