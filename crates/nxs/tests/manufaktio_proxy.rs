@@ -125,7 +125,7 @@ fn the_broker_s_discovery_goes_through_https_proxy() {
 fn the_device_code_and_the_token_endpoint_go_through_https_proxy() {
     proxy();
     let host = "id.device.nxs-514.invalid";
-    let _ = device_code::authorize(&stage(host), &endpoints(host), "coder");
+    let _ = device_code::authorize(&stage(host), &endpoints(host), "coder", None);
     assert!(tunnelled(host), "the proxy saw {:?}", seen());
 
     let host = "id.token.nxs-514.invalid";

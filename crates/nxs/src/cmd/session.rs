@@ -53,8 +53,8 @@ use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::cmd::pretty::{fields, short};
-use crate::cmd::sign_in_device;
 use crate::cmd::sync::session_engine;
+use crate::cmd::{sign_in_device, sign_in_grant};
 use crate::error::{CliError, Kind};
 use crate::manufaktio::Host;
 use crate::output::{Render, Style};
@@ -160,6 +160,10 @@ pub enum Printed {
         session: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         dropped: Option<Vec<Dropped>>,
+        /// `false` when pm's session could not revoke the session grants under its own at the
+        /// broker (RFC 0011; NXS-463); absent otherwise.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sessions_revoked: Option<bool>,
     },
 }
 
@@ -262,11 +266,17 @@ pub fn run(
             require_session("end ends")?;
             let options = options().ok();
             let engine = session_engine(dir, &host, options.as_ref())?;
+            // pm's token is read first: reading it may refresh, which replaces the refresh token
+            // the revocation then names.
+            let pm = options
+                .as_ref()
+                .and_then(|options| sign_in_grant::pm_token(host.as_ref(), options));
             let revocation = options
                 .as_ref()
                 .and_then(|options| sign_in_device::session_revocation(host.as_ref(), options));
             let timeout = timeout.map(Duration::from_secs);
             let ended: Printed = block_on(engine.session_end(timeout))?.into();
+            let ended = revoke_sessions(ended, pm, host.as_ref());
             if let Some(revocation) = revocation {
                 revocation.revoke();
             }
@@ -285,6 +295,9 @@ pub fn run(
                 });
             }
             let options = options().ok();
+            let pm = options
+                .as_ref()
+                .and_then(|options| sign_in_grant::pm_token(host.as_ref(), options));
             let revocation = options
                 .as_ref()
                 .and_then(|options| sign_in_device::session_revocation(host.as_ref(), options));
@@ -295,11 +308,33 @@ pub fn run(
             } else {
                 end_asking(&open, timeout, ask)
             }?;
+            let ended = revoke_sessions(ended, pm, host.as_ref());
             if let Some(revocation) = revocation {
                 revocation.revoke();
             }
             Ok(ended)
         }
+    }
+}
+
+/// Once pm's session ended, revokes every session grant under pm's with the token `pm` read
+/// before (CEN-123, `all=true`); a revocation that fails is reported in `ended`, never fatal.
+fn revoke_sessions(ended: Printed, pm: Option<sign_in_grant::PmToken>, host: &dyn Host) -> Printed {
+    let Some(pm) = pm else {
+        return ended;
+    };
+    match (ended, pm.revoke_all(host)) {
+        (
+            Printed::Ended {
+                session, dropped, ..
+            },
+            false,
+        ) => Printed::Ended {
+            session,
+            dropped,
+            sessions_revoked: Some(false),
+        },
+        (ended, _) => ended,
     }
 }
 
@@ -361,6 +396,7 @@ fn dropping(ended: SessionEnded) -> Printed {
     Printed::Ended {
         session: ended.session.to_string(),
         dropped: Some(ended.dropped.into_iter().map(Dropped::from).collect()),
+        sessions_revoked: None,
     }
 }
 
@@ -405,6 +441,7 @@ impl From<SessionEnded> for Printed {
         Printed::Ended {
             session: ended.session.to_string(),
             dropped: None,
+            sessions_revoked: None,
         }
     }
 }
@@ -429,9 +466,16 @@ impl Render for Printed {
             } => format!(
                 "- session `{session}`\n- member `{member}`\n- pairing request `{pairing_request}`\n\nHand the pairing request to the developer, who answers it with `nxs member pair` on one of their devices; then run `NXS_SESSION={session} nxs session complete-pairing <response>`.\n",
             ),
-            Printed::Ended { session, dropped } => {
+            Printed::Ended {
+                session,
+                dropped,
+                sessions_revoked,
+            } => {
                 let mut text =
                     format!("- session `{session}` ended: its database and keys are deleted\n");
+                if *sessions_revoked == Some(false) {
+                    text.push_str("- the role sessions' grants under pm's could not be revoked at the broker; they end with pm's grant\n");
+                }
                 for d in dropped.iter().flatten() {
                     text.push_str(&format!(
                         "- dropped refused change `{}` of space `{}` ({})\n",
@@ -496,7 +540,9 @@ impl Render for Printed {
                     &format!("NXS_SESSION={session} nxs session complete-pairing <response>")
                 )
             ),
-            Printed::Ended { session, dropped } => {
+            Printed::Ended {
+                session, dropped, ..
+            } => {
                 let mut text = format!(
                     "{}\n",
                     style.ok(&format!(

@@ -66,11 +66,13 @@ pub enum Poll {
     Refused,
 }
 
-/// Asks `stage`'s broker for a device code for the session `session_name`.
+/// Asks `stage`'s broker for a device code for the session `session_name`; a role session asks
+/// under pm's grant `pm_grant` (RFC 0011, "Role sessions sign in on pm's grant"; CEN-75).
 pub fn authorize(
     stage: &Stage,
     endpoints: &Endpoints,
     session_name: &str,
+    pm_grant: Option<&str>,
 ) -> Result<DeviceAuthorization, BrokerError> {
     let endpoint = endpoints
         .device_authorization_endpoint
@@ -78,12 +80,15 @@ pub fn authorize(
         .ok_or_else(|| {
             BrokerError::Unreachable("the broker offers no device authorization grant".to_owned())
         })?;
-    let form = [
+    let mut form = vec![
         ("client_id", AGENT_CLIENT),
         ("scope", SCOPE),
         ("resource", stage.resource.as_str()),
         ("session_name", session_name),
     ];
+    if let Some(grant) = pm_grant {
+        form.push((super::agents::PM_GRANT, grant));
+    }
     match crate::http::client().post(endpoint).send_form(&form) {
         Ok(response) => super::json(response).map_err(BrokerError::Unreachable),
         Err(ureq::Error::Status(400 | 401, response)) => {
