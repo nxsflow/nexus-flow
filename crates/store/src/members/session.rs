@@ -40,9 +40,11 @@ pub struct Prepared {
     targets: Vec<Target>,
     ad_hoc: Space,
     /// The repository's coordination space the browser named, then its factory space, if any
-    /// (NXS-659): accepted after the other spaces, the coordination with the session's tag
-    /// whether or not it is open.
+    /// (NXS-659): accepted after the other spaces.
     coordination: Vec<Target>,
+    /// The spaces whose record carries the session's tag, whether or not they are open: every
+    /// space its role belongs in, but no factory space (NXS-659).
+    tagged: Vec<SpaceId>,
 }
 
 impl std::fmt::Debug for Prepared {
@@ -77,7 +79,10 @@ pub async fn prepare(opened: &Opened, role: &str) -> Result<Option<Prepared>, Me
         Err(e) => return Err(e),
     }
     let targets = targets(opened, role).await?;
-    Ok(Some(prepared(opened, role, targets, Vec::new()).await?))
+    let tagged = targets.iter().filter(|t| t.open).map(|t| t.id).collect();
+    Ok(Some(
+        prepared(opened, role, targets, Vec::new(), tagged).await?,
+    ))
 }
 
 /// Prepares the spaces of a session of `role` that the browser adds: the repository space `space`,
@@ -109,11 +114,17 @@ pub async fn prepare_in(
         Some(id) => coordination_targets(opened, role, id).await?,
         None => Vec::new(),
     };
+    // The repository space and the coordination carry the tag also while the page's database
+    // holds them without having opened them, since pm writes under it there.
+    let tagged = std::iter::once(space)
+        .chain(coordination.first().map(|t| t.id))
+        .collect();
     prepared(
         opened,
         role,
         std::iter::once(target).chain(factory).collect(),
         coordination,
+        tagged,
     )
     .await
 }
@@ -157,13 +168,18 @@ async fn prepared(
     role: &str,
     targets: Vec<Target>,
     coordination: Vec<Target>,
+    tagged: Vec<SpaceId>,
 ) -> Result<Prepared, MemberError> {
     for target in targets.iter().chain(&coordination) {
         admin(&target.space).await?;
     }
     Taken::read(
         opened.db(),
-        targets.iter().chain(coordination.first()).map(|t| &t.space),
+        targets
+            .iter()
+            .chain(&coordination)
+            .filter(|t| tagged.contains(&t.id))
+            .map(|t| &t.space),
     )
     .await?
     .any_free()?;
@@ -176,6 +192,7 @@ async fn prepared(
         targets,
         ad_hoc,
         coordination,
+        tagged,
     })
 }
 
@@ -185,10 +202,10 @@ impl Prepared {
     /// (RFC 0013), so the ad-hoc space keeps its place after the spaces of its role, and last the
     /// coordination the browser named and its factory space.
     pub fn spaces(&self) -> Vec<(SpaceId, Role)> {
-        let of = |open: bool| {
+        let of = |tagged: bool| {
             self.targets
                 .iter()
-                .filter(move |t| t.open == open)
+                .filter(move |t| self.tagged.contains(&t.id) == tagged)
                 .map(|t| (t.id, t.role.sdk()))
         };
         of(true)
@@ -211,8 +228,8 @@ impl Prepared {
             opened.db(),
             self.targets
                 .iter()
-                .filter(|t| t.open)
-                .chain(self.coordination.first())
+                .chain(&self.coordination)
+                .filter(|t| self.tagged.contains(&t.id))
                 .map(|t| &t.space),
         )
         .await?;
@@ -221,16 +238,10 @@ impl Prepared {
             at: crate::tickets::time::now(),
             session_name: session_name.map(str::to_owned),
         };
-        for target in &self.targets {
+        // A factory space carries no tag; every other space does, open or not.
+        for target in self.targets.iter().chain(&self.coordination) {
             let id = target.open.then_some(&target.id);
-            let tag = target.open.then_some(&tag);
-            record::write_added(opened, id, &target.space, member, &self.role, tag, &added).await?;
-        }
-        // The coordination carries the tag whether or not it is open, since pm writes to its
-        // board under it; its factory space carries none.
-        for (n, target) in self.coordination.iter().enumerate() {
-            let id = target.open.then_some(&target.id);
-            let tag = (n == 0).then_some(&tag);
+            let tag = self.tagged.contains(&target.id).then_some(&tag);
             record::write_added(opened, id, &target.space, member, &self.role, tag, &added).await?;
         }
         record::write_added(
