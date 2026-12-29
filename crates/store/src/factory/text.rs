@@ -227,9 +227,9 @@ pub(crate) fn html_line_of(target: &Target, markdown: &str) -> Option<usize> {
     first_html(markdown, matches!(target, Target::Genesis))
 }
 
-/// Whether `markdown` holds a table. Such a text is written whole, never edited in place, so that
-/// two devices that change it at once each leave one whole text, and the one that lost shows in
-/// the history ([`crate::factory::change`]).
+/// Whether `markdown` holds a table. An edit whose quote holds one, an edit inside a table, is
+/// written whole, so that two devices that change one cell at once each leave one whole text, and
+/// the one that lost shows in the history ([`crate::factory::change`]).
 pub(crate) fn holds_table(markdown: &str) -> bool {
     use pulldown_cmark::{Event, Options, Parser, Tag};
     Parser::new_ext(markdown, Options::ENABLE_TABLES)
