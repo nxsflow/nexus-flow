@@ -1,8 +1,10 @@
-//! NXS-636: a text the core cannot edit from Markdown (CONFIG with a table, NOC-1052) is written
-//! whole: its object is deleted and created anew in the transaction of its change. Two devices
-//! that change it concurrently both do so; after both sync, they read the same text, the part
+//! NXS-636: an edit inside a table (a cell of CONFIG's) is written whole: the text's object is
+//! deleted and created anew in the transaction of its change. Two devices that change it
+//! concurrently both do so; after both sync, they read the same text, one device's whole, the part
 //! resolves to one object, and the change that lost shows in the history (a `gap`, or a text no
-//! newest change records), never silently.
+//! newest change records), never silently. An edit elsewhere in a text that holds a table stays
+//! an anchored edit, so an edit another device makes at the same time in another paragraph
+//! survives.
 
 mod common;
 
@@ -160,4 +162,81 @@ fn two_devices_that_change_a_table_text_at_once_converge_and_the_loser_shows_in_
     let shown = history.unrecorded || history.changes.iter().any(|c| c.gap);
     assert!(shown, "the change that lost shows: {history:?}");
     assert_eq!(history, devices.history(&devices.second));
+}
+
+const PROSE: &str = "# Config\n\nThe values.\n\n| Setting | Value |\n| --- | --- |\n| Lanes | 2 |\n\nAsk pm first.\n";
+
+/// Two devices that both start from CONFIG as `markdown`.
+fn starting_from(test: &str, markdown: &str) -> TwoDevices {
+    let devices = TwoDevices::new(test);
+    {
+        let (factory, space) = devices.factory(&devices.first);
+        block_on(write_text(
+            &factory,
+            &space,
+            "config",
+            markdown,
+            "2026-12-28T10:00:00Z",
+        ));
+    }
+    for data in [&devices.first, &devices.second, &devices.first] {
+        devices.sync(data);
+    }
+    assert_eq!(
+        devices.text(&devices.second),
+        markdown,
+        "both start from it"
+    );
+    devices
+}
+
+#[test]
+fn two_devices_that_write_a_table_text_whole_at_once_leave_one_of_the_two_texts() {
+    let devices = starting_from("factory-concurrent-table-whole", TABLE);
+    let row = TABLE.replace("| Lanes | 2 |\n", "| Lanes | 2 |\n| Owners | 1 |\n");
+    let four = TABLE.replace("| Lanes | 2 |", "| Lanes | 4 |");
+    devices.edit(&devices.first, &row);
+    devices.edit(&devices.second, &four);
+    for data in [&devices.first, &devices.second, &devices.first] {
+        devices.sync(data);
+    }
+
+    let first = devices.text(&devices.first);
+    assert_eq!(
+        first,
+        devices.text(&devices.second),
+        "both devices read the same text"
+    );
+    assert!(
+        first == row || first == four,
+        "one device's whole text, not both: {first}"
+    );
+    assert_eq!(
+        first.matches("| Setting | Value |").count(),
+        1,
+        "one table: {first}"
+    );
+    assert_eq!(first.matches("# Config").count(), 1, "one text: {first}");
+    let history = devices.history(&devices.first);
+    let shown = history.unrecorded || history.changes.iter().any(|c| c.gap);
+    assert!(shown, "the change that lost shows: {history:?}");
+    assert_eq!(history, devices.history(&devices.second));
+}
+
+#[test]
+fn an_edit_outside_the_table_stays_anchored_so_another_paragraphs_edit_survives() {
+    let devices = starting_from("factory-concurrent-table-prose", PROSE);
+    let opening = PROSE.replace("The values.", "The values we run with.");
+    let closing = PROSE.replace("Ask pm first.", "Ask pm first, in the coordination space.");
+    devices.edit(&devices.first, &opening);
+    devices.edit(&devices.second, &closing);
+    for data in [&devices.first, &devices.second, &devices.first] {
+        devices.sync(data);
+    }
+
+    let both = PROSE
+        .replace("The values.", "The values we run with.")
+        .replace("Ask pm first.", "Ask pm first, in the coordination space.");
+    assert_eq!(devices.text(&devices.first), both, "both edits survive");
+    assert_eq!(devices.text(&devices.second), both);
 }
