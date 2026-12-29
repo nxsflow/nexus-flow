@@ -171,13 +171,13 @@ Recorded on 2026-11-21 by NEX-88, when the NoCentralDB SDK brought in zbus 5:
 
 | Advisory | Crate | Kind | Expires | Item |
 |---|---|---|---|---|
-| RUSTSEC-2026-0370 | zvariant 5.15.1, via nocentraldb (zbus-secret-service-keyring-store → secret-service → zbus 5.19) (nxs) | unmaintained | 2027-02-21 | NEX-214 |
-| RUSTSEC-2026-0371 | zbus_names 4.3.5, via the same path (nxs) | unmaintained | 2027-02-21 | NEX-214 |
-| RUSTSEC-2026-0372 | zvariant_derive 5.15.1, via the same path (nxs) | unmaintained | 2027-02-21 | NEX-214 |
+| RUSTSEC-2026-0370 | zvariant 5.15.1, via nxs's own keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5.19) (nxs) | unmaintained | 2027-02-21 | NXS-658 |
+| RUSTSEC-2026-0371 | zbus_names 4.3.5, via the same path (nxs) | unmaintained | 2027-02-21 | NXS-658 |
+| RUSTSEC-2026-0372 | zvariant_derive 5.15.1, via the same path (nxs) | unmaintained | 2027-02-21 | NXS-658 |
 
-The three crates were merged into zbus 6, and reach us only through nocentraldb's Linux keyring
-store, which pins zbus 5; no safe upgrade exists. NEX-214 drops all three at the pin move that
-takes NoCentralDB's zbus 6 keystore.
+The three crates were merged into zbus 6, and reach us only through nxs's own Linux keyring
+store, which pins zbus 5; no safe upgrade exists. NXS-658 drops all three when our keyring store
+moves to zbus 6.
 
 Recorded on 2026-11-30 by NXS-277, when the NoCentralDB pin moved to 0.2.0-beta.2:
 
@@ -196,14 +196,8 @@ Recorded on 2026-12-07 by NXS-349:
 | RUSTSEC-2026-0649 | serde_json 1.0.154 | exposure reading on NXS-349; dropped at the NoCentralDB pin move | 2026-12-21 | NXS-349 |
 | RUSTSEC-2026-0650 | serde_json 1.0.154 | exposure reading on NXS-349; dropped at the NoCentralDB pin move | 2026-12-21 | NXS-349 |
 
-Recorded on 2026-12-28 by NXS-648, when RUSTSEC-2026-0724 turned `dependency-audit` red:
-
-| Advisory | Crate | Kind | Expires | Item |
-|---|---|---|---|---|
-| RUSTSEC-2026-0724 | zbus 5.19.0, via nxs's own keyring store (zbus-secret-service-keyring-store → secret-service → zbus 5) (nxs) | vulnerability, medium; exposure reading on NXS-648 | 2027-01-31 | NXS-648, NEX-214 |
-
-Only zbus 6.9 and later are patched, and the keyring store pins zbus 5, so no safe upgrade
-exists on our side. It goes once our keyring store moves to zbus 6.
+Recorded on 2026-12-28 by NXS-648, when RUSTSEC-2026-0724 (zbus 5.19.0) turned `dependency-audit`
+red; gone on 2026-12-29 (NXS-636), when the lockfile moved zbus to 5.19.1, which is patched.
 
 Found on 2026-11-29 by NEX-266, once `unsound = "all"` was restored: RUSTSEC-2026-0486 (unsound,
 rustix 1.1.4's xattr functions, via xattr → tar → nexus-flow-cli). Fixed in the same change by
