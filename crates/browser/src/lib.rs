@@ -65,12 +65,13 @@ pub struct Board {
     pub unassigned: Vec<Item>,
 }
 
-/// An epic, with its child tickets in the `next` order.
+/// An epic, with its child tickets in the `next` order: the epic's own ticket as an [`Item`]
+/// shows it, its keys flattened beside `tickets`, ranked among the other items. Its `state` is the
+/// epic's own, not one derived from its tickets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Project {
-    pub id: String,
-    pub key: String,
-    pub title: String,
+    #[serde(flatten)]
+    pub epic: Item,
     pub tickets: Vec<Item>,
 }
 
@@ -227,7 +228,7 @@ pub async fn read_of(engine: &mut Engine, space: SpaceId) -> Result<Board, Error
     for item in board
         .projects
         .iter_mut()
-        .flat_map(|p| p.tickets.iter_mut())
+        .flat_map(|p| std::iter::once(&mut p.epic).chain(p.tickets.iter_mut()))
         .chain(board.unassigned.iter_mut())
     {
         let Some(ticket) = tickets.iter().find(|t| t.id == item.id) else {
@@ -295,11 +296,10 @@ async fn goals_served(
 pub fn board(tickets: Vec<Ticket>, members: &[Member]) -> Board {
     let mut projects: Vec<Project> = tickets
         .iter()
-        .filter(|t| t.kind == EPIC)
-        .map(|t| Project {
-            id: t.id.clone(),
-            key: t.key.clone(),
-            title: t.title.clone(),
+        .enumerate()
+        .filter(|(_, t)| t.kind == EPIC)
+        .map(|(rank, t)| Project {
+            epic: item(t, rank, &tickets, members),
             tickets: Vec::new(),
         })
         .collect();
@@ -309,7 +309,7 @@ pub fn board(tickets: Vec<Ticket>, members: &[Member]) -> Board {
         let epic = ticket
             .parent
             .as_deref()
-            .and_then(|parent| projects.iter_mut().find(|p| p.key == parent));
+            .and_then(|parent| projects.iter_mut().find(|p| p.epic.key == parent));
         match epic {
             Some(project) => project.tickets.push(item),
             None => unassigned.push(item),
