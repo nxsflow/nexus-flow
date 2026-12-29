@@ -111,6 +111,9 @@ pub enum CoordinationError {
     NoCheckout,
     /// `nexus-flow.toml` names no coordination space, and the database has none open.
     NotJoined,
+    /// The space `nexus-flow.toml` names as the coordination space is held as a space of another
+    /// kind, such as a repository space.
+    NotACoordination { space: SpaceId, kind: &'static str },
     /// The database holds none of the coordination space yet: it has to sync first.
     NotHeld { space: SpaceId },
     /// No name was given, and the git remote `origin` gives none.
@@ -149,6 +152,10 @@ impl fmt::Display for CoordinationError {
             ),
             CoordinationError::NotJoined => f.write_str(
                 "nexus-flow.toml names no coordination space: create one with nxs space create-coordination, or join one with nxs space join-coordination <space id>",
+            ),
+            CoordinationError::NotACoordination { space, kind } => write!(
+                f,
+                "the space {space} nexus-flow.toml names as the coordination space is a {kind} space, not a coordination space: name the coordination space's id there, or join one with nxs space join-coordination <space id>"
             ),
             CoordinationError::NotHeld { space } => write!(
                 f,

@@ -160,3 +160,36 @@ fn a_repositorys_entries_and_a_tickets_entries_are_listed_apart() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn a_coordination_nexus_flow_toml_names_that_is_another_kind_of_space_is_named_so() {
+    let checkout = Checkout::new("board-list-wrong-kind");
+    let other = checkout.base.join("other");
+    fs::create_dir_all(&other).unwrap();
+    let report = block_on(init(&other, &checkout.data, keys(&checkout.data))).unwrap();
+    let file = checkout.repo().join("nexus-flow.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    let text = text.replacen(
+        "\n[space]\n",
+        &format!("\n[space]\ncoordination = \"{}\"\n", report.space),
+        1,
+    );
+    fs::write(&file, text).unwrap();
+
+    let refused = block_on(board::list(
+        &checkout.opened(),
+        None,
+        &BoardFilter::default(),
+    ))
+    .expect_err("a repository space holds no board");
+    let message = refused.to_string();
+    assert!(
+        message.contains(&report.space)
+            && message.contains("repository space, not a coordination space"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("names no coordination space"),
+        "it names one, of the wrong kind: {message}"
+    );
+}

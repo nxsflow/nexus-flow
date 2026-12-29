@@ -56,14 +56,30 @@ fn record(object: &Object) -> Result<Record, CoordinationError> {
     })
 }
 
-/// The open coordination space: the one `nexus-flow.toml` names, or the space opened by id.
+/// The open coordination space: the one `nexus-flow.toml` names, or the space opened by id. A
+/// space the file names as the coordination space whose marker gives it another kind is
+/// [`CoordinationError::NotACoordination`]; without one, [`CoordinationError::NotJoined`].
 pub(crate) fn coordination(opened: &Opened) -> Result<SpaceId, CoordinationError> {
-    opened
+    let found = opened
         .spaces()
         .iter()
         .map(|(id, _)| *id)
-        .find(|id| opened.kind(id) == Some(SpaceKind::Coordination))
-        .ok_or(CoordinationError::NotJoined)
+        .find(|id| opened.kind(id) == Some(SpaceKind::Coordination));
+    if let Some(found) = found {
+        return Ok(found);
+    }
+    match opened.named_as(SpaceKind::Coordination) {
+        Some(named) => match opened.kind(&named) {
+            Some(kind) if kind != SpaceKind::Coordination => {
+                Err(CoordinationError::NotACoordination {
+                    space: named,
+                    kind: kind.name(),
+                })
+            }
+            _ => Err(CoordinationError::NotJoined),
+        },
+        None => Err(CoordinationError::NotJoined),
+    }
 }
 
 /// The repositories of the open coordination space, in name order, as the local copy holds them.
