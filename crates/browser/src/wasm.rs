@@ -52,7 +52,7 @@
 //! board's refusals in kebab case such as `board-transition-not-allowed`, or `other`
 //! ([`crate::Failure`]); a `wrong-word` carries `position` and `triesLeft` too
 //! ([`crate::Rejection`]), and a refusal of the board's `code`, RFC 0014's code verbatim
-//! (NXS-651).
+//! (NXS-651). A malformed space id is `invalid` in every call that takes one.
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it
@@ -163,8 +163,9 @@
 //! `spaces()` lists the spaces the database holds that a page reads (NXS-522): those of
 //! nexus-flow's model its member is a member of, without its own account space. `relayUrl` is the
 //! relay URL the page last gave `sync`, without the token, or `null` before a sync: the database
-//! syncs every space through that one relay. `kind` is `repository`, `coordination` or
-//! `ad-hoc`, or `null` when the space's kind is not known, and `name` a repository space's name as
+//! syncs every space through that one relay. `kind` is `repository`, `coordination`, `ad-hoc` or
+//! `factory` (a repository's or coordination's factory space, RFC 0013, which is no project and
+//! has no board), or `null` when the space's kind is not known, and `name` a repository space's name as
 //! a coordination space the database holds records it, else `null` (NXS-551). `host`, `org` and
 //! `repo` are a repository space's origin, the git remote `origin` cut into its parts, case kept
 //! but the host's, from which a page names a board `<org>/<repo>`; all three are `null` for a space
@@ -573,7 +574,12 @@ export interface HeldSpace {
   spaceId: string;
   /** The relay URL the page last gave `sync`, without the token; null before a sync. */
   relayUrl: string | null;
-  /** The space's kind, as its marker names it; null when it is not known. A factory space is no board. */
+  /**
+   * The space's kind, as its marker names it; null when it is not known. Only "repository" is a
+   * project with tickets, and only "coordination" holds the owner's board. "factory" (RFC 0013)
+   * is the factory space beside a repository or coordination space, and "ad-hoc" a session's:
+   * neither is a project, so a page does not list them as projects.
+   */
   kind: "repository" | "coordination" | "ad-hoc" | "factory" | null;
   /**
    * Whether it is the account's default coordination space, which holds the repositories in no
@@ -1031,9 +1037,22 @@ impl BrowserEngine {
     }
 }
 
+/// The space id `text` names; a missing or malformed one is `invalid`, as a malformed filter is.
 fn space_id(text: Option<String>) -> Result<SpaceId, JsValue> {
-    text.and_then(|t| t.parse().ok())
-        .ok_or_else(|| rejected(other("spaceId is no space id")))
+    let text_of = |text: &Option<String>| match text {
+        Some(text) => format!("{text:?}"),
+        None => "the value".to_owned(),
+    };
+    text.clone().and_then(|t| t.parse().ok()).ok_or_else(|| {
+        rejected(Failure {
+            kind: "invalid",
+            message: format!(
+                "{} is no space id: give its 32 lowercase hex digits",
+                text_of(&text)
+            ),
+            code: None,
+        })
+    })
 }
 
 #[wasm_bindgen]

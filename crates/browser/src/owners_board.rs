@@ -7,8 +7,8 @@
 //! Each reads or writes the coordination space the page names: the engine reads from that space
 //! first ([`Engine::read_space`]), so the seam's board and repositories are that space's.
 //! A space that is no coordination space has no board and no repository records: its
-//! reads answer an empty list or `null`, and a write is refused as the seam refuses one without a
-//! coordination space. A refusal of the board's rejects with the package's kebab-case `kind` and
+//! reads answer an empty list or `null`, and a write is refused with `entry_not_found`, as one on
+//! an entry the board does not hold. A refusal of the board's rejects with the package's kebab-case `kind` and
 //! RFC 0014's code verbatim as `code` ([`crate::board_refusal`]). The writes are a person's
 //! device's, as the browser is one, and run the seam's checks, the same as `nxs needs-owner`'s.
 //!
@@ -284,7 +284,8 @@ pub async fn board_for_ticket_of(
 }
 
 /// Runs `write` on the entry `key` of the coordination space `space` as a person's device, and
-/// answers the entry as it now is, without its thread.
+/// answers the entry as it now is, without its thread. On a space that is no coordination space,
+/// held or not, it is refused with `entry_not_found`.
 pub async fn board_write(
     engine: &mut Engine,
     space: SpaceId,
@@ -292,7 +293,14 @@ pub async fn board_write(
     write: BoardWrite,
     relay: Option<&str>,
 ) -> Result<BoardItem, Error> {
-    engine.read_space(space).await?;
+    // A space that is no coordination space has no board, so it holds no entry `key`: the reads
+    // answer `null` there, and a write is refused as one on an entry the board does not hold. The
+    // seam's own refusal would name `nexus-flow.toml` and `nxs`, which a browser has neither of.
+    if !coordination(engine, space).await? {
+        return Err(Error::Board(BoardError::EntryNotFound {
+            entry: key.to_owned(),
+        }));
+    }
     let detail = match write {
         BoardWrite::Done { comment } => engine.board_done(None, key, comment.as_deref()).await,
         BoardWrite::Reply { body } => engine.board_reply(None, key, &body).await,

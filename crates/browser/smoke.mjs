@@ -186,7 +186,7 @@ const refused = await engine.tickets("not a space id").then(
   () => null,
   (e) => e,
 );
-assert.equal(refused?.kind, "other");
+assert.equal(refused?.kind, "invalid", "a malformed space id, in every call (NXS-651)");
 
 // A sync that cannot reach its relay reports what it waits on after each turn (NXS-509), and a
 // close ends it.
