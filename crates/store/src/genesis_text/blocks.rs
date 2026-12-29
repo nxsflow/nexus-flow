@@ -112,7 +112,7 @@ pub(crate) fn merge(old: &[String], body: &[String], new: &[String]) -> Vec<Hunk
 }
 
 /// The pairs of positions of a longest common subsequence of `a` and `b`, in order.
-fn matches(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
+pub(crate) fn matches(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
     let (n, m) = (a.len(), b.len());
     let mut lengths = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
@@ -210,7 +210,6 @@ pub(crate) fn anchored(
 
 /// The anchored edit that turns the body read into `markdown`, block by block; `None` when the
 /// two have the same blocks.
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn rewrite(
     reading: &nocentraldb::RichTextReading,
     markdown: &str,

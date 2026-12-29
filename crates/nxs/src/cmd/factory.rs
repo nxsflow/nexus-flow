@@ -41,6 +41,10 @@ pub enum FactoryCommand {
     Decline(factory_proposal::DeclineArgs),
     /// Withdraw an open proposal you made.
     Withdraw(factory_proposal::KeyArgs),
+    /// Accept an open proposal, merging it into its rule; a person's device only.
+    Accept(factory_proposal::KeyArgs),
+    /// Write a rule directly, with the reason; a person's device only.
+    Edit(factory_proposal::EditArgs),
 }
 
 /// The flags of `nxs factory install`.
@@ -105,6 +109,12 @@ pub fn run(
         }
         FactoryCommand::Withdraw(args) => {
             factory_proposal::withdraw(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Accept(args) => {
+            factory_proposal::accept(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Edit(args) => {
+            factory_proposal::edit(dir, options, args, stdin).map(|r| format.render(&r))
         }
     };
     match printed {

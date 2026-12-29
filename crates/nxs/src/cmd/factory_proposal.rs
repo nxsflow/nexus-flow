@@ -1,15 +1,16 @@
-//! `nxs factory propose`, `proposals`, `proposal`, `decline` and `withdraw` (RFC 0013, "Changing
-//! a rule", "Commands and the seam"): each through its `Engine` counterpart, JSON by default and
-//! Markdown with `--md`. `propose --file -` reads standard input. Every writer of the repository
-//! space proposes; a person's device declines; the proposer withdraws.
+//! `nxs factory propose`, `proposals`, `proposal`, `decline`, `withdraw`, `accept` and `edit`
+//! (RFC 0013, "Changing a rule", "Commands and the seam"): each through its `Engine` counterpart,
+//! JSON by default and Markdown with `--md`. `propose --file -` and `edit --file -` read standard
+//! input. Every writer of the repository space proposes; a person's device declines, accepts and
+//! edits; the proposer withdraws.
 
 use std::io::Read;
 use std::path::Path;
 
 use clap::Args;
 use nexus_flow_facade::{
-    DataDirError, FactoryProposal, FactoryProposalDetail, FactoryProposalStatus,
-    NewFactoryProposal, Options,
+    DataDirError, FactoryChanged, FactoryEdit, FactoryProposal, FactoryProposalDetail,
+    FactoryProposalStatus, NewFactoryProposal, Options,
 };
 use serde::Serialize;
 
@@ -48,6 +49,31 @@ pub struct ProposalsArgs {
 pub struct KeyArgs {
     /// The proposal's key.
     key: String,
+}
+
+/// The arguments of `nxs factory edit`.
+#[derive(Debug, Args)]
+pub struct EditArgs {
+    /// What it changes: a part, genesis or role:<name> (a new role when none exists).
+    target: String,
+    /// The whole new text as Markdown, a role's with its prime block as front matter: a file, or
+    /// - for stdin.
+    #[arg(long, value_name = "path | -")]
+    file: String,
+    /// Why, in one paragraph.
+    #[arg(long)]
+    why: String,
+    /// The ticket it serves, by key or object id.
+    #[arg(long, value_name = "key")]
+    ticket: Option<String>,
+}
+
+/// What `nxs factory edit` prints: the target and its versions before and after.
+#[derive(Debug, Serialize)]
+pub struct Changed {
+    target: String,
+    previous: Option<String>,
+    version: String,
 }
 
 /// The arguments of `nxs factory decline`.
@@ -106,18 +132,7 @@ pub fn propose(
 ) -> Result<Proposal, CliError> {
     let markdown = match args.file.as_deref() {
         None => String::new(),
-        Some("-") => {
-            let mut text = String::new();
-            stdin.read_to_string(&mut text).map_err(|e| CliError {
-                kind: Kind::Io,
-                msg: format!("stdin cannot be read as UTF-8 text: {e}"),
-            })?;
-            text
-        }
-        Some(path) => std::fs::read_to_string(dir.join(path)).map_err(|e| CliError {
-            kind: Kind::Io,
-            msg: format!("{path} cannot be read: {e}"),
-        })?,
+        Some(file) => text(dir, file, stdin)?,
     };
     let engine = crate::run_as::engine(dir, options)?;
     let written = block_on(engine.factory_propose(NewFactoryProposal {
@@ -127,6 +142,50 @@ pub fn propose(
         ticket: args.ticket,
     }))?;
     Ok(written.into())
+}
+
+/// The text of `file` in `dir`, or of standard input for `-`.
+fn text(dir: &Path, file: &str, stdin: &mut dyn Read) -> Result<String, CliError> {
+    if file == "-" {
+        let mut text = String::new();
+        stdin.read_to_string(&mut text).map_err(|e| CliError {
+            kind: Kind::Io,
+            msg: format!("stdin cannot be read as UTF-8 text: {e}"),
+        })?;
+        return Ok(text);
+    }
+    std::fs::read_to_string(dir.join(file)).map_err(|e| CliError {
+        kind: Kind::Io,
+        msg: format!("{file} cannot be read: {e}"),
+    })
+}
+
+/// Accepts the proposal `args` names.
+pub fn accept(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    args: KeyArgs,
+) -> Result<Proposal, CliError> {
+    let engine = crate::run_as::engine(dir, options)?;
+    Ok(block_on(engine.factory_accept(&args.key))?.into())
+}
+
+/// Writes the person's text `args` gives.
+pub fn edit(
+    dir: &Path,
+    options: impl FnOnce() -> Result<Options, DataDirError>,
+    args: EditArgs,
+    stdin: &mut dyn Read,
+) -> Result<Changed, CliError> {
+    let markdown = text(dir, &args.file, stdin)?;
+    let engine = crate::run_as::engine(dir, options)?;
+    let changed = block_on(engine.factory_edit(FactoryEdit {
+        target: args.target,
+        markdown,
+        why: args.why,
+        ticket: args.ticket,
+    }))?;
+    Ok(changed.into())
 }
 
 /// Lists the proposals, in the status `args` names.
@@ -196,6 +255,31 @@ impl From<FactoryProposal> for Proposal {
             status_by: p.status_by,
             status_comment: p.status_comment,
             body: p.body,
+        }
+    }
+}
+
+impl From<FactoryChanged> for Changed {
+    fn from(c: FactoryChanged) -> Self {
+        Changed {
+            target: c.target,
+            previous: c.previous,
+            version: c.version,
+        }
+    }
+}
+
+impl Render for Changed {
+    fn markdown(&self) -> String {
+        match &self.previous {
+            Some(previous) => format!(
+                "# {} · {}\n\nChanged from version {previous}.\n",
+                self.target, self.version
+            ),
+            None => format!(
+                "# {} · {}\n\nWritten as its first text.\n",
+                self.target, self.version
+            ),
         }
     }
 }
