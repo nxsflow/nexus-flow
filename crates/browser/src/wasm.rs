@@ -171,7 +171,7 @@
 //! `nxs needs-owner`, as a person's device, and answer the entry as it now is; a refusal rejects
 //! with a kebab-case `kind`, such as `board-transition-not-allowed`, and RFC 0014's code verbatim
 //! as `code`, such as `board_transition_not_allowed`. `entryLink` is built from the relay URL the
-//! page last gave `sync`.
+//! page last gave `sync`. `onChange` names a change of the board as `board`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -586,8 +586,11 @@ export interface HeldSpace {
   repo: string | null;
 }
 
-/** What `onChange` names as changed in a space, its factory space's changes under it. */
-export type Change = "tickets" | "goals" | "decisions" | "factory" | "proposals";
+/**
+ * What `onChange` names as changed in a space, its factory space's changes under it; `board` for
+ * a change of the owner's board, under the coordination space that holds it (RFC 0014).
+ */
+export type Change = "tickets" | "goals" | "decisions" | "factory" | "proposals" | "board";
 
 /** A proposal's status. */
 export type ProposalStatus = "open" | "accepted" | "declined" | "withdrawn";
