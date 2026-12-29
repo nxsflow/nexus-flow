@@ -34,6 +34,9 @@ pub struct EditArgs {
     /// What "reached" means, as a check a person can make.
     #[arg(long, value_name = "text")]
     reached_when: Option<String>,
+    /// The day it is due, YYYY-MM-DD; an empty one clears it.
+    #[arg(long, value_name = "YYYY-MM-DD")]
+    target_date: Option<String>,
     /// Who answers for it: member:<member id> or account:<account fingerprint>.
     #[arg(long, value_name = "identity")]
     owner: Option<String>,
@@ -77,6 +80,7 @@ pub fn run(
         reached_when: args.reached_when,
         owner: args.owner,
         place,
+        target_date: args.target_date,
     };
     let engine = crate::run_as::engine(dir, options)?;
     let goal = block_on(engine.goal_edit(&args.goal, edit))?;

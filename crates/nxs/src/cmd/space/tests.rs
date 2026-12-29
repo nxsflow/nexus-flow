@@ -25,6 +25,7 @@ fn printed(verb: Verb, written: bool, repository: bool) -> Printed {
             name: "app".to_owned(),
             space: "9c1e0000000000000000000000000077".to_owned(),
             left: matches!(verb, Verb::Leave),
+            ticket_link: None,
         }),
         verb,
     }

@@ -3,7 +3,7 @@
 //! would let any of them be written into any space; the store refuses a write of a collection
 //! into a space of a kind the table does not name for it. The module RFCs say which kind each
 //! collection belongs in: tickets, decisions, status notes, the move's runs and records and GENESIS in
-//! the repository space (RFC 0002, RFC 0003, RFC 0007, RFC 0008, RFC 0004), goals and requests in the coordination space (RFC 0005, RFC 0009), and
+//! the repository space (RFC 0002, RFC 0003, RFC 0007, RFC 0008, RFC 0004), goals, requests, the board and the default coordination's record in the coordination space (RFC 0005, RFC 0009, RFC 0014), and
 //! in an ad-hoc space only copies of requests and `spaceMember` records (RFC 0009, "Members and
 //! roles"). `spaceMember`, the frame's own, goes into each space nexus-flow uses, the ad-hoc space
 //! pm writes a session's record into too (decided by the owner, NXS-225). `spaceKind`, the marker
@@ -104,6 +104,9 @@ pub const KINDS: &[(&str, &[SpaceKind])] = &[
     ),
     ("factoryChange", &[SpaceKind::Factory]),
     ("factoryCopy", &[SpaceKind::AdHoc]),
+    ("boardEntry", &[SpaceKind::Coordination]),
+    ("boardReply", &[SpaceKind::Coordination]),
+    ("coordinationDefault", &[SpaceKind::Coordination]),
 ];
 
 /// Why a write was refused.

@@ -138,6 +138,7 @@ fn list_prints_what_engine_goals_gives_in_order_with_position_and_a_ticket_count
             "key",
             "title",
             "reached_when",
+            "target_date",
             "status",
             "position",
             "status_at",

@@ -103,6 +103,8 @@ pub struct NewGoal {
     /// Its place among the goals in focus, for a goal added in focus; `None` adds it `later`, or
     /// `proposed` for an agent.
     pub focus: Option<GoalPlace>,
+    /// The date it is to be reached by, `YYYY-MM-DD` (RFC 0014, "A goal's target date").
+    pub target_date: Option<String>,
 }
 
 /// A goal, with the keys RFC 0005 prints for one and its description.
@@ -132,6 +134,9 @@ pub struct Goal {
     pub conflict: Option<bool>,
     /// The number of this repository's tickets that serve it; `None` without a repository space.
     pub tickets: Option<u32>,
+    /// The date it is to be reached by, `YYYY-MM-DD`; `None` for none (RFC 0014, "A goal's target
+    /// date").
+    pub target_date: Option<String>,
 }
 
 /// A change of a goal's status (RFC 0005, `nxs goal status`). `place` puts a goal that goes into
@@ -155,6 +160,8 @@ pub struct GoalEdit {
     pub owner: Option<String>,
     /// Where the goal moves among the goals in focus; it must be in focus.
     pub place: Option<GoalPlace>,
+    /// Its new target date, `YYYY-MM-DD`; an empty one clears it.
+    pub target_date: Option<String>,
 }
 
 /// Which goals a list gives (RFC 0005, `nxs goal list`). By default the goals in focus, proposed

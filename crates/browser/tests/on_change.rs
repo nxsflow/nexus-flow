@@ -1,8 +1,10 @@
 //! What `onChange(listener)` reports after a sync (RFC 0013, "The browser package", **Changes,
 //! without polling.**), tested natively: the engine keeps a snapshot of each space it read, and
 //! [`changed`] names what differs between the snapshot before a sync and the one after, any of
-//! `tickets`, `goals`, `decisions`, `factory` and `proposals`. A change in the factory space is
-//! named under the repository space it belongs to. The first snapshot of a space names every kind.
+//! `tickets`, `goals`, `decisions`, `factory`, `proposals` and `board`. A change in the factory
+//! space is named under the repository space it belongs to; a change of the owner's board under
+//! the coordination space that holds it (NXS-651; RFC 0014, "The browser package"). The first
+//! snapshot of a space names every kind.
 
 use std::fs;
 use std::future::Future;
@@ -14,7 +16,8 @@ use std::thread::{self, Thread};
 
 use nexus_flow_browser::{changed, snapshot, CHANGES};
 use nexus_flow_facade::{
-    DataDir, DeviceKeys, Engine, NewFactoryProposal, NewTicket, Options, SpaceId, SpaceKind,
+    BoardPost, DataDir, DeviceKeys, Engine, GoalChoice, NewFactoryProposal, NewTicket, Options,
+    SpaceId, SpaceKind,
 };
 use nexus_flow_store::data_dir::Platform;
 use nexus_flow_store::space::init;
@@ -126,6 +129,46 @@ fn each_kind_of_change_is_named_under_the_repository_space() {
     .unwrap();
     let ticketed = block_on(snapshot(&mut engine, space)).unwrap();
     assert_eq!(changed(Some(&edited), &ticketed), ["tickets"]);
+
+    drop(engine);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_change_of_the_owner_s_board_is_named_board_under_the_coordination_space() {
+    let base = scratch("on-change-board");
+    let repo = base.join("repo");
+    let setup = options(&base.join("data"));
+    block_on(init(&repo, &setup.data, setup.keys.clone())).unwrap();
+    let mut engine = block_on(Engine::open_with(&repo, setup.clone())).unwrap();
+    block_on(engine.coordination_create(Some("app"))).unwrap();
+    let mut engine = {
+        drop(engine);
+        block_on(Engine::open_with(&repo, setup.clone())).unwrap()
+    };
+    let coordination = block_on(engine.listed_spaces())
+        .unwrap()
+        .iter()
+        .find(|s| s.kind == Some(SpaceKind::Coordination))
+        .unwrap()
+        .space;
+    assert_eq!(CHANGES.last(), Some(&"board"));
+
+    let before = block_on(snapshot(&mut engine, coordination)).unwrap();
+    let own = block_on(engine.repository()).unwrap();
+    block_on(engine.board_post(
+        &own,
+        BoardPost {
+            ticket: Some("NXS-651".to_owned()),
+            summary: "Wire the board".to_owned(),
+            priority: 2,
+            goal: GoalChoice::NoGoal,
+            ..BoardPost::default()
+        },
+    ))
+    .unwrap();
+    let posted = block_on(snapshot(&mut engine, coordination)).unwrap();
+    assert_eq!(changed(Some(&before), &posted), ["board"]);
 
     drop(engine);
     fs::remove_dir_all(&base).unwrap();

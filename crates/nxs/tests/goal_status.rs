@@ -146,6 +146,7 @@ fn status_sets_a_status_with_a_comment_and_prints_the_goal_as_show_does() {
             "title",
             "description",
             "reached_when",
+            "target_date",
             "status",
             "position",
             "status_at",

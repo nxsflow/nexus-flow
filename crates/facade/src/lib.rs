@@ -1,5 +1,6 @@
 //! v2's library seam (RFC 0001, "The library seam"), built as `crates/facade` until the cut-over (NEX-194) names it `nexus-flow-facade`.
 
+mod board;
 mod device;
 mod engine;
 mod factory_text;
@@ -57,6 +58,11 @@ pub use nexus_flow_migrate::report::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_migrate::verify::Mismatch as MigrationMismatch;
+pub use nexus_flow_store::board::{
+    entry_link, is_ticket_link, BoardAction, BoardChange, BoardDetail, BoardEntry, BoardError,
+    BoardEvent, BoardFilter, BoardPost, BoardReply, BoardWatch, EntryChange, EntryGoal, EntryKind,
+    EntryState, GoalChoice, GoalSource, GoalSpace, Held, HeldReason, Person, ReplyKind, Side, Turn,
+};
 pub use nexus_flow_store::challenge::Challenge as PairingChallenge;
 pub use nexus_flow_store::challenge::Closed as PairingClosed;
 pub use nexus_flow_store::challenge::MemberRole as PairingSpaceRole;
