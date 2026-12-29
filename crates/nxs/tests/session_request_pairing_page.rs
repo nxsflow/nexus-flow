@@ -745,3 +745,75 @@ fn a_mailbox_that_never_reaches_the_relay_is_not_found_once_the_run_ends() {
     assert!(error.contains("open the requests once"), "{error}");
     assert!(lines.iter().all(|l| l["state"] != "waiting"), "{lines:?}");
 }
+
+/// The space `nexus-flow.toml` names as the coordination space.
+fn named_coordination(s: &Setup) -> SpaceId {
+    let text = std::fs::read_to_string(s.repo.join("nexus-flow.toml")).unwrap();
+    let value: toml::Value = text.parse().unwrap();
+    value["space"]["coordination"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// NXS-659: the page adds pm with `coordination`, the repository's coordination space, in the
+/// same accept as the repository space, with the role record and the same tag there, so pm posts
+/// to the owner's board with no step in a terminal of the person's device: no `nxs member add`.
+#[test]
+fn add_session_with_the_coordination_lets_pm_post_to_the_board_with_no_terminal_step() {
+    let _env = env();
+    let s = committed("session-page-add-session-coordination");
+    s.fake.state.lock().unwrap().hold_take = true;
+    ok(&s.device(&["space", "create-coordination", "--name", "app"]));
+    let identity = device_identity(&s);
+    let space: SpaceId = named_space(&s).parse().unwrap();
+    let coordination = named_coordination(&s);
+    let mut device = device(&s);
+    let _following = following(&mut device);
+
+    let (outcome, lines) = request_pairing(&s, &["--timeout", "60"], |open, lines| {
+        let waiting = lines.recv_timeout(WAIT).expect("the waiting line");
+        assert_eq!(waiting["state"], "waiting", "{waiting}");
+        sign_on_the_page(&s, open, &identity);
+        let pending = listed_once(&device, 1);
+        assert_eq!(pending.len(), 1, "{pending:?}");
+        thread::sleep(Duration::from_secs(1));
+        block_on(pending[0].challenge()).unwrap();
+        let challenged = lines.recv_timeout(WAIT).expect("the challenged line");
+        let words = &challenged["words"];
+        let typed = [words[0].as_str().unwrap(), words[1].as_str().unwrap()];
+        let added = block_on(device.add_session_with(
+            &pending[0],
+            typed,
+            space,
+            Some(coordination),
+            "nxs session pm",
+        ))
+        .unwrap();
+        assert!(
+            added.spaces.contains(&coordination),
+            "the coordination is among the spaces: {:?}",
+            added.spaces
+        );
+    });
+    assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
+    assert_eq!(lines.last().unwrap()["state"], "paired", "{lines:?}");
+    drop(device);
+
+    ok(&s.session(&["sync", "--timeout", "30"]));
+    let posted = s.session(&[
+        "needs-owner",
+        "post",
+        "--url",
+        "https://example.com/question",
+        "--summary",
+        "May pm ship it?",
+        "--priority",
+        "P2",
+        "--no-goal",
+    ]);
+
+    let entry = ok(&posted);
+    assert_eq!(entry["summary"], "May pm ship it?", "{entry}");
+}

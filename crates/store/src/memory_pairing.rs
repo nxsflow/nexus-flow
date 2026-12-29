@@ -83,6 +83,10 @@ pub enum PairingError {
     /// (NXS-630), within [`crate::pairing_catch_up::CATCH_UP`]: nothing was paired, and the other
     /// device still waits.
     NotCaughtUp(CaughtUpError),
+    /// The space named as the repository's coordination space, which a pm session is added to
+    /// with it (NXS-659), is no coordination space: nothing was answered, and the request is still
+    /// open.
+    NotACoordination { message: String },
     /// The database failed.
     Database { message: String },
 }
@@ -94,6 +98,7 @@ impl fmt::Display for PairingError {
             | PairingError::Invalid { message }
             | PairingError::Certificate { message }
             | PairingError::NotWaiting { message }
+            | PairingError::NotACoordination { message }
             | PairingError::Database { message } => f.write_str(message),
             PairingError::WrongWord {
                 message,
@@ -149,6 +154,7 @@ impl From<crate::members::MemberError> for PairingError {
             | MemberError::NoFreeTag
             | MemberError::Invalid { .. }
             | MemberError::NotAMemberId { .. } => PairingError::Invalid { message },
+            MemberError::NotACoordination { .. } => PairingError::NotACoordination { message },
             _ => PairingError::Database { message },
         }
     }

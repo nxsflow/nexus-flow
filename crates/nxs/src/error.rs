@@ -501,6 +501,7 @@ fn relay_pairing_kind(e: &PairingError) -> Kind {
         PairingError::NoMailbox | PairingError::Certificate { .. } => Kind::Forbidden,
         PairingError::Invalid { .. } | PairingError::WrongWord { .. } => Kind::Validation,
         PairingError::NotCaughtUp(caught_up) => caught_up_kind(caught_up),
+        PairingError::NotACoordination { .. } => Kind::NotACoordinationSpace,
         PairingError::Database { .. } => Kind::Io,
     }
 }
@@ -633,6 +634,7 @@ fn member_kind(e: &MemberError) -> Kind {
         | MemberError::NotATag { .. }
         | MemberError::NotHeld { .. }
         | MemberError::Invalid { .. } => Kind::Validation,
+        MemberError::NotACoordination { .. } => Kind::NotACoordinationSpace,
         MemberError::WrongSpace(e) => wrong_space_kind(e),
     }
 }

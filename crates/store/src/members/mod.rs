@@ -183,6 +183,9 @@ pub enum MemberError {
     NoFreeTag,
     /// A space the change needs is named but not held yet: this database has not synced it.
     NotHeld { space: SpaceId },
+    /// The space named as the repository's coordination space is no coordination space, or the
+    /// role joins none (NXS-659).
+    NotACoordination { space: SpaceId },
     /// This member is not an admin of a space the change needs.
     NotAdmin { space: SpaceId },
     /// The new member is already a member of the repository space, with another role than the one
@@ -251,6 +254,10 @@ impl fmt::Display for MemberError {
             MemberError::NotAdmin { space } => write!(
                 f,
                 "only an admin of the space {space} adds or removes its members"
+            ),
+            MemberError::NotACoordination { space } => write!(
+                f,
+                "the space {space} named as the coordination is no coordination space: name the repository's coordination space, or none"
             ),
             MemberError::AlreadyMember { space } => {
                 write!(

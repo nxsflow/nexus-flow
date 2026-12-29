@@ -238,7 +238,8 @@ pub async fn accept(
 }
 
 /// A pm session `add_session` added: its member id, and the spaces it joined, the repository space
-/// first, then its ad-hoc space.
+/// first, then its ad-hoc space, then the factory space, then the coordination and its factory
+/// space when it was named.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionAdded {
     pub member: String,
@@ -248,7 +249,9 @@ pub struct SessionAdded {
 /// Adds the session of `incoming`, a pm session's request this device challenged, to the
 /// repository space `space` as admin and to pm's ad-hoc space as reader on the accept with `words`,
 /// then writes its `pm` role record in both, with `added` and `session_name` (RFC 0012,
-/// "Roles: nexus-flow's and NoCentralDB's"; NoCentralDB NOC-1004). The ad-hoc space is one this
+/// "Roles: nexus-flow's and NoCentralDB's"; NoCentralDB NOC-1004); with `coordination`, the
+/// repository's coordination space as writer, with the same tag, and its factory space as reader
+/// (NXS-659), which is refused unless it is a coordination space. The ad-hoc space is one this
 /// device left empty, or a new one (`crate::members::session`). A wrong word is
 /// [`PairingError::WrongWord`] and leaves the request open; a space this device does not hold or
 /// administer is refused before the words are sent, with the request still open.
@@ -257,6 +260,7 @@ pub async fn add_session(
     incoming: &Incoming,
     words: [&str; 2],
     space: SpaceId,
+    coordination: Option<SpaceId>,
     session_name: &str,
 ) -> Result<SessionAdded, PairingError> {
     if incoming.kind() != "agent" {
@@ -264,7 +268,8 @@ pub async fn add_session(
             message: "only an agent's request, a pm session's, is added as a session".to_owned(),
         });
     }
-    let prepared = crate::members::session::prepare_in(opened, SESSION_ROLE, space).await?;
+    let prepared =
+        crate::members::session::prepare_in(opened, SESSION_ROLE, space, coordination).await?;
     let spaces = incoming
         .answering
         .accept_into(words, &prepared.spaces())
