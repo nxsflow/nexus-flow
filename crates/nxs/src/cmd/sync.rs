@@ -112,6 +112,10 @@ pub struct Status {
     /// The spaces whose changes the relay refused, such as a space whose creator the relay does
     /// not allow; empty when it refused nothing (NXS-228).
     refused: Vec<Refused>,
+    /// The spaces `nexus-flow.toml` names beside the repository space that this member is not in,
+    /// which the sync did not wait for, such as the coordination space for a pm paired before it
+    /// existed (NXS-652); empty when there is none.
+    not_added: Vec<NotAdded>,
     /// The step from git into the space (RFC 0004, "Output"): absent when the step did not run,
     /// `null` when it failed, which `warning` then says on stderr.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -175,6 +179,32 @@ impl fmt::Display for AdmissionOutput {
                 "issued" => f.write_str("gave an admission"),
                 _ => f.write_str("could not be reached"),
             },
+        }
+    }
+}
+
+/// A space `nexus-flow.toml` names that this member is not in, which the sync did not wait for
+/// (NXS-652).
+#[derive(Debug, Serialize)]
+pub struct NotAdded {
+    space: String,
+    /// The space's kind, such as `coordination`.
+    kind: &'static str,
+    /// Always `not_added`.
+    code: &'static str,
+    /// What to do about it.
+    hint: String,
+}
+
+impl NotAdded {
+    pub fn new(space: String, kind: &'static str) -> NotAdded {
+        NotAdded {
+            hint: format!(
+                "this member is not in the {kind} space, so nxs did not wait for it: a person's device that is an admin there adds it with `nxs member add <invitation> --role <role>`, pm with the invitation `nxs session invitation` prints"
+            ),
+            space,
+            kind,
+            code: "not_added",
         }
     }
 }
@@ -605,6 +635,11 @@ impl From<SyncStatus> for Status {
                     changes: r.changes,
                 })
                 .collect(),
+            not_added: status
+                .not_added
+                .into_iter()
+                .map(|s| NotAdded::new(s.space.to_string(), s.kind))
+                .collect(),
             genesis: status
                 .genesis
                 .as_ref()
@@ -666,6 +701,11 @@ impl Render for Status {
             .chain(admission)
             .chain([unconfirmed, synced])
             .chain(refused)
+            .chain(
+                self.not_added
+                    .iter()
+                    .map(|n| format!("space `{}` ({}): `{}`; {}", n.space, n.kind, n.code, n.hint)),
+            )
             .map(|line| format!("- {line}\n"))
             .chain(self.genesis.iter().flatten().map(Render::markdown))
             .collect()

@@ -1,0 +1,6 @@
+# 2026-12-28 · NXS-652 · A sync names a space the member was never added to, and does not wait for it
+
+- Decided by: coder on NXS-652
+- Why: a pm paired into a repository before its coordination space existed is no member of that space until a person's device adds it. Its `nxs sync` waited for the space, which it can never hold, and so always timed out. Once the wait has connected again (NXS-598's reconnect), the relay's `welcome` has named every space of the member. So if a connected, syncing database then neither holds nor joins a space `nexus-flow.toml` names beside the repository space, the member is not in it. The sync drops that space from what it waits for and lists it in `not_added` (`code: not_added`, with a hint). This is a warning, not an error: the sync succeeds and records the time. The repository space has synced, `nxs sync` is how a pm session starts, and failing it would block pm's own repository work until a person acts, for a space pm needs only for requests and goals. The repository space is still waited for: a session there may still be about to be added.
+- Instead of: an error kind of its own, which would fail every start of such a pm session; or deciding from the first connection's `welcome`, which can miss a space told to the connection mid-sync (NXS-598).
+- Topics: sync, coordination, members

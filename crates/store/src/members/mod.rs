@@ -12,6 +12,11 @@
 //! this member is an admin of each of those spaces, that each is held, that the new member is in
 //! none of them, and that the tag can be given, so a refusal changes nothing.
 //!
+//! A member already in the repository space with the same role is added again instead
+//! ([`readd`]): to the spaces it belongs in and is missing from, such as a coordination space the
+//! repository joined after pm was added, with its tag and without a second record (NXS-652). With
+//! another role it is refused.
+//!
 //! A member whose role names a role file, a role session, also gets an ad-hoc space of its own
 //! in the same command ([`ad_hoc`]): this member creates it, is its admin, adds the session there
 //! as a reader and writes the same record there (RFC 0001, "Roles in a space"; NXS-342).
@@ -54,6 +59,7 @@ mod owner;
 mod pair;
 pub(crate) mod paired;
 pub mod prime_block;
+mod readd;
 pub(crate) mod record;
 mod retag;
 pub(crate) mod role_file;
@@ -179,7 +185,8 @@ pub enum MemberError {
     NotHeld { space: SpaceId },
     /// This member is not an admin of a space the change needs.
     NotAdmin { space: SpaceId },
-    /// The new member is already a member of the repository space.
+    /// The new member is already a member of the repository space, with another role than the one
+    /// given, or without a record, or a `--tag` other than its own was given.
     AlreadyMember { space: SpaceId },
     /// The member is a member of none of the open spaces.
     NotFound { member: String },
@@ -248,7 +255,7 @@ impl fmt::Display for MemberError {
             MemberError::AlreadyMember { space } => {
                 write!(
                     f,
-                    "the invited member is already a member of the space {space}"
+                    "the invited member is already a member of the space {space} with another role or tag"
                 )
             }
             MemberError::NotFound { member } => {
@@ -350,6 +357,21 @@ pub async fn add(
     for target in &targets {
         admin(&target.space).await?;
     }
+    // A member already in the repository space with this role is added to the spaces it is
+    // missing from (NXS-652); with another role it is refused.
+    if let Some(existing) = readd::same_role(opened, &targets, parsed.member(), role).await? {
+        return readd::add(
+            opened,
+            &targets,
+            &parsed,
+            confirmed,
+            parsed.member(),
+            role,
+            named,
+            existing,
+        )
+        .await;
+    }
     let taken = Taken::read(
         opened.db(),
         targets.iter().filter(|t| t.open).map(|t| &t.space),
@@ -359,10 +381,9 @@ pub async fn add(
         Some(tag) => taken.check(tag)?,
         None => taken.any_free()?,
     }
-    // An invitation does not show its member's id, so it is read from the first space once the
-    // member is added there. A member already in the repository space is refused before anything
-    // is written; one a coordination admin already added there keeps that membership and gets its
-    // record.
+    // The member's id is read from the first space once the member is added there. A member
+    // already in the repository space was added again above; one a coordination admin already
+    // added there keeps that membership and gets its record.
     let mut added: Option<(MemberId, Tag)> = None;
     for Target {
         id,
