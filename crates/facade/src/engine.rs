@@ -83,7 +83,7 @@ use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
-use nexus_flow_store::memory::{self, CaughtUpError, Invited};
+use nexus_flow_store::memory::{self, CaughtUpError, Invited, SyncState};
 use nexus_flow_store::memory_pairing::PairingError;
 use nexus_flow_store::memory_recovery::RecoveryError;
 use nexus_flow_store::memory_spaces::{self, Listed as ListedSpace};
@@ -759,6 +759,22 @@ impl Engine {
         timeout: Option<Duration>,
     ) -> Result<(), Error> {
         Ok(memory::caught_up(&mut self.opened, space, timeout).await?)
+    }
+
+    /// Drops the relay connection, or the attempt in progress, and connects at once (NXS-667),
+    /// for a page whose tab became visible again or whose network returned. The database stays
+    /// open, and a wait that runs keeps waiting on the new connection. Before the first sync it
+    /// connects nothing: the first sync connects.
+    pub async fn reconnect(&self) {
+        memory::reconnect(&self.opened).await
+    }
+
+    /// The relay connection, the member's own changes the relay has not confirmed and the SDK's
+    /// sync error, for the whole database (NXS-667). [`Engine::caught_up`] and
+    /// [`Engine::all_caught_up`] do not wait for the member's own changes; `unconfirmed` says
+    /// whether they reached the relay.
+    pub fn sync_state(&self) -> SyncState {
+        memory::sync_state(&self.opened)
     }
 
     /// Syncs until every space the engine's database holds that a page reads is caught up
