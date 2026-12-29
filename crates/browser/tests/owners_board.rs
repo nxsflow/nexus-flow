@@ -327,11 +327,16 @@ fn repositories_lists_the_coordination_space_s_records_with_their_ticket_link() 
 
     let listed = block_on(repositories_of(&mut engine, coordination)).unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(keys(&listed[0]), ["name", "left", "ticketLink"]);
+    assert_eq!(
+        keys(&listed[0]),
+        ["name", "space", "left", "ticketLink"],
+        "the keys of nxs repository list, in its order"
+    );
     assert_eq!(
         json(&listed[0]),
         serde_json::json!({
             "name": "app",
+            "space": repository.to_string(),
             "left": false,
             "ticketLink": "https://linear.app/nxs/issue/{ticket}",
         })
