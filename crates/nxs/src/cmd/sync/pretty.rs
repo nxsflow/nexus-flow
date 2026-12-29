@@ -83,14 +83,6 @@ pub fn status(status: &Status, style: &Style) -> String {
             style.dim(&not_added.hint)
         ));
     }
-    if let Some(stale) = &status.coordination_file_stale {
-        text.push_str(&format!(
-            "\n  coordination  space {}  nexus-flow.toml named {}\n{UNDER_NOT_ADDED}{}\n",
-            space(style, &stale.record),
-            stale.file.as_deref().unwrap_or("none"),
-            style.dim(&stale.hint)
-        ));
-    }
     text
 }
 

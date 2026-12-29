@@ -116,10 +116,6 @@ pub struct Status {
     /// which the sync did not wait for, such as the coordination space for a pm paired before it
     /// existed (NXS-652); empty when there is none.
     not_added: Vec<NotAdded>,
-    /// The checkout's `nexus-flow.toml` named another coordination than the repository space's
-    /// record, or none, and this sync rewrote it from the record (RFC 0013, "The coordination join
-    /// lives in the spaces"; NXS-643); `null` when they agree or there is no record.
-    coordination_file_stale: Option<CoordinationFileStale>,
     /// The step from git into the space (RFC 0004, "Output"): absent when the step did not run,
     /// `null` when it failed, which `warning` then says on stderr.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -209,41 +205,6 @@ impl NotAdded {
             space,
             kind,
             code: "not_added",
-        }
-    }
-}
-
-/// What `coordination_file_stale` holds: the file is a cache of the record, which every command
-/// already followed (NXS-643).
-#[derive(Debug, Serialize)]
-pub struct CoordinationFileStale {
-    /// Always `coordination_file_stale`.
-    code: &'static str,
-    /// The coordination the file named; `null` when it named none.
-    file: Option<String>,
-    /// The coordination the repository space's record names.
-    record: String,
-    /// Whether this sync rewrote the file to name `record`.
-    rewritten: bool,
-    /// What to do about it.
-    hint: String,
-}
-
-impl From<nexus_flow_facade::CoordinationFileStale> for CoordinationFileStale {
-    fn from(stale: nexus_flow_facade::CoordinationFileStale) -> Self {
-        let record = stale.record.to_string();
-        let hint = match stale.rewritten {
-            true => "nexus-flow.toml now names the coordination the repository space records; commit the change so the team's clones agree".to_owned(),
-            false => format!(
-                "nxs cannot rewrite this nexus-flow.toml's layout: set coordination = \"{record}\" under [space] by hand; commands follow the record until then"
-            ),
-        };
-        CoordinationFileStale {
-            code: "coordination_file_stale",
-            file: stale.file,
-            record,
-            rewritten: stale.rewritten,
-            hint,
         }
     }
 }
@@ -679,9 +640,6 @@ impl From<SyncStatus> for Status {
                 .into_iter()
                 .map(|s| NotAdded::new(s.space.to_string(), s.kind))
                 .collect(),
-            coordination_file_stale: status
-                .coordination_file_stale
-                .map(CoordinationFileStale::from),
             genesis: status
                 .genesis
                 .as_ref()
@@ -748,18 +706,6 @@ impl Render for Status {
                     .iter()
                     .map(|n| format!("space `{}` ({}): `{}`; {}", n.space, n.kind, n.code, n.hint)),
             )
-            .chain(self.coordination_file_stale.iter().map(|c| {
-                format!(
-                    "nexus-flow.toml named {} as the coordination, the repository space records `{}`: `{}`; {}",
-                    c.file
-                        .as_deref()
-                        .map(|f| format!("`{f}`"))
-                        .unwrap_or_else(|| "none".to_owned()),
-                    c.record,
-                    c.code,
-                    c.hint
-                )
-            }))
             .map(|line| format!("- {line}\n"))
             .chain(self.genesis.iter().flatten().map(Render::markdown))
             .collect()
