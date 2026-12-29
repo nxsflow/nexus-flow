@@ -75,6 +75,10 @@ pub enum SignInFile {
         /// sign-ins were bound.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dpop_jkt: Option<String>,
+        /// The grant of pm's the code was asked under, for a role session (RFC 0011, "Role
+        /// sessions sign in on pm's grant"); `None` for a code the person confirms.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pm_grant: Option<String>,
     },
     /// The tokens of a sign-in.
     SignedIn {
@@ -90,6 +94,10 @@ pub enum SignInFile {
         /// When the person confirmed the sign-in; `None` before sign-ins were bound.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         confirmed_at: Option<u64>,
+        /// The grant of pm's the sign-in came from, which ends it when it ends; `None` for a
+        /// sign-in the person confirmed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pm_grant: Option<String>,
     },
 }
 
@@ -114,6 +122,11 @@ impl SessionSignIn {
         SessionSignIn {
             folder: folder.to_path_buf(),
         }
+    }
+
+    /// The session's folder.
+    pub(super) fn folder(&self) -> &Path {
+        &self.folder
     }
 
     /// `sign-in.keys`.
@@ -181,7 +194,7 @@ impl SessionSignIn {
 
     /// Writes `text` over `path` through a temporary file that is synced to disk and renamed
     /// over it, so a reader never sees half of it.
-    fn replace(&self, path: &Path, text: &str) -> io::Result<()> {
+    pub(super) fn replace(&self, path: &Path, text: &str) -> io::Result<()> {
         let mut name = path.file_name().unwrap_or_default().to_os_string();
         name.push(".tmp");
         let temporary = self.folder.join(name);
@@ -250,6 +263,7 @@ impl SessionSignIn {
             access_expires_at,
             dpop_jkt,
             confirmed_at,
+            pm_grant,
         }) = self.read().map_err(io)?
         else {
             return Err(required());
@@ -285,11 +299,14 @@ impl SessionSignIn {
             &refresh_token,
             proof.as_deref(),
         )
-        .map_err(|e| match e {
-            BrokerError::Refused(why) => {
+        .map_err(|e| match (e, &pm_grant) {
+            (BrokerError::Refused(why), Some(grant)) => CallError::SignInRequired(format!(
+                "the broker refused the sign-in ({why}), which came from pm's grant: after 12 hours without a refresh, run nxs sign-in --device --grant {grant} again; once pm's grant ended, ask pm for its new grant id (nxs sign-in --grant) and run nxs sign-in --device --grant <id>; pm confirms either"
+            )),
+            (BrokerError::Refused(why), None) => {
                 CallError::SignInRequired(format!("the broker refused the sign-in ({why})"))
             }
-            other => CallError::Unavailable(other.to_string()),
+            (other, _) => CallError::Unavailable(other.to_string()),
         })?;
         let bound = dpop_jkt.is_some();
         let renewed = SignInFile::SignedIn {
@@ -299,6 +316,7 @@ impl SessionSignIn {
             access_expires_at: now + tokens.expires_in.unwrap_or(ACCESS_LIFETIME),
             dpop_jkt,
             confirmed_at,
+            pm_grant,
         };
         self.store(&renewed).map_err(io)?;
         if let (true, Some(confirmed_at)) = (bound, confirmed_at) {
@@ -327,7 +345,7 @@ impl SessionSignIn {
 }
 
 /// The lock file at `path`, created empty when it is missing.
-fn locked_file(path: &Path) -> io::Result<File> {
+pub(super) fn locked_file(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .create(true)
         .truncate(false)
