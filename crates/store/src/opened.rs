@@ -345,6 +345,30 @@ impl Opened {
 }
 
 impl Opened {
+    /// Follows the repository space's `spaceCoordination` record where `nexus-flow.toml` names no
+    /// coordination or another one (RFC 0013, "The coordination join lives in the spaces"): the
+    /// space is the truth and the file a cache, so the record's coordination takes the file's
+    /// place among the open spaces, whether or not the database holds it yet. A repository space
+    /// the database does not hold yet, or one without a record, keeps what the file names.
+    async fn follow_record(&mut self) -> Result<(), InitError> {
+        let Some(record) = crate::space_coordination::read(self).await? else {
+            return Ok(());
+        };
+        let file = self.named_as(SpaceKind::Coordination);
+        let repository = self.spaces.first().map(|(id, _)| *id);
+        if file == Some(record) || repository == Some(record) {
+            return Ok(());
+        }
+        if let Some(file) = file {
+            self.spaces.retain(|(id, _)| *id != file);
+            self.kinds.retain(|(id, _)| *id != file);
+        }
+        let space = get(&self.db, record).await?;
+        self.spaces.push((record, space));
+        self.kinds.push((record, SpaceKind::Coordination));
+        self.mark().await
+    }
+
     /// Reads the markers of every held space.
     async fn mark(&mut self) -> Result<(), InitError> {
         let mut marked = Vec::with_capacity(self.spaces.len());
@@ -442,7 +466,8 @@ async fn on_repository(
         path: root.path().to_path_buf(),
         base: config.base,
     };
-    let opened = open(member, ids, kinds, Some(checkout)).await?;
+    let mut opened = open(member, ids, kinds, Some(checkout)).await?;
+    opened.follow_record().await?;
     // A copy whose merge stopped is named until the merge completes, and the database does not
     // hold it: nothing reads or writes before `nxs sync` carried the merge on (RFC 0012, "Nothing
     // is lost if it stops").

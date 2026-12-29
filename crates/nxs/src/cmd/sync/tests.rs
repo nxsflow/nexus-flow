@@ -30,6 +30,7 @@ fn status(unconfirmed: u64, refused: Vec<Refused>) -> Status {
         synced_at: Some("2026-12-05T11:57:00Z".to_owned()),
         refused,
         not_added: Vec::new(),
+        coordination_file_stale: None,
         genesis: None,
         warning: None,
         setup: None,
@@ -102,6 +103,7 @@ fn without_a_relay_it_is_an_island_dimmed() {
         synced_at: None,
         refused: Vec::new(),
         not_added: Vec::new(),
+        coordination_file_stale: None,
         genesis: None,
         warning: None,
         setup: None,
@@ -276,6 +278,7 @@ fn a_space_the_sync_did_not_wait_for_reaches_the_output() {
             space,
             kind: "coordination",
         }],
+        coordination_file_stale: None,
     };
 
     let json = serde_json::to_value(Status::from(synced)).unwrap();

@@ -27,6 +27,8 @@ use std::time::Duration;
 use nocentraldb::{Connection, SpaceModel};
 
 use crate::clock::{self, Instant};
+use crate::config::Config;
+use crate::coordination;
 use crate::data_dir::DataDir;
 use crate::device::{
     read_admission, write_admission, Admission, DeviceSettings, Manufaktio, RelayUrl,
@@ -38,6 +40,8 @@ use crate::member_select::{RunAs, SessionFiles};
 use crate::not_added;
 use crate::open::{DeviceKeys, InitError, Network};
 use crate::opened::{repository_on, Opened};
+use crate::repo_root::RepoRoot;
+use crate::space_coordination;
 use crate::token_relay::RelayError;
 use crate::unheld::{self, Unheld};
 
@@ -82,6 +86,25 @@ pub struct SyncStatus {
     /// added to, such as the coordination space for a pm paired before it existed (NXS-652): the
     /// sync does not wait for them. Empty when there is none.
     pub not_added: Vec<SpaceNotAdded>,
+    /// The coordination the checkout's `nexus-flow.toml` named where it disagreed with the
+    /// repository space's `spaceCoordination` record, which this sync rewrote it from (RFC 0013,
+    /// "The coordination join lives in the spaces"); `None` when they agree, when there is no
+    /// record, or for a status read from the local database alone.
+    pub coordination_file_stale: Option<CoordinationFileStale>,
+}
+
+/// A checkout whose `nexus-flow.toml` named another coordination than the repository space's
+/// record, or none: the file is a cache of the record, which commands follow (RFC 0013, "The
+/// coordination join lives in the spaces").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoordinationFileStale {
+    /// The coordination the file named; `None` when it named none.
+    pub file: Option<String>,
+    /// The coordination the record names.
+    pub record: SpaceId,
+    /// Whether this sync rewrote the file to name `record`; `false` when the file's layout left
+    /// no place for the line, which then has to be changed by hand.
+    pub rewritten: bool,
 }
 
 /// A space `nexus-flow.toml` names, beside the repository space, that this member is not a
@@ -503,6 +526,7 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
                 }
                 let mut status = report(opened).await?;
                 status.not_added = not_added;
+                status.coordination_file_stale = rewrite_coordination(opened).await?;
                 return Ok(status);
             }
             Some(behind) if deadline.is_some_and(|d| Instant::now() >= d) => {
@@ -678,7 +702,44 @@ pub async fn report(opened: &Opened) -> Result<SyncStatus, SyncError> {
         refused: refused(opened),
         genesis: None,
         not_added: Vec::new(),
+        coordination_file_stale: None,
     })
+}
+
+/// Rewrites the coordination of the checkout's `nexus-flow.toml` from the repository space's
+/// `spaceCoordination` record where they disagree, and says what the file named (RFC 0013, "The
+/// coordination join lives in the spaces"); `None` without a checkout, without a record, or where
+/// they agree. A file that cannot be read is left to the next command that reads it, and fails no
+/// sync.
+async fn rewrite_coordination(opened: &Opened) -> Result<Option<CoordinationFileStale>, SyncError> {
+    let Some(checkout) = opened.checkout() else {
+        return Ok(None);
+    };
+    let Some(record) = space_coordination::read(opened)
+        .await
+        .map_err(InitError::from)?
+    else {
+        return Ok(None);
+    };
+    let Ok(root) = RepoRoot::find(&checkout.path) else {
+        return Ok(None);
+    };
+    let Ok(config) = Config::read(&root) else {
+        return Ok(None);
+    };
+    if config.coordination.as_deref() == Some(record.to_string().as_str()) {
+        return Ok(None);
+    }
+    let rewritten = match coordination::plan_rewrite(&root, record) {
+        Ok(Some(edit)) => edit.apply().is_ok(),
+        Ok(None) => true,
+        Err(_) => false,
+    };
+    Ok(Some(CoordinationFileStale {
+        file: config.coordination,
+        record,
+        rewritten,
+    }))
 }
 
 /// Whether `behind` waits for a space the database does not hold, on a connection that holds and

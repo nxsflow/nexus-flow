@@ -136,11 +136,13 @@ fn status_prints_member_relay_unconfirmed_synced_at_and_refused_without_the_netw
             && at("signed_in_until") < at("unconfirmed")
             && at("unconfirmed") < at("synced_at")
             && at("synced_at") < at("refused")
-            && at("refused") < at("not_added"),
+            && at("refused") < at("not_added")
+            && at("not_added") < at("coordination_file_stale"),
         "{text}"
     );
-    assert_eq!(status.as_object().unwrap().len(), 8, "{text}");
+    assert_eq!(status.as_object().unwrap().len(), 9, "{text}");
     assert_eq!(status["not_added"], serde_json::json!([]), "{status}");
+    assert!(status["coordination_file_stale"].is_null(), "{status}");
     assert!(status["sign_in"].is_null(), "{status}");
     assert!(
         status["signed_in_until"].is_null(),

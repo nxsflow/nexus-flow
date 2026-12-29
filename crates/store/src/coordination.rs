@@ -190,6 +190,44 @@ pub(crate) fn plan_leave(root: &RepoRoot) -> Result<Option<(String, Edit)>, Join
     Ok(Some((recorded, Edit { file, text: edited })))
 }
 
+/// The edit that makes the `nexus-flow.toml` at `root` name `coordination`, the coordination the
+/// repository space's record names, in place of the one it names or none (RFC 0013, "The
+/// coordination join lives in the spaces"): `nxs sync` rewrites the cache this way; `None` when the
+/// file names it already. Refuses the repository's own space and a layout the line cannot be
+/// taken out of or placed in; every other byte of the file stays.
+pub(crate) fn plan_rewrite(
+    root: &RepoRoot,
+    coordination: SpaceId,
+) -> Result<Option<Edit>, JoinError> {
+    let (file, text, config) = read(root)?;
+    let id = coordination.to_string();
+    if config.repository == id {
+        return Err(JoinError::OwnSpace {
+            file,
+            space: coordination,
+        });
+    }
+    let without = match &config.coordination {
+        Some(recorded) if *recorded == id => return Ok(None),
+        Some(recorded) => without_coordination(&text).ok_or_else(|| JoinError::CannotRemove {
+            file: file.clone(),
+            space: recorded.clone(),
+        })?,
+        None => text,
+    };
+    let expected = Config {
+        coordination: Some(id.clone()),
+        ..config
+    };
+    let edited = with_coordination(&without, &id)
+        .filter(|edited| Config::parse(edited, &file).ok().as_ref() == Some(&expected))
+        .ok_or_else(|| JoinError::CannotPlace {
+            file: file.clone(),
+            space: coordination,
+        })?;
+    Ok(Some(Edit { file, text: edited }))
+}
+
 /// `text` without the `coordination` line of `[space]`; `None` when that section has no such
 /// line.
 fn without_coordination(text: &str) -> Option<String> {

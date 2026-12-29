@@ -162,7 +162,7 @@ pub use nexus_flow_store::status::secrets::{SecretInNote, SecretPattern};
 pub use nexus_flow_store::status::StatusError;
 pub use nexus_flow_store::subscribe::{Change, Origin, Subscription};
 pub use nexus_flow_store::sync::{
-    Behind, SpaceBehind, SpaceNotAdded, SpaceRefused, SyncError, SyncStatus,
+    Behind, CoordinationFileStale, SpaceBehind, SpaceNotAdded, SpaceRefused, SyncError, SyncStatus,
 };
 pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
 pub use nexus_flow_store::tickets::{
