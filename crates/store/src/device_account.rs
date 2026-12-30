@@ -20,7 +20,7 @@ pub async fn identity(data: &DataDir, keys: DeviceKeys) -> Result<Option<String>
 /// identity of the account it holds; `None` when it waits to be paired.
 pub async fn create(data: &DataDir, keys: DeviceKeys) -> Result<Option<String>, InitError> {
     #[cfg(not(target_arch = "wasm32"))]
-    let _scope = crate::write_lock::Scope::start();
+    let _scope = crate::database_lock::Scope::start();
     let db = open_db(data, keys, None).await?;
     Ok(db.account().identity())
 }

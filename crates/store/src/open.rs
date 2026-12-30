@@ -114,7 +114,7 @@ pub enum InitError {
     /// not complete (RFC 0012, "Nothing is lost if it stops"): `nxs sync` carries it on first.
     MergeUnfinished { space: String, into: String },
     /// Another process that writes the database at `path` held its lock for all of `waited`
-    /// (NXS-668, `crate::write_lock`): nothing was opened.
+    /// (NXS-668, `crate::database_lock`): nothing was opened.
     Busy { path: PathBuf, waited: Duration },
 }
 
@@ -305,7 +305,7 @@ pub(crate) async fn open_device(
     })?;
     let database = data.device();
     #[cfg(not(target_arch = "wasm32"))]
-    crate::write_lock::before_open(&database)?;
+    crate::database_lock::before_open(&database)?;
     let options = match keys.of(&database) {
         DeviceKeys::KeyStore => OpenOptions::new(model::LOCK).path(database),
         DeviceKeys::File(file) => OpenOptions::new(model::LOCK).path(database).key_file(file),
@@ -383,7 +383,7 @@ pub(crate) async fn open_member_through(
             };
             let relay = settings.relay;
             #[cfg(not(target_arch = "wasm32"))]
-            crate::write_lock::before_open(&files.database)?;
+            crate::database_lock::before_open(&files.database)?;
             let options = options.path(files.database).key_file(files.keys);
             let options = match (token, &relay) {
                 (Some(token), _) => token.options(options),

@@ -1,5 +1,5 @@
 //! NXS-668: commands that write one database at the same time wait for each other
-//! (`nexus_flow_store::write_lock`). Two processes of one device write its database in the orders
+//! (`nexus_flow_store::database_lock`). Two processes of one device write its database in the orders
 //! that `concurrent_write_sequence.rs` shows, and the second device of the member counts no
 //! equivocation after both devices sync. The second process is this test binary again, running
 //! [`child_writes_a_ticket`] alone.
@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use common::{block_on, data_dir, keys, scratch};
 use ncdb_relay_server::local::{Options, TestRelay};
 use nexus_flow_store::data_dir::DataDir;
+use nexus_flow_store::database_lock as write_lock;
 use nexus_flow_store::device_join;
 use nexus_flow_store::member_select::RunAs;
 use nexus_flow_store::members;
@@ -26,7 +27,6 @@ use nexus_flow_store::space::init;
 use nexus_flow_store::space::InitError;
 use nexus_flow_store::sync;
 use nexus_flow_store::tickets::{self, NewTicket, Ticket};
-use nexus_flow_store::write_lock;
 use nocentraldb::{ChangeId, Db, OpenOptions};
 
 /// How long a sync against the loopback relay may take before the test fails.

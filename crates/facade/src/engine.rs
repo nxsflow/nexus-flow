@@ -64,6 +64,8 @@ use crate::genesis;
 use crate::install::factory::{Defaults, InstallError};
 use crate::install::space as space_install;
 use crate::release_notes;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::write_lock;
 use nexus_flow_merge_gate::decide::InputError;
 use nexus_flow_merge_gate::rules::GitError;
 #[cfg(not(target_arch = "wasm32"))]
@@ -101,8 +103,6 @@ use nexus_flow_store::subscribe::{self, Subscription};
 use nexus_flow_store::sync::{self, SyncError, SyncStatus};
 use nexus_flow_store::tickets::TicketError;
 use nexus_flow_store::token_relay::{RelayError, TokenRelay};
-#[cfg(not(target_arch = "wasm32"))]
-use nexus_flow_store::write_lock;
 
 /// Where the device member's database and keys live.
 #[derive(Debug, Clone, PartialEq, Eq)]

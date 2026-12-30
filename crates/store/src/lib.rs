@@ -13,6 +13,8 @@ pub mod coordination;
 pub mod coordination_default;
 pub mod coordination_keys;
 pub mod data_dir;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod database_lock;
 pub mod decisions;
 mod derived;
 pub mod device;
@@ -62,6 +64,4 @@ pub mod tickets;
 pub mod token_relay;
 mod unheld;
 pub mod write;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod write_lock;
 pub mod write_once;

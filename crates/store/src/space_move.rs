@@ -76,7 +76,7 @@ pub struct Moved {
 /// at or above `dir`. It opens the database off the network and never creates one.
 pub async fn own(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<Own, InitError> {
     #[cfg(not(target_arch = "wasm32"))]
-    let _scope = crate::write_lock::Scope::start();
+    let _scope = crate::database_lock::Scope::start();
     if !data.device().exists() {
         return Ok(Own::Fresh);
     }

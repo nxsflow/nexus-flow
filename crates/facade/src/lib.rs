@@ -69,6 +69,15 @@ pub use nexus_flow_store::challenge::MemberRole as PairingSpaceRole;
 pub use nexus_flow_store::config::{ConfigError, Problem};
 pub use nexus_flow_store::coordination::JoinError;
 pub use nexus_flow_store::data_dir::{DataDir, DataDirError, Platform};
+/// The write lock of a database (NXS-668): commands that write the same database at the same time
+/// wait for each other. It is off unless a process turns it on, as the `nxs` binary does; an
+/// embedder that writes a database beside `nxs` turns it on once at start, before its first open,
+/// with `write_lock::enable(wait, waiting)`, where `wait` is how long an open waits for another
+/// process and `waiting` is called once when it starts to wait. A process that only reads says so
+/// with `write_lock::reading()`, and a handle that stays open lets go with
+/// `Engine::stop_writing`.
+#[cfg(not(target_arch = "wasm32"))]
+pub use nexus_flow_store::database_lock as write_lock;
 pub use nexus_flow_store::decisions::{
     Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, Linked, NewDecision,
     Subject, SubjectKind,
@@ -172,15 +181,6 @@ pub use nexus_flow_store::tickets::{
     WorkLink,
 };
 pub use nexus_flow_store::token_relay::RelayError;
-/// The write lock of a database (NXS-668): commands that write the same database at the same time
-/// wait for each other. It is off unless a process turns it on, as the `nxs` binary does; an
-/// embedder that writes a database beside `nxs` turns it on once at start, before its first open,
-/// with `write_lock::enable(wait, waiting)`, where `wait` is how long an open waits for another
-/// process and `waiting` is called once when it starts to wait. A process that only reads says so
-/// with `write_lock::reading()`, and a handle that stays open lets go with
-/// `Engine::stop_writing`.
-#[cfg(not(target_arch = "wasm32"))]
-pub use nexus_flow_store::write_lock;
 pub use usage::ModuleUsage;
 pub use wrong_space::coordination_wrong_space;
 

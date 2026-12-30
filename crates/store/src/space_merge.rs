@@ -202,7 +202,7 @@ pub async fn mergeable(
     keys: DeviceKeys,
 ) -> Result<Option<Origin>, InitError> {
     #[cfg(not(target_arch = "wasm32"))]
-    let _scope = crate::write_lock::Scope::start();
+    let _scope = crate::database_lock::Scope::start();
     if !data.device().exists() {
         return Ok(None);
     }
@@ -324,7 +324,7 @@ pub async fn candidates(
     keys: DeviceKeys,
 ) -> Result<Vec<Candidate>, MergeError> {
     #[cfg(not(target_arch = "wasm32"))]
-    let _scope = crate::write_lock::Scope::start();
+    let _scope = crate::database_lock::Scope::start();
     let root = RepoRoot::find(dir)?;
     let copy = copy(&root, data, &keys).await?;
     let Some(origin) = copy_origin(&root, &copy).await? else {
@@ -1185,7 +1185,7 @@ pub async fn unfinished(
     keys: DeviceKeys,
 ) -> Result<Option<String>, MergeError> {
     #[cfg(not(target_arch = "wasm32"))]
-    let _scope = crate::write_lock::Scope::start();
+    let _scope = crate::database_lock::Scope::start();
     let Ok(root) = RepoRoot::find(dir) else {
         return Ok(None);
     };
@@ -1233,7 +1233,7 @@ pub(crate) async fn stopped_into(
 /// that stopped. Both databases are opened off the network.
 pub async fn waiting(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<bool, MergeError> {
     #[cfg(not(target_arch = "wasm32"))]
-    let _scope = crate::write_lock::Scope::start();
+    let _scope = crate::database_lock::Scope::start();
     let Ok(root) = RepoRoot::find(dir) else {
         return Ok(false);
     };

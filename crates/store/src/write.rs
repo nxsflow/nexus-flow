@@ -52,7 +52,7 @@ pub enum WriteError {
     /// creates the factory space writes (RFC 0013).
     FactoryRecord(FactoryRecordWrite),
     /// The database was opened for reading, or its process stopped writing, so it takes no write
-    /// outside the database's write lock (NXS-668, `crate::write_lock`): a command that writes is
+    /// outside the database's write lock (NXS-668, `crate::database_lock`): a command that writes is
     /// missing from the reading list.
     ReadingOpen,
     /// The space is not one of the open spaces.

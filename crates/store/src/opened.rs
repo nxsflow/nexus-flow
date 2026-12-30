@@ -74,9 +74,9 @@ pub struct Opened {
     marked: Vec<(SpaceId, Marked)>,
     checkout: Option<Checkout>,
     /// The hold of the database's write lock its open took, freed when it is closed (NXS-668,
-    /// `crate::write_lock`); `None` when the lock is off, or the process opened for reading.
+    /// `crate::database_lock`); `None` when the lock is off, or the process opened for reading.
     #[cfg(not(target_arch = "wasm32"))]
-    lock: Option<crate::write_lock::Held>,
+    lock: Option<crate::database_lock::Held>,
 }
 
 impl Opened {
@@ -154,14 +154,14 @@ impl Opened {
     }
 
     /// Whether a write on it is refused: the lock is on and this process does not hold it on the
-    /// database, as after an open for reading or once it let go (NXS-668, `crate::write_lock`).
+    /// database, as after an open for reading or once it let go (NXS-668, `crate::database_lock`).
     pub(crate) fn refuses_writes(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            crate::write_lock::is_enabled()
+            crate::database_lock::is_enabled()
                 && self
                     .database()
-                    .is_some_and(|database| !crate::write_lock::holds(&database))
+                    .is_some_and(|database| !crate::database_lock::holds(&database))
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -328,12 +328,12 @@ impl Opened {
 
     #[cfg(not(target_arch = "wasm32"))]
     /// A second handle of the same member's database, opened now under the database's write lock,
-    /// which the returned hold keeps (NXS-668, `crate::write_lock`): how a handle that stays open to
+    /// which the returned hold keeps (NXS-668, `crate::database_lock`): how a handle that stays open to
     /// sync writes. It syncs through the same relay or token, on the spaces `nexus-flow.toml` names
     /// now for a repository, so it sees what other processes wrote and created since this handle
     /// opened; otherwise on the same spaces. `None` for a database the store opened for another
     /// member or in memory, which cannot be opened again.
-    pub async fn fresh(&self) -> Result<Option<(Opened, crate::write_lock::Held)>, InitError> {
+    pub async fn fresh(&self) -> Result<Option<(Opened, crate::database_lock::Held)>, InitError> {
         let Some(data) = &self.data else {
             return Ok(None);
         };
@@ -346,7 +346,7 @@ impl Opened {
             RunAs::Session(session) => SessionFiles::of(data, session).database,
             RunAs::Device(_) => data.device(),
         };
-        let held = crate::write_lock::hold(&database)?;
+        let held = crate::database_lock::hold(&database)?;
         let (session, keys) = member_of(&run_as);
         let token = self.token.as_ref();
         let (db, relay) = match (&run_as, token) {
@@ -735,7 +735,7 @@ async fn open(
     {
         opened.lock = opened
             .database()
-            .and_then(|database| crate::write_lock::adopt(&database));
+            .and_then(|database| crate::database_lock::adopt(&database));
     }
     opened.mark().await?;
     Ok(opened)

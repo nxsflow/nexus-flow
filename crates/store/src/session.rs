@@ -226,7 +226,7 @@ impl From<InitError> for SessionError {
 /// which must lie outside it: creates its member as a sub-agent and returns its invitation.
 pub async fn start(dir: &Path, data: &DataDir) -> Result<Started, SessionError> {
     #[cfg(not(target_arch = "wasm32"))]
-    let _scope = crate::write_lock::Scope::start();
+    let _scope = crate::database_lock::Scope::start();
     let (session, member, invitation) = open_new(dir, data, Kind::SubAgent).await?;
     Ok(Started {
         session,
@@ -282,7 +282,7 @@ async fn open_new(
     };
     let options = options.path(&files.database).key_file(&files.keys);
     #[cfg(not(target_arch = "wasm32"))]
-    if let Err(e) = crate::write_lock::before_open(&files.database) {
+    if let Err(e) = crate::database_lock::before_open(&files.database) {
         let _ = fs::remove_dir_all(&files.folder);
         return Err(e.into());
     }
@@ -408,7 +408,7 @@ async fn end_with(
         // The wait for the relay writes nothing: other commands need not wait for it (NXS-668).
         #[cfg(not(target_arch = "wasm32"))]
         {
-            crate::write_lock::stop_writing();
+            crate::database_lock::stop_writing();
             opened.let_go();
         }
         sync::confirm(&mut opened, timeout)
@@ -424,7 +424,7 @@ async fn end_with(
     }
     // The lock again for the end itself, which deletes the session's database.
     #[cfg(not(target_arch = "wasm32"))]
-    let _held = crate::write_lock::hold(&files.database)?;
+    let _held = crate::database_lock::hold(&files.database)?;
     let dropped = finish(opened, &files.folder, refusals).await?;
     Ok(Ended { session, dropped })
 }
