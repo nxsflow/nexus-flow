@@ -5,6 +5,7 @@ pub mod decision;
 pub mod device;
 pub mod factory;
 pub mod factory_copies;
+pub mod factory_export;
 pub mod factory_proposal;
 pub mod factory_read;
 pub mod genesis;

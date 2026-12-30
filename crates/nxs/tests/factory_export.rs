@@ -1,6 +1,7 @@
 //! `nxs factory export <dir>` (RFC 0013, "Where each part goes", "Commands and the seam";
 //! NXS-639): writes every text of the factory space as a file into a directory, where
-//! `factory/` holds it: FACTORY.md, CONFIG.md, status-note.md, the merge gate's three files,
+//! `factory/` holds it: FACTORY.md, CONFIG.md, status-note.md, the merge gate's three files (its
+//! rules and schema as the TOML and JSON inside their part's fenced block),
 //! GENESIS.md and each role, with its `prime` block as front matter, under `roles/`. It replaces a
 //! file already there, and `nxs` never reads the directory back.
 
@@ -74,7 +75,7 @@ fn export_writes_every_text_where_factory_holds_it() {
         "A test writes the coder's role",
     ]);
     assert_eq!(edited.code, 0, "{}", stdout(&edited));
-    repo.write("merge-gate-rules", GATE);
+    repo.write("merge-gate-rules", &format!("```toml\n{GATE}```\n"));
     let dir = repo.base.join("exported");
 
     let out = repo.nxs(&["factory", "export", dir.to_str().unwrap()]);
@@ -118,7 +119,7 @@ fn export_writes_every_text_where_factory_holds_it() {
 }
 
 #[test]
-fn export_replaces_a_file_already_there_and_leaves_the_rest() {
+fn export_replaces_a_file_already_there_leaves_the_rest_and_skips_a_retired_role() {
     let repo = Repo::new("factory-export-again");
     repo.write("config", CONFIG);
     let dir = repo.base.join("exported");
@@ -126,10 +127,32 @@ fn export_replaces_a_file_already_there_and_leaves_the_rest() {
     fs::write(dir.join("CONFIG.md"), "# An older config\n").unwrap();
     fs::write(dir.join("notes.txt"), "kept\n").unwrap();
 
+    let role = repo.base.join("old.md");
+    fs::write(&role, CODER.replace("coder", "old")).unwrap();
+    let edited = repo.nxs(&[
+        "factory",
+        "edit",
+        "role:old",
+        "--file",
+        role.to_str().unwrap(),
+        "--why",
+        "A role to retire",
+    ]);
+    assert_eq!(edited.code, 0, "{}", stdout(&edited));
+    let proposed = repo.nxs(&["factory", "propose", "retire-role:old", "--why", "Retired"]);
+    assert_eq!(proposed.code, 0, "{}", stdout(&proposed));
+    let key = json(&proposed)["key"].as_str().unwrap().to_owned();
+    let retired = repo.nxs(&["factory", "accept", &key]);
+    assert_eq!(retired.code, 0, "{}", stdout(&retired));
+
     let out = repo.nxs(&["factory", "export", dir.to_str().unwrap(), "--md"]);
 
     assert_eq!(out.code, 0, "{}", stdout(&out));
     assert!(stdout(&out).contains("CONFIG.md"), "{}", stdout(&out));
     assert_eq!(fs::read_to_string(dir.join("CONFIG.md")).unwrap(), CONFIG);
     assert_eq!(fs::read_to_string(dir.join("notes.txt")).unwrap(), "kept\n");
+    assert!(
+        !dir.join("roles/old.md").exists(),
+        "a retired role is not written"
+    );
 }

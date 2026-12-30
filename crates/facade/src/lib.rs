@@ -97,6 +97,7 @@ pub use nexus_flow_store::factory::copies::{
     Copied as FactoryCopy, Difference as FactoryCopyDifference, Mode as FactoryCopiesMode,
     Report as FactoryCopies,
 };
+pub use nexus_flow_store::factory::export::Exported as FactoryExported;
 pub use nexus_flow_store::factory::outline::{
     outline, render as render_outline, Entry as OutlineEntry,
 };

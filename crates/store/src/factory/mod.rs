@@ -8,6 +8,7 @@ pub mod compare;
 pub mod copies;
 pub mod copy;
 pub mod diff;
+pub mod export;
 pub mod guard;
 pub mod install;
 pub mod outline;
