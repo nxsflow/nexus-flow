@@ -219,3 +219,162 @@ fn the_store_refuses_a_move_back_with_goal_move_is_one_way() {
     );
     let _ = fs::remove_dir_all(&base);
 }
+
+/// What a move that stopped between its two writes left: the repository goal `zz.1`, in focus,
+/// and a coordination goal with its `movedFrom`, serving `app`; a second repository record `web`.
+/// Returns the database's opener, the coordination space and the two goals' ids.
+fn half_moved(
+    test: &str,
+) -> (
+    std::path::PathBuf,
+    impl Fn() -> crate::opened::Opened,
+    crate::id::SpaceId,
+    nocentraldb::ObjectId,
+    nocentraldb::ObjectId,
+) {
+    let base = scratch(test);
+    let device = data_dir(&base.join("data"));
+    let repo = base.join("repo");
+    block_on(init(&repo, &device, keys(&device))).unwrap();
+    let open = move || block_on(opened::repository(&repo, &device, keys(&device))).unwrap();
+    let coordination = block_on(requests::create(&mut open(), Some("app")))
+        .unwrap()
+        .coordination;
+    let local = block_on(add(
+        &open(),
+        NewGoal {
+            title: "Ship the beta".to_owned(),
+            focus: Some(GoalPlace::Last),
+            ..NewGoal::default()
+        },
+    ))
+    .unwrap();
+    let local_id: nocentraldb::ObjectId = local.id.parse().unwrap();
+    let repository = open().spaces()[0].0;
+    let app = block_on(open().find(
+        &coordination,
+        requests::repositories::COLLECTION,
+        requests::repositories::BY_NAME,
+        Vec::new(),
+    ))
+    .unwrap()
+    .into_iter()
+    .find(|o| o.get::<&str>("name").unwrap() == Some("app"))
+    .unwrap()
+    .id();
+    let written = block_on(open().write(&coordination, |w| {
+        w.create(
+            requests::repositories::COLLECTION,
+            [
+                ("name", Value::from("web")),
+                ("space", Value::from("0".repeat(64).as_str())),
+            ],
+        )?;
+        w.create(
+            GOALS,
+            [
+                ("key", Value::from("zz.9")),
+                ("title", Value::from("Ship the beta")),
+                ("status", Value::from("focus")),
+                ("consumer", Value::from(app)),
+                (
+                    "movedFrom",
+                    Value::from(nocentraldb::Reference::new(repository.0, local_id)),
+                ),
+            ],
+        )
+        .map(drop)
+    }))
+    .unwrap();
+    (base, open, coordination, local_id, written.ids[1])
+}
+
+/// pm, NXS-640: a move that stopped between its two writes is finished by a rerun, which takes the
+/// coordination goal the first run created rather than creating a second one.
+#[test]
+fn a_rerun_of_a_stopped_move_finishes_it_without_a_second_coordination_goal() {
+    let (base, open, coordination, local, shared) = half_moved("goal-move-rerun");
+
+    let moved = block_on(super::move_goal(
+        &open(),
+        &local.to_string(),
+        Some("app"),
+        &[],
+    ))
+    .unwrap();
+
+    assert_eq!(moved.id, shared.to_string());
+    let held = block_on(list(
+        &open(),
+        &GoalFilter {
+            all: true,
+            scope: super::GoalScope::Coordination,
+            ..GoalFilter::default()
+        },
+    ))
+    .unwrap();
+    assert_eq!(held.len(), 1, "{held:?}");
+    let old = block_on(show(&open(), &local.to_string(), super::GoalScope::Any))
+        .unwrap()
+        .goal;
+    assert_eq!(old.status, GoalStatus::Moved);
+    assert_eq!(old.moved_to.unwrap().id, shared.to_string());
+    let _ = coordination;
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// pm, NXS-640: a rerun that names another consumer than the coordination goal the first run
+/// created is refused, naming both, and writes nothing.
+#[test]
+fn a_rerun_with_another_consumer_is_refused_naming_both() {
+    let (base, open, _, local, _) = half_moved("goal-move-rerun-consumer");
+
+    let refused = block_on(super::move_goal(
+        &open(),
+        &local.to_string(),
+        Some("web"),
+        &[],
+    ));
+
+    let Err(GoalError::MoveConsumerDiffers { serves, given, .. }) = &refused else {
+        panic!("{refused:?}")
+    };
+    assert_eq!((serves.as_str(), given.as_str()), ("app", "web"));
+    let old = block_on(show(&open(), &local.to_string(), super::GoalScope::Any))
+        .unwrap()
+        .goal;
+    assert_eq!(
+        old.status,
+        GoalStatus::Focus,
+        "a refused rerun writes nothing"
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// pm, NXS-640: a goal in focus that moves goes last among the coordination's goals in focus,
+/// whatever its rank in the repository, since an agent may move a goal but not rank one.
+#[test]
+fn a_moved_goal_in_focus_goes_last_among_the_coordinations() {
+    let base = scratch("goal-move-last");
+    let device = data_dir(&base.join("data"));
+    let repo = base.join("repo");
+    block_on(init(&repo, &device, keys(&device))).unwrap();
+    let open = || block_on(opened::repository(&repo, &device, keys(&device))).unwrap();
+    block_on(requests::create(&mut open(), Some("app"))).unwrap();
+    let focus = |title: &str, coordination: bool| NewGoal {
+        title: title.to_owned(),
+        focus: Some(GoalPlace::Last),
+        coordination,
+        consumer: coordination.then(|| "app".to_owned()),
+        ..NewGoal::default()
+    };
+    // The repository's first goal in focus takes the first rank, as the group's first does.
+    let local = block_on(add(&open(), focus("Ship the beta", false))).unwrap();
+    block_on(add(&open(), focus("One sign-in", true))).unwrap();
+    block_on(add(&open(), focus("Faster sync", true))).unwrap();
+
+    let moved = block_on(super::move_goal(&open(), &local.id, Some("app"), &[])).unwrap();
+
+    assert_eq!(moved.position, Some(3), "{moved:?}");
+    let _ = fs::remove_dir_all(&base);
+}
