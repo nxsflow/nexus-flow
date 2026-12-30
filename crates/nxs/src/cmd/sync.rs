@@ -83,6 +83,15 @@ pub struct SyncArgs {
     stage: Option<String>,
 }
 
+impl SyncArgs {
+    /// Whether it opens without the database's write lock (NXS-668): `--status` only reads. A sync
+    /// opens as a writer, since it may set up its database first, and lets go of the lock before
+    /// it waits ([`wait`]).
+    pub(crate) fn opens_for_reading(&self) -> bool {
+        self.status && self.relay.is_none() && self.stage.is_none()
+    }
+}
+
 /// What `nxs sync` prints (RFC 0001, "Public surfaces this RFC brings").
 #[derive(Debug, Serialize)]
 pub struct Status {
@@ -597,6 +606,9 @@ fn relay_url(url: &str) -> Result<RelayUrl, CliError> {
 
 /// Waits on `engine` until nothing is behind or unconfirmed, or keeps it syncing with `--watch`.
 fn wait(mut engine: Engine, args: SyncArgs) -> Result<Status, CliError> {
+    // Set up: from here on it only keeps the database open to sync, and writes on a fresh handle
+    // under the lock (NXS-668), so other commands that write need not wait for it.
+    engine.stop_writing();
     if args.watch {
         return Err(watch(&mut engine).into());
     }

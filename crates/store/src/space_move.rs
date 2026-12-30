@@ -12,6 +12,8 @@
 //!   at most the shipped defaults init installed, each with its change of source
 //!   `shipped-default`. The connect page and `nxs` both go by
 //!   it, and `nxs` asks it again before it moves anything.
+//! - [`holds_named`] says whether the device's database holds the space `nexus-flow.toml` names.
+//!   Only such a space moves: a committed id of a space the device never held is kept (NXS-670).
 //! - [`move_into_account`] runs once the device was paired beside its old account (`device-<n>/`):
 //!   it creates the repository space again under the person's account, as `nxs init` does, with
 //!   a factory space of its own, and
@@ -75,6 +77,8 @@ pub struct Moved {
 /// Whether every space of the account the device's database holds is fresh, for the repository
 /// at or above `dir`. It opens the database off the network and never creates one.
 pub async fn own(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<Own, InitError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     if !data.device().exists() {
         return Ok(Own::Fresh);
     }
@@ -119,6 +123,33 @@ pub async fn own(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<Own, In
         }
     }
     Ok(Own::Fresh)
+}
+
+/// Whether the account the device's database holds holds the repository space `nexus-flow.toml`
+/// names, for the repository at or above `dir` (NXS-670). `false` when there is no database, no
+/// account or no `nexus-flow.toml`. It opens the database off the network and never creates one.
+///
+/// Only a space this device holds can move into the person's account: a checkout whose committed
+/// `nexus-flow.toml` names the project's space, on a device that never held it, keeps that id.
+pub async fn holds_named(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<bool, InitError> {
+    if !data.device().exists() {
+        return Ok(false);
+    }
+    let repository = match RepoRoot::find(dir) {
+        Ok(root) => Config::read(&root)?.repository,
+        Err(RootError::NotFound { .. }) => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let db = open_db(data, keys, None).await?;
+    if db.account().identity().is_none() {
+        return Ok(false);
+    }
+    Ok(db
+        .spaces()
+        .list()
+        .await?
+        .iter()
+        .any(|info| info.id.to_string() == repository))
 }
 
 /// Whether no relay can have confirmed a change of the device's database: its settings name no

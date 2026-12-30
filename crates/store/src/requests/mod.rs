@@ -116,6 +116,9 @@ pub enum CoordinationError {
     NotACoordination { space: SpaceId, kind: &'static str },
     /// The database holds none of the coordination space yet: it has to sync first.
     NotHeld { space: SpaceId },
+    /// `nexus-flow.toml` names no coordination space, and the session's database holds two or
+    /// more, so which one is meant is not known (NXS-643).
+    SeveralHeld { spaces: Vec<SpaceId> },
     /// No name was given, and the git remote `origin` gives none.
     NoName,
     /// The text is not a repository name.
@@ -156,6 +159,16 @@ impl fmt::Display for CoordinationError {
             CoordinationError::NotACoordination { space, kind } => write!(
                 f,
                 "the space {space} nexus-flow.toml names as the coordination space is a {kind} space, not a coordination space: name the coordination space's id there, or join one with nxs space join-coordination <space id>"
+            ),
+            CoordinationError::SeveralHeld { spaces } => write!(
+                f,
+                "nexus-flow.toml names no coordination space, and this session holds {}: {}; name the one this repository belongs to with coordination = \"<space id>\" under [space] in nexus-flow.toml",
+                spaces.len(),
+                spaces
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             CoordinationError::NotHeld { space } => write!(
                 f,
