@@ -9,6 +9,9 @@
 //! - A part holding the file's text is left (`unchanged`).
 //! - A part holding any other text is never overwritten: it gets a proposal of the file's text
 //!   (`differs`), and no second one while that one is open.
+//! - GENESIS, while the factory space holds none, is proposed too when the repository space's
+//!   copy holds another text than the file (`differs`, noted `repository_space_genesis_differs`):
+//!   someone edited it there since the commit, and a person chooses.
 //!
 //! A file named with `--skip` is `skipped`. `GOALS.md`, the decisions and any file that maps to
 //! no part are `not_imported`. A file whose text the rich text cannot hold (HTML, an image) or a
@@ -18,7 +21,8 @@
 //!
 //! `--check` writes nothing. It reports each file whose text the space does not hold, and the
 //! seam fails on any. A text the space holds with no file in `factory/` is not compared: the
-//! shipped defaults of parts a team never wrote stay as they are.
+//! shipped defaults of parts a team never wrote stay as they are. It is listed as `space_only`,
+//! for information.
 
 use std::path::Path;
 
@@ -75,7 +79,14 @@ pub struct Imported {
     pub state: State,
     /// For [`State::Differs`], the key of the open proposal of the file's text.
     pub proposal: Option<String>,
+    /// Why a part the space held no text for was proposed instead of written:
+    /// `repository_space_genesis_differs` for a GENESIS the repository space holds with another
+    /// text than the file, edited there since the commit.
+    pub note: Option<&'static str>,
 }
+
+/// The note of a GENESIS the repository space holds with another text than the file.
+pub const GENESIS_DIFFERS: &str = "repository_space_genesis_differs";
 
 /// What an import, or its check, reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,11 +96,13 @@ pub enum Report {
         commit: String,
         files: Vec<Imported>,
     },
-    /// How many files were compared, and the paths of those whose text the space does not hold.
+    /// How many files were compared, the paths of those whose text the space does not hold, and
+    /// the parts the space holds that no file at the commit maps to, for information.
     Checked {
         commit: String,
         checked: usize,
         differences: Vec<String>,
+        space_only: Vec<String>,
     },
 }
 
@@ -151,7 +164,7 @@ pub async fn import(
         };
         let markdown = file_form(&fenced(&file, target.fence()));
         match vet(target, &markdown) {
-            Ok(()) => texts.push((i, target.clone(), markdown)),
+            Ok(()) => texts.push((i, target.clone(), text::rendered(target, &markdown))),
             Err(why) => refused.push(format!("factory/{path}{why}")),
         }
     }
@@ -168,24 +181,49 @@ pub async fn import(
                 differences.push(format!("factory/{}", files[*i].0));
             }
         }
+        let mapped: Vec<String> = files
+            .iter()
+            .filter_map(|(_, t)| t.as_ref().map(Target::to_string))
+            .collect();
+        let space_only = read::parts(opened)
+            .await?
+            .into_iter()
+            .filter(|p| !p.retired && !mapped.contains(&p.target))
+            .map(|p| p.target)
+            .collect();
         return Ok(Report::Checked {
             commit,
             checked: texts.len(),
             differences,
+            space_only,
         });
     }
 
     let (_, space) = proposal::repository(opened)?;
     needs_a_person(proposal::me(space).await?.1)?;
     let open = proposal::proposals(opened, Some(ProposalStatus::Open)).await?;
-    let mut done: Vec<(usize, State, Option<String>)> = Vec::new();
+    let mut done: Vec<(usize, State, Option<String>, Option<&'static str>)> = Vec::new();
     for (i, target, markdown) in texts {
         let path = &files[i].0;
         let current = text::find_retired_too(opened, &factory, &target).await?;
         let retired = current
             .as_ref()
             .is_some_and(|c| text::is_retired(&target, &c.object));
+        // A GENESIS edited in the repository space since the commit is the person's to choose.
+        let mut note = None;
+        if current.is_none() && target == Target::Genesis {
+            let copy =
+                crate::genesis_text::read(opened)
+                    .await
+                    .map_err(|e| ProposalError::Database {
+                        message: e.to_string(),
+                    })?;
+            if copy.is_some_and(|g| !same_rendered(&file_form(&g.markdown), &markdown)) {
+                note = Some(GENESIS_DIFFERS);
+            }
+        }
         let state = match &current {
+            None if note.is_some() => State::Differs,
             None => State::Imported,
             Some(c) if same_rendered(&file_form(&c.markdown), &markdown) && !retired => {
                 State::Unchanged
@@ -237,17 +275,19 @@ pub async fn import(
             }
             _ => None,
         };
-        done.push((i, state, key));
+        done.push((i, state, key, note));
     }
 
     let files = files
         .into_iter()
         .enumerate()
         .map(|(i, (path, target))| {
-            let (state, proposal) = match done.iter().find(|(at, ..)| *at == i) {
-                Some((_, state, key)) => (*state, key.clone()),
-                None if target.is_some() && skip.contains(&path.as_str()) => (State::Skipped, None),
-                None => (State::NotImported, None),
+            let (state, proposal, note) = match done.iter().find(|(at, ..)| *at == i) {
+                Some((_, state, key, note)) => (*state, key.clone(), *note),
+                None if target.is_some() && skip.contains(&path.as_str()) => {
+                    (State::Skipped, None, None)
+                }
+                None => (State::NotImported, None, None),
             };
             Imported {
                 target: target
@@ -256,6 +296,7 @@ pub async fn import(
                 path,
                 state,
                 proposal,
+                note,
             }
         })
         .collect();
