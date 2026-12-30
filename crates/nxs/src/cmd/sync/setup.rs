@@ -176,7 +176,12 @@ pub fn run(
             // before the browser joins: a new account holds nothing yet that the relay could serve
             // the browser's wait from, and the browser is added to the space when it pairs (RFC
             // 0012, "The space, found or created").
-            if repository_space(dir)?.is_none() {
+            if repository_space(dir)?.is_some() {
+                if let Err(e) = holds_the_named_space(dir, host, options) {
+                    callback.page("Setting up sync did not finish. You can close this tab.");
+                    return Err(e);
+                }
+            } else {
                 match space::find_or_create(dir, host, options, stdin, lines) {
                     Ok(Some((space, written))) => {
                         found = Some(space);
@@ -606,16 +611,8 @@ fn joined_records(
             .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
         return Ok(());
     }
-    if !moves && !block_on(Engine::device_holds_named_space_with(dir, options.clone()))? {
-        // The account's spaces come in first: a device that joined an account without the space
-        // `nexus-flow.toml` names would wait for it in vain (NXS-670).
-        let (mut engine, token) = super::account_engine(host, options)?;
-        block_on(engine.device_catch_up(Some(connect::WAIT)))
-            .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
-        drop(engine);
-        if !block_on(Engine::device_holds_named_space_with(dir, options.clone()))? {
-            return Err(not_the_project_s_account());
-        }
+    if !moves {
+        holds_the_named_space(dir, host, options)?;
     }
     // The spaces the pairing added reach this device with the first sync; its own records are
     // written once it holds them.
@@ -637,11 +634,33 @@ fn joined_records(
     Ok(())
 }
 
-/// A device that joined an account which does not hold the space `nexus-flow.toml` names (NXS-670).
+/// Fails with `conflict` unless the account this device is in holds the space `nexus-flow.toml`
+/// names, once the account's spaces came in: a device in an account without it would wait for it
+/// in vain, and nxs never replaces a committed space id it did not create on this device
+/// (NXS-670).
+fn holds_the_named_space(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    options: &Options,
+) -> Result<(), CliError> {
+    if block_on(Engine::device_holds_named_space_with(dir, options.clone()))? {
+        return Ok(());
+    }
+    let (mut engine, token) = super::account_engine(host, options)?;
+    block_on(engine.device_catch_up(Some(connect::WAIT)))
+        .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
+    drop(engine);
+    match block_on(Engine::device_holds_named_space_with(dir, options.clone()))? {
+        true => Ok(()),
+        false => Err(not_the_project_s_account()),
+    }
+}
+
+/// A device in an account which does not hold the space `nexus-flow.toml` names (NXS-670).
 fn not_the_project_s_account() -> CliError {
     CliError {
         kind: Kind::Conflict,
-        msg: "this device joined your manufakt.io account, but that account does not hold the project's space that nexus-flow.toml names, and nxs changed nothing in nexus-flow.toml: run nxs sign-out, then nxs sync with the account that holds the project's space, or ask someone in the project to share the space with your account".to_owned(),
+        msg: "this device is in your manufakt.io account, but that account does not hold the project's space that nexus-flow.toml names, and nxs kept that space id in nexus-flow.toml: run nxs sign-out, then nxs sync with the account that holds the project's space, or ask someone in the project to share the space with your account".to_owned(),
     }
 }
 

@@ -113,7 +113,7 @@ fn stops_with_conflict(f: &Fresh, with_init: bool) {
     let message = printed["error"]["msg"].as_str().unwrap();
     assert!(
         message.contains("does not hold the project's space")
-            && message.contains("changed nothing in nexus-flow.toml"),
+            && message.contains("kept that space id in nexus-flow.toml"),
         "{message}"
     );
     assert_eq!(named(&third), old, "nexus-flow.toml keeps its id");
@@ -179,7 +179,9 @@ fn creates_the_account(test: &str, with_init: bool) {
     };
     let init_other = other.nxs(&["init"]);
     assert_eq!(init_other.code, 0, "{}", stdout(&init_other));
-    let toml = f.toml();
+    let named =
+        |toml: &str| toml::from_str::<toml::Value>(toml).unwrap()["space"]["repository"].clone();
+    let before = named(&f.toml());
     if with_init {
         let init = f.nxs(&["init"]);
         assert_eq!(init.code, 0, "{}", stdout(&init));
@@ -197,10 +199,10 @@ fn creates_the_account(test: &str, with_init: bool) {
     let message = printed["error"]["msg"].as_str().unwrap();
     assert!(
         message.contains("does not hold the project's space")
-            && message.contains("changed nothing in nexus-flow.toml"),
+            && message.contains("kept that space id in nexus-flow.toml"),
         "{message}"
     );
-    assert_eq!(f.toml(), toml, "nexus-flow.toml is as it was");
+    assert_eq!(named(&f.toml()), before, "nexus-flow.toml keeps its id");
 }
 
 #[test]

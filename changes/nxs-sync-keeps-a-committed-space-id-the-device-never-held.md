@@ -18,6 +18,6 @@ The move of a space into your account counted a computer whose own account held 
 ## Fix
 A space now moves into your account only when this computer created it with `nxs init` and nobody else has seen it. Any other id in `nexus-flow.toml` is kept.
 - If the account you join holds the project's space, the computer syncs that space.
-- If the account does not hold it, `nxs sync` stops with `conflict` and leaves `nexus-flow.toml` as it was. The message says to sign in with the account that holds the space, or to ask for the space to be shared with yours.
+- If the account does not hold it, `nxs sync` stops with `conflict` and keeps the space id in `nexus-flow.toml`. This holds whether the computer joined an account or created one. The message says to sign in with the account that holds the space, or to ask for the space to be shared with yours.
 
 `nxs init` in such a clone now says that this computer does not hold the space yet and that `nxs sync` gets it. Its JSON carries `held: false`. Do not commit a `nexus-flow.toml` that an earlier `nxs sync` rewrote this way; restore the committed one with `git checkout nexus-flow.toml`.
