@@ -36,7 +36,8 @@ repository goal fails with `validation`, which says so. An agent or a sub-agent 
 consumer of a goal that is not `proposed` no longer: only a person does, as for its status.
 
 A device on an older `nxs` keeps a repository's goals when it syncs, and shows a coordination
-goal's consumer once it has updated.
+goal's consumer once it has updated. An older `nxs` does not count goal keys when it numbers a
+ticket, so update every device that works in the repository.
 
 ## Migration
 A script that adds a group's goal with `nxs goal add` adds `--coordination --consumer
