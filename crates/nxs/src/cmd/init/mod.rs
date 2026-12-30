@@ -30,6 +30,9 @@ pub struct Init {
     space: String,
     /// Whether this run created the space; `false` when the file already named one.
     created: bool,
+    /// Whether this device holds the space; `false` until `nxs sync` gets a space the file names
+    /// that this device never held.
+    held: bool,
     /// How the space syncs: `island` while no relay is set, `relay` once one is.
     sync: &'static str,
     /// Whether the root holds a v1 workspace, `.nxs/`, which was left as it was.
@@ -79,6 +82,7 @@ impl From<&Report> for Init {
         Init {
             space: report.space.clone(),
             created: report.created,
+            held: report.held,
             sync: match report.sync {
                 SyncMode::Island => "island",
                 SyncMode::Relay => "relay",
@@ -110,9 +114,13 @@ impl Render for Init {
             lines.push(format!(
                 "created the repository space `{space}` and recorded it in `nexus-flow.toml`; commit the file"
             ));
-        } else {
+        } else if self.held {
             lines.push(format!(
                 "`nexus-flow.toml` already names the repository space `{space}`; nothing was created"
+            ));
+        } else {
+            lines.push(format!(
+                "`nexus-flow.toml` names the repository space `{space}`, which this device does not hold yet; `nxs sync` gets it once this device is in an account that holds it"
             ));
         }
         lines.push(match self.sync {
@@ -189,12 +197,19 @@ impl Init {
                 format!("{space} (created, in nexus-flow.toml)"),
             )
             .then("commit nexus-flow.toml")
-        } else {
+        } else if self.held {
             Row::new(
                 Mark::Done,
                 "space",
                 format!("{space} (already in nexus-flow.toml)"),
             )
+        } else {
+            Row::new(
+                Mark::Open,
+                "space",
+                format!("{space} (in nexus-flow.toml; this device does not hold it yet)"),
+            )
+            .then("nxs sync")
         }];
         rows.push(match self.sync {
             "relay" => Row::new(Mark::Done, "sync", "relay set on this device"),
