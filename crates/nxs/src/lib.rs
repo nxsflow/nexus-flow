@@ -405,6 +405,61 @@ where
     outcome
 }
 
+/// Whether `command` opens the database without its write lock (NXS-668): a command that only
+/// reads, and one that keeps the database open to sync or to watch, which writes only on a fresh
+/// handle under the lock. Every other command takes the lock before it opens, so a command not
+/// named here waits for another writer rather than write beside it.
+fn opens_for_reading(command: &Command) -> bool {
+    use cmd::decision::DecisionCommand as D;
+    use cmd::factory::FactoryCommand as F;
+    use cmd::goal::GoalCommand as G;
+    use cmd::member::MemberCommand as M;
+    use cmd::needs_owner::NeedsOwnerCommand as N;
+    use cmd::repository::RepositoryCommand as R;
+    use cmd::request::RequestCommand as Q;
+    use cmd::status::StatusCommand as St;
+    use cmd::ticket::TicketCommand as T;
+    match command {
+        Command::Ticket(c) => matches!(
+            c,
+            T::List { .. }
+                | T::MentionedBy { .. }
+                | T::Show { .. }
+                | T::Branch { .. }
+                | T::History { .. }
+                | T::Next { .. }
+                | T::Ready { .. }
+                | T::Blocked { .. }
+                | T::Deferred { .. }
+                | T::Closed { .. }
+                | T::Archived { .. }
+                | T::Recap { .. }
+                | T::Search { .. }
+        ),
+        Command::Goal(c) => matches!(c, G::List { .. } | G::Show { .. }),
+        Command::Request(c) => matches!(c, Q::List { .. } | Q::Show { .. } | Q::Watch { .. }),
+        Command::NeedsOwner(c) => matches!(c, N::List { .. } | N::Show { .. } | N::Watch { .. }),
+        Command::Decision(c) => matches!(c, D::List { .. } | D::Show { .. }),
+        Command::Status(c) => matches!(
+            c,
+            St::Draft { .. } | St::List { .. } | St::Show { .. } | St::Waiting { .. }
+        ),
+        Command::Member(c) => matches!(c, M::List),
+        Command::Repository(c) => matches!(c, R::List),
+        Command::Factory(c) => matches!(
+            c,
+            F::List
+                | F::Show { .. }
+                | F::History { .. }
+                | F::Proposals { .. }
+                | F::Proposal { .. }
+        ),
+        Command::Sync(args) => args.opens_for_reading(),
+        Command::Prime => true,
+        _ => false,
+    }
+}
+
 /// Runs a parsed command and returns what it prints, before any notice is added.
 fn dispatch(
     host: Arc<dyn manufaktio::Host>,
@@ -423,6 +478,9 @@ fn dispatch(
         stdin,
         out,
     } = ask;
+    if opens_for_reading(&command) {
+        nexus_flow_facade::write_lock::reading();
+    }
     let result = match command {
         Command::Ticket(command) => return cmd::ticket::run(dir, options, command, format, stdin),
         Command::Goal(command) => return cmd::goal::run(dir, options, command, format, stdin),

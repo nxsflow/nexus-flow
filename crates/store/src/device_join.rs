@@ -474,6 +474,8 @@ async fn open_waiting(
         DeviceKeys::KeyStore => options,
         DeviceKeys::File(file) => options.key_file(file),
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::write_lock::before_open(database)?;
     let db = Db::open(options).await.map_err(InitError::from)?;
     if exists && belongs_to_account(&db) {
         return Err(DeviceJoinError::InAccount {

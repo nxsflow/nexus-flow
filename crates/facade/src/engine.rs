@@ -101,6 +101,8 @@ use nexus_flow_store::subscribe::{self, Subscription};
 use nexus_flow_store::sync::{self, SyncError, SyncStatus};
 use nexus_flow_store::tickets::TicketError;
 use nexus_flow_store::token_relay::{RelayError, TokenRelay};
+#[cfg(not(target_arch = "wasm32"))]
+use nexus_flow_store::write_lock;
 
 /// Where the device member's database and keys live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1016,18 +1018,39 @@ impl Engine {
     /// space that `nxs genesis copy` runs (RFC 0004, "When it is written"), so it merges onto the
     /// newest body it can see, and waits again for what the step wrote; the status carries the
     /// step's report, or its error, which fails no sync.
+    ///
+    /// In a process that opened for reading (NXS-668, `write_lock`), as `nxs sync` does once it
+    /// set up and waits, it writes none of this on its own handle: it opens a fresh handle under
+    /// the database's write lock, writes there, closes it and lets go of the lock, then opens its
+    /// own handle again and waits for what it wrote. It does so on its first sync and then at most
+    /// once a minute; the status carries the GENESIS step's report only from a sync that ran it.
     pub async fn sync(&mut self, timeout: Option<Duration>) -> Result<SyncStatus, Error> {
         let mut status = sync::wait(&mut self.opened, timeout).await?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if write_lock::is_enabled() && write_lock::is_reading() {
+            if !fresh_due() {
+                return Ok(status);
+            }
+            let Ok(Some((fresh, held))) = self.opened.fresh().await else {
+                // Another writer holds the lock, or the database cannot be opened again: a later
+                // sync tries again.
+                return Ok(status);
+            };
+            let done = housekeeping(&fresh).await;
+            drop(fresh);
+            drop(held);
+            if done.wrote {
+                self.opened.reopen().await?;
+                status = sync::wait(&mut self.opened, timeout).await?;
+            }
+            status.genesis = done.genesis;
+            return Ok(status);
+        }
         // A device writes its own records in the spaces it holds that have none of it, with the
         // role another device of its account holds there (NXS-451): the setup's step may never
         // have reached a space, so every sync does it again (NXS-647). A failure fails no sync,
         // and a later sync tries again.
-        if self.opened.session().is_none()
-            && device_join::write_own_records(&self.opened)
-                .await
-                .unwrap_or(0)
-                > 0
-        {
+        if own_records(&self.opened).await {
             status = sync::wait(&mut self.opened, timeout).await?;
         }
         // An admin device gives an open space created before factory spaces existed its factory
@@ -1039,11 +1062,8 @@ impl Engine {
         if self.opened.checkout().is_none() {
             return Ok(status);
         }
-        let copied = genesis_text::copy(&self.opened).await;
-        // A device writes the repository's origin into a space that holds none yet (RFC 0012,
-        // "Who writes it"); a failure fails no sync, and a later sync tries again.
-        let recorded = origin::record(&self.opened).await.unwrap_or(false);
-        if recorded || matches!(&copied, Ok(c) if c.space == genesis_text::GenesisSpace::Written) {
+        let (wrote, copied) = genesis_and_origin(&self.opened).await;
+        if wrote {
             status = sync::wait(&mut self.opened, timeout).await?;
         }
         status.genesis = Some(copied);
@@ -1230,4 +1250,68 @@ fn from_env() -> Result<(Options, RunAs), Error> {
 /// records `admission_failed` on a genesis the relay refused (NXS-607).
 pub(crate) async fn no_admission(_identity: String) -> Result<String, RelayError> {
     Err(RelayError::Unavailable)
+}
+
+/// Whether a device's own records were written in `opened` (NXS-451, NXS-647): a session writes
+/// none, and a failure counts as none, which a later sync tries again.
+async fn own_records(opened: &Opened) -> bool {
+    opened.session().is_none() && device_join::write_own_records(opened).await.unwrap_or(0) > 0
+}
+
+/// The GENESIS step into `opened`, and the repository's origin where none is written yet (RFC
+/// 0012, "Who writes it"); whether either wrote. A failure fails no sync.
+async fn genesis_and_origin(
+    opened: &Opened,
+) -> (
+    bool,
+    Result<genesis_text::Copied, genesis_text::GenesisTextError>,
+) {
+    let copied = genesis_text::copy(opened).await;
+    let recorded = origin::record(opened).await.unwrap_or(false);
+    let wrote =
+        recorded || matches!(&copied, Ok(c) if c.space == genesis_text::GenesisSpace::Written);
+    (wrote, copied)
+}
+
+/// What [`housekeeping`] did.
+#[cfg(not(target_arch = "wasm32"))]
+struct Housekeeping {
+    wrote: bool,
+    genesis: Option<Result<genesis_text::Copied, genesis_text::GenesisTextError>>,
+}
+
+/// The writes a sync makes, all on `opened`, a fresh handle under the write lock (NXS-668).
+#[cfg(not(target_arch = "wasm32"))]
+async fn housekeeping(opened: &Opened) -> Housekeeping {
+    let mut wrote = own_records(opened).await;
+    wrote |= factory::space::ensure(opened).await.unwrap_or(0) > 0;
+    if opened.checkout().is_none() {
+        return Housekeeping {
+            wrote,
+            genesis: None,
+        };
+    }
+    let (written, copied) = genesis_and_origin(opened).await;
+    Housekeeping {
+        wrote: wrote || written,
+        genesis: Some(copied),
+    }
+}
+
+/// How long a process that opened for reading waits between two syncs that write on a fresh
+/// handle (NXS-668).
+#[cfg(not(target_arch = "wasm32"))]
+const FRESH_EVERY: Duration = Duration::from_secs(60);
+
+/// Whether this process's next sync writes on a fresh handle: its first, and then once a minute.
+#[cfg(not(target_arch = "wasm32"))]
+fn fresh_due() -> bool {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    if last.is_some_and(|at| now.duration_since(at) < FRESH_EVERY) {
+        return false;
+    }
+    *last = Some(now);
+    true
 }

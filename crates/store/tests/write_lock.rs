@@ -1,0 +1,318 @@
+//! NXS-668: commands that write one database at the same time wait for each other
+//! (`nexus_flow_store::write_lock`). Two processes of one device write its database in the orders
+//! that `concurrent_write_sequence.rs` shows, and the second device of the member counts no
+//! equivocation after both devices sync. The second process is this test binary again, running
+//! [`child_writes_a_ticket`] alone.
+//!
+//! The lock is a setting of the process, so this file holds one test that runs every case in turn.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use common::{block_on, data_dir, keys, scratch};
+use ncdb_relay_server::local::{Options, TestRelay};
+use nexus_flow_store::data_dir::DataDir;
+use nexus_flow_store::device_join;
+use nexus_flow_store::model;
+use nexus_flow_store::opened::{self, Opened};
+use nexus_flow_store::space::init;
+use nexus_flow_store::space::InitError;
+use nexus_flow_store::sync;
+use nexus_flow_store::tickets::{self, NewTicket, Ticket};
+use nexus_flow_store::write_lock;
+use nocentraldb::{ChangeId, Db, OpenOptions};
+
+/// How long a sync against the loopback relay may take before the test fails.
+const WAIT: Option<Duration> = Some(Duration::from_secs(30));
+
+/// The variables that tell [`child_writes_a_ticket`] what to do.
+const CHILD_REPO: &str = "NXS668_CHILD_REPO";
+const CHILD_DATA: &str = "NXS668_CHILD_DATA";
+const CHILD_TITLE: &str = "NXS668_CHILD_TITLE";
+const CHILD_WAIT: &str = "NXS668_CHILD_WAIT";
+
+fn raw(data: &DataDir) -> Db {
+    let options = OpenOptions::new(model::LOCK)
+        .path(data.device())
+        .key_file(data.root().join("device.keys"));
+    block_on(Db::open(options)).unwrap()
+}
+
+fn identity(data: &DataDir) -> String {
+    raw(data)
+        .account()
+        .identity()
+        .expect("the device has an account")
+}
+
+fn equivocations(data: &DataDir, space: &str) -> Vec<ChangeId> {
+    let db = raw(data);
+    let space = block_on(db.spaces().get(space.parse().unwrap())).unwrap();
+    space.status().current().equivocations
+}
+
+fn space_of(repo: &Path) -> String {
+    let text = fs::read_to_string(repo.join("nexus-flow.toml")).unwrap();
+    let line = text.lines().find(|l| l.starts_with("repository")).unwrap();
+    line.split('"').nth(1).unwrap().to_owned()
+}
+
+fn new_ticket(title: &str) -> NewTicket {
+    NewTicket {
+        kind: "chore".to_owned(),
+        title: title.to_owned(),
+        description: "Written beside another process".to_owned(),
+        ..NewTicket::default()
+    }
+}
+
+fn create(opened: &Opened, title: &str) -> Ticket {
+    block_on(tickets::create(opened, new_ticket(title))).unwrap()
+}
+
+/// A repository whose space the first device created, and a second device of the same member,
+/// both synced once through a test relay.
+struct TwoDevices {
+    base: PathBuf,
+    repo: PathBuf,
+    first: DataDir,
+    second: DataDir,
+    space: String,
+    _relay: TestRelay,
+}
+
+impl TwoDevices {
+    fn new(test: &str) -> TwoDevices {
+        let base = scratch(test);
+        let repo = base.join("repo");
+        let first = data_dir(&base.join("first"));
+        let second = data_dir(&base.join("second"));
+        block_on(init(&repo, &first, keys(&first))).unwrap();
+        let requested = block_on(device_join::request(&repo, &second, keys(&second))).unwrap();
+        let opened = block_on(opened::repository(&repo, &first, keys(&first))).unwrap();
+        let paired = block_on(device_join::pair(&opened, &requested.invitation)).unwrap();
+        drop(opened);
+        block_on(device_join::complete(
+            &repo,
+            &second,
+            keys(&second),
+            &paired.answer,
+        ))
+        .unwrap();
+        let relay = TestRelay::start(Options::new().allow_identity(&identity(&first))).unwrap();
+        for data in [&first, &second] {
+            sync::set_relay(data, &relay.url().parse().unwrap()).unwrap();
+        }
+        let space = space_of(&repo);
+        let devices = TwoDevices {
+            base,
+            repo,
+            first,
+            second,
+            space,
+            _relay: relay,
+        };
+        devices.sync(&devices.first);
+        devices.sync(&devices.second);
+        devices
+    }
+
+    fn open(&self, data: &DataDir) -> Opened {
+        block_on(opened::repository(&self.repo, data, keys(data))).unwrap()
+    }
+
+    fn sync(&self, data: &DataDir) {
+        block_on(sync::sync(&self.repo, data, keys(data), WAIT))
+            .unwrap_or_else(|e| panic!("sync failed: {e}"));
+    }
+
+    /// Starts this test binary again as a second process of the first device, which takes the
+    /// lock, waiting at most `wait`, and writes a ticket titled `title`.
+    fn child(&self, title: &str, wait: Duration) -> Child {
+        self.child_with(title, &wait.as_secs().to_string())
+    }
+
+    /// [`TwoDevices::child`], with the wait as text: `off` for a child that takes no lock.
+    fn child_with(&self, title: &str, wait: &str) -> Child {
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "child_writes_a_ticket",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CHILD_REPO, &self.repo)
+            .env(CHILD_DATA, self.first.root())
+            .env(CHILD_TITLE, title)
+            .env(CHILD_WAIT, wait)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    /// Syncs both devices, and returns the equivocations the second device counts.
+    fn second_sees(&self) -> Vec<ChangeId> {
+        self.sync(&self.first);
+        self.sync(&self.second);
+        equivocations(&self.second, &self.space)
+    }
+
+    fn cleanup(self) {
+        fs::remove_dir_all(&self.base).unwrap();
+    }
+}
+
+/// What a child process printed and how it ended.
+struct Ended {
+    success: bool,
+    stdout: String,
+    stderr: String,
+}
+
+fn ended(child: Child) -> Ended {
+    let output = child.wait_with_output().unwrap();
+    Ended {
+        success: output.status.success(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+/// The second process of a case: it does nothing unless the case started it.
+#[test]
+#[ignore = "a second process that `every_case` starts"]
+fn child_writes_a_ticket() {
+    let Some(repo) = std::env::var_os(CHILD_REPO) else {
+        return;
+    };
+    let data = data_dir(Path::new(&std::env::var_os(CHILD_DATA).unwrap()));
+    let title = std::env::var(CHILD_TITLE).unwrap();
+    // "off": the child takes no lock, as every process did before NXS-668.
+    if let Ok(wait) = std::env::var(CHILD_WAIT).unwrap().parse() {
+        write_lock::enable(Duration::from_secs(wait), |database| {
+            println!("child: waiting for {}", database.display());
+        });
+    }
+    match block_on(opened::repository(Path::new(&repo), &data, keys(&data))) {
+        Ok(opened) => {
+            create(&opened, &title);
+            println!("child: wrote {title}");
+        }
+        Err(InitError::Busy { waited, .. }) => {
+            println!("child: busy after {}s", waited.as_secs());
+            std::process::exit(3);
+        }
+        Err(e) => panic!("child: {e}"),
+    }
+}
+
+/// Gives `child` time to find the lock held: a wait too short makes the case weaker, never wrong,
+/// and the case checks that it waited.
+fn until_waiting(child: &Child) {
+    let _ = child;
+    std::thread::sleep(Duration::from_secs(2));
+}
+
+#[test]
+fn every_case() {
+    write_lock::enable(Duration::from_secs(30), |_| {});
+    without_the_lock_two_processes_in_the_interleaved_order_equivocate();
+    a_second_process_waits_for_the_first_and_then_fails_with_busy();
+    two_processes_in_the_interleaved_order_count_no_equivocation();
+    a_handle_that_stays_open_writes_on_a_fresh_handle_and_counts_no_equivocation();
+}
+
+/// The control: B takes no lock, so it writes while A is open, and A then writes as if B had not.
+fn without_the_lock_two_processes_in_the_interleaved_order_equivocate() {
+    let devices = TwoDevices::new("lock-off");
+    let a = devices.open(&devices.first);
+    let b = ended(devices.child_with("off: B", "off"));
+    assert!(b.success, "{}{}", b.stdout, b.stderr);
+    create(&a, "off: A");
+    drop(a);
+    write_lock::stop_writing();
+    assert_eq!(
+        devices.second_sees().len(),
+        2,
+        "two changes under one sequence"
+    );
+    devices.cleanup();
+    reset_to_writing();
+}
+
+/// A: this process opens as a writer and keeps the lock until it stops writing. B, a second
+/// process with a wait of one second, says that it waits and fails with `Busy`.
+fn a_second_process_waits_for_the_first_and_then_fails_with_busy() {
+    let devices = TwoDevices::new("lock-busy");
+    let a = devices.open(&devices.first);
+    let started = Instant::now();
+    let b = ended(devices.child("busy: B", Duration::from_secs(1)));
+    assert!(!b.success, "B wrote beside A: {}{}", b.stdout, b.stderr);
+    assert!(b.stdout.contains("child: waiting for"), "{}", b.stdout);
+    assert!(b.stdout.contains("child: busy after 1s"), "{}", b.stdout);
+    assert!(started.elapsed() < Duration::from_secs(20));
+    drop(a);
+    write_lock::stop_writing();
+    let b = ended(devices.child("busy: B again", Duration::from_secs(5)));
+    assert!(b.success, "{}{}", b.stdout, b.stderr);
+    assert!(
+        !b.stdout.contains("waiting"),
+        "nothing held it: {}",
+        b.stdout
+    );
+    devices.cleanup();
+    reset_to_writing();
+}
+
+/// The interleaved order of `concurrent_write_sequence.rs` across two processes: A opens, B starts
+/// and waits for A's lock, A writes and ends, then B opens and writes.
+fn two_processes_in_the_interleaved_order_count_no_equivocation() {
+    let devices = TwoDevices::new("lock-interleaved");
+    let a = devices.open(&devices.first);
+    let b = devices.child("interleaved: B", Duration::from_secs(30));
+    until_waiting(&b);
+    create(&a, "interleaved: A");
+    drop(a);
+    write_lock::stop_writing();
+    let b = ended(b);
+    assert!(b.success, "{}{}", b.stdout, b.stderr);
+    assert!(b.stdout.contains("child: waiting for"), "{}", b.stdout);
+    assert_eq!(devices.second_sees(), Vec::new());
+    devices.cleanup();
+    reset_to_writing();
+}
+
+/// A handle that stays open to sync, as `nxs sync --watch` keeps one: W opens and stops writing,
+/// a second process writes, and W writes on a fresh handle under the lock.
+fn a_handle_that_stays_open_writes_on_a_fresh_handle_and_counts_no_equivocation() {
+    let devices = TwoDevices::new("lock-watch");
+    let w = devices.open(&devices.first);
+    write_lock::stop_writing();
+    let b = ended(devices.child("watch: command", Duration::from_secs(30)));
+    assert!(b.success, "{}{}", b.stdout, b.stderr);
+    assert!(
+        !b.stdout.contains("waiting"),
+        "W holds no lock: {}",
+        b.stdout
+    );
+    let (fresh, held) = block_on(w.fresh())
+        .unwrap()
+        .expect("a device's database opens again");
+    create(&fresh, "watch: W");
+    drop(fresh);
+    drop(held);
+    drop(w);
+    assert_eq!(devices.second_sees(), Vec::new());
+    devices.cleanup();
+    reset_to_writing();
+}
+
+/// Back to a process that writes, for the next case.
+fn reset_to_writing() {
+    write_lock::write_again();
+}

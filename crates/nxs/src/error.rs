@@ -55,6 +55,9 @@ pub enum Kind {
     KeyStoreAccessDenied,
     /// `nxs sync --timeout` passed while something was still behind or unconfirmed (NEX-102).
     Timeout,
+    /// Another nxs command that writes the same database held its lock for the whole wait
+    /// (NXS-668).
+    DatabaseBusy,
     /// The relay refused changes of a space, such as a relay that does not allow the space's
     /// creator, so they stay on this device (NXS-228).
     Refused,
@@ -167,6 +170,7 @@ impl Kind {
             Kind::NoKeyStore => "no_key_store",
             Kind::KeyStoreAccessDenied => "key_store_access_denied",
             Kind::Timeout => "timeout",
+            Kind::DatabaseBusy => "database_busy",
             Kind::Refused => "refused",
             Kind::SignInRequired => "sign_in_required",
             Kind::SignInDenied => "sign_in_denied",
@@ -559,6 +563,7 @@ fn open_kind(e: &InitError) -> Kind {
         // Only the browser opens a database for pairing by name; nxs never asks for it.
         InitError::NotForPairing => Kind::Validation,
         InitError::MergeUnfinished { .. } => Kind::Conflict,
+        InitError::Busy { .. } => Kind::DatabaseBusy,
     }
 }
 

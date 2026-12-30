@@ -279,6 +279,11 @@ async fn open_new(
         }
     };
     let options = options.path(&files.database).key_file(&files.keys);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Err(e) = crate::write_lock::before_open(&files.database) {
+        let _ = fs::remove_dir_all(&files.folder);
+        return Err(e.into());
+    }
     let db = match Db::open(options).await {
         Ok(db) => db,
         Err(e) => {

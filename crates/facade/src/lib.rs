@@ -172,6 +172,8 @@ pub use nexus_flow_store::tickets::{
     WorkLink,
 };
 pub use nexus_flow_store::token_relay::RelayError;
+#[cfg(not(target_arch = "wasm32"))]
+pub use nexus_flow_store::write_lock;
 pub use usage::ModuleUsage;
 pub use wrong_space::coordination_wrong_space;
 

@@ -289,6 +289,60 @@ impl Opened {
         open(member, ids, self.kinds.clone(), self.checkout.clone()).await
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    /// A second handle of the same member's database, opened now under the database's write lock,
+    /// which the returned hold keeps (NXS-668, `crate::write_lock`): how a handle that stays open to
+    /// sync writes. It syncs through the same relay or token, on the spaces `nexus-flow.toml` names
+    /// now for a repository, so it sees what other processes wrote and created since this handle
+    /// opened; otherwise on the same spaces. `None` for a database the store opened for another
+    /// member or in memory, which cannot be opened again.
+    pub async fn fresh(&self) -> Result<Option<(Opened, crate::write_lock::Held)>, InitError> {
+        let Some(data) = &self.data else {
+            return Ok(None);
+        };
+        let run_as = match (&self.session, &self.keys) {
+            (Some(session), _) => RunAs::Session(session.clone()),
+            (None, Some(keys)) => RunAs::Device(keys.clone()),
+            (None, None) => return Ok(None),
+        };
+        let database = match &run_as {
+            RunAs::Session(session) => SessionFiles::of(data, session).database,
+            RunAs::Device(_) => data.device(),
+        };
+        let held = crate::write_lock::hold(&database)?;
+        let (session, keys) = member_of(&run_as);
+        let token = self.token.as_ref();
+        let (db, relay) = match (&run_as, token) {
+            (RunAs::Device(keys), Some(token)) => (
+                open_device(data, keys.clone(), None, Some(token)).await?,
+                self.relay.clone(),
+            ),
+            _ => open_member_through(data, run_as, Network::Relay, token).await?,
+        };
+        let (ids, kinds) = match &self.checkout {
+            Some(checkout) => {
+                let root = RepoRoot::find(&checkout.path)?;
+                let config = Config::read(&root)?;
+                let kinds = named_kinds(&config, &root)?;
+                (kinds.iter().map(|(id, _)| *id).collect(), kinds)
+            }
+            None => (
+                self.spaces.iter().map(|(id, _)| *id).collect(),
+                self.kinds.clone(),
+            ),
+        };
+        let member = Member {
+            db,
+            data,
+            session,
+            keys,
+            relay,
+        };
+        let mut opened = open(member, ids, kinds, self.checkout.clone()).await?;
+        opened.token = self.token.clone();
+        Ok(Some((opened, held)))
+    }
+
     /// Looks again for the open spaces the database did not hold, which sync may have brought. One
     /// that turns out to be of another model, such as the account space, which a device lists
     /// with no model while it joins it, is closed (NXS-621).
@@ -315,7 +369,7 @@ impl Opened {
     /// A stop-gap for NoCentralDB's NXS-320, which `crate::sync::wait` calls: a database opened
     /// while another handle of the same files syncs can count changes as unconfirmed that the
     /// relay confirmed, until it is opened again. It is removed with NXS-320's fix.
-    pub(crate) async fn reopen(&mut self) -> Result<bool, InitError> {
+    pub async fn reopen(&mut self) -> Result<bool, InitError> {
         let Some(data) = &self.data else {
             return Ok(false);
         };
