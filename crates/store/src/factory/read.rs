@@ -16,8 +16,10 @@ use std::fmt;
 
 use nocentraldb::{Object, Reference, Space, Value};
 
+use super::copy;
 use super::diff;
 use super::guard::{CHANGE, PARTS};
+use super::prime::{self, Source};
 use super::record;
 use super::text::{self, field, Target};
 use super::version;
@@ -58,6 +60,9 @@ pub struct Part {
 pub struct Shown {
     pub target: String,
     pub version: String,
+    /// Where the text was read from: the factory space, or for a role session, pm's copy in its
+    /// ad-hoc space.
+    pub source: Source,
     /// The text as Markdown; a role's with its `prime` block as front matter.
     pub markdown: String,
     /// Whether this is the text as it stands, not an earlier version.
@@ -151,6 +156,42 @@ pub async fn parts_with_retired(opened: &Opened) -> Result<Vec<Part>, ReadError>
 /// The text of `target` as it stands, or at the version `at`, rebuilt from its history.
 pub async fn part(opened: &Opened, target: &str, at: Option<&str>) -> Result<Shown, ReadError> {
     let target = parse(target)?;
+    // A role session reads the copies pm writes into its ad-hoc space, as `nxs prime` does (RFC
+    // 0013, "How a role session reads its rules"). A copy holds no history: an earlier version is
+    // read from the factory space only.
+    if let Some(space) = prime::with_copies(opened).await? {
+        let name = target.to_string();
+        let copy = copy::newest(opened.db(), &space, &name)
+            .await?
+            .ok_or_else(|| ReadError::CopyMissing {
+                target: name.clone(),
+            })?;
+        if let Some(at) = at.filter(|at| **at != copy.version) {
+            return Err(ReadError::VersionMissing {
+                target: name,
+                version: at.to_owned(),
+            });
+        }
+        return Ok(Shown {
+            target: name,
+            version: copy.version,
+            source: Source::AdHocCopy,
+            markdown: copy.body,
+            current: true,
+        });
+    }
+    in_space(opened, &target, at).await
+}
+
+/// The text of `target` in the factory space as it stands, or at the version `at`, rebuilt from
+/// its history, whoever reads it: [`part`] for a reader without copies, and the check of the
+/// copies (`copies::check`).
+pub(crate) async fn in_space(
+    opened: &Opened,
+    target: &Target,
+    at: Option<&str>,
+) -> Result<Shown, ReadError> {
+    let target = target.clone();
     let space = factory(opened).await?;
     let text = current(opened, &space, &target).await?;
     let version = text.version();
@@ -158,6 +199,7 @@ pub async fn part(opened: &Opened, target: &str, at: Option<&str>) -> Result<Sho
         return Ok(Shown {
             target: target.to_string(),
             version,
+            source: Source::FactorySpace,
             markdown: text.markdown,
             current: true,
         });
@@ -179,25 +221,49 @@ pub async fn part(opened: &Opened, target: &str, at: Option<&str>) -> Result<Sho
     let mut markdown = text.markdown;
     let mut standing = version;
     for change in changes.iter().rev() {
-        if field(change, "version") != standing {
-            return Err(broken(&standing));
-        }
-        markdown =
-            diff::revert(&markdown, &field(change, "diff")).map_err(|_| broken(&standing))?;
+        // Whether the text is the one the change recorded, not the one before it: the version
+        // asked for, of a change that recorded a text the space holds in another form.
+        let recorded = if field(change, "version") == standing {
+            markdown =
+                diff::revert(&markdown, &field(change, "diff")).map_err(|_| broken(&standing))?;
+            false
+        } else {
+            let (text, before) =
+                unrendered(&target, &markdown, change).ok_or_else(|| broken(&standing))?;
+            let recorded = field(change, "version") == at;
+            markdown = if recorded { text } else { before };
+            recorded
+        };
         standing = version::of_text(&markdown);
-        if standing != field(change, "previous") && !field(change, "previous").is_empty() {
+        let previous = field(change, "previous");
+        if !recorded && standing != previous && !previous.is_empty() {
             return Err(broken(&standing));
         }
         if standing == at {
             return Ok(Shown {
                 target: target.to_string(),
                 version: standing,
+                source: Source::FactorySpace,
                 markdown,
                 current: false,
             });
         }
     }
     Err(broken(&standing))
+}
+
+/// For a change whose version is not the text that stands after it: the text it recorded and the
+/// text before it, when the change recorded a text the space holds in another form. 0.703.0-beta.1
+/// and beta.2 recorded the version of the text as the person's file had it, a table with its
+/// padding, while the space holds it as it renders it (NXS-674). The text recorded is the one
+/// standing with the change's lines put back where its diff says; it counts only when its version
+/// is the one the change recorded and it renders as the text standing, and the caller checks the
+/// text before against the change's `previous`.
+fn unrendered(target: &Target, standing: &str, change: &Object) -> Option<(String, String)> {
+    let (recorded, before) = diff::restore(standing, &field(change, "diff")).ok()?;
+    let fits = version::of_text(&recorded) == field(change, "version")
+        && version::of_text(&text::rendered(target, &recorded)) == version::of_text(standing);
+    fits.then_some((recorded, before))
 }
 
 /// The changes of `target`, newest first, with their gaps, and whether the text as it stands was
@@ -337,6 +403,11 @@ pub enum ReadError {
     TargetInvalid { target: String },
     /// The factory space holds no text for the part.
     PartMissing { target: String },
+    /// A role session's ad-hoc space holds copies of the rules, but none of the part.
+    CopyMissing { target: String },
+    /// The checkout's `factory/` folder holds these files with a text other than the factory
+    /// space's, so a refresh of the copies would switch the sessions to other rules.
+    FilesDiffer { files: Vec<String> },
     /// No change of the part is at or from the version.
     VersionMissing { target: String, version: String },
     /// The history does not lead back from the text as it stands: an edit no change records, or a
@@ -354,6 +425,8 @@ impl ReadError {
             ReadError::SpaceNotHeld { .. } => "factory_space_not_held",
             ReadError::TargetInvalid { .. } => "factory_target_invalid",
             ReadError::PartMissing { .. } => "factory_part_missing",
+            ReadError::CopyMissing { .. } => "factory_copy_missing",
+            ReadError::FilesDiffer { .. } => "factory_files_differ",
             ReadError::VersionMissing { .. } => "factory_version_missing",
             ReadError::HistoryBroken { .. } => "factory_history_broken",
             ReadError::Database { .. } => "io",
@@ -380,6 +453,17 @@ impl fmt::Display for ReadError {
             ReadError::PartMissing { target } => {
                 write!(f, "the factory space holds no text for {target}")
             }
+            ReadError::FilesDiffer { files } => write!(
+                f,
+                "the checkout's factory/ folder differs from the factory space in {}: a session \
+                 that gets a copy stops reading these files, so run nxs factory import first, or \
+                 copy the space's texts all the same with --ignore-files",
+                files.join(", ")
+            ),
+            ReadError::CopyMissing { target } => write!(
+                f,
+                "the ad-hoc space holds no copy of {target}: pm writes it with `nxs factory copies --refresh`"
+            ),
             ReadError::VersionMissing { target, version } => {
                 write!(f, "no change of {target} is at or from version {version}")
             }

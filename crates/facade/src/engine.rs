@@ -70,6 +70,8 @@ use nexus_flow_merge_gate::decide::InputError;
 use nexus_flow_merge_gate::rules::GitError;
 #[cfg(not(target_arch = "wasm32"))]
 use nexus_flow_migrate::command::CommandError as MigrateError;
+#[cfg(not(target_arch = "wasm32"))]
+use nexus_flow_migrate::decision_files::ImportRefused;
 use nexus_flow_store::board::BoardError;
 use nexus_flow_store::config::AccountWrite;
 use nexus_flow_store::data_dir::{DataDir, DataDirError};
@@ -995,12 +997,14 @@ impl Engine {
 
     /// The role block of `nxs prime` (RFC 0003, "`nxs prime`"): run as a session, the role its
     /// role record in its ad-hoc space gives it, where it is a reader, never the copy in the
-    /// repository space (NXS-342), the role file `factory/roles/<role>.md`, the
-    /// ticket the record names and that ticket's key when the local copy holds it. The record is
-    /// the only source. `None`, not an error, for the device's member, a session without such a
-    /// record and a record without a role. With a role, it reads the role file's `prime` block in the
-    /// working tree: `prime` when it is valid, `role_file_error` when the file is missing or the
-    /// block invalid. It reads the local copy and that one file only.
+    /// repository space (NXS-342), the ticket the record names and that ticket's key when the
+    /// local copy holds it. The record is the only source of the role and the ticket. `None`, not
+    /// an error, for the device's member, a session without such a record and a record without a
+    /// role. With a role, it reads the role's text where `nxs prime` reads the rules (RFC 0013,
+    /// "`nxs prime`"): the factory space's role when this member holds that space and it holds a
+    /// FACTORY, else the role file `factory/roles/<role>.md` in the working tree. Its `prime`
+    /// block is `prime` when it is valid, and `role_error` when the role is missing or the block
+    /// invalid. It reads the local copy and at most that one file.
     pub async fn session_role(&self) -> Result<Option<SessionRole>, Error> {
         Ok(members::session_role(&self.opened).await?)
     }
@@ -1136,6 +1140,62 @@ impl Engine {
             update,
         )
         .await
+    }
+
+    /// Imports the checkout's `factory/` from its base branch, or from `base`, into the
+    /// repository's factory space, or with `check` only compares it: `nxs factory import`
+    /// (RFC 0013, "Migration"). A part holding a default this build or an earlier one shipped
+    /// gets the file's text; a team's other text gets a proposal. Writing runs on a person's
+    /// device only; the check runs on any member's that reads the factory space. The decision
+    /// files are mapped as `nxs migrate` maps them, so it is native only, as the move is.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn factory_import(
+        &self,
+        base: Option<&str>,
+        check: bool,
+        skip: &[String],
+    ) -> Result<factory::import::Report, Error> {
+        let defaults = Defaults::embedded();
+        let shipped = defaults.shipped();
+        let is_shipped = |target: &factory::text::Target, markdown: &str| {
+            let bytes = factory::text::unfenced(markdown, target.fence());
+            matches!(
+                shipped.state(&target.file(), Some(bytes.as_bytes()), false),
+                Some(
+                    crate::install::shipped::State::Current
+                        | crate::install::shipped::State::OlderDefault
+                )
+            )
+        };
+        let (root, commit) = factory::import::commit(&self.opened, base)?;
+        let skipped = |path: &str| {
+            skip.iter()
+                .any(|s| s.strip_prefix("factory/").unwrap_or(s) == path)
+        };
+        let mut plan = match nexus_flow_migrate::decision_files::plan_import(&root, &commit) {
+            Ok(plan) => plan,
+            Err(ImportRefused::Files(files)) => {
+                return Err(ProposalError::ImportRefused { files }.into())
+            }
+            Err(ImportRefused::NoGit) => {
+                return Err(ProposalError::ImportBaseMissing { base: commit }.into())
+            }
+        };
+        plan.decisions
+            .retain(|d| !skipped(d.path.strip_prefix("factory/").unwrap_or(&d.path)));
+        let request = factory::import::Request {
+            base: Some(&commit),
+            check,
+            skip,
+        };
+        let report = factory::import::import(&self.opened, request, &is_shipped).await?;
+        let decisions =
+            nexus_flow_migrate::decision_files::write_import(&self.opened, &plan, !check)
+                .await
+                .map_err(|e| ProposalError::Database {
+                    message: e.to_string(),
+                })?;
+        Ok(with_decisions(report, &decisions))
     }
 
     /// The release notes of `version`, or of the installed version without one, from the notes
@@ -1340,4 +1400,51 @@ fn fresh_due() -> bool {
     }
     *last = Some(now);
     true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// `report` with the decision files' outcome from `decisions`, each path with whether it was
+/// written (or, for a check, would be): a written one is `imported`, one the space holds already
+/// `unchanged`; a check counts each and reports one the space does not hold as a difference.
+fn with_decisions(
+    report: factory::import::Report,
+    decisions: &[(String, bool)],
+) -> factory::import::Report {
+    use factory::import::{Report, State};
+    match report {
+        Report::Imported { commit, mut files } => {
+            for file in &mut files {
+                let path = format!("factory/{}", file.path);
+                if let Some((_, written)) = decisions.iter().find(|(p, _)| *p == path) {
+                    file.state = match written {
+                        true => State::Imported,
+                        false => State::Unchanged,
+                    };
+                } else if file.path.starts_with("decisions/") && file.path.ends_with(".md") {
+                    file.state = State::Skipped;
+                }
+            }
+            Report::Imported { commit, files }
+        }
+        Report::Checked {
+            commit,
+            checked,
+            mut differences,
+            space_only,
+        } => {
+            differences.extend(
+                decisions
+                    .iter()
+                    .filter(|(_, missing)| *missing)
+                    .map(|(path, _)| path.clone()),
+            );
+            differences.sort();
+            Report::Checked {
+                commit,
+                checked: checked + decisions.len(),
+                differences,
+                space_only,
+            }
+        }
+    }
 }

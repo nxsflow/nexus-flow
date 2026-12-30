@@ -1,6 +1,7 @@
 //! `nxs prime`'s role block (RFC 0003, "`nxs prime`"): run as a session, `nxs prime` prints the
-//! session's `role`, `role_file`, `ticket` and `ticket_key` from its role record, as keys
-//! before `decisions` in JSON, and under "# Role" before "# Decisions in force" in Markdown. The
+//! session's `role`, `role_source`, `ticket` and `ticket_key` from its role record, and the
+//! role's body as `role_text`, as keys before the text parts in JSON, and under "# Role" in
+//! Markdown, the body after the list (RFC 0013, "`nxs prime`"). The
 //! Markdown's `ticket` line shows the key, or the record's ref when the local copy does not hold
 //! the ticket, and is left out when the record names no ticket. `decisions` is unchanged. Run as
 //! the device, it prints no role block.
@@ -9,8 +10,8 @@
 //! block, sorted and without repeats and then `all`, and `decisions` holds only the decisions in
 //! force with one of them or with `all`; Markdown says so in a line under "# Decisions in force".
 //! An invalid block or a missing role file prints every decision in force and adds
-//! `role_file_error` after `ticket_key`, and in Markdown as the Role block's last line, with exit
-//! 0.
+//! `role_error` after `ticket_key`, and in Markdown as the Role list's last line, with exit
+//! 0. The text parts, which `prime_factory_space.rs` tests, are left out of the comparisons.
 //!
 //! The device adds pm, pm adds its coder sessions with their tickets, and each syncs through the
 //! in-process test relay. The sessions' commands run the `nxs` binary in a process of its own,
@@ -25,7 +26,7 @@ mod prime_space;
 use std::fs;
 
 use common::{nxs, stdout};
-use prime_space::{decisions_part, usage_part, without_usage, Space};
+use prime_space::{decisions_part, usage_part, without_texts, without_usage, Space};
 use serde_json::Value;
 
 #[test]
@@ -38,15 +39,17 @@ fn a_coder_session_prints_its_role_block_before_the_decisions() {
 
     let device = space.device_prime();
     let expected = format!(
-        "{}\"role\":\"coder\",\"role_file\":\"factory/roles/coder.md\",\"ticket\":\"{}\",\"ticket_key\":\"{}\",",
+        "{}\"role\":\"coder\",\"role_source\":\"files\",\"role_version\":",
         usage_part(&device),
-        space.ticket(),
-        space.ticket_key
     );
     assert!(
         text.starts_with(&expected),
         "the usage first, as a device prints it, then the role block: {text}"
     );
+    let json: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["ticket"], space.ticket().as_str());
+    assert_eq!(json["ticket_key"], space.ticket_key.as_str());
+    assert_eq!(json["role_text"], "# Role: coder\n");
     assert_eq!(
         decisions_part(&text),
         decisions_part(&device),
@@ -56,11 +59,11 @@ fn a_coder_session_prints_its_role_block_before_the_decisions() {
         !device.contains("\"role\""),
         "the device prints no role block: {device}"
     );
-    let device_md = stdout(&nxs(
+    let device_md = without_texts(&stdout(&nxs(
         &space.base,
         &space.base.join("repo"),
         &["--md", "prime"],
-    ));
+    )));
     let (usage_md, decisions_md) = device_md.split_at(
         device_md
             .find("# Decisions in force\n")
@@ -68,9 +71,9 @@ fn a_coder_session_prints_its_role_block_before_the_decisions() {
     );
     assert!(usage_md.starts_with("# Using nxs\n"), "{device_md}");
     assert_eq!(
-        md,
+        without_texts(&md),
         format!(
-            "{usage_md}# Role\n\n- role: coder\n- role_file: factory/roles/coder.md\n- ticket: {}\n\n{decisions_md}",
+            "{usage_md}# Role\n\n- role: coder\n- role_source: files\n- ticket: {}\n\n# Role: coder\n\n{decisions_md}",
             space.ticket_key
         )
     );
@@ -91,13 +94,13 @@ fn the_ticket_line_falls_back_to_the_ref_and_is_left_out_without_a_ticket() {
     assert_eq!(missing_json["ticket"], missing.as_str());
     assert_eq!(missing_json["ticket_key"], Value::Null);
     assert!(
-        without_usage(&missing_md).starts_with(&format!(
-            "# Role\n\n- role: coder\n- role_file: factory/roles/coder.md\n- ticket: {missing}\n\n# Decisions in force\n"
+        without_texts(without_usage(&missing_md)).starts_with(&format!(
+            "# Role\n\n- role: coder\n- role_source: files\n- ticket: {missing}\n\n# Role: coder\n\n# Decisions in force\n"
         )),
         "{missing_md}"
     );
     assert_eq!(pm_json["role"], "pm");
-    assert_eq!(pm_json["role_file"], "factory/roles/pm.md");
+    assert_eq!(pm_json["role_source"], "files");
     assert_eq!(
         pm_json.get("ticket"),
         Some(&Value::Null),
@@ -109,8 +112,8 @@ fn the_ticket_line_falls_back_to_the_ref_and_is_left_out_without_a_ticket() {
         "present and null: {pm_json}"
     );
     assert!(
-        without_usage(&pm_md).starts_with(
-            "# Role\n\n- role: pm\n- role_file: factory/roles/pm.md\n\n# Decisions in force\n"
+        without_texts(without_usage(&pm_md)).starts_with(
+            "# Role\n\n- role: pm\n- role_source: files\n\n# Role: pm\n\n# Decisions in force\n"
         ),
         "{pm_md}"
     );
@@ -143,12 +146,10 @@ fn a_prime_block_with_topics_prints_decision_topics_and_only_their_decisions_and
     let device: Value = serde_json::from_str(&space.device_prime()).unwrap();
 
     assert!(
-        text.contains(
-            "\"ticket_key\":null,\"decision_topics\":[\"review\",\"sessions\",\"all\"],\"decisions\":["
-        ),
-        "decision_topics sorted, unique, then all, between the role block and decisions: {text}"
+        text.contains("\"decision_topics\":[\"review\",\"sessions\",\"all\"],\"decisions\":["),
+        "decision_topics sorted, unique, then all, right before decisions: {text}"
     );
-    assert!(json.get("role_file_error").is_none(), "{json}");
+    assert!(json.get("role_error").is_none(), "{json}");
     let expected: Vec<&str> = titles(&device)
         .into_iter()
         .filter(|t| *t != "An unrelated rule")
@@ -173,7 +174,7 @@ fn a_prime_block_with_topics_prints_decision_topics_and_only_their_decisions_and
 }
 
 #[test]
-fn an_invalid_block_or_a_missing_role_file_prints_role_file_error_and_every_decision() {
+fn an_invalid_block_or_a_missing_role_file_prints_role_error_and_every_decision() {
     let space = Space::new("prime-role-file-error");
     space.decision("A review rule", "review");
     space.role_file("legal", "# Role: legal\n");
@@ -193,7 +194,7 @@ fn an_invalid_block_or_a_missing_role_file_prints_role_file_error_and_every_deci
     let pm_json = space.ok(Some(&space.pm), &["prime"]);
 
     let coder_json: Value = serde_json::from_str(&coder_text).unwrap();
-    let error = &coder_json["role_file_error"];
+    let error = &coder_json["role_error"];
     assert_eq!(error["code"], "invalid_prime_block", "{coder_json}");
     let message = error["message"].as_str().unwrap();
     assert!(
@@ -202,10 +203,14 @@ fn an_invalid_block_or_a_missing_role_file_prints_role_file_error_and_every_deci
     );
     assert!(
         coder_text.contains(&format!(
-            "\"ticket_key\":null,\"role_file_error\":{{\"code\":\"invalid_prime_block\",\"message\":{}}},\"decisions\":",
+            "\"ticket_key\":null,\"role_error\":{{\"code\":\"invalid_prime_block\",\"message\":{}}},\"role_text\":",
             serde_json::to_string(message).unwrap()
         )),
-        "role_file_error follows ticket_key, and no decision_topics: {coder_text}"
+        "role_error follows ticket_key: {coder_text}"
+    );
+    assert!(
+        coder_json.get("decision_topics").is_none(),
+        "no decision_topics: {coder_json}"
     );
     assert_eq!(
         decisions_part(&coder_text),
@@ -213,23 +218,23 @@ fn an_invalid_block_or_a_missing_role_file_prints_role_file_error_and_every_deci
         "every decision in force"
     );
     assert!(
-        without_usage(&coder_md).starts_with(&format!(
-            "# Role\n\n- role: coder\n- role_file: factory/roles/coder.md\n- role_file_error: {message}\n\n# Decisions in force\n\n2026-"
+        without_texts(without_usage(&coder_md)).starts_with(&format!(
+            "# Role\n\n- role: coder\n- role_source: files\n- role_error: {message}\n\n# Role: coder\n\n# Decisions in force\n\n2026-"
         )),
         "{coder_md}"
     );
-    assert_eq!(legal_json["role_file_error"]["code"], "role_file_missing");
+    assert_eq!(legal_json["role_error"]["code"], "role_missing");
     assert!(
-        legal_json["role_file_error"]["message"]
+        legal_json["role_error"]["message"]
             .as_str()
             .unwrap()
             .contains("factory/roles/legal.md"),
         "{legal_json}"
     );
-    assert_eq!(pm_json["role_file_error"]["code"], "invalid_prime_block");
+    assert_eq!(pm_json["role_error"]["code"], "invalid_prime_block");
     assert_eq!(titles(&pm_json).len(), 2, "{pm_json}");
     assert!(
-        !device.contains("role_file_error"),
+        !device.contains("role_error"),
         "the device reads no role file: {device}"
     );
 }

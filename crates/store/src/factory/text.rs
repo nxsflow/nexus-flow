@@ -50,6 +50,32 @@ impl Target {
 }
 
 impl Target {
+    /// The file that holds the text in a `factory/` folder, relative to it (RFC 0013, "Where each
+    /// part goes"): `FACTORY.md`, `CONFIG.md`, `status-note.md`, the merge gate's three files,
+    /// `GENESIS.md`, and `roles/<name>.md`.
+    pub fn file(&self) -> String {
+        match self {
+            Target::Part("factory") => "FACTORY.md".to_owned(),
+            Target::Part("config") => "CONFIG.md".to_owned(),
+            Target::Part("merge-gate-rules") => "merge-gate/gate.toml".to_owned(),
+            Target::Part("merge-gate-prompt") => "merge-gate/prompt.md".to_owned(),
+            Target::Part("merge-gate-schema") => "merge-gate/verdict.schema.json".to_owned(),
+            Target::Part(part) => format!("{part}.md"),
+            Target::Genesis => "GENESIS.md".to_owned(),
+            Target::Role(name) => format!("roles/{name}.md"),
+        }
+    }
+
+    /// The language of the fenced block that holds the whole text in its part, for the merge gate's
+    /// rules and schema, which a file holds as TOML and JSON (RFC 0013, "The data model").
+    pub fn fence(&self) -> Option<&'static str> {
+        match self {
+            Target::Part("merge-gate-rules") => Some("toml"),
+            Target::Part("merge-gate-schema") => Some("json"),
+            _ => None,
+        }
+    }
+
     /// The collection that holds the text.
     pub(crate) fn collection(&self) -> &'static str {
         match self {
@@ -191,6 +217,27 @@ fn markdown(target: &Target, object: &Object) -> Result<String, nocentraldb::Err
     })
 }
 
+/// `markdown`, the whole text of `target` as a file holds it, as the factory space gives it back
+/// once written: its body as NoCentralDB renders the document it reads as, so a table's padding
+/// and the like are gone, read back as [`markdown`] reads an object. A change records the version
+/// of this form, so the history leads back through it. `markdown` itself, in its file form, when
+/// the core writes no document from it.
+pub(crate) fn rendered(target: &Target, markdown: &str) -> String {
+    let render = |body: &str| {
+        crate::genesis_text::render::render(body)
+            .map(|b| file_form(&b))
+            .unwrap_or_else(|| file_form(body))
+    };
+    match target {
+        Target::Part(_) => render(markdown),
+        Target::Genesis => out_of_space(&render(markdown)),
+        Target::Role(_) => {
+            let (prime, body) = version::split_prime(markdown);
+            version::with_prime(&prime, &render(&body))
+        }
+    }
+}
+
 /// `markdown` as a file holds it: LF line endings, and one newline at the end unless it is empty.
 /// NoCentralDB renders a body without the newline after its last block.
 pub(crate) fn file_form(markdown: &str) -> String {
@@ -219,6 +266,28 @@ pub(crate) fn field(object: &Object, name: &str) -> String {
 /// no HTML.
 pub fn html_line(markdown: &str) -> Option<usize> {
     first_html(markdown, false)
+}
+
+/// `text` as its part holds it: inside a fenced block of `fence`, when it has one.
+pub fn fenced(text: &str, fence: Option<&str>) -> String {
+    match fence {
+        Some(lang) => format!("```{lang}\n{}```\n", text.replace("\r\n", "\n")),
+        None => text.to_owned(),
+    }
+}
+
+/// The text inside the fenced block of `fence` that `markdown` is as a whole; `markdown` itself
+/// when it is no such block.
+pub fn unfenced(markdown: &str, fence: Option<&str>) -> String {
+    let Some(lang) = fence else {
+        return markdown.to_owned();
+    };
+    markdown
+        .strip_prefix(&format!("```{lang}\n"))
+        .and_then(|rest| rest.strip_suffix("```\n"))
+        .filter(|inner| !inner.contains("\n```"))
+        .map(str::to_owned)
+        .unwrap_or_else(|| markdown.to_owned())
 }
 
 /// [`html_line`] for a text of `target`: GENESIS may hold the owner-rules mark, which the body

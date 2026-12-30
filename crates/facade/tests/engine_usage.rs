@@ -9,8 +9,9 @@ use std::path::Path;
 use nexus_flow_facade::{Engine, ModuleUsage};
 
 /// The modules with a usage text, in RFC 0003's order, with the RFC that owns each text.
-const MODULES: [(&str, &str); 4] = [
+const MODULES: [(&str, &str); 5] = [
     ("nxs", "0001"),
+    ("factory", "0013"),
     ("goals", "0005"),
     ("tickets", "0002"),
     ("decisions", "0003"),
@@ -44,7 +45,7 @@ fn usage_returns_each_modules_text_as_its_rfc_writes_it_without_a_database() {
     let usage: &'static [ModuleUsage] = Engine::usage();
 
     let modules: Vec<&str> = usage.iter().map(|m| m.module).collect();
-    assert_eq!(modules, ["nxs", "goals", "tickets", "decisions"]);
+    assert_eq!(modules, ["nxs", "factory", "goals", "tickets", "decisions"]);
     for (module, (name, rfc)) in usage.iter().zip(MODULES) {
         assert_eq!(module.module, name);
         assert_eq!(module.text, rfc_text(rfc), "the text of {name}, RFC {rfc}");

@@ -13,6 +13,7 @@
 use std::path::Path;
 
 use nexus_flow_store::factory::install::{installed, write_default};
+pub use nexus_flow_store::factory::text::{fenced, unfenced};
 use nexus_flow_store::opened::Opened;
 
 use super::factory::{create, read, Defaults, FileReport, InstallError};
@@ -41,28 +42,6 @@ pub fn part_of(path: &str) -> Option<(String, Option<&'static str>)> {
         }
     };
     Some(part)
-}
-
-/// `text` as its part holds it: inside a fenced block of `fence`, when it has one.
-pub fn fenced(text: &str, fence: Option<&str>) -> String {
-    match fence {
-        Some(lang) => format!("```{lang}\n{}```\n", text.replace("\r\n", "\n")),
-        None => text.to_owned(),
-    }
-}
-
-/// The text inside the fenced block of `fence` that `markdown` is as a whole; `markdown` itself
-/// when it is no such block.
-pub fn unfenced(markdown: &str, fence: Option<&str>) -> String {
-    let Some(lang) = fence else {
-        return markdown.to_owned();
-    };
-    markdown
-        .strip_prefix(&format!("```{lang}\n"))
-        .and_then(|rest| rest.strip_suffix("```\n"))
-        .filter(|inner| !inner.contains("\n```"))
-        .map(str::to_owned)
-        .unwrap_or_else(|| markdown.to_owned())
 }
 
 /// One part in `install`'s report.

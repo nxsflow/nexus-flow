@@ -8,15 +8,17 @@
 //! environment or a file. The device's member, a session without a record, and a session whose
 //! record holds no role (one only `nxs member retag` wrote) have no role block, and read no file.
 //!
-//! With a role block, it reads the role file's `prime` block in the working tree
-//! ([`prime_block`]): a valid block is `prime`, and a missing role file or an invalid block is
-//! `role_file_error`, with no `prime`. An engine opened without a checkout has no working tree
-//! and reads neither.
+//! With a role block, it reads the role's text where [`prime::role`] reads it: from pm's newest
+//! copy in the session's ad-hoc space once that space holds a copy of FACTORY, from the factory
+//! space for a member that holds it once it holds a FACTORY, else from the role file in the
+//! working tree. A valid `prime` block is `prime`, and a missing role or an invalid block is
+//! `role_error`, with no `prime`. An engine opened without a checkout reads no file.
 
 use super::ad_hoc;
-use super::prime_block::{self, PrimeBlock, RoleFileError};
+use super::prime_block::{PrimeBlock, RoleError};
 use super::record::Record;
 use super::{MemberError, TicketRef};
+use crate::factory::prime::{self, Source};
 use crate::opened::Opened;
 use crate::tickets;
 
@@ -25,19 +27,22 @@ use crate::tickets;
 pub struct SessionRole {
     /// The record's role, such as `coder`.
     pub role: String,
-    /// `factory/roles/<role>.md`, the file the role names.
-    pub role_file: String,
     /// The ticket the record names; `None` when it names none.
     pub ticket: Option<TicketRef>,
     /// The key of that ticket, as `nxs ticket show` prints it, read from the local copy; `None`
     /// when the record names no ticket or the local copy does not hold it.
     pub ticket_key: Option<String>,
-    /// The role file's `prime` block in the working tree; `None` when the file has none, or an
-    /// invalid one.
+    /// Where the role's text was read from: the factory space, pm's copies or the files.
+    pub role_source: Source,
+    /// The role's version, from its `prime` block and its body; `None` when it is missing.
+    pub role_version: Option<String>,
+    /// The role's body, without its `prime` block; `None` when it is missing.
+    pub role_text: Option<String>,
+    /// The role's `prime` block; `None` when the role has none, or an invalid one.
     pub prime: Option<PrimeBlock>,
-    /// Why the role file gave no `prime` block: it is missing from the working tree, or its block
-    /// is invalid. `None` otherwise.
-    pub role_file_error: Option<RoleFileError>,
+    /// Why the role gave no `prime` block: it is missing, or its block is invalid. `None`
+    /// otherwise.
+    pub role_error: Option<RoleError>,
 }
 
 /// The role block of the session `opened` runs as; `None` for the device's member, for a session
@@ -60,21 +65,24 @@ pub async fn session_role(opened: &Opened) -> Result<Option<SessionRole>, Member
         }
         None => None,
     };
-    let role_file = format!("factory/roles/{role}.md");
-    let (prime, role_file_error) = match opened.checkout() {
-        Some(checkout) => match prime_block::read(&checkout.path, &role_file) {
-            Ok(prime) => (prime, None),
-            Err(error) => (None, Some(error)),
-        },
-        None => (None, None),
+    let text = prime::role(opened, &role)
+        .await
+        .map_err(|e| MemberError::Database {
+            message: e.to_string(),
+        })?;
+    let (prime, role_error) = match text.prime {
+        Ok(prime) => (prime, None),
+        Err(error) => (None, Some(error)),
     };
     Ok(Some(SessionRole {
-        role_file,
         role,
         ticket,
         ticket_key,
+        role_source: text.source,
+        role_version: text.version,
+        role_text: text.body,
         prime,
-        role_file_error,
+        role_error,
     }))
 }
 
