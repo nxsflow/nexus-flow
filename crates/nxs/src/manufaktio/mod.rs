@@ -139,6 +139,11 @@ pub trait Host: Send + Sync {
     fn sleep(&self, duration: Duration) {
         std::thread::sleep(duration)
     }
+    /// How long the setup waits, once it moved a space into the account, for the account's other
+    /// devices to be in that space before it writes their records (NXS-672).
+    fn account_devices_wait(&self) -> Duration {
+        Duration::from_secs(30)
+    }
     /// The machine's host name, which a session's name on the broker's confirm page shows.
     fn host_name(&self) -> String {
         system_host_name()

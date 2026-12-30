@@ -320,6 +320,9 @@ pub struct FakeHost {
     pub clock: Mutex<SystemTime>,
     /// Every sleep `nxs` asked for.
     pub sleeps: Mutex<Vec<Duration>>,
+    /// How long the setup waits for the account's other devices in a space it moved; the real
+    /// host's when `None`.
+    pub account_devices_wait: Mutex<Option<Duration>>,
     /// The stages this build offers, as its release ring has them; both, as a build from source.
     pub offered: Mutex<Vec<String>>,
     /// What the loopback answered the connect page each time the page reached it: its status and
@@ -454,6 +457,7 @@ impl FakeHost {
             refuses_key_store: AtomicBool::new(false),
             clock: Mutex::new(SystemTime::now()),
             sleeps: Mutex::new(Vec::new()),
+            account_devices_wait: Mutex::new(None),
             offered: Mutex::new(vec!["staging".to_owned(), "prod".to_owned()]),
             landed: Arc::new(Mutex::new(Vec::new())),
             browser: Mutex::new(None),
@@ -695,6 +699,12 @@ impl Host for FakeHost {
     fn sleep(&self, duration: Duration) {
         self.sleeps.held().push(duration);
         self.advance(duration);
+    }
+
+    fn account_devices_wait(&self) -> Duration {
+        self.account_devices_wait
+            .held()
+            .unwrap_or(Duration::from_secs(30))
     }
 
     fn host_name(&self) -> String {

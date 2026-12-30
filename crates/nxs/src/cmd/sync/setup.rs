@@ -330,6 +330,9 @@ fn browser_joins(
         let e = super::with_relay_answer(e.into(), token.as_ref());
         return Err(failed(callback, e));
     }
+    // Closed while the browser hands over its invitation, so that the database's write lock is
+    // not held while a person acts (NXS-668); opened again to pair.
+    drop(engine);
     callback.redirect(&run.page(
         stage,
         &[
@@ -347,6 +350,13 @@ fn browser_joins(
             kind: Kind::Validation,
             msg: "the connect page handed over no invitation".to_owned(),
         });
+    };
+    let engine = match super::engine_for(dir, host, options.clone()) {
+        Ok((engine, _)) => engine,
+        Err(e) => {
+            request.failed("nxs could not pair this browser. You can close this tab.");
+            return Err(e);
+        }
     };
     match block_on(engine.device_pair_through_relay(&invitation)) {
         Ok(_) => {
@@ -620,11 +630,28 @@ fn joined_records(
     block_on(engine.sync(Some(connect::WAIT)))
         .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
     drop(engine);
-    let (engine, _) = super::device_engine(dir, host, options.clone())?;
+    let (mut engine, _) = super::device_engine(dir, host, options.clone())?;
     block_on(engine.device_write_own_records())?;
     if moves {
-        // NoCentralDB added the account's other devices to the space created again once the
-        // device synced; their records are written with the device's role (NXS-275).
+        // NoCentralDB adds the account's other devices to the space created again once the
+        // account space, which lists them, reached this device, and the sync above does not wait
+        // for the account space (NXS-672). The setup waits for them, holding no write lock
+        // (NXS-668), but only for a while: their records are a label the next sync writes too
+        // (NXS-647). It waits for one other device of the account, not for all of them: one the
+        // account space brings later gets its record when a device of the account next syncs.
+        lines.wait("Waiting for your account's other devices to join the space");
+        let joined = block_on(engine.device_wait_for_account_devices(host.account_devices_wait()))?;
+        match joined {
+            true => lines.done("Your account's other devices are in the space"),
+            false => lines.note(
+                "Your account's other devices get their role in this space when they next sync",
+            ),
+        }
+        // Their records are written with the device's role (NXS-275), on an engine opened afresh
+        // under the write lock.
+        drop(engine);
+        let (fresh, _) = super::device_engine(dir, host, options.clone())?;
+        engine = fresh;
         block_on(engine.device_write_account_records())?;
         // The space created again has a factory space of its own, still empty: the shipped
         // defaults go into it as `nxs init` installs them, once the account's devices are in

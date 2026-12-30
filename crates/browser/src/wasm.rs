@@ -15,6 +15,8 @@
 //! engine.pairingRequests({ relayUrl, relayToken }): Promise<PairingRequests>
 //! engine.handOver({ port, state, mac }): Promise<{ status: number; text: string }>
 //! engine.sync({ spaceId?, relayUrl, relayToken: () => Promise<string>, admission?: (identity) => Promise<string>, onStatus?: (status) => void }): Promise<void>
+//! engine.reconnect(): Promise<void>
+//! engine.syncState(): Promise<{ connection, unconfirmed, error }>
 //! engine.tickets(spaceId): Promise<Board>
 //! engine.onChange((spaceId, changed: Change[]) => void): () => void
 //! engine.factoryParts(spaceId): Promise<FactoryPart[]>
@@ -113,6 +115,14 @@
 //! `factoryDecline` and `factoryEdit` write as `nxs factory accept`, `decline` and `edit` do, on
 //! the person's device the browser is; an accept whose merge collides rejects with `conflict` and
 //! names the blocks, and changes nothing.
+//!
+//! `sync` resolves once the spaces are caught up with the relay; it does not wait for the
+//! member's own changes, since a change the relay refuses would keep it from ever resolving.
+//! `syncState()` gives `{ connection, unconfirmed, error }` of the whole database, `unconfirmed`
+//! the member's own changes the relay has not confirmed (NXS-667). `reconnect()` drops the relay
+//! connection, or the attempt in progress, and connects at once, for a page whose tab became
+//! visible again or whose network returned; the database stays open and a running `sync` keeps
+//! waiting. Before the first `sync` it connects nothing.
 //!
 //! `relayToken` is called before each connection; its token goes into the relay URL as
 //! `access_token`, and a token it fails to give makes `sync` reject with `relay`. `admission`,
@@ -440,6 +450,19 @@ const SYNC_TYPES: &str = r#"
  * `openForPairing` a database that waits to be paired.
  */
 export type DatabaseKind = "account" | "paired" | "waiting";
+
+/**
+ * What `syncState()` resolves with (NXS-667), for the whole database: `sync` does not wait for
+ * the member's own changes, so a page reads `unconfirmed` to know they reached the relay.
+ */
+export interface SyncState {
+  /** The relay connection; `"paused"` before the first `sync`. */
+  connection: "connected" | "connecting" | "offline" | "paused" | "none" | "unknown";
+  /** This member's changes the relay has neither confirmed nor refused. */
+  unconfirmed: number;
+  /** The SDK's sync error by its code, or null. */
+  error: string | null;
+}
 
 /** What `sync` waits on after a turn a space is not caught up yet (NXS-509). */
 export interface SyncStatus {
@@ -863,6 +886,24 @@ export interface SyncOptions {
 }
 "#;
 
+/// What `syncState()` resolves with (NXS-667).
+#[derive(Serialize)]
+struct SyncStateShown {
+    connection: &'static str,
+    unconfirmed: u64,
+    error: Option<String>,
+}
+
+impl From<nexus_flow_facade::SyncState> for SyncStateShown {
+    fn from(state: nexus_flow_facade::SyncState) -> Self {
+        SyncStateShown {
+            connection: state.connection,
+            unconfirmed: state.unconfirmed,
+            error: state.error,
+        }
+    }
+}
+
 /// A member database, in memory or on OPFS, open in this worker.
 #[wasm_bindgen]
 pub struct BrowserEngine {
@@ -1083,7 +1124,8 @@ impl BrowserEngine {
     /// of the space `spaceId`, resolved once its membership arrived and it is caught up, or,
     /// without `spaceId`, of every space the database holds, resolved once each is caught up.
     /// `onStatus(status)`, when given, is called after each turn a space is not caught up yet,
-    /// with what the sync waits on.
+    /// with what the sync waits on. It does not wait for the member's own changes to reach the
+    /// relay: `syncState()` counts them as `unconfirmed`.
     pub fn sync(
         &self,
         #[wasm_bindgen(unchecked_param_type = "SyncOptions")] options: JsValue,
@@ -1105,6 +1147,37 @@ impl BrowserEngine {
             };
             inner.sync(space, relay, on_status).await?;
             Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Drops the relay connection, or the attempt in progress, and connects at once (NXS-667),
+    /// for a page whose tab became visible again or was restored, or whose network returned: a
+    /// connection that died without a close goes unnoticed for a while otherwise. The database
+    /// stays open, and a running `sync` keeps waiting on the new connection; a `sync` that holds
+    /// the engine for a turn finishes its turn first. Before the first `sync` it connects nothing,
+    /// since the first `sync` connects. Calls at once reconnect one after another. A closed engine
+    /// rejects.
+    pub fn reconnect(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            engine.reconnect().await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// `{ connection, unconfirmed, error }` of the whole database (NXS-667): the relay
+    /// connection, the member's own changes the relay has not confirmed, and the SDK's sync error.
+    /// `sync` does not wait for the member's own changes: `unconfirmed` says whether they reached
+    /// the relay. A closed engine rejects.
+    #[wasm_bindgen(js_name = syncState, unchecked_return_type = "Promise<SyncState>")]
+    pub fn sync_state(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            Ok(js(&SyncStateShown::from(engine.sync_state())))
         })
     }
 

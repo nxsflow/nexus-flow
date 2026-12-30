@@ -326,7 +326,7 @@ async fn labelled(opened: &Opened, target: Target) -> Result<Option<String>, Tic
     let space = target.space.to_string();
     let named = match requests::list(opened).await {
         Ok(repositories) => repositories.into_iter().find(|r| r.space == space),
-        Err(CoordinationError::NotJoined) => None,
+        Err(CoordinationError::NotJoined | CoordinationError::SeveralHeld { .. }) => None,
         Err(e) => {
             return Err(TicketError::Database {
                 message: e.to_string(),
