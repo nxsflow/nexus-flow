@@ -46,6 +46,8 @@ fn root_of(dir: &Path) -> Result<RepoRoot, RootError> {
 /// The spaces the device's database holds for the checkout at or above `dir`, by its origin, off
 /// the network.
 pub async fn find(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<Found, MergeError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::write_lock::Scope::start();
     let root = root_of(dir)?;
     root.check_data_dir(data)?;
     let Some(origin) = origin::of_checkout(root.path()) else {

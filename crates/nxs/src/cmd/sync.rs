@@ -608,7 +608,7 @@ fn relay_url(url: &str) -> Result<RelayUrl, CliError> {
 fn wait(mut engine: Engine, args: SyncArgs) -> Result<Status, CliError> {
     // Set up: from here on it only keeps the database open to sync, and writes on a fresh handle
     // under the lock (NXS-668), so other commands that write need not wait for it.
-    nexus_flow_facade::write_lock::stop_writing();
+    engine.stop_writing();
     if args.watch {
         return Err(watch(&mut engine).into());
     }

@@ -170,6 +170,7 @@ async fn prepared(
     coordination: Vec<Target>,
     tagged: Vec<SpaceId>,
 ) -> Result<Prepared, MemberError> {
+    opened.writable()?;
     for target in targets.iter().chain(&coordination) {
         admin(&target.space).await?;
     }

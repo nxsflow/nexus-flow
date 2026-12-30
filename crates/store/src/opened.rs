@@ -73,6 +73,10 @@ pub struct Opened {
     /// What the markers of each held space say of its kind.
     marked: Vec<(SpaceId, Marked)>,
     checkout: Option<Checkout>,
+    /// The hold of the database's write lock its open took, freed when it is closed (NXS-668,
+    /// `crate::write_lock`); `None` when the lock is off, or the process opened for reading.
+    #[cfg(not(target_arch = "wasm32"))]
+    lock: Option<crate::write_lock::Held>,
 }
 
 impl Opened {
@@ -147,6 +151,39 @@ impl Opened {
     /// The checkout "on main" is read from; `None` when there is none, so "on main" is `null`.
     pub fn checkout(&self) -> Option<&Checkout> {
         self.checkout.as_ref()
+    }
+
+    /// Whether a write on it is refused: the lock is on and this process does not hold it on the
+    /// database, as after an open for reading or once it let go (NXS-668, `crate::write_lock`).
+    pub(crate) fn refuses_writes(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::write_lock::is_enabled()
+                && self
+                    .database()
+                    .is_some_and(|database| !crate::write_lock::holds(&database))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Lets go of the hold of the write lock its open took, as a handle that stays open does
+    /// before it waits (NXS-668); a write on it is refused from then on while the lock is on.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn let_go(&mut self) {
+        self.lock = None;
+    }
+
+    /// The path of its database: the device's, or the session's; `None` in memory.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn database(&self) -> Option<PathBuf> {
+        let data = self.data.as_ref()?;
+        Some(match &self.session {
+            Some(session) => SessionFiles::of(data, session).database,
+            None => data.device(),
+        })
     }
 
     /// The open database, for sync (`crate::sync`).
@@ -526,6 +563,8 @@ pub(crate) fn in_memory(db: Db, token: TokenRelay) -> Opened {
         kinds: Vec::new(),
         marked: Vec::new(),
         checkout: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        lock: None,
     }
 }
 
@@ -689,7 +728,15 @@ async fn open(
         kinds,
         marked: Vec::new(),
         checkout,
+        #[cfg(not(target_arch = "wasm32"))]
+        lock: None,
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        opened.lock = opened
+            .database()
+            .and_then(|database| crate::write_lock::adopt(&database));
+    }
     opened.mark().await?;
     Ok(opened)
 }

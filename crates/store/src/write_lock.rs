@@ -5,12 +5,21 @@
 //! while a database is open"). A handle knows only the changes it wrote or pulled since it opened,
 //! so two processes that write one database side by side would each write as if the other had not.
 //! The lock keeps them apart: a process that writes takes the database's lock file, `<database>.lock`
-//! beside it, exclusively before it opens the database, and keeps it until it ends.
+//! beside it, exclusively before it opens the database, and lets go when it closes it. The handle
+//! (`crate::opened::Opened`) holds it and frees it when it is dropped or [`Opened::let_go`]; a store
+//! function that opens a database without such a handle frees it when it returns (`Scope`); any
+//! other open keeps it until [`stop_writing`] or the process ends. Handles of one process share the
+//! lock, so a process that opens a database twice never waits for itself, and two handles of one
+//! process are not kept apart.
 //!
 //! It is off until [`enable`] turns it on, as the `nxs` binary does; a library that embeds the store
 //! decides for itself. A process that only reads says so with [`reading`] before it opens, and takes
-//! no lock. A handle that stays open to sync, such as `nxs sync --watch`, opens for reading too, and
-//! writes on a fresh handle under [`hold`], which it closes before it lets go of the lock.
+//! no lock; while the lock is on, a handle whose process does not hold the lock refuses every write
+//! with `WriteError::ReadingOpen`, so a command that writes and opened for reading fails instead of
+//! writing unguarded. A handle that stays open to sync, such as `nxs sync --watch`, lets go before
+//! it waits, and writes on a fresh handle under [`hold`], which it closes before it lets go again.
+//!
+//! [`Opened::let_go`]: crate::opened::Opened::let_go
 //!
 //! A process that finds the lock held says once, through the function [`enable`] was given, that it
 //! waits, and waits at most the time [`enable`] names; then the open fails with
@@ -25,7 +34,7 @@
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -51,8 +60,12 @@ fn settings() -> Option<Settings> {
 /// Whether this process opens only for reading.
 static READING: AtomicBool = AtomicBool::new(false);
 
-/// The holds the opens of a writing process keep, until it ends or [`stop_writing`].
-static PINNED: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+/// The holds the opens of a writing process took and no handle took over ([`adopt`]), until a
+/// [`Scope`] ends, [`stop_writing`] or the process ends.
+static PINNED: Mutex<Vec<(u64, Held)>> = Mutex::new(Vec::new());
+
+/// The number the next hold in [`PINNED`] gets, so that a [`Scope`] knows the holds taken in it.
+static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// The locks this process holds, by lock file, with how many holds share each.
 static HELD: Mutex<BTreeMap<PathBuf, (File, usize)>> = Mutex::new(BTreeMap::new());
@@ -122,16 +135,67 @@ pub fn hold(database: &Path) -> Result<Held, InitError> {
     Ok(Held(Some(path)))
 }
 
-/// What an open of `database` does before it opens: a process that writes takes the lock and keeps
-/// it until it ends.
+/// What an open of `database` does before it opens: a process that writes takes the lock, for the
+/// handle the open builds to take over ([`adopt`]), or else until a [`Scope`] ends, [`stop_writing`]
+/// or the process ends.
 pub(crate) fn before_open(database: &Path) -> Result<(), InitError> {
     if is_reading() {
         return Ok(());
     }
     let held = hold(database)?;
     // Kept until the process ends, when the operating system frees it, or until it stops writing.
-    PINNED.lock().unwrap_or_else(|e| e.into_inner()).push(held);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    PINNED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((number, held));
     Ok(())
+}
+
+/// The hold an open of `database` took in [`before_open`], handed to the handle the open builds,
+/// so that the lock is freed when that handle is closed (`crate::opened::Opened`); `None` when
+/// the open took none.
+pub(crate) fn adopt(database: &Path) -> Option<Held> {
+    let path = lock_file(database);
+    let mut pinned = PINNED.lock().unwrap_or_else(|e| e.into_inner());
+    let at = pinned
+        .iter()
+        .position(|(_, h)| h.0.as_deref() == Some(path.as_path()))?;
+    Some(pinned.swap_remove(at).1)
+}
+
+/// The span of a store function that opens a database and closes it before it returns, without a
+/// handle that could take the hold (`crate::opened::Opened` does): when it is dropped, the holds
+/// opens took in it are let go, so that the lock is not kept while the command goes on to wait for
+/// a person or the network.
+pub(crate) struct Scope(u64);
+
+impl Scope {
+    /// Starts a span; the holds taken from here on are its own.
+    pub(crate) fn start() -> Scope {
+        Scope(NEXT.load(Ordering::Relaxed))
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        let mine: Vec<(u64, Held)> = {
+            let mut pinned = PINNED.lock().unwrap_or_else(|e| e.into_inner());
+            let (mine, others) = std::mem::take(&mut *pinned)
+                .into_iter()
+                .partition(|(number, _)| *number >= self.0);
+            *pinned = others;
+            mine
+        };
+        drop(mine);
+    }
+}
+
+/// Whether this process holds the lock on `database`.
+pub(crate) fn holds(database: &Path) -> bool {
+    HELD.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(&lock_file(database))
 }
 
 /// The lock file of `database`: `<database>.lock`, beside it.

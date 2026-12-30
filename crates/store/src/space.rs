@@ -114,6 +114,8 @@ impl InitReport {
 /// Opens the device member's database and gives the repository at or above `dir` its space.
 /// When no `nexus-flow.toml` is found from `dir` upward, `dir` becomes the root.
 pub async fn init(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<InitReport, InitError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::write_lock::Scope::start();
     let (root, existing) = match RepoRoot::find(dir) {
         Ok(root) => {
             let config = Config::read(&root)?;
@@ -181,6 +183,8 @@ pub async fn create(
     keys: DeviceKeys,
     kind: SpaceKind,
 ) -> Result<SpaceId, InitError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::write_lock::Scope::start();
     let (db, _) = open_member(data, RunAs::Device(keys), Network::Relay).await?;
     Ok(SpaceId(space_marker::create(&db, kind).await?.id()))
 }

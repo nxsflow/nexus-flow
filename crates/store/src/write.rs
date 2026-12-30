@@ -51,6 +51,10 @@ pub enum WriteError {
     /// The collection is the record of the space's factory space, which only the device that
     /// creates the factory space writes (RFC 0013).
     FactoryRecord(FactoryRecordWrite),
+    /// The database was opened for reading, or its process stopped writing, so it takes no write
+    /// outside the database's write lock (NXS-668, `crate::write_lock`): a command that writes is
+    /// missing from the reading list.
+    ReadingOpen,
     /// The space is not one of the open spaces.
     NotOpen(SpaceId),
     /// The space is open, but the database holds none of it yet.
@@ -70,6 +74,9 @@ impl fmt::Display for WriteError {
             WriteError::Origin(e) => e.fmt(f),
             WriteError::FactoryChange(e) => e.fmt(f),
             WriteError::FactoryRecord(e) => e.fmt(f),
+            WriteError::ReadingOpen => {
+                f.write_str("a write on a database opened for reading, without its write lock")
+            }
             WriteError::NotOpen(space) => write!(f, "the space {space} is not open"),
             WriteError::NotHeld(space) => write!(
                 f,
@@ -272,10 +279,23 @@ impl Opened {
         self.write_by(space, By::Merge, record).await
     }
 
+    /// Refuses a write outside [`Opened::write`], such as a member's grant or removal or the
+    /// creation of a space, as [`Opened::write`] refuses one: on a database opened for reading
+    /// without the write lock (NXS-668).
+    pub(crate) fn writable(&self) -> Result<(), WriteError> {
+        match self.refuses_writes() {
+            true => Err(WriteError::ReadingOpen),
+            false => Ok(()),
+        }
+    }
+
     async fn write_by<F>(&self, space: &SpaceId, by: By, record: F) -> Result<Written, WriteError>
     where
         F: FnOnce(&mut Write<'_, '_>) -> Result<(), WriteError>,
     {
+        if self.refuses_writes() {
+            return Err(WriteError::ReadingOpen);
+        }
         let Some((_, held)) = self.spaces().iter().find(|(id, _)| id == space) else {
             return Err(WriteError::NotOpen(*space));
         };

@@ -321,6 +321,9 @@ fn browser_joins(
         let e = super::with_relay_answer(e.into(), token.as_ref());
         return Err(failed(callback, e));
     }
+    // Closed while the browser hands over its invitation, so that the database's write lock is
+    // not held while a person acts (NXS-668); opened again to pair.
+    drop(engine);
     callback.redirect(&run.page(
         stage,
         &[
@@ -338,6 +341,13 @@ fn browser_joins(
             kind: Kind::Validation,
             msg: "the connect page handed over no invitation".to_owned(),
         });
+    };
+    let engine = match super::engine_for(dir, host, options.clone()) {
+        Ok((engine, _)) => engine,
+        Err(e) => {
+            request.failed("nxs could not pair this browser. You can close this tab.");
+            return Err(e);
+        }
     };
     match block_on(engine.device_pair_through_relay(&invitation)) {
         Ok(_) => {

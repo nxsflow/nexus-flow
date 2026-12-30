@@ -262,6 +262,8 @@ pub(crate) async fn through_relay(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<(TestRelay, RelayUrl, Opened), RunError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::write_lock::Scope::start();
     let identity = {
         let db = open_db(data, keys.clone(), None).await?;
         db.account().identity().ok_or_else(|| InitError::Database {

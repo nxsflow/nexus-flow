@@ -225,6 +225,8 @@ impl From<InitError> for SessionError {
 /// Starts a role session for the repository at or above `dir`, in the data directory `data`,
 /// which must lie outside it: creates its member as a sub-agent and returns its invitation.
 pub async fn start(dir: &Path, data: &DataDir) -> Result<Started, SessionError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::write_lock::Scope::start();
     let (session, member, invitation) = open_new(dir, data, Kind::SubAgent).await?;
     Ok(Started {
         session,
@@ -403,6 +405,12 @@ async fn end_with(
     let files = opened.session_files().ok_or(SessionError::NotASession)?;
     if opened.relay().is_some() {
         leave(&opened).await?;
+        // The wait for the relay writes nothing: other commands need not wait for it (NXS-668).
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::write_lock::stop_writing();
+            opened.let_go();
+        }
         sync::confirm(&mut opened, timeout)
             .await
             .map_err(|e| match e {
@@ -414,6 +422,9 @@ async fn end_with(
                 e => unreachable!("a wait for confirmation ends in no {e:?}"),
             })?;
     }
+    // The lock again for the end itself, which deletes the session's database.
+    #[cfg(not(target_arch = "wasm32"))]
+    let _held = crate::write_lock::hold(&files.database)?;
     let dropped = finish(opened, &files.folder, refusals).await?;
     Ok(Ended { session, dropped })
 }

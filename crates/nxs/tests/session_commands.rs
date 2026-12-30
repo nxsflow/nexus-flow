@@ -281,3 +281,58 @@ fn a_command_that_writes_waits_for_another_process_that_holds_the_lock() {
     );
     assert!(started.elapsed() >= std::time::Duration::from_secs(2));
 }
+
+/// NXS-668: every command on the list of commands that open for reading runs without a write,
+/// so none meets the refusal of a write on a database opened for reading.
+#[test]
+fn the_commands_that_open_for_reading_write_nothing() {
+    let paired = Paired::new("session-cmd-reading");
+    let listed = paired.ok(&["ticket", "list"]);
+    let key = listed.to_string();
+    let key = key
+        .split("\"key\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("a ticket key")
+        .to_owned();
+    let k = key.as_str();
+    let commands: &[&[&str]] = &[
+        &["ticket", "list"],
+        &["ticket", "show", k],
+        &["ticket", "branch", k],
+        &["ticket", "history", k],
+        &["ticket", "mentioned-by", k],
+        &["ticket", "next"],
+        &["ticket", "ready"],
+        &["ticket", "blocked"],
+        &["ticket", "deferred"],
+        &["ticket", "closed"],
+        &["ticket", "archived"],
+        &["ticket", "recap"],
+        &["ticket", "search", "pm"],
+        &["goal", "list"],
+        &["decision", "list"],
+        &["status", "draft"],
+        &["status", "list"],
+        &["status", "waiting"],
+        &["member", "list"],
+        &["repository", "list"],
+        &["factory", "list"],
+        &["factory", "proposals"],
+        &["request", "list"],
+        &["needs-owner", "list"],
+        &["prime"],
+        &["sync", "--status"],
+    ];
+    for args in commands {
+        let run = paired.run(args);
+        let both = format!("{}{}", run.stdout, run.stderr);
+        assert!(!both.contains("opened for reading"), "nxs {args:?}: {both}");
+        assert!(
+            !both.contains("waiting for another"),
+            "nxs {args:?}: {both}"
+        );
+        assert_ne!(run.code, Some(101), "nxs {args:?} panicked: {both}");
+        eprintln!("nxs {args:?}: {:?}", run.code);
+    }
+}

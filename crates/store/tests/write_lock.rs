@@ -222,8 +222,11 @@ fn until_waiting(child: &Child) {
 fn every_case() {
     write_lock::enable(Duration::from_secs(30), |_| {});
     without_the_lock_two_processes_in_the_interleaved_order_equivocate();
+    a_process_that_holds_the_lock_opens_the_database_again_without_waiting();
+    an_open_for_reading_refuses_a_write();
     a_second_process_waits_for_the_first_and_then_fails_with_busy();
     two_processes_in_the_interleaved_order_count_no_equivocation();
+    two_processes_in_the_warm_order_count_no_equivocation();
     a_handle_that_stays_open_writes_on_a_fresh_handle_and_counts_no_equivocation();
     a_handle_that_stays_open_keeps_syncing_after_another_handle_creates_a_space();
 }
@@ -279,7 +282,24 @@ fn two_processes_in_the_interleaved_order_count_no_equivocation() {
     until_waiting(&b);
     create(&a, "interleaved: A");
     drop(a);
-    write_lock::stop_writing();
+    let b = ended(b);
+    assert!(b.success, "{}{}", b.stdout, b.stderr);
+    assert!(b.stdout.contains("child: waiting for"), "{}", b.stdout);
+    assert_eq!(devices.second_sees(), Vec::new());
+    devices.cleanup();
+    reset_to_writing();
+}
+
+/// The warm order of `concurrent_write_sequence.rs` across two processes: A opens and writes, B
+/// starts and waits, A writes again and ends, then B writes.
+fn two_processes_in_the_warm_order_count_no_equivocation() {
+    let devices = TwoDevices::new("lock-warm");
+    let a = devices.open(&devices.first);
+    create(&a, "warm: A first");
+    let b = devices.child("warm: B", Duration::from_secs(30));
+    until_waiting(&b);
+    create(&a, "warm: A again");
+    drop(a);
     let b = ended(b);
     assert!(b.success, "{}{}", b.stdout, b.stderr);
     assert!(b.stdout.contains("child: waiting for"), "{}", b.stdout);
@@ -292,8 +312,9 @@ fn two_processes_in_the_interleaved_order_count_no_equivocation() {
 /// a second process writes, and W writes on a fresh handle under the lock.
 fn a_handle_that_stays_open_writes_on_a_fresh_handle_and_counts_no_equivocation() {
     let devices = TwoDevices::new("lock-watch");
-    let w = devices.open(&devices.first);
+    let mut w = devices.open(&devices.first);
     write_lock::stop_writing();
+    w.let_go();
     let b = ended(devices.child("watch: command", Duration::from_secs(30)));
     assert!(b.success, "{}{}", b.stdout, b.stderr);
     assert!(
@@ -325,6 +346,7 @@ fn a_handle_that_stays_open_keeps_syncing_after_another_handle_creates_a_space()
     let devices = TwoDevices::new("lock-new-space");
     let mut w = devices.open(&devices.first);
     write_lock::stop_writing();
+    w.let_go();
     block_on(sync::wait(&mut w, WAIT)).unwrap();
     let other = raw_with_relay(&devices.first);
     let created = block_on(other.spaces().create()).unwrap();
@@ -357,4 +379,56 @@ fn raw_with_relay(data: &DataDir) -> Db {
         .key_file(data.root().join("device.keys"))
         .relay(relay.as_str());
     block_on(Db::open(options)).unwrap()
+}
+
+/// A process that holds the lock opens the same database again, as a second open, as a fresh
+/// handle and once more after both: none waits for the process's own lock, and the lock is free
+/// for another process once the last of them is gone.
+fn a_process_that_holds_the_lock_opens_the_database_again_without_waiting() {
+    let devices = TwoDevices::new("lock-self");
+    let started = Instant::now();
+    let first = devices.open(&devices.first);
+    let second = devices.open(&devices.first);
+    let (fresh, held) = block_on(first.fresh())
+        .unwrap()
+        .expect("a device's database opens again");
+    let held_again = write_lock::hold(&devices.first.device()).unwrap();
+    create(&fresh, "self: fresh");
+    create(&second, "self: second");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "it waited for itself"
+    );
+    drop((fresh, held, held_again, second, first));
+    // Closing the last handle frees the lock, in a process that still writes.
+    let b = ended(devices.child("self: B", Duration::from_secs(5)));
+    assert!(b.success, "{}{}", b.stdout, b.stderr);
+    assert!(
+        !b.stdout.contains("waiting"),
+        "the lock stayed held: {}",
+        b.stdout
+    );
+    devices.cleanup();
+    reset_to_writing();
+}
+
+/// A process that opens for reading takes no lock, and a write on its open is refused, so a
+/// command that writes and is wrongly on the reading list fails instead of writing unguarded.
+fn an_open_for_reading_refuses_a_write() {
+    let devices = TwoDevices::new("lock-reading");
+    write_lock::reading();
+    let opened = devices.open(&devices.first);
+    let refused = block_on(tickets::create(&opened, new_ticket("reading: refused")))
+        .expect_err("a write on an open for reading");
+    assert!(
+        refused.to_string().contains("opened for reading"),
+        "{refused}"
+    );
+    let (fresh, held) = block_on(opened.fresh())
+        .unwrap()
+        .expect("a device's database opens again");
+    create(&fresh, "reading: under the lock");
+    drop((fresh, held, opened));
+    devices.cleanup();
+    reset_to_writing();
 }

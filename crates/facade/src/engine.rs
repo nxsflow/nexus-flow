@@ -1005,6 +1005,16 @@ impl Engine {
         subscribe::subscribe(&self.opened)
     }
 
+    /// Lets go of the database's write lock (NXS-668, `write_lock`): the process opens for
+    /// reading from here on, and the engine's own handle takes no write, so that other processes
+    /// that write need not wait while it stays open to sync. [`Engine::sync`] then writes on a
+    /// fresh handle under the lock.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn stop_writing(&mut self) {
+        write_lock::stop_writing();
+        self.opened.let_go();
+    }
+
     /// Waits until nothing in the open spaces is behind or unconfirmed, and reports the sync
     /// state. With `timeout`, a wait that outlasts it fails with what is still behind. Without a
     /// relay it fails at once: there is nothing to sync with.
