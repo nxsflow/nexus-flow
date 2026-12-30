@@ -14,7 +14,8 @@ use nexus_flow_store::factory::read::{self, History, Part, Shown};
 use crate::engine::{Engine, Error};
 
 impl Engine {
-    /// FACTORY, CONFIG and GENESIS as `nxs prime` reads them (RFC 0013, "`nxs prime`"): from the
+    /// FACTORY, CONFIG and GENESIS as `nxs prime` reads them (RFC 0013, "`nxs prime`"): from pm's
+    /// copies in a role session's ad-hoc space once it holds a copy of FACTORY, from the
     /// repository's factory space when this member holds it and it holds a FACTORY, else from
     /// the files of the checkout's `factory/` folder, each with its source and version.
     pub async fn prime_rules(&self) -> Result<Rules, Error> {
@@ -34,8 +35,9 @@ impl Engine {
     }
 
     /// The text of `target` as it stands, or at the version `at`, rebuilt from its history:
-    /// `nxs factory show`. A database that is no member of the factory space, such as a role
-    /// session's, fails with `factory_space_not_held`.
+    /// `nxs factory show`. A role session whose ad-hoc space holds pm's copies reads the newest
+    /// copy of `target`, as `nxs prime` does, and finds no earlier version. Any other database
+    /// that is no member of the factory space fails with `factory_space_not_held`.
     pub async fn factory_part(&self, target: &str, at: Option<&str>) -> Result<Shown, Error> {
         Ok(read::part(&self.opened, target, at).await?)
     }

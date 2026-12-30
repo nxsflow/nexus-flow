@@ -180,13 +180,13 @@ fn factory_show_in_a_role_session_reads_the_newest_copy_and_reports_a_missing_on
 
     let shown = space.ok(Some(&coder), &["factory", "show", "factory"]);
     let md = space.read(Some(&coder), &["factory", "show", "factory", "--md"]);
-    let missing: serde_json::Value =
-        serde_json::from_str(&space.read(Some(&coder), &["factory", "show", "config"])).unwrap();
-    let earlier: serde_json::Value = serde_json::from_str(&space.read(
-        Some(&coder),
-        &["factory", "show", "factory", "--at", "f-old"],
-    ))
-    .unwrap();
+    let failed = |args: &[&str]| -> serde_json::Value {
+        let out = space.output(Some(&coder), args);
+        assert_ne!(out.status.code(), Some(0), "{args:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let missing = failed(&["factory", "show", "config"]);
+    let earlier = failed(&["factory", "show", "factory", "--at", "f-old"]);
 
     assert_eq!(shown["source"], "ad_hoc_copy", "{shown}");
     assert_eq!(shown["version"], "f-new", "{shown}");

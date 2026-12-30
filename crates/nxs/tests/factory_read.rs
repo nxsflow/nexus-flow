@@ -97,6 +97,7 @@ fn show_prints_a_text_as_it_stands_or_at_an_earlier_version() {
         json!({
             "target": "config",
             "version": TWO,
+            "source": "factory_space",
             "current": true,
             "markdown": "# Config\n\nTwo.\n",
         })
