@@ -38,6 +38,9 @@ pub struct Invited {
     pub invitation: String,
     /// The account's fingerprint, as `nxs member add --fingerprint` takes it.
     pub fingerprint: String,
+    /// The same fingerprint as its 32 words, in order, for a person to compare with the device
+    /// that scans the invitation (NXS-685).
+    pub words: Vec<String>,
 }
 
 /// Why [`caught_up`] did not finish.
@@ -259,8 +262,14 @@ pub async fn open_browser(name: &str, relay: TokenRelay) -> Result<Opened, InitE
 /// The invitation of `opened`'s member and its account's fingerprint.
 pub async fn invitation(opened: &Opened) -> Invited {
     let invitation = opened.db().invitation().await;
+    let fingerprint = invitation.fingerprint();
     Invited {
-        fingerprint: invitation.fingerprint().to_string(),
+        words: fingerprint
+            .words()
+            .iter()
+            .map(|w| (*w).to_owned())
+            .collect(),
+        fingerprint: fingerprint.to_string(),
         invitation: invitation.to_string(),
     }
 }

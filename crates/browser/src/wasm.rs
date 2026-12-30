@@ -6,7 +6,8 @@
 //! openPersistent(name: string): Promise<BrowserEngine>
 //! openForPairing(name: string): Promise<BrowserEngine>
 //! exists(name: string): Promise<DatabaseKind | null>
-//! engine.invitation(): { invitation: string; fingerprint: string }
+//! invitationFingerprint(invitation: string): Promise<{ fingerprint: string; words: string[] }>
+//! engine.invitation(): { invitation: string; fingerprint: string; words: string[] }
 //! engine.identity(): Promise<string | null>
 //! engine.recoveryCode(): Promise<RecoveryCode | null>
 //! engine.waitForPairing({ identity, relayUrl, relayToken }): Promise<PairingWait>
@@ -225,9 +226,9 @@ use crate::{
     board_entry_of, board_for_ticket_of, board_of, board_refusal, board_write, changed,
     database_kind, decision, decisions, factory_accept, factory_decline, factory_edit,
     factory_history, factory_part, factory_parts, factory_proposal, factory_proposals, failure,
-    goal, goals, other, read_of, relay_url, replaced_at_open, repositories_of, request_of,
-    request_write, requests_of, snapshot, spaces, Board, BoardQuery, BoardWrite, DecisionsFilter,
-    Failure, Held, RequestQuery, RequestWrite, Snapshot, Turns,
+    goal, goals, invitation_fingerprint, other, read_of, relay_url, replaced_at_open,
+    repositories_of, request_of, request_write, requests_of, snapshot, spaces, Board, BoardQuery,
+    BoardWrite, DecisionsFilter, Failure, Held, RequestQuery, RequestWrite, Snapshot, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -1118,6 +1119,21 @@ pub fn exists(name: String) -> Promise {
     })
 }
 
+/// The fingerprint of a scanned invitation (NXS-685), `{ fingerprint, words }`: the same text and
+/// the same 32 words as `engine.invitation()` gives on the device that shows the invitation, for
+/// the person to compare on both screens. NoCentralDB computes it; it needs no open database. A
+/// text that is no invitation rejects with `invalid`.
+#[wasm_bindgen(
+    js_name = invitationFingerprint,
+    unchecked_return_type = "Promise<{ fingerprint: string; words: string[] }>"
+)]
+pub fn invitation_fingerprint_js(invitation: String) -> Promise {
+    future_to_promise(async move {
+        let read = invitation_fingerprint(&invitation).map_err(rejected)?;
+        Ok(js(&read))
+    })
+}
+
 fn field(options: &JsValue, name: &str) -> Result<JsValue, JsValue> {
     Reflect::get(options, &JsValue::from_str(name))
         .map_err(|_| rejected(other(&format!("the options need {name}"))))
@@ -1259,17 +1275,24 @@ fn space_id(text: Option<String>) -> Result<SpaceId, JsValue> {
 
 #[wasm_bindgen]
 impl BrowserEngine {
-    /// `{ invitation, fingerprint }`, for `nxs member add <invitation> --role app --fingerprint
-    /// <fingerprint>` on the person's device.
+    /// `{ invitation, fingerprint, words }`, for `nxs member add <invitation> --role app
+    /// --fingerprint <fingerprint>` on the person's device; `words` is the same fingerprint as its
+    /// 32 words, which `invitationFingerprint` gives on the device that scans the invitation
+    /// (NXS-685).
+    #[wasm_bindgen(
+        unchecked_return_type = "{ invitation: string; fingerprint: string; words: string[] }"
+    )]
     pub fn invitation(&self) -> JsValue {
         #[derive(Serialize)]
         struct Shown<'a> {
             invitation: &'a str,
             fingerprint: &'a str,
+            words: &'a [String],
         }
         js(&Shown {
             invitation: &self.inner.invited.invitation,
             fingerprint: &self.inner.invited.fingerprint,
+            words: &self.inner.invited.words,
         })
     }
 

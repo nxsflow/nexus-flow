@@ -33,7 +33,9 @@ use crate::token_relay::TokenRelay;
 mod fingerprint;
 mod words;
 
-pub use fingerprint::{fingerprint_words, fingerprint_words_match};
+pub use fingerprint::{
+    fingerprint_words, fingerprint_words_match, invitation_fingerprint, InvitationFingerprint,
+};
 
 pub use words::{
     accept, add_session, follow, open_requests, request_pairing, Following, Incoming, Requested,
