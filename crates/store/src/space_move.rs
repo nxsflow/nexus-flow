@@ -8,7 +8,9 @@
 //!   connect URL) or one holds more (`own=kept`). A space is fresh when the device is its only
 //!   member, no relay can have confirmed a change of it, and it holds only what `nxs init` wrote:
 //!   its kind marker, the device's own `owner` record, its origin and the record of its factory
-//!   space; the factory space `nxs init` created with it must be as fresh (RFC 0013). The connect page and `nxs` both go by
+//!   space; the factory space `nxs init` created with it must be as fresh (RFC 0013), holding
+//!   at most the shipped defaults init installed, each with its change of source
+//!   `shipped-default`. The connect page and `nxs` both go by
 //!   it, and `nxs` asks it again before it moves anything.
 //! - [`move_into_account`] runs once the device was paired beside its old account (`device-<n>/`):
 //!   it creates the repository space again under the person's account, as `nxs init` does, with
@@ -136,6 +138,9 @@ fn never_synced(data: &DataDir) -> Result<bool, InitError> {
 /// notes, work and references, a decision's subjects and topics and a status note's items, or
 /// live in the coordination space, as goals and requests do.
 async fn only_init(db: &Db, space: &Space) -> Result<bool, InitError> {
+    // `nxs init` installs the shipped defaults into the factory space: its texts, roles and
+    // changes are init's while every change is of source `shipped-default`.
+    let defaults = only_defaults(db, space).await?;
     for (collection, indexes) in indexes() {
         let held = objects(db, space, &collection, &indexes).await?;
         let allowed = match collection.as_str() {
@@ -143,11 +148,15 @@ async fn only_init(db: &Db, space: &Space) -> Result<bool, InitError> {
             | members::record::COLLECTION
             | origin::COLLECTION
             | factory::record::COLLECTION => 1,
+            factory::guard::CHANGE | factory::text::ROLE if defaults => usize::MAX,
             _ => 0,
         };
         if held > allowed {
             return Ok(false);
         }
+    }
+    if defaults {
+        return Ok(true);
     }
     // A factory text is found by its part alone, one of a fixed few (RFC 0013).
     for part in factory::guard::PARTS {
@@ -160,6 +169,26 @@ async fn only_init(db: &Db, space: &Space) -> Result<bool, InitError> {
         }
     }
     Ok(true)
+}
+
+/// Whether `space` holds at least one factory change and every one is of source
+/// `shipped-default`: what `nxs init`'s install writes, and nothing a person or agent changed.
+async fn only_defaults(db: &Db, space: &Space) -> Result<bool, InitError> {
+    let query = db.index(factory::guard::CHANGE, "byAt")?.take(PAGE);
+    let mut page = space.find(query.clone()).await?;
+    let mut any = false;
+    loop {
+        for object in &page.items {
+            if factory::text::field(object, "source") != "shipped-default" {
+                return Ok(false);
+            }
+            any = true;
+        }
+        match (page.has_more, page.cursor.take()) {
+            (true, Some(cursor)) => page = space.find(query.clone().after(cursor)).await?,
+            _ => return Ok(any),
+        }
+    }
 }
 
 /// How many objects of `collection` in `space` any of its `indexes` finds.

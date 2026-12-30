@@ -61,7 +61,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::genesis;
-use crate::install::factory::{install, Defaults, InstallError, Report};
+use crate::install::factory::{Defaults, InstallError};
+use crate::install::space as space_install;
 use crate::release_notes;
 use nexus_flow_merge_gate::decide::InputError;
 use nexus_flow_merge_gate::rules::GitError;
@@ -1066,15 +1067,29 @@ impl Engine {
         Ok(sync::status(repository, &options.data, options.keys).await?)
     }
 
-    /// Installs the factory's shipped defaults into `factory/` at the root of the repository at
-    /// or above `repository`, and reports each shipped file's state and the factory's paths no
-    /// CODEOWNERS rule covers (RFC 0006, "Installing the shipped defaults"). A missing file gets
-    /// the current default; with `update`, an earlier default is replaced by it. Nothing else is
-    /// written, nothing is deleted or committed. It touches only files: it opens no database, so
-    /// it takes no engine and needs no key store (NXS-300).
-    pub fn factory_install(repository: &Path, update: bool) -> Result<Report, Error> {
-        let root = RepoRoot::find(repository).map_err(Error::Root)?;
-        install(root.path(), &Defaults::embedded(), update).map_err(Error::Install)
+    /// Installs the factory's shipped defaults into the repository's factory space, and the merge
+    /// gate's workflow into `.github/workflows/` of the checkout at or above `repository` when one
+    /// is given, and reports each part's and the workflow's state (RFC 0013, "Installing the
+    /// shipped defaults"). A missing part gets the current default; with `update`, an earlier
+    /// default is replaced by it. A team's text and a retired role are never touched. It writes
+    /// into the factory space, so it runs on a person's device only, and refuses a session with
+    /// `factory_change_needs_a_person`.
+    pub async fn factory_install(
+        &self,
+        repository: Option<&Path>,
+        update: bool,
+    ) -> Result<space_install::Report, Error> {
+        let root = match repository {
+            Some(repository) => Some(RepoRoot::find(repository).map_err(Error::Root)?),
+            None => None,
+        };
+        space_install::install(
+            &self.opened,
+            &Defaults::embedded(),
+            root.as_ref().map(RepoRoot::path),
+            update,
+        )
+        .await
     }
 
     /// The release notes of `version`, or of the installed version without one, from the notes

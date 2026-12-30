@@ -1,4 +1,4 @@
-# The merge gate (RFC 0010, "The workflow"). Copy this file to .github/workflows/merge-gate.yml and
+# The merge gate's workflow. nxs factory install writes it to .github/workflows/merge-gate.yml;
 # require the status check `merge-gate`, from GitHub Actions, in a ruleset on the base branch.
 #
 # It decides; it does not judge. pm posts the verdict as a comment; this workflow reads it, with

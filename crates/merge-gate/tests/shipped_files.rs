@@ -265,7 +265,8 @@ fn the_schema_rejects_a_decision_without_a_plain_path() {
 fn the_prompt_asks_for_what_the_rfc_names() {
     let prompt = read("prompt.md");
     for words in [
-        "verdict.schema.json",
+        // The schema is the factory space's part `merge-gate-schema` (RFC 0013).
+        "merge-gate-schema",
         "nxs merge-gate rules",
         "`unsure`",
         "`decided`",
