@@ -1,8 +1,7 @@
 //! `nxs prime`'s genesis and goals parts read from the files (RFC 0003, "`nxs prime`", "The
 //! genesis", "The goals"; NXS-348; RFC 0013, "`nxs prime`"): the role's `prime` block chooses
-//! each with `full`, `pointer` or `none`, and the goals also with `outline`; a missing key is
-//! `full` for GENESIS and `outline` for the goals, which from the files print the pointer until
-//! outlines exist. In JSON each part is `{mode, source: "files", path, version?, text?}` and
+//! each with `full`, `outline`, `pointer` or `none`; a missing key is `full` for GENESIS and
+//! `outline` for the goals (`prime_budget.rs` holds what an outline prints). In JSON each part is `{mode, source: "files", path, version?, text?}` and
 //! stands after FACTORY and CONFIG and before `tickets`; `full` prints the file's text unchanged,
 //! or `text: null` when the file is missing, which is not an error; `pointer` names the file;
 //! `none` prints no part. In Markdown each part stands under an H1, "# Genesis" or "# Goals". An
@@ -94,8 +93,12 @@ fn full_and_pointer_print_the_parts_after_config_and_none_prints_none() {
     assert_eq!(without["genesis"]["mode"], "full", "the default: {without}");
     assert_eq!(without["genesis"]["text"], GENESIS);
     assert_eq!(
-        without["goals"]["mode"], "pointer",
-        "the default outline points at the file until outlines exist: {without}"
+        without["goals"]["mode"], "outline",
+        "the default: {without}"
+    );
+    assert_eq!(
+        without["goals"]["text"],
+        "- GOALS.md — the owner's goals\n  - G1 · The first goal\n\nRead `factory/GOALS.md` for the full text.\n"
     );
 }
 

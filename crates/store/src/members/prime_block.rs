@@ -9,8 +9,8 @@
 //!
 //! **What it holds.** A YAML mapping; only its key `prime` is read, and a block without `prime`
 //! counts as no block. `prime` is a mapping with the optional keys `factory`, `config`, `genesis`
-//! and `goals` (each `full`, `pointer` or `none`, and `goals` also `outline`; RFC 0013, "`nxs
-//! prime`"), `tickets` (`next` or `own`),
+//! and `goals` (each `full`, `outline`, `pointer` or `none`; RFC 0013, "`nxs prime`"), `budget`
+//! (a whole number of KiB from 16 to 512), `tickets` (`next` or `own`),
 //! `limit` (1 to 100, only with `tickets: next`, 7 when absent) and `topics` (one or more
 //! lowercase tags), and no others. A missing `factory`, `config` or `genesis` is `full`, and a
 //! missing `goals` is `outline`, so a block without them, and no block at all, prints every rule.
@@ -45,7 +45,12 @@ pub struct PrimeBlock {
     pub genesis: Option<PrimeMode>,
     /// How the block's `goals` prints the goals; `None` with `none`, `outline` without the key.
     pub goals: Option<PrimeMode>,
+    /// The block's `budget` in KiB; `None` without it, for [`DEFAULT_BUDGET`].
+    pub budget: Option<u16>,
 }
+
+/// The budget of `nxs prime` in KiB when the block names none (RFC 0013, "The budget").
+pub const DEFAULT_BUDGET: u16 = 64;
 
 impl Default for PrimeBlock {
     /// The block a role without one gets (RFC 0013, "`nxs prime`"): FACTORY, CONFIG and GENESIS
@@ -58,6 +63,7 @@ impl Default for PrimeBlock {
             config: Some(PrimeMode::Full),
             genesis: Some(PrimeMode::Full),
             goals: Some(PrimeMode::Outline),
+            budget: None,
         }
     }
 }
@@ -67,7 +73,8 @@ impl Default for PrimeBlock {
 pub enum PrimeMode {
     /// `full`: the part's text in full.
     Full,
-    /// `outline`: for the goals, the goals in focus, one line each.
+    /// `outline`: a text's headings of levels 1 to 3 with their first sentence; for the goals
+    /// from the spaces, the goals in focus, one line each.
     Outline,
     /// `pointer`: one line naming where the session reads it.
     Pointer,
@@ -194,7 +201,10 @@ fn prime_of(file: &str, prime: &Value) -> Result<PrimeBlock, RoleError> {
     };
     for key in prime.keys() {
         match key.as_str() {
-            Some("factory" | "config" | "genesis" | "goals" | "tickets" | "limit" | "topics") => {}
+            Some(
+                "factory" | "config" | "genesis" | "goals" | "budget" | "tickets" | "limit"
+                | "topics",
+            ) => {}
             Some(key) => {
                 return Err(invalid(
                     file,
@@ -262,37 +272,50 @@ fn prime_of(file: &str, prime: &Value) -> Result<PrimeBlock, RoleError> {
         config: mode_of(file, prime, "config", defaults.config)?,
         genesis: mode_of(file, prime, "genesis", defaults.genesis)?,
         goals: mode_of(file, prime, "goals", defaults.goals)?,
+        budget: match prime.get("budget") {
+            None => None,
+            Some(budget) => Some(budget_of(file, budget)?),
+        },
     })
 }
 
 /// The keys `prime` takes, as the messages name them.
-const KEYS: &str = "factory, config, genesis, goals, tickets, limit and topics";
+const KEYS: &str = "factory, config, genesis, goals, budget, tickets, limit and topics";
+
+/// A `budget`: a whole number of KiB from 16 to 512.
+fn budget_of(file: &str, budget: &Value) -> Result<u16, RoleError> {
+    match budget.as_u64() {
+        Some(n @ 16..=512) => Ok(n as u16),
+        _ => Err(invalid(
+            file,
+            format_args!(
+                "prime.budget is {}, not a whole number of KiB from 16 to 512",
+                shown(budget)
+            ),
+        )),
+    }
+}
 
 /// The mode of `prime`'s `key`, one of the text parts: `None` with `none`, `missing` without the
-/// key. Only `goals` takes `outline`.
+/// key.
 fn mode_of(
     file: &str,
     prime: &serde_yaml::Mapping,
     key: &str,
     missing: Option<PrimeMode>,
 ) -> Result<Option<PrimeMode>, RoleError> {
-    let goals = key == "goals";
     match prime.get(key) {
         None => Ok(missing),
         Some(Value::String(s)) if s == "full" => Ok(Some(PrimeMode::Full)),
-        Some(Value::String(s)) if s == "outline" && goals => Ok(Some(PrimeMode::Outline)),
+        Some(Value::String(s)) if s == "outline" => Ok(Some(PrimeMode::Outline)),
         Some(Value::String(s)) if s == "pointer" => Ok(Some(PrimeMode::Pointer)),
         Some(Value::String(s)) if s == "none" => Ok(None),
-        Some(other) if goals => Err(invalid(
+        Some(other) => Err(invalid(
             file,
             format_args!(
                 "prime.{key} is {}, not full, outline, pointer or none",
                 shown(other)
             ),
-        )),
-        Some(other) => Err(invalid(
-            file,
-            format_args!("prime.{key} is {}, not full, pointer or none", shown(other)),
         )),
     }
 }

@@ -7,6 +7,7 @@ pub mod change;
 pub mod diff;
 pub mod guard;
 pub mod install;
+pub mod outline;
 pub mod prime;
 pub mod proposal;
 pub mod read;

@@ -1,6 +1,7 @@
 //! The text parts of `nxs prime` (RFC 0013, "`nxs prime`"; RFC 0003, "The genesis", "The
 //! goals"): FACTORY, CONFIG, GENESIS and the goals, each as the role's `prime` block chooses it
-//! with `full` or `pointer`, and the goals also with `outline`.
+//! with `full`, `outline` or `pointer`. A text's outline is its headings of levels 1 to 3, each
+//! with the first sentence under it, then a line naming where the full text is.
 //!
 //! In JSON each is `{mode, source, path?, version?, text?}`: `source` is `factory_space`,
 //! `repository_space` (GENESIS before it moves) or `files`; `path` names the file, only for
@@ -8,8 +9,8 @@
 //! or `outline`, is the text as it stands, or `null` when its source holds none, which is not an
 //! error. The goals carry no version: from the spaces they are records, not one text.
 //!
-//! **The goals.** Read from the files, they are `factory/GOALS.md`, and `outline` prints the
-//! pointer until outlines of a text exist (NXS-638 part 2). Read from the spaces, they are the
+//! **The goals.** Read from the files, they are `factory/GOALS.md`, outlined as any text. Read
+//! from the spaces, they are the
 //! goals `nxs goal list` gives: `full` prints each goal in focus with its description and
 //! `reachedWhen`, then every other one as one line; `outline` prints the goals in focus as one
 //! line each.
@@ -22,7 +23,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nexus_flow_facade::{Goal, GoalStatus, PrimeMode, Rule, RuleSource};
+use nexus_flow_facade::{outline, render_outline, Goal, GoalStatus, PrimeMode, Rule, RuleSource};
 use serde::Serialize;
 
 use crate::output::Style;
@@ -33,18 +34,31 @@ const CONFIG: &str = "nexus-flow.toml";
 /// The file the goals are read from, until the switch.
 const GOALS: &str = "factory/GOALS.md";
 
+/// What a part is printed from, kept so the budget can print it in a lower mode.
+#[derive(Debug, Clone)]
+enum Material {
+    /// A text, `None` when its source holds none.
+    Text(Option<String>),
+    /// The goals from the spaces.
+    Goals(Vec<Goal>),
+}
+
 /// A text part.
 #[derive(Debug, Serialize)]
 pub struct FactoryText {
     /// "Factory", "Config", "Genesis" or "Goals"; not in JSON.
     #[serde(skip)]
     heading: &'static str,
-    /// The command that prints the text in full, for the pointer; not in JSON.
+    /// Where the full text is, as a clause: "Read `factory/GENESIS.md`", "Run `nxs factory show
+    /// genesis`"; not in JSON.
     #[serde(skip)]
     command: String,
     /// What the part says when its source holds no text; not in JSON.
     #[serde(skip)]
     absent: String,
+    /// What the part is printed from; not in JSON.
+    #[serde(skip)]
+    material: Material,
     /// `full`, `outline` or `pointer`.
     mode: &'static str,
     /// `factory_space`, `repository_space` or `files`.
@@ -64,63 +78,104 @@ impl FactoryText {
     /// FACTORY, CONFIG or GENESIS, `target` as `nxs factory show` names it, from `rule`.
     pub fn rule(heading: &'static str, target: &str, rule: &Rule, mode: PrimeMode) -> FactoryText {
         let (command, absent) = match (rule.source, rule.path) {
-            (_, Some(path)) => {
-                (format!("Read `{path}`."), format!("`{path}` is not in the working tree."))
-            }
+            (_, Some(path)) => (
+                format!("Read `{path}`"),
+                format!("`{path}` is not in the working tree."),
+            ),
             (RuleSource::RepositorySpace, None) => (
-                "GENESIS is in the repository space until it moves; `genesis: full` in the role's `prime` block prints it.".to_owned(),
+                "GENESIS is in the repository space until it moves; `genesis: full` in the role's `prime` block prints it".to_owned(),
                 "The repository space holds no GENESIS.".to_owned(),
             ),
             (_, None) => (
-                format!("Run `nxs factory show {target}`."),
+                format!("Run `nxs factory show {target}`"),
                 format!("The factory space holds no {target}."),
             ),
         };
-        let full = matches!(mode, PrimeMode::Full);
         FactoryText {
             heading,
             command,
             absent,
-            mode: if full { "full" } else { "pointer" },
+            material: Material::Text(rule.markdown.clone()),
+            mode: "full",
             source: rule.source.as_str(),
             path: rule.path,
             version: rule.version.clone(),
-            text: full.then(|| rule.markdown.clone()),
+            text: None,
         }
+        .in_mode(mode)
     }
 
     /// The goals for the repository `dir` is in, from `factory/GOALS.md`.
     pub fn goals_file(dir: &Path, mode: PrimeMode) -> FactoryText {
-        let full = matches!(mode, PrimeMode::Full);
-        let text = full.then(|| fs::read_to_string(root(dir).join(GOALS)).ok());
         FactoryText {
             heading: "Goals",
-            command: format!("Read `{GOALS}`."),
+            command: format!("Read `{GOALS}`"),
             absent: format!("`{GOALS}` is not in the working tree."),
-            mode: if full { "full" } else { "pointer" },
+            material: Material::Text(fs::read_to_string(root(dir).join(GOALS)).ok()),
+            mode: "full",
             source: RuleSource::Files.as_str(),
             path: Some(GOALS),
             version: None,
-            text,
+            text: None,
         }
+        .in_mode(mode)
     }
 
     /// The goals from the spaces, `goals` as `nxs goal list` gives them.
     pub fn goals_space(goals: &[Goal], mode: PrimeMode) -> FactoryText {
-        let (mode, text) = match mode {
-            PrimeMode::Full => ("full", Some(Some(full_goals(goals)))),
-            PrimeMode::Outline => ("outline", Some(Some(outlined_goals(goals)))),
-            PrimeMode::Pointer => ("pointer", None),
-        };
         FactoryText {
             heading: "Goals",
-            command: "Run `nxs goal list`.".to_owned(),
+            command: "Run `nxs goal list`".to_owned(),
             absent: String::new(),
-            mode,
+            material: Material::Goals(goals.to_vec()),
+            mode: "full",
             source: RuleSource::FactorySpace.as_str(),
             path: None,
             version: None,
-            text,
+            text: None,
+        }
+        .in_mode(mode)
+    }
+
+    /// The part printed in `mode`, from what it is printed from.
+    pub fn in_mode(mut self, mode: PrimeMode) -> FactoryText {
+        let (name, text) = match (&self.material, mode) {
+            (_, PrimeMode::Pointer) => ("pointer", None),
+            (Material::Text(text), PrimeMode::Full) => ("full", Some(text.clone())),
+            (Material::Text(text), PrimeMode::Outline) => (
+                "outline",
+                Some(text.as_deref().map(|text| {
+                    let entries = render_outline(&outline(text));
+                    let gap = if entries.is_empty() { "" } else { "\n" };
+                    format!("{entries}{gap}{} for the full text.\n", self.command)
+                })),
+            ),
+            (Material::Goals(goals), PrimeMode::Full) => ("full", Some(Some(full_goals(goals)))),
+            (Material::Goals(goals), PrimeMode::Outline) => {
+                ("outline", Some(Some(outlined_goals(goals))))
+            }
+        };
+        self.mode = name;
+        self.text = text;
+        self
+    }
+
+    /// The mode it is printed in.
+    pub fn mode(&self) -> PrimeMode {
+        match self.mode {
+            "full" => PrimeMode::Full,
+            "outline" => PrimeMode::Outline,
+            _ => PrimeMode::Pointer,
+        }
+    }
+
+    /// Where the full text is, as the budget's report says it: "`factory/GENESIS.md` holds the
+    /// full text", "`nxs factory show genesis` prints the full text".
+    pub fn full_at(&self) -> String {
+        match (self.path, self.command.strip_prefix("Run ")) {
+            (Some(path), _) => format!("`{path}` holds the full text"),
+            (None, Some(run)) => format!("{run} prints the full text"),
+            (None, None) => self.command.clone(),
         }
     }
 
@@ -129,7 +184,7 @@ impl FactoryText {
         let body = match &self.text {
             Some(Some(text)) => ended(text),
             Some(None) => format!("{}\n", self.absent),
-            None => format!("{}\n", self.command),
+            None => format!("{}.\n", self.command),
         };
         format!("# {}\n\n{body}", self.heading)
     }
@@ -140,7 +195,7 @@ impl FactoryText {
         let body = match &self.text {
             Some(Some(text)) => ended(text),
             Some(None) => line(&self.absent),
-            None => line(&self.command),
+            None => line(&format!("{}.", self.command)),
         };
         format!("{}\n{body}", self.heading)
     }
