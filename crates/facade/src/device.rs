@@ -113,6 +113,15 @@ impl Engine {
         Ok(device_join::write_own_records(&self.opened).await?)
     }
 
+    /// Waits, at most `timeout`, until each open space where this device holds a role holds
+    /// another device of its account (NXS-672): NoCentralDB adds them to a space this device
+    /// created once the account space reached this device, which [`Engine::sync`] does not wait
+    /// for. It waits for one other device in each space, not for all of them. Gives whether one
+    /// came in time. It writes nothing.
+    pub async fn device_wait_for_account_devices(&self, timeout: Duration) -> Result<bool, Error> {
+        Ok(device_join::wait_for_account_devices(&self.opened, timeout).await?)
+    }
+
     /// Writes the records of the other devices of this device's account in the spaces where this
     /// device holds a role and they hold none, with that role: the devices NoCentralDB adds to a
     /// space this device created, such as the repository space it moved into the account (RFC
