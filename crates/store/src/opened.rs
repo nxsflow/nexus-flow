@@ -24,7 +24,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use nocentraldb::{Db, ErrorCode, Space};
+use nocentraldb::{Db, ErrorCode, Space, SpaceModel};
 
 use crate::config::Config;
 use crate::data_dir::DataDir;
@@ -72,6 +72,9 @@ pub struct Opened {
     kinds: Vec<(SpaceId, SpaceKind)>,
     /// What the markers of each held space say of its kind.
     marked: Vec<(SpaceId, Marked)>,
+    /// The coordinations a session's database holds, when there are two or more and its
+    /// checkout's `nexus-flow.toml` names none: none of them is opened (NXS-643).
+    unnamed_coordinations: Vec<SpaceId>,
     checkout: Option<Checkout>,
     /// The hold of the database's write lock its open took, freed when it is closed (NXS-668,
     /// `crate::database_lock`); `None` when the lock is off, or the process opened for reading.
@@ -436,6 +439,49 @@ impl Opened {
 }
 
 impl Opened {
+    /// The coordinations a session's database holds when its checkout's `nexus-flow.toml` names
+    /// none and there are two or more, so none was opened (NXS-643); empty otherwise.
+    pub fn unnamed_coordinations(&self) -> &[SpaceId] {
+        &self.unnamed_coordinations
+    }
+
+    /// pm's session in a checkout whose `nexus-flow.toml` names no coordination, such as one
+    /// committed before the coordination existed (NXS-643): when its database holds exactly one
+    /// coordination space, by the space's markers, that space is opened as the coordination. Its
+    /// membership there came from an admin of that coordination, at pairing or with `nxs member
+    /// add`. Two or more are kept, unopened, for the refusal that names them; none changes nothing.
+    /// A device, and a file that names a coordination, keep what the file says.
+    async fn held_coordination(&mut self) -> Result<(), InitError> {
+        if self.session.is_none() || self.named_as(SpaceKind::Coordination).is_some() {
+            return Ok(());
+        }
+        let mut held = Vec::new();
+        for info in self.db.spaces().list().await? {
+            let id = SpaceId(info.id);
+            let ours = info.model == Some(SpaceModel::Ours) && info.role.is_some();
+            if !ours || self.spaces.iter().any(|(open, _)| *open == id) {
+                continue;
+            }
+            let Some(space) = get(&self.db, id).await? else {
+                continue;
+            };
+            if space_marker::read_held(self, &space).await? == Marked::Kind(SpaceKind::Coordination)
+            {
+                held.push((id, space));
+            }
+        }
+        if held.len() > 1 {
+            self.unnamed_coordinations = held.into_iter().map(|(id, _)| id).collect();
+            return Ok(());
+        }
+        if let Some((id, space)) = held.pop() {
+            self.spaces.push((id, Some(space)));
+            self.kinds.push((id, SpaceKind::Coordination));
+            self.mark().await?;
+        }
+        Ok(())
+    }
+
     /// Reads the markers of every held space.
     async fn mark(&mut self) -> Result<(), InitError> {
         let mut marked = Vec::with_capacity(self.spaces.len());
@@ -533,7 +579,8 @@ async fn on_repository(
         path: root.path().to_path_buf(),
         base: config.base,
     };
-    let opened = open(member, ids, kinds, Some(checkout)).await?;
+    let mut opened = open(member, ids, kinds, Some(checkout)).await?;
+    opened.held_coordination().await?;
     // A copy whose merge stopped is named until the merge completes, and the database does not
     // hold it: nothing reads or writes before `nxs sync` carried the merge on (RFC 0012, "Nothing
     // is lost if it stops").
@@ -562,6 +609,7 @@ pub(crate) fn in_memory(db: Db, token: TokenRelay) -> Opened {
         spaces: Vec::new(),
         kinds: Vec::new(),
         marked: Vec::new(),
+        unnamed_coordinations: Vec::new(),
         checkout: None,
         #[cfg(not(target_arch = "wasm32"))]
         lock: None,
@@ -727,6 +775,7 @@ async fn open(
         spaces,
         kinds,
         marked: Vec::new(),
+        unnamed_coordinations: Vec::new(),
         checkout,
         #[cfg(not(target_arch = "wasm32"))]
         lock: None,
