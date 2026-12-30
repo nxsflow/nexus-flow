@@ -995,12 +995,14 @@ impl Engine {
 
     /// The role block of `nxs prime` (RFC 0003, "`nxs prime`"): run as a session, the role its
     /// role record in its ad-hoc space gives it, where it is a reader, never the copy in the
-    /// repository space (NXS-342), the role file `factory/roles/<role>.md`, the
-    /// ticket the record names and that ticket's key when the local copy holds it. The record is
-    /// the only source. `None`, not an error, for the device's member, a session without such a
-    /// record and a record without a role. With a role, it reads the role file's `prime` block in the
-    /// working tree: `prime` when it is valid, `role_file_error` when the file is missing or the
-    /// block invalid. It reads the local copy and that one file only.
+    /// repository space (NXS-342), the ticket the record names and that ticket's key when the
+    /// local copy holds it. The record is the only source of the role and the ticket. `None`, not
+    /// an error, for the device's member, a session without such a record and a record without a
+    /// role. With a role, it reads the role's text where `nxs prime` reads the rules (RFC 0013,
+    /// "`nxs prime`"): the factory space's role when this member holds that space and it holds a
+    /// FACTORY, else the role file `factory/roles/<role>.md` in the working tree. Its `prime`
+    /// block is `prime` when it is valid, and `role_error` when the role is missing or the block
+    /// invalid. It reads the local copy and at most that one file.
     pub async fn session_role(&self) -> Result<Option<SessionRole>, Error> {
         Ok(members::session_role(&self.opened).await?)
     }

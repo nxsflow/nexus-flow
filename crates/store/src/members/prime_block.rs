@@ -8,13 +8,15 @@
 //! line that is exactly `---`. A file whose first line is anything else has no block.
 //!
 //! **What it holds.** A YAML mapping; only its key `prime` is read, and a block without `prime`
-//! counts as no block. `prime` is a mapping with the optional keys `genesis` and `goals` (each
-//! `full`, `pointer` or `none`, where `none` is as if the key were absent), `tickets` (`next` or `own`),
+//! counts as no block. `prime` is a mapping with the optional keys `factory`, `config`, `genesis`
+//! and `goals` (each `full`, `pointer` or `none`, and `goals` also `outline`; RFC 0013, "`nxs
+//! prime`"), `tickets` (`next` or `own`),
 //! `limit` (1 to 100, only with `tickets: next`, 7 when absent) and `topics` (one or more
-//! lowercase tags), and no others.
+//! lowercase tags), and no others. A missing `factory`, `config` or `genesis` is `full`, and a
+//! missing `goals` is `outline`, so a block without them, and no block at all, prints every rule.
 //!
 //! **An invalid block.** Anything else, and a role file missing from the working tree, is a
-//! [`RoleFileError`]: `nxs prime` then prints as with no block and reports the error.
+//! [`RoleError`]: `nxs prime` then prints as with no block and reports the error.
 
 use std::fmt;
 use std::fs;
@@ -29,16 +31,35 @@ use crate::decisions::is_topic;
 pub const DEFAULT_LIMIT: u8 = 7;
 
 /// A valid `prime` block.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrimeBlock {
     /// The tickets part the block chooses; `None` without `tickets`.
     pub tickets: Option<PrimeTickets>,
     /// The block's `topics`, as written; empty without `topics`.
     pub topics: Vec<String>,
-    /// How the block's `genesis` prints `factory/GENESIS.md`; `None` with `none` or without it.
+    /// How the block's `factory` prints FACTORY; `None` with `none`, `full` without the key.
+    pub factory: Option<PrimeMode>,
+    /// How the block's `config` prints CONFIG; `None` with `none`, `full` without the key.
+    pub config: Option<PrimeMode>,
+    /// How the block's `genesis` prints GENESIS; `None` with `none`, `full` without the key.
     pub genesis: Option<PrimeMode>,
-    /// How the block's `goals` prints the goals in focus; `None` with `none` or without it.
+    /// How the block's `goals` prints the goals; `None` with `none`, `outline` without the key.
     pub goals: Option<PrimeMode>,
+}
+
+impl Default for PrimeBlock {
+    /// The block a role without one gets (RFC 0013, "`nxs prime`"): FACTORY, CONFIG and GENESIS
+    /// in full, the goals as an outline, no tickets and every topic.
+    fn default() -> Self {
+        PrimeBlock {
+            tickets: None,
+            topics: Vec::new(),
+            factory: Some(PrimeMode::Full),
+            config: Some(PrimeMode::Full),
+            genesis: Some(PrimeMode::Full),
+            goals: Some(PrimeMode::Outline),
+        }
+    }
 }
 
 /// How a `prime` block's `genesis` or `goals` prints its part.
@@ -46,6 +67,8 @@ pub struct PrimeBlock {
 pub enum PrimeMode {
     /// `full`: the part's text in full.
     Full,
+    /// `outline`: for the goals, the goals in focus, one line each.
+    Outline,
     /// `pointer`: one line naming where the session reads it.
     Pointer,
 }
@@ -62,35 +85,36 @@ pub enum PrimeTickets {
     Own,
 }
 
-/// Why a role file gave no `prime` block: `role_file_error` in `nxs prime`.
+/// Why a role file gave no `prime` block: `role_error` in `nxs prime`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoleFileError {
+pub struct RoleError {
     /// What went wrong.
-    pub code: RoleFileErrorCode,
+    pub code: RoleErrorCode,
     /// A message that names the file and, for a bad block, the key and what is wrong with it.
     pub message: String,
 }
 
-/// The code of a [`RoleFileError`].
+/// The code of a [`RoleError`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RoleFileErrorCode {
-    /// The role file is missing from the working tree: `role_file_missing`.
-    RoleFileMissing,
+pub enum RoleErrorCode {
+    /// The role is missing: no role file in the working tree, or no role record in the factory
+    /// space: `role_missing`.
+    RoleMissing,
     /// The file's `prime` block is invalid: `invalid_prime_block`.
     InvalidPrimeBlock,
 }
 
-impl RoleFileErrorCode {
+impl RoleErrorCode {
     /// The code as `nxs prime` prints it.
     pub fn as_str(self) -> &'static str {
         match self {
-            RoleFileErrorCode::RoleFileMissing => "role_file_missing",
-            RoleFileErrorCode::InvalidPrimeBlock => "invalid_prime_block",
+            RoleErrorCode::RoleMissing => "role_missing",
+            RoleErrorCode::InvalidPrimeBlock => "invalid_prime_block",
         }
     }
 }
 
-impl fmt::Display for RoleFileErrorCode {
+impl fmt::Display for RoleErrorCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
@@ -98,11 +122,11 @@ impl fmt::Display for RoleFileErrorCode {
 
 /// The `prime` block of the role file `role_file` (such as `factory/roles/coder.md`) under the
 /// repository's root `root`: `None` when the file has no block or its block has no `prime`.
-pub fn read(root: &Path, role_file: &str) -> Result<Option<PrimeBlock>, RoleFileError> {
+pub fn read(root: &Path, role_file: &str) -> Result<Option<PrimeBlock>, RoleError> {
     match fs::read_to_string(root.join(role_file)) {
         Ok(text) => parse(role_file, &text),
-        Err(e) if e.kind() == ErrorKind::NotFound => Err(RoleFileError {
-            code: RoleFileErrorCode::RoleFileMissing,
+        Err(e) if e.kind() == ErrorKind::NotFound => Err(RoleError {
+            code: RoleErrorCode::RoleMissing,
             message: format!("the role file {role_file} is missing from the working tree"),
         }),
         Err(e) => Err(invalid(role_file, format_args!("cannot be read: {e}"))),
@@ -110,7 +134,7 @@ pub fn read(root: &Path, role_file: &str) -> Result<Option<PrimeBlock>, RoleFile
 }
 
 /// The `prime` block of a role file's text; `file` names the file in the messages.
-pub fn parse(file: &str, text: &str) -> Result<Option<PrimeBlock>, RoleFileError> {
+pub fn parse(file: &str, text: &str) -> Result<Option<PrimeBlock>, RoleError> {
     let Some(front) = front_matter(text) else {
         return Ok(None);
     };
@@ -161,7 +185,7 @@ fn front_matter(text: &str) -> Option<Option<String>> {
 }
 
 /// The block `prime` holds, after every check.
-fn prime_of(file: &str, prime: &Value) -> Result<PrimeBlock, RoleFileError> {
+fn prime_of(file: &str, prime: &Value) -> Result<PrimeBlock, RoleError> {
     let Value::Mapping(prime) = prime else {
         return Err(invalid(
             file,
@@ -170,7 +194,7 @@ fn prime_of(file: &str, prime: &Value) -> Result<PrimeBlock, RoleFileError> {
     };
     for key in prime.keys() {
         match key.as_str() {
-            Some("genesis" | "goals" | "tickets" | "limit" | "topics") => {}
+            Some("factory" | "config" | "genesis" | "goals" | "tickets" | "limit" | "topics") => {}
             Some(key) => {
                 return Err(invalid(
                     file,
@@ -230,30 +254,42 @@ fn prime_of(file: &str, prime: &Value) -> Result<PrimeBlock, RoleFileError> {
         None => Vec::new(),
         Some(topics) => topics_of(file, topics)?,
     };
-    let genesis = mode_of(file, prime, "genesis")?;
-    let goals = mode_of(file, prime, "goals")?;
+    let defaults = PrimeBlock::default();
     Ok(PrimeBlock {
         tickets,
         topics,
-        genesis,
-        goals,
+        factory: mode_of(file, prime, "factory", defaults.factory)?,
+        config: mode_of(file, prime, "config", defaults.config)?,
+        genesis: mode_of(file, prime, "genesis", defaults.genesis)?,
+        goals: mode_of(file, prime, "goals", defaults.goals)?,
     })
 }
 
 /// The keys `prime` takes, as the messages name them.
-const KEYS: &str = "genesis, goals, tickets, limit and topics";
+const KEYS: &str = "factory, config, genesis, goals, tickets, limit and topics";
 
-/// The mode of `prime`'s `key`, `genesis` or `goals`: `None` with `none` or without the key.
+/// The mode of `prime`'s `key`, one of the text parts: `None` with `none`, `missing` without the
+/// key. Only `goals` takes `outline`.
 fn mode_of(
     file: &str,
     prime: &serde_yaml::Mapping,
     key: &str,
-) -> Result<Option<PrimeMode>, RoleFileError> {
+    missing: Option<PrimeMode>,
+) -> Result<Option<PrimeMode>, RoleError> {
+    let goals = key == "goals";
     match prime.get(key) {
-        None => Ok(None),
+        None => Ok(missing),
         Some(Value::String(s)) if s == "full" => Ok(Some(PrimeMode::Full)),
+        Some(Value::String(s)) if s == "outline" && goals => Ok(Some(PrimeMode::Outline)),
         Some(Value::String(s)) if s == "pointer" => Ok(Some(PrimeMode::Pointer)),
         Some(Value::String(s)) if s == "none" => Ok(None),
+        Some(other) if goals => Err(invalid(
+            file,
+            format_args!(
+                "prime.{key} is {}, not full, outline, pointer or none",
+                shown(other)
+            ),
+        )),
         Some(other) => Err(invalid(
             file,
             format_args!("prime.{key} is {}, not full, pointer or none", shown(other)),
@@ -269,7 +305,7 @@ enum Tickets {
 }
 
 /// A `limit`: a whole number from 1 to 100.
-fn limit_of(file: &str, limit: &Value) -> Result<u8, RoleFileError> {
+fn limit_of(file: &str, limit: &Value) -> Result<u8, RoleError> {
     match limit.as_u64() {
         Some(n @ 1..=100) => Ok(n as u8),
         _ => Err(invalid(
@@ -283,7 +319,7 @@ fn limit_of(file: &str, limit: &Value) -> Result<u8, RoleFileError> {
 }
 
 /// `topics`: a list of one or more lowercase tags.
-fn topics_of(file: &str, topics: &Value) -> Result<Vec<String>, RoleFileError> {
+fn topics_of(file: &str, topics: &Value) -> Result<Vec<String>, RoleError> {
     let Value::Sequence(list) = topics else {
         return Err(invalid(
             file,
@@ -311,9 +347,9 @@ fn topics_of(file: &str, topics: &Value) -> Result<Vec<String>, RoleFileError> {
 }
 
 /// An `invalid_prime_block` error for `file`.
-fn invalid(file: &str, what: fmt::Arguments<'_>) -> RoleFileError {
-    RoleFileError {
-        code: RoleFileErrorCode::InvalidPrimeBlock,
+fn invalid(file: &str, what: fmt::Arguments<'_>) -> RoleError {
+    RoleError {
+        code: RoleErrorCode::InvalidPrimeBlock,
         message: format!("the prime block of {file} is invalid: {what}"),
     }
 }

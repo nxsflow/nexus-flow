@@ -6,7 +6,7 @@
 use std::fs;
 
 use crate::members::prime_block::{
-    parse, read, PrimeBlock, PrimeMode, PrimeTickets, RoleFileError, RoleFileErrorCode,
+    parse, read, PrimeBlock, PrimeMode, PrimeTickets, RoleError, RoleErrorCode,
 };
 
 const FILE: &str = "factory/roles/coder.md";
@@ -20,13 +20,9 @@ fn ok(text: &str) -> Option<PrimeBlock> {
 }
 
 /// The error of an invalid block, checked to be `invalid_prime_block` and to name the file.
-fn invalid(front: &str) -> RoleFileError {
+fn invalid(front: &str) -> RoleError {
     let error = parse(FILE, &block(front)).expect_err("an invalid block");
-    assert_eq!(
-        error.code,
-        RoleFileErrorCode::InvalidPrimeBlock,
-        "{error:?}"
-    );
+    assert_eq!(error.code, RoleErrorCode::InvalidPrimeBlock, "{error:?}");
     assert!(error.message.contains(FILE), "names the file: {error:?}");
     error
 }
@@ -126,7 +122,7 @@ fn a_block_that_is_not_a_mapping_is_invalid() {
 #[test]
 fn a_block_that_never_ends_is_invalid() {
     let error = parse(FILE, "---\nprime:\n  tickets: own\n").expect_err("no closing ---");
-    assert_eq!(error.code, RoleFileErrorCode::InvalidPrimeBlock);
+    assert_eq!(error.code, RoleErrorCode::InvalidPrimeBlock);
     assert!(error.message.contains(FILE), "{error:?}");
 }
 
@@ -197,7 +193,7 @@ fn a_missing_role_file_is_role_file_missing_and_a_present_one_is_read() {
     let present = read(&root, FILE);
     fs::remove_dir_all(&root).unwrap();
 
-    assert_eq!(missing.code, RoleFileErrorCode::RoleFileMissing);
+    assert_eq!(missing.code, RoleErrorCode::RoleMissing);
     assert!(missing.message.contains(FILE), "{missing:?}");
     assert_eq!(
         present,
@@ -211,12 +207,9 @@ fn a_missing_role_file_is_role_file_missing_and_a_present_one_is_read() {
 
 #[test]
 fn the_codes_print_as_the_rfc_names_them() {
+    assert_eq!(RoleErrorCode::RoleMissing.as_str(), "role_missing");
     assert_eq!(
-        RoleFileErrorCode::RoleFileMissing.as_str(),
-        "role_file_missing"
-    );
-    assert_eq!(
-        RoleFileErrorCode::InvalidPrimeBlock.as_str(),
+        RoleErrorCode::InvalidPrimeBlock.as_str(),
         "invalid_prime_block"
     );
 }
@@ -234,7 +227,7 @@ fn a_block_with_crlf_line_endings_is_read() {
 }
 
 #[test]
-fn genesis_and_goals_take_full_pointer_or_none() {
+fn the_text_parts_take_full_pointer_or_none_and_goals_outline_too() {
     assert_eq!(
         ok(&block(
             "prime:\n  genesis: full\n  goals: pointer\n  tickets: next\n"
@@ -242,28 +235,57 @@ fn genesis_and_goals_take_full_pointer_or_none() {
         Some(PrimeBlock {
             tickets: Some(PrimeTickets::Next { limit: 7 }),
             topics: Vec::new(),
+            factory: Some(PrimeMode::Full),
+            config: Some(PrimeMode::Full),
             genesis: Some(PrimeMode::Full),
             goals: Some(PrimeMode::Pointer),
         })
     );
     assert_eq!(
-        ok(&block("prime:\n  genesis: pointer\n  goals: full\n")),
+        ok(&block(
+            "prime:\n  factory: pointer\n  config: none\n  genesis: pointer\n  goals: outline\n"
+        )),
         Some(PrimeBlock {
+            factory: Some(PrimeMode::Pointer),
+            config: None,
             genesis: Some(PrimeMode::Pointer),
-            goals: Some(PrimeMode::Full),
+            goals: Some(PrimeMode::Outline),
             ..PrimeBlock::default()
         })
     );
     assert_eq!(
         ok(&block("prime:\n  genesis: none\n  goals: none\n")),
-        Some(PrimeBlock::default()),
-        "none prints no part, as no key does"
+        Some(PrimeBlock {
+            genesis: None,
+            goals: None,
+            ..PrimeBlock::default()
+        }),
+        "none prints no part"
     );
 }
 
 #[test]
-fn genesis_or_goals_other_than_full_pointer_or_none_is_invalid() {
-    for key in ["genesis", "goals"] {
+fn a_missing_key_takes_the_default_full_and_the_goals_outline() {
+    let defaults = PrimeBlock::default();
+    assert_eq!(defaults.factory, Some(PrimeMode::Full));
+    assert_eq!(defaults.config, Some(PrimeMode::Full));
+    assert_eq!(defaults.genesis, Some(PrimeMode::Full));
+    assert_eq!(defaults.goals, Some(PrimeMode::Outline));
+    assert_eq!(defaults.tickets, None);
+    assert_eq!(
+        ok(&block("prime:\n  topics: [review]\n")).unwrap().genesis,
+        Some(PrimeMode::Full)
+    );
+}
+
+#[test]
+fn a_text_part_other_than_its_modes_is_invalid() {
+    for key in ["factory", "config", "genesis", "goals"] {
+        let takes = if key == "goals" {
+            "full, outline, pointer or none"
+        } else {
+            "full, pointer or none"
+        };
         for value in ["all", "Full", "true", "7", "[full]", ""] {
             let error = invalid(&format!("prime:\n  {key}: {value}\n"));
             assert!(
@@ -271,11 +293,16 @@ fn genesis_or_goals_other_than_full_pointer_or_none_is_invalid() {
                 "{key}: {value}: {error:?}"
             );
             assert!(
-                error.message.contains("full, pointer or none"),
+                error.message.contains(takes),
                 "says what it takes: {key}: {value}: {error:?}"
             );
         }
     }
+    let error = invalid("prime:\n  genesis: outline\n");
+    assert!(
+        error.message.contains("full, pointer or none"),
+        "only the goals take outline, until outlines of a text exist: {error:?}"
+    );
     let error = invalid("prime:\n  genesis: full\n  goals: everything\n  tickets: own\n");
     assert!(error.message.contains("prime.goals"), "{error:?}");
 }

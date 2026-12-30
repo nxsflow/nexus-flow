@@ -5,6 +5,7 @@
 //! space's factory, such as a coordination's, comes as a method of its own beside these.
 
 use nexus_flow_store::factory::change::{self, Changed, Edit};
+use nexus_flow_store::factory::prime::{self, Rules};
 use nexus_flow_store::factory::proposal::{
     self, NewProposal, Proposal, ProposalDetail, ProposalStatus,
 };
@@ -13,6 +14,13 @@ use nexus_flow_store::factory::read::{self, History, Part, Shown};
 use crate::engine::{Engine, Error};
 
 impl Engine {
+    /// FACTORY, CONFIG and GENESIS as `nxs prime` reads them (RFC 0013, "`nxs prime`"): from the
+    /// repository's factory space when this member holds it and it holds a FACTORY, else from
+    /// the files of the checkout's `factory/` folder, each with its source and version.
+    pub async fn prime_rules(&self) -> Result<Rules, Error> {
+        Ok(prime::rules(&self.opened).await?)
+    }
+
     /// Every part of the repository's factory space that holds a text, with its version, its last
     /// change and the proposal open for it: `nxs factory list`.
     pub async fn factory_parts(&self) -> Result<Vec<Part>, Error> {
