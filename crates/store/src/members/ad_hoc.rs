@@ -31,6 +31,7 @@ pub(super) async fn create(
     ticket: Option<&TicketRef>,
     tag: &Tag,
 ) -> Result<(), MemberError> {
+    opened.writable()?;
     let space = space_marker::create_ad_hoc(opened.db()).await?;
     let options = AddMember {
         role: Role::Reader,
@@ -103,6 +104,7 @@ pub(super) async fn own_record(opened: &Opened) -> Result<Option<Record>, Member
 /// this database's member is an admin: the spaces this member gave it. A space the remove leaves
 /// with no member but this one is deleted ([`delete`]).
 pub(super) async fn remove(opened: &Opened, member: MemberId) -> Result<(), MemberError> {
+    opened.writable()?;
     for space in held(opened).await? {
         let members = space.members().list().await?;
         let admin = members
