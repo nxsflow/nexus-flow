@@ -3,8 +3,13 @@
 //! and GENESIS there once the space holds a FACTORY. Every other reader, and every reader of a
 //! repository whose factory space holds no FACTORY yet, reads the files of the working tree:
 //! `factory/roles/<role>.md`, `factory/FACTORY.md`, `factory/CONFIG.md` and
-//! `factory/GENESIS.md`. A role session is no member of the factory space and reads its files
-//! until it has copies to read (RFC 0013, "How a role session reads its rules"; NXS-639).
+//! `factory/GENESIS.md`.
+//!
+//! A role session is no member of the factory space. It reads the copies pm writes into its
+//! role's ad-hoc space (RFC 0013, "How a role session reads its rules"): once that space holds a
+//! copy of FACTORY, the role, FACTORY, CONFIG and GENESIS are each the newest copy of its target,
+//! and a part without one is missing. Until then it reads its files. A reader takes its rules
+//! from one source, never from two.
 //!
 //! GENESIS moves into the factory space with `nxs factory import`. Until then the factory space
 //! holds none, and a reader of the space reads the repository space's GENESIS (RFC 0004), as
@@ -20,10 +25,12 @@ use std::path::Path;
 
 use nocentraldb::Space;
 
+use super::copy;
 use super::read::{factory as held_factory, ReadError};
 use super::text::{self, file_form, Target};
 use super::version;
 use crate::genesis_text;
+use crate::members::ad_hoc;
 use crate::members::prime_block::{self, PrimeBlock, RoleError, RoleErrorCode};
 use crate::opened::Opened;
 
@@ -36,6 +43,8 @@ pub enum Source {
     RepositorySpace,
     /// The working tree's `factory/` folder: `files`.
     Files,
+    /// The copies pm wrote into a role session's ad-hoc space: `ad_hoc_copy`.
+    AdHocCopy,
 }
 
 impl Source {
@@ -45,6 +54,7 @@ impl Source {
             Source::FactorySpace => "factory_space",
             Source::RepositorySpace => "repository_space",
             Source::Files => "files",
+            Source::AdHocCopy => "ad_hoc_copy",
         }
     }
 }
@@ -64,7 +74,8 @@ pub struct Rule {
 /// FACTORY, CONFIG and GENESIS, and where the rules are read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rules {
-    /// [`Source::FactorySpace`] or [`Source::Files`]: where the role and the goals come from too.
+    /// [`Source::FactorySpace`], [`Source::AdHocCopy`] or [`Source::Files`]: where the role comes
+    /// from too, and the goals from the spaces unless it is the files.
     pub source: Source,
     pub factory: Rule,
     pub config: Rule,
@@ -85,6 +96,14 @@ pub struct RoleText {
 
 /// FACTORY, CONFIG and GENESIS as this member reads them.
 pub async fn rules(opened: &Opened) -> Result<Rules, ReadError> {
+    if let Some(space) = with_copies(opened).await? {
+        return Ok(Rules {
+            source: Source::AdHocCopy,
+            factory: from_copy(opened, &space, "factory").await?,
+            config: from_copy(opened, &space, "config").await?,
+            genesis: from_copy(opened, &space, "genesis").await?,
+        });
+    }
     let Some(space) = with_factory(opened).await? else {
         let root = opened.checkout().map(|c| c.path.clone());
         let file = |path| from_file(root.as_deref(), path);
@@ -122,11 +141,35 @@ pub async fn rules(opened: &Opened) -> Result<Rules, ReadError> {
     })
 }
 
-/// The role `name` as this member reads it: from the factory space when it holds a FACTORY and
-/// this member holds it, else from `factory/roles/<name>.md` in the working tree. A role missing
+/// The role `name` as this member reads it: from its newest copy when this member's ad-hoc space
+/// holds a copy of FACTORY, from the factory space when it holds a FACTORY and this member holds
+/// it, else from `factory/roles/<name>.md` in the working tree. A role missing
 /// from its source is [`RoleErrorCode::RoleMissing`]; without a checkout the files give nothing
 /// and no error.
 pub async fn role(opened: &Opened, name: &str) -> Result<RoleText, ReadError> {
+    if let Some(space) = with_copies(opened).await? {
+        let target = format!("role:{name}");
+        return Ok(match copy::newest(opened.db(), &space, &target).await? {
+            Some(copy) => {
+                let (_, body) = version::split_prime(&copy.body);
+                RoleText {
+                    source: Source::AdHocCopy,
+                    prime: prime_block::parse(&target, &copy.body),
+                    version: Some(copy.version),
+                    body: Some(body),
+                }
+            }
+            None => RoleText {
+                source: Source::AdHocCopy,
+                body: None,
+                version: None,
+                prime: Err(RoleError {
+                    code: RoleErrorCode::RoleMissing,
+                    message: format!("the ad-hoc space holds no copy of the role {name}"),
+                }),
+            },
+        });
+    }
     if let Some(space) = with_factory(opened).await? {
         let found = text::find(opened, &space, &Target::Role(name.to_owned())).await?;
         return Ok(match found {
@@ -201,6 +244,36 @@ pub async fn with_factory(opened: &Opened) -> Result<Option<Space>, ReadError> {
     };
     let factory = text::find(opened, &space, &Target::Part("factory")).await?;
     Ok(factory.map(|_| space))
+}
+
+/// The ad-hoc space of this session's role, when it holds a copy of FACTORY: the rules are read
+/// from the copies there. `None` for a member that is no session, a session without such a space,
+/// and a space that holds no copy of FACTORY yet.
+pub async fn with_copies(opened: &Opened) -> Result<Option<Space>, ReadError> {
+    if opened.session().is_none() {
+        return Ok(None);
+    }
+    let space = ad_hoc::own_space(opened)
+        .await
+        .map_err(|e| ReadError::Database {
+            message: e.to_string(),
+        })?;
+    let Some(space) = space else {
+        return Ok(None);
+    };
+    let factory = copy::newest(opened.db(), &space, "factory").await?;
+    Ok(factory.map(|_| space))
+}
+
+/// The newest copy of `target` in the ad-hoc space `space`.
+async fn from_copy(opened: &Opened, space: &Space, target: &str) -> Result<Rule, ReadError> {
+    let found = copy::newest(opened.db(), space, target).await?;
+    Ok(Rule {
+        source: Source::AdHocCopy,
+        path: None,
+        version: found.as_ref().map(|c| c.version.clone()),
+        markdown: found.map(|c| c.body),
+    })
 }
 
 /// The text of `target` in the factory space `space`.

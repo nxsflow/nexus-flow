@@ -56,6 +56,8 @@ struct Part {
 pub struct Show {
     target: String,
     version: String,
+    /// `factory_space`, or `ad_hoc_copy` for a role session reading pm's copy.
+    source: &'static str,
     /// Whether this is the text as it stands, not an earlier version.
     current: bool,
     markdown: String,
@@ -138,6 +140,7 @@ impl From<FactoryText> for Show {
         Show {
             target: t.target,
             version: t.version,
+            source: t.source.as_str(),
             current: t.current,
             markdown: t.markdown,
         }

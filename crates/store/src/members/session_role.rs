@@ -8,7 +8,8 @@
 //! environment or a file. The device's member, a session without a record, and a session whose
 //! record holds no role (one only `nxs member retag` wrote) have no role block, and read no file.
 //!
-//! With a role block, it reads the role's text where [`prime::role`] reads it: from the factory
+//! With a role block, it reads the role's text where [`prime::role`] reads it: from pm's newest
+//! copy in the session's ad-hoc space once that space holds a copy of FACTORY, from the factory
 //! space for a member that holds it once it holds a FACTORY, else from the role file in the
 //! working tree. A valid `prime` block is `prime`, and a missing role or an invalid block is
 //! `role_error`, with no `prime`. An engine opened without a checkout reads no file.
@@ -31,7 +32,7 @@ pub struct SessionRole {
     /// The key of that ticket, as `nxs ticket show` prints it, read from the local copy; `None`
     /// when the record names no ticket or the local copy does not hold it.
     pub ticket_key: Option<String>,
-    /// Where the role's text was read from: the factory space or the files.
+    /// Where the role's text was read from: the factory space, pm's copies or the files.
     pub role_source: Source,
     /// The role's version, from its `prime` block and its body; `None` when it is missing.
     pub role_version: Option<String>,

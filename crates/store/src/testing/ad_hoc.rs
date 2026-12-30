@@ -107,3 +107,36 @@ pub async fn write_own_role(
         .map(drop)
         .map_err(|e| format!("{:?}: {e}", e.code()))
 }
+
+/// The member `member` (pm, an admin of its sessions' ad-hoc spaces) writes a `factoryCopy` of
+/// `target` into the ad-hoc space `space`, with `version`, `body` and `copied_at`, as pm's
+/// `nxs factory copies --refresh` will (RFC 0013, "How a role session reads its rules"). The
+/// database is opened off the network: the member syncs afterwards.
+pub async fn write_copy(
+    data: &DataDir,
+    member: &SessionId,
+    space: SpaceId,
+    target: &str,
+    version: &str,
+    body: &str,
+    copied_at: &str,
+) {
+    let db = session_db(data, member).await;
+    let space = db.spaces().get(space.0).await.expect("a held space");
+    space
+        .write(|tx| {
+            tx.create(
+                "factoryCopy",
+                [
+                    ("target", Value::from(target)),
+                    ("source", Value::from("the factory space")),
+                    ("version", Value::from(version)),
+                    ("body", Value::from(body)),
+                    ("copiedAt", Value::from(copied_at)),
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("pm writes the copy");
+}

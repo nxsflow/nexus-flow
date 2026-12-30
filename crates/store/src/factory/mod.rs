@@ -4,6 +4,7 @@
 //! the space it belongs to finds it ([`record`]).
 
 pub mod change;
+pub mod copy;
 pub mod diff;
 pub mod guard;
 pub mod install;

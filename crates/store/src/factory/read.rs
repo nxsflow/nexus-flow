@@ -16,8 +16,10 @@ use std::fmt;
 
 use nocentraldb::{Object, Reference, Space, Value};
 
+use super::copy;
 use super::diff;
 use super::guard::{CHANGE, PARTS};
+use super::prime::{self, Source};
 use super::record;
 use super::text::{self, field, Target};
 use super::version;
@@ -58,6 +60,9 @@ pub struct Part {
 pub struct Shown {
     pub target: String,
     pub version: String,
+    /// Where the text was read from: the factory space, or for a role session, pm's copy in its
+    /// ad-hoc space.
+    pub source: Source,
     /// The text as Markdown; a role's with its `prime` block as front matter.
     pub markdown: String,
     /// Whether this is the text as it stands, not an earlier version.
@@ -151,6 +156,30 @@ pub async fn parts_with_retired(opened: &Opened) -> Result<Vec<Part>, ReadError>
 /// The text of `target` as it stands, or at the version `at`, rebuilt from its history.
 pub async fn part(opened: &Opened, target: &str, at: Option<&str>) -> Result<Shown, ReadError> {
     let target = parse(target)?;
+    // A role session reads the copies pm writes into its ad-hoc space, as `nxs prime` does (RFC
+    // 0013, "How a role session reads its rules"). A copy holds no history: an earlier version is
+    // read from the factory space only.
+    if let Some(space) = prime::with_copies(opened).await? {
+        let name = target.to_string();
+        let copy = copy::newest(opened.db(), &space, &name)
+            .await?
+            .ok_or_else(|| ReadError::CopyMissing {
+                target: name.clone(),
+            })?;
+        if let Some(at) = at.filter(|at| **at != copy.version) {
+            return Err(ReadError::VersionMissing {
+                target: name,
+                version: at.to_owned(),
+            });
+        }
+        return Ok(Shown {
+            target: name,
+            version: copy.version,
+            source: Source::AdHocCopy,
+            markdown: copy.body,
+            current: true,
+        });
+    }
     let space = factory(opened).await?;
     let text = current(opened, &space, &target).await?;
     let version = text.version();
@@ -158,6 +187,7 @@ pub async fn part(opened: &Opened, target: &str, at: Option<&str>) -> Result<Sho
         return Ok(Shown {
             target: target.to_string(),
             version,
+            source: Source::FactorySpace,
             markdown: text.markdown,
             current: true,
         });
@@ -192,6 +222,7 @@ pub async fn part(opened: &Opened, target: &str, at: Option<&str>) -> Result<Sho
             return Ok(Shown {
                 target: target.to_string(),
                 version: standing,
+                source: Source::FactorySpace,
                 markdown,
                 current: false,
             });
@@ -337,6 +368,8 @@ pub enum ReadError {
     TargetInvalid { target: String },
     /// The factory space holds no text for the part.
     PartMissing { target: String },
+    /// A role session's ad-hoc space holds copies of the rules, but none of the part.
+    CopyMissing { target: String },
     /// No change of the part is at or from the version.
     VersionMissing { target: String, version: String },
     /// The history does not lead back from the text as it stands: an edit no change records, or a
@@ -354,6 +387,7 @@ impl ReadError {
             ReadError::SpaceNotHeld { .. } => "factory_space_not_held",
             ReadError::TargetInvalid { .. } => "factory_target_invalid",
             ReadError::PartMissing { .. } => "factory_part_missing",
+            ReadError::CopyMissing { .. } => "factory_copy_missing",
             ReadError::VersionMissing { .. } => "factory_version_missing",
             ReadError::HistoryBroken { .. } => "factory_history_broken",
             ReadError::Database { .. } => "io",
@@ -380,6 +414,10 @@ impl fmt::Display for ReadError {
             ReadError::PartMissing { target } => {
                 write!(f, "the factory space holds no text for {target}")
             }
+            ReadError::CopyMissing { target } => write!(
+                f,
+                "the ad-hoc space holds no copy of {target}: pm writes it with `nxs factory copies --refresh`"
+            ),
             ReadError::VersionMissing { target, version } => {
                 write!(f, "no change of {target} is at or from version {version}")
             }
