@@ -258,6 +258,73 @@ fn a_ticket_shows_the_goal_it_serves() {
     );
 }
 
+/// NXS-640: a moved goal names the coordination goal it became, that goal the repository goal it
+/// came from and its contributors, and a ticket that served the repository goal shows the
+/// coordination goal, through `movedFrom`.
+#[test]
+fn a_moved_goal_is_followed_and_the_coordination_goal_names_where_it_came_from() {
+    let mut repo = Repo::new("browser-moved-goals");
+    let own = block_on(repo.engine.goal_add(NewGoal {
+        title: "Ship the beta".to_owned(),
+        ..NewGoal::default()
+    }))
+    .unwrap();
+    let ticket = block_on(repo.engine.ticket_create(NewTicket {
+        title: "Release notes".to_owned(),
+        kind: "feature".to_owned(),
+        description: "Why it exists".to_owned(),
+        ..NewTicket::default()
+    }))
+    .unwrap()
+    .key;
+    block_on(repo.engine.ticket_ref(
+        &ticket,
+        NewReference {
+            kind: "serves".to_owned(),
+            target: own.id.clone(),
+            ..NewReference::default()
+        },
+    ))
+    .unwrap();
+    let moved = block_on(
+        repo.engine
+            .goal_move(&own.id, Some("app"), &["app".to_owned()]),
+    )
+    .unwrap();
+    let (repository, coordination) = (repo.repository, repo.coordination);
+
+    let old = json_of(&block_on(goal(&mut repo.engine, repository, &own.id)).unwrap());
+    let new = json_of(&block_on(goal(&mut repo.engine, coordination, &moved.id)).unwrap());
+    let board = json_of(&block_on(read_of(&mut repo.engine, repository)).unwrap());
+
+    assert_eq!(old["status"], "moved");
+    assert_eq!(
+        old["movedTo"],
+        json!({ "key": moved.key, "title": "Ship the beta" })
+    );
+    assert_eq!(new["contributors"], json!(["app"]));
+    assert_eq!(
+        new["movedFrom"],
+        json!({ "repository": "app", "key": own.key })
+    );
+    let served = board["unassigned"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["key"] == ticket.as_str())
+        .unwrap();
+    assert_eq!(
+        served["goals"],
+        json!([{
+            "key": moved.key,
+            "title": "Ship the beta",
+            "status": "later",
+            "space": "coordination",
+            "movedFrom": { "repository": "app", "key": own.key },
+        }])
+    );
+}
+
 #[test]
 fn the_decisions_are_listed_as_the_index_and_one_is_read_in_full() {
     let mut repo = Repo::new("browser-decisions");

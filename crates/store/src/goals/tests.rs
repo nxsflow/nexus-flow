@@ -163,3 +163,59 @@ fn an_agent_does_not_edit_the_text_of_a_repository_goal_that_is_not_proposed() {
     );
     let _ = fs::remove_dir_all(&base);
 }
+
+/// RFC 0013, "Moving a goal to the coordination": there is no move back. The store refuses any
+/// write that sets `movedTo` on a goal of a coordination space, or `movedFrom` on a goal of a
+/// repository space, with `goal_move_is_one_way`, whoever writes it.
+#[test]
+fn the_store_refuses_a_move_back_with_goal_move_is_one_way() {
+    let base = scratch("goal-move-one-way-write");
+    let device = data_dir(&base.join("data"));
+    let repo = base.join("repo");
+    block_on(init(&repo, &device, keys(&device))).unwrap();
+    let open = || block_on(opened::repository(&repo, &device, keys(&device))).unwrap();
+    let coordination = block_on(requests::create(&mut open(), Some("app")))
+        .unwrap()
+        .coordination;
+    let repository = open().spaces()[0].0;
+    let goal = |space| {
+        block_on(open().write(&space, |w| {
+            w.create(GOALS, [("key", Value::from("zz.1"))]).map(drop)
+        }))
+        .unwrap()
+        .ids[0]
+    };
+    let shared = goal(coordination);
+    let local = goal(repository);
+    let to = nocentraldb::Reference::new(repository.0, local);
+    let from = nocentraldb::Reference::new(coordination.0, shared);
+
+    let back = block_on(open().write(&coordination, |w| {
+        w.update(GOALS, shared, [("movedTo", Value::from(to))])
+    }));
+    let created = block_on(open().write(&coordination, |w| {
+        w.create(
+            GOALS,
+            [("key", Value::from("zz.2")), ("movedTo", Value::from(to))],
+        )
+        .map(drop)
+    }));
+    let from_local = block_on(open().write(&repository, |w| {
+        w.update(GOALS, local, [("movedFrom", Value::from(from))])
+    }));
+    let forward = block_on(open().write(&repository, |w| {
+        w.update(GOALS, local, [("movedTo", Value::from(from))])
+    }));
+
+    for refused in [&back.map(drop), &created.map(drop), &from_local.map(drop)] {
+        assert!(
+            matches!(refused, Err(crate::write::WriteError::GoalMoveIsOneWay(_))),
+            "{refused:?}"
+        );
+    }
+    assert!(
+        forward.is_ok(),
+        "a repository goal takes movedTo: {forward:?}"
+    );
+    let _ = fs::remove_dir_all(&base);
+}
