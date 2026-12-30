@@ -48,7 +48,15 @@ impl Device {
 
     /// Adds a goal titled `title`; returns it as printed.
     fn goal(&self, title: &str) -> Value {
-        self.ok(&["goal", "add", "--title", title])
+        self.ok(&[
+            "goal",
+            "add",
+            "--coordination",
+            "--consumer",
+            "app",
+            "--title",
+            title,
+        ])
     }
 
     fn create(&self, title: &str) -> String {
@@ -137,7 +145,8 @@ fn serves_names_its_problem_with_rfc_0005s_codes() {
     device.coordinate("app");
     let unknown = device.nxs(&["ticket", "ref", &ticket, "--serves", "qq.9"]);
 
-    assert_eq!(kind(&without), "no_coordination_space");
+    // Without a coordination a ticket serves a goal of its repository space, which holds none.
+    assert_eq!(kind(&without), "goal_not_found");
     assert_eq!(kind(&unknown), "goal_not_found");
     let shown = device.ok(&["ticket", "show", &ticket]);
     assert_eq!(shown["references"].as_array().unwrap().len(), 0);

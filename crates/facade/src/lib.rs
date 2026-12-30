@@ -118,8 +118,8 @@ pub use nexus_flow_store::genesis_text::{
     Copied as GenesisCopied, Genesis, GenesisFile, GenesisSpace, GenesisTextError,
 };
 pub use nexus_flow_store::goals::{
-    Goal, GoalDetail, GoalEdit, GoalError, GoalFilter, GoalPlace, GoalStatus, GoalTicket, NewGoal,
-    NotAGoalStatus, StatusChange,
+    FoundGoal, Goal, GoalDetail, GoalEdit, GoalError, GoalFilter, GoalPlace, GoalScope, GoalStatus,
+    GoalTicket, NewGoal, NotAGoalStatus, StatusChange,
 };
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::{SessionFiles, SessionVarError};

@@ -29,6 +29,8 @@ fn goal(opened: &Opened, title: &str, focus: bool) -> Goal {
     block_on(goals::add(
         opened,
         NewGoal {
+            coordination: true,
+            consumer: Some("app".to_owned()),
             title: title.to_owned(),
             focus: focus.then_some(GoalPlace::Last),
             ..NewGoal::default()

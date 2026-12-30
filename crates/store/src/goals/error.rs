@@ -15,6 +15,18 @@ pub enum GoalError {
     NoCoordinationSpace,
     /// The coordination space is named, but the database holds none of it yet.
     NotHeld { space: SpaceId },
+    /// The database holds no repository space, where a goal without `--coordination` goes.
+    NoRepositorySpace,
+    /// A consumer was given for a goal of the repository space; only a coordination goal names
+    /// one (RFC 0013, "Goals").
+    ConsumerNeedsCoordination,
+    /// No repository of the coordination space has the name given as the consumer.
+    ConsumerNotFound { name: String },
+    /// The key names a goal in the repository space and one in the coordination space.
+    AmbiguousGoal {
+        goal: String,
+        goals: Vec<super::FoundGoal>,
+    },
     /// A required field is missing or blank.
     Missing { field: &'static str },
     /// The title holds a line break.
@@ -55,6 +67,31 @@ impl fmt::Display for GoalError {
                 f,
                 "this database holds none of the coordination space {space} yet: sync it with nxs sync, then run the command again"
             ),
+            GoalError::NoRepositorySpace => f.write_str(
+                "this database holds no repository space for the goal: run the command in a checkout of the repository, or add the goal to the coordination space with --coordination --consumer <repository>",
+            ),
+            GoalError::ConsumerNeedsCoordination => f.write_str(
+                "only a goal of the coordination space names a consumer: add --coordination to add the goal there",
+            ),
+            GoalError::ConsumerNotFound { name } => write!(
+                f,
+                "no repository of the coordination space is named {name}: nxs repository list lists them"
+            ),
+            GoalError::AmbiguousGoal { goal, goals } => {
+                let named: Vec<String> = goals
+                    .iter()
+                    .map(|g| format!("{} {:?} in the {} space (id {})", g.key, g.title, g.space.as_str(), g.id))
+                    .collect();
+                write!(
+                    f,
+                    "the key {goal} names {} goals: {}; name one by its id, or add --coordination for the coordination's",
+                    goals.len(),
+                    named.join(" and ")
+                )
+            }
+            GoalError::Missing { field: "consumer" } => f.write_str(
+                "a goal of the coordination space names its consumer: add --consumer <repository>, the repository it serves",
+            ),
             GoalError::Missing { field } => write!(f, "the goal's {field} is missing"),
             GoalError::TitleNotOneLine => f.write_str("the goal's title must be one line"),
             GoalError::NotAnIdentity { text } => write!(
@@ -70,7 +107,7 @@ impl fmt::Display for GoalError {
                 }
             ),
             GoalError::GoalNotFound { goal } => {
-                write!(f, "no goal of the coordination space has the key or id {goal}")
+                write!(f, "no goal has the key or id {goal}")
             }
             GoalError::NotInFocus { goal } => write!(
                 f,

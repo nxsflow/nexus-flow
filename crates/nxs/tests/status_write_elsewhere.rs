@@ -141,7 +141,15 @@ fn a_goal_is_resolved_by_its_key_in_the_coordination_space() {
     let device = Device::new("status-write-elsewhere-goal");
     let created = device.ok(&["space", "create-coordination", "--name", "group"]);
     let coordination = text(&created["coordination"]).to_owned();
-    let goal = device.ok(&["goal", "add", "--title", "Ship it"]);
+    let goal = device.ok(&[
+        "goal",
+        "add",
+        "--coordination",
+        "--consumer",
+        "group",
+        "--title",
+        "Ship it",
+    ]);
     let key = text(&goal["key"]);
 
     let out = device.write(json!({ "kind": "goal", "id": key }));

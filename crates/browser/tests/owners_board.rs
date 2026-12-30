@@ -360,6 +360,8 @@ fn goals_and_goal_read_the_coordination_space_s_goals_with_their_target_date() {
     let coordination = space(&engine, SpaceKind::Coordination);
     let repository = space(&engine, SpaceKind::Repository);
     let added = block_on(engine.goal_add(NewGoal {
+        coordination: true,
+        consumer: Some("app".to_owned()),
         title: "Ship the board".to_owned(),
         reached_when: Some("The owner works from it".to_owned()),
         target_date: Some("2027-01-03".to_owned()),
@@ -367,6 +369,8 @@ fn goals_and_goal_read_the_coordination_space_s_goals_with_their_target_date() {
     }))
     .unwrap();
     let dropped = block_on(engine.goal_add(NewGoal {
+        coordination: true,
+        consumer: Some("app".to_owned()),
         title: "An old plan".to_owned(),
         ..NewGoal::default()
     }))
@@ -408,7 +412,7 @@ fn goals_and_goal_read_the_coordination_space_s_goals_with_their_target_date() {
     assert_eq!(goal["key"], added.key.as_str());
     assert_eq!(goal["targetDate"], "2027-01-03");
     assert_eq!(goal["status"], "later");
-    assert_eq!(goal["consumer"], Value::Null);
+    assert_eq!(goal["consumer"], "app");
     assert_eq!(goal["contributors"], Value::Array(Vec::new()));
 
     let one = block_on(goal_of(&mut engine, coordination, &added.key))

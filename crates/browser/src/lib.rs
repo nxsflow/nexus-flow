@@ -260,8 +260,9 @@ pub async fn read_of(engine: &mut Engine, space: SpaceId) -> Result<Board, Error
     Ok(board)
 }
 
-/// The goals of each coordination space the database holds that `tickets` serve: `(space, goal
-/// id, key, title, status)`. The engine reads from the last of those spaces afterwards.
+/// The goals of each repository or coordination space the database holds that `tickets` serve:
+/// `(space, goal id, key, title, status)`. The engine reads from the last of those spaces
+/// afterwards.
 async fn goals_served(
     engine: &mut Engine,
     tickets: &[Ticket],
@@ -274,14 +275,20 @@ async fn goals_served(
         .collect();
     spaces.sort();
     spaces.dedup();
+    let listed = engine.listed_spaces().await?;
     let mut out = Vec::new();
     for space in spaces {
         let Ok(id) = space.parse::<SpaceId>() else {
             continue;
         };
+        let kind = listed.iter().find(|l| l.space == id).and_then(|l| l.kind);
+        let Some(scope) = goals::goal_scope(kind) else {
+            continue;
+        };
         engine.read_space(id).await?;
         let all = GoalFilter {
             all: true,
+            scope,
             ..GoalFilter::default()
         };
         let Ok(goals) = engine.goals(&all).await else {

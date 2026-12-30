@@ -1,5 +1,6 @@
 //! A goal as `nxs goal show` prints it (RFC 0005, "Public surfaces this RFC brings", JSON
-//! output): the keys of a goal in `nxs goal list`, with `description` after the title, `tickets`
+//! output; RFC 0013, "Goals"): the keys of a goal in `nxs goal list`, `space` and `consumer`
+//! among them, with `description` after the title, `tickets`
 //! as a list instead of a number, each ticket with RFC 0002's `id`, `key`, `title`, `status`,
 //! `ready`, `done` and `on_main`, and `requests`, each as `nxs request list` prints one. `nxs goal
 //! add` prints the goal it added so: nothing serves it yet, so `tickets` is `[]`, or `null`
@@ -19,6 +20,11 @@ pub struct Record {
     id: String,
     key: String,
     title: String,
+    /// `repository` or `coordination`, the space the goal lives in.
+    space: &'static str,
+    /// The repository a coordination goal serves; `null` for a repository goal and for a
+    /// coordination goal that names none.
+    consumer: Option<String>,
     description: Option<String>,
     reached_when: Option<String>,
     target_date: Option<String>,
@@ -106,6 +112,8 @@ impl From<Goal> for Record {
             id: goal.id,
             key: goal.key,
             title: goal.title,
+            space: goal.space.as_str(),
+            consumer: goal.consumer,
             description: goal.description,
             reached_when: goal.reached_when,
             target_date: goal.target_date,
@@ -163,11 +171,13 @@ impl Render for Record {
             None => self.status.to_owned(),
         };
         text.push_str(&format!("- Status: {status}\n"));
+        text.push_str(&format!("- Space: {}\n", self.space));
         let mut line = |name: &str, value: &Option<String>| {
             if let Some(value) = value {
                 text.push_str(&format!("- {name}: {value}\n"));
             }
         };
+        line("Consumer", &self.consumer);
         line("Reached when", &self.reached_when);
         line("Target date", &self.target_date);
         line("Owner", &self.owner);
@@ -186,12 +196,12 @@ impl Render for Record {
         text
     }
 
-    /// One `✓` line naming the write, the goal's fields aligned, and its description; the id,
-    /// the times and who set what only with `-v`.
+    /// One `✓` line naming the write, `add`'s naming the space it wrote to, the goal's fields
+    /// aligned, and its description; the id, the times and who set what only with `-v`.
     fn pretty(&self, style: &Style) -> String {
         let key = &self.key;
         let first = match self.verb {
-            Verb::Add => format!("✓ added goal {key}"),
+            Verb::Add => format!("✓ added goal {key} to the {} space", self.space),
             Verb::Status => format!("✓ set goal {key} to {}", self.status),
             Verb::Edit => format!("✓ edited goal {key}"),
             Verb::Show => format!("goal {key}"),
@@ -206,11 +216,13 @@ impl Render for Record {
         }
         shown.push(("title", self.title.clone()));
         shown.push(("status", status));
+        shown.push(("space", self.space.to_owned()));
         let mut some = |name, value: &Option<String>| {
             if let Some(value) = value {
                 shown.push((name, value.clone()));
             }
         };
+        some("consumer", &self.consumer);
         some("reached when", &self.reached_when);
         some("target date", &self.target_date);
         some("owner", &self.owner);

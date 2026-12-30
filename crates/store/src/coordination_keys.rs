@@ -76,9 +76,10 @@ pub async fn resolve(opened: &Opened, space: &SpaceId, text: &str) -> Result<Key
     Ok(Keyed { collection, id })
 }
 
-/// The key of every goal and request of the open space `space` that holds one, with its creator:
-/// a goal's `createdBy`, a request's `openedBy`. A text that is no key is left out.
-async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Minted>, KeyError> {
+/// The key of every goal of the open space `space` that holds one, with its `createdBy`: the
+/// coordination space's goals, and a repository space's, whose keys share one numbering with its
+/// tickets (RFC 0013, "Goals"). A text that is no key is left out.
+pub(crate) async fn goal_keys(opened: &Opened, space: &SpaceId) -> Result<Vec<Minted>, KeyError> {
     let mut keys = Vec::new();
     for status in GOAL_STATUSES {
         let goals = opened
@@ -88,6 +89,13 @@ async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Minted>, KeyE
             keys.extend(keys::minted(goal, "createdBy")?);
         }
     }
+    Ok(keys)
+}
+
+/// The key of every goal and request of the open space `space` that holds one, with its creator:
+/// a goal's `createdBy`, a request's `openedBy`. A text that is no key is left out.
+async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Minted>, KeyError> {
+    let mut keys = goal_keys(opened, space).await?;
     let repositories = opened
         .find(
             space,

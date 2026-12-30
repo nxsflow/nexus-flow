@@ -713,11 +713,11 @@ export interface FactoryProposal {
 export type GoalStatus = "proposed" | "focus" | "later" | "reached" | "dropped" | "moved";
 
 /**
- * A goal of a space (RFC 0013, "The browser package"), with its target date (RFC 0014). `goals`
- * and `goal` read the goals of a coordination space; a repository space holds none until NXS-640,
- * so they answer `[]` and `null` there. Until goal moves and contributors are stored (NXS-640),
- * `consumer`, `movedTo` and `movedFrom` are always null, `contributors` always `[]`, and `status`
- * is never `"moved"`.
+ * A goal of a space (RFC 0013, "The browser package", "Goals"), with its target date (RFC 0014).
+ * `goals` and `goal` read the space's own goals, of a repository space or a coordination space.
+ * A coordination goal names its `consumer`. Until goal moves and contributors are stored,
+ * `movedTo` and `movedFrom` are always null, `contributors` always `[]`, and `status` is never
+ * `"moved"`.
  */
 export interface Goal {
   key: string;
@@ -733,9 +733,9 @@ export interface Goal {
   statusBy: Person | null;
   statusComment: string | null;
   owner: Person | null;
-  /** In a coordination space: the repository it serves, by name; null until NXS-640. */
+  /** In a coordination space: the repository it serves, by name; null in a repository space and for a coordination goal added before goals named one. */
   consumer: string | null;
-  /** In a coordination space: the contributing repositories, by name; empty until NXS-640. */
+  /** In a coordination space: the contributing repositories, by name; empty until contributors are stored. */
   contributors: string[];
   /** Where a moved goal went; null unless `moved`. Key and title null where the database does not hold it. */
   movedTo: { key: string | null; title: string | null } | null;
@@ -1735,7 +1735,7 @@ impl BrowserEngine {
     }
 
     /// The goals of the space, in focus first (RFC 0013, "The browser package"); empty for a
-    /// space that holds none, a repository space until NXS-640.
+    /// space that holds none.
     #[wasm_bindgen(unchecked_return_type = "Promise<Goal[]>")]
     pub fn goals(&self, space: String) -> Promise {
         let inner = Rc::clone(&self.inner);

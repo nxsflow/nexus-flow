@@ -248,7 +248,7 @@ fn a_person_adds_the_consumer_to_a_coordination_goal_that_has_none() {
     let refused = repo.error(&[
         "goal",
         "edit",
-        local["key"].as_str().unwrap(),
+        local["id"].as_str().unwrap(),
         "--consumer",
         "app",
     ]);
@@ -354,7 +354,16 @@ fn an_existing_coordination_goal_is_named_as_before() {
 #[test]
 fn the_repository_s_goal_keys_share_one_numbering_with_its_tickets() {
     let repo = Repo::device("goal-repo-keys");
-    let ticket = repo.ok(&["ticket", "create", "--title", "Webhook"]);
+    let ticket = repo.ok(&[
+        "ticket",
+        "create",
+        "--title",
+        "Webhook",
+        "--type",
+        "feature",
+        "--description",
+        "Why it exists",
+    ]);
 
     let goal = repo.ok(&["goal", "add", "--title", "Ship the beta"]);
 
@@ -368,7 +377,16 @@ fn the_repository_s_goal_keys_share_one_numbering_with_its_tickets() {
             .unwrap()
     };
     assert_eq!(number(&goal["key"]), number(&ticket["key"]) + 1);
-    let next = repo.ok(&["ticket", "create", "--title", "Refunds"]);
+    let next = repo.ok(&[
+        "ticket",
+        "create",
+        "--title",
+        "Refunds",
+        "--type",
+        "feature",
+        "--description",
+        "Why it exists",
+    ]);
     assert_eq!(number(&next["key"]), number(&goal["key"]) + 1);
 }
 
@@ -386,8 +404,26 @@ fn a_ticket_serves_a_repository_goal_and_ranks_by_it_before_the_coordination_s()
         "One sign-in for the group",
     ]);
     let local = repo.ok(&["goal", "add", "--focus", "--title", "Ship the beta"]);
-    let first = repo.ok(&["ticket", "create", "--title", "Sign-in page"]);
-    let second = repo.ok(&["ticket", "create", "--title", "Release notes"]);
+    let first = repo.ok(&[
+        "ticket",
+        "create",
+        "--title",
+        "Sign-in page",
+        "--type",
+        "feature",
+        "--description",
+        "Why it exists",
+    ]);
+    let second = repo.ok(&[
+        "ticket",
+        "create",
+        "--title",
+        "Release notes",
+        "--type",
+        "feature",
+        "--description",
+        "Why it exists",
+    ]);
     let (first, second) = (
         first["key"].as_str().unwrap().to_owned(),
         second["key"].as_str().unwrap().to_owned(),
@@ -410,7 +446,7 @@ fn a_ticket_serves_a_repository_goal_and_ranks_by_it_before_the_coordination_s()
     let focused = repo.ok(&["ticket", "list", "--focus"]);
     let shown = repo.ok(&["goal", "show", local["id"].as_str().unwrap()]);
 
-    let order: Vec<&str> = focused["items"]
+    let order: Vec<&str> = focused
         .as_array()
         .unwrap()
         .iter()
@@ -418,7 +454,7 @@ fn a_ticket_serves_a_repository_goal_and_ranks_by_it_before_the_coordination_s()
         .collect();
     assert_eq!(order, [second.as_str(), first.as_str()], "{focused}");
     let goal_of = |key: &str| {
-        focused["items"]
+        focused
             .as_array()
             .unwrap()
             .iter()

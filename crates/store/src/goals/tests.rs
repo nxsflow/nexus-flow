@@ -89,6 +89,8 @@ fn tickets_is_none_without_a_repository_space() {
         NewGoal {
             title: "Ship v2".to_owned(),
             focus: Some(GoalPlace::Last),
+            coordination: true,
+            consumer: Some("app".to_owned()),
             ..NewGoal::default()
         },
     ))
@@ -96,7 +98,7 @@ fn tickets_is_none_without_a_repository_space() {
     let alone = block_on(opened::space(space, Some(&repo), &data, keys(&data))).unwrap();
 
     let listed = block_on(list(&alone, &GoalFilter::default())).unwrap();
-    let shown = block_on(show(&alone, &goal.key)).unwrap();
+    let shown = block_on(show(&alone, &goal.key, super::GoalScope::Any)).unwrap();
 
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].tickets, None);

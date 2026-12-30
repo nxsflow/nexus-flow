@@ -505,6 +505,12 @@
     },
     "goalsGoal": {
       "fields": {
+        "consumer": {
+          "rule": 1,
+          "since": 24,
+          "targets": ["requestsRepository"],
+          "type": "ncdb/link"
+        },
         "createdAt": { "rule": 1, "since": 4, "type": "ncdb/string" },
         "createdBy": { "rule": 1, "since": 4, "type": "ncdb/string" },
         "description": { "rule": 1, "since": 4, "type": "ncdb/string" },
@@ -1475,9 +1481,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:2d0fa53af9ea63b6f4debe77e351fd6fe5feb2f83e4e7d78f558de4e892c23f2",
+    "hash": "sha256:a35e2b70c3cededae4985fdf11a2110e2cb486a9057182827829714fc5d1e9b8",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 23
+    "version": 24
   },
   "plugins": {}
 }

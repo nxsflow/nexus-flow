@@ -102,6 +102,8 @@ impl Drop for Repo {
 
 fn titled(title: &str) -> NewGoal {
     NewGoal {
+        coordination: true,
+        consumer: Some("app".to_owned()),
         title: title.to_owned(),
         ..NewGoal::default()
     }
@@ -109,6 +111,8 @@ fn titled(title: &str) -> NewGoal {
 
 fn focus(title: &str, place: GoalPlace) -> NewGoal {
     NewGoal {
+        coordination: true,
+        consumer: Some("app".to_owned()),
         focus: Some(place),
         ..titled(title)
     }
@@ -125,6 +129,8 @@ fn a_device_adds_a_goal_later_with_every_field_it_was_given() {
 
     let goal = repo
         .add(NewGoal {
+            coordination: true,
+            consumer: Some("app".to_owned()),
             title: "Win 20 paying customers for nexflow.it".to_owned(),
             description: Some("Revenue proves the product.".to_owned()),
             reached_when: Some("20 customers pay a monthly plan".to_owned()),
@@ -269,6 +275,8 @@ fn a_blank_title_or_an_owner_that_is_no_identity_is_refused() {
     let two_lines = repo.add(titled("One\nTwo")).unwrap_err();
     let owner = repo
         .add(NewGoal {
+            coordination: true,
+            consumer: Some("app".to_owned()),
             owner: Some("carsten".to_owned()),
             ..titled("Owned")
         })

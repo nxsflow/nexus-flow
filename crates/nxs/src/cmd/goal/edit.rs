@@ -52,6 +52,12 @@ pub struct EditArgs {
     /// Move it right after this goal in focus, by key or object id.
     #[arg(long, value_name = "goal")]
     after: Option<String>,
+    /// The repository a coordination goal serves, by its name in the coordination space.
+    #[arg(long, value_name = "repository")]
+    consumer: Option<String>,
+    /// The goal of the coordination space, when the repository space holds the key too.
+    #[arg(long)]
+    coordination: bool,
 }
 
 pub fn run(
@@ -81,9 +87,11 @@ pub fn run(
         owner: args.owner,
         place,
         target_date: args.target_date,
+        consumer: args.consumer,
     };
     let engine = crate::run_as::engine(dir, options)?;
-    let goal = block_on(engine.goal_edit(&args.goal, edit))?;
+    let goal = super::named(&engine, &args.goal, args.coordination)?;
+    let goal = block_on(engine.goal_edit(&goal, edit))?;
     // Printed as `nxs goal show` prints it, with the tickets that serve the goal.
     let shown = block_on(engine.goal(&goal.id))?;
     Ok(Record::from(shown).by(Verb::Edit))

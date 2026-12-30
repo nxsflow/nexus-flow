@@ -129,7 +129,8 @@ fn check_title(title: &str) -> Result<(), RequestError> {
     Ok(())
 }
 
-/// The object id of the goal `text` names, by key or object id.
+/// The object id of the goal of the coordination space `text` names, by key or object id. A goal
+/// of the repository space is refused: a request serves a coordination goal only.
 async fn goal(
     opened: &Opened,
     group: &Group<'_>,
@@ -140,7 +141,12 @@ async fn goal(
     };
     match coordination_keys::resolve(opened, &group.id, text).await {
         Ok(keyed) if keyed.collection == GOALS => Ok(keyed.id),
-        Ok(_) | Err(KeyError::KeyNotFound { .. }) => Err(not_found()),
+        Ok(_) | Err(KeyError::KeyNotFound { .. }) => {
+            match crate::goals::repository_goal(opened, text).await {
+                Some((key, title)) => Err(RequestError::RepositoryGoal { key, title }),
+                None => Err(not_found()),
+            }
+        }
         Err(e) => Err(e.into()),
     }
 }
