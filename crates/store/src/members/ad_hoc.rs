@@ -82,6 +82,19 @@ pub(super) async fn unused(opened: &Opened) -> Result<Option<Space>, MemberError
 /// The record this database's member has in the first ad-hoc space where it is a reader and has
 /// a record; `None` when it has none.
 pub(super) async fn own_record(opened: &Opened) -> Result<Option<Record>, MemberError> {
+    Ok(own(opened).await?.map(|(_, record)| record))
+}
+
+/// The first ad-hoc space where this database's member is a reader and has a record: the space of
+/// its role, where pm writes its copies of the rules (RFC 0013, "How a role session reads its
+/// rules"); `None` when it has none.
+pub(crate) async fn own_space(opened: &Opened) -> Result<Option<Space>, MemberError> {
+    Ok(own(opened).await?.map(|(space, _)| space))
+}
+
+/// The first ad-hoc space where this database's member is a reader and has a record, with the
+/// record.
+async fn own(opened: &Opened) -> Result<Option<(Space, Record)>, MemberError> {
     for space in held(opened).await? {
         let me = space
             .members()
@@ -93,7 +106,7 @@ pub(super) async fn own_record(opened: &Opened) -> Result<Option<Record>, Member
             continue;
         };
         if let Some(record) = record::read(opened.db(), &space, me.id).await? {
-            return Ok(Some(record));
+            return Ok(Some((space, record)));
         }
     }
     Ok(None)

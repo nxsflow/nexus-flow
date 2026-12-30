@@ -86,6 +86,10 @@ impl FactoryText {
                 "GENESIS is in the repository space until it moves; `genesis: full` in the role's `prime` block prints it".to_owned(),
                 "The repository space holds no GENESIS.".to_owned(),
             ),
+            (RuleSource::AdHocCopy, None) => (
+                format!("Run `nxs factory show {target}`"),
+                format!("The ad-hoc space holds no copy of {target}."),
+            ),
             (_, None) => (
                 format!("Run `nxs factory show {target}`"),
                 format!("The factory space holds no {target}."),
