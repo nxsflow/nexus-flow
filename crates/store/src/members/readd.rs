@@ -77,6 +77,7 @@ pub(super) async fn add(
                 role: target.role.sdk(),
                 fingerprint: confirmed,
             };
+            opened.writable()?;
             target.space.members().add(invitation, options).await?;
         } else if record::read(opened.db(), &target.space, member)
             .await?

@@ -117,8 +117,16 @@ impl Engine {
     /// another device of its account (NXS-672): NoCentralDB adds them to a space this device
     /// created once the account space reached this device, which [`Engine::sync`] does not wait
     /// for. It waits for one other device in each space, not for all of them. Gives whether one
-    /// came in time. It writes nothing.
-    pub async fn device_wait_for_account_devices(&self, timeout: Duration) -> Result<bool, Error> {
+    /// came in time. It writes nothing. The engine lets go of the database's write lock first, as
+    /// a wait on the network holds none (NXS-668, [`write_lock`](crate::write_lock)), and takes no
+    /// write after it: [`Engine::device_write_account_records`] is called on an engine opened
+    /// afresh.
+    pub async fn device_wait_for_account_devices(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<bool, Error> {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.opened.let_go();
         Ok(device_join::wait_for_account_devices(&self.opened, timeout).await?)
     }
 

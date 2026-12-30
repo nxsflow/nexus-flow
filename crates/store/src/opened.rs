@@ -76,6 +76,10 @@ pub struct Opened {
     /// checkout's `nexus-flow.toml` names none: none of them is opened (NXS-643).
     unnamed_coordinations: Vec<SpaceId>,
     checkout: Option<Checkout>,
+    /// The hold of the database's write lock its open took, freed when it is closed (NXS-668,
+    /// `crate::database_lock`); `None` when the lock is off, or the process opened for reading.
+    #[cfg(not(target_arch = "wasm32"))]
+    lock: Option<crate::database_lock::Held>,
 }
 
 impl Opened {
@@ -150,6 +154,39 @@ impl Opened {
     /// The checkout "on main" is read from; `None` when there is none, so "on main" is `null`.
     pub fn checkout(&self) -> Option<&Checkout> {
         self.checkout.as_ref()
+    }
+
+    /// Whether a write on it is refused: the lock is on and this process does not hold it on the
+    /// database, as after an open for reading or once it let go (NXS-668, `crate::database_lock`).
+    pub(crate) fn refuses_writes(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::database_lock::is_enabled()
+                && self
+                    .database()
+                    .is_some_and(|database| !crate::database_lock::holds(&database))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Lets go of the hold of the write lock its open took, as a handle that stays open does
+    /// before it waits (NXS-668); a write on it is refused from then on while the lock is on.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn let_go(&mut self) {
+        self.lock = None;
+    }
+
+    /// The path of its database: the device's, or the session's; `None` in memory.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn database(&self) -> Option<PathBuf> {
+        let data = self.data.as_ref()?;
+        Some(match &self.session {
+            Some(session) => SessionFiles::of(data, session).database,
+            None => data.device(),
+        })
     }
 
     /// The open database, for sync (`crate::sync`).
@@ -292,6 +329,60 @@ impl Opened {
         open(member, ids, self.kinds.clone(), self.checkout.clone()).await
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    /// A second handle of the same member's database, opened now under the database's write lock,
+    /// which the returned hold keeps (NXS-668, `crate::database_lock`): how a handle that stays open to
+    /// sync writes. It syncs through the same relay or token, on the spaces `nexus-flow.toml` names
+    /// now for a repository, so it sees what other processes wrote and created since this handle
+    /// opened; otherwise on the same spaces. `None` for a database the store opened for another
+    /// member or in memory, which cannot be opened again.
+    pub async fn fresh(&self) -> Result<Option<(Opened, crate::database_lock::Held)>, InitError> {
+        let Some(data) = &self.data else {
+            return Ok(None);
+        };
+        let run_as = match (&self.session, &self.keys) {
+            (Some(session), _) => RunAs::Session(session.clone()),
+            (None, Some(keys)) => RunAs::Device(keys.clone()),
+            (None, None) => return Ok(None),
+        };
+        let database = match &run_as {
+            RunAs::Session(session) => SessionFiles::of(data, session).database,
+            RunAs::Device(_) => data.device(),
+        };
+        let held = crate::database_lock::hold(&database)?;
+        let (session, keys) = member_of(&run_as);
+        let token = self.token.as_ref();
+        let (db, relay) = match (&run_as, token) {
+            (RunAs::Device(keys), Some(token)) => (
+                open_device(data, keys.clone(), None, Some(token)).await?,
+                self.relay.clone(),
+            ),
+            _ => open_member_through(data, run_as, Network::Relay, token).await?,
+        };
+        let (ids, kinds) = match &self.checkout {
+            Some(checkout) => {
+                let root = RepoRoot::find(&checkout.path)?;
+                let config = Config::read(&root)?;
+                let kinds = named_kinds(&config, &root)?;
+                (kinds.iter().map(|(id, _)| *id).collect(), kinds)
+            }
+            None => (
+                self.spaces.iter().map(|(id, _)| *id).collect(),
+                self.kinds.clone(),
+            ),
+        };
+        let member = Member {
+            db,
+            data,
+            session,
+            keys,
+            relay,
+        };
+        let mut opened = open(member, ids, kinds, self.checkout.clone()).await?;
+        opened.token = self.token.clone();
+        Ok(Some((opened, held)))
+    }
+
     /// Looks again for the open spaces the database did not hold, which sync may have brought. One
     /// that turns out to be of another model, such as the account space, which a device lists
     /// with no model while it joins it, is closed (NXS-621).
@@ -318,7 +409,7 @@ impl Opened {
     /// A stop-gap for NoCentralDB's NXS-320, which `crate::sync::wait` calls: a database opened
     /// while another handle of the same files syncs can count changes as unconfirmed that the
     /// relay confirmed, until it is opened again. It is removed with NXS-320's fix.
-    pub(crate) async fn reopen(&mut self) -> Result<bool, InitError> {
+    pub async fn reopen(&mut self) -> Result<bool, InitError> {
         let Some(data) = &self.data else {
             return Ok(false);
         };
@@ -520,6 +611,8 @@ pub(crate) fn in_memory(db: Db, token: TokenRelay) -> Opened {
         marked: Vec::new(),
         unnamed_coordinations: Vec::new(),
         checkout: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        lock: None,
     }
 }
 
@@ -684,7 +777,15 @@ async fn open(
         marked: Vec::new(),
         unnamed_coordinations: Vec::new(),
         checkout,
+        #[cfg(not(target_arch = "wasm32"))]
+        lock: None,
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        opened.lock = opened
+            .database()
+            .and_then(|database| crate::database_lock::adopt(&database));
+    }
     opened.mark().await?;
     Ok(opened)
 }

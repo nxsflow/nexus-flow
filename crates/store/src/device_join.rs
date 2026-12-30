@@ -168,6 +168,8 @@ pub async fn request(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<Joining, DeviceJoinError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     let db = open_waiting(dir, data, &data.device(), keys, true).await?;
     Ok(waiting(&db).await)
 }
@@ -182,6 +184,8 @@ pub async fn request_beside(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<Joining, DeviceJoinError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     match request(dir, data, keys.clone()).await {
         Err(DeviceJoinError::InAccount { .. }) => {}
         other => return other,
@@ -215,6 +219,8 @@ pub async fn complete(
     keys: DeviceKeys,
     answer: &str,
 ) -> Result<Joining, DeviceJoinError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     let db = open_waiting(dir, data, &data.device(), keys, false).await?;
     let parsed: PairingAnswer =
         answer
@@ -487,6 +493,8 @@ async fn open_waiting(
         DeviceKeys::KeyStore => options,
         DeviceKeys::File(file) => options.key_file(file),
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::database_lock::before_open(database)?;
     let db = Db::open(options).await.map_err(InitError::from)?;
     if exists && belongs_to_account(&db) {
         return Err(DeviceJoinError::InAccount {

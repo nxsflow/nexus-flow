@@ -232,3 +232,107 @@ fn nxs_request_list_runs_as_the_session_without_a_key_store() {
 
     assert!(requests.contains("Webhook"), "{requests}");
 }
+
+/// NXS-668: a command that writes waits while another process holds the session database's lock,
+/// says so once on stderr, and writes once it is free; a command that reads does not wait.
+#[test]
+fn a_command_that_writes_waits_for_another_process_that_holds_the_lock() {
+    let paired = Paired::new("session-cmd-lock");
+    let lock = paired
+        .base
+        .join("pm-data/sessions")
+        .join(&paired.session)
+        .join("db.lock");
+    let held = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock)
+        .unwrap();
+    held.lock().unwrap();
+
+    let read = paired.run(&["ticket", "list"]);
+    assert_eq!(read.code, Some(0), "{}{}", read.stdout, read.stderr);
+    assert!(!read.stderr.contains("waiting"), "{}", read.stderr);
+
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        held.unlock().unwrap();
+    });
+    let started = std::time::Instant::now();
+    let write = paired.run(&[
+        "ticket",
+        "create",
+        "--type",
+        "chore",
+        "--title",
+        "Written once the lock was free",
+        "--description",
+        "Waited for another process",
+    ]);
+    release.join().unwrap();
+    assert_eq!(write.code, Some(0), "{}{}", write.stdout, write.stderr);
+    assert!(
+        write
+            .stderr
+            .contains("nxs: waiting for another nxs command that writes"),
+        "{}",
+        write.stderr
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_secs(2));
+}
+
+/// NXS-668: every command on the list of commands that open for reading runs without a write,
+/// so none meets the refusal of a write on a database opened for reading.
+#[test]
+fn the_commands_that_open_for_reading_write_nothing() {
+    let paired = Paired::new("session-cmd-reading");
+    let listed = paired.ok(&["ticket", "list"]);
+    let key = listed.to_string();
+    let key = key
+        .split("\"key\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("a ticket key")
+        .to_owned();
+    let k = key.as_str();
+    let commands: &[&[&str]] = &[
+        &["ticket", "list"],
+        &["ticket", "show", k],
+        &["ticket", "branch", k],
+        &["ticket", "history", k],
+        &["ticket", "mentioned-by", k],
+        &["ticket", "next"],
+        &["ticket", "ready"],
+        &["ticket", "blocked"],
+        &["ticket", "deferred"],
+        &["ticket", "closed"],
+        &["ticket", "archived"],
+        &["ticket", "recap"],
+        &["ticket", "search", "pm"],
+        &["goal", "list"],
+        &["decision", "list"],
+        &["status", "draft"],
+        &["status", "list"],
+        &["status", "waiting"],
+        &["member", "list"],
+        &["repository", "list"],
+        &["factory", "list"],
+        &["factory", "proposals"],
+        &["request", "list"],
+        &["needs-owner", "list"],
+        &["prime"],
+        &["sync", "--status"],
+    ];
+    for args in commands {
+        let run = paired.run(args);
+        let both = format!("{}{}", run.stdout, run.stderr);
+        assert!(!both.contains("opened for reading"), "nxs {args:?}: {both}");
+        assert!(
+            !both.contains("waiting for another"),
+            "nxs {args:?}: {both}"
+        );
+        assert_ne!(run.code, Some(101), "nxs {args:?} panicked: {both}");
+        eprintln!("nxs {args:?}: {:?}", run.code);
+    }
+}
