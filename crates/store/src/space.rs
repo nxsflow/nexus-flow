@@ -54,6 +54,10 @@ pub struct InitReport {
     pub space: String,
     /// Whether this call created the space; `false` when the file already named one.
     pub created: bool,
+    /// Whether the device's database holds the space: `false` in a checkout whose
+    /// `nexus-flow.toml` names a space this device never held, which `nxs sync` gets once the
+    /// device is in an account that holds it (NXS-670).
+    pub held: bool,
     /// How the space syncs.
     pub sync: SyncMode,
     /// Whether the root holds a v1 workspace, `.nxs/`, which was left as it was.
@@ -75,9 +79,14 @@ impl InitReport {
                 "created the repository space {} and recorded it in nexus-flow.toml; commit the file",
                 self.space
             ));
-        } else {
+        } else if self.held {
             lines.push(format!(
                 "nexus-flow.toml already names the repository space {}; nothing was created",
+                self.space
+            ));
+        } else {
+            lines.push(format!(
+                "nexus-flow.toml names the repository space {}, which this device does not hold yet; nxs sync gets it once this device is in an account that holds it",
                 self.space
             ));
         }
@@ -130,8 +139,16 @@ pub async fn init(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<InitRe
         Some(_) => SyncMode::Relay,
         None => SyncMode::Island,
     };
-    let (space, created) = match existing {
-        Some(space) => (space, false),
+    let (space, created, held) = match existing {
+        Some(space) => {
+            let held = db
+                .spaces()
+                .list()
+                .await?
+                .iter()
+                .any(|info| info.id.to_string() == space);
+            (space, false, held)
+        }
         None => {
             let space = space_marker::create(&db, SpaceKind::Repository).await?;
             let id = SpaceId(space.id());
@@ -150,12 +167,13 @@ pub async fn init(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<InitRe
                 })?;
             let space = space.id().to_string();
             Config::new(&space).write_new(root.path())?;
-            (space, true)
+            (space, true, true)
         }
     };
     Ok(InitReport {
         space,
         created,
+        held,
         sync,
         v1_workspace: root.path().join(V1_WORKSPACE).symlink_metadata().is_ok(),
         v1_markers: v1_markers::find(root.path()),

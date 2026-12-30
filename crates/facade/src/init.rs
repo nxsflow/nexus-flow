@@ -33,6 +33,10 @@ pub struct Init {
     pub space: String,
     /// Whether this call created the space; `false` when the file already named one.
     pub created: bool,
+    /// Whether this device's database holds the space: `false` in a checkout whose
+    /// `nexus-flow.toml` names a space this device never held, which `nxs sync` gets once the
+    /// device is in an account that holds it (NXS-670).
+    pub held: bool,
     /// How the space syncs.
     pub sync: SyncMode,
     /// Whether the root holds a v1 workspace, `.nxs/`, which was left as it was.
@@ -75,6 +79,7 @@ pub async fn init_with(dir: &Path, options: Options) -> Result<Init, Error> {
     let InitReport {
         space,
         created,
+        held,
         sync,
         v1_workspace,
         v1_markers,
@@ -106,6 +111,7 @@ pub async fn init_with(dir: &Path, options: Options) -> Result<Init, Error> {
     Ok(Init {
         space,
         created,
+        held,
         sync,
         v1_workspace,
         v1_markers,

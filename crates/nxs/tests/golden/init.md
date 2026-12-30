@@ -1,4 +1,4 @@
-- `nexus-flow.toml` already names the repository space `0123456789abcdef0123456789abcdef`; nothing was created
+- `nexus-flow.toml` names the repository space `0123456789abcdef0123456789abcdef`, which this device does not hold yet; `nxs sync` gets it once this device is in an account that holds it
 - no relay is set, so the space stays on this device in island mode; `nxs sync --relay <url>` connects it
 - the account's identity is `{account_identity}`; a relay's allowlist admits the account by it
 - added the line asking for `nxs prime` to `AGENTS.md`; commit it
