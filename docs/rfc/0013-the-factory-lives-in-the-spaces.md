@@ -416,7 +416,7 @@ The browser package gets the reads and writes manufakt.io needs to show and edit
 | `factoryProposal(spaceId, key)` | `FactoryProposal` with `markdown` and `diff` against the current text, or `null` |
 | `goals(spaceId)` | `Goal[]` of that space, repository or coordination: the goals in focus in their order, then the others by status and `statusAt`, as `nxs goal list` |
 | `goal(spaceId, key)` | `Goal`, or `null` |
-| `decisions(spaceId, filter?)` | `DecisionItem[]`, the index as `nxs decision list`, with `decidedBy` and `why` (NXS-680); `filter` is `{ current?, ticket?, topic?, since? }` |
+| `decisions(spaceId, filter?)` | `DecisionItem[]`, the index as `nxs decision list`; `filter` is `{ current?, ticket?, topic?, since? }` |
 | `decision(spaceId, handle)` | `Decision`, one decision in full, or `null` |
 
 ```ts
