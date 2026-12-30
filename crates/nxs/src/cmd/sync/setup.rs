@@ -113,6 +113,9 @@ pub fn run(
     }
     lines.done(&format!("Sync through {}", Menu::endpoint(&stage.name)));
     let own = block_on(Engine::device_own_with(dir, options.clone()))?;
+    // Only a space this device holds moves into the person's account: a committed id of a space
+    // it never held, as after `nxs init` in a clone of the project, is kept (NXS-670).
+    let holds_named = block_on(Engine::device_holds_named_space_with(dir, options.clone()))?;
     // A copy that may merge into a space of the person's account pairs first and is merged then,
     // instead of stopping before leg 2 (RFC 0012, "The order of the setup").
     let may_merge = block_on(Engine::device_may_merge_with(dir, options.clone()))?.is_some();
@@ -152,6 +155,7 @@ pub fn run(
             lines.wait("Waiting for your browser to add this machine to your account");
             let joining = Joins {
                 beside: signed_in.left_behind,
+                holds_named,
                 moved: &mut rehomed,
                 merge: may_merge,
                 fresh: own == Own::Fresh,
@@ -172,7 +176,12 @@ pub fn run(
             // before the browser joins: a new account holds nothing yet that the relay could serve
             // the browser's wait from, and the browser is added to the space when it pairs (RFC
             // 0012, "The space, found or created").
-            if repository_space(dir)?.is_none() {
+            if repository_space(dir)?.is_some() {
+                if let Err(e) = holds_the_named_space(dir, host, options) {
+                    callback.page("Setting up sync did not finish. You can close this tab.");
+                    return Err(e);
+                }
+            } else {
                 match space::find_or_create(dir, host, options, stdin, lines) {
                     Ok(Some((space, written))) => {
                         found = Some(space);
@@ -321,6 +330,9 @@ fn browser_joins(
         let e = super::with_relay_answer(e.into(), token.as_ref());
         return Err(failed(callback, e));
     }
+    // Closed while the browser hands over its invitation, so that the database's write lock is
+    // not held while a person acts (NXS-668); opened again to pair.
+    drop(engine);
     callback.redirect(&run.page(
         stage,
         &[
@@ -338,6 +350,13 @@ fn browser_joins(
             kind: Kind::Validation,
             msg: "the connect page handed over no invitation".to_owned(),
         });
+    };
+    let engine = match super::engine_for(dir, host, options.clone()) {
+        Ok((engine, _)) => engine,
+        Err(e) => {
+            request.failed("nxs could not pair this browser. You can close this tab.");
+            return Err(e);
+        }
     };
     match block_on(engine.device_pair_through_relay(&invitation)) {
         Ok(_) => {
@@ -360,11 +379,12 @@ fn still_fresh(dir: &Path, options: &Options, own: Own) -> Result<bool, CliError
 
 /// How `nxs` joins the person's account: in its own database, or `beside` the account the device
 /// holds, whose fresh repository space then moves into the person's account and is added to
-/// `moved`. A copy that may `merge` is merged into the account's space of its origin instead and
+/// `moved`, when that account `holds_named`, the space `nexus-flow.toml` names. A copy that may `merge` is merged into the account's space of its origin instead and
 /// added to `merged`, or, `fresh`, moves when the account holds none; `cancelled` once the person
 /// left the menu of spaces with Esc.
 struct Joins<'a> {
     beside: bool,
+    holds_named: bool,
     moved: &'a mut Vec<MovedSpace>,
     merge: bool,
     fresh: bool,
@@ -569,7 +589,7 @@ fn joined_records(
     stdin: &mut dyn Read,
     lines: &mut Lines<'_>,
 ) -> Result<(), CliError> {
-    let mut moves = joins.beside;
+    let mut moves = joins.beside && joins.holds_named;
     if joins.beside && joins.merge {
         // The account's spaces are seen only once the device is in the account: they come in
         // before the copy looks for the space to merge into (RFC 0012, "The order of the setup").
@@ -601,17 +621,37 @@ fn joined_records(
             .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
         return Ok(());
     }
+    if !moves {
+        holds_the_named_space(dir, host, options)?;
+    }
     // The spaces the pairing added reach this device with the first sync; its own records are
     // written once it holds them.
     let (mut engine, token) = super::device_engine(dir, host, options.clone())?;
     block_on(engine.sync(Some(connect::WAIT)))
         .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
     drop(engine);
-    let (engine, _) = super::device_engine(dir, host, options.clone())?;
+    let (mut engine, _) = super::device_engine(dir, host, options.clone())?;
     block_on(engine.device_write_own_records())?;
     if moves {
-        // NoCentralDB added the account's other devices to the space created again once the
-        // device synced; their records are written with the device's role (NXS-275).
+        // NoCentralDB adds the account's other devices to the space created again once the
+        // account space, which lists them, reached this device, and the sync above does not wait
+        // for the account space (NXS-672). The setup waits for them, holding no write lock
+        // (NXS-668), but only for a while: their records are a label the next sync writes too
+        // (NXS-647). It waits for one other device of the account, not for all of them: one the
+        // account space brings later gets its record when a device of the account next syncs.
+        lines.wait("Waiting for your account's other devices to join the space");
+        let joined = block_on(engine.device_wait_for_account_devices(host.account_devices_wait()))?;
+        match joined {
+            true => lines.done("Your account's other devices are in the space"),
+            false => lines.note(
+                "Your account's other devices get their role in this space when they next sync",
+            ),
+        }
+        // Their records are written with the device's role (NXS-275), on an engine opened afresh
+        // under the write lock.
+        drop(engine);
+        let (fresh, _) = super::device_engine(dir, host, options.clone())?;
+        engine = fresh;
         block_on(engine.device_write_account_records())?;
         // The space created again has a factory space of its own, still empty: the shipped
         // defaults go into it as `nxs init` installs them, once the account's devices are in
@@ -619,6 +659,36 @@ fn joined_records(
         block_on(engine.factory_install(Some(dir), false))?;
     }
     Ok(())
+}
+
+/// Fails with `conflict` unless the account this device is in holds the space `nexus-flow.toml`
+/// names, once the account's spaces came in: a device in an account without it would wait for it
+/// in vain, and nxs never replaces a committed space id it did not create on this device
+/// (NXS-670).
+fn holds_the_named_space(
+    dir: &Path,
+    host: &Arc<dyn Host>,
+    options: &Options,
+) -> Result<(), CliError> {
+    if block_on(Engine::device_holds_named_space_with(dir, options.clone()))? {
+        return Ok(());
+    }
+    let (mut engine, token) = super::account_engine(host, options)?;
+    block_on(engine.device_catch_up(Some(connect::WAIT)))
+        .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
+    drop(engine);
+    match block_on(Engine::device_holds_named_space_with(dir, options.clone()))? {
+        true => Ok(()),
+        false => Err(not_the_project_s_account()),
+    }
+}
+
+/// A device in an account which does not hold the space `nexus-flow.toml` names (NXS-670).
+fn not_the_project_s_account() -> CliError {
+    CliError {
+        kind: Kind::Conflict,
+        msg: "this device is in your manufakt.io account, but that account does not hold the project's space that nexus-flow.toml names, and nxs kept that space id in nexus-flow.toml: run nxs sign-out, then nxs sync with the account that holds the project's space, or ask someone in the project to share the space with your account".to_owned(),
+    }
 }
 
 /// Signs the device in to `stage` again after its sign-in lapsed: leg 1 alone, without the menu

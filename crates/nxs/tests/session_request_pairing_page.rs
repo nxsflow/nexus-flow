@@ -763,7 +763,149 @@ fn named_coordination(s: &Setup) -> SpaceId {
 #[test]
 fn add_session_with_the_coordination_lets_pm_post_to_the_board_with_no_terminal_step() {
     let _env = env();
-    let s = committed("session-page-add-session-coordination");
+    let s = paired_with_the_coordination("session-page-add-session-coordination");
+
+    ok(&s.session(&["sync", "--timeout", "30"]));
+    let entry = ok(&post(&s));
+    assert_eq!(entry["summary"], "May pm ship it?", "{entry}");
+}
+
+/// NXS-643: pm's session, paired with the coordination, in a checkout whose `nexus-flow.toml` has
+/// no `[space] coordination` line, such as one committed before the coordination existed, uses the
+/// one coordination its database holds and posts to the owner's board (RFC 0013, "The coordination
+/// join lives in the spaces").
+#[test]
+fn a_session_without_the_coordination_line_uses_the_one_coordination_it_holds() {
+    let _env = env();
+    let s = paired_with_the_coordination("session-page-coordination-no-line");
+    ok(&s.session(&["sync", "--timeout", "30"]));
+    without_the_coordination_line(&s);
+
+    let entry = ok(&post(&s));
+    assert_eq!(entry["summary"], "May pm ship it?", "{entry}");
+}
+
+/// NXS-643: a session that holds two coordinations, and a checkout without the line, is refused
+/// with both, and told to name one in `nexus-flow.toml`.
+#[test]
+fn a_session_holding_two_coordinations_without_the_line_is_refused_with_both() {
+    let _env = env();
+    let s = paired_with_the_coordination("session-page-coordination-two");
+    let first = named_coordination(&s);
+    let second = other_coordination(&s, true);
+    ok(&s.session(&["sync", "--timeout", "30"]));
+    without_the_coordination_line(&s);
+
+    let refused = error(&post(&s));
+
+    let msg = refused["msg"].as_str().unwrap();
+    assert!(
+        msg.contains(&first.to_string()) && msg.contains(&second.to_string()),
+        "{refused}"
+    );
+    assert!(msg.contains("[space]"), "{refused}");
+}
+
+/// NXS-643: a session that holds no coordination, in a checkout without the line, is refused as
+/// before: the file names none.
+#[test]
+fn a_session_holding_no_coordination_without_the_line_is_refused_as_before() {
+    let _env = env();
+    let s = paired_with("session-page-coordination-none", false);
+    ok(&s.session(&["sync", "--timeout", "30"]));
+    without_the_coordination_line(&s);
+
+    let refused = error(&post(&s));
+
+    assert!(
+        refused["msg"]
+            .as_str()
+            .unwrap()
+            .contains("names no coordination space"),
+        "{refused}"
+    );
+}
+
+/// NXS-643: a file that names a coordination holds, even where the session holds another one: the
+/// session is refused as not holding the named one.
+#[test]
+fn a_file_that_names_a_coordination_wins_over_the_one_the_session_holds() {
+    let _env = env();
+    let s = paired_with_the_coordination("session-page-coordination-file-wins");
+    let named = other_coordination(&s, false);
+    ok(&s.session(&["sync", "--timeout", "30"]));
+    let file = s.repo.join("nexus-flow.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let held = named_coordination(&s).to_string();
+    std::fs::write(&file, text.replace(&held, &named.to_string())).unwrap();
+
+    let refused = error(&post(&s));
+
+    assert!(
+        refused["msg"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("holds none of the coordination space {named}")),
+        "{refused}"
+    );
+}
+
+/// Takes the `[space] coordination` line out of the checkout's `nexus-flow.toml`.
+fn without_the_coordination_line(s: &Setup) {
+    let file = s.repo.join("nexus-flow.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let without: String = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("coordination"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_ne!(text, without, "the file named the coordination: {text}");
+    std::fs::write(&file, without).unwrap();
+}
+
+/// A second repository of the device, `other`, with a coordination of its own, which the device
+/// adds pm's session to as pm when `add` is set; returns that coordination.
+fn other_coordination(s: &Setup, add: bool) -> SpaceId {
+    let other = s.base.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let in_other = |args: &[&str]| ok(&session_sign_in::run(&s.host, &s.base, &other, None, args));
+    in_other(&["init"]);
+    let created = in_other(&["space", "create-coordination", "--name", "infra"]);
+    if add {
+        let invitation = ok(&s.session(&["session", "invitation"]));
+        let invitation = invitation["invitation"].as_str().unwrap();
+        in_other(&["member", "add", invitation, "--role", "pm"]);
+        in_other(&["sync", "--timeout", "30"]);
+    }
+    created["coordination"].as_str().unwrap().parse().unwrap()
+}
+
+/// pm's session posts an entry to the owner's board.
+fn post(s: &Setup) -> nxs::Outcome {
+    s.session(&[
+        "needs-owner",
+        "post",
+        "--url",
+        "https://example.com/question",
+        "--summary",
+        "May pm ship it?",
+        "--priority",
+        "P2",
+        "--no-goal",
+    ])
+}
+
+/// A committed setup whose device created the coordination `app`, and pm's session paired on the
+/// page and added there with `addSession`'s `coordination` (NXS-659).
+fn paired_with_the_coordination(name: &str) -> Setup {
+    paired_with(name, true)
+}
+
+/// A committed setup whose device created the coordination `app`, and pm's session paired on the
+/// page, added to the coordination too with `addSession`'s `coordination` when `coordination` is
+/// set.
+fn paired_with(name: &str, with_coordination: bool) -> Setup {
+    let s = committed(name);
     s.fake.state.lock().unwrap().hold_take = true;
     ok(&s.device(&["space", "create-coordination", "--name", "app"]));
     let identity = device_identity(&s);
@@ -787,33 +929,19 @@ fn add_session_with_the_coordination_lets_pm_post_to_the_board_with_no_terminal_
             &pending[0],
             typed,
             space,
-            Some(coordination),
+            with_coordination.then_some(coordination),
             "nxs session pm",
         ))
         .unwrap();
-        assert!(
+        assert_eq!(
             added.spaces.contains(&coordination),
-            "the coordination is among the spaces: {:?}",
+            with_coordination,
+            "the coordination is among the spaces when it was named: {:?}",
             added.spaces
         );
     });
     assert_eq!(outcome.code, 0, "{}", common::stdout(&outcome));
     assert_eq!(lines.last().unwrap()["state"], "paired", "{lines:?}");
     drop(device);
-
-    ok(&s.session(&["sync", "--timeout", "30"]));
-    let posted = s.session(&[
-        "needs-owner",
-        "post",
-        "--url",
-        "https://example.com/question",
-        "--summary",
-        "May pm ship it?",
-        "--priority",
-        "P2",
-        "--no-goal",
-    ]);
-
-    let entry = ok(&posted);
-    assert_eq!(entry["summary"], "May pm ship it?", "{entry}");
+    s
 }

@@ -53,6 +53,7 @@ pub async fn create(
         Some(text) => name::check(text)?,
         None => name::from_origin(root.path())?,
     };
+    opened.writable()?;
     let space = SpaceId(
         space_marker::create(opened.db(), SpaceKind::Coordination)
             .await?

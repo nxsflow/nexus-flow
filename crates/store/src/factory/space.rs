@@ -42,6 +42,7 @@ pub(crate) async fn create(opened: &Opened, owner: &SpaceId) -> Result<SpaceId, 
         .map_err(|e| FactoryError(e.to_string()))?
         .and_then(|r| r.role)
         .unwrap_or_else(|| OWNER.to_owned());
+    opened.writable().map_err(|e| FactoryError(e.to_string()))?;
     let factory = space_marker::create(opened.db(), SpaceKind::Factory).await?;
     members::factory::write_created(opened, &factory, &role)
         .await

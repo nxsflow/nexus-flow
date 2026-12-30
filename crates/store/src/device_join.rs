@@ -168,6 +168,8 @@ pub async fn request(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<Joining, DeviceJoinError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     let db = open_waiting(dir, data, &data.device(), keys, true).await?;
     Ok(waiting(&db).await)
 }
@@ -182,6 +184,8 @@ pub async fn request_beside(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<Joining, DeviceJoinError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     match request(dir, data, keys.clone()).await {
         Err(DeviceJoinError::InAccount { .. }) => {}
         other => return other,
@@ -215,6 +219,8 @@ pub async fn complete(
     keys: DeviceKeys,
     answer: &str,
 ) -> Result<Joining, DeviceJoinError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     let db = open_waiting(dir, data, &data.device(), keys, false).await?;
     let parsed: PairingAnswer =
         answer
@@ -441,6 +447,19 @@ pub async fn write_account_records(opened: &Opened) -> Result<usize, DeviceJoinE
     members::own::write_account(opened).await.map_err(database)
 }
 
+/// Waits, at most `timeout`, until each open space where this device holds a role holds another
+/// device of its account, which NoCentralDB adds once the account space reached this device
+/// (NXS-672): the setup's wait before [`write_account_records`]. It waits for one, not for all of
+/// them. Gives whether one came in time.
+pub async fn wait_for_account_devices(
+    opened: &Opened,
+    timeout: std::time::Duration,
+) -> Result<bool, DeviceJoinError> {
+    members::own::wait_for_account(opened, timeout)
+        .await
+        .map_err(database)
+}
+
 /// Opens the device database at `database` in `data` as one waiting to be paired: creating it
 /// when `create` allows and there is none, and refusing one that belongs to an account.
 async fn open_waiting(
@@ -474,6 +493,8 @@ async fn open_waiting(
         DeviceKeys::KeyStore => options,
         DeviceKeys::File(file) => options.key_file(file),
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::database_lock::before_open(database)?;
     let db = Db::open(options).await.map_err(InitError::from)?;
     if exists && belongs_to_account(&db) {
         return Err(DeviceJoinError::InAccount {

@@ -113,6 +113,23 @@ impl Engine {
         Ok(device_join::write_own_records(&self.opened).await?)
     }
 
+    /// Waits, at most `timeout`, until each open space where this device holds a role holds
+    /// another device of its account (NXS-672): NoCentralDB adds them to a space this device
+    /// created once the account space reached this device, which [`Engine::sync`] does not wait
+    /// for. It waits for one other device in each space, not for all of them. Gives whether one
+    /// came in time. It writes nothing. The engine lets go of the database's write lock first, as
+    /// a wait on the network holds none (NXS-668, [`write_lock`](crate::write_lock)), and takes no
+    /// write after it: [`Engine::device_write_account_records`] is called on an engine opened
+    /// afresh.
+    pub async fn device_wait_for_account_devices(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<bool, Error> {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.opened.let_go();
+        Ok(device_join::wait_for_account_devices(&self.opened, timeout).await?)
+    }
+
     /// Writes the records of the other devices of this device's account in the spaces where this
     /// device holds a role and they hold none, with that role: the devices NoCentralDB adds to a
     /// space this device created, such as the repository space it moved into the account (RFC
@@ -143,6 +160,18 @@ impl Engine {
     /// and never creates one.
     pub async fn device_own_with(repository: &Path, options: Options) -> Result<Own, Error> {
         Ok(space_move::own(repository, &options.data, options.keys).await?)
+    }
+
+    /// Whether the account this device's database holds holds the repository space
+    /// `nexus-flow.toml` names, for the repository at or above `repository` (NXS-670): only such a
+    /// space moves into the person's account, and a device that joined an account without it
+    /// cannot sync the checkout. `false` without a database, an account or a `nexus-flow.toml`.
+    /// It opens the database off the network and never creates one.
+    pub async fn device_holds_named_space_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<bool, Error> {
+        Ok(space_move::holds_named(repository, &options.data, options.keys).await?)
     }
 
     /// Creates the repository space of the repository at or above `repository` again under the
