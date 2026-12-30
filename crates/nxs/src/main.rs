@@ -2,11 +2,22 @@
 
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use nexus_flow_facade::Options;
 use nxs::Terminal;
 
+/// How long a command that writes waits for another that writes the same database (NXS-668).
+const WRITE_LOCK_WAIT: Duration = Duration::from_secs(60);
+
 fn main() {
+    nexus_flow_facade::write_lock::enable(WRITE_LOCK_WAIT, |database| {
+        eprintln!(
+            "nxs: waiting for another nxs command that writes {} (at most {}s)",
+            database.display(),
+            WRITE_LOCK_WAIT.as_secs()
+        );
+    });
     let dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let stdout = std::io::stdout().is_terminal();
     let env = |name: &str| std::env::var_os(name);

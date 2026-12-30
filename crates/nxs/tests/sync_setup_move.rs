@@ -90,6 +90,30 @@ fn a_fresh_space_moves_into_the_person_s_account() {
     );
 }
 
+/// A setup whose wait for the account's other devices runs out still ends set up, and says when
+/// they get their role (NXS-672): a wait of zero looks not at all.
+#[test]
+fn a_moved_space_the_other_devices_did_not_reach_in_time_still_ends_set_up() {
+    let (f, _) = first_machine("setup-move-late");
+    let second = f.second_with_init("repo2");
+    *second.host.account_devices_wait.lock().unwrap() = Some(std::time::Duration::ZERO);
+
+    let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
+
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    assert_eq!(json(&out)["setup"]["joined"], "nxs", "{}", stdout(&out));
+    assert!(
+        said.contains(
+            "Your account's other devices get their role in this space when they next sync"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("Space repo2 moved into your account"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_space_with_more_than_init_wrote_stays_and_the_setup_refuses() {
     let (f, _) = first_machine("setup-move-kept");

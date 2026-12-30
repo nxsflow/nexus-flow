@@ -160,6 +160,7 @@ async fn device(opened: &Opened) -> Result<bool, CoordinationError> {
 /// Creates the default: a coordination space with this device as its first admin and `owner`, the
 /// account's other devices' records, its factory space, and the `coordinationDefault` record.
 async fn create(opened: &mut Opened) -> Result<SpaceId, CoordinationError> {
+    opened.writable()?;
     let space = SpaceId(
         space_marker::create(opened.db(), SpaceKind::Coordination)
             .await?
