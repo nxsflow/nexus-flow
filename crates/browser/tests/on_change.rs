@@ -1,10 +1,11 @@
 //! What `onChange(listener)` reports after a sync (RFC 0013, "The browser package", **Changes,
 //! without polling.**), tested natively: the engine keeps a snapshot of each space it read, and
 //! [`changed`] names what differs between the snapshot before a sync and the one after, any of
-//! `tickets`, `goals`, `decisions`, `factory`, `proposals` and `board`. A change in the factory
-//! space is named under the repository space it belongs to; a change of the owner's board under
-//! the coordination space that holds it (NXS-651; RFC 0014, "The browser package"). The first
-//! snapshot of a space names every kind.
+//! `tickets`, `goals`, `decisions`, `factory`, `proposals`, `board` and `requests`. A change in
+//! the factory space is named under the repository space it belongs to; a change of the owner's
+//! board under the coordination space that holds it (NXS-651; RFC 0014, "The browser package"),
+//! and so is a change of a request or its thread (NXS-676; RFC 0009). The first snapshot of a
+//! space names every kind.
 
 use std::fs;
 use std::future::Future;
@@ -16,8 +17,8 @@ use std::thread::{self, Thread};
 
 use nexus_flow_browser::{changed, snapshot, CHANGES};
 use nexus_flow_facade::{
-    BoardPost, DataDir, DeviceKeys, Engine, GoalChoice, NewFactoryProposal, NewTicket, Options,
-    SpaceId, SpaceKind,
+    BoardPost, DataDir, DeviceKeys, Engine, GoalChoice, NewFactoryProposal, NewRequest, NewTicket,
+    Options, RequestTransition, SpaceId, SpaceKind,
 };
 use nexus_flow_store::data_dir::Platform;
 use nexus_flow_store::space::init;
@@ -152,7 +153,6 @@ fn a_change_of_the_owner_s_board_is_named_board_under_the_coordination_space() {
         .find(|s| s.kind == Some(SpaceKind::Coordination))
         .unwrap()
         .space;
-    assert_eq!(CHANGES.last(), Some(&"board"));
 
     let before = block_on(snapshot(&mut engine, coordination)).unwrap();
     let own = block_on(engine.repository()).unwrap();
@@ -169,6 +169,53 @@ fn a_change_of_the_owner_s_board_is_named_board_under_the_coordination_space() {
     .unwrap();
     let posted = block_on(snapshot(&mut engine, coordination)).unwrap();
     assert_eq!(changed(Some(&before), &posted), ["board"]);
+
+    drop(engine);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_change_of_a_request_or_its_thread_is_named_requests_under_the_coordination_space() {
+    let base = scratch("on-change-requests");
+    let repo = base.join("repo");
+    let setup = options(&base.join("data"));
+    block_on(init(&repo, &setup.data, setup.keys.clone())).unwrap();
+    let mut engine = block_on(Engine::open_with(&repo, setup.clone())).unwrap();
+    block_on(engine.coordination_create(Some("app"))).unwrap();
+    let mut engine = {
+        drop(engine);
+        block_on(Engine::open_with(&repo, setup.clone())).unwrap()
+    };
+    let coordination = block_on(engine.listed_spaces())
+        .unwrap()
+        .iter()
+        .find(|s| s.kind == Some(SpaceKind::Coordination))
+        .unwrap()
+        .space;
+    assert_eq!(CHANGES.last(), Some(&"requests"));
+
+    let before = block_on(snapshot(&mut engine, coordination)).unwrap();
+    let own = block_on(engine.repository()).unwrap();
+    let request = NewRequest {
+        to: "app".to_owned(),
+        title: "Webhook".to_owned(),
+        body: None,
+        goal: None,
+    };
+    let key = block_on(engine.request_create(&own, request))
+        .unwrap()
+        .request
+        .key;
+    let opened = block_on(snapshot(&mut engine, coordination)).unwrap();
+    block_on(engine.request_comment(&own, &key, "Which events?")).unwrap();
+    let commented = block_on(snapshot(&mut engine, coordination)).unwrap();
+    block_on(engine.request_transition(&own, &key, RequestTransition::Accept, None)).unwrap();
+    let accepted = block_on(snapshot(&mut engine, coordination)).unwrap();
+
+    assert_eq!(changed(Some(&before), &opened), ["requests"]);
+    assert_eq!(changed(Some(&opened), &commented), ["requests"]);
+    assert_eq!(changed(Some(&commented), &accepted), ["requests"]);
+    assert!(changed(Some(&accepted), &accepted).is_empty());
 
     drop(engine);
     fs::remove_dir_all(&base).unwrap();

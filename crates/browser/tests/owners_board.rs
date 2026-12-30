@@ -198,8 +198,13 @@ fn board_reads_the_coordination_space_the_page_names_in_the_shape_of_board_entry
     );
     assert_eq!(
         keys(&entry["createdBy"]),
-        ["kind", "name", "role"],
+        ["kind", "name", "role", "memberKind"],
         "a Person, as the tickets' board has it"
+    );
+    assert_eq!(entry["createdBy"]["role"], "owner");
+    assert_eq!(
+        entry["createdBy"]["memberKind"], "device",
+        "a person's device, so the page can write \"owner\" (NXS-676)"
     );
 
     let unsynced = block_on(board_of(
