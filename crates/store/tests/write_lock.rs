@@ -17,8 +17,11 @@ use common::{block_on, data_dir, keys, scratch};
 use ncdb_relay_server::local::{Options, TestRelay};
 use nexus_flow_store::data_dir::DataDir;
 use nexus_flow_store::device_join;
+use nexus_flow_store::member_select::RunAs;
+use nexus_flow_store::members;
 use nexus_flow_store::model;
 use nexus_flow_store::opened::{self, Opened};
+use nexus_flow_store::session;
 use nexus_flow_store::space::init;
 use nexus_flow_store::space::InitError;
 use nexus_flow_store::sync;
@@ -222,6 +225,7 @@ fn until_waiting(child: &Child) {
 fn every_case() {
     write_lock::enable(Duration::from_secs(30), |_| {});
     without_the_lock_two_processes_in_the_interleaved_order_equivocate();
+    beside_two_entries_a_grant_and_a_removal_take_effect_on_both_devices();
     a_process_that_holds_the_lock_opens_the_database_again_without_waiting();
     an_open_for_reading_refuses_a_write();
     a_second_process_waits_for_the_first_and_then_fails_with_busy();
@@ -429,6 +433,74 @@ fn an_open_for_reading_refuses_a_write() {
         .expect("a device's database opens again");
     create(&fresh, "reading: under the lock");
     drop((fresh, held, opened));
+    devices.cleanup();
+    reset_to_writing();
+}
+
+/// The member's rights beside the two entries the control case leaves: after them, the first device
+/// grants the role `pm` to a third member, a session, and the second device removes it again; each
+/// takes effect on both devices.
+fn beside_two_entries_a_grant_and_a_removal_take_effect_on_both_devices() {
+    let devices = TwoDevices::new("lock-rights");
+    fs::create_dir_all(devices.repo.join("factory/roles")).unwrap();
+    fs::write(devices.repo.join("factory/roles/pm.md"), "# Role: pm\n").unwrap();
+    let a = devices.open(&devices.first);
+    let b = ended(devices.child_with("rights: B", "off"));
+    assert!(b.success, "{}{}", b.stdout, b.stderr);
+    create(&a, "rights: A");
+    drop(a);
+    assert_eq!(
+        devices.second_sees().len(),
+        2,
+        "two changes under one sequence"
+    );
+
+    let agents = data_dir(&devices.base.join("agents"));
+    let pm = block_on(session::start_pairing(&devices.repo, &agents)).unwrap();
+    let first = devices.open(&devices.first);
+    let response = block_on(members::pair(&first, &pm.pairing_request)).unwrap();
+    let pm_opened = block_on(opened::repository_as(
+        &devices.repo,
+        &agents,
+        RunAs::Session(pm.session.clone()),
+    ))
+    .unwrap();
+    let started = block_on(session::complete_pairing(&pm_opened, &response)).unwrap();
+    drop(pm_opened);
+    let added = block_on(members::add(
+        &first,
+        &started.invitation,
+        "pm",
+        None,
+        None,
+        None,
+    ))
+    .unwrap();
+    drop(first);
+    let role_on = |data: &DataDir| {
+        let opened = devices.open(data);
+        let listed = block_on(members::list(&opened)).unwrap();
+        listed
+            .into_iter()
+            .find(|m| m.member == added.member)
+            .and_then(|m| m.role)
+    };
+    devices.second_sees();
+    assert_eq!(role_on(&devices.first).as_deref(), Some("pm"));
+    assert_eq!(role_on(&devices.second).as_deref(), Some("pm"), "the grant");
+
+    let second = devices.open(&devices.second);
+    block_on(members::remove(&second, &added.member)).unwrap();
+    drop(second);
+    devices.sync(&devices.second);
+    devices.sync(&devices.first);
+    assert_eq!(role_on(&devices.second), None);
+    assert_eq!(role_on(&devices.first), None, "the removal");
+    assert_eq!(
+        equivocations(&devices.first, &devices.space).len(),
+        2,
+        "the two entries stay"
+    );
     devices.cleanup();
     reset_to_writing();
 }
