@@ -85,7 +85,7 @@ struct TwoDevices {
     first: DataDir,
     second: DataDir,
     space: String,
-    _relay: TestRelay,
+    relay: TestRelay,
 }
 
 impl TwoDevices {
@@ -117,7 +117,7 @@ impl TwoDevices {
             first,
             second,
             space,
-            _relay: relay,
+            relay,
         };
         devices.sync(&devices.first);
         devices.sync(&devices.second);
@@ -158,8 +158,19 @@ impl TwoDevices {
             .unwrap()
     }
 
-    /// Syncs both devices, and returns the equivocations the second device counts.
+    /// Points the first device at a relay that answers nothing, until [`TwoDevices::second_sees`]:
+    /// its processes then learn each other's writes from the database file alone. On the relay, a
+    /// change one process writes can reach another through it before that one writes, so whether
+    /// two processes without the lock collide would depend on timing (NXS-675); a case with the
+    /// lock would pass for the relay's sake.
+    fn off_the_relay(&self) {
+        sync::set_relay(&self.first, &"ws://127.0.0.1:9".parse().unwrap()).unwrap();
+    }
+
+    /// Syncs both devices, the first through the test relay again, and returns the equivocations
+    /// the second device counts.
     fn second_sees(&self) -> Vec<ChangeId> {
+        sync::set_relay(&self.first, &self.relay.url().parse().unwrap()).unwrap();
         self.sync(&self.first);
         self.sync(&self.second);
         equivocations(&self.second, &self.space)
@@ -236,8 +247,10 @@ fn every_case() {
 }
 
 /// The control: B takes no lock, so it writes while A is open, and A then writes as if B had not.
+/// Off the relay, A cannot learn B's change before it writes, so they collide every time.
 fn without_the_lock_two_processes_in_the_interleaved_order_equivocate() {
     let devices = TwoDevices::new("lock-off");
+    devices.off_the_relay();
     let a = devices.open(&devices.first);
     let b = ended(devices.child_with("off: B", "off"));
     assert!(b.success, "{}{}", b.stdout, b.stderr);
@@ -281,6 +294,7 @@ fn a_second_process_waits_for_the_first_and_then_fails_with_busy() {
 /// and waits for A's lock, A writes and ends, then B opens and writes.
 fn two_processes_in_the_interleaved_order_count_no_equivocation() {
     let devices = TwoDevices::new("lock-interleaved");
+    devices.off_the_relay();
     let a = devices.open(&devices.first);
     let b = devices.child("interleaved: B", Duration::from_secs(30));
     until_waiting(&b);
@@ -298,6 +312,7 @@ fn two_processes_in_the_interleaved_order_count_no_equivocation() {
 /// starts and waits, A writes again and ends, then B writes.
 fn two_processes_in_the_warm_order_count_no_equivocation() {
     let devices = TwoDevices::new("lock-warm");
+    devices.off_the_relay();
     let a = devices.open(&devices.first);
     create(&a, "warm: A first");
     let b = devices.child("warm: B", Duration::from_secs(30));
@@ -444,6 +459,7 @@ fn beside_two_entries_a_grant_and_a_removal_take_effect_on_both_devices() {
     let devices = TwoDevices::new("lock-rights");
     fs::create_dir_all(devices.repo.join("factory/roles")).unwrap();
     fs::write(devices.repo.join("factory/roles/pm.md"), "# Role: pm\n").unwrap();
+    devices.off_the_relay();
     let a = devices.open(&devices.first);
     let b = ended(devices.child_with("rights: B", "off"));
     assert!(b.success, "{}{}", b.stdout, b.stderr);
