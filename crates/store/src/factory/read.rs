@@ -221,13 +221,22 @@ pub(crate) async fn in_space(
     let mut markdown = text.markdown;
     let mut standing = version;
     for change in changes.iter().rev() {
-        if field(change, "version") != standing {
-            return Err(broken(&standing));
-        }
-        markdown =
-            diff::revert(&markdown, &field(change, "diff")).map_err(|_| broken(&standing))?;
+        // Whether the text is the one the change recorded, not the one before it: the version
+        // asked for, of a change that recorded a text the space holds in another form.
+        let recorded = if field(change, "version") == standing {
+            markdown =
+                diff::revert(&markdown, &field(change, "diff")).map_err(|_| broken(&standing))?;
+            false
+        } else {
+            let (text, before) =
+                unrendered(&target, &markdown, change).ok_or_else(|| broken(&standing))?;
+            let recorded = field(change, "version") == at;
+            markdown = if recorded { text } else { before };
+            recorded
+        };
         standing = version::of_text(&markdown);
-        if standing != field(change, "previous") && !field(change, "previous").is_empty() {
+        let previous = field(change, "previous");
+        if !recorded && standing != previous && !previous.is_empty() {
             return Err(broken(&standing));
         }
         if standing == at {
@@ -241,6 +250,20 @@ pub(crate) async fn in_space(
         }
     }
     Err(broken(&standing))
+}
+
+/// For a change whose version is not the text that stands after it: the text it recorded and the
+/// text before it, when the change recorded a text the space holds in another form. 0.703.0-beta.1
+/// and beta.2 recorded the version of the text as the person's file had it, a table with its
+/// padding, while the space holds it as it renders it (NXS-674). The text recorded is the one
+/// standing with the change's lines put back where its diff says; it counts only when its version
+/// is the one the change recorded and it renders as the text standing, and the caller checks the
+/// text before against the change's `previous`.
+fn unrendered(target: &Target, standing: &str, change: &Object) -> Option<(String, String)> {
+    let (recorded, before) = diff::restore(standing, &field(change, "diff")).ok()?;
+    let fits = version::of_text(&recorded) == field(change, "version")
+        && version::of_text(&text::rendered(target, &recorded)) == version::of_text(standing);
+    fits.then_some((recorded, before))
 }
 
 /// The changes of `target`, newest first, with their gaps, and whether the text as it stands was

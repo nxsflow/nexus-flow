@@ -59,6 +59,41 @@ pub fn revert(after: &str, diff: &str) -> Result<String, DiffError> {
     Ok(out)
 }
 
+/// The text a change recorded and the text before it, from `after`, a text that holds the
+/// recorded one in another form with the same lines, such as with a table's padding gone, and the
+/// change's unified `diff`: each hunk's lines on either side, put at the lines where it stands,
+/// with `after`'s lines between them. Nothing is checked but that each hunk stands within `after`;
+/// the caller checks the result against the versions the change recorded (NXS-674).
+pub fn restore(after: &str, diff: &str) -> Result<(String, String), DiffError> {
+    let lines: Vec<&str> = after.split_inclusive('\n').collect();
+    let (mut recorded, mut before) = (String::new(), String::new());
+    let mut at = 0usize;
+    for hunk in hunks(diff)? {
+        let start = if hunk.after_len == 0 {
+            hunk.after_start
+        } else {
+            hunk.after_start.saturating_sub(1)
+        };
+        if start < at || start + hunk.after.len() > lines.len() {
+            return Err(DiffError::DoesNotFit {
+                line: hunk.after_start,
+            });
+        }
+        for line in &lines[at..start] {
+            recorded.push_str(line);
+            before.push_str(line);
+        }
+        hunk.after.iter().for_each(|l| recorded.push_str(l));
+        hunk.before.iter().for_each(|l| before.push_str(l));
+        at = start + hunk.after.len();
+    }
+    for line in &lines[at.min(lines.len())..] {
+        recorded.push_str(line);
+        before.push_str(line);
+    }
+    Ok((recorded, before))
+}
+
 /// One hunk: where it stands in the text after, and its lines on either side, each with its
 /// newline unless the text ends there without one.
 struct Hunk {
