@@ -13,8 +13,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{json, nxs, scratch, stdout};
+use common::{block_on, json, nxs, options, scratch, stdout};
 use nexus_flow_facade::same_rendered;
+use nexus_flow_facade::testing::genesis::edit_in_space_at;
 use serde_json::Value;
 
 /// A repository made by `nxs init`, whose factory space holds the shipped defaults, and a git
@@ -160,6 +161,9 @@ fn this_repository_s_factory_round_trips_through_import_check_and_export() {
     ]);
     assert_eq!(checked["differences"], serde_json::json!([]), "{checked}");
     assert_eq!(checked["checked"], 5, "{checked}");
+    let space_only = checked["space_only"].as_array().unwrap();
+    assert!(space_only.contains(&"status-note".into()), "{checked}");
+    assert!(!space_only.contains(&"config".into()), "{checked}");
 
     let out = repo.base.join("exported");
     repo.ok(&["factory", "export", out.to_str().unwrap()]);
@@ -173,6 +177,16 @@ fn this_repository_s_factory_round_trips_through_import_check_and_export() {
     }
     let history = repo.ok(&["factory", "history", "config"]);
     assert_eq!(history["changes"][0]["source"], "import", "{history}");
+    assert_eq!(
+        history["changes"][1]["source"], "shipped-default",
+        "{history}"
+    );
+    let previous = history["changes"][0]["previous"].as_str().unwrap();
+    let replaced = repo.ok(&["factory", "show", "config", "--at", previous]);
+    assert_eq!(
+        replaced["version"], previous,
+        "the replaced default stays readable"
+    );
 
     let again = repo.ok(&["factory", "import", "--skip", "roles/coordinator.md"]);
     assert_eq!(state_of(&again, "CONFIG.md"), "unchanged", "{again}");
@@ -292,4 +306,46 @@ fn import_reads_the_base_branch_not_the_working_tree_and_base_names_another_comm
         failed["error"]["kind"], "factory_import_differs",
         "{failed}"
     );
+}
+
+#[test]
+fn a_genesis_edited_in_the_repository_space_since_the_commit_is_proposed_not_taken() {
+    let genesis = "# GENESIS\n\nWe build nxs.\n".to_owned();
+    let repo = Repo::new("factory-import-genesis", &[("GENESIS.md", genesis.clone())]);
+    repo.ok(&["genesis", "copy"]);
+    let setup = options(&repo.base.join("data"));
+    block_on(edit_in_space_at(
+        &repo.repo(),
+        &setup.data,
+        setup.keys.clone(),
+        "We build nxs.",
+        "We build nexus-flow.",
+    ));
+
+    let imported = repo.ok(&["factory", "import"]);
+
+    assert_eq!(state_of(&imported, "GENESIS.md"), "differs", "{imported}");
+    let file = &imported["files"][0];
+    assert_eq!(
+        file["note"], "repository_space_genesis_differs",
+        "{imported}"
+    );
+    let key = file["proposal"].as_str().unwrap().to_owned();
+    let proposal = repo.ok(&["factory", "proposal", &key]);
+    assert_eq!(proposal["target"], "genesis", "{proposal}");
+    assert_eq!(proposal["body"], genesis.as_str(), "{proposal}");
+    let shown = repo.nxs(&["factory", "show", "genesis"]);
+    assert_ne!(shown.code, 0, "no GENESIS is written: {}", stdout(&shown));
+}
+
+#[test]
+fn a_genesis_the_repository_space_holds_as_the_file_has_it_is_imported() {
+    let genesis = "# GENESIS\n\nWe build nxs.\n".to_owned();
+    let repo = Repo::new("factory-import-genesis-same", &[("GENESIS.md", genesis)]);
+    repo.ok(&["genesis", "copy"]);
+
+    let imported = repo.ok(&["factory", "import"]);
+
+    assert_eq!(state_of(&imported, "GENESIS.md"), "imported", "{imported}");
+    assert!(imported["files"][0].get("note").is_none(), "{imported}");
 }
