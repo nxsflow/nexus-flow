@@ -34,11 +34,12 @@ pub struct ImportArgs {
 pub enum Import {
     /// Every file of factory/ at the commit, with what became of it.
     Imported { commit: String, files: Vec<File> },
-    /// How many files were compared; none differs.
+    /// How many files were compared, none differing, and the parts only the space holds.
     Checked {
         commit: String,
         checked: usize,
         differences: Vec<String>,
+        space_only: Vec<String>,
     },
 }
 
@@ -50,6 +51,8 @@ pub struct File {
     state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     proposal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'static str>,
 }
 
 /// Runs `nxs factory import` with `args`.
@@ -69,10 +72,12 @@ pub fn import(
             commit,
             checked,
             differences,
+            space_only,
         } if differences.is_empty() => Import::Checked {
             commit,
             checked,
             differences,
+            space_only,
         },
         FactoryImport::Checked {
             commit,
@@ -98,6 +103,7 @@ impl From<FactoryImported> for File {
             target: f.target,
             state: f.state.as_str(),
             proposal: f.proposal,
+            note: f.note,
         }
     }
 }
@@ -121,10 +127,22 @@ impl Render for Import {
                 out
             }
             Import::Checked {
-                commit, checked, ..
-            } => format!(
-                "The factory space holds the text of all {checked} files of factory/ at {commit}.\n"
-            ),
+                commit,
+                checked,
+                space_only,
+                ..
+            } => {
+                let mut out = format!(
+                    "The factory space holds the text of all {checked} files of factory/ at {commit}.\n"
+                );
+                if !space_only.is_empty() {
+                    out.push_str(&format!(
+                        "Only the space holds: {}.\n",
+                        space_only.join(", ")
+                    ));
+                }
+                out
+            }
         }
     }
 }

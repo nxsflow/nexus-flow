@@ -1430,6 +1430,7 @@ fn with_decisions(
             commit,
             checked,
             mut differences,
+            space_only,
         } => {
             differences.extend(
                 decisions
@@ -1442,6 +1443,7 @@ fn with_decisions(
                 commit,
                 checked: checked + decisions.len(),
                 differences,
+                space_only,
             }
         }
     }

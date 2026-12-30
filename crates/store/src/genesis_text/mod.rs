@@ -14,7 +14,7 @@ mod error;
 mod file;
 pub(crate) mod mark;
 mod read;
-mod render;
+pub(crate) mod render;
 mod source;
 mod writer;
 

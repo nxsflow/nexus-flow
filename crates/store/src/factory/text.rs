@@ -217,6 +217,27 @@ fn markdown(target: &Target, object: &Object) -> Result<String, nocentraldb::Err
     })
 }
 
+/// `markdown`, the whole text of `target` as a file holds it, as the factory space gives it back
+/// once written: its body as NoCentralDB renders the document it reads as, so a table's padding
+/// and the like are gone, read back as [`markdown`] reads an object. A change records the version
+/// of this form, so the history leads back through it. `markdown` itself, in its file form, when
+/// the core writes no document from it.
+pub(crate) fn rendered(target: &Target, markdown: &str) -> String {
+    let render = |body: &str| {
+        crate::genesis_text::render::render(body)
+            .map(|b| file_form(&b))
+            .unwrap_or_else(|| file_form(body))
+    };
+    match target {
+        Target::Part(_) => render(markdown),
+        Target::Genesis => out_of_space(&render(markdown)),
+        Target::Role(_) => {
+            let (prime, body) = version::split_prime(markdown);
+            version::with_prime(&prime, &render(&body))
+        }
+    }
+}
+
 /// `markdown` as a file holds it: LF line endings, and one newline at the end unless it is empty.
 /// NoCentralDB renders a body without the newline after its last block.
 pub(crate) fn file_form(markdown: &str) -> String {
