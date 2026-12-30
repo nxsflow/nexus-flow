@@ -74,6 +74,9 @@ fn before_the_first_sync_a_reconnect_connects_nothing() {
         "{:?}",
         engine.sync_state()
     );
+    // The open itself may have asked once: NoCentralDB starts to connect as it opens, before the
+    // engine pauses it, and the pause ends that attempt.
+    let before = asked.load(Ordering::SeqCst);
 
     block_on(engine.reconnect());
 
@@ -86,7 +89,7 @@ fn before_the_first_sync_a_reconnect_connects_nothing() {
     );
     assert_eq!(
         asked.load(Ordering::SeqCst),
-        0,
+        before,
         "no connection before the first sync"
     );
 }
