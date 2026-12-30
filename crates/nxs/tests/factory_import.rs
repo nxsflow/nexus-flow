@@ -293,3 +293,104 @@ fn import_reads_the_base_branch_not_the_working_tree_and_base_names_another_comm
         "{failed}"
     );
 }
+
+const FIRST: &str = "decisions/2026-11-14-no-ticket-the-first-rule.md";
+const SECOND: &str = "decisions/2026-11-15-NXS-1-the-second-rule.md";
+
+/// Two decision files, the second superseding the first, as `factory/decisions/` holds them.
+fn decisions() -> Vec<(&'static str, String)> {
+    vec![
+        ("CONFIG.md", "# Config\n\nOne.\n".to_owned()),
+        (
+            "DECISIONS.md",
+            "# Decisions\n\nRead them with cargo xtask.\n".to_owned(),
+        ),
+        (
+            FIRST,
+            "# 2026-11-14 · no ticket · The first rule\n\n- Decided by: the owner\n- Why: a \
+             reason.\n- Instead of: nothing.\n- Topics: factory\n"
+                .to_owned(),
+        ),
+        (
+            SECOND,
+            "# 2026-11-15 · NXS-1 · The second rule\n\n- Decided by: the owner\n- Why: a better \
+             reason.\n- Instead of: the first rule.\n- Topics: factory, decisions\n- Supersedes: \
+             2026-11-14-no-ticket-the-first-rule.md\n\nMore on it.\n"
+                .to_owned(),
+        ),
+    ]
+}
+
+#[test]
+fn decision_files_are_imported_once_with_their_supersessions_and_check_counts_them() {
+    let repo = Repo::new("factory-import-decisions", &decisions());
+
+    let before = repo.fails(&["factory", "import", "--check"]);
+    let imported = repo.ok(&["factory", "import"]);
+
+    assert_eq!(
+        before["error"]["kind"], "factory_import_differs",
+        "{before}"
+    );
+    let msg = before["error"]["msg"].as_str().unwrap();
+    assert!(msg.contains(&format!("factory/{FIRST}")), "{msg}");
+    assert_eq!(state_of(&imported, FIRST), "imported", "{imported}");
+    assert_eq!(state_of(&imported, SECOND), "imported", "{imported}");
+    assert_eq!(
+        state_of(&imported, "DECISIONS.md"),
+        "not_imported",
+        "{imported}"
+    );
+    let listed = repo.ok(&["decision", "list"]);
+    let by_handle = |handle: &str| {
+        listed["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["handle"] == handle)
+            .unwrap_or_else(|| panic!("{handle} in {listed}"))
+            .clone()
+    };
+    let first = by_handle("2026-11-14-no-ticket-the-first-rule");
+    let second = by_handle("2026-11-15-NXS-1-the-second-rule");
+    assert_eq!(first["in_force"], false, "{first}");
+    assert_eq!(second["in_force"], true, "{second}");
+    assert_eq!(second["tickets"], "NXS-1", "{second}");
+    let checked = repo.ok(&["factory", "import", "--check"]);
+    assert_eq!(checked["checked"], 3, "{checked}");
+    assert_eq!(checked["differences"], serde_json::json!([]), "{checked}");
+
+    let again = repo.ok(&["factory", "import", "--skip", SECOND]);
+    assert_eq!(state_of(&again, FIRST), "unchanged", "{again}");
+    assert_eq!(state_of(&again, SECOND), "skipped", "{again}");
+    let listed = repo.ok(&["decision", "list"]);
+    assert_eq!(listed["decisions"].as_array().unwrap().len(), 2, "{listed}");
+}
+
+#[test]
+fn a_decision_file_rfc_0003_would_not_take_refuses_the_import_before_any_text_is_written() {
+    let mut files = decisions();
+    files.push((
+        "decisions/2026-11-16-no-ticket-no-topics.md",
+        "# 2026-11-16 · no ticket · No topics\n\n- Decided by: the owner\n- Why: none.\n- \
+         Instead of: nothing.\n"
+            .to_owned(),
+    ));
+    let repo = Repo::new("factory-import-decision-refused", &files);
+    let before = repo.ok(&["factory", "show", "config"]);
+
+    let failed = repo.fails(&["factory", "import"]);
+
+    assert_eq!(
+        failed["error"]["kind"], "factory_import_refused",
+        "{failed}"
+    );
+    let msg = failed["error"]["msg"].as_str().unwrap();
+    assert!(
+        msg.contains("factory/decisions/2026-11-16-no-ticket-no-topics.md"),
+        "{msg}"
+    );
+    assert_eq!(repo.ok(&["factory", "show", "config"]), before);
+    let listed = repo.ok(&["decision", "list"]);
+    assert_eq!(listed["decisions"], serde_json::json!([]), "{listed}");
+}
