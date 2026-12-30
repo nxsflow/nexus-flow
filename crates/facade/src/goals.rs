@@ -31,9 +31,30 @@ impl Engine {
         Ok(goals::add(&self.opened, goal).await?)
     }
 
+    /// Moves the repository goal `goal` to the coordination space (RFC 0013, "Moving a goal to
+    /// the coordination", `nxs goal move`): creates it there serving the repository named
+    /// `consumer`, with the repositories named `contributors`, and sets the repository goal
+    /// `moved`. Tickets are left as they are; a reader follows the move. There is no move back:
+    /// `goal_move_is_one_way`. Returns the coordination goal.
+    pub async fn goal_move(
+        &self,
+        goal: &str,
+        consumer: Option<&str>,
+        contributors: &[String],
+    ) -> Result<Goal, Error> {
+        Ok(goals::move_goal(&self.opened, goal, consumer, contributors).await?)
+    }
+
+    /// Adds the repository named `repository` to the contributors of the coordination goal
+    /// `goal` (RFC 0013, `nxs goal contributor add`); a contributor is never removed. Returns the
+    /// goal.
+    pub async fn goal_contributor_add(&self, goal: &str, repository: &str) -> Result<Goal, Error> {
+        Ok(goals::add_contributor(&self.opened, goal, repository).await?)
+    }
+
     /// The goals that `filter` names (RFC 0005, `nxs goal list`): the repository space's, then
     /// the coordination space's, or those of `filter.scope` only; in each, the goals in focus in
-    /// their order, then the `proposed` and `later` ones, longest-standing first; `filter.all` adds the `reached` and `dropped` ones, and `filter.statuses` gives
+    /// their order, then the `proposed` and `later` ones, longest-standing first; `filter.all` adds the `reached`, `dropped` and `moved` ones, and `filter.statuses` gives
     /// the goals of those statuses instead. Each goal's `position` is its place in the order,
     /// and its `tickets` the number of this repository's tickets that serve it, `None` without a
     /// repository space.

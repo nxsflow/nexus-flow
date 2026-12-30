@@ -119,7 +119,8 @@ pub use nexus_flow_store::genesis_text::{
 };
 pub use nexus_flow_store::goals::{
     FoundGoal, Goal, GoalDetail, GoalEdit, GoalError, GoalFilter, GoalPlace, GoalScope, GoalStatus,
-    GoalTicket, NewGoal, NotAGoalStatus, StatusChange,
+    GoalTicket, MovedFrom as GoalMovedFrom, MovedTo as GoalMovedTo, NewGoal, NotAGoalStatus,
+    StatusChange,
 };
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::{SessionFiles, SessionVarError};

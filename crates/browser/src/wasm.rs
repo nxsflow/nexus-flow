@@ -575,8 +575,8 @@ export interface GoalLink {
   title: string | null;
   status: GoalStatus | "unknown";
   space: "repository" | "coordination";
-  /** The repository goal a moved goal came through; null until goals move (NXS-640). */
-  movedFrom: { repository: string; key: string } | null;
+  /** The repository goal a moved goal came through, each part null where the database does not hold what names it; null for a goal that did not move. */
+  movedFrom: { repository: string | null; key: string | null } | null;
 }
 
 /** Who holds a ticket or wrote a note, by name; never a member id or an account fingerprint. */
@@ -715,9 +715,8 @@ export type GoalStatus = "proposed" | "focus" | "later" | "reached" | "dropped" 
 /**
  * A goal of a space (RFC 0013, "The browser package", "Goals"), with its target date (RFC 0014).
  * `goals` and `goal` read the space's own goals, of a repository space or a coordination space.
- * A coordination goal names its `consumer`. Until goal moves and contributors are stored,
- * `movedTo` and `movedFrom` are always null, `contributors` always `[]`, and `status` is never
- * `"moved"`.
+ * A coordination goal names its `consumer` and its `contributors`. A goal moved to the
+ * coordination is `"moved"` with `movedTo`; the coordination goal names it in `movedFrom`.
  */
 export interface Goal {
   key: string;
@@ -735,12 +734,12 @@ export interface Goal {
   owner: Person | null;
   /** In a coordination space: the repository it serves, by name; null in a repository space and for a coordination goal added before goals named one. */
   consumer: string | null;
-  /** In a coordination space: the contributing repositories, by name; empty until contributors are stored. */
+  /** In a coordination space: the contributing repositories, by name, in the order they were added. */
   contributors: string[];
   /** Where a moved goal went; null unless `moved`. Key and title null where the database does not hold it. */
   movedTo: { key: string | null; title: string | null } | null;
-  /** Where it came from: the repository's name and the repository goal's key; null unless moved here. */
-  movedFrom: { repository: string; key: string } | null;
+  /** Where it came from: the repository's name and the repository goal's key, each null where the database does not hold what names it; null unless moved here. */
+  movedFrom: { repository: string | null; key: string | null } | null;
   conflict: boolean;
 }
 

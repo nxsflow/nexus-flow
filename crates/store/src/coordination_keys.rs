@@ -47,7 +47,7 @@ const ENTRY_STATES: &[&str] = &["open", "done", "closed"];
 const GOALS_BY_STATUS: &str = "byStatus";
 
 /// Every status a goal can have (RFC 0005, "Status").
-const GOAL_STATUSES: &[&str] = &["proposed", "focus", "later", "reached", "dropped"];
+const GOAL_STATUSES: &[&str] = &["proposed", "focus", "later", "reached", "dropped", "moved"];
 
 /// The index of the requests by the repository asked and status, both fixed.
 const REQUESTS_BY_TO: &str = "byTo";

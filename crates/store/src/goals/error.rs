@@ -22,6 +22,18 @@ pub enum GoalError {
     ConsumerNeedsCoordination,
     /// No repository of the coordination space has the name given as the consumer.
     ConsumerNotFound { name: String },
+    /// A contributor was given for a goal of the repository space; only a coordination goal has
+    /// contributors (RFC 0013, "Goals").
+    ContributorNeedsCoordination,
+    /// The write would move a goal from the coordination to a repository (RFC 0013, "Moving a
+    /// goal to the coordination"): `goal_move_is_one_way`.
+    MoveIsOneWay(crate::goal_move_guard::OneWay),
+    /// The goal moved already, to the coordination goal `to`.
+    AlreadyMoved { goal: String, to: String },
+    /// The goal moved to the coordination goal `to`, so its status no longer changes there.
+    MovedGoalStays { goal: String, to: String },
+    /// `moved` was given as a status: only `nxs goal move` sets it.
+    MovedByHand,
     /// The key names a goal in the repository space and one in the coordination space.
     AmbiguousGoal {
         goal: String,
@@ -89,6 +101,20 @@ impl fmt::Display for GoalError {
                     named.join(" and ")
                 )
             }
+            GoalError::ContributorNeedsCoordination => f.write_str(
+                "only a goal of the coordination space has contributors: add --coordination to add the goal there, or move it with nxs goal move",
+            ),
+            GoalError::MoveIsOneWay(e) => e.fmt(f),
+            GoalError::AlreadyMoved { goal, to } => {
+                write!(f, "the goal {goal} moved already, to the coordination goal {to}")
+            }
+            GoalError::MovedGoalStays { goal, to } => write!(
+                f,
+                "the goal {goal} moved to the coordination goal {to}: change the status there"
+            ),
+            GoalError::MovedByHand => f.write_str(
+                "only nxs goal move sets a goal moved: it creates the goal in the coordination space",
+            ),
             GoalError::Missing { field: "consumer" } => f.write_str(
                 "a goal of the coordination space names its consumer: add --consumer <repository>, the repository it serves",
             ),
@@ -145,6 +171,7 @@ impl From<WriteError> for GoalError {
     fn from(e: WriteError) -> Self {
         match e {
             WriteError::WrongSpace(e) => GoalError::WrongSpace(e),
+            WriteError::GoalMoveIsOneWay(e) => GoalError::MoveIsOneWay(e),
             e => GoalError::Database {
                 message: e.to_string(),
             },

@@ -3,8 +3,10 @@
 //! coordination space, through `Engine::goal_add`, `status` changes its status
 //! through `Engine::goal_status` and `edit` its text or its place through `Engine::goal_edit`;
 //! each prints the goal as `show` does, through `Engine::goal`, as one record ([`record`]).
-//! `list` prints the goals through `Engine::goals`. No verb deletes a goal: one that no longer
-//! matters is `dropped`.
+//! `list` prints the goals through `Engine::goals`. `move` moves a repository goal to the
+//! coordination through `Engine::goal_move`, and `contributor add` adds a coordination goal's
+//! contributor through `Engine::goal_contributor_add` ([`moving`]). No verb deletes a goal: one
+//! that no longer matters is `dropped`.
 //!
 //! A goal is named by key or object id, looked for in the repository space first, then the
 //! coordination space; a key both hold is `ambiguous_key`, and `--coordination` names the
@@ -24,6 +26,7 @@ use crate::Outcome;
 mod add;
 mod edit;
 mod list;
+mod moving;
 mod record;
 mod show;
 mod status;
@@ -40,11 +43,17 @@ pub enum GoalCommand {
     /// Show a goal with this repository's tickets that serve it.
     Show(show::ShowArgs),
     /// Set a goal's status: proposed, focus, later, reached or dropped; only a person sets one
-    /// other than proposed.
+    /// other than proposed, and only nxs goal move sets moved.
     Status(status::StatusArgs),
     /// Change a goal's text, or move a goal in focus with --first, --last, --before or --after;
     /// only a person moves one.
     Edit(edit::EditArgs),
+    /// Move a repository goal to the coordination space, serving --consumer <repository>; the
+    /// tickets that serve it follow. There is no move back.
+    Move(moving::MoveArgs),
+    /// Add a repository to the contributors of a coordination goal.
+    #[command(subcommand)]
+    Contributor(moving::ContributorCommand),
 }
 
 /// What names the goal `goal` for a verb: the text itself, or with `coordination` the object id
@@ -73,6 +82,10 @@ pub fn run(
         GoalCommand::Show(args) => show::run(dir, options, args).map(|r| format.render(&r)),
         GoalCommand::Status(args) => status::run(dir, options, args).map(|r| format.render(&r)),
         GoalCommand::Edit(args) => edit::run(dir, options, args, stdin).map(|r| format.render(&r)),
+        GoalCommand::Move(args) => moving::run_move(dir, options, args).map(|r| format.render(&r)),
+        GoalCommand::Contributor(command) => {
+            moving::run_contributor(dir, options, command).map(|r| format.render(&r))
+        }
     };
     match printed {
         Ok(stdout) => Outcome {

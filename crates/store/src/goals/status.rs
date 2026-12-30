@@ -30,6 +30,9 @@ pub async fn status(opened: &Opened, goal: &str, change: StatusChange) -> Result
     if change.place.is_some() && change.status != GoalStatus::Focus {
         return Err(GoalError::PlaceNeedsFocus);
     }
+    if change.status == GoalStatus::Moved {
+        return Err(GoalError::MovedByHand);
+    }
     let (home, id) = space::locate(opened, goal, GoalScope::Any).await?;
     let space_id = home.id;
     let (me, kind) = me(home.space).await?;
@@ -44,6 +47,13 @@ pub async fn status(opened: &Opened, goal: &str, change: StatusChange) -> Result
         .get::<&str>("status")?
         .and_then(|s| s.parse().ok())
         .unwrap_or(GoalStatus::Later);
+    if was == GoalStatus::Moved {
+        let to = read(opened, &home, id, &[]).await?.moved_to;
+        return Err(GoalError::MovedGoalStays {
+            goal: goal.to_owned(),
+            to: to.map(|t| t.key.unwrap_or(t.id)).unwrap_or_default(),
+        });
+    }
     let leaves_focus = was == GoalStatus::Focus && change.status != GoalStatus::Focus;
     let moves = change.place.is_some() || leaves_focus;
     person_rule(kind, Some(change.status), moves)?;

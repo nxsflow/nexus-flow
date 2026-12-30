@@ -24,7 +24,9 @@ export const goals = {
       // What "reached" means, as a check a person can make; optional.
       reachedWhen: nc.string(),
       // Where the goal stands; `nxs` reads a goal with no status as `later` (RFC 0005, "Status").
-      status: nc.oneOf(["proposed", "focus", "later", "reached", "dropped"]),
+      // `moved`: the goal moved to the coordination space, where `movedTo` names it (RFC 0013,
+      // "Moving a goal to the coordination").
+      status: nc.oneOf(["proposed", "focus", "later", "reached", "dropped", "moved"]),
       // Its place among the goals in focus, compared by its bytes; unset for a goal not in focus
       // (RFC 0005, "The order of the goals in focus").
       rank: nc.string(),
@@ -48,6 +50,12 @@ export const goals = {
       // repository goal, and for a coordination goal added before goals named one (RFC 0013,
       // "Goals").
       consumer: nc.link("requestsRepository"),
+      // On a repository goal that moved: the coordination goal it became. Set once, by the move;
+      // the storage crate refuses it on a coordination goal (`goal_move_is_one_way`).
+      movedTo: nc.ref(["goalsGoal"]),
+      // On a coordination goal a move created: the repository goal it came from. The storage
+      // crate refuses it on a repository goal (`goal_move_is_one_way`).
+      movedFrom: nc.ref(["goalsGoal"]),
     },
     {
       indexes: {
@@ -55,6 +63,26 @@ export const goals = {
         // first, since only a goal in focus has a rank.
         byStatus: nc.index(["status", "rank", "statusAt"], { equal: 1, ...space }),
         byKey: nc.index(["key"], { equal: 1, ...space }),
+      },
+    },
+  ),
+  // A repository that contributes to a coordination goal (RFC 0013, "Goals"): one object each,
+  // since NoCentralDB has no field of many references. Added and never removed.
+  goalsContributor: nc.collection(
+    {
+      // The coordination goal.
+      goal: nc.link("goalsGoal"),
+      // The `requestsRepository` record of the contributing repository.
+      repository: nc.link("requestsRepository"),
+      // RFC 3339 instant of the add.
+      addedAt: nc.string(),
+      // The member id of the member that added it.
+      addedBy: nc.string(),
+    },
+    {
+      indexes: {
+        // The contributors of one goal, in the order they were added.
+        byGoal: nc.index(["goal", "addedAt"], { equal: 1, ...space }),
       },
     },
   ),

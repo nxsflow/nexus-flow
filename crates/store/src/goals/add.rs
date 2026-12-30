@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 use nocentraldb::{MemberId, Object, ObjectId, Space, Value};
 
+use super::links::{self, CONTRIBUTORS};
 use super::order::{self, InFocus};
 use super::read::{count, serving};
 use super::space::{self, Home};
@@ -45,6 +46,16 @@ pub async fn add(opened: &Opened, new: NewGoal) -> Result<Goal, GoalError> {
         (GoalSpace::Repository, Some(_)) => return Err(GoalError::ConsumerNeedsCoordination),
         (GoalSpace::Repository, None) => None,
     };
+    if home.kind == GoalSpace::Repository && !new.contributors.is_empty() {
+        return Err(GoalError::ContributorNeedsCoordination);
+    }
+    let mut contributors = Vec::new();
+    for name in &new.contributors {
+        let id = self::consumer(opened, &home, name).await?;
+        if !contributors.contains(&id) {
+            contributors.push(id);
+        }
+    }
     let space_id = home.id;
     let (me, kind) = me(home.space).await?;
     let status = match (&new.focus, kind) {
@@ -96,13 +107,33 @@ pub async fn add(opened: &Opened, new: NewGoal) -> Result<Goal, GoalError> {
             if let Some(consumer) = consumer {
                 values.push(("consumer", Value::from(consumer)));
             }
-            created = Some(w.create(GOALS, values)?);
+            let goal = w.create(GOALS, values)?;
+            for repository in &contributors {
+                w.create(CONTRIBUTORS, contributor(goal, *repository, &me, &now))?;
+            }
+            created = Some(goal);
             Ok(())
         })
         .await?;
     let id = created.expect("the goal is created in the change");
     let in_focus = order::in_focus(opened, &space_id).await?;
     read(opened, &home, id, &in_focus).await
+}
+
+/// The fields of a `goalsContributor` object: `repository` contributes to `goal`, added by `me`
+/// at `now`.
+pub(super) fn contributor(
+    goal: ObjectId,
+    repository: ObjectId,
+    me: &str,
+    now: &str,
+) -> Vec<(&'static str, Value)> {
+    vec![
+        ("goal", Value::from(goal)),
+        ("repository", Value::from(repository)),
+        ("addedAt", Value::from(now)),
+        ("addedBy", Value::from(me)),
+    ]
 }
 
 /// The object id of the `requestsRepository` record of the coordination space `home` named
@@ -221,7 +252,7 @@ pub(super) async fn read(
         .ok_or_else(|| GoalError::GoalNotFound {
             goal: id.to_string(),
         })?;
-    let mut goal = goal_in(&object, home, &consumers(opened, home).await?)?;
+    let mut goal = goal_in(opened, &object, home, &consumers(opened, home).await?).await?;
     goal.position = order::position(in_focus, id);
     if repository_held(opened) {
         let target = nocentraldb::Reference::new(space.0, id);
@@ -238,8 +269,10 @@ pub(super) fn repository_held(opened: &Opened) -> bool {
         .any(|(id, space)| space.is_some() && opened.kind(id) == Some(SpaceKind::Repository))
 }
 
-/// A goal of the space `home` as its object holds it, its consumer named by `consumers`.
-pub(super) fn goal_in(
+/// A goal of the space `home` as its object holds it, its consumer and contributors named by
+/// `consumers`, and where it moved to or came from.
+pub(super) async fn goal_in(
+    opened: &Opened,
     object: &Object,
     home: &Home<'_>,
     consumers: &HashMap<ObjectId, String>,
@@ -249,6 +282,7 @@ pub(super) fn goal_in(
     goal.consumer = object
         .get::<ObjectId>("consumer")?
         .and_then(|id| consumers.get(&id).cloned());
+    links::fill(opened, home, object, &mut goal, consumers).await?;
     Ok(goal)
 }
 
@@ -280,5 +314,8 @@ pub(super) fn goal_of(object: &Object) -> Result<Goal, GoalError> {
         target_date: text("targetDate")?,
         space: GoalSpace::Repository,
         consumer: None,
+        contributors: Vec::new(),
+        moved_to: None,
+        moved_from: None,
     })
 }

@@ -7,6 +7,7 @@
 //! (`crate::write_once`), such as a decision. A change that writes a text into a factory space
 //! must record its `factoryChange` too (`crate::factory::guard`), and the record that names a
 //! space's factory space (`crate::factory::record`) is, like the origin, only the store's to write.
+//! A goal moves from a repository to the coordination only (`crate::goal_move_guard`).
 //! A collection only the move from v1 writes
 //! (`crate::migration`) is written only through [`Opened::write_as_move`]. A refused write
 //! refuses the whole change, so nothing of it is written. A change waits while another open of
@@ -18,6 +19,7 @@ use nocentraldb::{ObjectId, Space, Transaction, Value, Written};
 
 use crate::factory::guard::{self, ChangeMissing};
 use crate::factory::record::{self, FactoryRecordWrite};
+use crate::goal_move_guard::{self, OneWay};
 use crate::id::SpaceId;
 use crate::migration::{self, MoveOnly};
 use crate::opened::Opened;
@@ -51,6 +53,8 @@ pub enum WriteError {
     /// The collection is the record of the space's factory space, which only the device that
     /// creates the factory space writes (RFC 0013).
     FactoryRecord(FactoryRecordWrite),
+    /// The change would move a goal from the coordination to a repository (RFC 0013).
+    GoalMoveIsOneWay(OneWay),
     /// The database was opened for reading, or its process stopped writing, so it takes no write
     /// outside the database's write lock (NXS-668, `crate::database_lock`): a command that writes is
     /// missing from the reading list.
@@ -74,6 +78,7 @@ impl fmt::Display for WriteError {
             WriteError::Origin(e) => e.fmt(f),
             WriteError::FactoryChange(e) => e.fmt(f),
             WriteError::FactoryRecord(e) => e.fmt(f),
+            WriteError::GoalMoveIsOneWay(e) => e.fmt(f),
             WriteError::ReadingOpen => {
                 f.write_str("a write on a database opened for reading, without its write lock")
             }
@@ -131,6 +136,12 @@ impl From<FactoryRecordWrite> for WriteError {
     }
 }
 
+impl From<OneWay> for WriteError {
+    fn from(e: OneWay) -> Self {
+        WriteError::GoalMoveIsOneWay(e)
+    }
+}
+
 impl From<OriginWrite> for WriteError {
     fn from(e: OriginWrite) -> Self {
         WriteError::Origin(e)
@@ -173,6 +184,8 @@ impl Write<'_, '_> {
         values: impl IntoIterator<Item = (&'v str, Value)>,
     ) -> Result<ObjectId, WriteError> {
         self.check(collection)?;
+        let values: Vec<(&str, Value)> = values.into_iter().collect();
+        goal_move_guard::check(collection, self.kind, values.iter().map(|(f, _)| *f))?;
         self.written.note(collection);
         Ok(self.tx.create(collection, values)?)
     }
@@ -186,6 +199,8 @@ impl Write<'_, '_> {
         values: impl IntoIterator<Item = (&'v str, Value)>,
     ) -> Result<(), WriteError> {
         self.check_change(collection, Change::Set)?;
+        let values: Vec<(&str, Value)> = values.into_iter().collect();
+        goal_move_guard::check(collection, self.kind, values.iter().map(|(f, _)| *f))?;
         self.written.note(collection);
         Ok(self.tx.update(collection, id, values)?)
     }

@@ -268,3 +268,51 @@ $ nxs goal show ka.1 --coordination --md
 
 A request to another repository of the group can serve a goal of the group, never one of a
 repository's own.
+
+## Move a goal to the group
+
+A goal that starts in one repository sometimes turns out to need others. `nxs goal move` moves it
+to the coordination space: it adds the goal there with the same title, description, "reached
+when", status and rank, serving the repository `--consumer` names, and sets the repository's goal
+`moved`. A goal in focus arrives in focus among the group's goals, placed by its rank, and a person
+may move it in the order afterwards:
+
+```console
+$ nxs goal move ka.3 --consumer shop --md
+# ka.2 · Offer gift cards
+
+- Status: focus, position 1
+- Space: coordination
+- Consumer: shop
+- Moved from: shop ka.3
+...
+$ nxs goal list --md
+| space | position | key | title | status | status since | tickets |
+| --- | --- | --- | --- | --- | --- | --- |
+| repository | 1 | ka.2 | Cut the checkout to one page | focus | [..] | 0 |
+| coordination | 1 | ka.2 | Offer gift cards | focus | [..] | 0 |
+| coordination | 2 | ka.1 | One sign-in for every shop | focus | [..] | 0 |
+```
+
+
+The tickets that served the repository's goal now serve the group's, without being changed: `nxs
+goal show` lists them under the group's goal, and `nxs ticket next` ranks them by it. `nxs goal list
+--all` shows the moved goal too, with `moved` as its status. A goal moves one way only: a goal of
+the group never moves back into a repository, and stays in the group even when one repository
+turns out to be enough.
+
+`--contributor <repository>`, on `nxs goal move` or `nxs goal add --coordination`, names a
+repository that likely contributes to a goal of the group; repeat it for several. `nxs goal
+contributor add` adds one later, and none is removed. It names the goal in the coordination space
+first, so `ka.1` is the group's goal here:
+
+```console
+$ nxs goal contributor add ka.1 shop --md
+# ka.1 · One sign-in for every shop
+
+- Status: focus, position 2
+- Space: coordination
+- Consumer: shop
+- Contributors: shop
+...
+```

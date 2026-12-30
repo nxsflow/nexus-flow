@@ -86,7 +86,7 @@ impl fmt::Display for RequestError {
             }
             RequestError::RepositoryGoal { key, title } => write!(
                 f,
-                "{key} {title:?} is a goal of the repository space: a request takes a coordination goal only"
+                "{key} {title:?} is a goal of the repository space: a request takes a coordination goal only; move it first with nxs goal move {key} --consumer <repository>"
             ),
             RequestError::RequestNotFound { request } => write!(
                 f,

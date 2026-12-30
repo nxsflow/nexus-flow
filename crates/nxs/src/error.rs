@@ -126,6 +126,8 @@ pub enum Kind {
     /// Only a person sets a goal's status other than proposed or moves it; this member is an
     /// agent (RFC 0005).
     GoalChangeNeedsAPerson,
+    /// A goal moves from a repository to the coordination only, never back (RFC 0013).
+    GoalMoveIsOneWay,
     /// A ticket closed as replaced names no ticket that carries the work on (RFC 0002).
     CloseNeedsReplacement,
     /// `nxs`'s rule has no row for the request's status and the transition, or the row is the
@@ -199,6 +201,7 @@ impl Kind {
             Kind::GoalNotFound => "goal_not_found",
             Kind::GoalAlreadyServed => "goal_already_served",
             Kind::GoalChangeNeedsAPerson => "goal_change_needs_a_person",
+            Kind::GoalMoveIsOneWay => "goal_move_is_one_way",
             Kind::CloseNeedsReplacement => "close_needs_replacement",
             Kind::RequestTransitionNotAllowed => "request_transition_not_allowed",
             Kind::Verification => "verification",
@@ -703,7 +706,8 @@ fn board_kind(e: &BoardError) -> Kind {
 }
 
 /// RFC 0005's codes; a key two goals hold, in one space or one in each, is RFC 0002's
-/// `ambiguous_key`, and a consumer no repository record names `not_found`.
+/// `ambiguous_key`, and a consumer no repository record names `not_found`. A move back is RFC
+/// 0013's `goal_move_is_one_way`, and a second move of a goal `conflict`.
 fn goal_kind(e: &GoalError) -> Kind {
     match e {
         GoalError::NoCoordinationSpace => Kind::NoCoordinationSpace,
@@ -715,6 +719,8 @@ fn goal_kind(e: &GoalError) -> Kind {
             Kind::AmbiguousKey
         }
         GoalError::ConsumerNotFound { .. } => Kind::NotFound,
+        GoalError::MoveIsOneWay(_) => Kind::GoalMoveIsOneWay,
+        GoalError::AlreadyMoved { .. } => Kind::Conflict,
         GoalError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
         GoalError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
         GoalError::Key(KeyError::Database { .. }) | GoalError::Database { .. } => Kind::Io,

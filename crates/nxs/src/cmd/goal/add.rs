@@ -2,7 +2,8 @@
 //! seam's `Engine::goal_add`: it writes the goal into the repository space, or with
 //! `--coordination --consumer <repository>` into the coordination space, mints its key there,
 //! writes the goal in one change and prints it as `nxs goal show` prints one; for a person the
-//! first line names the space it wrote to. `--focus` puts it into focus last, or next
+//! first line names the space it wrote to. `--contributor <repository>`, once per repository,
+//! names a coordination goal's likely contributors. `--focus` puts it into focus last, or next
 //! to a goal in focus with `--before` or `--after`; only a person's device may.
 //!
 //! The description comes from `--description`, from `--description-file`, or from stdin when
@@ -59,6 +60,10 @@ pub struct AddArgs {
     /// The repository a coordination goal serves, by its name in the coordination space.
     #[arg(long, value_name = "repository")]
     consumer: Option<String>,
+    /// A repository that likely contributes to a coordination goal, by its name in the
+    /// coordination space; repeat it for several.
+    #[arg(long, value_name = "repository")]
+    contributor: Vec<String>,
 }
 
 pub fn run(
@@ -88,6 +93,7 @@ pub fn run(
         target_date: args.target_date,
         coordination: args.coordination,
         consumer: args.consumer,
+        contributors: args.contributor,
     };
     let engine = crate::run_as::engine(dir, options)?;
     let added = block_on(engine.goal_add(goal))?;
