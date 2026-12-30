@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use nexus_flow_store::factory::change::{self, Changed, Edit};
-use nexus_flow_store::factory::copies::{self, Mode, Report};
+use nexus_flow_store::factory::copies::{self, Copied, Mode, Report};
 use nexus_flow_store::factory::export::{self, Exported};
 use nexus_flow_store::factory::prime::{self, Rules};
 use nexus_flow_store::factory::proposal::{
@@ -52,6 +52,14 @@ impl Engine {
     /// while the checkout's `factory/` folder differs from the space, unless it ignores the files.
     pub async fn factory_copies(&self, mode: Mode) -> Result<Report, Error> {
         Ok(copies::copies(&self.opened, mode).await?)
+    }
+
+    /// Writes the copies of the rules into the ad-hoc space of the session `member` that this
+    /// member added, guarded by the checkout's `factory/` folder as `factory_copies` refreshes
+    /// them: what `nxs member add` writes once it created a role's space. `None` when it added
+    /// `member` no such space, as for a role of the frame.
+    pub async fn factory_session_copies(&self, member: &str) -> Result<Option<Vec<Copied>>, Error> {
+        Ok(copies::for_session(&self.opened, member).await?)
     }
 
     /// Writes every text of the factory space into `dir` as files, where a `factory/` folder holds

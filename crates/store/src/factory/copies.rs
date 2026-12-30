@@ -13,7 +13,7 @@
 use std::fs;
 use std::path::Path;
 
-use nocentraldb::{Space, Value};
+use nocentraldb::{MemberId, Space, Value};
 
 use super::compare::same_rendered;
 use super::copy::{self, COLLECTION};
@@ -101,6 +101,21 @@ fn targets(role: &str) -> Vec<Target> {
         .cloned()
         .chain([Target::Role(role.to_owned())])
         .collect()
+}
+
+/// Writes the copies of the session `member` into the ad-hoc space this member added it, as
+/// [`Mode::Refresh`] writes them, the checkout's `factory/` folder guarding it the same way: what
+/// `nxs member add` writes once it created a role's space (RFC 0013, "How a role session reads
+/// its rules"). `None` when this member added `member` no ad-hoc space, as for a role of the
+/// frame. `member` is the member id as 64 hex digits.
+pub async fn for_session(opened: &Opened, member: &str) -> Result<Option<Vec<Copied>>, ReadError> {
+    let Ok(id) = member.parse::<MemberId>() else {
+        return Ok(None);
+    };
+    let Some(session) = ad_hoc::session_of(opened, id).await.map_err(database)? else {
+        return Ok(None);
+    };
+    refresh(opened, &[session], false).await.map(Some)
 }
 
 async fn list(opened: &Opened, sessions: &[(Space, String)]) -> Result<Vec<Copied>, ReadError> {
