@@ -110,6 +110,7 @@ fn over_the_budget_genesis_is_outlined_and_the_decisions_that_fit_stay() {
     let space = Space::new("prime-budget-lowered");
     let coder = space.coder(None);
     space.decision("A second rule", "review");
+    space.ok(Some(&coder), &["sync", "--timeout", "30"]);
     file(&space, "GENESIS.md", &long_genesis(30));
     coder_block(&space, "  budget: 16\n  goals: none\n");
 
@@ -197,4 +198,54 @@ fn a_budget_outside_16_to_512_makes_the_block_invalid() {
         "{json}"
     );
     assert_eq!(json["budget"]["limit"], 65536, "the default");
+}
+
+#[test]
+fn genesis_is_lowered_only_when_the_rest_does_not_fit_with_no_decision_at_all() {
+    let space = Space::new("prime-budget-genesis-stays");
+    let coder = space.coder(None);
+    // Index lines longer than the cut's line and report, so that a cut makes room.
+    for name in ["A second", "A third"] {
+        let title = format!("{name} rule{}", " that runs long".repeat(12));
+        space.decision(&title, "review");
+    }
+    space.ok(Some(&coder), &["sync", "--timeout", "30"]);
+    let genesis = |filler: usize| format!("# GENESIS\n\nWhat we build{}.\n", "x".repeat(filler));
+    file(&space, "GENESIS.md", &genesis(0));
+    coder_block(&space, "  budget: 512\n  goals: none\n");
+    let md = space.read(Some(&coder), &["prime", "--md"]);
+    let lines = &md[md.find("# Decisions in force\n").unwrap() + "# Decisions in force\n".len()..];
+    assert_eq!(lines.lines().filter(|l| !l.is_empty()).count(), 3, "{md}");
+    let cut = "\nOnly the newest 0 of 3 decisions in force fit the budget; \
+               `nxs decision list --current` lists every one.\n";
+    let report = "\n# Budget\n\nThis prime holds to 16 KiB of Markdown. To fit, it lowered:\n\n\
+                  - decisions: all → the newest 0 of 3; `nxs decision list --current` lists every \
+                  one.\n";
+    // GENESIS so large that the rest fits a 16 KiB budget with no decision, the cut and its
+    // report included, and not with one.
+    let rest = md.len() - lines.len() + cut.len() + report.len();
+    file(&space, "GENESIS.md", &genesis(16384 - 5 - rest));
+    coder_block(&space, "  budget: 16\n  goals: none\n");
+
+    let json = space.ok(Some(&coder), &["prime"]);
+    let md = space.read(Some(&coder), &["prime", "--md"]);
+
+    assert_eq!(
+        json["genesis"]["mode"], "full",
+        "not lowered for decisions: {json}"
+    );
+    assert_eq!(
+        json["decisions_cut"],
+        json!({"shown": 0, "of": 3}),
+        "{json}"
+    );
+    assert_eq!(
+        json["budget"]["lowered"],
+        json!([{"part": "decisions", "from": "all", "to": "newest"}]),
+        "{json}"
+    );
+    assert_eq!(json["budget"]["fits"], true, "{json}");
+    assert!(md.contains(cut), "{md}");
+    assert!(md.ends_with(report), "{md}");
+    assert!(md.len() > 16384 - 10 && md.len() <= 16384, "{}", md.len());
 }
