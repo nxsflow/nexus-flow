@@ -274,14 +274,14 @@ repository's own.
 A goal that starts in one repository sometimes turns out to need others. `nxs goal move` moves it
 to the coordination space: it adds the goal there with the same title, description, "reached
 when", status and rank, serving the repository `--consumer` names, and sets the repository's goal
-`moved`. A goal in focus arrives in focus among the group's goals, placed by its rank, and a person
-may move it in the order afterwards:
+`moved`. A goal in focus arrives last among the group's goals in focus, and a person may move it
+in the order afterwards:
 
 ```console
 $ nxs goal move ka.3 --consumer shop --md
 # ka.2 · Offer gift cards
 
-- Status: focus, position 1
+- Status: focus, position 2
 - Space: coordination
 - Consumer: shop
 - Moved from: shop ka.3
@@ -290,8 +290,8 @@ $ nxs goal list --md
 | space | position | key | title | status | status since | tickets |
 | --- | --- | --- | --- | --- | --- | --- |
 | repository | 1 | ka.2 | Cut the checkout to one page | focus | [..] | 0 |
-| coordination | 1 | ka.2 | Offer gift cards | focus | [..] | 0 |
-| coordination | 2 | ka.1 | One sign-in for every shop | focus | [..] | 0 |
+| coordination | 1 | ka.1 | One sign-in for every shop | focus | [..] | 0 |
+| coordination | 2 | ka.2 | Offer gift cards | focus | [..] | 0 |
 ```
 
 
@@ -310,7 +310,7 @@ first, so `ka.1` is the group's goal here:
 $ nxs goal contributor add ka.1 shop --md
 # ka.1 · One sign-in for every shop
 
-- Status: focus, position 2
+- Status: focus, position 1
 - Space: coordination
 - Consumer: shop
 - Contributors: shop

@@ -32,6 +32,14 @@ pub enum GoalError {
     AlreadyMoved { goal: String, to: String },
     /// The goal moved to the coordination goal `to`, so its status no longer changes there.
     MovedGoalStays { goal: String, to: String },
+    /// A rerun of a move that stopped names another consumer than the coordination goal the first
+    /// run created serves.
+    MoveConsumerDiffers {
+        goal: String,
+        to: String,
+        serves: String,
+        given: String,
+    },
     /// `moved` was given as a status: only `nxs goal move` sets it.
     MovedByHand,
     /// The key names a goal in the repository space and one in the coordination space.
@@ -111,6 +119,15 @@ impl fmt::Display for GoalError {
             GoalError::MovedGoalStays { goal, to } => write!(
                 f,
                 "the goal {goal} moved to the coordination goal {to}: change the status there"
+            ),
+            GoalError::MoveConsumerDiffers {
+                goal,
+                to,
+                serves,
+                given,
+            } => write!(
+                f,
+                "a move of the goal {goal} stopped after it created the coordination goal {to}, which serves {serves}, not {given}: run nxs goal move {goal} --consumer {serves} to finish it, then change the consumer with nxs goal edit {to} --consumer {given}"
             ),
             GoalError::MovedByHand => f.write_str(
                 "only nxs goal move sets a goal moved: it creates the goal in the coordination space",

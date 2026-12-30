@@ -2,10 +2,13 @@
 //! "Moving a goal to the coordination").
 //!
 //! [`move_goal`] creates the goal in the coordination space with the repository goal's title,
-//! description, `reachedWhen`, status and rank and `movedFrom`, then sets the repository goal
-//! `moved` with `movedTo`. Tickets are left as they are: a reader follows `movedTo`. Each space
-//! takes its own change, the coordination's first, so a repository goal never names a goal that
-//! was not written. Any member that may add a goal may move one, agents included, since a move
+//! description, `reachedWhen` and status and `movedFrom`, a goal in focus last among the
+//! coordination's goals in focus ([`rank_last`]), then sets the repository goal `moved` with
+//! `movedTo`. Tickets are left as they are: a reader follows `movedTo`. Each space takes its own
+//! change, the coordination's first, so a repository goal never names a goal that was not
+//! written. A move that stopped between the two is finished by a rerun, which takes the
+//! coordination goal whose `movedFrom` names the repository goal rather than creating a second
+//! one, and refuses a consumer other than the one that goal serves. Any member that may add a goal may move one, agents included, since a move
 //! does not change what is in focus. There is no move back: a coordination goal is refused with
 //! `goal_move_is_one_way`, as the store's write path refuses the fields themselves
 //! (`crate::goal_move_guard`).
@@ -18,11 +21,11 @@
 
 use nocentraldb::{Reference as Target, Value};
 
-use super::add::{consumer, contributor, me, read};
+use super::add::{consumer, consumers, contributor, me, read};
 use super::links::{self, CONTRIBUTORS};
 use super::order;
 use super::space::{self, Home};
-use super::{Goal, GoalError, GoalScope, GoalSpace, GoalStatus};
+use super::{Goal, GoalError, GoalPlace, GoalScope, GoalSpace, GoalStatus};
 use crate::coordination_keys::{self, GOALS};
 use crate::goal_move_guard::OneWay;
 use crate::members::MemberKind;
@@ -30,8 +33,8 @@ use crate::opened::Opened;
 use crate::space_kind::SpaceKind;
 use crate::tickets::time;
 
-/// The fields a move copies from the repository goal.
-const COPIED: [&str; 4] = ["title", "description", "reachedWhen", "rank"];
+/// The fields a move copies from the repository goal. Not its rank: see [`rank_last`].
+const COPIED: [&str; 3] = ["title", "description", "reachedWhen"];
 
 /// Moves the repository goal `goal` to the coordination space, serving the repository named
 /// `consumer` with the repositories named `contributors`; returns the coordination goal.
@@ -72,35 +75,82 @@ pub async fn move_goal(
     let (me, _) = me(to.space).await?;
     let me = me.to_string();
     let (repository_me, _) = me_in(&from).await?;
-    let key = coordination_keys::mint(opened, &to.id).await?.to_string();
     let now = time::now();
-    let mut values = vec![
-        ("key", Value::from(key.as_str())),
-        ("status", Value::from(status.as_str())),
-        ("statusAt", Value::from(now.as_str())),
-        ("statusBy", Value::from(me.as_str())),
-        ("createdAt", Value::from(now.as_str())),
-        ("createdBy", Value::from(me.as_str())),
-        ("consumer", Value::from(consumer)),
-        ("movedFrom", Value::from(Target::new(from.id.0, id))),
-    ];
-    for field in COPIED {
-        if let Some(text) = object.get::<&str>(field)? {
-            values.push((field, Value::from(text)));
-        }
-    }
-    let mut created = None;
-    opened
-        .write(&to.id, |w| {
-            let goal = w.create(GOALS, values)?;
-            for repository in &repositories {
-                w.create(CONTRIBUTORS, contributor(goal, *repository, &me, &now))?;
+    let source = Target::new(from.id.0, id);
+    let moved = match links::moved_here(opened, &to.id, source).await? {
+        // A move that stopped after its first write: take the goal it created, add the
+        // contributors it lacks, and finish the repository side.
+        Some(earlier) => {
+            let serves = earlier.get::<nocentraldb::ObjectId>("consumer")?;
+            if serves != Some(consumer) {
+                let names = consumers(opened, &to).await?;
+                return Err(GoalError::MoveConsumerDiffers {
+                    goal: goal.to_owned(),
+                    to: earlier
+                        .get::<&str>("key")?
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| earlier.id().to_string()),
+                    serves: serves
+                        .and_then(|id| names.get(&id).cloned())
+                        .unwrap_or_default(),
+                    given: name.to_owned(),
+                });
             }
-            created = Some(goal);
-            Ok(())
-        })
-        .await?;
-    let moved = created.expect("the goal is created in the change");
+            let held = links::contributors(opened, &to.id, earlier.id()).await?;
+            let missing: Vec<_> = repositories
+                .iter()
+                .filter(|r| !held.contains(r))
+                .copied()
+                .collect();
+            if !missing.is_empty() {
+                opened
+                    .write(&to.id, |w| {
+                        for repository in &missing {
+                            w.create(
+                                CONTRIBUTORS,
+                                contributor(earlier.id(), *repository, &me, &now),
+                            )?;
+                        }
+                        Ok(())
+                    })
+                    .await?;
+            }
+            earlier.id()
+        }
+        None => {
+            let key = coordination_keys::mint(opened, &to.id).await?.to_string();
+            let mut values = vec![
+                ("key", Value::from(key.as_str())),
+                ("status", Value::from(status.as_str())),
+                ("statusAt", Value::from(now.as_str())),
+                ("statusBy", Value::from(me.as_str())),
+                ("createdAt", Value::from(now.as_str())),
+                ("createdBy", Value::from(me.as_str())),
+                ("consumer", Value::from(consumer)),
+                ("movedFrom", Value::from(source)),
+            ];
+            for field in COPIED {
+                if let Some(text) = object.get::<&str>(field)? {
+                    values.push((field, Value::from(text)));
+                }
+            }
+            if status == GoalStatus::Focus {
+                values.push(("rank", Value::from(rank_last(opened, &to).await?)));
+            }
+            let mut created = None;
+            opened
+                .write(&to.id, |w| {
+                    let goal = w.create(GOALS, values)?;
+                    for repository in &repositories {
+                        w.create(CONTRIBUTORS, contributor(goal, *repository, &me, &now))?;
+                    }
+                    created = Some(goal);
+                    Ok(())
+                })
+                .await?;
+            created.expect("the goal is created in the change")
+        }
+    };
     let has_rank = object.get::<&str>("rank")?.is_some();
     opened
         .write(&from.id, |w| {
@@ -166,6 +216,17 @@ async fn first_in<'o>(
         }
         found => found,
     }
+}
+
+/// The rank a moved goal in focus takes in the coordination space `home`: last among its goals in
+/// focus. An agent may move a goal but not rank one, and the repository's rank would place it
+/// anywhere among the group's goals, above its first too; a person reorders it afterwards.
+///
+/// This departs from RFC 0013, which keeps the repository goal's rank; the owner decides in the
+/// RFC's docs PR (pm, NXS-640). This function is the one place that sets it.
+async fn rank_last(opened: &Opened, home: &Home<'_>) -> Result<String, GoalError> {
+    let in_focus = order::in_focus(opened, &home.id).await?;
+    order::rank_at(opened, &home.id, &in_focus, &GoalPlace::Last).await
 }
 
 /// The `requestsRepository` records of the coordination space `home` named `names`, each once.

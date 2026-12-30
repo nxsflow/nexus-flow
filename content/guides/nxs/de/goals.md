@@ -282,14 +282,13 @@ Ein Ziel, das in einem Repository beginnt, braucht manchmal weitere. `nxs goal m
 in den Coordination-Space: Es legt das Ziel dort mit demselben Titel, derselben Beschreibung,
 demselben "erreicht, wenn", Status und Rang an, für das Repository, das `--consumer` nennt, und
 setzt das Ziel des Repositorys auf `moved`. Ein Ziel im Fokus kommt unter den Zielen der Gruppe im
-Fokus an, nach seinem Rang eingereiht, und eine Person kann es danach in der Reihenfolge
-verschieben:
+Fokus als letztes an, und eine Person kann es danach in der Reihenfolge verschieben:
 
 ```console
 $ nxs goal move ka.3 --consumer shop --md
 # ka.2 · Offer gift cards
 
-- Status: focus, position 1
+- Status: focus, position 2
 - Space: coordination
 - Consumer: shop
 - Moved from: shop ka.3
@@ -298,8 +297,8 @@ $ nxs goal list --md
 | space | position | key | title | status | status since | tickets |
 | --- | --- | --- | --- | --- | --- | --- |
 | repository | 1 | ka.2 | Cut the checkout to one page | focus | [..] | 0 |
-| coordination | 1 | ka.2 | Offer gift cards | focus | [..] | 0 |
-| coordination | 2 | ka.1 | One sign-in for every shop | focus | [..] | 0 |
+| coordination | 1 | ka.1 | One sign-in for every shop | focus | [..] | 0 |
+| coordination | 2 | ka.2 | Offer gift cards | focus | [..] | 0 |
 ```
 
 
@@ -318,7 +317,7 @@ zuerst im Coordination-Space, also ist `ka.1` hier das Ziel der Gruppe:
 $ nxs goal contributor add ka.1 shop --md
 # ka.1 · One sign-in for every shop
 
-- Status: focus, position 2
+- Status: focus, position 1
 - Space: coordination
 - Consumer: shop
 - Contributors: shop

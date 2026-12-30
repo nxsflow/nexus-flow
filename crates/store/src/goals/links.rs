@@ -92,6 +92,31 @@ pub(super) async fn contributors(
     Ok(repositories)
 }
 
+/// The goal of the coordination space `space` whose `movedFrom` is `from`: what a move of `from`
+/// created, when it stopped before it set the repository goal `moved`.
+pub(super) async fn moved_here(
+    opened: &Opened,
+    space: &SpaceId,
+    from: Target,
+) -> Result<Option<Object>, GoalError> {
+    for status in super::GoalStatus::ALL {
+        let found = opened
+            .find(
+                space,
+                GOALS,
+                super::order::BY_STATUS,
+                vec![Value::from(status.as_str())],
+            )
+            .await?;
+        for object in found {
+            if !object.deleted() && object.get::<Target>("movedFrom")? == Some(from) {
+                return Ok(Some(object));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// The key and title of the goal `target`, where the database holds its space.
 async fn held_goal(opened: &Opened, target: Target) -> Option<(String, String)> {
     let object = opened

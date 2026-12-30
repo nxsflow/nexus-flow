@@ -707,7 +707,8 @@ fn board_kind(e: &BoardError) -> Kind {
 
 /// RFC 0005's codes; a key two goals hold, in one space or one in each, is RFC 0002's
 /// `ambiguous_key`, and a consumer no repository record names `not_found`. A move back is RFC
-/// 0013's `goal_move_is_one_way`, and a second move of a goal `conflict`.
+/// 0013's `goal_move_is_one_way`, and a second move of a goal, or a rerun of a stopped one with
+/// another consumer, `conflict`.
 fn goal_kind(e: &GoalError) -> Kind {
     match e {
         GoalError::NoCoordinationSpace => Kind::NoCoordinationSpace,
@@ -720,7 +721,7 @@ fn goal_kind(e: &GoalError) -> Kind {
         }
         GoalError::ConsumerNotFound { .. } => Kind::NotFound,
         GoalError::MoveIsOneWay(_) => Kind::GoalMoveIsOneWay,
-        GoalError::AlreadyMoved { .. } => Kind::Conflict,
+        GoalError::AlreadyMoved { .. } | GoalError::MoveConsumerDiffers { .. } => Kind::Conflict,
         GoalError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
         GoalError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
         GoalError::Key(KeyError::Database { .. }) | GoalError::Database { .. } => Kind::Io,
