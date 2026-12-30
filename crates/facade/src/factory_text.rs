@@ -57,7 +57,9 @@ impl Engine {
     }
 
     /// Writes a proposal open into the repository space, against the version of its target as it
-    /// stands: `nxs factory propose`. Every writer of the repository space may propose.
+    /// stands: `nxs factory propose`. Every writer of the repository space may propose. A role
+    /// session that holds pm's copies proposes against its copy's version, and only for a text it
+    /// holds a copy of (NXS-637).
     pub async fn factory_propose(&self, new: NewProposal) -> Result<Proposal, Error> {
         Ok(proposal::propose(&self.opened, new).await?)
     }

@@ -6,5 +6,6 @@
   - `--refresh` is the only writer of copies for now. No copy is written when pm creates a role's space; that hook comes after the import.
   - All of one space's copies are written in one write, so a session never holds a copy of FACTORY without the rest.
   - A text the factory space doesn't hold, such as a GENESIS nobody wrote, gets no copy, and the session reports it missing.
+  - A session that holds copies proposes against its copy's version (NXS-637), and only for a text it holds a copy of. A proposal without a base would conflict at every accept, and the session can't tell whether a text it holds no copy of exists.
 - Instead of: copying at every space creation, which would switch the sessions on the first `nxs session start` after an upgrade; comparing the files byte for byte, which every padded table would fail.
 - Topics: factory, sessions
