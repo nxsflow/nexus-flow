@@ -32,6 +32,7 @@ use crate::memory::CaughtUpError;
 use crate::model;
 use crate::open::{DeviceKeys, InitError};
 use crate::opened::Opened;
+use crate::pairing_confirmed::{self, Confirmation};
 use crate::repo_root::RepoRoot;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -87,6 +88,8 @@ pub struct DevicePaired {
     pub state: JoinState,
     /// The answer (`ncdb-pair-1:…`) the new device completes its pairing with.
     pub answer: String,
+    /// What of the pairing's changes the relay had not confirmed when it returned (NXS-686).
+    pub confirmation: Confirmation,
 }
 
 /// Why a device could not join an account, or not be paired.
@@ -279,12 +282,14 @@ pub async fn pair(opened: &Opened, invitation: &str) -> Result<DevicePaired, Dev
         .map_err(database)?;
     let member_id = parsed.member().to_string();
     let account = opened.db().invitation().await.fingerprint().to_string();
+    let confirmation = pairing_confirmed::after_pairing(opened).await;
     Ok(DevicePaired {
         member_id,
         account_fingerprint: Some(account),
         account_identity: opened.db().account().identity(),
         state: JoinState::Paired,
         answer: paired.answer.to_string(),
+        confirmation,
     })
 }
 
@@ -332,12 +337,14 @@ pub async fn pair_through_relay(
     members::paired::write(opened, &before, parsed.member())
         .await
         .map_err(database)?;
+    let confirmation = pairing_confirmed::after_pairing(opened).await;
     Ok(DevicePaired {
         member_id: parsed.member().to_string(),
         account_fingerprint: Some(opened.db().invitation().await.fingerprint().to_string()),
         account_identity: opened.db().account().identity(),
         state: JoinState::Paired,
         answer: String::new(),
+        confirmation,
     })
 }
 

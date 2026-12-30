@@ -30,6 +30,7 @@ use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::cmd::session::Ask;
+use crate::cmd::sync::Refused;
 use crate::error::{CliError, Kind};
 use crate::manufaktio::Host;
 use crate::output::Render;
@@ -63,7 +64,18 @@ pub struct Answered {
     /// The spaces the accept added a pm session to, in order; left out when none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     spaces: Vec<String>,
+    /// This device's changes of the pairing that the relay had not confirmed yet when the command
+    /// ended; 0 once it confirmed them all. Above 0, the new device gets its spaces only once this
+    /// device syncs again, so run `nxs sync` here before closing it (NXS-686).
+    unconfirmed: u64,
+    /// The spaces whose changes of the pairing the relay refused, as `nxs sync` reports them; left
+    /// out when none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    refused: Vec<Refused>,
 }
+
+/// The line `nxs member requests` adds when the relay had not confirmed the pairing's changes.
+pub const NOT_CONFIRMED: &str = "run `nxs sync` on this device before closing it: the relay has not confirmed the pairing's changes yet, and the new device gets its spaces only once they reach it";
 
 /// What `nxs member requests` prints: the open requests, or the one it answered.
 #[derive(Debug, Serialize)]
@@ -233,6 +245,13 @@ impl From<PairingAnswered> for Printed {
             kind: answered.kind.as_str(),
             state: answered.state.as_str(),
             spaces: answered.spaces.iter().map(ToString::to_string).collect(),
+            unconfirmed: answered.confirmation.unconfirmed,
+            refused: answered
+                .confirmation
+                .refused
+                .into_iter()
+                .map(Refused::from)
+                .collect(),
         })
     }
 }
@@ -263,8 +282,84 @@ impl Render for Printed {
                         answered.spaces.iter().map(|s| format!("`{s}`")).collect();
                     text.push_str(&format!("- spaces {}\n", spaces.join(", ")));
                 }
+                for refused in &answered.refused {
+                    text.push_str(&format!("- {}\n", refused.markdown()));
+                }
+                if answered.unconfirmed > 0 {
+                    text.push_str(&format!("\n{NOT_CONFIRMED}\n"));
+                }
                 text
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nexus_flow_facade::{
+        AnswerState, PairingAnswered, PairingConfirmation, PairingKind, SpaceId, SpaceRefused,
+    };
+
+    use super::{Printed, NOT_CONFIRMED};
+    use crate::output::Render;
+
+    const MEMBER: &str = "3e0d00000000000000000000000000000000000000000000000000000000009a";
+    const SPACE: &str = "0123456789abcdef0123456789abcdef";
+
+    fn paired(confirmation: PairingConfirmation) -> Printed {
+        Printed::from(PairingAnswered {
+            member: MEMBER.to_owned(),
+            kind: PairingKind::Device,
+            state: AnswerState::Paired,
+            spaces: Vec::new(),
+            confirmation,
+        })
+    }
+
+    #[test]
+    fn a_pairing_the_relay_confirmed_prints_no_hint_and_unconfirmed_0() {
+        let printed = paired(PairingConfirmation::default());
+        assert!(!printed.markdown().contains(NOT_CONFIRMED));
+        let json = serde_json::to_value(&printed).unwrap();
+        assert_eq!(json["unconfirmed"], 0, "{json}");
+        assert!(json.get("refused").is_none(), "{json}");
+    }
+
+    #[test]
+    fn a_pairing_with_changes_not_confirmed_yet_says_to_run_nxs_sync_and_counts_them() {
+        let printed = paired(PairingConfirmation {
+            unconfirmed: 3,
+            refused: Vec::new(),
+        });
+        let markdown = printed.markdown();
+        assert!(
+            markdown.ends_with(&format!("\n{NOT_CONFIRMED}\n")),
+            "{markdown}"
+        );
+        assert!(NOT_CONFIRMED.starts_with("run `nxs sync` on this device before closing it"));
+        assert_eq!(serde_json::to_value(&printed).unwrap()["unconfirmed"], 3);
+    }
+
+    #[test]
+    fn changes_of_a_pairing_the_relay_refused_are_named_as_nxs_sync_names_them() {
+        let printed = paired(PairingConfirmation {
+            unconfirmed: 0,
+            refused: vec![SpaceRefused {
+                space: SPACE.parse::<SpaceId>().unwrap(),
+                code: "not_a_member".to_owned(),
+                changes: 2,
+            }],
+        });
+        let markdown = printed.markdown();
+        assert!(
+            markdown.contains(&format!(
+                "- space `{SPACE}`: the relay refused 2 changes, first with `not_a_member`; they stay on this device\n"
+            )),
+            "{markdown}"
+        );
+        assert!(!markdown.contains(NOT_CONFIRMED));
+        let json = serde_json::to_value(&printed).unwrap();
+        assert_eq!(json["refused"][0]["code"], "not_a_member", "{json}");
+        assert_eq!(json["refused"][0]["changes"], 2, "{json}");
     }
 }
