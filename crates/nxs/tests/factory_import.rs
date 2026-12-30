@@ -179,6 +179,64 @@ fn this_repository_s_factory_round_trips_through_import_check_and_export() {
     assert_eq!(state_of(&again, "roles/pm.md"), "unchanged", "{again}");
 }
 
+/// This repository's decision files, by their path under `factory/`.
+fn this_repository_s_decisions() -> Vec<(String, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../factory/decisions");
+    let mut files: Vec<(String, String)> = fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".md"))
+        .map(|name| {
+            let text = fs::read_to_string(root.join(&name)).unwrap();
+            (format!("decisions/{name}"), text)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn this_repository_s_decisions_import_with_the_index_of_the_decisions_in_force() {
+    let owned = this_repository_s_decisions();
+    let files: Vec<(&str, String)> = owned.iter().map(|(p, t)| (p.as_str(), t.clone())).collect();
+    let repo = Repo::new("factory-import-this-repository-s-decisions", &files);
+
+    let imported = repo.ok(&["factory", "import"]);
+    let checked = repo.ok(&["factory", "import", "--check"]);
+
+    let states = states(&imported);
+    assert_eq!(states.len(), files.len(), "{imported}");
+    assert!(states.iter().all(|(_, s)| s == "imported"), "{imported}");
+    assert_eq!(checked["checked"], files.len(), "{checked}");
+    // The index `cargo xtask decisions --current` prints: the title of every file that no
+    // `Supersedes:` line of another file names, a line naming several separated by commas.
+    let superseded: Vec<String> = files
+        .iter()
+        .flat_map(|(_, text)| text.lines())
+        .filter_map(|line| line.strip_prefix("- Supersedes: "))
+        .flat_map(|names| names.split(','))
+        .map(|name| format!("decisions/{}", name.trim()))
+        .collect();
+    let mut expected: Vec<String> = files
+        .iter()
+        .filter(|(path, _)| !superseded.iter().any(|s| s == path))
+        .map(|(_, text)| {
+            let heading = text.lines().next().unwrap();
+            heading.splitn(3, " · ").nth(2).unwrap().trim().to_owned()
+        })
+        .collect();
+    let listed = repo.ok(&["decision", "list", "--current"]);
+    let mut current: Vec<String> = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["title"].as_str().unwrap().to_owned())
+        .collect();
+    expected.sort();
+    current.sort();
+    assert_eq!(current, expected);
+}
+
 #[test]
 fn a_team_s_other_text_gets_a_proposal_and_check_names_the_file() {
     let config = "# Config\n\nThe file's config.\n".to_owned();
