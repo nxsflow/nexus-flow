@@ -15,6 +15,8 @@
 //! synced. Only members of kind device get a record this way: an agent of the account shares its
 //! account but is given its role by the member that adds it.
 
+use std::time::Duration;
+
 use nocentraldb::{MemberId, MemberKind, Space};
 
 use super::tags::Tag;
@@ -84,6 +86,54 @@ pub async fn write_account(opened: &Opened) -> Result<usize, MemberError> {
         .filter_map(|(id, space)| space.clone().map(|space| (*id, space)))
         .collect();
     write_records(opened, open, None).await
+}
+
+/// Waits, at most `timeout`, until each open space where this device holds a record with a role
+/// also holds another device of its account (NXS-672). NoCentralDB adds those devices to a space
+/// this device administers only once its database knows them from the account space, and a sync of
+/// the open spaces does not wait for the account space: the setup waits here before it writes
+/// their records with [`write_account`]. It waits for one other device in each space, not for all
+/// of them: a device the account space brings later is added after this returns, and gets its
+/// record when it syncs (NXS-647). Gives whether one came in time; a `timeout` of zero looks not
+/// at all. It writes nothing.
+pub async fn wait_for_account(opened: &Opened, timeout: Duration) -> Result<bool, MemberError> {
+    let deadline = crate::clock::Instant::now() + timeout;
+    loop {
+        if crate::clock::Instant::now() >= deadline {
+            return Ok(false);
+        }
+        if account_in_each(opened).await? {
+            return Ok(true);
+        }
+        crate::clock::sleep(crate::sync::POLL).await;
+    }
+}
+
+/// Whether each open space where this device holds a record with a role holds another device of
+/// its account.
+async fn account_in_each(opened: &Opened) -> Result<bool, MemberError> {
+    for (_, space) in opened.spaces() {
+        let Some(space) = space else {
+            continue;
+        };
+        let members = space.members().list().await?;
+        let Some(me) = members.iter().find(|m| m.is_self) else {
+            continue;
+        };
+        let role = record::read(opened.db(), space, me.id)
+            .await?
+            .and_then(|r| r.role);
+        if role.is_none() {
+            continue;
+        }
+        let other = members
+            .iter()
+            .any(|m| !m.is_self && m.account == me.account && m.kind == MemberKind::Device);
+        if !other {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Writes, in the open space `id` this device just created, the record of each other device of its
