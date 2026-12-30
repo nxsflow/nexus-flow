@@ -14,6 +14,7 @@ use crate::genesis_text::blocks::rewrite;
 use crate::genesis_text::mark::into_space;
 use crate::id::SpaceId;
 use crate::opened::Opened;
+use crate::write::WriteError;
 
 /// Writes a `spaceFactory` object naming `factory` into the open space `space`, created at
 /// `created_at`, and returns its id.
@@ -93,21 +94,51 @@ pub async fn write_text(opened: &Opened, space: &SpaceId, target: &str, markdown
         Target::Genesis => into_space(markdown),
         _ => markdown.to_owned(),
     };
-    let body = body_value(opened, space, collection, before.as_ref(), &body).await;
-    record(
+    let edit = body_value(opened, space, collection, before.as_ref(), &body).await;
+    let written = record(
         opened,
         space,
         target,
         collection,
-        before,
+        before.clone(),
+        false,
         markdown,
         at,
         |values| {
-            values.extend(body);
-            values.extend(key);
+            values.extend(edit);
+            values.extend(key.clone());
         },
     )
     .await;
+    match written {
+        // The core edits no body that holds a table from Markdown: the text is replaced whole, as
+        // the store's own write does.
+        Err(WriteError::Database(e))
+            if matches!(
+                e.code(),
+                nocentraldb::ErrorCode::AnchorInsideMarkup
+                    | nocentraldb::ErrorCode::EditNotSupported
+            ) =>
+        {
+            record(
+                opened,
+                space,
+                target,
+                collection,
+                before,
+                true,
+                markdown,
+                at,
+                |values| {
+                    values.push(("body", RichText::from_markdown(body.as_str())));
+                    values.extend(key);
+                },
+            )
+            .await
+            .expect("the text is written with its change record");
+        }
+        written => written.expect("the text is written with its change record"),
+    }
 }
 
 /// Writes the role `name` with the `prime` block `prime` and the body `body` into the open factory
@@ -131,6 +162,7 @@ pub async fn write_role(
         &target,
         text::ROLE,
         before,
+        false,
         &markdown,
         at,
         |values| {
@@ -139,7 +171,8 @@ pub async fn write_role(
             values.push(("name", Value::from(name)));
         },
     )
-    .await;
+    .await
+    .expect("the role is written with its change record");
 }
 
 /// Retires the role `name` of the open factory space `space`, with its `factoryChange` at `at`.
@@ -221,10 +254,11 @@ async fn record<'v>(
     target: &str,
     collection: &str,
     before: Option<text::Text>,
+    replace: bool,
     markdown: &str,
     at: &str,
     fields: impl FnOnce(&mut Vec<(&'v str, Value)>),
-) {
+) -> Result<(), WriteError> {
     let version = version::of_text(markdown);
     let previous = before.as_ref().map(text::Text::version);
     let old = before.as_ref().map(|t| t.markdown.as_str()).unwrap_or("");
@@ -234,6 +268,11 @@ async fn record<'v>(
     opened
         .write(space, |w| {
             match &before {
+                Some(text) if replace => {
+                    w.delete(collection, text.object.id())?;
+                    values.push(("createdAt", Value::from(at)));
+                    w.create(collection, values).map(drop)?;
+                }
                 Some(text) => w.update(collection, text.object.id(), values)?,
                 None => {
                     values.push(("createdAt", Value::from(at)));
@@ -247,7 +286,7 @@ async fn record<'v>(
             .map(drop)
         })
         .await
-        .expect("the text is written with its change record");
+        .map(drop)
 }
 
 fn change<'v>(
@@ -351,4 +390,17 @@ pub async fn write_accepted_change(opened: &Opened, factory: &Opened, space: &Sp
         })
         .await
         .expect("the change is written");
+}
+
+/// Gives the repository at `dir` its space and its factory space as `nxs init` does, without the
+/// shipped defaults the seam's `init` then installs: for the tests that read a factory space they
+/// fill themselves.
+pub async fn init_without_defaults(
+    dir: &std::path::Path,
+    data: &crate::data_dir::DataDir,
+    keys: crate::open::DeviceKeys,
+) {
+    crate::space::init(dir, data, keys)
+        .await
+        .expect("the space and its factory space are created");
 }

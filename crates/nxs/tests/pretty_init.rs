@@ -81,14 +81,15 @@ fn init_prints_a_checklist_with_the_next_steps_at_the_right() {
         stdout(&out),
         format!(
             "nexus-flow is set up in this repository\n\
-             \n  ✓ space       {} (created, in nexus-flow.toml)  → commit nexus-flow.toml\n\
-             \x20 ○ sync        island — no relay set                    → nxs sync --relay <url>\n\
-             \x20 ✓ factory     9 files written                          → commit factory/\n\
-             \x20 ✓ genesis     2 files written                          → fill in factory/GENESIS.md\n\
-             \x20 ✓ AGENTS.md   nxs prime line added                     → commit AGENTS.md\n\
-             \x20 ✓ CLAUDE.md   imports AGENTS.md (created)              → commit CLAUDE.md\n\
-             \x20 ! CODEOWNERS  none — no owner reviews changes to factory/\n\
-             \x20 ! admin       this device is the space's only admin — add a second admin device\n\
+             \n  ✓ space          {} (created, in nexus-flow.toml)  → commit nexus-flow.toml\n\
+             \x20 ○ sync           island — no relay set                    → nxs sync --relay <url>\n\
+             \x20 ✓ factory space  8 parts and the workflow written         → commit .github/workflows/merge-gate.yml\n\
+             \x20 ✓ factory        9 files written                          → commit factory/\n\
+             \x20 ✓ genesis        2 files written                          → fill in factory/GENESIS.md\n\
+             \x20 ✓ AGENTS.md      nxs prime line added                     → commit AGENTS.md\n\
+             \x20 ✓ CLAUDE.md      imports AGENTS.md (created)              → commit CLAUDE.md\n\
+             \x20 ! CODEOWNERS     none — no owner reviews changes to factory/\n\
+             \x20 ! admin          this device is the space's only admin — add a second admin device\n\
              \n  account identity  {}  (for a relay's allowlist)\n",
             short(&space, 4, 4),
             short(&identity, 6, 2),
@@ -108,19 +109,29 @@ fn init_run_again_finds_the_space_and_writes_nothing() {
     assert_eq!(
         lines[2],
         format!(
-            "  ✓ space       {} (already in nexus-flow.toml)",
+            "  ✓ space          {} (already in nexus-flow.toml)",
             short(&space, 4, 4)
         ),
         "{text}"
     );
-    assert!(lines.contains(&"  ✓ factory     nothing written"), "{text}");
-    assert!(lines.contains(&"  ✓ genesis     nothing written"), "{text}");
     assert!(
-        lines.contains(&"  ✓ AGENTS.md   asks for nxs prime"),
+        lines.contains(&"  ✓ factory space  nothing written"),
         "{text}"
     );
     assert!(
-        lines.contains(&"  ✓ CLAUDE.md   imports AGENTS.md"),
+        lines.contains(&"  ✓ factory        nothing written"),
+        "{text}"
+    );
+    assert!(
+        lines.contains(&"  ✓ genesis        nothing written"),
+        "{text}"
+    );
+    assert!(
+        lines.contains(&"  ✓ AGENTS.md      asks for nxs prime"),
+        "{text}"
+    );
+    assert!(
+        lines.contains(&"  ✓ CLAUDE.md      imports AGENTS.md"),
         "{text}"
     );
     assert!(!text.contains("admin"), "{text}");
@@ -135,7 +146,7 @@ fn init_with_a_claude_md_of_its_own_adds_the_import_to_it() {
 
     assert!(
         text.contains(
-            "  ✓ CLAUDE.md   imports AGENTS.md (added)                → commit CLAUDE.md\n"
+            "  ✓ CLAUDE.md      imports AGENTS.md (added)                → commit CLAUDE.md\n"
         ),
         "{text}"
     );
@@ -149,7 +160,7 @@ fn verbose_init_prints_the_ids_in_full_and_lists_the_files() {
 
     let (space, identity) = dir.ids();
     assert!(
-        text.contains(&format!("  ✓ space       {space} (created")),
+        text.contains(&format!("  ✓ space          {space} (created")),
         "{text}"
     );
     assert!(
@@ -159,15 +170,15 @@ fn verbose_init_prints_the_ids_in_full_and_lists_the_files() {
     assert!(
         text.contains(
             "→ commit factory/\n\
-             \x20               factory/CONFIG.md\n\
-             \x20               factory/FACTORY.md\n"
+             \x20                  factory/CONFIG.md\n\
+             \x20                  factory/FACTORY.md\n"
         ),
         "{text}"
     );
     assert!(
         text.contains(
-            "\x20               factory/GENESIS.md\n\
-             \x20               factory/genesis-guide.md\n"
+            "\x20                  factory/GENESIS.md\n\
+             \x20                  factory/genesis-guide.md\n"
         ),
         "{text}"
     );
@@ -198,12 +209,12 @@ fn a_codeowners_file_that_leaves_paths_uncovered_is_a_warning_that_counts_them()
 
     assert!(
         text.contains(
-            "  ! CODEOWNERS  8 paths without a code owner             → add rules to CODEOWNERS\n"
+            "  ! CODEOWNERS     8 paths without a code owner             → add rules to CODEOWNERS\n"
         ),
         "{text}"
     );
     assert!(
-        verbose.contains("→ add rules to CODEOWNERS\n                factory/CONFIG.md\n"),
+        verbose.contains("→ add rules to CODEOWNERS\n                   factory/CONFIG.md\n"),
         "{verbose}"
     );
 }
@@ -216,7 +227,7 @@ fn a_codeowners_file_that_covers_the_factory_is_done() {
     let text = stdout(&dir.on(plain(100), &["init"]));
 
     assert!(
-        text.contains("  ✓ CODEOWNERS  CODEOWNERS covers factory/\n"),
+        text.contains("  ✓ CODEOWNERS     CODEOWNERS covers factory/\n"),
         "{text}"
     );
 }
@@ -225,7 +236,7 @@ fn a_codeowners_file_that_covers_the_factory_is_done() {
 fn factory_install_alone_prints_its_lines_of_the_checklist() {
     let dir = Scratch::new("pretty-factory");
     dir.nxs(&["init"]);
-    fs::remove_dir_all(dir.repo().join("factory")).unwrap();
+    fs::remove_file(dir.repo().join(".github/workflows/merge-gate.yml")).unwrap();
 
     let out = dir.on(plain(100), &["factory", "install"]);
     let again = dir.on(plain(100), &["factory", "install"]);
@@ -233,14 +244,9 @@ fn factory_install_alone_prints_its_lines_of_the_checklist() {
     assert_eq!(out.code, 0, "{}", stderr(&out));
     assert_eq!(
         stdout(&out),
-        "  ✓ factory     9 files written  → commit factory/\n\
-         \x20 ! CODEOWNERS  none — no owner reviews changes to factory/\n"
+        "  ✓ factory space  the workflow written  → commit .github/workflows/merge-gate.yml\n"
     );
-    assert_eq!(
-        stdout(&again),
-        "  ✓ factory     nothing written\n\
-         \x20 ! CODEOWNERS  none — no owner reviews changes to factory/\n"
-    );
+    assert_eq!(stdout(&again), "  ✓ factory space  nothing written\n");
 }
 
 #[test]
@@ -319,8 +325,16 @@ fn a_tracked_genesis_missing_from_the_tree_is_the_three_line_error_with_the_chec
             "{command:?}"
         );
         assert!(
-            stdout(&out)
-                .contains("  ! genesis     factory/GENESIS.md is missing but tracked in git"),
+            // `init`'s checklist pads its names to "factory space", `genesis create`'s to
+            // "CODEOWNERS".
+            stdout(&out).contains(&format!(
+                "  ! {}factory/GENESIS.md is missing but tracked in git",
+                if command[0] == "init" {
+                    "genesis        "
+                } else {
+                    "genesis     "
+                }
+            )),
             "{command:?}: {}",
             stdout(&out)
         );

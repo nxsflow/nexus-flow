@@ -148,7 +148,9 @@ impl Engine {
     /// Creates the repository space of the repository at or above `repository` again under the
     /// account this device was just paired into beside its old one, as `nxs init` does, and writes
     /// the new id into `nexus-flow.toml` in place of the old one (RFC 0012, "When the device
-    /// already holds an account"). The old database stays on the device, untouched.
+    /// already holds an account"). The old database stays on the device, untouched. The new
+    /// factory space is empty: `nxs sync`'s setup installs the shipped defaults into it once the
+    /// account's other devices are in the space.
     pub async fn device_move_space_with(
         repository: &Path,
         options: Options,

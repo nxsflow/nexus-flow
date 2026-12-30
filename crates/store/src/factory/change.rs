@@ -19,7 +19,7 @@
 //! the repository space. Should that fail, [`repair`] sets it on the next listing of the
 //! proposals on a person's device, from the `factoryChange` that names the proposal.
 
-use nocentraldb::{MemberId, ObjectId, Reference, RichText, Space, Value};
+use nocentraldb::{ErrorCode, MemberId, ObjectId, Reference, RichText, Space, Value};
 
 use super::diff;
 use super::guard::CHANGE;
@@ -27,14 +27,15 @@ use super::proposal::{
     self, needs_a_person, Proposal, ProposalError, ProposalStatus, Proposed, COLLECTION,
 };
 use super::read::{self, ReadError};
-use super::text::{self, field, file_form, Target, Text};
+use super::text::{self, field, file_form, holds_table, Target, Text};
 use super::version;
-use crate::genesis_text::blocks::{blocks, matches, rewrite};
+use crate::genesis_text::blocks::{anchored, blocks, matches, plan, Edit as Planned};
 use crate::genesis_text::mark::into_space;
 use crate::members::prime_block;
 use crate::opened::Opened;
 use crate::tickets::keys;
 use crate::tickets::time;
+use crate::write::WriteError;
 
 /// A person's direct change, as `nxs factory edit` gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +79,7 @@ pub async fn accept(opened: &Opened, key: &str) -> Result<Proposal, ProposalErro
     let ticket = object.get::<Reference>("ticket")?;
     let record = Record {
         change: open.target.clone(),
+        source: "person",
         why: open.why.clone(),
         proposal: Some(Reference::new(repository.0, object.id())),
         ticket,
@@ -149,6 +151,7 @@ pub async fn edit(opened: &Opened, edit: Edit) -> Result<Changed, ProposalError>
         prime_block::parse(&edit.target, &markdown)
             .map_err(|e| ProposalError::InvalidPrime { message: e.message })?;
     }
+    proposal::no_html(&target, &markdown)?;
     let (repository, space) = proposal::repository(opened)?;
     let (_, kind) = proposal::me(space).await?;
     needs_a_person(kind)?;
@@ -163,6 +166,7 @@ pub async fn edit(opened: &Opened, edit: Edit) -> Result<Changed, ProposalError>
     };
     let record = Record {
         change: target.to_string(),
+        source: "person",
         why: why.to_owned(),
         proposal: None,
         ticket,
@@ -218,12 +222,14 @@ pub(crate) async fn repair(opened: &Opened) -> Result<(), ProposalError> {
 }
 
 /// What the `factoryChange` of a change records besides the texts.
-struct Record {
+pub(crate) struct Record {
     /// The change's `target`, as on the proposal.
-    change: String,
-    why: String,
-    proposal: Option<Reference>,
-    ticket: Option<Reference>,
+    pub(crate) change: String,
+    /// `person`, or `shipped-default` for a default `install` wrote.
+    pub(crate) source: &'static str,
+    pub(crate) why: String,
+    pub(crate) proposal: Option<Reference>,
+    pub(crate) ticket: Option<Reference>,
 }
 
 /// The three-way merge of `new` onto `current` from `base`, each a whole text in its file form;
@@ -351,7 +357,7 @@ fn first_line(block: &str) -> &str {
 
 /// Writes `markdown`, in its file form, as the text of `target` in the held factory space
 /// `factory`, over `current`, with its `factoryChange`, in one transaction.
-async fn write(
+pub(crate) async fn write(
     opened: &Opened,
     factory: &Space,
     target: &Target,
@@ -368,23 +374,133 @@ async fn write(
         Target::Genesis => (String::new(), into_space(markdown)),
         Target::Part(_) => (String::new(), markdown.to_owned()),
     };
-    let body_value = match current {
-        None => Some(RichText::from_markdown(body.as_str())),
+    let by = member(factory).await?.to_string();
+    let now = time::now_micros();
+    // An edit inside a table, one whose quote holds a table, is written whole: the text's object is
+    // replaced by a new one with the whole text, in the same change as its record. Anchored, two
+    // devices that change one cell at once merge their edits character by character, as the core
+    // merges any text, into a value neither wrote; written whole, the text is one device's, and
+    // the change that lost shows in the history, which is the chain of the part's changes. Every
+    // other edit stays anchored, also in a text that holds a table: written whole, it would drop
+    // what another device wrote in another paragraph at the same time.
+    let in_place = match current {
+        None => Ok(Some(RichText::from_markdown(body.as_str()))),
         Some(current) => {
             let reading = factory
                 .read_rich_text(collection, current.object.id(), "body")
                 .await?;
-            rewrite(&reading, &body).map(Value::from)
+            let planned = plan(reading.markdown(), &body);
+            if planned.iter().any(inside_table) {
+                Err(current)
+            } else {
+                Ok((!planned.is_empty()).then(|| Value::from(anchored(&reading, &planned))))
+            }
         }
     };
-    let by = member(factory).await?.to_string();
-    let now = time::now_micros();
+    let written = match in_place {
+        Err(current) => Err(current),
+        Ok(body_value) => {
+            let written = commit(
+                opened,
+                factory,
+                target,
+                Replace::Field(current),
+                &version,
+                &prime,
+                body_value,
+                &record,
+                previous.as_deref(),
+                &diff,
+                &by,
+                &now,
+            )
+            .await;
+            match (written, current) {
+                // The core edits no body that holds HTML from Markdown: written whole too.
+                (Err(WriteError::Database(e)), Some(current))
+                    if matches!(
+                        e.code(),
+                        ErrorCode::AnchorInsideMarkup | ErrorCode::EditNotSupported
+                    ) =>
+                {
+                    Err(current)
+                }
+                (written, _) => Ok(written?),
+            }
+        }
+    };
+    if let Err(current) = written {
+        commit(
+            opened,
+            factory,
+            target,
+            Replace::Object(current),
+            &version,
+            &prime,
+            Some(RichText::from_markdown(body.as_str())),
+            &record,
+            previous.as_deref(),
+            &diff,
+            &by,
+            &now,
+        )
+        .await?;
+    }
+    Ok(Changed {
+        target: target.to_string(),
+        previous,
+        version,
+    })
+}
+
+/// Whether the planned edit's quote, the Markdown it replaces, holds a table.
+fn inside_table(edit: &Planned) -> bool {
+    match edit {
+        Planned::Replace { quote, .. } => holds_table(quote),
+        Planned::Append { .. } => false,
+    }
+}
+
+/// How [`commit`] writes over the text as it stands.
+#[derive(Clone, Copy)]
+enum Replace<'t> {
+    /// Into its body field, or as a new object where there is none.
+    Field(Option<&'t Text>),
+    /// As a new object, the one that holds it deleted.
+    Object(&'t Text),
+}
+
+/// Writes the text of `target` with `body`, the field's new value or edit, and its
+/// `factoryChange`, in one transaction.
+#[allow(clippy::too_many_arguments)]
+async fn commit(
+    opened: &Opened,
+    factory: &Space,
+    target: &Target,
+    replace: Replace<'_>,
+    version: &str,
+    prime: &str,
+    body: Option<Value>,
+    record: &Record,
+    previous: Option<&str>,
+    diff: &str,
+    by: &str,
+    now: &str,
+) -> Result<(), WriteError> {
+    let collection = target.collection();
     opened
         .write_held(factory, |w| {
-            let mut values = vec![("version", Value::from(version.as_str()))];
-            values.extend(body_value.map(|body| ("body", body)));
+            let mut values = vec![("version", Value::from(version))];
+            values.extend(body.map(|body| ("body", body)));
+            let current = match replace {
+                Replace::Field(current) => current,
+                Replace::Object(old) => {
+                    w.delete(collection, old.object.id())?;
+                    None
+                }
+            };
             if let Target::Role(name) = target {
-                values.push(("prime", Value::from(prime.as_str())));
+                values.push(("prime", Value::from(prime)));
                 if current.is_none() {
                     values.push(("name", Value::from(name.as_str())));
                 }
@@ -392,10 +508,10 @@ async fn write(
             match current {
                 Some(current) => w.update(collection, current.object.id(), values)?,
                 None => {
-                    values.push(("createdAt", Value::from(now.as_str())));
+                    values.push(("createdAt", Value::from(now)));
                     match target {
                         Target::Part(part) => values.push(("part", Value::from(*part))),
-                        Target::Genesis => values.push(("author", Value::from(by.as_str()))),
+                        Target::Genesis => values.push(("author", Value::from(by))),
                         Target::Role(_) => {}
                     }
                     w.create(collection, values).map(drop)?;
@@ -403,16 +519,12 @@ async fn write(
             }
             w.create(
                 CHANGE,
-                change_values(&record, previous.as_deref(), &version, &diff, &by, &now),
+                change_values(record, previous, version, diff, by, now),
             )
             .map(drop)
         })
-        .await?;
-    Ok(Changed {
-        target: target.to_string(),
-        previous,
-        version,
-    })
+        .await
+        .map(drop)
 }
 
 /// Retires the role `current` in the held factory space `factory`, with its `factoryChange`.
@@ -439,7 +551,7 @@ async fn retire(
     Ok(())
 }
 
-/// The fields of a `factoryChange` of source `person`.
+/// The fields of a `factoryChange`.
 fn change_values<'v>(
     record: &Record,
     previous: Option<&str>,
@@ -453,7 +565,7 @@ fn change_values<'v>(
         ("version", Value::from(version)),
         ("diff", Value::from(diff)),
         ("why", Value::from(record.why.as_str())),
-        ("source", Value::from("person")),
+        ("source", Value::from(record.source)),
         ("by", Value::from(by)),
         ("at", Value::from(at)),
     ];

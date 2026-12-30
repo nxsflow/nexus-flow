@@ -6,6 +6,7 @@
 pub mod change;
 pub mod diff;
 pub mod guard;
+pub mod install;
 pub mod proposal;
 pub mod read;
 pub mod record;

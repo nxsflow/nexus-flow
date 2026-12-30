@@ -8,17 +8,22 @@ mod common;
 use std::fs;
 
 use common::{block_on, options, scratch};
-use nexus_flow_facade::{init_with, Engine, Error, FactoryReadError};
+use nexus_flow_facade::{Engine, Error, FactoryReadError};
 use nexus_flow_store::factory::{record, version};
 use nexus_flow_store::opened;
-use nexus_flow_store::testing::factory::write_text;
+use nexus_flow_store::testing::factory::{init_without_defaults, write_text};
 
 #[test]
 fn the_rules_are_read_through_the_engine() {
     let base = scratch("factory-read-seam");
     let repo = base.join("repo");
     let setup = options(&base.join("data"));
-    block_on(init_with(&repo, setup.clone())).unwrap();
+    // The factory space empty: `init` would fill it with the shipped defaults.
+    block_on(init_without_defaults(
+        &repo,
+        &setup.data,
+        setup.keys.clone(),
+    ));
     {
         let opened = block_on(opened::repository(&repo, &setup.data, setup.keys.clone())).unwrap();
         let factory = block_on(record::read(&opened)).unwrap().unwrap();

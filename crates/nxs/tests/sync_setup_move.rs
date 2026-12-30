@@ -81,6 +81,13 @@ fn a_fresh_space_moves_into_the_person_s_account() {
         "the account's other devices hold the moved space with the device's role: {}",
         stdout(&members)
     );
+    let parts = second.nxs(&["factory", "list", "--json"]);
+    assert_eq!(parts.code, 0, "{}", stdout(&parts));
+    assert!(
+        stdout(&parts).contains("\"role:pm\""),
+        "the moved space's factory space holds the shipped defaults: {}",
+        stdout(&parts)
+    );
 }
 
 #[test]
