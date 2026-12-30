@@ -17,7 +17,7 @@ use nexus_flow_store::model;
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::space::init;
 use nexus_flow_store::sync;
-use nexus_flow_store::tickets::{self, NewTicket, Ticket};
+use nexus_flow_store::tickets::{self, NewTicket, Ticket, TicketUpdate};
 use nocentraldb::{Db, OpenOptions, SpaceStatus};
 
 /// How long a sync against the loopback relay may take before the test fails.
@@ -268,4 +268,50 @@ fn a_watch_that_writes_at_once_after_a_command_synced() {
 #[test]
 fn a_watch_that_writes_five_seconds_after_a_command_synced() {
     watch_writes_without_a_sync_between(Duration::from_secs(5), "seq-watch-later");
+}
+
+fn retitle(opened: &Opened, ticket: &Ticket, title: &str) {
+    let update = TicketUpdate {
+        set: vec![("title".to_owned(), title.to_owned())],
+        ..TicketUpdate::default()
+    };
+    block_on(tickets::update(opened, &ticket.id, update)).unwrap();
+}
+
+fn title(devices: &TwoDevices, data: &DataDir, ticket: &Ticket) -> String {
+    let opened = devices.open(data);
+    let title = block_on(tickets::show(&opened, &ticket.id)).unwrap().title;
+    drop(opened);
+    title
+}
+
+/// One field edited by both opens in the interleaved order: A opens, B edits the title, A edits
+/// the same title. Which edit each device reads, after both sync.
+#[test]
+fn one_field_edited_by_an_open_that_opened_before_another_open_edited_it() {
+    let devices = TwoDevices::new("seq-same-field");
+    let opened = devices.open(&devices.first);
+    let ticket = create(&opened, "same field: original");
+    drop(opened);
+    devices.sync(&devices.first);
+    devices.sync(&devices.second);
+
+    let a = devices.open(&devices.first);
+    let b = devices.open(&devices.first);
+    retitle(&b, &ticket, "same field: B, earlier");
+    drop(b);
+    retitle(&a, &ticket, "same field: A, later");
+    drop(a);
+    devices.sync(&devices.first);
+    devices.sync(&devices.second);
+    devices.sync(&devices.first);
+
+    let on_first = title(&devices, &devices.first, &ticket);
+    let on_second = title(&devices, &devices.second, &ticket);
+    let equivocations = status(&devices.second, &devices.space).equivocations;
+    eprintln!("[same field] first reads {on_first:?}, second reads {on_second:?}, equivocations {equivocations:?}");
+    assert_eq!(equivocations.len(), 2, "two changes under one sequence");
+    assert_eq!(on_first, "same field: A, later");
+    assert_eq!(on_second, on_first, "both devices read the same edit");
+    devices.cleanup();
 }
