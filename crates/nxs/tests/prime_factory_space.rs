@@ -18,6 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{nxs, stdout};
+use nexus_flow_facade::unpadded;
 use prime_space::Space;
 use serde_json::Value;
 
@@ -60,32 +61,6 @@ fn file(space: &Space, name: &str, text: Option<&str>) {
 fn shown(space: &Space, target: &str) -> String {
     let shown = space.ok(Some(&space.pm), &["factory", "show", target]);
     shown["markdown"].as_str().unwrap().to_owned()
-}
-
-/// `markdown` with its tables' cells unpadded, as rich text holds a table: `| a | b |`, and
-/// `| --- | --- |` under the header. A file may pad the columns to line up; the space keeps the
-/// cells, not the padding.
-fn unpadded(markdown: &str) -> String {
-    markdown
-        .split_inclusive('\n')
-        .map(|line| {
-            let row = line.trim_end_matches('\n');
-            if !(row.starts_with('|') && row.ends_with('|') && row.len() > 1) {
-                return line.to_owned();
-            }
-            let cells: Vec<&str> = row[1..row.len() - 1].split('|').map(str::trim).collect();
-            let rule = cells
-                .iter()
-                .all(|c| !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':'));
-            let cells: Vec<&str> = if rule {
-                cells.iter().map(|_| "---").collect()
-            } else {
-                cells
-            };
-            let end = if line.ends_with('\n') { "\n" } else { "" };
-            format!("| {} |{end}", cells.join(" | "))
-        })
-        .collect()
 }
 
 /// The headings of a Markdown prime, H1 only, in their order.

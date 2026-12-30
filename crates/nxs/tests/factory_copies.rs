@@ -29,9 +29,24 @@ fn device(space: &Space, args: &[&str]) -> Value {
     serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}: {}", stdout(&out)))
 }
 
-/// The device installs the shipped defaults into the factory space, and the device and pm sync.
+/// The device installs the shipped defaults into the factory space and writes a GENESIS there,
+/// which the defaults do not hold, and the device and pm sync.
 fn install(space: &Space) {
     device(space, &["factory", "install"]);
+    let genesis = space.base.join("genesis.md");
+    fs::write(&genesis, "# GENESIS\n\nWhat the product is for.\n").unwrap();
+    device(
+        space,
+        &[
+            "factory",
+            "edit",
+            "genesis",
+            "--file",
+            genesis.to_str().unwrap(),
+            "--why",
+            "A test writes GENESIS",
+        ],
+    );
     device(space, &["sync", "--timeout", "30"]);
     space.ok(Some(&space.pm), &["sync", "--timeout", "30"]);
 }
@@ -100,6 +115,7 @@ fn refresh_refuses_while_the_checkout_s_factory_files_differ_and_ignore_files_wr
     );
     let msg = refused["error"]["msg"].as_str().unwrap();
     assert!(msg.contains("factory/FACTORY.md"), "{msg}");
+    assert!(msg.contains("factory/GENESIS.md"), "{msg}");
     assert!(msg.contains("factory/roles/coder.md"), "{msg}");
     assert_eq!(
         listed["copies"],

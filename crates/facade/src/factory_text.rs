@@ -5,6 +5,7 @@
 //! space's factory, such as a coordination's, comes as a method of its own beside these.
 
 use nexus_flow_store::factory::change::{self, Changed, Edit};
+use nexus_flow_store::factory::copies::{self, Mode, Report};
 use nexus_flow_store::factory::prime::{self, Rules};
 use nexus_flow_store::factory::proposal::{
     self, NewProposal, Proposal, ProposalDetail, ProposalStatus,
@@ -40,6 +41,14 @@ impl Engine {
     /// that is no member of the factory space fails with `factory_space_not_held`.
     pub async fn factory_part(&self, target: &str, at: Option<&str>) -> Result<Shown, Error> {
         Ok(read::part(&self.opened, target, at).await?)
+    }
+
+    /// pm's copies of the rules in its sessions' ad-hoc spaces: lists them, writes the copies a
+    /// changed text needs, or checks them against the factory space (`nxs factory copies`; RFC
+    /// 0013, "How a role session reads its rules"). A refresh refuses with `factory_files_differ`
+    /// while the checkout's `factory/` folder differs from the space, unless it ignores the files.
+    pub async fn factory_copies(&self, mode: Mode) -> Result<Report, Error> {
+        Ok(copies::copies(&self.opened, mode).await?)
     }
 
     /// The changes of `target`, newest first, with their gaps: `nxs factory history`.

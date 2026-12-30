@@ -80,6 +80,37 @@ pub(super) async fn unused(opened: &Opened) -> Result<Option<Space>, MemberError
     Ok(None)
 }
 
+/// The ad-hoc spaces where this database's member is an admin and a current member, a reader
+/// other than itself, has a record with a role, each with that role, in the order of their ids:
+/// the spaces of the sessions this member added, where pm writes their copies of the rules (RFC
+/// 0013, "How a role session reads its rules"). A space whose session was removed is not among
+/// them.
+pub(crate) async fn sessions(opened: &Opened) -> Result<Vec<(Space, String)>, MemberError> {
+    let mut found = Vec::new();
+    for space in held(opened).await? {
+        let members = space.members().list().await?;
+        let admin = members
+            .iter()
+            .any(|m| m.is_self && m.role == Some(Role::Admin));
+        if !admin {
+            continue;
+        }
+        let reader = members
+            .iter()
+            .find(|m| !m.is_self && m.role == Some(Role::Reader));
+        let Some(reader) = reader else {
+            continue;
+        };
+        let role = record::read(opened.db(), &space, reader.id)
+            .await?
+            .and_then(|r| r.role);
+        if let Some(role) = role {
+            found.push((space, role));
+        }
+    }
+    Ok(found)
+}
+
 /// The record this database's member has in the first ad-hoc space where it is a reader and has
 /// a record; `None` when it has none.
 pub(super) async fn own_record(opened: &Opened) -> Result<Option<Record>, MemberError> {

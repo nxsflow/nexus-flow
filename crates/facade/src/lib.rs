@@ -92,6 +92,11 @@ pub use nexus_flow_store::device_join::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_store::device_join::{RelayRequest, RelayWait};
 pub use nexus_flow_store::factory::change::{Changed as FactoryChanged, Edit as FactoryEdit};
+pub use nexus_flow_store::factory::compare::{same_rendered, unpadded};
+pub use nexus_flow_store::factory::copies::{
+    Copied as FactoryCopy, Difference as FactoryCopyDifference, Mode as FactoryCopiesMode,
+    Report as FactoryCopies,
+};
 pub use nexus_flow_store::factory::outline::{
     outline, render as render_outline, Entry as OutlineEntry,
 };
