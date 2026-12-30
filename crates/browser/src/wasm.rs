@@ -1121,8 +1121,9 @@ pub fn exists(name: String) -> Promise {
 
 /// The fingerprint of a scanned invitation (NXS-685), `{ fingerprint, words }`: the same text and
 /// the same 32 words as `engine.invitation()` gives on the device that shows the invitation, for
-/// the person to compare on both screens. NoCentralDB computes it; it needs no open database. A
-/// text that is no invitation rejects with `invalid`.
+/// the person to compare on both screens. For an invitation of a device waiting to be paired it is
+/// that device's own fingerprint, not the account's that `fingerprintWords()` gives. NoCentralDB
+/// computes it; it needs no open database. A text that is no invitation rejects with `invalid`.
 #[wasm_bindgen(
     js_name = invitationFingerprint,
     unchecked_return_type = "Promise<{ fingerprint: string; words: string[] }>"
@@ -1278,7 +1279,8 @@ impl BrowserEngine {
     /// `{ invitation, fingerprint, words }`, for `nxs member add <invitation> --role app
     /// --fingerprint <fingerprint>` on the person's device; `words` is the same fingerprint as its
     /// 32 words, which `invitationFingerprint` gives on the device that scans the invitation
-    /// (NXS-685).
+    /// (NXS-685). For a database waiting to be paired it is its own fingerprint, over its member,
+    /// not the account's that `fingerprintWords()` gives once it is paired.
     #[wasm_bindgen(
         unchecked_return_type = "{ invitation: string; fingerprint: string; words: string[] }"
     )]
