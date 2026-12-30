@@ -1548,9 +1548,9 @@ dependencies = [
 
 [[package]]
 name = "ncdb-core"
-version = "0.7.0-beta.3"
+version = "0.7.0-beta.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "206fd03b5bcab30ada94c94f0bcd001a01f85ef8729010ab11212d7ab102aa19"
+checksum = "943d125de90ac0a2e0fc9103e20084b592d3aefc57af86eb814264f95a2251a0"
 dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
@@ -1577,18 +1577,18 @@ dependencies = [
 
 [[package]]
 name = "ncdb-plugin"
-version = "0.7.0-beta.3"
+version = "0.7.0-beta.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24a40aeb2efc9bfe4ed6abc5dba953c5c4d8aae62d83b94ad1bf9ad6312a0c23"
+checksum = "a398ed46fa70f4ad942a1d320c66572f5f098ccc1f9e5742e9fc7fa0c8c98488"
 dependencies = [
  "minicbor",
 ]
 
 [[package]]
 name = "ncdb-relay"
-version = "0.7.0-beta.3"
+version = "0.7.0-beta.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "992332836781e292b93cb8e1a4ca6d4803284be0edeb12a3fbee81cd55dd7995"
+checksum = "5ecfcc96a066114dc6f5a2646e6b282332add40d9020eebe977dfaa7acb77e0b"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -1600,9 +1600,9 @@ dependencies = [
 
 [[package]]
 name = "ncdb-relay-server"
-version = "0.7.0-beta.3"
+version = "0.7.0-beta.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98ee5367830479ae6847f844249b6520cff130b0d53650053e88837370bc8081"
+checksum = "5f392bbe0fc22538fd95111b82283ca0ad39d4e476ee935479d9d36bae42c864"
 dependencies = [
  "ed25519-dalek",
  "futures-util",
@@ -1721,9 +1721,9 @@ dependencies = [
 
 [[package]]
 name = "nocentraldb"
-version = "0.7.0-beta.3"
+version = "0.7.0-beta.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf6086f4924f7116b5132e24ca82bf5bf8117837fbf30d8cb209ee8c0cc876e4"
+checksum = "2d067bd7ba9a4fc335b58adf4550e72a54eadb80b85424fc619e0671ae3f7917"
 dependencies = [
  "apple-native-keyring-store",
  "base64",
@@ -1750,7 +1750,7 @@ dependencies = [
  "web-sys",
  "windows-native-keyring-store",
  "yrs",
- "zbus 6.9.0",
+ "zbus 6.10.0",
  "zeroize",
 ]
 
@@ -2441,8 +2441,8 @@ dependencies = [
  "num",
  "serde",
  "sha2 0.11.1",
- "zbus 6.9.0",
- "zruntime",
+ "zbus 6.10.0",
+ "zruntime 0.2.5",
 ]
 
 [[package]]
@@ -3683,9 +3683,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "6.9.0"
+version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
+checksum = "864b30029321e952c93213b115aa6d5f66380f0ae60d2b754acabcf5917cec74"
 dependencies = [
  "async-trait",
  "bitflags",
@@ -3703,8 +3703,8 @@ dependencies = [
  "zbus_macros 6.10.0",
  "zbus_utils",
  "zcheapstr",
- "zocket",
- "zruntime",
+ "zocket 0.2.3",
+ "zruntime 0.3.1",
 ]
 
 [[package]]
@@ -3889,6 +3889,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zocket"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291"
+dependencies = [
+ "libc",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "zruntime"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3899,7 +3909,19 @@ dependencies = [
  "libc",
  "tracing",
  "windows-sys 0.61.2",
- "zocket",
+]
+
+[[package]]
+name = "zruntime"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2cd8a3fd6e3ebdf7f59450972a15f22d86fb97c6e6b07b574f9c7391ec20e4f"
+dependencies = [
+ "futures-core",
+ "futures-io",
+ "libc",
+ "windows-sys 0.101.0",
+ "zocket 0.3.0",
 ]
 
 [[package]]
