@@ -156,3 +156,48 @@ fn without_a_copy_of_factory_a_role_session_reads_its_files() {
     assert_eq!(prime["role_source"], "files", "{prime}");
     assert_eq!(prime["config"]["source"], "files", "{prime}");
 }
+
+#[test]
+fn factory_show_in_a_role_session_reads_the_newest_copy_and_reports_a_missing_one() {
+    let space = Space::new("prime-copies-show");
+    let coder = space.coder(None);
+    copy(
+        &space,
+        &coder,
+        "factory",
+        "f-new",
+        "# FACTORY, newer\n",
+        "2026-12-30T10:00:00Z",
+    );
+    copy(
+        &space,
+        &coder,
+        "factory",
+        "f-old",
+        "# FACTORY, older\n",
+        "2026-12-30T09:00:00Z",
+    );
+
+    let shown = space.ok(Some(&coder), &["factory", "show", "factory"]);
+    let md = space.read(Some(&coder), &["factory", "show", "factory", "--md"]);
+    let missing: serde_json::Value =
+        serde_json::from_str(&space.read(Some(&coder), &["factory", "show", "config"])).unwrap();
+    let earlier: serde_json::Value = serde_json::from_str(&space.read(
+        Some(&coder),
+        &["factory", "show", "factory", "--at", "f-old"],
+    ))
+    .unwrap();
+
+    assert_eq!(shown["source"], "ad_hoc_copy", "{shown}");
+    assert_eq!(shown["version"], "f-new", "{shown}");
+    assert_eq!(shown["markdown"], "# FACTORY, newer\n", "{shown}");
+    assert_eq!(md, "# FACTORY, newer\n");
+    assert_eq!(
+        missing["error"]["kind"], "factory_copy_missing",
+        "{missing}"
+    );
+    assert_eq!(
+        earlier["error"]["kind"], "factory_version_missing",
+        "a copy holds no history: {earlier}"
+    );
+}
