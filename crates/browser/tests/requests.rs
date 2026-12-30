@@ -17,7 +17,7 @@ use std::thread::{self, Thread};
 
 use nexus_flow_browser::{request_of, request_write, requests_of, RequestQuery, RequestWrite};
 use nexus_flow_facade::{
-    init_with, DataDir, DeviceKeys, Engine, NewRequest, Options, SpaceId, SpaceKind,
+    init_with, DataDir, DeviceKeys, Engine, NewRequest, NewTicket, Options, SpaceId, SpaceKind,
 };
 use nexus_flow_store::data_dir::Platform;
 use serde_json::{json, Value};
@@ -122,8 +122,9 @@ fn space(engine: &Engine, kind: SpaceKind) -> SpaceId {
         .space
 }
 
-/// The keys of the JSON object `value` is, in the order they are written.
-fn keys(value: &Value) -> Vec<String> {
+/// The keys of the JSON object `value` serializes to, in the order they are written. It takes the
+/// item itself: a `Value` keeps its keys sorted.
+fn keys(value: &impl serde::Serialize) -> Vec<String> {
     let text = serde_json::to_string(value).unwrap();
     let object: serde_json::Map<String, Value> = serde_json::from_str(&text).unwrap();
     let mut keys: Vec<(usize, String)> = object
@@ -196,7 +197,11 @@ fn requests_lists_a_repository_s_requests_each_side_with_its_transitions() {
 
     assert_eq!(incoming.len(), 1, "{}", to_json(&incoming));
     let request = to_json(&incoming[0]);
-    assert_eq!(keys(&request), REQUEST);
+    assert_eq!(keys(&incoming[0]), REQUEST);
+    assert_eq!(
+        keys(&incoming[0].opened_by),
+        ["kind", "name", "role", "memberKind"]
+    );
     assert_eq!(request["key"], key.as_str());
     assert_eq!(request["title"], "Webhook");
     assert_eq!(request["from"]["name"], "app");
@@ -271,9 +276,9 @@ fn request_shows_the_body_thread_and_tickets_and_null_for_a_request_it_does_not_
     ));
     let elsewhere = block_on(request_of(&mut engine, repository, "central-infra", &key));
 
-    let shown = to_json(&shown);
     let expected: Vec<&str> = REQUEST.iter().chain(DETAIL.iter()).copied().collect();
     assert_eq!(keys(&shown), expected);
+    let shown = to_json(&shown);
     assert_eq!(shown["body"], "Events: paid, refunded.\n");
     assert_eq!(shown["thread"], json!([]));
     assert_eq!(shown["tickets"], json!([]));
@@ -291,16 +296,14 @@ fn the_decisions_and_a_comment_write_as_nxs_request_does_for_the_side_they_act_f
     let mut engine = group.open("infra");
     let coordination = space(&engine, SpaceKind::Coordination);
     let mut write = |repository: &str, write: RequestWrite| {
-        to_json(
-            &block_on(request_write(
-                &mut engine,
-                coordination,
-                repository,
-                &key,
-                write,
-            ))
-            .unwrap(),
-        )
+        block_on(request_write(
+            &mut engine,
+            coordination,
+            repository,
+            &key,
+            write,
+        ))
+        .unwrap()
     };
 
     let accepted = write(
@@ -329,13 +332,15 @@ fn the_decisions_and_a_comment_write_as_nxs_request_does_for_the_side_they_act_f
         },
     );
 
+    assert_eq!(
+        keys(&accepted.thread[0]),
+        ["id", "kind", "status", "body", "author", "at"]
+    );
+    let [accepted, done, reopened, commented, declined] =
+        [accepted, done, reopened, commented, declined].map(|d| to_json(&d));
     assert_eq!(accepted["status"], "accepted");
     assert_eq!(accepted["transitions"], json!(["decline", "done"]));
     let entry = &accepted["thread"][0];
-    assert_eq!(
-        keys(entry),
-        ["id", "kind", "status", "body", "author", "at"]
-    );
     assert_eq!(entry["kind"], "status");
     assert_eq!(entry["status"], "accepted");
     assert_eq!(entry["body"], "On it.");
@@ -497,4 +502,40 @@ fn a_filter_or_repository_the_package_does_not_know_is_invalid() {
     assert_eq!(direction["kind"], "invalid", "{direction}");
     assert_eq!(status["kind"], "invalid", "{status}");
     assert_eq!(repository["kind"], "invalid", "{repository}");
+}
+
+#[test]
+fn a_request_s_tickets_are_those_of_the_repository_the_call_names() {
+    let group = Group::new("request-tickets");
+    let key = group.ask();
+    let infra = group.open("infra");
+    let own = block_on(infra.repository()).unwrap();
+    let ticket = block_on(infra.ticket_create(NewTicket {
+        kind: "feature".to_owned(),
+        title: "Send the webhook".to_owned(),
+        description: "For app's request".to_owned(),
+        ..NewTicket::default()
+    }))
+    .unwrap();
+    block_on(infra.request_link(&own, &key, &ticket.key)).unwrap();
+    let mut engine = infra;
+    let coordination = space(&engine, SpaceKind::Coordination);
+
+    let asked = block_on(request_of(&mut engine, coordination, "central-infra", &key))
+        .unwrap()
+        .unwrap();
+    let asking = block_on(request_of(&mut engine, coordination, "app", &key))
+        .unwrap()
+        .unwrap();
+
+    let asked = to_json(&asked);
+    assert_eq!(asked["tickets"].as_array().unwrap().len(), 1, "{asked}");
+    assert_eq!(asked["tickets"][0]["title"], "Send the webhook");
+    assert_eq!(asked["tickets"][0]["relation"], "serves");
+    assert_eq!(asked["tickets"][0]["onMain"], Value::Null);
+    assert_eq!(
+        to_json(&asking)["tickets"],
+        Value::Null,
+        "the engine does not hold app's repository space, so it lists none of infra's for app"
+    );
 }

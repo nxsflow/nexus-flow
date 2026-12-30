@@ -175,7 +175,7 @@ pub(super) async fn detail(
     })?;
     let request = request_of(opened, group, own, &object).await?;
     let thread = thread(opened, group, id).await?;
-    let tickets = tickets(opened, group, &request, id).await?;
+    let tickets = tickets(opened, group, own, &request, id).await?;
     Ok(RequestDetail {
         body: text(&object, "body")?.unwrap_or_default(),
         request,
@@ -267,18 +267,24 @@ pub(super) fn entry_of(object: &Object) -> Result<ThreadEntry, RequestError> {
     })
 }
 
-/// The tickets of the held repository space whose `request` names the request `id`; `None`
-/// without a held repository space.
+/// The tickets of the repository space of `own`, when the database holds it, whose `request`
+/// names the request `id`; `None` when it does not hold that space. A database that holds several
+/// repository spaces, as a browser's does, reads the one of the repository it acts for.
 async fn tickets(
     opened: &Opened,
     group: &Group<'_>,
+    own: &Repository,
     request: &Request,
     id: ObjectId,
 ) -> Result<Option<Vec<RequestTicket>>, RequestError> {
     let Some(space) = opened
         .spaces()
         .iter()
-        .find(|(space, held)| held.is_some() && opened.kind(space) == Some(SpaceKind::Repository))
+        .find(|(space, held)| {
+            held.is_some()
+                && opened.kind(space) == Some(SpaceKind::Repository)
+                && space.to_string() == own.space
+        })
         .map(|(space, _)| *space)
     else {
         return Ok(None);

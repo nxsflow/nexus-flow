@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use crate::members::MemberKind;
 use crate::requests::Repository;
 
 /// What an entry is about (RFC 0014, "The entry").
@@ -181,6 +182,9 @@ pub struct Person {
     pub name: Option<String>,
     /// The member's role, such as `pm` or `owner`; `None` when the space records none.
     pub role: Option<String>,
+    /// Whether it is a person's device, an agent or a sub-agent; `None` for a member that is no
+    /// longer one of the space (NXS-676).
+    pub member_kind: Option<MemberKind>,
 }
 
 /// An entry, with the fields RFC 0014 prints for one.

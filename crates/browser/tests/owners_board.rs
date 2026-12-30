@@ -197,7 +197,7 @@ fn board_reads_the_coordination_space_the_page_names_in_the_shape_of_board_entry
         format!("https://app.manufakt.io/coordination/{coordination}?entry={key}").as_str()
     );
     assert_eq!(
-        keys(&entry["createdBy"]),
+        keys(&board[0].created_by),
         ["kind", "name", "role", "memberKind"],
         "a Person, as the tickets' board has it"
     );

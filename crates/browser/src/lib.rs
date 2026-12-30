@@ -18,8 +18,9 @@
 
 use nexus_flow_facade::{
     AccountRequest, Behind, BoardError, CaughtUpError, DatabaseKind, Engine, Error, GoalFilter,
-    Holder, InitError, ListedSpace, Member, PairingError, PairingSpaceRole, RecoveryError, SpaceId,
-    SpaceKind, StorageReason, Ticket, TicketError, TicketQuery,
+    Holder, InitError, KeyError, ListedSpace, Member, PairingError, PairingSpaceRole,
+    RecoveryError, RequestError, SpaceId, SpaceKind, StorageReason, Ticket, TicketError,
+    TicketQuery,
 };
 use serde::Serialize;
 
@@ -31,6 +32,7 @@ mod on_change;
 mod one_page;
 mod owners_board;
 mod pairing_end;
+mod requests;
 mod session_account;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -53,6 +55,10 @@ pub use owners_board::{
     ThreadItem,
 };
 pub use pairing_end::{end_pairing, ended_unaccepted, replaced_at_open, PairingEnd};
+pub use requests::{
+    request_of, request_write, requests_of, RequestDetailItem, RequestItem, RequestQuery,
+    RequestWrite,
+};
 pub use session_account::{sign_session_account, SessionAccount};
 
 /// What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no
@@ -162,6 +168,10 @@ pub struct Person {
     /// The member's role, such as `coder`, `owner` for the owner's account; `None` for text and
     /// for anyone else.
     pub role: Option<String>,
+    /// For a member: `device` for a person's device, `agent` or `subAgent`; `None` for a person,
+    /// for text and for a member no longer one of the space (NXS-676).
+    #[serde(rename = "memberKind")]
+    pub member_kind: Option<&'static str>,
 }
 
 /// An edge between two tickets: the other ticket's key, and the edge's kind, `dependsOn` (it
@@ -418,11 +428,13 @@ fn holder(holder: &Holder, members: &[Member]) -> Person {
             kind: "text",
             name: Some(holder.id.clone()),
             role: None,
+            member_kind: None,
         },
         _ => Person {
             kind: "person",
             name: None,
             role: holder.role.clone(),
+            member_kind: None,
         },
     }
 }
@@ -434,6 +446,7 @@ pub(crate) fn member(id: &str, members: &[Member]) -> Person {
         kind: "member",
         name: found.and_then(|m| m.tag.clone()),
         role: found.and_then(|m| m.role.clone()),
+        member_kind: found.map(|m| m.kind.as_str()),
     }
 }
 
@@ -449,12 +462,14 @@ pub(crate) fn author(by: &str, members: &[Member]) -> Person {
             kind: "person",
             name: None,
             role: None,
+            member_kind: None,
         }
     } else {
         Person {
             kind: "text",
             name: Some(by.to_owned()),
             role: None,
+            member_kind: None,
         }
     }
 }
@@ -669,6 +684,20 @@ pub fn failure(error: &Error) -> Failure {
             | BoardError::Database { .. } => "other",
             refused => return board_refusal(refused.code(), error.to_string()),
         },
+        Error::Request(request) => match request {
+            RequestError::TransitionNotAllowed { .. } => {
+                return Failure {
+                    kind: "request-transition-not-allowed",
+                    message: error.to_string(),
+                    code: Some("request_transition_not_allowed"),
+                }
+            }
+            RequestError::RequestNotFound { .. }
+            | RequestError::Key(KeyError::KeyNotFound { .. }) => "not-found",
+            RequestError::Missing { .. } | RequestError::TitleNotOneLine => "invalid",
+            RequestError::RepositoryLeft { .. } => "conflict",
+            _ => "other",
+        },
         _ => "other",
     };
     Failure {
@@ -703,6 +732,29 @@ pub struct Rejection {
     pub position: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tries_left: Option<u8>,
+    /// For `request-transition-not-allowed` (NXS-676): the request's status, the transition
+    /// asked for, and whether RFC 0009's table has the row but gives it to the other side.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transition: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_side: Option<bool>,
+}
+
+impl From<Failure> for Rejection {
+    fn from(failure: Failure) -> Rejection {
+        Rejection {
+            kind: failure.kind,
+            message: failure.message,
+            code: failure.code,
+            position: None,
+            tries_left: None,
+            status: None,
+            transition: None,
+            by_side: None,
+        }
+    }
 }
 
 /// The rejection of `error`: its failure, with the position and the tries left of a wrong word.
@@ -720,12 +772,28 @@ pub fn rejection(error: &Error) -> Rejection {
         }) => (*position, Some(*tries_left)),
         _ => (None, None),
     };
+    let (status, transition, by_side) = match error {
+        Error::Request(RequestError::TransitionNotAllowed {
+            status,
+            transition,
+            by_side,
+            ..
+        }) => (
+            Some(status.as_str()),
+            Some(transition.as_str()),
+            Some(*by_side),
+        ),
+        _ => (None, None, None),
+    };
     Rejection {
         kind,
         message,
         code,
         position,
         tries_left,
+        status,
+        transition,
+        by_side,
     }
 }
 
@@ -825,12 +893,12 @@ pub async fn add_session(
     answers: [&str; 2],
     options: &serde_json::Value,
 ) -> Result<AddedSession, Rejection> {
-    let invalid = |message: &str| Rejection {
-        kind: "invalid",
-        message: message.to_owned(),
-        code: None,
-        position: None,
-        tries_left: None,
+    let invalid = |message: &str| {
+        Rejection::from(Failure {
+            kind: "invalid",
+            message: message.to_owned(),
+            code: None,
+        })
     };
     let field = |name: &str| options.get(name).and_then(serde_json::Value::as_str);
     let space: SpaceId = field("spaceId")
