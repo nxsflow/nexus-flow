@@ -110,7 +110,7 @@ fn stops_with_conflict(f: &Fresh, with_init: bool) {
         "{}\n{said}",
         stdout(&out)
     );
-    let message = printed["error"]["message"].as_str().unwrap();
+    let message = printed["error"]["msg"].as_str().unwrap();
     assert!(
         message.contains("does not hold the project's space")
             && message.contains("changed nothing in nexus-flow.toml"),
@@ -151,7 +151,8 @@ fn init_says_this_device_does_not_hold_the_named_space_yet() {
 
     let printed = second.nxs(&["init", "--json"]);
     let md = second.nxs(&["init", "--md"]);
-    let (_, said) = second.in_terminal(&["init"], &enter);
+    let (out, said) = second.in_terminal(&["init"], &enter);
+    let said = format!("{}{said}", stdout(&out));
 
     assert_eq!(json(&printed)["created"], false, "{}", stdout(&printed));
     assert_eq!(json(&printed)["held"], false, "{}", stdout(&printed));

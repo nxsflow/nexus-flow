@@ -145,6 +145,18 @@ impl Engine {
         Ok(space_move::own(repository, &options.data, options.keys).await?)
     }
 
+    /// Whether the account this device's database holds holds the repository space
+    /// `nexus-flow.toml` names, for the repository at or above `repository` (NXS-670): only such a
+    /// space moves into the person's account, and a device that joined an account without it
+    /// cannot sync the checkout. `false` without a database, an account or a `nexus-flow.toml`.
+    /// It opens the database off the network and never creates one.
+    pub async fn device_holds_named_space_with(
+        repository: &Path,
+        options: Options,
+    ) -> Result<bool, Error> {
+        Ok(space_move::holds_named(repository, &options.data, options.keys).await?)
+    }
+
     /// Creates the repository space of the repository at or above `repository` again under the
     /// account this device was just paired into beside its old one, as `nxs init` does, and writes
     /// the new id into `nexus-flow.toml` in place of the old one (RFC 0012, "When the device
