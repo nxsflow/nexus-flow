@@ -166,3 +166,49 @@ fn init_says_this_device_does_not_hold_the_named_space_yet() {
     let first = f.nxs(&["init", "--json"]);
     assert_eq!(json(&first)["held"], true, "{}", stdout(&first));
 }
+
+/// A machine on which the backend knows no account for the person, whose checkout's
+/// `nexus-flow.toml` names a space of another account: the device creates the person's account
+/// itself, which cannot hold that space.
+fn creates_the_account(test: &str, with_init: bool) {
+    let f = Fresh::bare(test);
+    let other = {
+        let mut other = f.second();
+        other.data = f.base.join("data-other");
+        other
+    };
+    let init_other = other.nxs(&["init"]);
+    assert_eq!(init_other.code, 0, "{}", stdout(&init_other));
+    let toml = f.toml();
+    if with_init {
+        let init = f.nxs(&["init"]);
+        assert_eq!(init.code, 0, "{}", stdout(&init));
+    }
+
+    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
+
+    let printed = json(&out);
+    assert_eq!(
+        printed["error"]["kind"],
+        "conflict",
+        "{}\n{said}",
+        stdout(&out)
+    );
+    let message = printed["error"]["msg"].as_str().unwrap();
+    assert!(
+        message.contains("does not hold the project's space")
+            && message.contains("changed nothing in nexus-flow.toml"),
+        "{message}"
+    );
+    assert_eq!(f.toml(), toml, "nexus-flow.toml is as it was");
+}
+
+#[test]
+fn after_init_a_device_creating_the_account_stops_with_conflict() {
+    creates_the_account("named-created-init", true);
+}
+
+#[test]
+fn without_init_a_device_creating_the_account_stops_with_conflict() {
+    creates_the_account("named-created-bare", false);
+}
