@@ -9,7 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::{block_on, json, nxs, options, scratch, stdout};
-use nexus_flow_facade::testing::factory::write_rule;
+use nexus_flow_facade::testing::factory::{init_without_defaults, write_rule};
 use serde_json::json;
 
 struct Repo {
@@ -17,10 +17,16 @@ struct Repo {
 }
 
 impl Repo {
+    /// A repository with its space and an empty factory space: `nxs init` would fill it with
+    /// the shipped defaults.
     fn new(test: &str) -> Repo {
         let base = scratch(test);
-        let out = nxs(&base, &base.join("repo"), &["init"]);
-        assert_eq!(out.code, 0, "{}", stdout(&out));
+        let setup = options(&base.join("data"));
+        block_on(init_without_defaults(
+            &base.join("repo"),
+            &setup.data,
+            setup.keys,
+        ));
         Repo { base }
     }
 

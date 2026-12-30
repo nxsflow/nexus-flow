@@ -44,6 +44,7 @@ $ nxs init --md
 - added the line asking for `nxs prime` to `AGENTS.md`; commit it
 - created `CLAUDE.md` with `@AGENTS.md`, so Claude Code reads `AGENTS.md`; commit it
 - this device is the space's only admin: if it is lost, nobody can add or remove members again; add a second admin device
+- `nxs factory install` wrote `config`, `factory`, `merge-gate-prompt`, `merge-gate-rules`, `merge-gate-schema`, `role:coder`, `role:pm`, `status-note` into the factory space, and `.github/workflows/merge-gate.yml`; commit it
 - `nxs factory install` wrote `factory/CONFIG.md`, `factory/FACTORY.md`, `factory/merge-gate/gate.toml`, `factory/merge-gate/github-workflow.yml`, `factory/merge-gate/prompt.md`, `factory/merge-gate/verdict.schema.json`, `factory/roles/coder.md`, `factory/roles/pm.md`, `factory/status-note.md`; commit them; there is no CODEOWNERS file, so no code owner reviews a change to the factory's files
 - `nxs genesis create` wrote `factory/GENESIS.md`, `factory/genesis-guide.md`; fill in GENESIS and commit them; there is no CODEOWNERS file, so no rule sends a change of `factory/GENESIS.md` to the owner
 ```
@@ -60,6 +61,7 @@ through the device instead.
 ```console
 $ ls -A
 .git
+.github
 AGENTS.md
 CLAUDE.md
 factory
@@ -89,10 +91,18 @@ $ cat AGENTS.md
 Run `nxs prime` at the start of every session and after every context compaction, and read its whole output.
 ```
 
-`factory/` holds the way of working: how work moves (`FACTORY.md`), the repository's values
-(`CONFIG.md`), the pm and coder roles, the merge gate's rules, the daily status note, and the
-product description, `GENESIS.md`, with a guide for filling it in. They are the defaults; they
-belong to your team from now on, and an update of `nxs` never overwrites what you changed.
+The way of working is installed into the repository's factory space, a space beside the
+repository's own: how work moves (`factory`), the repository's values (`config`), the pm and coder
+roles, the merge gate's rules, its prompt and the format of its verdict, and the daily status
+note. `nxs factory show <part>` prints one of them, and a change to them goes through `nxs factory
+propose` (see [factory](nxs-factory)). `.github/workflows/merge-gate.yml` is the one file the
+install writes, since the forge runs only files: the workflow that posts the [merge
+gate](nxs-merge-gate)'s decision.
+
+`factory/` holds the same defaults as files, which `nxs prime` reads until it reads the factory
+space, and the product description, `GENESIS.md`, with a guide for filling it in. They are the
+defaults; they belong to your team from now on, and an update of `nxs` never overwrites what you
+changed.
 
 ```console
 $ ls factory
