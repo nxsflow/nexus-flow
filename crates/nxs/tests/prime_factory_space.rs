@@ -4,7 +4,8 @@
 //! "factory_space"`. A repository whose factory space holds no FACTORY reads the files of the
 //! working tree as before, with `source: "files"`. A role session, which is no member of the
 //! factory space and has no copy to read yet, reads the files too. A part whose text exists in
-//! neither says so, and `nxs prime` still succeeds.
+//! neither says so, and `nxs prime` still succeeds. Rich text keeps a table's cells, not the
+//! padding a file may give its columns, so a padded table reads unpadded from the space.
 //!
 //! Linux only, as `prime_role.rs`, whose fixture it shares.
 
@@ -59,6 +60,32 @@ fn file(space: &Space, name: &str, text: Option<&str>) {
 fn shown(space: &Space, target: &str) -> String {
     let shown = space.ok(Some(&space.pm), &["factory", "show", target]);
     shown["markdown"].as_str().unwrap().to_owned()
+}
+
+/// `markdown` with its tables' cells unpadded, as rich text holds a table: `| a | b |`, and
+/// `| --- | --- |` under the header. A file may pad the columns to line up; the space keeps the
+/// cells, not the padding.
+fn unpadded(markdown: &str) -> String {
+    markdown
+        .split_inclusive('\n')
+        .map(|line| {
+            let row = line.trim_end_matches('\n');
+            if !(row.starts_with('|') && row.ends_with('|') && row.len() > 1) {
+                return line.to_owned();
+            }
+            let cells: Vec<&str> = row[1..row.len() - 1].split('|').map(str::trim).collect();
+            let rule = cells
+                .iter()
+                .all(|c| !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':'));
+            let cells: Vec<&str> = if rule {
+                cells.iter().map(|_| "---").collect()
+            } else {
+                cells
+            };
+            let end = if line.ends_with('\n') { "\n" } else { "" };
+            format!("| {} |{end}", cells.join(" | "))
+        })
+        .collect()
 }
 
 /// The headings of a Markdown prime, H1 only, in their order.
@@ -187,11 +214,11 @@ fn a_text_in_neither_place_is_reported_per_part_and_prime_succeeds() {
         assert_eq!(prime[part]["text"], Value::Null, "{part}: {prime}");
     }
     assert!(
-        md.contains("factory/FACTORY.md is not in the working tree."),
+        md.contains("`factory/FACTORY.md` is not in the working tree."),
         "{md}"
     );
     assert!(
-        md.contains("factory/CONFIG.md is not in the working tree."),
+        md.contains("`factory/CONFIG.md` is not in the working tree."),
         "{md}"
     );
 }
@@ -232,14 +259,19 @@ fn this_repositorys_factory_reads_the_same_from_the_space_as_from_the_files() {
     assert_eq!(from_files["factory"]["source"], "files");
     assert_eq!(from_space["factory"]["source"], "factory_space");
     for part in ["factory", "config", "genesis"] {
+        let files = from_files[part]["text"].as_str().unwrap();
+        let space = from_space[part]["text"].as_str().unwrap();
         assert_eq!(
-            from_space[part]["text"], from_files[part]["text"],
+            space,
+            unpadded(files),
             "{part} from the space and from the files"
         );
-        assert_eq!(
-            from_space[part]["version"], from_files[part]["version"],
-            "{part}'s version"
-        );
+        if space == files {
+            assert_eq!(
+                from_space[part]["version"], from_files[part]["version"],
+                "{part}'s version"
+            );
+        }
     }
     assert_eq!(from_space["role_text"], from_files["role_text"]);
     assert_eq!(from_space["role_version"], from_files["role_version"]);

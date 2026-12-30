@@ -1,12 +1,13 @@
 //! `Engine::session_role` (RFC 0003, "`nxs prime`", the role block): run as a session, the engine
-//! reads that member's role record in the repository space and gives its role, the role file that
-//! role names, the ticket the record names as `<space id>/<object id>`, and the key of that ticket
-//! when the local copy holds it. The record is the only source. A device, a session without a
+//! reads that member's role record in the repository space and gives its role, the ticket the
+//! record names as `<space id>/<object id>`, the key of that ticket when the local copy holds it,
+//! and the role's text, its version and where it was read from. The record is the only source. A device, a session without a
 //! record, and a session whose record holds no role get no role block, and no error.
 //!
-//! With a role block, the engine reads the role file's `prime` block in the working tree: a valid
-//! one is `prime`, and an invalid one, or a role file missing from the working tree, is
-//! `role_file_error` with no `prime`.
+//! With a role block, the engine reads the role where `nxs prime` reads it (RFC 0013, "`nxs
+//! prime`"): here, whose factory space holds no FACTORY, the role file in the working tree. A
+//! valid `prime` block is `prime`, and an invalid one, or a role file missing from the working
+//! tree, is `role_error` with no `prime`.
 //!
 //! The record is the one in the session's ad-hoc space (RFC 0001, "Roles in a space"; NXS-342):
 //! `Engine::member_add` creates that space, adds the session there as a reader and writes the
@@ -26,8 +27,9 @@ use std::time::Duration;
 use common::{block_on, options, scratch};
 use nexus_flow_facade::{
     set_relay, set_session_relay, Engine, NewTicket, Options, PrimeBlock, PrimeTickets, RelayUrl,
-    RoleFileErrorCode, SessionId, SessionRole,
+    RoleErrorCode, RuleSource, SessionId, SessionRole,
 };
+use nexus_flow_store::factory::version;
 use nexus_flow_store::space::init;
 use nexus_flow_store::testing::ad_hoc::{ad_hoc_spaces, write_own_role, AdHocSpace};
 use nexus_flow_store::testing::relay::Relay;
@@ -151,7 +153,7 @@ fn space_of(repo: &Path) -> String {
 }
 
 #[test]
-fn a_role_session_gets_its_role_role_file_ticket_and_key_from_its_record() {
+fn a_role_session_gets_its_role_its_text_ticket_and_key_from_its_record() {
     let space = Space::new("engine-session-role");
     let ticket = format!("{}/{}", space.space, space.ticket_id);
     // A ticket the local copy does not hold: an object id no ticket has.
@@ -164,22 +166,26 @@ fn a_role_session_gets_its_role_role_file_ticket_and_key_from_its_record() {
         space.role_of(&with_ticket),
         Some(SessionRole {
             role: "coder".to_owned(),
-            role_file: "factory/roles/coder.md".to_owned(),
+            role_source: RuleSource::Files,
+            role_version: Some(version::of_text("# Role: coder\n")),
+            role_text: Some("# Role: coder\n".to_owned()),
             ticket: Some(ticket.parse().unwrap()),
             ticket_key: Some(space.ticket_key.clone()),
             prime: None,
-            role_file_error: None,
+            role_error: None,
         })
     );
     assert_eq!(
         space.role_of(&with_missing),
         Some(SessionRole {
             role: "coder".to_owned(),
-            role_file: "factory/roles/coder.md".to_owned(),
+            role_source: RuleSource::Files,
+            role_version: Some(version::of_text("# Role: coder\n")),
+            role_text: Some("# Role: coder\n".to_owned()),
             ticket: Some(missing.parse().unwrap()),
             ticket_key: None,
             prime: None,
-            role_file_error: None,
+            role_error: None,
         }),
         "the ticket stays the record's ref when the local copy does not hold it"
     );
@@ -187,11 +193,13 @@ fn a_role_session_gets_its_role_role_file_ticket_and_key_from_its_record() {
         space.role_of(&space.pm),
         Some(SessionRole {
             role: "pm".to_owned(),
-            role_file: "factory/roles/pm.md".to_owned(),
+            role_source: RuleSource::Files,
+            role_version: Some(version::of_text("# Role: pm\n")),
+            role_text: Some("# Role: pm\n".to_owned()),
             ticket: None,
             ticket_key: None,
             prime: None,
-            role_file_error: None,
+            role_error: None,
         }),
         "a record that names no ticket has neither"
     );
@@ -247,19 +255,17 @@ fn a_role_session_gets_its_role_files_prime_block_or_the_error_reading_it() {
             ..PrimeBlock::default()
         })
     );
-    assert_eq!(pm.role_file_error, None);
+    assert_eq!(pm.role_error, None);
     assert_eq!(coder.prime, None, "an invalid block is no block");
-    let error = coder.role_file_error.expect("an invalid block is an error");
-    assert_eq!(error.code, RoleFileErrorCode::InvalidPrimeBlock);
+    let error = coder.role_error.expect("an invalid block is an error");
+    assert_eq!(error.code, RoleErrorCode::InvalidPrimeBlock);
     assert!(
         error.message.contains("factory/roles/coder.md") && error.message.contains("prime.topic"),
         "{error:?}"
     );
     assert_eq!(legal.prime, None);
-    let error = legal
-        .role_file_error
-        .expect("a missing role file is an error");
-    assert_eq!(error.code, RoleFileErrorCode::RoleFileMissing);
+    let error = legal.role_error.expect("a missing role file is an error");
+    assert_eq!(error.code, RoleErrorCode::RoleMissing);
     assert!(
         error.message.contains("factory/roles/legal.md"),
         "{error:?}"

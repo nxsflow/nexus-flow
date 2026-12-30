@@ -83,6 +83,7 @@ pub use nexus_flow_store::device_join::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_store::device_join::{RelayRequest, RelayWait};
 pub use nexus_flow_store::factory::change::{Changed as FactoryChanged, Edit as FactoryEdit};
+pub use nexus_flow_store::factory::prime::{Rule, Rules, Source as RuleSource};
 pub use nexus_flow_store::factory::proposal::{
     NewProposal as NewFactoryProposal, Proposal as FactoryProposal,
     ProposalDetail as FactoryProposalDetail, ProposalError as FactoryProposalError,
@@ -102,7 +103,7 @@ pub use nexus_flow_store::goals::{
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::{SessionFiles, SessionVarError};
 pub use nexus_flow_store::members::prime_block::{
-    PrimeBlock, PrimeMode, PrimeTickets, RoleFileError, RoleFileErrorCode,
+    PrimeBlock, PrimeMode, PrimeTickets, RoleError, RoleErrorCode,
 };
 pub use nexus_flow_store::members::{
     Member, MemberError, MemberKind, SessionRecord, SessionRole, TicketRef,
