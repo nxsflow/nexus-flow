@@ -232,3 +232,60 @@ fn check_compares_every_copy_with_the_factory_space_at_its_version() {
     assert!(msg.contains("coder"), "{msg}");
     let _ = coder;
 }
+
+/// NXS-637: a session that holds copies proposes against the version of its copy, so a person
+/// accepts the proposal without a conflict; a text it holds no copy of is refused.
+#[test]
+fn a_session_with_copies_proposes_against_its_copy_s_version() {
+    let space = Space::new("factory-copies-propose");
+    install(&space);
+    let coder = space.coder(None);
+    fs::remove_dir_all(space.base.join("repo/factory")).unwrap();
+    space.ok(Some(&space.pm), &["factory", "copies", "--refresh"]);
+    sync(&space, &coder);
+    let text = space.base.join("proposed.md");
+    fs::write(&text, "# Config\n\nAs the coder proposes it.\n").unwrap();
+
+    let proposed = space.ok(
+        Some(&coder),
+        &[
+            "factory",
+            "propose",
+            "config",
+            "--file",
+            text.to_str().unwrap(),
+            "--why",
+            "The coder proposes a change",
+        ],
+    );
+    let out = space.output(
+        Some(&coder),
+        &[
+            "factory",
+            "propose",
+            "role:pm",
+            "--file",
+            text.to_str().unwrap(),
+            "--why",
+            "Not a text the coder holds",
+        ],
+    );
+    let refused: Value = serde_json::from_slice(&out.stdout).unwrap();
+
+    assert_eq!(
+        proposed["base_version"],
+        version_of(&space, "config"),
+        "{proposed}"
+    );
+    assert_ne!(out.status.code(), Some(0), "{refused}");
+    assert_eq!(
+        refused["error"]["kind"], "factory_copy_missing",
+        "{refused}"
+    );
+
+    space.ok(Some(&coder), &["sync", "--timeout", "30"]);
+    device(&space, &["sync", "--timeout", "30"]);
+    let key = proposed["key"].as_str().unwrap();
+    let accepted = device(&space, &["factory", "accept", key]);
+    assert_eq!(accepted["status"], "accepted", "{accepted}");
+}
