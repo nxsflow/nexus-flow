@@ -179,24 +179,22 @@ pub async fn part(opened: &Opened, target: &str, at: Option<&str>) -> Result<Sho
     let mut markdown = text.markdown;
     let mut standing = version;
     for change in changes.iter().rev() {
-        if field(change, "version") == standing {
+        // Whether the text is the one the change recorded, not the one before it: the version
+        // asked for, of a change that recorded a text the space holds in another form.
+        let recorded = if field(change, "version") == standing {
             markdown =
                 diff::revert(&markdown, &field(change, "diff")).map_err(|_| broken(&standing))?;
+            false
         } else {
-            let (recorded, before) =
+            let (text, before) =
                 unrendered(&target, &markdown, change).ok_or_else(|| broken(&standing))?;
-            if field(change, "version") == at {
-                return Ok(Shown {
-                    target: target.to_string(),
-                    version: at.to_owned(),
-                    markdown: recorded,
-                    current: false,
-                });
-            }
-            markdown = before;
-        }
+            let recorded = field(change, "version") == at;
+            markdown = if recorded { text } else { before };
+            recorded
+        };
         standing = version::of_text(&markdown);
-        if standing != field(change, "previous") && !field(change, "previous").is_empty() {
+        let previous = field(change, "previous");
+        if !recorded && standing != previous && !previous.is_empty() {
             return Err(broken(&standing));
         }
         if standing == at {
