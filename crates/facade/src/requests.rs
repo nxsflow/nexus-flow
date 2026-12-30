@@ -24,11 +24,13 @@ impl Engine {
 
     /// Creates `request`, asked by `repository`, `open`, with a key minted for it, as one change of
     /// the coordination space, and returns it as [`Engine::request`] does (RFC 0009, "The
-    /// request"). A repository that has left the group is refused with
-    /// [`RequestError::RepositoryLeft`], and a role session with [`RequestError::RoleSession`]. A
+    /// request"). A request to a repository that has left the group is refused with
+    /// [`RequestError::RepositoryLeft`], one asked by a repository that has left with
+    /// [`RequestError::ActingRepositoryLeft`], and a role session with [`RequestError::RoleSession`]. A
     /// refusal writes nothing.
     ///
     /// [`RequestError::RepositoryLeft`]: nexus_flow_store::requests::RequestError::RepositoryLeft
+    /// [`RequestError::ActingRepositoryLeft`]: nexus_flow_store::requests::RequestError::ActingRepositoryLeft
     /// [`RequestError::RoleSession`]: nexus_flow_store::requests::RequestError::RoleSession
     pub async fn request_create(
         &self,
@@ -61,7 +63,10 @@ impl Engine {
 
     /// Adds the comment `body` to the thread of the request `request` names, and returns the
     /// request as [`Engine::request`] does (RFC 0009, "The thread"). A thread entry is never
-    /// changed after it is written.
+    /// changed after it is written. A repository that has left the group is refused with
+    /// [`RequestError::ActingRepositoryLeft`].
+    ///
+    /// [`RequestError::ActingRepositoryLeft`]: nexus_flow_store::requests::RequestError::ActingRepositoryLeft
     pub async fn request_comment(
         &self,
         repository: &Repository,
@@ -76,8 +81,10 @@ impl Engine {
     /// (RFC 0009, "Status"). The request's status and a thread entry of kind `status` are written
     /// in one change. A transition `nxs`'s rule has no row for, or one the other side takes, is
     /// refused with [`RequestError::TransitionNotAllowed`]; a decline or a reopen without a
-    /// reason with [`RequestError::Missing`]. A refusal writes nothing.
+    /// reason with [`RequestError::Missing`]; any transition acted for a repository that has left
+    /// the coordination with [`RequestError::ActingRepositoryLeft`]. A refusal writes nothing.
     ///
+    /// [`RequestError::ActingRepositoryLeft`]: nexus_flow_store::requests::RequestError::ActingRepositoryLeft
     /// [`RequestError::TransitionNotAllowed`]: nexus_flow_store::requests::RequestError::TransitionNotAllowed
     /// [`RequestError::Missing`]: nexus_flow_store::requests::RequestError::Missing
     pub async fn request_transition(

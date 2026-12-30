@@ -17,7 +17,8 @@ use std::thread::{self, Thread};
 
 use nexus_flow_browser::{request_of, request_write, requests_of, RequestQuery, RequestWrite};
 use nexus_flow_facade::{
-    init_with, DataDir, DeviceKeys, Engine, NewRequest, NewTicket, Options, SpaceId, SpaceKind,
+    init_with, DataDir, DeviceKeys, Engine, Error, NewRequest, NewTicket, Options, RequestError,
+    SpaceId, SpaceKind,
 };
 use nexus_flow_store::data_dir::Platform;
 use serde_json::{json, Value};
@@ -662,6 +663,27 @@ fn a_repository_that_left_the_coordination_no_longer_reopens_or_comments_on_what
 
     assert_eq!(reopen["kind"], "conflict", "{reopen}");
     assert_eq!(comment["kind"], "conflict", "{comment}");
+    let app = block_on(engine.repositories())
+        .unwrap()
+        .into_iter()
+        .find(|r| r.name == "app")
+        .unwrap();
+    let asked_again = block_on(engine.request_create(
+        &app,
+        NewRequest {
+            to: "central-infra".to_owned(),
+            title: "More".to_owned(),
+            body: None,
+            goal: None,
+        },
+    ));
+    assert!(
+        matches!(
+            asked_again,
+            Err(Error::Request(RequestError::ActingRepositoryLeft { ref name })) if name == "app"
+        ),
+        "{asked_again:?}"
+    );
     let shown = block_on(request_of(&mut engine, coordination, "app", &key))
         .unwrap()
         .unwrap();

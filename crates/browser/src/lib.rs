@@ -695,7 +695,9 @@ pub fn failure(error: &Error) -> Failure {
             RequestError::RequestNotFound { .. }
             | RequestError::Key(KeyError::KeyNotFound { .. }) => "not-found",
             RequestError::Missing { .. } | RequestError::TitleNotOneLine => "invalid",
-            RequestError::RepositoryLeft { .. } => "conflict",
+            RequestError::RepositoryLeft { .. } | RequestError::ActingRepositoryLeft { .. } => {
+                "conflict"
+            }
             _ => "other",
         },
         _ => "other",

@@ -726,7 +726,9 @@ fn goal_kind(e: &GoalError) -> Kind {
 fn request_kind(e: &RequestError) -> Kind {
     match e {
         RequestError::Repository(coordination) => coordination_kind(coordination),
-        RequestError::RepositoryLeft { .. } => Kind::Conflict,
+        RequestError::RepositoryLeft { .. } | RequestError::ActingRepositoryLeft { .. } => {
+            Kind::Conflict
+        }
         RequestError::TransitionNotAllowed { .. } => Kind::RequestTransitionNotAllowed,
         RequestError::RoleSession { .. } => Kind::Forbidden,
         RequestError::RequestNotFound { .. } => Kind::NotFound,

@@ -30,6 +30,7 @@ pub async fn create_request(
 ) -> Result<RequestDetail, RequestError> {
     check_title(&new.title)?;
     let group = Group::of(opened).await?;
+    group.refuse_left(own)?;
     let from = *group
         .own(own)
         .first()
@@ -95,6 +96,7 @@ pub async fn comment_request(
         return Err(RequestError::Missing { field: "body" });
     }
     let group = Group::of(opened).await?;
+    group.refuse_left(own)?;
     let id = resolve(opened, &group, request).await?;
     let me = group.me().await?.to_string();
     let at = time::now_micros();
