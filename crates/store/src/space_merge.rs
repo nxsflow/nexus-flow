@@ -201,6 +201,8 @@ pub async fn mergeable(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<Option<Origin>, InitError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     if !data.device().exists() {
         return Ok(None);
     }
@@ -321,6 +323,8 @@ pub async fn candidates(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<Vec<Candidate>, MergeError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     let root = RepoRoot::find(dir)?;
     let copy = copy(&root, data, &keys).await?;
     let Some(origin) = copy_origin(&root, &copy).await? else {
@@ -1180,6 +1184,8 @@ pub async fn unfinished(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<Option<String>, MergeError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     let Ok(root) = RepoRoot::find(dir) else {
         return Ok(None);
     };
@@ -1226,6 +1232,8 @@ pub(crate) async fn stopped_into(
 /// (RFC 0012, "The order of the setup"). The next `nxs sync` asks again, or carries on a merge
 /// that stopped. Both databases are opened off the network.
 pub async fn waiting(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<bool, MergeError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     let Ok(root) = RepoRoot::find(dir) else {
         return Ok(false);
     };

@@ -12,6 +12,7 @@
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use nocentraldb::{Db, ErrorCode, OpenOptions};
 
@@ -112,6 +113,9 @@ pub enum InitError {
     /// `nexus-flow.toml` names the copy `space`, whose merge into the account's space `into` did
     /// not complete (RFC 0012, "Nothing is lost if it stops"): `nxs sync` carries it on first.
     MergeUnfinished { space: String, into: String },
+    /// Another process that writes the database at `path` held its lock for all of `waited`
+    /// (NXS-668, `crate::database_lock`): nothing was opened.
+    Busy { path: PathBuf, waited: Duration },
 }
 
 /// Why a database's storage could not be used (NXS-522), from NoCentralDB's error code.
@@ -189,6 +193,12 @@ impl fmt::Display for InitError {
             InitError::MergeUnfinished { space, into } => write!(
                 f,
                 "nexus-flow.toml names the space {space}, whose merge into your account's space {into} did not complete: run nxs sync to carry it on"
+            ),
+            InitError::Busy { path, waited } => write!(
+                f,
+                "another nxs command that writes the database {} still runs after {}s: let it end and run this again",
+                path.display(),
+                waited.as_secs()
             ),
         }
     }
@@ -294,6 +304,8 @@ pub(crate) async fn open_device(
         error,
     })?;
     let database = data.device();
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::database_lock::before_open(&database)?;
     let options = match keys.of(&database) {
         DeviceKeys::KeyStore => OpenOptions::new(model::LOCK).path(database),
         DeviceKeys::File(file) => OpenOptions::new(model::LOCK).path(database).key_file(file),
@@ -370,6 +382,8 @@ pub(crate) async fn open_member_through(
                 Network::Offline => DeviceSettings::default(),
             };
             let relay = settings.relay;
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::database_lock::before_open(&files.database)?;
             let options = options.path(files.database).key_file(files.keys);
             let options = match (token, &relay) {
                 (Some(token), _) => token.options(options),
