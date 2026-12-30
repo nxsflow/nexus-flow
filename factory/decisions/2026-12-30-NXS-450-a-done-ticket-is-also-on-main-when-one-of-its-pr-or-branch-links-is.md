@@ -1,0 +1,6 @@
+# 2026-12-30 · NXS-450 · A done ticket is also on main when one of its PR or branch links is
+
+- Decided by: Carsten (2026-12-30, on NXS-450: "Option A").
+- Why: The Linear import (NXS-427) found 130 of 371 done tickets whose commit titles name them only by their old key `NEX-n`. The import links their PRs and branches from those commits, and every one of those links is on main, but the rule read only a ticket's key and its v1 id, so after the import they read done and not on main and kept blocking every ticket that depends on them. A merged PR or a reachable branch tip proves the work is on the base branch, whatever key the titles use, and that holds for a future rename too. So a done ticket is on main when a title on the base branch names its key or v1 id, when one of its PR or branch work links is on main, or when all its work links are artifacts. Without a checkout it stays null, as every link's own on main is. RFC 0002 changes in pm's docs PR.
+- Instead of: (b) accepting known old prefixes of a v1 id, such as `NEX-` for `NXS-`, which writes a list of prefixes into RFC 0002; (c) leaving it, with the import report listing the 130 tickets as `named_only_by_old_key` to resolve by hand while they keep blocking.
+- Topics: tickets, work-links, derived-state, git, import
