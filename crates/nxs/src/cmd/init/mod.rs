@@ -13,7 +13,7 @@ use nexus_flow_facade::{init_with, DataDirError, Init as Report, Options, SyncMo
 use serde::Serialize;
 
 use crate::block_on::block_on;
-use crate::cmd::factory::Install;
+use crate::cmd::factory::{Install, SpaceInstall};
 use crate::cmd::genesis::{refused_unless_written, Create};
 use crate::error::CliError;
 use crate::output::{Format, Render, Style};
@@ -45,7 +45,11 @@ pub struct Init {
     /// What `nxs init` did to `CLAUDE.md`: `added` `@AGENTS.md`, `created` the file with it, or
     /// found it `present`.
     claude_md: &'static str,
-    /// What the factory's install did, as `nxs factory install` prints it.
+    /// What the factory's install into the factory space did, as `nxs factory install` prints
+    /// it; empty when the factory space is not held yet.
+    factory_space: SpaceInstall,
+    /// What the factory's install into `factory/` did, which `nxs prime` reads until it reads the
+    /// factory space.
     factory: Install,
     /// What GENESIS's create did, as `nxs genesis create` prints it.
     genesis: Create,
@@ -91,6 +95,7 @@ impl From<&Report> for Init {
                 ClaudeMd::Created => "created",
                 ClaudeMd::Present => "present",
             },
+            factory_space: SpaceInstall::from(&report.factory_space),
             factory: Install::from(&report.factory),
             genesis: Create::from(&report.genesis),
         }
@@ -151,6 +156,7 @@ impl Render for Init {
             );
         }
         let mut text: String = lines.iter().map(|line| format!("- {line}\n")).collect();
+        text.push_str(&self.factory_space.summary());
         text.push_str(&self.factory.summary());
         text.push_str(&self.genesis.summary());
         text
@@ -196,6 +202,7 @@ impl Init {
                 Row::new(Mark::Open, "sync", "island — no relay set").then("nxs sync --relay <url>")
             }
         });
+        rows.push(self.factory_space.row());
         rows.push(self.factory.row());
         rows.push(self.genesis.row());
         rows.push(match self.agents_md {

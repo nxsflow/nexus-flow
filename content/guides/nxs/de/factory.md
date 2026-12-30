@@ -2,25 +2,68 @@
 
 Die Factory ist die Arbeitsweise deines Teams, aufgeschrieben dort, wo jeder Agent sie liest und
 der Owner sie prüft: wie Arbeit von einem Ticket bis zum Merge läuft, welche Rollen es gibt und
-nach welchen Regeln das Merge-Gate einen Pull Request beurteilt. Sie liegt in Dateien im
-Repository, in `factory/`, und die Dateien sind die Wahrheit: nexus-flow hält nirgends sonst eine
-Kopie davon. `nxs` installiert ein minimales Set, das vom ersten Tag an läuft, und von da an
-gehören die Dateien deinem Team.
+nach welchen Regeln das Merge-Gate einen Pull Request beurteilt. Sie liegt im Factory-Space des
+Repositorys, einem Space neben dem des Repositorys selbst, als ein Text pro Teil, und jede Änderung
+an einem Text wird dort mit ihrem Grund festgehalten. `nxs` installiert ein minimales Set, das vom
+ersten Tag an läuft, und von da an gehören die Texte deinem Team.
 
 Jeder Befehl auf dieser Seite läuft in einem Test gegen `nxs`, und die gezeigte Ausgabe ist die,
 die `nxs` dort ausgegeben hat.
 
-## Die Dateien
+## Die Teile
 
 `nxs init` installiert die Factory mit dem Rest der Einrichtung des Repositorys: Es führt `nxs
-factory install` aus, dessen Bericht die Zeile vor der Genesis-Zeile ist.
+factory install` aus, dessen Bericht die Zeile ist, die den Factory-Space nennt.
 
 ```console
 $ git init -q -b main
 $ nxs init --md
 ...
-- `nxs factory install` wrote `factory/CONFIG.md`, `factory/FACTORY.md`, `factory/merge-gate/gate.toml`, `factory/merge-gate/github-workflow.yml`, `factory/merge-gate/prompt.md`, `factory/merge-gate/verdict.schema.json`, `factory/roles/coder.md`, `factory/roles/pm.md`, `factory/status-note.md`; commit them; there is no CODEOWNERS file, so no code owner reviews a change to the factory's files
+- `nxs factory install` wrote `config`, `factory`, `merge-gate-prompt`, `merge-gate-rules`, `merge-gate-schema`, `role:coder`, `role:pm`, `status-note` into the factory space, and `.github/workflows/merge-gate.yml`; commit it
 ...
+$ nxs factory list --md
+| Part | Version | Changed | By | Open proposal |
+| --- | --- | --- | --- | --- |
+| factory | [..] | [..] | [..] | – |
+| config | [..] | [..] | [..] | – |
+| status-note | [..] | [..] | [..] | – |
+| merge-gate-rules | [..] | [..] | [..] | – |
+| merge-gate-prompt | [..] | [..] | [..] | – |
+| merge-gate-schema | [..] | [..] | [..] | – |
+| role:coder | [..] | [..] | [..] | – |
+| role:pm | [..] | [..] | [..] | – |
+```
+
+- `factory` sagt, wie Arbeit läuft: den Weg eines Tickets, was pm tut und nie tut, und die Regeln
+  für jeden Coding-Agent.
+- `config` hält die Werte, die dein Team einträgt: den Owner, den Tracker, wie viele Lanes
+  nebeneinander laufen, den Basis-Branch, den Gate-Befehl und die Merge-Regel. Er ist Markdown für
+  Agenten und Menschen; ein Wert, den ein Befehl jedes Mal gleich lesen muss, gehört stattdessen in
+  `nexus-flow.toml`, wie der Basis-Branch.
+- `role:<name>` ist ein Teil pro Rolle. `role:pm` und `role:coder` werden mitgeliefert; eigene
+  fügst du hinzu, etwa eine Rolle für Recht oder Marketing.
+- `merge-gate-rules`, `merge-gate-schema` und `merge-gate-prompt` sind die Regeln und
+  Einstellungen des Merge-Gates, das Format seines Urteils und der Prompt für den Sub-Agent, der
+  einen Pull Request beurteilt. Die Seite [Merge-Gate](nxs-merge-gate) erklärt sie.
+- `status-note` ist die Vorlage der Tagesnotiz (siehe [Statusnotizen](nxs-status)).
+
+Die Genesis ist ebenfalls ein Teil des Factory-Spaces, aber `nxs genesis create` schreibt sie
+(siehe [Genesis](nxs-genesis)). `nxs factory show <part>` gibt einen Text aus, und `nxs factory
+history <part>` seine Änderungen, die neueste zuerst.
+
+nexus-flow liest in diesen Texten nichts außer einem Block: dem Schlüssel `prime` im Front Matter
+einer Rolle, der wählt, was `nxs prime` einer Session dieser Rolle ausgibt. Alles andere ist ein
+Prompt für Agenten und Text für Menschen, und seine Form ist eure. Ein Text enthält kein HTML: Eine
+Änderung, die welches enthält, wird mit `factory_text_has_html` und der Zeile abgewiesen, bevor
+etwas geschrieben wird.
+
+### Die Dateien daneben
+
+`nxs init` schreibt dieselben Vorgaben außerdem als Dateien nach `factory/`, die `nxs prime` und
+das Merge-Gate lesen, bis sie den Space lesen, und den Workflow des Merge-Gates nach
+`.github/workflows/`, weil die Forge nur Dateien ausführt:
+
+```console
 $ ls factory
 CONFIG.md
 FACTORY.md
@@ -29,37 +72,7 @@ genesis-guide.md
 merge-gate
 roles
 status-note.md
-$ ls factory/roles factory/merge-gate
-factory/merge-gate:
-gate.toml
-github-workflow.yml
-prompt.md
-verdict.schema.json
-
-factory/roles:
-coder.md
-pm.md
 ```
-
-- `FACTORY.md` sagt, wie Arbeit läuft: den Weg eines Tickets, was pm tut und nie tut, und die
-  Regeln für jeden Coding-Agent.
-- `CONFIG.md` hält die Werte, die dein Team einträgt: den Owner, den Tracker, wie viele Lanes
-  nebeneinander laufen, den Basis-Branch, den Gate-Befehl und die Merge-Regel. Sie ist Markdown
-  für Agenten und Menschen; ein Wert, den ein Befehl jedes Mal gleich lesen muss, gehört
-  stattdessen in `nexus-flow.toml`, wie der Basis-Branch.
-- `roles/` hält eine Datei pro Rolle. `pm.md` und `coder.md` werden mitgeliefert; eigene fügst du
-  hinzu, etwa eine Rolle für Recht oder Marketing.
-- `merge-gate/` hält die Regeln und Einstellungen des Merge-Gates, das Format seines Urteils, den
-  Prompt für den Sub-Agent, der einen Pull Request beurteilt, und den Workflow, der seine
-  Entscheidung meldet. Die Seite [Merge-Gate](nxs-merge-gate) erklärt sie.
-- `status-note.md` ist die Vorlage der Tagesnotiz (siehe [Statusnotizen](nxs-status)).
-
-`GENESIS.md` und `genesis-guide.md` liegen daneben, gehören aber zur [Genesis](nxs-genesis), die
-`nxs genesis create` schreibt.
-
-nexus-flow liest in diesen Dateien nichts außer einem Block: dem Schlüssel `prime` im Front Matter
-einer Rollendatei, der wählt, was `nxs prime` einer Session dieser Rolle ausgibt. Alles andere ist
-ein Prompt für Agenten und Text für Menschen, und seine Form ist eure.
 
 ## Eine Rolle ist eine Datei
 
@@ -80,126 +93,90 @@ You review the contracts and the legal texts on your ticket, and nothing else.
 
 ## Die Vorgaben erneut installieren
 
-`nxs factory install` vergleicht jede mitgelieferte Datei mit der Datei am selben Pfad und meldet
-ihren Zustand. Es öffnet keine Datenbank und läuft deshalb auch in einer Cloud-Session oder in CI
-ohne Schlüsselspeicher:
+`nxs factory install` vergleicht jeden mitgelieferten Text mit dem Text desselben Teils im
+Factory-Space und meldet seinen Zustand, danach den Zustand des Workflows des Merge-Gates. Es
+schreibt in den Factory-Space und läuft deshalb auf dem Gerät eines Menschen; die Session eines
+Agenten wird mit `factory_change_needs_a_person` abgewiesen.
 
 ```console
 $ nxs factory install --md
-- `factory/CONFIG.md`: current
-- `factory/FACTORY.md`: current
-- `factory/merge-gate/gate.toml`: current
-- `factory/merge-gate/github-workflow.yml`: current
-- `factory/merge-gate/prompt.md`: current
-- `factory/merge-gate/verdict.schema.json`: current
-- `factory/roles/coder.md`: current
-- `factory/roles/pm.md`: current
-- `factory/status-note.md`: current
-
-No CODEOWNERS file: no code owner reviews a change to the factory's files.
+- `config`: current
+- `factory`: current
+- `merge-gate-prompt`: current
+- `merge-gate-rules`: current
+- `merge-gate-schema`: current
+- `role:coder`: current
+- `role:pm`: current
+- `status-note`: current
+- `.github/workflows/merge-gate.yml`: current
 ```
 
-Es listet nur die Dateien, die nexus-flow mitliefert: Die Rolle `legal`, die du hinzugefügt hast,
-steht nicht darin, und nichts schreibt sie je. Sobald du eine mitgelieferte Datei änderst, gehört
-sie deinem Team, und keine Installation und kein Update rührt sie wieder an:
+Es führt nur die Teile auf, die nexus-flow mitliefert: Eine Rolle, die du hinzugefügt hast, steht
+nicht darin, und nichts schreibt sie je. Sobald du einen mitgelieferten Text änderst, gehört er
+deinem Team, und keine Installation und kein Update rührt ihn wieder an:
 
-```markdown file=factory/roles/coder.md
+```markdown file=coder.md
+---
+prime:
+  genesis: pointer
+  goals: pointer
+  tickets: own
+---
 # Role: coding agent
 
 You work on exactly one ticket, test first, and open a draft pull request for it.
 ```
 
 ```console
-$ nxs factory install --md
-- `factory/CONFIG.md`: current
-- `factory/FACTORY.md`: current
-- `factory/merge-gate/gate.toml`: current
-- `factory/merge-gate/github-workflow.yml`: current
-- `factory/merge-gate/prompt.md`: current
-- `factory/merge-gate/verdict.schema.json`: current
-- `factory/roles/coder.md`: team
-- `factory/roles/pm.md`: current
-- `factory/status-note.md`: current
+$ nxs factory edit role:coder --file coder.md --why "Our coding agents open draft pull requests." --md
+# role:coder · [..]
 
-No CODEOWNERS file: no code owner reviews a change to the factory's files.
+Changed from version [..].
+$ nxs factory install --md
+- `config`: current
+- `factory`: current
+- `merge-gate-prompt`: current
+- `merge-gate-rules`: current
+- `merge-gate-schema`: current
+- `role:coder`: team
+- `role:pm`: current
+- `status-note`: current
+- `.github/workflows/merge-gate.yml`: current
 ```
 
-Jede Datei hat einen dieser Zustände:
+Jeder Teil hat einen dieser Zustände:
 
-- `written`: Sie fehlte, also wurde die aktuelle Vorgabe geschrieben.
-- `current`: Sie ist die aktuelle Vorgabe, also wurde nichts getan.
-- `older_default`: Sie ist eine Vorgabe, die ein früheres Release mitgeliefert hat, also wurde
-  nichts getan. `nxs factory install --update` ersetzt sie durch die aktuelle Vorgabe und meldet
+- `written`: Er hielt keinen Text, also wurde die aktuelle Vorgabe geschrieben.
+- `current`: Er ist die aktuelle Vorgabe, also wurde nichts getan.
+- `older_default`: Er ist eine Vorgabe, die ein früheres Release mitgeliefert hat, also wurde
+  nichts getan. `nxs factory install --update` ersetzt ihn durch die aktuelle Vorgabe und meldet
   `updated`.
-- `team`: Sie ist etwas anderes, also wird nichts getan, mit `--update` oder ohne. Eine neuere
-  Vorgabe erreicht nie eine Datei, die du geändert hast: Lies die Release Notes und ändere sie
+- `team`: Er ist etwas anderes, also wird nichts getan, mit `--update` oder ohne. Eine neuere
+  Vorgabe erreicht nie einen Text, den du geändert hast: Lies die Release Notes und ändere ihn
   selbst.
-- `retired`: nexus-flow liefert sie nicht mehr mit, und sie liegt noch da, damit du sie behältst
-  oder löschst.
+- `retired`: Die Rolle wurde im Factory-Space stillgelegt, also wird keine Vorgabe über sie
+  geschrieben.
 
-`nxs` erkennt jede Version, die es je mitgeliefert hat, nachdem es CRLF-Zeilenenden in LF
-umgewandelt hat, sodass eine unter Windows ausgecheckte Vorgabe weiter als unverändert gilt. Es
-löscht nie eine Datei, schreibt nie einen Pfad, den es nicht mitliefert, und committet nie: Was es
-schreibt, landet in deinem Arbeitsverzeichnis und erreicht den Basis-Branch über einen Pull
-Request. Ein Upgrade von `nxs` installiert nichts, bis jemand `nxs factory install` ausführt.
-
-## Der Factory einen Code-Owner geben
-
-Die Rollen und die Regeln des Merge-Gates entscheiden, was Agenten dürfen und wann der Owner
-gefragt wird, also muss eine Änderung daran durch die Prüfung des Owners. Auf GitHub sorgt
-CODEOWNERS dafür. `nxs factory install` liest die CODEOWNERS-Datei dort, wo GitHub sie sucht
-(`.github/CODEOWNERS`, `CODEOWNERS`, dann `docs/CODEOWNERS`), und nennt jede Datei der Factory,
-die keine Regel darin abdeckt:
-
-```text file=CODEOWNERS
-/factory/roles/ @dana
-```
-
-```console
-$ nxs factory install --md
-- `factory/CONFIG.md`: current
-- `factory/FACTORY.md`: current
-- `factory/merge-gate/gate.toml`: current
-- `factory/merge-gate/github-workflow.yml`: current
-- `factory/merge-gate/prompt.md`: current
-- `factory/merge-gate/verdict.schema.json`: current
-- `factory/roles/coder.md`: team
-- `factory/roles/pm.md`: current
-- `factory/status-note.md`: current
-
-`CODEOWNERS` gives no code owner to:
-
-- `factory/CONFIG.md`
-- `factory/FACTORY.md`
-- `factory/merge-gate/gate.toml`
-- `factory/merge-gate/github-workflow.yml`
-- `factory/merge-gate/prompt.md`
-- `factory/merge-gate/verdict.schema.json`
-- `factory/status-note.md`
-```
-
-Es meldet und schreibt CODEOWNERS nie: Die Datei gehört euch, und eine Änderung daran kommt zum
-Owner zurück. Eine Regel für den ganzen Ordner deckt jede Datei ab:
-
-```text file=CODEOWNERS
-/factory/ @dana
-```
+Der Workflow hat dieselben Zustände, außer `retired`. `nxs` erkennt jede Version, die es je
+mitgeliefert hat, nachdem es CRLF-Zeilenenden in LF umgewandelt hat. Jede Vorgabe, die es schreibt,
+ist eine eigene Änderung in der Geschichte des Teils, mit der Quelle `shipped-default`. Es löscht
+nie einen Teil und schreibt nie einen Teil, den es nicht mitliefert. Ein Upgrade von `nxs`
+installiert nichts, bis jemand `nxs factory install` ausführt.
 
 ```console
 $ nxs factory install
-{"files":[{"path":"factory/CONFIG.md","state":"current"},{"path":"factory/FACTORY.md","state":"current"},{"path":"factory/merge-gate/gate.toml","state":"current"},{"path":"factory/merge-gate/github-workflow.yml","state":"current"},{"path":"factory/merge-gate/prompt.md","state":"current"},{"path":"factory/merge-gate/verdict.schema.json","state":"current"},{"path":"factory/roles/coder.md","state":"team"},{"path":"factory/roles/pm.md","state":"current"},{"path":"factory/status-note.md","state":"current"}],"codeowners":{"file":"CODEOWNERS","uncovered":[]}}
+{"parts":[{"part":"config","state":"current"},{"part":"factory","state":"current"},{"part":"merge-gate-prompt","state":"current"},{"part":"merge-gate-rules","state":"current"},{"part":"merge-gate-schema","state":"current"},{"part":"role:coder","state":"team"},{"part":"role:pm","state":"current"},{"part":"status-note","state":"current"}],"files":[{"path":".github/workflows/merge-gate.yml","state":"current"}]}
 ```
 
-Ohne `--md` ist der Bericht JSON: `files`, jede mit ihrem `path` und `state`, nach Pfad sortiert,
-und `codeowners`, mit der gelesenen `file` und den Pfaden, die sie `uncovered` lässt, oder `null`,
-wenn das Repository keine CODEOWNERS-Datei hat.
+Ohne `--md` ist der Bericht JSON: `parts`, jeder mit seinem `part` und `state`, nach Teil
+geordnet, und `files`, der Workflow mit seinem `path` und `state`.
 
 ## Welche Kopie gilt
 
 Zwei Leser nutzen zwei Kopien der Factory, und jede Kopie steht fest:
 
-- **Eine Session liest ihr Arbeitsverzeichnis.** Jeder Agent und `nxs` lesen die Dateien so, wie
-  sie dort ausgecheckt sind, wo die Session läuft, lokale Änderungen eingeschlossen. Ein Branch
+- **Eine Session liest ihr Arbeitsverzeichnis.** Jeder Agent und `nxs prime` lesen die Dateien so,
+  wie sie dort ausgecheckt sind, wo die Session läuft, lokale Änderungen eingeschlossen. Ein Branch
   kann eine geänderte Rolle ausprobieren, bevor er gemergt wird.
 - **Was einen Pull Request beurteilt, liest den Basis-Branch.** Das [Merge-Gate](nxs-merge-gate)
   liest die Regeln aus dem Commit, auf den der Basis-Branch zeigt, nie aus dem Head des Pull
@@ -219,10 +196,10 @@ das Ticket der Session, damit es und ein späterer pm diese Session anschreiben 
 
 - Es hindert eine Session nicht daran, ihre eigenen Regeln in ihrem Arbeitsverzeichnis zu ändern.
   Der Schutz liegt beim Merge: Das Merge-Gate liest den Basis-Branch, und CODEOWNERS schickt die
-  Änderung zum Owner. Ein Repository ohne CODEOWNERS hat diesen Schutz nicht; `nxs factory
-  install` sagt es, kann ihn aber nicht schaffen.
-- Es liest nicht, was in einer Rolle steht. Eine leere oder falsche Rollendatei muss das Team
-  selbst finden; `nxs prime` meldet nur einen `prime`-Block, den es nicht lesen kann.
+  Änderung zum Owner.
+- Es liest nicht, was in einer Rolle steht. Eine leere oder falsche Rolle muss das Team selbst
+  finden; `nxs prime` meldet nur einen `prime`-Block, den es nicht lesen kann.
 - Es zählt keine Lanes, sodass ein pm, der sich verzählt, eine Lane zu viel öffnen kann.
-- Es bringt keine neuere Vorgabe in eine Datei, die du geändert hast, und erkennt nur die Vorgaben,
-  die nexus-flow mitgeliefert hat: Eine Datei, die sich um ein Zeichen unterscheidet, gehört dir.
+- Es bringt keine neuere Vorgabe in einen Text, den du geändert hast, und erkennt nur die
+  Vorgaben, die nexus-flow mitgeliefert hat: Ein Text, der sich um ein Zeichen unterscheidet, gehört
+  dir.

@@ -210,13 +210,19 @@ pub(crate) fn anchored(
 
 /// The anchored edit that turns the body read into `markdown`, block by block; `None` when the
 /// two have the same blocks.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn rewrite(
     reading: &nocentraldb::RichTextReading,
     markdown: &str,
 ) -> Option<nocentraldb::RichTextEdit> {
-    let body = blocks(reading.markdown());
-    let planned = edits(&body, &merge(&body, &body, &blocks(markdown)));
+    let planned = plan(reading.markdown(), markdown);
     (!planned.is_empty()).then(|| anchored(reading, &planned))
+}
+
+/// The anchored edits, block by block, that turn the body `current` into `markdown`.
+pub(crate) fn plan(current: &str, markdown: &str) -> Vec<Edit> {
+    let body = blocks(current);
+    edits(&body, &merge(&body, &body, &blocks(markdown)))
 }
 
 #[cfg(test)]

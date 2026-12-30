@@ -312,3 +312,24 @@ fn an_accepted_change_whose_proposal_stayed_open_sets_it_at_the_next_listing() {
         0
     );
 }
+
+const TABLE: &str = "# Config\n\nThe values.\n\n| Setting | Value |\n| --- | --- |\n| Lanes | 2 |\n| Expedite lanes | 1 |\n";
+
+#[test]
+fn a_rule_that_holds_a_table_is_edited_and_a_proposal_to_it_accepted() {
+    // NoCentralDB's core edits no body that holds a table from Markdown yet; the text is then
+    // written whole, with its change, and reads back as written.
+    let repo = Repo::new("factory-accept-table", TABLE);
+    let opened = repo.opened();
+    let lanes = TABLE.replace("| Lanes | 2 |", "| Lanes | 3 |");
+    edit(&opened, "config", &lanes);
+    assert_eq!(current(&opened, "config"), lanes);
+
+    let shorter = "# Config\n\nThe values.\n\n| Setting | Value |\n| --- | --- |\n| Lanes | 3 |\n";
+    let key = propose(&opened, "config", shorter);
+    block_on(change::accept(&opened, &key)).unwrap();
+    assert_eq!(current(&opened, "config"), shorter);
+    let history = block_on(read::history(&opened, "config")).unwrap();
+    assert!(!history.unrecorded, "every write has its change");
+    assert_eq!(history.changes[0].proposal.as_deref(), Some(key.as_str()));
+}

@@ -12,10 +12,11 @@ use std::path::PathBuf;
 
 use common::{block_on, data_dir, keys, scratch};
 use nexus_flow_store::data_dir::DataDir;
+use nexus_flow_store::factory::change::{self, Edit};
 use nexus_flow_store::factory::proposal::{
     self, needs_a_person, NewProposal, ProposalError, ProposalStatus,
 };
-use nexus_flow_store::factory::{record, version};
+use nexus_flow_store::factory::{read, record, version};
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::members::MemberKind;
 use nexus_flow_store::opened::{self, Opened};
@@ -399,4 +400,58 @@ fn only_a_persons_device_changes_a_rule() {
             "factory_change_needs_a_person"
         );
     }
+}
+
+#[test]
+fn a_text_that_holds_html_is_refused_with_its_line_and_nothing_is_written() {
+    // NoCentralDB keeps HTML out of rich text (NOC-588, NOC-1053): a factory text holds none, so
+    // propose and edit refuse it with the first line that holds it, before writing.
+    let repo = Repo::new("factory-propose-html");
+    let opened = repo.opened();
+
+    for (markdown, line) in [
+        ("# Config\n\n<!-- to fill in -->\n", 3),
+        ("# Config\n\nOne <b>bold</b> word.\n", 3),
+        ("# Config\n\nOne.\n\n<div>\nTwo.\n</div>\n", 5),
+    ] {
+        let refused = block_on(proposal::propose(&opened, new("config", markdown))).unwrap_err();
+        assert_eq!(refused.code(), "factory_text_has_html", "{markdown}");
+        assert!(
+            matches!(refused, ProposalError::HasHtml { line: l, .. } if l == line),
+            "{markdown}: {refused:?}"
+        );
+        assert!(
+            refused.to_string().contains(&format!("line {line}")),
+            "{refused}"
+        );
+        let edited = block_on(change::edit(
+            &opened,
+            Edit {
+                target: "config".to_owned(),
+                markdown: markdown.to_owned(),
+                why: "Ours.".to_owned(),
+                ticket: None,
+            },
+        ))
+        .unwrap_err();
+        assert_eq!(edited.code(), "factory_text_has_html", "{markdown}");
+    }
+    let role = "---\nprime:\n  genesis: full\n---\n\n# Role: coder\n\n<!-- later -->\n";
+    let refused = block_on(proposal::propose(&opened, new("role:coder", role))).unwrap_err();
+    assert!(
+        matches!(refused, ProposalError::HasHtml { line: 8, .. }),
+        "{refused:?}"
+    );
+    assert!(
+        block_on(proposal::proposals(&opened, None))
+            .unwrap()
+            .is_empty(),
+        "nothing was written"
+    );
+    let history = block_on(read::history(&opened, "config")).unwrap();
+    assert_eq!(history.changes.len(), 1, "the edit wrote nothing");
+
+    // Angle brackets in code and an autolink are no HTML.
+    let plain = "# Config\n\nRun `nxs factory show <part>`.\n\n```\n<b>\n```\n\nSee <https://example.invalid>.\n";
+    block_on(proposal::propose(&opened, new("config", plain))).unwrap();
 }

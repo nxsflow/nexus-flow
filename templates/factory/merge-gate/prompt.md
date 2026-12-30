@@ -33,7 +33,7 @@ Give every outcome a `reason`: one sentence for people that says what in the dif
 
 ## The verdict
 
-Write one JSON document that fits `factory/merge-gate/verdict.schema.json`:
+Write one JSON document that fits the merge gate's verdict schema (`nxs factory show merge-gate-schema`):
 
 - `format` is `1`;
 - `base` and `head` are the full object ids you judged;

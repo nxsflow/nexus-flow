@@ -22,6 +22,12 @@ const MARK: &str = "<!-- nexus-flow: owner-rules -->";
 /// The node as NoCentralDB writes it from Markdown and renders it.
 const TAG: &str = "<nexusFlowOwnerRules></nexusFlowOwnerRules>";
 
+/// Whether `text`, an HTML block's text, is the mark alone: the one HTML GENESIS may hold, as the
+/// body holds it as a node of its own.
+pub(crate) fn is_mark(text: &str) -> bool {
+    text.trim() == MARK
+}
+
 /// The node names the vocabulary of `genesisText.body` declares.
 pub(crate) fn nodes() -> BTreeSet<String> {
     BTreeSet::from([NODE.to_owned()])
