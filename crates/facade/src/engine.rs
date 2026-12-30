@@ -1140,6 +1140,33 @@ impl Engine {
         .await
     }
 
+    /// Imports the checkout's `factory/` from its base branch, or from `base`, into the
+    /// repository's factory space, or with `check` only compares it: `nxs factory import`
+    /// (RFC 0013, "Migration"). A part holding a default this build or an earlier one shipped
+    /// gets the file's text; a team's other text gets a proposal. Writing runs on a person's
+    /// device only; the check runs on any member's that reads the factory space.
+    pub async fn factory_import(
+        &self,
+        base: Option<&str>,
+        check: bool,
+        skip: &[String],
+    ) -> Result<factory::import::Report, Error> {
+        let defaults = Defaults::embedded();
+        let shipped = defaults.shipped();
+        let is_shipped = |target: &factory::text::Target, markdown: &str| {
+            let bytes = factory::text::unfenced(markdown, target.fence());
+            matches!(
+                shipped.state(&target.file(), Some(bytes.as_bytes()), false),
+                Some(
+                    crate::install::shipped::State::Current
+                        | crate::install::shipped::State::OlderDefault
+                )
+            )
+        };
+        let request = factory::import::Request { base, check, skip };
+        Ok(factory::import::import(&self.opened, request, &is_shipped).await?)
+    }
+
     /// The release notes of `version`, or of the installed version without one, from the notes
     /// embedded in this build (NXS-415). It touches no file and opens no database.
     pub fn release_notes(
