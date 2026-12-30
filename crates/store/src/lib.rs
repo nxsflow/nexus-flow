@@ -5,10 +5,12 @@
 
 use nocentraldb as _;
 
+pub mod board;
 pub mod challenge;
 mod clock;
 pub mod config;
 pub mod coordination;
+pub mod coordination_default;
 pub mod coordination_keys;
 pub mod data_dir;
 pub mod decisions;
@@ -32,6 +34,7 @@ pub mod memory_repository;
 pub mod memory_spaces;
 pub mod migration;
 pub mod model;
+mod not_added;
 mod open;
 pub mod opened;
 pub mod origin;

@@ -128,7 +128,32 @@ impl Engine {
         space: SpaceId,
         session_name: &str,
     ) -> Result<SessionAdded, Error> {
-        Ok(memory_pairing::add_session(&self.opened, request, words, space, session_name).await?)
+        self.add_session_with(request, words, space, None, session_name)
+            .await
+    }
+
+    /// [`Engine::add_session`], and with `coordination`, the repository's coordination space,
+    /// adds the session there too in the same accept, as writer with the `pm` role record and the
+    /// same tag, and to the coordination's factory space as reader, as `nxs member add --role pm`
+    /// does (NXS-659). A space that is no coordination space is
+    /// [`PairingError::NotACoordination`](crate::PairingError), with nothing answered.
+    pub async fn add_session_with(
+        &self,
+        request: &Incoming,
+        words: [&str; 2],
+        space: SpaceId,
+        coordination: Option<SpaceId>,
+        session_name: &str,
+    ) -> Result<SessionAdded, Error> {
+        Ok(memory_pairing::add_session(
+            &self.opened,
+            request,
+            words,
+            space,
+            coordination,
+            session_name,
+        )
+        .await?)
     }
 
     /// Accepts `request`, which this engine challenged, with the words the person typed, and for

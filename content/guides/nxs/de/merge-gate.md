@@ -34,8 +34,8 @@ $ git init -q -b main
 $ nxs init --md
 ...
 $ cat factory/merge-gate/gate.toml
-# The merge gate's rules and settings (RFC 0010, "The merge rules"). nxs merge-gate reads this file
-# from the base branch, never from a pull request's head. Until owners and verdict_authors are
+# The merge gate's rules and settings. nxs merge-gate reads them where a pull request cannot change
+# them, never from a pull request's head. Until owners and verdict_authors are
 # filled in, the file cannot be read, and the gate sends every pull request to the owner.
 
 format = 1

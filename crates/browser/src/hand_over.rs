@@ -24,6 +24,7 @@ pub fn hand_over_message(state: &str, invitation: &str, mac: &str) -> Result<Str
         .ok_or_else(|| Failure {
             kind: "invalid",
             message: "mac is not the run's key of 32 bytes in base64url".to_owned(),
+            code: None,
         })?;
     let signed = form_urlencoded::Serializer::new(String::new())
         .append_pair("v", "1")
@@ -47,6 +48,7 @@ pub fn loopback_blocked(message: &str) -> Failure {
     Failure {
         kind: "loopback-blocked",
         message: message.to_owned(),
+        code: None,
     }
 }
 

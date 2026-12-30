@@ -68,13 +68,14 @@ use nexus_flow_merge_gate::decide::InputError;
 use nexus_flow_merge_gate::rules::GitError;
 #[cfg(not(target_arch = "wasm32"))]
 use nexus_flow_migrate::command::CommandError as MigrateError;
+use nexus_flow_store::board::BoardError;
 use nexus_flow_store::config::AccountWrite;
 use nexus_flow_store::data_dir::{DataDir, DataDirError};
 use nexus_flow_store::decisions::{
     self, Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, NewDecision,
 };
 use nexus_flow_store::device::{Admission, RelayUrl, SettingsError, SignIn};
-use nexus_flow_store::device_join::DeviceJoinError;
+use nexus_flow_store::device_join::{self, DeviceJoinError};
 use nexus_flow_store::factory;
 use nexus_flow_store::factory::proposal::ProposalError;
 use nexus_flow_store::factory::read::ReadError;
@@ -157,6 +158,8 @@ pub enum Error {
     Goal(GoalError),
     /// A request was refused, could not be written, or is not in the local copy.
     Request(RequestError),
+    /// A board entry was refused, could not be written, or is not in the local copy.
+    Board(BoardError),
     /// A status draft was refused, or could not be read.
     Status(StatusError),
     /// GENESIS could not be read from the repository space or written into it.
@@ -212,6 +215,7 @@ impl fmt::Display for Error {
             Error::Ticket(e) => e.fmt(f),
             Error::Goal(e) => e.fmt(f),
             Error::Request(e) => e.fmt(f),
+            Error::Board(e) => e.fmt(f),
             Error::Status(e) => e.fmt(f),
             Error::GenesisText(e) => e.fmt(f),
             Error::Factory(e) => e.fmt(f),
@@ -342,6 +346,12 @@ impl From<TicketError> for Error {
 impl From<GoalError> for Error {
     fn from(e: GoalError) -> Self {
         Error::Goal(e)
+    }
+}
+
+impl From<BoardError> for Error {
+    fn from(e: BoardError) -> Self {
+        Error::Board(e)
     }
 }
 
@@ -822,7 +832,10 @@ impl Engine {
     /// those spaces adds, and a refusal changes nothing. `fingerprint` is the invitation's account
     /// fingerprint as a person compared it (RFC 0001, "Adding another developer's device"): a
     /// member of an account this device does not know is added only with it, and one that does
-    /// not match the invitation's is refused.
+    /// not match the invitation's is refused. A member already in the repository space with
+    /// `role` is added to the spaces it belongs in and is missing from, such as a coordination
+    /// space joined after pm was added, with its tag and no second record (NXS-652); with
+    /// another role it is refused.
     pub async fn member_add(
         &self,
         invitation: &str,
@@ -994,17 +1007,32 @@ impl Engine {
     /// state. With `timeout`, a wait that outlasts it fails with what is still behind. Without a
     /// relay it fails at once: there is nothing to sync with.
     ///
-    /// Once nothing is behind, a device that administers an open repository or coordination space
-    /// without a factory space creates one and waits again. On an engine with a checkout, it then
-    /// runs the step from git into the
+    /// On a device's engine, once nothing is behind, it writes the device's own role record in
+    /// each open space that holds none of it, or one without a role (NXS-451, NXS-647), and waits
+    /// again for what it wrote. Then a device that administers an open repository or coordination
+    /// space without a factory space creates one and waits again.
+    ///
+    /// On an engine with a checkout, once nothing is behind, it runs the step from git into the
     /// space that `nxs genesis copy` runs (RFC 0004, "When it is written"), so it merges onto the
     /// newest body it can see, and waits again for what the step wrote; the status carries the
     /// step's report, or its error, which fails no sync.
     pub async fn sync(&mut self, timeout: Option<Duration>) -> Result<SyncStatus, Error> {
         let mut status = sync::wait(&mut self.opened, timeout).await?;
+        // A device writes its own records in the spaces it holds that have none of it, with the
+        // role another device of its account holds there (NXS-451): the setup's step may never
+        // have reached a space, so every sync does it again (NXS-647). A failure fails no sync,
+        // and a later sync tries again.
+        if self.opened.session().is_none()
+            && device_join::write_own_records(&self.opened)
+                .await
+                .unwrap_or(0)
+                > 0
+        {
+            status = sync::wait(&mut self.opened, timeout).await?;
+        }
         // An admin device gives an open space created before factory spaces existed its factory
-        // space (RFC 0013, "The factory space", **Creating it.**); a failure fails no sync, and a
-        // later sync tries again.
+        // space (RFC 0013, "The factory space", **Creating it.**), once its own role record is
+        // there; a failure fails no sync, and a later sync tries again.
         if factory::space::ensure(&self.opened).await.unwrap_or(0) > 0 {
             status = sync::wait(&mut self.opened, timeout).await?;
         }

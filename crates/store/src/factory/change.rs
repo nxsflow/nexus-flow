@@ -27,9 +27,9 @@ use super::proposal::{
     self, needs_a_person, Proposal, ProposalError, ProposalStatus, Proposed, COLLECTION,
 };
 use super::read::{self, ReadError};
-use super::text::{self, field, file_form, Target, Text};
+use super::text::{self, field, file_form, holds_table, Target, Text};
 use super::version;
-use crate::genesis_text::blocks::{blocks, matches, rewrite};
+use crate::genesis_text::blocks::{anchored, blocks, matches, plan, Edit as Planned};
 use crate::genesis_text::mark::into_space;
 use crate::members::prime_block;
 use crate::opened::Opened;
@@ -376,63 +376,89 @@ pub(crate) async fn write(
     };
     let by = member(factory).await?.to_string();
     let now = time::now_micros();
-    let body_value = match current {
-        None => Some(RichText::from_markdown(body.as_str())),
+    // An edit inside a table, one whose quote holds a table, is written whole: the text's object is
+    // replaced by a new one with the whole text, in the same change as its record. Anchored, two
+    // devices that change one cell at once merge their edits character by character, as the core
+    // merges any text, into a value neither wrote; written whole, the text is one device's, and
+    // the change that lost shows in the history, which is the chain of the part's changes. Every
+    // other edit stays anchored, also in a text that holds a table: written whole, it would drop
+    // what another device wrote in another paragraph at the same time.
+    let in_place = match current {
+        None => Ok(Some(RichText::from_markdown(body.as_str()))),
         Some(current) => {
             let reading = factory
                 .read_rich_text(collection, current.object.id(), "body")
                 .await?;
-            rewrite(&reading, &body).map(Value::from)
+            let planned = plan(reading.markdown(), &body);
+            if planned.iter().any(inside_table) {
+                Err(current)
+            } else {
+                Ok((!planned.is_empty()).then(|| Value::from(anchored(&reading, &planned))))
+            }
         }
     };
-    let written = commit(
-        opened,
-        factory,
-        target,
-        Replace::Field(current),
-        &version,
-        &prime,
-        body_value,
-        &record,
-        previous.as_deref(),
-        &diff,
-        &by,
-        &now,
-    )
-    .await;
-    match (written, current) {
-        // The core edits no body that holds a table, nor HTML, from Markdown yet: the text's object
-        // is replaced by a new one with the whole text, in the same change as its record. The
-        // history is the chain of the part's changes, which this keeps.
-        (Err(WriteError::Database(e)), Some(current))
-            if matches!(
-                e.code(),
-                ErrorCode::AnchorInsideMarkup | ErrorCode::EditNotSupported
-            ) =>
-        {
-            commit(
+    let written = match in_place {
+        Err(current) => Err(current),
+        Ok(body_value) => {
+            let written = commit(
                 opened,
                 factory,
                 target,
-                Replace::Object(current),
+                Replace::Field(current),
                 &version,
                 &prime,
-                Some(RichText::from_markdown(body.as_str())),
+                body_value,
                 &record,
                 previous.as_deref(),
                 &diff,
                 &by,
                 &now,
             )
-            .await?;
+            .await;
+            match (written, current) {
+                // The core edits no body that holds HTML from Markdown: written whole too.
+                (Err(WriteError::Database(e)), Some(current))
+                    if matches!(
+                        e.code(),
+                        ErrorCode::AnchorInsideMarkup | ErrorCode::EditNotSupported
+                    ) =>
+                {
+                    Err(current)
+                }
+                (written, _) => Ok(written?),
+            }
         }
-        (written, _) => written?,
+    };
+    if let Err(current) = written {
+        commit(
+            opened,
+            factory,
+            target,
+            Replace::Object(current),
+            &version,
+            &prime,
+            Some(RichText::from_markdown(body.as_str())),
+            &record,
+            previous.as_deref(),
+            &diff,
+            &by,
+            &now,
+        )
+        .await?;
     }
     Ok(Changed {
         target: target.to_string(),
         previous,
         version,
     })
+}
+
+/// Whether the planned edit's quote, the Markdown it replaces, holds a table.
+fn inside_table(edit: &Planned) -> bool {
+    match edit {
+        Planned::Replace { quote, .. } => holds_table(quote),
+        Planned::Append { .. } => false,
+    }
 }
 
 /// How [`commit`] writes over the text as it stands.

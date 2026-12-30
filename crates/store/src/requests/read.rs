@@ -98,6 +98,7 @@ pub(crate) async fn serving_goal(
             name: String::new(),
             space: String::new(),
             left: false,
+            ticket_link: None,
         },
         Err(e) => return Err(e),
     };

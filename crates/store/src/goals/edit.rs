@@ -7,7 +7,7 @@
 use nocentraldb::Value;
 
 use super::add::{check_owner, check_title, coordination, me, read};
-use super::status::{person_rule, place_rank};
+use super::status::{check_target_date, person_rule, place_rank, target_date_rule};
 use super::{order, Goal, GoalEdit, GoalError};
 use crate::coordination_keys::GOALS;
 use crate::opened::Opened;
@@ -20,6 +20,10 @@ pub async fn edit(opened: &Opened, goal: &str, edit: GoalEdit) -> Result<Goal, G
     let (me, kind) = me(space).await?;
     let id = order::goal_id(opened, &space_id, goal).await?;
     person_rule(kind, None, edit.place.is_some())?;
+    if edit.target_date.is_some() {
+        let status = read(opened, &space_id, id, &[]).await?.status;
+        target_date_rule(kind, status)?;
+    }
     let in_focus = order::in_focus(opened, &space_id).await?;
     let rank = match &edit.place {
         Some(_) if !in_focus.iter().any(|g| g.id == id) => {
@@ -41,6 +45,7 @@ pub async fn edit(opened: &Opened, goal: &str, edit: GoalEdit) -> Result<Goal, G
                 ("description", &edit.description),
                 ("reachedWhen", &edit.reached_when),
                 ("owner", &edit.owner),
+                ("targetDate", &edit.target_date),
             ];
             for (field, value) in optional {
                 match value.as_deref() {
@@ -69,15 +74,18 @@ fn check(edit: &GoalEdit) -> Result<(), GoalError> {
         reached_when,
         owner,
         place,
+        target_date,
     } = edit;
     if title.is_none()
         && description.is_none()
         && reached_when.is_none()
         && owner.is_none()
         && place.is_none()
+        && target_date.is_none()
     {
         return Err(GoalError::NothingToChange);
     }
+    check_target_date(target_date.as_deref())?;
     if let Some(title) = title {
         check_title(title)?;
     }

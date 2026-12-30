@@ -6,6 +6,12 @@
 //! with `added` and `sessionName`. A wrong word rejects with `wrong-word` and leaves the request
 //! open; an ad-hoc space a failed request left empty is taken by the next session instead of
 //! another; options that are not `{ spaceId, role: "pm", sessionName }` reject as `invalid`.
+//!
+//! NXS-659: with `coordination`, the repository's coordination space, the same accept adds the
+//! session there as writer, with the `pm` role record and the same tag as in the repository space,
+//! and to the coordination's factory space as reader, also while the coordination is held but not
+//! open; a space that is no coordination rejects with `not-a-coordination-space` and leaves the request
+//! open.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -129,6 +135,31 @@ impl Device {
         ))
         .unwrap();
         on_runtime(members::record_of(&opened, space, member)).unwrap()
+    }
+}
+
+impl Device {
+    /// Creates the repository's coordination space, which the device then holds without it being
+    /// open: the database names it no more in `nexus-flow.toml`, as a page's database, which
+    /// opens a space as it reads it, may not have it open when the session is added.
+    fn coordination(&self) -> SpaceId {
+        on_runtime(self.engine().coordination_create(Some("app"))).unwrap();
+        let root = RepoRoot::find(&self.repo).unwrap();
+        let coordination: SpaceId = Config::read(&root)
+            .unwrap()
+            .coordination
+            .expect("nexus-flow.toml names the coordination")
+            .parse()
+            .unwrap();
+        let file = self.repo.join("nexus-flow.toml");
+        let text = fs::read_to_string(&file).unwrap();
+        let kept: String = text
+            .lines()
+            .filter(|l| !l.starts_with("coordination"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        fs::write(&file, kept).unwrap();
+        coordination
     }
 }
 
@@ -327,6 +358,7 @@ fn options_that_are_not_a_pm_session_in_a_space_reject_as_invalid() {
             serde_json::json!({ "spaceId": "no space", "role": "pm", "sessionName": SESSION_NAME }),
             serde_json::json!({ "spaceId": repository.to_string(), "role": "pm" }),
             serde_json::json!({ "spaceId": repository.to_string(), "role": "pm", "sessionName": "" }),
+            serde_json::json!({ "spaceId": repository.to_string(), "role": "pm", "sessionName": SESSION_NAME, "coordination": "no space" }),
             serde_json::Value::Null,
         ] {
             let refused = add_session(
@@ -349,4 +381,157 @@ fn options_that_are_not_a_pm_session_in_a_space_reject_as_invalid() {
         .expect("nothing was answered, so the request is still open");
     });
     session.outcome().unwrap();
+}
+
+fn options_with(space: SpaceId, coordination: SpaceId) -> serde_json::Value {
+    serde_json::json!({
+        "spaceId": space.to_string(),
+        "role": "pm",
+        "sessionName": SESSION_NAME,
+        "coordination": coordination.to_string(),
+    })
+}
+
+#[test]
+fn with_coordination_the_session_joins_the_coordination_with_the_same_tag_and_its_factory_space() {
+    let device = Device::new("add-session-coordination");
+    let repository = device.repository();
+    let coordination = device.coordination();
+    let before = device.spaces();
+    let session = device.session("pm");
+    let engine = device.engine();
+
+    let added: AddedSession = on_runtime(async {
+        let (_following, request) = arrived(&engine).await;
+        request.challenge().await.unwrap();
+        let [first, second] = shown(&session);
+        add_session(
+            &engine,
+            &request,
+            [first.as_str(), second.as_str()],
+            &options_with(repository, coordination),
+        )
+        .await
+        .expect("the session is added to the coordination too")
+    });
+    session.outcome().unwrap();
+    drop(engine);
+
+    assert_eq!(added.spaces.len(), 5, "{:?}", added.spaces);
+    assert_eq!(added.spaces[0], repository.to_string());
+    assert_eq!(
+        added.spaces[3],
+        coordination.to_string(),
+        "the coordination after the repository's spaces"
+    );
+    let factory: SpaceId = added.spaces[4].parse().unwrap();
+    assert!(
+        before.contains(&factory) && factory != coordination,
+        "the coordination's factory space, last"
+    );
+    let in_repository = device.record(repository, &added.member_id).unwrap();
+    let in_coordination = device
+        .record(coordination, &added.member_id)
+        .expect("the session's record in the coordination");
+    assert_eq!(
+        in_coordination.role.as_deref(),
+        Some("pm"),
+        "{in_coordination:?}"
+    );
+    assert_eq!(in_coordination.access.as_deref(), Some("writer"));
+    assert_eq!(in_coordination.session_name.as_deref(), Some(SESSION_NAME));
+    assert!(in_coordination.added.is_some(), "{in_coordination:?}");
+    assert!(
+        in_coordination.tag.is_some(),
+        "a tag in the coordination, though it is not open: {in_coordination:?}"
+    );
+    assert_eq!(
+        in_coordination.tag, in_repository.tag,
+        "the same tag as in the repository space"
+    );
+    let in_factory = device
+        .record(factory, &added.member_id)
+        .expect("the session's record in the coordination's factory space");
+    assert_eq!(in_factory.role.as_deref(), Some("pm"));
+    assert_eq!(in_factory.access.as_deref(), Some("reader"));
+    assert_eq!(in_factory.tag, None, "no tag in a factory space");
+}
+
+#[test]
+fn a_coordination_that_is_no_coordination_space_rejects_and_leaves_the_request_open() {
+    let device = Device::new("add-session-not-a-coordination");
+    let repository = device.repository();
+    let session = device.session("pm");
+    let engine = device.engine();
+    on_runtime(async {
+        let (_following, request) = arrived(&engine).await;
+        request.challenge().await.unwrap();
+        let [first, second] = shown(&session);
+        let refused = add_session(
+            &engine,
+            &request,
+            [first.as_str(), second.as_str()],
+            &options_with(repository, repository),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            refused.kind, "not-a-coordination-space",
+            "{}",
+            refused.message
+        );
+        assert_eq!(refused.code, Some("not_a_coordination_space"));
+        add_session(
+            &engine,
+            &request,
+            [first.as_str(), second.as_str()],
+            &options_for(repository),
+        )
+        .await
+        .expect("nothing was answered, so the request is still open");
+    });
+    session.outcome().unwrap();
+}
+
+/// A repository space the page's database holds without having opened it gets the session's tag
+/// too, as the coordination does: here the engine is opened on the coordination alone.
+#[test]
+fn a_repository_space_held_but_not_open_gets_the_same_tag() {
+    let device = Device::new("add-session-repository-not-open");
+    let repository = device.repository();
+    let coordination = device.coordination();
+    let session = device.session("pm");
+    let engine = on_runtime(Engine::open_space_with(
+        coordination,
+        None,
+        device.options.clone(),
+    ))
+    .unwrap();
+
+    let added: AddedSession = on_runtime(async {
+        let (_following, request) = arrived(&engine).await;
+        request.challenge().await.unwrap();
+        let [first, second] = shown(&session);
+        add_session(
+            &engine,
+            &request,
+            [first.as_str(), second.as_str()],
+            &options_with(repository, coordination),
+        )
+        .await
+        .expect("the session is added")
+    });
+    session.outcome().unwrap();
+    drop(engine);
+
+    let in_repository = device.record(repository, &added.member_id).unwrap();
+    let in_coordination = device.record(coordination, &added.member_id).unwrap();
+    assert!(
+        in_repository.tag.is_some(),
+        "a tag in the repository space, though it is not open: {in_repository:?}"
+    );
+    assert_eq!(
+        in_repository.tag, in_coordination.tag,
+        "the same tag in both"
+    );
 }

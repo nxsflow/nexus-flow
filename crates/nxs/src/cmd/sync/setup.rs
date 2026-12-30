@@ -613,6 +613,10 @@ fn joined_records(
         // NoCentralDB added the account's other devices to the space created again once the
         // device synced; their records are written with the device's role (NXS-275).
         block_on(engine.device_write_account_records())?;
+        // The space created again has a factory space of its own, still empty: the shipped
+        // defaults go into it as `nxs init` installs them, once the account's devices are in
+        // the space, so their large changes cannot hold back that sync (NXS-636).
+        block_on(engine.factory_install(Some(dir), false))?;
     }
     Ok(())
 }

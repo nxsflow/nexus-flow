@@ -189,6 +189,7 @@ pub fn discard_pairing(engine: &BrowserEngine) -> Promise {
                 kind: "not-allowed",
                 message: "the database is a device of an account, which is never discarded"
                     .to_owned(),
+                code: None,
             })),
             Some(PairingEnd::Discard) => Ok(JsValue::UNDEFINED),
             None => Err(closed()),

@@ -227,6 +227,15 @@ pub(crate) fn html_line_of(target: &Target, markdown: &str) -> Option<usize> {
     first_html(markdown, matches!(target, Target::Genesis))
 }
 
+/// Whether `markdown` holds a table. An edit whose quote holds one, an edit inside a table, is
+/// written whole, so that two devices that change one cell at once each leave one whole text, and
+/// the one that lost shows in the history ([`crate::factory::change`]).
+pub(crate) fn holds_table(markdown: &str) -> bool {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    Parser::new_ext(markdown, Options::ENABLE_TABLES)
+        .any(|event| matches!(event, Event::Start(Tag::Table(_))))
+}
+
 fn first_html(markdown: &str, mark: bool) -> Option<usize> {
     use pulldown_cmark::{Event, Options, Parser};
     let options = Options::ENABLE_TABLES
@@ -246,6 +255,17 @@ fn first_html(markdown: &str, mark: bool) -> Option<usize> {
 #[cfg(test)]
 mod html_tests {
     use super::*;
+
+    #[test]
+    fn a_table_is_told_from_text_that_only_looks_like_one() {
+        assert!(holds_table(
+            "# Config\n\n| Setting | Value |\n| --- | --- |\n| Lanes | 2 |\n"
+        ));
+        assert!(!holds_table("# Config\n\nLanes | 2, and no rule line.\n"));
+        assert!(!holds_table(
+            "# Config\n\n```\n| a | b |\n| --- | --- |\n```\n"
+        ));
+    }
 
     #[test]
     fn genesis_alone_may_hold_the_owner_rules_mark() {

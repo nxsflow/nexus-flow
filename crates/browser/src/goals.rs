@@ -3,7 +3,7 @@
 //! coordination space come as `nxs goal list --all` orders them: the goals in focus in their
 //! order, then the others by status and when it was set. A repository space holds no goals until
 //! NXS-640, which also fills `consumer`, `contributors`, `movedTo` and `movedFrom`; until then
-//! they read `null` and `[]`.
+//! they read `null` and `[]`. Each goal carries RFC 0014's `targetDate` (NXS-651).
 
 use nexus_flow_facade::{
     Engine, Error, Goal as Stored, GoalError, GoalFilter, Member, SpaceId, SpaceKind,
@@ -20,6 +20,8 @@ pub struct Goal {
     pub title: String,
     pub description: Option<String>,
     pub reached_when: Option<String>,
+    /// The date it is to be reached by, `YYYY-MM-DD`; `None` for none (RFC 0014, NXS-651).
+    pub target_date: Option<String>,
     /// `proposed`, `focus`, `later`, `reached`, `dropped` or `moved`.
     pub status: &'static str,
     /// Its place among the goals in focus, 1 first; `None` out of focus.
@@ -107,6 +109,7 @@ fn goal_of(g: Stored, members: &[Member]) -> Goal {
         title: g.title,
         description: g.description,
         reached_when: g.reached_when,
+        target_date: g.target_date,
         status: g.status.as_str(),
         position: g.position,
         status_at: g.status_at,

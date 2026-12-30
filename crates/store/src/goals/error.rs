@@ -34,6 +34,9 @@ pub enum GoalError {
     PlaceNextToItself,
     /// An edit names no field to change and no place.
     NothingToChange,
+    /// A target date that is not a calendar day as `YYYY-MM-DD` (RFC 0014, "A goal's target
+    /// date").
+    TargetDateInvalid { text: String },
     /// A key could not be minted, or one names two goals.
     Key(KeyError),
     /// The store refused the write: the collection does not belong in the space's kind.
@@ -60,7 +63,7 @@ impl fmt::Display for GoalError {
             ),
             GoalError::GoalChangeNeedsAPerson { kind } => write!(
                 f,
-                "only a person sets a goal's status other than proposed or moves a goal in the order, and this member is a {}; a goal it adds is proposed",
+                "only a person sets a goal's status other than proposed, moves a goal in the order or changes the target date of a goal that is not proposed, and this member is a {}; a goal it adds is proposed",
                 match kind {
                     MemberKind::SubAgent => "sub-agent",
                     MemberKind::Agent | MemberKind::Device => "agent",
@@ -81,6 +84,10 @@ impl fmt::Display for GoalError {
             }
             GoalError::NothingToChange => f.write_str(
                 "nothing to change: name a field to set, or a place with --first, --last, --before or --after",
+            ),
+            GoalError::TargetDateInvalid { text } => write!(
+                f,
+                "{text:?} is no target date: one is a calendar day as YYYY-MM-DD, such as 2027-01-03, or empty to clear it"
             ),
             GoalError::Key(e) => e.fmt(f),
             GoalError::WrongSpace(e) => e.fmt(f),

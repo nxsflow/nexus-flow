@@ -49,6 +49,7 @@ fn origin_invalid() -> Failure {
     Failure {
         kind: "origin-invalid",
         message: "the link's repository is not a host, org and repo of a forge".to_owned(),
+        code: None,
     }
 }
 
@@ -150,10 +151,12 @@ pub fn repository_space_failure(error: &RepositorySpaceError) -> Failure {
         RepositorySpaceError::SpaceOfOtherAccount => Failure {
             kind: "space-of-other-account",
             message: error.to_string(),
+            code: None,
         },
         RepositorySpaceError::Database(e) => Failure {
             kind: "other",
             message: e.to_string(),
+            code: None,
         },
     }
 }
@@ -168,5 +171,5 @@ fn held(listed: &[ListedSpace], ids: &[SpaceId], relay: Option<&str>) -> Vec<Hel
         .iter()
         .filter_map(|id| listed.iter().find(|l| l.space == *id).cloned())
         .collect();
-    spaces(&picked, relay)
+    spaces(&picked, relay, None)
 }

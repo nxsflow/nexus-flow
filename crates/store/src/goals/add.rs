@@ -65,6 +65,7 @@ pub async fn add(opened: &Opened, new: NewGoal) -> Result<Goal, GoalError> {
                 ("reachedWhen", &new.reached_when),
                 ("owner", &new.owner),
                 ("rank", &rank),
+                ("targetDate", &new.target_date),
             ];
             for (field, value) in optional {
                 if let Some(value) = value.as_deref().filter(|v| !v.trim().is_empty()) {
@@ -83,6 +84,7 @@ pub async fn add(opened: &Opened, new: NewGoal) -> Result<Goal, GoalError> {
 /// The title is one line and not blank, and the owner, when given, is an identity.
 fn check(new: &NewGoal) -> Result<(), GoalError> {
     check_title(&new.title)?;
+    super::status::check_target_date(new.target_date.as_deref())?;
     check_owner(new.owner.as_deref())
 }
 
@@ -189,5 +191,6 @@ pub(super) fn goal_of(object: &Object) -> Result<Goal, GoalError> {
         created_by: text("createdBy")?,
         conflict: None,
         tickets: None,
+        target_date: text("targetDate")?,
     })
 }

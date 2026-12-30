@@ -46,10 +46,10 @@ use crate::write::WriteError;
 mod coordination;
 mod error;
 mod link;
-mod name;
+pub(crate) mod name;
 mod read;
 pub(crate) mod repositories;
-mod side;
+pub(crate) mod side;
 mod status;
 mod types;
 mod watch;
@@ -85,6 +85,9 @@ pub struct Repository {
     pub space: String,
     /// Whether it has left the group.
     pub left: bool,
+    /// How its ticket keys become links: a template with `{ticket}`, for a repository whose
+    /// tickets live outside nexus-flow (RFC 0014, "The ticket link"); `None` otherwise.
+    pub ticket_link: Option<String>,
 }
 
 /// What a create, a join or a leave did.
@@ -108,6 +111,9 @@ pub enum CoordinationError {
     NoCheckout,
     /// `nexus-flow.toml` names no coordination space, and the database has none open.
     NotJoined,
+    /// The space `nexus-flow.toml` names as the coordination space is held as a space of another
+    /// kind, such as a repository space.
+    NotACoordination { space: SpaceId, kind: &'static str },
     /// The database holds none of the coordination space yet: it has to sync first.
     NotHeld { space: SpaceId },
     /// No name was given, and the git remote `origin` gives none.
@@ -132,6 +138,9 @@ pub enum CoordinationError {
     Write(WriteError),
     /// The database failed, a write of the record included.
     Database { message: String },
+    /// Only a person's device creates or joins the account's default coordination (RFC 0014,
+    /// "Where the board lives").
+    DefaultNeedsAPerson,
 }
 
 impl fmt::Display for CoordinationError {
@@ -143,6 +152,10 @@ impl fmt::Display for CoordinationError {
             ),
             CoordinationError::NotJoined => f.write_str(
                 "nexus-flow.toml names no coordination space: create one with nxs space create-coordination, or join one with nxs space join-coordination <space id>",
+            ),
+            CoordinationError::NotACoordination { space, kind } => write!(
+                f,
+                "the space {space} nexus-flow.toml names as the coordination space is a {kind} space, not a coordination space: name the coordination space's id there, or join one with nxs space join-coordination <space id>"
             ),
             CoordinationError::NotHeld { space } => write!(
                 f,
@@ -171,6 +184,9 @@ impl fmt::Display for CoordinationError {
             CoordinationError::Open(e) => e.fmt(f),
             CoordinationError::Write(e) => e.fmt(f),
             CoordinationError::Database { message } => f.write_str(message),
+            CoordinationError::DefaultNeedsAPerson => f.write_str(
+                "only a person's device creates or joins the default coordination: run nxs space join-coordination --default on your device",
+            ),
         }
     }
 }

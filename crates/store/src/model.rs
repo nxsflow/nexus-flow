@@ -28,11 +28,15 @@ pub enum Module {
     Genesis,
     /// RFC 0013: the factory's rules, their proposals, history and copies.
     Factory,
+    /// RFC 0014: the owner's board, its entries and their threads.
+    Board,
+    /// RFC 0014: the account's default coordination, marked by one record in it.
+    Coordination,
 }
 
 impl Module {
     /// Every module, in the order of the prefix table.
-    pub const ALL: [Module; 9] = [
+    pub const ALL: [Module; 11] = [
         Module::Space,
         Module::Tickets,
         Module::Decisions,
@@ -42,6 +46,8 @@ impl Module {
         Module::Migration,
         Module::Genesis,
         Module::Factory,
+        Module::Board,
+        Module::Coordination,
     ];
 
     /// The prefix of the module's collection names: the module's name in lower case.
@@ -56,6 +62,8 @@ impl Module {
             Module::Migration => "migration",
             Module::Genesis => "genesis",
             Module::Factory => "factory",
+            Module::Board => "board",
+            Module::Coordination => "coordination",
         }
     }
 }
@@ -93,6 +101,9 @@ pub const COLLECTIONS: &[(&str, Module)] = &[
     ("factoryProposal", Module::Factory),
     ("factoryChange", Module::Factory),
     ("factoryCopy", Module::Factory),
+    ("boardEntry", Module::Board),
+    ("boardReply", Module::Board),
+    ("coordinationDefault", Module::Coordination),
 ];
 
 /// Whether `name` is a collection name of `module`: it matches `^[a-z][A-Za-z0-9]{0,62}$`

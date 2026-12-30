@@ -100,6 +100,55 @@ pub fn person_rule(
     }
 }
 
+/// Whether a member of `kind` may set the target date of a goal of `status` (RFC 0014, "A goal's
+/// target date"): as for a goal's text in RFC 0013, an agent or a sub-agent sets it only on a
+/// `proposed` goal, the one it adds included; only a person changes it on any other.
+pub fn target_date_rule(kind: MemberKind, status: GoalStatus) -> Result<(), GoalError> {
+    match kind {
+        MemberKind::Agent | MemberKind::SubAgent if status != GoalStatus::Proposed => {
+            Err(GoalError::GoalChangeNeedsAPerson { kind })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether `text` is a target date: a calendar day as `YYYY-MM-DD`.
+pub fn is_target_date(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let number = |range: std::ops::Range<usize>| -> Option<u32> {
+        let part = &text[range];
+        part.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let (Some(year), Some(month), Some(day)) = (number(0..4), number(5..7), number(8..10)) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
+}
+
+/// A target date that is given and not empty is one.
+pub(super) fn check_target_date(text: Option<&str>) -> Result<(), GoalError> {
+    match text.filter(|t| !t.is_empty() && !is_target_date(t)) {
+        Some(text) => Err(GoalError::TargetDateInvalid {
+            text: text.to_owned(),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// The rank the goal `id` takes at `place` among `in_focus`, the order without the goal itself,
 /// so that its own rank bounds nothing. A goal is never placed next to itself.
 pub(super) async fn place_rank(

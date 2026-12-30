@@ -21,6 +21,9 @@ export const requests = {
       space: nc.string(),
       // Set when the repository has left the group; unset otherwise.
       left: nc.boolean(),
+      // A link template with the placeholder `{ticket}`, for a repository whose tickets live
+      // outside nexus-flow; unset otherwise (RFC 0014, "The ticket link").
+      ticketLink: nc.string(),
     },
     {
       indexes: {
