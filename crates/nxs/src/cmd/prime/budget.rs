@@ -9,9 +9,11 @@
 //! 4. the tickets to their first three.
 //!
 //! The usage, the role, FACTORY and CONFIG are never lowered. The decisions, cut first, take what
-//! the later steps free, so a cut after which every decision is printed is not reported. Every
-//! step taken is listed under "# Budget", with where the full text is; when the parts left alone
-//! still exceed the budget, the list says so. A little room is kept for that list.
+//! the later steps free, and a later step is taken only while the output exceeds the budget with
+//! no decision at all, never to make room for more decisions. A cut after which every decision is
+//! printed is not reported. Every step taken is listed under "# Budget", with where the full text
+//! is; when the parts left alone still exceed the budget, the list says so. The list counts toward
+//! the budget.
 //!
 //! In JSON, `budget` is `{limit, used, fits, lowered: [{part, from, to}]}`, `used` being the bytes
 //! of the Markdown rendering, the list included.
@@ -23,9 +25,6 @@ use super::{tickets, Prime};
 use crate::cmd::decision::record::Line;
 use crate::error::CliError;
 use crate::output::{Render, Style};
-
-/// The room kept for the "# Budget" list once something is lowered.
-const REPORT: usize = 1024;
 
 /// The budget and what fitting into it did.
 #[derive(Debug, Serialize)]
@@ -129,9 +128,7 @@ pub fn fit(
     topics: bool,
 ) -> Result<(), CliError> {
     let limit = prime.budget.limit;
-    let mut lowered = Vec::new();
     if size(prime) > limit {
-        let target = limit.saturating_sub(REPORT);
         let cut = !topics && !prime.decisions.decisions.is_empty();
         let all: Vec<Line> = if cut {
             std::mem::take(&mut prime.decisions.decisions)
@@ -139,14 +136,13 @@ pub fn fit(
             Vec::new()
         };
         let of = all.len();
+        // With the decisions cut, whether the rest fits with none of them, the cut and its report
+        // line included: only then are the other parts left alone.
         let fits = |prime: &mut Prime| {
             if cut {
-                prime.decisions_cut = Some(DecisionsCut { shown: of, of });
-                let fits = size(prime) <= target;
-                prime.decisions_cut = None;
-                fits
+                with_cut(prime, of, of, |prime| size(prime) <= limit)
             } else {
-                size(prime) <= target
+                size(prime) <= limit
             }
         };
         for step in [Step::Goals, Step::Genesis, Step::Genesis, Step::Tickets] {
@@ -154,35 +150,54 @@ pub fn fit(
                 break;
             }
             if let Some(done) = step.take(prime, engine, role)? {
-                lowered.push(done);
+                prime.budget.lowered.push(done);
             }
         }
         if cut {
-            let shown = newest(prime, &all, target);
+            let shown = newest(prime, &all, limit);
             prime.decisions.decisions = all.into_iter().skip(of - shown).collect();
             if shown < of {
                 prime.decisions_cut = Some(DecisionsCut { shown, of });
-                lowered.insert(
-                    0,
-                    Lowered {
-                        part: "decisions",
-                        from: "all",
-                        to: "newest",
-                        line: format!(
-                            "decisions: all → the newest {shown} of {of}; `nxs decision list --current` lists every one."
-                        ),
-                    },
-                );
+                prime.budget.lowered.insert(0, decisions_step(shown, of));
             }
         }
     }
-    prime.budget.lowered = lowered;
     prime.budget.used = size(prime);
     prime.budget.fits = prime.budget.used <= limit;
     if !prime.budget.fits {
+        // The report now says so, which the size counts too.
         prime.budget.used = size(prime);
     }
     Ok(())
+}
+
+/// The decisions' step: the newest `shown` of `of`.
+fn decisions_step(shown: usize, of: usize) -> Lowered {
+    Lowered {
+        part: "decisions",
+        from: "all",
+        to: "newest",
+        line: format!(
+            "decisions: all → the newest {shown} of {of}; `nxs decision list --current` lists every one."
+        ),
+    }
+}
+
+/// `measure` on `prime` with its decisions cut to the newest `shown` of `of`, their line and their
+/// step in the report; `prime` holds none of the decisions. A count of `of` shown measures the
+/// longest such lines.
+fn with_cut<T>(
+    prime: &mut Prime,
+    shown: usize,
+    of: usize,
+    measure: impl FnOnce(&mut Prime) -> T,
+) -> T {
+    prime.decisions_cut = Some(DecisionsCut { shown, of });
+    prime.budget.lowered.insert(0, decisions_step(shown, of));
+    let measured = measure(prime);
+    prime.budget.lowered.remove(0);
+    prime.decisions_cut = None;
+    measured
 }
 
 /// The bytes of `prime`'s Markdown.
@@ -190,26 +205,23 @@ fn size(prime: &Prime) -> usize {
     prime.markdown().len()
 }
 
-/// How many of the newest of `all` fit within `target` beside the rest of `prime`, which holds
-/// none of them.
-fn newest(prime: &mut Prime, all: &[Line], target: usize) -> usize {
+/// How many of the newest of `all` fit within `limit` beside the rest of `prime`, which holds none
+/// of them.
+fn newest(prime: &mut Prime, all: &[Line], limit: usize) -> usize {
     let sizes: Vec<usize> = all.iter().map(|line| line.markdown().len()).collect();
-    let whole = size(prime) + sizes.iter().sum::<usize>();
-    if whole <= target {
+    // A blank line separates the decisions from what precedes them.
+    let whole = size(prime) + 1 + sizes.iter().sum::<usize>();
+    if whole <= limit {
         return all.len();
     }
-    prime.decisions_cut = Some(DecisionsCut {
-        shown: all.len(),
-        of: all.len(),
-    });
-    let mut used = size(prime);
-    prime.decisions_cut = None;
+    let mut used = with_cut(prime, all.len(), all.len(), |prime| size(prime));
     let mut shown = 0;
     for size in sizes.iter().rev() {
-        if used + size > target {
+        let gap = usize::from(shown == 0);
+        if used + gap + size > limit {
             break;
         }
-        used += size;
+        used += gap + size;
         shown += 1;
     }
     shown
