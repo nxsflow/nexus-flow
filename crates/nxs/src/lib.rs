@@ -448,11 +448,7 @@ fn opens_for_reading(command: &Command) -> bool {
         Command::Repository(c) => matches!(c, R::List),
         Command::Factory(c) => matches!(
             c,
-            F::List
-                | F::Show { .. }
-                | F::History { .. }
-                | F::Proposals { .. }
-                | F::Proposal { .. }
+            F::List | F::Show { .. } | F::History { .. } | F::Proposals { .. } | F::Proposal { .. }
         ),
         Command::Sync(args) => args.opens_for_reading(),
         Command::Prime => true,

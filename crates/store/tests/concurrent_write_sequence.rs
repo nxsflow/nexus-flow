@@ -176,6 +176,11 @@ fn judge(devices: &TwoDevices, mut written: Vec<Ticket>, case: &str) -> usize {
 
     assert_eq!(missing_first, Vec::<String>::new(), "[{case}] on first");
     assert_eq!(missing_second, Vec::<String>::new(), "[{case}] on second");
+    // The member's rights stay: each device still holds the space as an admin, as before.
+    let later_first = status(&devices.first, &devices.space);
+    for status in [&on_first, &on_second, &later_first, &later_second] {
+        assert_eq!(format!("{:?}", status.role), "Some(Admin)", "[{case}]");
+    }
     for status in [&on_first, &later_second] {
         assert_eq!(status.equivocations, on_second.equivocations, "[{case}]");
         assert!(

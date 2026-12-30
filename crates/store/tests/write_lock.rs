@@ -225,6 +225,7 @@ fn every_case() {
     a_second_process_waits_for_the_first_and_then_fails_with_busy();
     two_processes_in_the_interleaved_order_count_no_equivocation();
     a_handle_that_stays_open_writes_on_a_fresh_handle_and_counts_no_equivocation();
+    a_handle_that_stays_open_keeps_syncing_after_another_handle_creates_a_space();
 }
 
 /// The control: B takes no lock, so it writes while A is open, and A then writes as if B had not.
@@ -315,4 +316,45 @@ fn a_handle_that_stays_open_writes_on_a_fresh_handle_and_counts_no_equivocation(
 /// Back to a process that writes, for the next case.
 fn reset_to_writing() {
     write_lock::write_again();
+}
+
+/// A space another handle creates beside one that stays open, as `nxs init` or
+/// `nxs space create-coordination` beside `nxs sync --watch`: the open handle does not know it, and
+/// keeps syncing; a fresh handle opens beside it.
+fn a_handle_that_stays_open_keeps_syncing_after_another_handle_creates_a_space() {
+    let devices = TwoDevices::new("lock-new-space");
+    let mut w = devices.open(&devices.first);
+    write_lock::stop_writing();
+    block_on(sync::wait(&mut w, WAIT)).unwrap();
+    let other = raw_with_relay(&devices.first);
+    let created = block_on(other.spaces().create()).unwrap();
+    drop(created);
+    drop(other);
+    for turn in 0..3 {
+        block_on(sync::wait(&mut w, WAIT)).unwrap_or_else(|e| panic!("turn {turn}: {e}"));
+    }
+    let (fresh, held) = block_on(w.fresh())
+        .unwrap()
+        .expect("a device's database opens again");
+    create(&fresh, "new space: W");
+    drop(fresh);
+    drop(held);
+    block_on(sync::wait(&mut w, WAIT)).unwrap();
+    drop(w);
+    assert_eq!(devices.second_sees(), Vec::new());
+    devices.cleanup();
+    reset_to_writing();
+}
+
+/// The first device's database, syncing through the relay its settings name.
+fn raw_with_relay(data: &DataDir) -> Db {
+    let relay = nexus_flow_store::device::DeviceSettings::read(data)
+        .unwrap()
+        .relay
+        .expect("a relay is set");
+    let options = OpenOptions::new(model::LOCK)
+        .path(data.device())
+        .key_file(data.root().join("device.keys"))
+        .relay(relay.as_str());
+    block_on(Db::open(options)).unwrap()
 }
