@@ -11,7 +11,9 @@ use std::fmt;
 
 use nocentraldb::{MemberId, Object, Reference, Space, Value};
 
+use super::copy;
 use super::diff;
+use super::prime;
 use super::read::{self, ReadError};
 use super::text::{self, field, file_form, valid_role, Target};
 use crate::id::SpaceId;
@@ -146,6 +148,32 @@ impl Proposed {
 
 /// Checks `new` and writes it open into the repository space of `opened`, as one change, with a
 /// key minted for it.
+/// The version a proposal of `proposed` is made against: the factory space's text as it stands,
+/// or for a role session that holds copies, the version of its newest copy (NXS-637), which is
+/// the text the session read. A session proposes only a text it holds a copy of, since one
+/// without a base would conflict at every accept.
+async fn base_version(
+    opened: &Opened,
+    proposed: &Proposed,
+) -> Result<Option<String>, ProposalError> {
+    let target = proposed.text();
+    if let Some(space) = prime::with_copies(opened).await? {
+        let name = target.to_string();
+        return match copy::newest(opened.db(), &space, &name).await? {
+            Some(copy) => Ok(Some(copy.version)),
+            None => Err(ProposalError::Read(ReadError::CopyMissing { target: name })),
+        };
+    }
+    let factory = read::factory(opened).await?;
+    let current = text::find(opened, &factory, &target).await?;
+    if matches!(proposed, Proposed::Retire(_)) && current.is_none() {
+        return Err(ProposalError::Read(ReadError::PartMissing {
+            target: target.to_string(),
+        }));
+    }
+    Ok(current.as_ref().map(text::Text::version))
+}
+
 pub async fn propose(opened: &Opened, new: NewProposal) -> Result<Proposal, ProposalError> {
     let why = new.why.trim();
     if why.is_empty() {
@@ -171,14 +199,7 @@ pub async fn propose(opened: &Opened, new: NewProposal) -> Result<Proposal, Prop
             body
         }
     };
-    let factory = read::factory(opened).await?;
-    let current = text::find(opened, &factory, &proposed.text()).await?;
-    if matches!(proposed, Proposed::Retire(_)) && current.is_none() {
-        return Err(ProposalError::Read(ReadError::PartMissing {
-            target: proposed.text().to_string(),
-        }));
-    }
-    let base_version = current.as_ref().map(text::Text::version);
+    let base_version = base_version(opened, &proposed).await?;
     let (space_id, space) = repository(opened)?;
     let ticket = match &new.ticket {
         Some(text) => Some(keys::resolve(opened, &space_id, text).await?),
@@ -502,6 +523,13 @@ pub enum ProposalError {
     HasHtml { target: String, line: usize },
     /// The role is retired: a shipped default is never written over it.
     RoleRetired { name: String },
+    /// `nxs factory import` found files the rich text cannot hold, each written as
+    /// `factory/<path> line <n>: <why>` or `factory/<path>: <why>`; nothing was written.
+    ImportRefused { files: Vec<String> },
+    /// `nxs factory import` runs in a checkout, whose base branch it reads.
+    ImportNeedsACheckout,
+    /// The local git holds no commit for the base `nxs factory import` was to read.
+    ImportBaseMissing { base: String },
     /// The space written into holds no proposals.
     WrongSpace(WrongSpace),
     /// The database failed.
@@ -529,6 +557,9 @@ impl ProposalError {
             ProposalError::NeedsAPerson { .. } => "factory_change_needs_a_person",
             ProposalError::Conflict { .. } => "conflict",
             ProposalError::RoleRetired { .. } => "role_retired",
+            ProposalError::ImportRefused { .. } => "factory_import_refused",
+            ProposalError::ImportNeedsACheckout => "factory_import_needs_a_checkout",
+            ProposalError::ImportBaseMissing { .. } => "factory_import_base_missing",
             ProposalError::HasHtml { .. } => "factory_text_has_html",
             ProposalError::WrongSpace(e) => e.code().unwrap_or("validation"),
             ProposalError::Database { .. } => "io",
@@ -569,6 +600,19 @@ impl fmt::Display for ProposalError {
                 "the proposal {key} and a change since it was written both change {}; nothing \
                  was written: propose again against the text as it stands",
                 blocks.join("; ")
+            ),
+            ProposalError::ImportRefused { files } => write!(
+                f,
+                "the rich text cannot hold {}; fix the files on the base branch and import again, \
+                 nothing was written",
+                files.join("; ")
+            ),
+            ProposalError::ImportNeedsACheckout => f.write_str(
+                "nxs factory import reads factory/ from the base branch: run it in a checkout",
+            ),
+            ProposalError::ImportBaseMissing { base } => write!(
+                f,
+                "the local git holds no commit for {base}; fetch it, or name another with --base"
             ),
             ProposalError::RoleRetired { name } => write!(
                 f,

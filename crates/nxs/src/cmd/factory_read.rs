@@ -2,8 +2,8 @@
 //! <target>` (RFC 0013, "Commands and the seam"): each prints what its `Engine` counterpart reads
 //! from the repository's factory space, JSON by default and Markdown with `--md`. `show --md`
 //! prints the text itself, so it can be piped into a file. A role session, whose database is no
-//! member of the factory space, is refused with `factory_space_not_held`; it reads its copies
-//! from NXS-639 on.
+//! member of the factory space, reads `show` from pm's copies once it holds them; without them it
+//! is refused with `factory_space_not_held`.
 
 use std::path::Path;
 
@@ -56,6 +56,8 @@ struct Part {
 pub struct Show {
     target: String,
     version: String,
+    /// `factory_space`, or `ad_hoc_copy` for a role session reading pm's copy.
+    source: &'static str,
     /// Whether this is the text as it stands, not an earlier version.
     current: bool,
     markdown: String,
@@ -138,6 +140,7 @@ impl From<FactoryText> for Show {
         Show {
             target: t.target,
             version: t.version,
+            source: t.source.as_str(),
             current: t.current,
             markdown: t.markdown,
         }

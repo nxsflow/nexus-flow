@@ -1,5 +1,5 @@
 //! `nxs prime`'s usage part (RFC 0003, "`nxs prime`", "The usage"): one fixed text per module,
-//! compiled into the binary, in the order nxs, goals, tickets, decisions. Each text is the one in
+//! compiled into the binary, in the order nxs, factory, goals, tickets, decisions. Each text is the one in
 //! that module's RFC under "In `nxs prime`", so these tests read the RFCs and hold the output
 //! against them: a change to an RFC's text without the binary, or the reverse, is red.
 
@@ -13,8 +13,9 @@ use nxs::Terminal;
 use serde_json::{json as value, Value};
 
 /// The modules with a usage text, in RFC 0003's order, with the RFC that owns each text.
-const MODULES: [(&str, &str); 4] = [
+const MODULES: [(&str, &str); 5] = [
     ("nxs", "0001"),
+    ("factory", "0013"),
     ("goals", "0005"),
     ("tickets", "0002"),
     ("decisions", "0003"),
@@ -98,7 +99,8 @@ fn prime_in_markdown_starts_with_using_nxs_and_one_h2_per_module() {
     for (module, rfc) in MODULES {
         expected.push_str(&format!("## {module}\n\n{}\n\n", rfc_text(rfc)));
     }
-    expected.push_str("# Decisions in force\n");
+    // A device gets the goals too (RFC 0013, "`nxs prime`"): here none, from the spaces.
+    expected.push_str("# Goals\n\nNo goal is in focus.\n\n# Decisions in force\n");
     assert_eq!(md, expected);
 }
 
@@ -116,6 +118,6 @@ fn the_prime_screen_starts_with_using_nxs_and_each_modules_text() {
     for (module, rfc) in MODULES {
         expected.push_str(&format!("{module}\n{}\n\n", rfc_text(rfc)));
     }
-    expected.push_str("Decisions in force (0)\n");
+    expected.push_str("Goals\nNo goal is in focus.\n\nDecisions in force (0)\n");
     assert_eq!(stdout(&out), expected);
 }

@@ -4,7 +4,12 @@
 //! copy, so an engine without a checkout, such as a browser's, reads the same as `nxs`. A later read of another
 //! space's factory, such as a coordination's, comes as a method of its own beside these.
 
+use std::path::Path;
+
 use nexus_flow_store::factory::change::{self, Changed, Edit};
+use nexus_flow_store::factory::copies::{self, Mode, Report};
+use nexus_flow_store::factory::export::{self, Exported};
+use nexus_flow_store::factory::prime::{self, Rules};
 use nexus_flow_store::factory::proposal::{
     self, NewProposal, Proposal, ProposalDetail, ProposalStatus,
 };
@@ -13,6 +18,14 @@ use nexus_flow_store::factory::read::{self, History, Part, Shown};
 use crate::engine::{Engine, Error};
 
 impl Engine {
+    /// FACTORY, CONFIG and GENESIS as `nxs prime` reads them (RFC 0013, "`nxs prime`"): from pm's
+    /// copies in a role session's ad-hoc space once it holds a copy of FACTORY, from the
+    /// repository's factory space when this member holds it and it holds a FACTORY, else from
+    /// the files of the checkout's `factory/` folder, each with its source and version.
+    pub async fn prime_rules(&self) -> Result<Rules, Error> {
+        Ok(prime::rules(&self.opened).await?)
+    }
+
     /// Every part of the repository's factory space that holds a text, with its version, its last
     /// change and the proposal open for it: `nxs factory list`.
     pub async fn factory_parts(&self) -> Result<Vec<Part>, Error> {
@@ -26,10 +39,25 @@ impl Engine {
     }
 
     /// The text of `target` as it stands, or at the version `at`, rebuilt from its history:
-    /// `nxs factory show`. A database that is no member of the factory space, such as a role
-    /// session's, fails with `factory_space_not_held`.
+    /// `nxs factory show`. A role session whose ad-hoc space holds pm's copies reads the newest
+    /// copy of `target`, as `nxs prime` does, and finds no earlier version. Any other database
+    /// that is no member of the factory space fails with `factory_space_not_held`.
     pub async fn factory_part(&self, target: &str, at: Option<&str>) -> Result<Shown, Error> {
         Ok(read::part(&self.opened, target, at).await?)
+    }
+
+    /// pm's copies of the rules in its sessions' ad-hoc spaces: lists them, writes the copies a
+    /// changed text needs, or checks them against the factory space (`nxs factory copies`; RFC
+    /// 0013, "How a role session reads its rules"). A refresh refuses with `factory_files_differ`
+    /// while the checkout's `factory/` folder differs from the space, unless it ignores the files.
+    pub async fn factory_copies(&self, mode: Mode) -> Result<Report, Error> {
+        Ok(copies::copies(&self.opened, mode).await?)
+    }
+
+    /// Writes every text of the factory space into `dir` as files, where a `factory/` folder holds
+    /// them, replacing a file already there: `nxs factory export`. Never read back.
+    pub async fn factory_export(&self, dir: &Path) -> Result<Vec<Exported>, Error> {
+        Ok(export::export(&self.opened, dir).await?)
     }
 
     /// The changes of `target`, newest first, with their gaps: `nxs factory history`.
@@ -38,7 +66,9 @@ impl Engine {
     }
 
     /// Writes a proposal open into the repository space, against the version of its target as it
-    /// stands: `nxs factory propose`. Every writer of the repository space may propose.
+    /// stands: `nxs factory propose`. Every writer of the repository space may propose. A role
+    /// session that holds pm's copies proposes against its copy's version, and only for a text it
+    /// holds a copy of (NXS-637).
     pub async fn factory_propose(&self, new: NewProposal) -> Result<Proposal, Error> {
         Ok(proposal::propose(&self.opened, new).await?)
     }

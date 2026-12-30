@@ -59,7 +59,7 @@ fn nxs_prime_shows_the_role_and_ticket_from_the_ad_hoc_space() {
     let prime = space.ok(Some(&coder), &["prime"]);
 
     assert_eq!(prime["role"], "coder", "{prime}");
-    assert_eq!(prime["role_file"], "factory/roles/coder.md");
+    assert_eq!(prime["role_text"], "# Role: coder\n");
     assert_eq!(prime["ticket"], space.ticket().as_str());
     assert_eq!(prime["ticket_key"], space.ticket_key.as_str());
 }
