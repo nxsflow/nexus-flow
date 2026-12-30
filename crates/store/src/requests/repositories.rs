@@ -68,6 +68,11 @@ pub(crate) fn coordination(opened: &Opened) -> Result<SpaceId, CoordinationError
     if let Some(found) = found {
         return Ok(found);
     }
+    if !opened.unnamed_coordinations().is_empty() {
+        return Err(CoordinationError::SeveralHeld {
+            spaces: opened.unnamed_coordinations().to_vec(),
+        });
+    }
     match opened.named_as(SpaceKind::Coordination) {
         Some(named) => match opened.kind(&named) {
             Some(kind) if kind != SpaceKind::Coordination => {
