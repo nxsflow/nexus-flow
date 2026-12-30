@@ -281,8 +281,10 @@ pub fn usage_part(text: &str) -> &str {
     &text[..end]
 }
 
-/// The text after `"decisions":` in a line of JSON: what follows the role block's keys.
+/// The decisions in a line of JSON: from `"decisions":` to the `budget` after them, whose `used`
+/// differs with what else the prime holds.
 pub fn decisions_part(text: &str) -> &str {
     let at = text.find("\"decisions\":").expect("a decisions key");
-    &text[at..]
+    let end = text.find(",\"budget\":").expect("a budget key");
+    &text[at..end]
 }

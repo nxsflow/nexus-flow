@@ -227,7 +227,7 @@ fn a_block_with_crlf_line_endings_is_read() {
 }
 
 #[test]
-fn the_text_parts_take_full_pointer_or_none_and_goals_outline_too() {
+fn the_text_parts_take_full_outline_pointer_or_none() {
     assert_eq!(
         ok(&block(
             "prime:\n  genesis: full\n  goals: pointer\n  tickets: next\n"
@@ -239,6 +239,7 @@ fn the_text_parts_take_full_pointer_or_none_and_goals_outline_too() {
             config: Some(PrimeMode::Full),
             genesis: Some(PrimeMode::Full),
             goals: Some(PrimeMode::Pointer),
+            budget: None,
         })
     );
     assert_eq!(
@@ -281,11 +282,6 @@ fn a_missing_key_takes_the_default_full_and_the_goals_outline() {
 #[test]
 fn a_text_part_other_than_its_modes_is_invalid() {
     for key in ["factory", "config", "genesis", "goals"] {
-        let takes = if key == "goals" {
-            "full, outline, pointer or none"
-        } else {
-            "full, pointer or none"
-        };
         for value in ["all", "Full", "true", "7", "[full]", ""] {
             let error = invalid(&format!("prime:\n  {key}: {value}\n"));
             assert!(
@@ -293,16 +289,36 @@ fn a_text_part_other_than_its_modes_is_invalid() {
                 "{key}: {value}: {error:?}"
             );
             assert!(
-                error.message.contains(takes),
+                error.message.contains("full, outline, pointer or none"),
                 "says what it takes: {key}: {value}: {error:?}"
             );
         }
     }
-    let error = invalid("prime:\n  genesis: outline\n");
-    assert!(
-        error.message.contains("full, pointer or none"),
-        "only the goals take outline, until outlines of a text exist: {error:?}"
+    assert_eq!(
+        ok(&block("prime:\n  genesis: outline\n")).unwrap().genesis,
+        Some(PrimeMode::Outline)
     );
     let error = invalid("prime:\n  genesis: full\n  goals: everything\n  tickets: own\n");
     assert!(error.message.contains("prime.goals"), "{error:?}");
+}
+
+#[test]
+fn budget_takes_a_whole_number_of_kib_from_16_to_512() {
+    assert_eq!(
+        ok(&block("prime:\n  budget: 16\n")).unwrap().budget,
+        Some(16)
+    );
+    assert_eq!(
+        ok(&block("prime:\n  budget: 512\n")).unwrap().budget,
+        Some(512)
+    );
+    assert_eq!(PrimeBlock::default().budget, None);
+    for value in ["8", "513", "64.5", "big", "[64]", "-1"] {
+        let error = invalid(&format!("prime:\n  budget: {value}\n"));
+        assert!(
+            error.message.contains("prime.budget")
+                && error.message.contains("whole number of KiB from 16 to 512"),
+            "{value}: {error:?}"
+        );
+    }
 }

@@ -21,8 +21,9 @@
 //! role without one gets the defaults: FACTORY, CONFIG and GENESIS in full, the goals as an
 //! outline. A missing role or an invalid block adds `role_error` and the defaults.
 //!
-//! **FACTORY, CONFIG, GENESIS and the goals** ([`factory_text`]), as the block chooses them. A
-//! device, which has no role, gets the goals only, as an outline.
+//! **FACTORY, CONFIG, GENESIS and the goals** ([`factory_text`]), as the block chooses them, in
+//! full, as an outline or as a pointer. A device, which has no role, gets the goals only, as an
+//! outline.
 //!
 //! **The tickets** ([`tickets`]), when the block names `tickets`: what `nxs ticket next --limit
 //! <limit>` or `nxs ticket show <ticket_key>` prints, under the key `tickets` in JSON and the
@@ -33,16 +34,22 @@
 //! With the block's `topics`, only those with one of them or with `all`: `decision_topics`
 //! precedes `decisions` in JSON, and a line under the heading names the topics in Markdown.
 //!
+//! **The budget** ([`budget`]): 64 KiB of Markdown, or the block's `budget` in KiB. Over it, the
+//! decisions are cut, then the goals, GENESIS and the tickets are lowered, never the usage, the
+//! role, FACTORY or CONFIG; `decisions_cut` precedes `decisions` when some are left out, `budget`
+//! comes last in JSON, and "# Budget" last in Markdown lists every step taken.
+//!
 //! It reads the local copy only, does not sync, and writes no file.
 
 use std::path::Path;
 
 use nexus_flow_facade::{
     DataDirError, Engine, Error, GoalError, GoalFilter, Options, PrimeBlock, PrimeMode, RuleSource,
-    SessionRole,
+    SessionRole, DEFAULT_BUDGET,
 };
 use serde::Serialize;
 
+mod budget;
 mod factory_text;
 mod tickets;
 mod topics;
@@ -84,8 +91,13 @@ pub struct Prime {
     /// The topics the decisions part applied, sorted, unique, then `all`.
     #[serde(skip_serializing_if = "Option::is_none")]
     decision_topics: Option<Vec<String>>,
+    /// The decisions the budget left out; absent when it left none out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decisions_cut: Option<budget::DecisionsCut>,
     #[serde(flatten)]
     decisions: List<Line>,
+    /// The budget, and every step taken to fit into it.
+    budget: budget::Budget,
 }
 
 /// The role block: `ticket` and `ticket_key` `null` when they have no value, `role_version` and
@@ -209,10 +221,19 @@ impl Render for Prime {
             text.push('\n');
             text.push_str(&topics::markdown(applied));
         }
+        if let Some(cut) = &self.decisions_cut {
+            text.push('\n');
+            text.push_str(&cut.line());
+        }
         let lines = self.decisions.markdown();
         if !lines.is_empty() {
             text.push('\n');
             text.push_str(&lines);
+        }
+        let budget = self.budget.markdown();
+        if !budget.is_empty() {
+            text.push('\n');
+            text.push_str(&budget);
         }
         text
     }
@@ -239,7 +260,19 @@ impl Render for Prime {
             let heading = decisions.find('\n').map_or(decisions.len(), |at| at + 1);
             decisions.insert_str(heading, &topics::pretty(applied, style));
         }
-        format!("{usage}{role}{texts}{tickets}{decisions}")
+        if let Some(cut) = &self.decisions_cut {
+            let heading = decisions.find('\n').map_or(decisions.len(), |at| at + 1);
+            let line = format!(
+                "{}\n",
+                style.dim(cut.line().trim_end().replace('`', "").as_str())
+            );
+            decisions.insert_str(heading, &line);
+        }
+        let budget = match self.budget.pretty(style) {
+            budget if budget.is_empty() => budget,
+            budget => format!("\n{budget}"),
+        };
+        format!("{usage}{role}{texts}{tickets}{decisions}{budget}")
     }
 }
 
@@ -294,7 +327,11 @@ pub fn run(
         }
     };
     let rules = block_on(engine.rules_in_force(decision_topics.as_deref().unwrap_or_default()))?;
-    Ok(Prime {
+    let kib = block
+        .as_ref()
+        .and_then(|b| b.budget)
+        .unwrap_or(DEFAULT_BUDGET);
+    let mut prime = Prime {
         usage: Engine::usage().iter().map(usage::Usage::from).collect(),
         role: session.as_ref().map(Role::from),
         factory,
@@ -302,9 +339,14 @@ pub fn run(
         genesis,
         goals,
         tickets,
-        decision_topics,
+        decisions_cut: None,
         decisions: index(&engine, rules)?,
-    })
+        budget: budget::Budget::new(kib),
+        decision_topics,
+    };
+    let topics = prime.decision_topics.is_some();
+    budget::fit(&mut prime, &engine, session.as_ref(), topics)?;
+    Ok(prime)
 }
 
 #[cfg(test)]
@@ -332,9 +374,11 @@ mod tests {
             goals: None,
             tickets: None,
             decision_topics: None,
+            decisions_cut: None,
             decisions: List {
                 decisions: Vec::new(),
             },
+            budget: budget::Budget::new(DEFAULT_BUDGET),
         }
     }
 
