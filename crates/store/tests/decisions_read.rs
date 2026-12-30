@@ -90,8 +90,10 @@ fn the_index_is_every_decision_oldest_first_and_the_same_day_by_handle() {
             in_force: true,
             on_main: Some(true),
             superseded_by: vec![],
+            decided_by: "Carsten".to_owned(),
+            why: "Because it holds".to_owned(),
         },
-        "an index line is the decision cut to its first eight fields"
+        "an index line is the decision cut to its first eight fields, and who decided and why"
     );
 }
 

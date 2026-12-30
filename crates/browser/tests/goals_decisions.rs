@@ -236,8 +236,10 @@ fn the_decisions_are_listed_as_the_index_and_one_is_read_in_full() {
     assert_eq!(first["inForce"], false);
     assert_eq!(first["supersededBy"][0]["handle"], repo.current);
     assert_eq!(first["tickets"], "NXS-641");
+    assert_eq!(first["why"], "Because it holds", "NXS-680");
+    assert_eq!(first["decidedBy"], "pm", "NXS-680");
     assert!(
-        first.get("why").is_none(),
+        first.get("insteadOf").is_none(),
         "an index line, not the decision in full"
     );
 
@@ -273,4 +275,92 @@ fn the_decisions_are_listed_as_the_index_and_one_is_read_in_full() {
         json_of(&block_on(decision(&mut repo.engine, repository, "2026-01-01-nothing")).unwrap()),
         Value::Null
     );
+}
+
+/// This repository's decisions, from `factory/decisions/`, as `NewDecision`s: the heading's date,
+/// tickets and title, the four fields and the handle's slug from the file name. A ticket part
+/// that is no list of tickets, such as a range or `no ticket`, is left out.
+fn this_repository_s_decisions() -> Vec<NewDecision> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../factory/decisions");
+    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "md"))
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .filter_map(|path| {
+            let text = fs::read_to_string(path).unwrap();
+            let heading = text.lines().next()?.strip_prefix("# ")?;
+            let mut parts = heading.splitn(3, " · ");
+            let (date, tickets, title) = (parts.next()?, parts.next()?, parts.next()?);
+            let field = |name: &str| {
+                text.lines()
+                    .find_map(|l| l.strip_prefix(&format!("- {name}: ")))
+                    .map(str::to_owned)
+            };
+            let tickets = tickets
+                .split(", ")
+                .filter(|t| t.starts_with("NXS-") && t[4..].chars().all(|c| c.is_ascii_digit()))
+                .map(str::to_owned)
+                .collect();
+            let stem = path.file_stem()?.to_str()?;
+            Some(NewDecision {
+                title: title.chars().take(200).collect(),
+                why: field("Why").unwrap_or_else(|| "Why.".to_owned()),
+                instead_of: field("Instead of").unwrap_or_default(),
+                topics: field("Topics")
+                    .map(|t| t.split(", ").map(str::to_owned).collect())
+                    .unwrap_or_else(|| vec!["factory".to_owned()]),
+                tickets,
+                decided_by: field("Decided by"),
+                date: Some(date.to_owned()),
+                slug: Some(stem.get(11..)?.to_lowercase()),
+                ..NewDecision::default()
+            })
+        })
+        .collect()
+}
+
+/// NXS-680: `decisions(spaceId)` with this repository's decisions, timed. Run it with
+/// `cargo test -p nexus-flow-browser --test goals_decisions -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a test"]
+fn the_index_of_this_repository_s_decisions_timed() {
+    let base = scratch("browser-decisions-timed");
+    let repo = base.join("repo");
+    let setup = options(&base.join("data"));
+    block_on(init(&repo, &setup.data, setup.keys.clone())).unwrap();
+    let mut engine = block_on(Engine::open_with(&repo, setup)).unwrap();
+    let all = this_repository_s_decisions();
+    let mut added = 0;
+    for new in all {
+        let title = new.title.clone();
+        match block_on(engine.decision_add(new)) {
+            Ok(_) => added += 1,
+            Err(e) => println!("left out {title}: {e}"),
+        }
+    }
+    let space = block_on(engine.listed_spaces())
+        .unwrap()
+        .iter()
+        .find(|s| s.kind == Some(SpaceKind::Repository))
+        .unwrap()
+        .space;
+    let mut times = Vec::new();
+    let mut bytes = 0;
+    for _ in 0..11 {
+        let started = std::time::Instant::now();
+        let index = block_on(decisions(&mut engine, space, None)).unwrap();
+        times.push(started.elapsed());
+        assert_eq!(index.len(), added);
+        bytes = serde_json::to_vec(&index).unwrap().len();
+    }
+    times.sort();
+    println!(
+        "TIMED decisions={added} median={:?} min={:?} max={:?} json_bytes={bytes}",
+        times[5], times[0], times[10]
+    );
+    let _ = fs::remove_dir_all(&base);
 }
