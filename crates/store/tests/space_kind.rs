@@ -193,17 +193,23 @@ fn the_decision_collections_go_into_repository_spaces_only() {
     }
 }
 
-/// RFC 0005, "Where goals live": a goal is in the coordination space, and the storage crate
-/// refuses it in a repository or ad-hoc space with `not_a_coordination_space` (RFC 0001).
+/// RFC 0013, "Goals": a goal is in the repository space or the coordination space, and the
+/// storage crate refuses it in an ad-hoc space with `not_a_repository_space` (RFC 0001).
 #[test]
-fn a_goal_goes_into_coordination_spaces_only() {
-    assert_eq!(space_kind::check("goalsGoal", Some(Coordination)), Ok(()));
-    for kind in [Some(Repository), Some(AdHoc), None] {
+fn a_goal_goes_into_repository_and_coordination_spaces_only() {
+    for kind in [Repository, Coordination] {
+        assert_eq!(
+            space_kind::check("goalsGoal", Some(kind)),
+            Ok(()),
+            "{kind:?}"
+        );
+    }
+    for kind in [Some(AdHoc), None] {
         let err = space_kind::check("goalsGoal", kind)
             .expect_err(&format!("goalsGoal in {kind:?} must be refused"));
-        assert_eq!(err.belongs_in, [Coordination]);
+        assert_eq!(err.belongs_in, [Repository, Coordination]);
         let code = if kind.is_some() {
-            "not_a_coordination_space"
+            "not_a_repository_space"
         } else {
             "space_kind_unknown"
         };

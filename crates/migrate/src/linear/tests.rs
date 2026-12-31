@@ -653,33 +653,48 @@ fn an_upload_is_reported() {
     }));
 }
 
+/// NXS-682: a done ticket that only its old key names is linked from the commit that names it,
+/// and that link is on main, so the ticket reads as on main (NXS-450) and the report does not
+/// list it. Without GitHub the link is a branch link to the base branch, on main as well.
 #[test]
-fn a_done_ticket_only_its_old_key_names_is_reported() {
+fn a_done_ticket_only_its_old_key_names_is_linked_from_that_commit_and_not_reported() {
     let commits = vec![
         commit("c2", "NEX-1: the work (#20)"),
         commit("c1", "NXS-2: the work (#10)"),
     ];
-    let plan = plan(
-        &snapshot(vec![issue(1, "completed"), issue(2, "completed")]),
-        "nx",
-        &base(commits),
-        &Held::default(),
-    )
-    .unwrap();
+    let issues = || snapshot(vec![issue(1, "completed"), issue(2, "completed")]);
+    let on_github = plan(&issues(), "nx", &base(commits.clone()), &Held::default()).unwrap();
+    let elsewhere = Base {
+        origin: None,
+        ..base(commits)
+    };
+    let off_github = plan(&issues(), "nx", &elsewhere, &Held::default()).unwrap();
 
-    assert_eq!(works(&plan, "NXS-1").len(), 1, "its PR is still linked");
-    let old: Vec<&ImportEntry> = plan
-        .report
-        .reports
-        .iter()
-        .filter(|e| matches!(e, ImportEntry::NamedOnlyByOldKey { .. }))
-        .collect();
+    let pr = works(&on_github, "NXS-1");
+    assert_eq!(pr.len(), 1);
+    assert_eq!(pr[0].kind, WorkKind::Pr);
     assert_eq!(
-        old,
-        [&ImportEntry::NamedOnlyByOldKey {
-            ticket: "NXS-1".to_owned(),
-            key: "nx.1".to_owned(),
-            old: "NEX-1".to_owned()
-        }]
+        pr[0].url.as_deref(),
+        Some("https://github.com/nxsflow/nexus-flow/pull/20")
     );
+    assert_eq!(
+        pr[0].commit.as_deref(),
+        Some("c2"),
+        "a commit on the base branch"
+    );
+    let branch = works(&off_github, "NXS-1");
+    assert_eq!(branch.len(), 1);
+    assert_eq!(branch[0].kind, WorkKind::Branch);
+    assert_eq!(branch[0].branch.as_deref(), Some("main"), "the base branch");
+    for plan in [&on_github, &off_github] {
+        let report = serde_json::to_value(&plan.report.reports).unwrap();
+        assert!(
+            !report
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["ticket"] == "NXS-1"),
+            "{report}"
+        );
+    }
 }

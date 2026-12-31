@@ -73,7 +73,12 @@ pub(super) async fn walked(
     }
     let mut serving = Vec::with_capacity(order.len());
     for goal in order {
-        serving.push(serves(opened, space, goal.target).await?);
+        let mut tickets = serves(opened, space, goal.target).await?;
+        // A reader follows `movedTo`: what served the goal it came from serves it (RFC 0013).
+        if let Some(from) = goal.came_from {
+            tickets.extend(serves(opened, space, from).await?);
+        }
+        serving.push(tickets);
     }
     let walked = focus::walk(&graph, &serving);
     Ok(walked

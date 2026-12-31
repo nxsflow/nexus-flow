@@ -200,7 +200,8 @@ Recorded on 2026-12-28 by NXS-648, when RUSTSEC-2026-0724 (zbus 5.19.0) turned `
 red; gone on 2026-12-29 (NXS-636), when the lockfile moved zbus to 5.19.1, which is patched.
 
 Recorded on 2026-12-29 by NXS-666, when RUSTSEC-2026-0740 (zbus 5 and 6) and RUSTSEC-2026-0741
-(zvariant up to 5.15.1) turned `dependency-audit` red:
+(zvariant up to 5.15.1) turned `dependency-audit` red; gone on 2026-12-30 (NXS-666), when the
+NoCentralDB pin moved to 0.7.0-beta.4, which takes zbus 6.10.0:
 
 | Advisory | Crate | Kind | Expires | Item |
 |---|---|---|---|---|

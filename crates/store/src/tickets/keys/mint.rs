@@ -29,8 +29,9 @@ pub async fn mint(opened: &Opened, space: &SpaceId) -> Result<Key, KeyError> {
     mint_among(opened, space, every_key).await
 }
 
-/// The keys a ticket's key is minted among: every ticket's and every factory proposal's of the
-/// space, which share a tag's counter (RFC 0013, "Changing a rule"; decided by pm on NXS-637).
+/// The keys a ticket's key is minted among: every ticket's, goal's and factory proposal's of the
+/// space, which share a tag's counter (RFC 0013, "Changing a rule", "Goals"; decided by pm on
+/// NXS-637).
 async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Minted>, KeyError> {
     crate::factory::proposal::every_key(opened, space).await
 }

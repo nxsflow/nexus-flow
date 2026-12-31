@@ -118,7 +118,12 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
     let serving = match &query.goal {
         Some(text) => {
             let goal = goals::named(opened, text).await?;
-            Some(focus::serves(opened, &space, goal).await?)
+            let mut serving = focus::serves(opened, &space, goal).await?;
+            // A reader follows `movedTo`: what served the goal it came from serves it (RFC 0013).
+            if let Some(from) = goals::came_from(opened, goal).await? {
+                serving.extend(focus::serves(opened, &space, from).await?);
+            }
+            Some(serving)
         }
         None => None,
     };

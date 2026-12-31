@@ -118,8 +118,57 @@ pub struct Changed {
     /// the member (RFC 0011; NXS-463); absent when pm holds none for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     session_revoked: Option<bool>,
+    /// For `add` with a role that gets an ad-hoc space: the copies of the rules pm wrote there,
+    /// or why it wrote none and what to run (RFC 0013, "How a role session reads its rules").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    copies: Option<SessionCopies>,
     #[serde(skip)]
     verb: Verb,
+}
+
+/// The copies `nxs member add` writes into the space of the session it added. A copy that fails
+/// leaves the session added, and says what to run.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum SessionCopies {
+    Written {
+        written: Vec<crate::cmd::factory_copies::Copy>,
+    },
+    Refused {
+        error: Refusal,
+        run: &'static str,
+    },
+}
+
+/// Why `nxs member add` wrote no copies, as an error prints it.
+#[derive(Debug, Serialize)]
+pub struct Refusal {
+    kind: &'static str,
+    msg: String,
+}
+
+/// What to run once a refused copy can be written.
+const REFRESH: &str = "nxs factory copies --refresh";
+
+/// The copies of the session `member` that `engine` writes once it added it; `None` when the
+/// session got no ad-hoc space.
+fn session_copies(engine: &Engine, member: &str) -> Option<SessionCopies> {
+    match block_on(engine.factory_session_copies(member)) {
+        Ok(None) => None,
+        Ok(Some(written)) => Some(SessionCopies::Written {
+            written: written.into_iter().map(Into::into).collect(),
+        }),
+        Err(e) => {
+            let e = CliError::from(e);
+            Some(SessionCopies::Refused {
+                error: Refusal {
+                    kind: e.kind.as_str(),
+                    msg: e.msg,
+                },
+                run: REFRESH,
+            })
+        }
+    }
 }
 
 /// The verb that changed a member.
@@ -135,6 +184,7 @@ impl Verb {
         Changed {
             row,
             session_revoked: None,
+            copies: None,
             verb: self,
         }
     }
@@ -173,18 +223,20 @@ pub fn run(
         (crate::run_as::engine(dir, options)?, None)
     };
     Ok(match command {
-        MemberCommand::Add(args) => Printed::One(
-            Verb::Add.with(
-                block_on(engine.member_add(
-                    &args.invitation,
-                    &args.role,
-                    args.ticket.as_deref(),
-                    args.tag.as_deref(),
-                    args.fingerprint.as_deref(),
-                ))?
-                .into(),
-            ),
-        ),
+        MemberCommand::Add(args) => {
+            let added = block_on(engine.member_add(
+                &args.invitation,
+                &args.role,
+                args.ticket.as_deref(),
+                args.tag.as_deref(),
+                args.fingerprint.as_deref(),
+            ))?;
+            let copies = session_copies(&engine, &added.member);
+            Printed::One(Changed {
+                copies,
+                ..Verb::Add.with(added.into())
+            })
+        }
         MemberCommand::Remove(args) => {
             let removed = block_on(engine.member_remove(&args.member))?;
             // The removal stands whatever the broker answers: a revocation that fails is reported.
@@ -281,6 +333,17 @@ impl Render for Printed {
                 }
                 None => "",
             });
+            match &changed.copies {
+                Some(SessionCopies::Written { written }) => text.push_str(&format!(
+                    "\n- pm wrote {} copies of the rules into the session's space\n",
+                    written.len()
+                )),
+                Some(SessionCopies::Refused { error, run }) => text.push_str(&format!(
+                    "\n- no copies of the rules were written into the session's space: {}; run {run} once it can\n",
+                    error.msg
+                )),
+                None => {}
+            }
         }
         text
     }

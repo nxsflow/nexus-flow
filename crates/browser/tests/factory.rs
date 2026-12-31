@@ -198,7 +198,7 @@ fn the_history_is_newest_first_with_people_by_name() {
     assert!(newest["diff"].as_str().unwrap().contains("+Two."));
     assert_eq!(
         newest["by"],
-        json!({ "kind": "member", "name": null, "role": null }),
+        json!({ "kind": "member", "name": null, "role": null, "memberKind": null }),
         "a member id the space does not know is named by nothing, never shown"
     );
 }

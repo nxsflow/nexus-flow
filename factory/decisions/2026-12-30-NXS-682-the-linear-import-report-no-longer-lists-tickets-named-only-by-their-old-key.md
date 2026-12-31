@@ -1,0 +1,6 @@
+# 2026-12-30 · NXS-682 · The Linear import report no longer lists tickets named only by their old key
+
+- Decided by: pm (2026-12-30, on NXS-682: option (a), "Drop the entry, with the decision file saying why").
+- Why: NXS-427's report listed a done ticket that commits on the base branch name only by its old key, `NEX-n`, as `named_only_by_old_key`, because the on-main rule then read only a ticket's key and v1 id, so such a ticket read done and not on main. The same commit that names the old key gives the ticket its work link: a PR link with that commit recorded, or, without GitHub or a PR number, a branch link to the base branch. Either is on main by construction, and since NXS-450 a done ticket with a PR or branch link on main is on main. So every ticket the list named reads as on main after the import, and a list of done tickets still not on main would always be empty. The report drops the entry; the test shows such a ticket linked from that commit, on GitHub and off it, and not reported. NXS-427's decision stays as written.
+- Instead of: keeping the entry as a guard that lists a ticket only when none of its PR or branch links is on main, which the import cannot reach; keeping the list as it was, which asks for a look that is no longer needed.
+- Topics: migration, import, tickets, work-links, derived-state

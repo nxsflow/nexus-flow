@@ -64,10 +64,14 @@ use crate::genesis;
 use crate::install::factory::{Defaults, InstallError};
 use crate::install::space as space_install;
 use crate::release_notes;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::write_lock;
 use nexus_flow_merge_gate::decide::InputError;
 use nexus_flow_merge_gate::rules::GitError;
 #[cfg(not(target_arch = "wasm32"))]
 use nexus_flow_migrate::command::CommandError as MigrateError;
+#[cfg(not(target_arch = "wasm32"))]
+use nexus_flow_migrate::decision_files::ImportRefused;
 use nexus_flow_store::board::BoardError;
 use nexus_flow_store::config::AccountWrite;
 use nexus_flow_store::data_dir::{DataDir, DataDirError};
@@ -84,7 +88,7 @@ use nexus_flow_store::goals::GoalError;
 use nexus_flow_store::id::{SessionId, SpaceId};
 use nexus_flow_store::member_select::{RunAs, SessionVarError};
 use nexus_flow_store::members::{self, Member, MemberError, SessionRole};
-use nexus_flow_store::memory::{self, CaughtUpError, Invited};
+use nexus_flow_store::memory::{self, CaughtUpError, Invited, SyncState};
 use nexus_flow_store::memory_pairing::PairingError;
 use nexus_flow_store::memory_recovery::RecoveryError;
 use nexus_flow_store::memory_spaces::{self, Listed as ListedSpace};
@@ -762,6 +766,22 @@ impl Engine {
         Ok(memory::caught_up(&mut self.opened, space, timeout).await?)
     }
 
+    /// Drops the relay connection, or the attempt in progress, and connects at once (NXS-667),
+    /// for a page whose tab became visible again or whose network returned. The database stays
+    /// open, and a wait that runs keeps waiting on the new connection. Before the first sync it
+    /// connects nothing: the first sync connects.
+    pub async fn reconnect(&self) {
+        memory::reconnect(&self.opened).await
+    }
+
+    /// The relay connection, the member's own changes the relay has not confirmed and the SDK's
+    /// sync error, for the whole database (NXS-667). [`Engine::caught_up`] and
+    /// [`Engine::all_caught_up`] do not wait for the member's own changes; `unconfirmed` says
+    /// whether they reached the relay.
+    pub fn sync_state(&self) -> SyncState {
+        memory::sync_state(&self.opened)
+    }
+
     /// Syncs until every space the engine's database holds that a page reads is caught up
     /// (NXS-551): once it is connected, so the relay told it every space of its member, no space
     /// is still being joined and none is behind. A space the member was removed from is not
@@ -977,12 +997,14 @@ impl Engine {
 
     /// The role block of `nxs prime` (RFC 0003, "`nxs prime`"): run as a session, the role its
     /// role record in its ad-hoc space gives it, where it is a reader, never the copy in the
-    /// repository space (NXS-342), the role file `factory/roles/<role>.md`, the
-    /// ticket the record names and that ticket's key when the local copy holds it. The record is
-    /// the only source. `None`, not an error, for the device's member, a session without such a
-    /// record and a record without a role. With a role, it reads the role file's `prime` block in the
-    /// working tree: `prime` when it is valid, `role_file_error` when the file is missing or the
-    /// block invalid. It reads the local copy and that one file only.
+    /// repository space (NXS-342), the ticket the record names and that ticket's key when the
+    /// local copy holds it. The record is the only source of the role and the ticket. `None`, not
+    /// an error, for the device's member, a session without such a record and a record without a
+    /// role. With a role, it reads the role's text where `nxs prime` reads the rules (RFC 0013,
+    /// "`nxs prime`"): the factory space's role when this member holds that space and it holds a
+    /// FACTORY, else the role file `factory/roles/<role>.md` in the working tree. Its `prime`
+    /// block is `prime` when it is valid, and `role_error` when the role is missing or the block
+    /// invalid. It reads the local copy and at most that one file.
     pub async fn session_role(&self) -> Result<Option<SessionRole>, Error> {
         Ok(members::session_role(&self.opened).await?)
     }
@@ -1003,6 +1025,16 @@ impl Engine {
         subscribe::subscribe(&self.opened)
     }
 
+    /// Lets go of the database's write lock (NXS-668, `write_lock`): the process opens for
+    /// reading from here on, and the engine's own handle takes no write, so that other processes
+    /// that write need not wait while it stays open to sync. [`Engine::sync`] then writes on a
+    /// fresh handle under the lock.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn stop_writing(&mut self) {
+        write_lock::stop_writing();
+        self.opened.let_go();
+    }
+
     /// Waits until nothing in the open spaces is behind or unconfirmed, and reports the sync
     /// state. With `timeout`, a wait that outlasts it fails with what is still behind. Without a
     /// relay it fails at once: there is nothing to sync with.
@@ -1016,18 +1048,39 @@ impl Engine {
     /// space that `nxs genesis copy` runs (RFC 0004, "When it is written"), so it merges onto the
     /// newest body it can see, and waits again for what the step wrote; the status carries the
     /// step's report, or its error, which fails no sync.
+    ///
+    /// In a process that opened for reading (NXS-668, `write_lock`), as `nxs sync` does once it
+    /// set up and waits, it writes none of this on its own handle: it opens a fresh handle under
+    /// the database's write lock, writes there, closes it and lets go of the lock, then opens its
+    /// own handle again and waits for what it wrote. It does so on its first sync and then at most
+    /// once a minute; the status carries the GENESIS step's report only from a sync that ran it.
     pub async fn sync(&mut self, timeout: Option<Duration>) -> Result<SyncStatus, Error> {
         let mut status = sync::wait(&mut self.opened, timeout).await?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if write_lock::is_enabled() && write_lock::is_reading() {
+            if !fresh_due() {
+                return Ok(status);
+            }
+            let Ok(Some((fresh, held))) = self.opened.fresh().await else {
+                // Another writer holds the lock, or the database cannot be opened again: a later
+                // sync tries again.
+                return Ok(status);
+            };
+            let done = housekeeping(&fresh).await;
+            drop(fresh);
+            drop(held);
+            if done.wrote {
+                self.opened.reopen().await?;
+                status = sync::wait(&mut self.opened, timeout).await?;
+            }
+            status.genesis = done.genesis;
+            return Ok(status);
+        }
         // A device writes its own records in the spaces it holds that have none of it, with the
         // role another device of its account holds there (NXS-451): the setup's step may never
         // have reached a space, so every sync does it again (NXS-647). A failure fails no sync,
         // and a later sync tries again.
-        if self.opened.session().is_none()
-            && device_join::write_own_records(&self.opened)
-                .await
-                .unwrap_or(0)
-                > 0
-        {
+        if own_records(&self.opened).await {
             status = sync::wait(&mut self.opened, timeout).await?;
         }
         // An admin device gives an open space created before factory spaces existed its factory
@@ -1039,11 +1092,8 @@ impl Engine {
         if self.opened.checkout().is_none() {
             return Ok(status);
         }
-        let copied = genesis_text::copy(&self.opened).await;
-        // A device writes the repository's origin into a space that holds none yet (RFC 0012,
-        // "Who writes it"); a failure fails no sync, and a later sync tries again.
-        let recorded = origin::record(&self.opened).await.unwrap_or(false);
-        if recorded || matches!(&copied, Ok(c) if c.space == genesis_text::GenesisSpace::Written) {
+        let (wrote, copied) = genesis_and_origin(&self.opened).await;
+        if wrote {
             status = sync::wait(&mut self.opened, timeout).await?;
         }
         status.genesis = Some(copied);
@@ -1097,6 +1147,62 @@ impl Engine {
     /// may read it too.
     pub async fn factory_install_states(&self) -> Result<Vec<space_install::PartReport>, Error> {
         space_install::states(&self.opened, &Defaults::embedded()).await
+    }
+
+    /// Imports the checkout's `factory/` from its base branch, or from `base`, into the
+    /// repository's factory space, or with `check` only compares it: `nxs factory import`
+    /// (RFC 0013, "Migration"). A part holding a default this build or an earlier one shipped
+    /// gets the file's text; a team's other text gets a proposal. Writing runs on a person's
+    /// device only; the check runs on any member's that reads the factory space. The decision
+    /// files are mapped as `nxs migrate` maps them, so it is native only, as the move is.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn factory_import(
+        &self,
+        base: Option<&str>,
+        check: bool,
+        skip: &[String],
+    ) -> Result<factory::import::Report, Error> {
+        let defaults = Defaults::embedded();
+        let shipped = defaults.shipped();
+        let is_shipped = |target: &factory::text::Target, markdown: &str| {
+            let bytes = factory::text::unfenced(markdown, target.fence());
+            matches!(
+                shipped.state(&target.file(), Some(bytes.as_bytes()), false),
+                Some(
+                    crate::install::shipped::State::Current
+                        | crate::install::shipped::State::OlderDefault
+                )
+            )
+        };
+        let (root, commit) = factory::import::commit(&self.opened, base)?;
+        let skipped = |path: &str| {
+            skip.iter()
+                .any(|s| s.strip_prefix("factory/").unwrap_or(s) == path)
+        };
+        let mut plan = match nexus_flow_migrate::decision_files::plan_import(&root, &commit) {
+            Ok(plan) => plan,
+            Err(ImportRefused::Files(files)) => {
+                return Err(ProposalError::ImportRefused { files }.into())
+            }
+            Err(ImportRefused::NoGit) => {
+                return Err(ProposalError::ImportBaseMissing { base: commit }.into())
+            }
+        };
+        plan.decisions
+            .retain(|d| !skipped(d.path.strip_prefix("factory/").unwrap_or(&d.path)));
+        let request = factory::import::Request {
+            base: Some(&commit),
+            check,
+            skip,
+        };
+        let report = factory::import::import(&self.opened, request, &is_shipped).await?;
+        let decisions =
+            nexus_flow_migrate::decision_files::write_import(&self.opened, &plan, !check)
+                .await
+                .map_err(|e| ProposalError::Database {
+                    message: e.to_string(),
+                })?;
+        Ok(with_decisions(report, &decisions))
     }
 
     /// The release notes of `version`, or of the installed version without one, from the notes
@@ -1237,4 +1343,115 @@ fn from_env() -> Result<(Options, RunAs), Error> {
 /// records `admission_failed` on a genesis the relay refused (NXS-607).
 pub(crate) async fn no_admission(_identity: String) -> Result<String, RelayError> {
     Err(RelayError::Unavailable)
+}
+
+/// Whether a device's own records were written in `opened` (NXS-451, NXS-647): a session writes
+/// none, and a failure counts as none, which a later sync tries again.
+async fn own_records(opened: &Opened) -> bool {
+    opened.session().is_none() && device_join::write_own_records(opened).await.unwrap_or(0) > 0
+}
+
+/// The GENESIS step into `opened`, and the repository's origin where none is written yet (RFC
+/// 0012, "Who writes it"); whether either wrote. A failure fails no sync.
+async fn genesis_and_origin(
+    opened: &Opened,
+) -> (
+    bool,
+    Result<genesis_text::Copied, genesis_text::GenesisTextError>,
+) {
+    let copied = genesis_text::copy(opened).await;
+    let recorded = origin::record(opened).await.unwrap_or(false);
+    let wrote =
+        recorded || matches!(&copied, Ok(c) if c.space == genesis_text::GenesisSpace::Written);
+    (wrote, copied)
+}
+
+/// What [`housekeeping`] did.
+#[cfg(not(target_arch = "wasm32"))]
+struct Housekeeping {
+    wrote: bool,
+    genesis: Option<Result<genesis_text::Copied, genesis_text::GenesisTextError>>,
+}
+
+/// The writes a sync makes, all on `opened`, a fresh handle under the write lock (NXS-668).
+#[cfg(not(target_arch = "wasm32"))]
+async fn housekeeping(opened: &Opened) -> Housekeeping {
+    let mut wrote = own_records(opened).await;
+    wrote |= factory::space::ensure(opened).await.unwrap_or(0) > 0;
+    if opened.checkout().is_none() {
+        return Housekeeping {
+            wrote,
+            genesis: None,
+        };
+    }
+    let (written, copied) = genesis_and_origin(opened).await;
+    Housekeeping {
+        wrote: wrote || written,
+        genesis: Some(copied),
+    }
+}
+
+/// How long a process that opened for reading waits between two syncs that write on a fresh
+/// handle (NXS-668).
+#[cfg(not(target_arch = "wasm32"))]
+const FRESH_EVERY: Duration = Duration::from_secs(60);
+
+/// Whether this process's next sync writes on a fresh handle: its first, and then once a minute.
+#[cfg(not(target_arch = "wasm32"))]
+fn fresh_due() -> bool {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    if last.is_some_and(|at| now.duration_since(at) < FRESH_EVERY) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// `report` with the decision files' outcome from `decisions`, each path with whether it was
+/// written (or, for a check, would be): a written one is `imported`, one the space holds already
+/// `unchanged`; a check counts each and reports one the space does not hold as a difference.
+fn with_decisions(
+    report: factory::import::Report,
+    decisions: &[(String, bool)],
+) -> factory::import::Report {
+    use factory::import::{Report, State};
+    match report {
+        Report::Imported { commit, mut files } => {
+            for file in &mut files {
+                let path = format!("factory/{}", file.path);
+                if let Some((_, written)) = decisions.iter().find(|(p, _)| *p == path) {
+                    file.state = match written {
+                        true => State::Imported,
+                        false => State::Unchanged,
+                    };
+                } else if file.path.starts_with("decisions/") && file.path.ends_with(".md") {
+                    file.state = State::Skipped;
+                }
+            }
+            Report::Imported { commit, files }
+        }
+        Report::Checked {
+            commit,
+            checked,
+            mut differences,
+            space_only,
+        } => {
+            differences.extend(
+                decisions
+                    .iter()
+                    .filter(|(_, missing)| *missing)
+                    .map(|(path, _)| path.clone()),
+            );
+            differences.sort();
+            Report::Checked {
+                commit,
+                checked: checked + decisions.len(),
+                differences,
+                space_only,
+            }
+        }
+    }
 }

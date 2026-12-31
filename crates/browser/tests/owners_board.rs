@@ -197,9 +197,14 @@ fn board_reads_the_coordination_space_the_page_names_in_the_shape_of_board_entry
         format!("https://app.manufakt.io/coordination/{coordination}?entry={key}").as_str()
     );
     assert_eq!(
-        keys(&entry["createdBy"]),
-        ["kind", "name", "role"],
+        keys(&board[0].created_by),
+        ["kind", "name", "role", "memberKind"],
         "a Person, as the tickets' board has it"
+    );
+    assert_eq!(entry["createdBy"]["role"], "owner");
+    assert_eq!(
+        entry["createdBy"]["memberKind"], "device",
+        "a person's device, so the page can write \"owner\" (NXS-676)"
     );
 
     let unsynced = block_on(board_of(
@@ -355,6 +360,8 @@ fn goals_and_goal_read_the_coordination_space_s_goals_with_their_target_date() {
     let coordination = space(&engine, SpaceKind::Coordination);
     let repository = space(&engine, SpaceKind::Repository);
     let added = block_on(engine.goal_add(NewGoal {
+        coordination: true,
+        consumer: Some("app".to_owned()),
         title: "Ship the board".to_owned(),
         reached_when: Some("The owner works from it".to_owned()),
         target_date: Some("2027-01-03".to_owned()),
@@ -362,6 +369,8 @@ fn goals_and_goal_read_the_coordination_space_s_goals_with_their_target_date() {
     }))
     .unwrap();
     let dropped = block_on(engine.goal_add(NewGoal {
+        coordination: true,
+        consumer: Some("app".to_owned()),
         title: "An old plan".to_owned(),
         ..NewGoal::default()
     }))
@@ -403,7 +412,7 @@ fn goals_and_goal_read_the_coordination_space_s_goals_with_their_target_date() {
     assert_eq!(goal["key"], added.key.as_str());
     assert_eq!(goal["targetDate"], "2027-01-03");
     assert_eq!(goal["status"], "later");
-    assert_eq!(goal["consumer"], Value::Null);
+    assert_eq!(goal["consumer"], "app");
     assert_eq!(goal["contributors"], Value::Array(Vec::new()));
 
     let one = block_on(goal_of(&mut engine, coordination, &added.key))

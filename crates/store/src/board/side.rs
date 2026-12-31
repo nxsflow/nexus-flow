@@ -98,8 +98,10 @@ impl Board<'_> {
             kind: "member".to_owned(),
             name: None,
             role: None,
+            member_kind: None,
         };
-        if let Some((member, _, _)) = self.members.get(id) {
+        if let Some((member, kind, _)) = self.members.get(id) {
+            person.member_kind = Some(*kind);
             if let Ok(Some(record)) = record::read(opened.db(), self.space, *member).await {
                 person.name = record.tag;
                 person.role = record.role;

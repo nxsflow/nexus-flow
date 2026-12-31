@@ -15,6 +15,38 @@ pub enum GoalError {
     NoCoordinationSpace,
     /// The coordination space is named, but the database holds none of it yet.
     NotHeld { space: SpaceId },
+    /// The database holds no repository space, where a goal without `--coordination` goes.
+    NoRepositorySpace,
+    /// A consumer was given for a goal of the repository space; only a coordination goal names
+    /// one (RFC 0013, "Goals").
+    ConsumerNeedsCoordination,
+    /// No repository of the coordination space has the name given as the consumer.
+    ConsumerNotFound { name: String },
+    /// A contributor was given for a goal of the repository space; only a coordination goal has
+    /// contributors (RFC 0013, "Goals").
+    ContributorNeedsCoordination,
+    /// The write would move a goal from the coordination to a repository (RFC 0013, "Moving a
+    /// goal to the coordination"): `goal_move_is_one_way`.
+    MoveIsOneWay(crate::goal_move_guard::OneWay),
+    /// The goal moved already, to the coordination goal `to`.
+    AlreadyMoved { goal: String, to: String },
+    /// The goal moved to the coordination goal `to`, so its status no longer changes there.
+    MovedGoalStays { goal: String, to: String },
+    /// A rerun of a move that stopped names another consumer than the coordination goal the first
+    /// run created serves.
+    MoveConsumerDiffers {
+        goal: String,
+        to: String,
+        serves: String,
+        given: String,
+    },
+    /// `moved` was given as a status: only `nxs goal move` sets it.
+    MovedByHand,
+    /// The key names a goal in the repository space and one in the coordination space.
+    AmbiguousGoal {
+        goal: String,
+        goals: Vec<super::FoundGoal>,
+    },
     /// A required field is missing or blank.
     Missing { field: &'static str },
     /// The title holds a line break.
@@ -55,6 +87,54 @@ impl fmt::Display for GoalError {
                 f,
                 "this database holds none of the coordination space {space} yet: sync it with nxs sync, then run the command again"
             ),
+            GoalError::NoRepositorySpace => f.write_str(
+                "this database holds no repository space for the goal: run the command in a checkout of the repository, or add the goal to the coordination space with --coordination --consumer <repository>",
+            ),
+            GoalError::ConsumerNeedsCoordination => f.write_str(
+                "only a goal of the coordination space names a consumer: add --coordination to add the goal there",
+            ),
+            GoalError::ConsumerNotFound { name } => write!(
+                f,
+                "no repository of the coordination space is named {name}: nxs repository list lists them"
+            ),
+            GoalError::AmbiguousGoal { goal, goals } => {
+                let named: Vec<String> = goals
+                    .iter()
+                    .map(|g| format!("{} {:?} in the {} space (id {})", g.key, g.title, g.space.as_str(), g.id))
+                    .collect();
+                write!(
+                    f,
+                    "the key {goal} names {} goals: {}; name one by its id, or add --coordination for the coordination's",
+                    goals.len(),
+                    named.join(" and ")
+                )
+            }
+            GoalError::ContributorNeedsCoordination => f.write_str(
+                "only a goal of the coordination space has contributors: add --coordination to add the goal there, or move it with nxs goal move",
+            ),
+            GoalError::MoveIsOneWay(e) => e.fmt(f),
+            GoalError::AlreadyMoved { goal, to } => {
+                write!(f, "the goal {goal} moved already, to the coordination goal {to}")
+            }
+            GoalError::MovedGoalStays { goal, to } => write!(
+                f,
+                "the goal {goal} moved to the coordination goal {to}: change the status there"
+            ),
+            GoalError::MoveConsumerDiffers {
+                goal,
+                to,
+                serves,
+                given,
+            } => write!(
+                f,
+                "a move of the goal {goal} stopped after it created the coordination goal {to}, which serves {serves}, not {given}: run nxs goal move {goal} --consumer {serves} to finish it, then change the consumer with nxs goal edit {to} --consumer {given}"
+            ),
+            GoalError::MovedByHand => f.write_str(
+                "only nxs goal move sets a goal moved: it creates the goal in the coordination space",
+            ),
+            GoalError::Missing { field: "consumer" } => f.write_str(
+                "a goal of the coordination space names its consumer: add --consumer <repository>, the repository it serves",
+            ),
             GoalError::Missing { field } => write!(f, "the goal's {field} is missing"),
             GoalError::TitleNotOneLine => f.write_str("the goal's title must be one line"),
             GoalError::NotAnIdentity { text } => write!(
@@ -70,7 +150,7 @@ impl fmt::Display for GoalError {
                 }
             ),
             GoalError::GoalNotFound { goal } => {
-                write!(f, "no goal of the coordination space has the key or id {goal}")
+                write!(f, "no goal has the key or id {goal}")
             }
             GoalError::NotInFocus { goal } => write!(
                 f,
@@ -108,6 +188,7 @@ impl From<WriteError> for GoalError {
     fn from(e: WriteError) -> Self {
         match e {
             WriteError::WrongSpace(e) => GoalError::WrongSpace(e),
+            WriteError::GoalMoveIsOneWay(e) => GoalError::MoveIsOneWay(e),
             e => GoalError::Database {
                 message: e.to_string(),
             },

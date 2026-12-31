@@ -31,6 +31,9 @@ pub struct StatusArgs {
     /// Why the status changes.
     #[arg(long, value_name = "text")]
     comment: Option<String>,
+    /// The goal of the coordination space, when the repository space holds the key too.
+    #[arg(long)]
+    coordination: bool,
 }
 
 pub fn run(
@@ -53,7 +56,8 @@ pub fn run(
         comment: args.comment,
     };
     let engine = crate::run_as::engine(dir, options)?;
-    let goal = block_on(engine.goal_status(&args.goal, change))?;
+    let goal = super::named(&engine, &args.goal, args.coordination)?;
+    let goal = block_on(engine.goal_status(&goal, change))?;
     // Printed as `nxs goal show` prints it, with the tickets that serve the goal.
     let shown = block_on(engine.goal(&goal.id))?;
     Ok(Record::from(shown).by(Verb::Status))

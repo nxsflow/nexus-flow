@@ -55,6 +55,9 @@ pub enum Kind {
     KeyStoreAccessDenied,
     /// `nxs sync --timeout` passed while something was still behind or unconfirmed (NEX-102).
     Timeout,
+    /// Another nxs command that writes the same database held its lock for the whole wait
+    /// (NXS-668).
+    DatabaseBusy,
     /// The relay refused changes of a space, such as a relay that does not allow the space's
     /// creator, so they stay on this device (NXS-228).
     Refused,
@@ -123,6 +126,8 @@ pub enum Kind {
     /// Only a person sets a goal's status other than proposed or moves it; this member is an
     /// agent (RFC 0005).
     GoalChangeNeedsAPerson,
+    /// A goal moves from a repository to the coordination only, never back (RFC 0013).
+    GoalMoveIsOneWay,
     /// A ticket closed as replaced names no ticket that carries the work on (RFC 0002).
     CloseNeedsReplacement,
     /// `nxs`'s rule has no row for the request's status and the transition, or the row is the
@@ -167,6 +172,7 @@ impl Kind {
             Kind::NoKeyStore => "no_key_store",
             Kind::KeyStoreAccessDenied => "key_store_access_denied",
             Kind::Timeout => "timeout",
+            Kind::DatabaseBusy => "database_busy",
             Kind::Refused => "refused",
             Kind::SignInRequired => "sign_in_required",
             Kind::SignInDenied => "sign_in_denied",
@@ -195,6 +201,7 @@ impl Kind {
             Kind::GoalNotFound => "goal_not_found",
             Kind::GoalAlreadyServed => "goal_already_served",
             Kind::GoalChangeNeedsAPerson => "goal_change_needs_a_person",
+            Kind::GoalMoveIsOneWay => "goal_move_is_one_way",
             Kind::CloseNeedsReplacement => "close_needs_replacement",
             Kind::RequestTransitionNotAllowed => "request_transition_not_allowed",
             Kind::Verification => "verification",
@@ -559,6 +566,7 @@ fn open_kind(e: &InitError) -> Kind {
         // Only the browser opens a database for pairing by name; nxs never asks for it.
         InitError::NotForPairing => Kind::Validation,
         InitError::MergeUnfinished { .. } => Kind::Conflict,
+        InitError::Busy { .. } => Kind::DatabaseBusy,
     }
 }
 
@@ -607,6 +615,7 @@ fn coordination_kind(e: &CoordinationError) -> Kind {
         CoordinationError::Write(_)
         | CoordinationError::NoCheckout
         | CoordinationError::NotJoined
+        | CoordinationError::SeveralHeld { .. }
         | CoordinationError::NotACoordination { .. }
         | CoordinationError::NotHeld { .. }
         | CoordinationError::NoName
@@ -696,7 +705,10 @@ fn board_kind(e: &BoardError) -> Kind {
     }
 }
 
-/// RFC 0005's codes; a key two goals hold is RFC 0002's `ambiguous_key`.
+/// RFC 0005's codes; a key two goals hold, in one space or one in each, is RFC 0002's
+/// `ambiguous_key`, and a consumer no repository record names `not_found`. A move back is RFC
+/// 0013's `goal_move_is_one_way`, and a second move of a goal, or a rerun of a stopped one with
+/// another consumer, `conflict`.
 fn goal_kind(e: &GoalError) -> Kind {
     match e {
         GoalError::NoCoordinationSpace => Kind::NoCoordinationSpace,
@@ -704,7 +716,12 @@ fn goal_kind(e: &GoalError) -> Kind {
         GoalError::GoalChangeNeedsAPerson { .. } => Kind::GoalChangeNeedsAPerson,
         GoalError::TargetDateInvalid { .. } => Kind::TargetDateInvalid,
         GoalError::WrongSpace(e) => wrong_space_kind(e),
-        GoalError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
+        GoalError::Key(KeyError::AmbiguousKey { .. }) | GoalError::AmbiguousGoal { .. } => {
+            Kind::AmbiguousKey
+        }
+        GoalError::ConsumerNotFound { .. } => Kind::NotFound,
+        GoalError::MoveIsOneWay(_) => Kind::GoalMoveIsOneWay,
+        GoalError::AlreadyMoved { .. } | GoalError::MoveConsumerDiffers { .. } => Kind::Conflict,
         GoalError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
         GoalError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
         GoalError::Key(KeyError::Database { .. }) | GoalError::Database { .. } => Kind::Io,
@@ -720,11 +737,14 @@ fn goal_kind(e: &GoalError) -> Kind {
 fn request_kind(e: &RequestError) -> Kind {
     match e {
         RequestError::Repository(coordination) => coordination_kind(coordination),
-        RequestError::RepositoryLeft { .. } => Kind::Conflict,
+        RequestError::RepositoryLeft { .. } | RequestError::ActingRepositoryLeft { .. } => {
+            Kind::Conflict
+        }
         RequestError::TransitionNotAllowed { .. } => Kind::RequestTransitionNotAllowed,
         RequestError::RoleSession { .. } => Kind::Forbidden,
         RequestError::RequestNotFound { .. } => Kind::NotFound,
         RequestError::GoalNotFound { .. } => Kind::GoalNotFound,
+        RequestError::RepositoryGoal { .. } => Kind::Validation,
         RequestError::Ticket(ticket) => ticket_kind(ticket),
         RequestError::NotLinked { .. } => Kind::NotFound,
         RequestError::WrongSpace(e) => wrong_space_kind(e),

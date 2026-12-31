@@ -39,6 +39,10 @@ pub struct DecisionItem {
     /// `None` when it is not known.
     pub on_main: Option<bool>,
     pub superseded_by: Vec<Link>,
+    /// Who decided, as written (NXS-680).
+    pub decided_by: String,
+    /// Why, as written (NXS-680).
+    pub why: String,
 }
 
 /// One decision in full.
@@ -152,6 +156,8 @@ fn item(line: DecisionIndexLine) -> DecisionItem {
         in_force: line.in_force,
         on_main: line.on_main,
         superseded_by: links(line.superseded_by),
+        decided_by: line.decided_by,
+        why: line.why,
     }
 }
 

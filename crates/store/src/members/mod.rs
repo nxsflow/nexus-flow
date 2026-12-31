@@ -295,6 +295,9 @@ impl From<WriteError> for MemberError {
             WriteError::MoveOnly(e) => MemberError::Invalid {
                 message: e.to_string(),
             },
+            e @ WriteError::ReadingOpen => MemberError::Invalid {
+                message: e.to_string(),
+            },
             WriteError::MergeOnly(e) => MemberError::Invalid {
                 message: e.to_string(),
             },
@@ -308,6 +311,9 @@ impl From<WriteError> for MemberError {
                 message: e.to_string(),
             },
             WriteError::FactoryRecord(e) => MemberError::Invalid {
+                message: e.to_string(),
+            },
+            WriteError::GoalMoveIsOneWay(e) => MemberError::Invalid {
                 message: e.to_string(),
             },
             WriteError::Database(e) => e.into(),
@@ -343,6 +349,7 @@ pub async fn add(
     tag: Option<&str>,
     fingerprint: Option<&str>,
 ) -> Result<Member, MemberError> {
+    opened.writable()?;
     let parsed: Invitation =
         invitation
             .trim()
@@ -511,6 +518,7 @@ pub async fn record_of(
 /// Removes `member` from every open space it is a member of, and returns it as the first of
 /// them listed it. Its `spaceMember` records stay.
 pub async fn remove(opened: &Opened, member: &str) -> Result<Member, MemberError> {
+    opened.writable()?;
     let (id, spaces) = spaces_of(opened, member).await?;
     let (_, first) = spaces[0];
     let removed = listed(opened.db(), first, id).await?;

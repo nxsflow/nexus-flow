@@ -38,6 +38,9 @@ pub struct Invited {
     pub invitation: String,
     /// The account's fingerprint, as `nxs member add --fingerprint` takes it.
     pub fingerprint: String,
+    /// The same fingerprint as its 32 words, in order, for a person to compare with the device
+    /// that scans the invitation (NXS-685).
+    pub words: Vec<String>,
 }
 
 /// Why [`caught_up`] did not finish.
@@ -259,8 +262,14 @@ pub async fn open_browser(name: &str, relay: TokenRelay) -> Result<Opened, InitE
 /// The invitation of `opened`'s member and its account's fingerprint.
 pub async fn invitation(opened: &Opened) -> Invited {
     let invitation = opened.db().invitation().await;
+    let fingerprint = invitation.fingerprint();
     Invited {
-        fingerprint: invitation.fingerprint().to_string(),
+        words: fingerprint
+            .words()
+            .iter()
+            .map(|w| (*w).to_owned())
+            .collect(),
+        fingerprint: fingerprint.to_string(),
         invitation: invitation.to_string(),
     }
 }
@@ -275,6 +284,44 @@ pub async fn spaces(opened: &Opened) -> Result<Vec<SpaceId>, InitError> {
         .filter(|space| space.model == Some(SpaceModel::Ours) && space.role.is_some())
         .map(|space| SpaceId(space.id))
         .collect())
+}
+
+/// What a page reads of its database's sync (NXS-667): the relay connection, the member's own
+/// changes the relay has neither confirmed nor refused, and the SDK's sync error, for the whole
+/// database rather than one space. [`caught_up`] and [`crate::memory_spaces::all_caught_up`] do
+/// not wait for the member's own changes, since a change the relay refuses would keep such a wait
+/// from ever ending: `unconfirmed` tells a page whether they reached the relay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncState {
+    /// The relay connection, as a wait reports it: `connected`, `connecting`, `offline`,
+    /// `paused` (also before the first sync), `none` or `unknown`.
+    pub connection: &'static str,
+    pub unconfirmed: u64,
+    /// The SDK's sync error by its code; `None` when there is none.
+    pub error: Option<String>,
+}
+
+/// The sync state of `opened`'s database as it is now.
+pub fn sync_state(opened: &Opened) -> SyncState {
+    let sync = opened.db().sync().current();
+    SyncState {
+        connection: connection(sync.connection),
+        unconfirmed: sync.unconfirmed,
+        error: sync.error,
+    }
+}
+
+/// Drops `opened`'s relay connection, or the attempt in progress, and connects at once, with the
+/// backoff started over (NXS-667): a page calls it when its tab becomes visible again or the
+/// network returns, since a connection that died without a close goes unnoticed for a while. The
+/// database stays open, and a wait that runs keeps waiting on the new connection. A database
+/// that is paused, as one is before its first sync, or that has no relay, connects nothing: the
+/// first sync connects.
+pub async fn reconnect(opened: &Opened) {
+    match opened.db().sync().current().connection {
+        Connection::Paused | Connection::None => {}
+        _ => unheld::reconnect(opened).await,
+    }
 }
 
 /// Opens the space `space` in `opened`, by id, without syncing: what a read of a space the

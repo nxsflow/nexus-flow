@@ -6,7 +6,8 @@
 //! openPersistent(name: string): Promise<BrowserEngine>
 //! openForPairing(name: string): Promise<BrowserEngine>
 //! exists(name: string): Promise<DatabaseKind | null>
-//! engine.invitation(): { invitation: string; fingerprint: string }
+//! invitationFingerprint(invitation: string): Promise<{ fingerprint: string; words: string[] }>
+//! engine.invitation(): { invitation: string; fingerprint: string; words: string[] }
 //! engine.identity(): Promise<string | null>
 //! engine.recoveryCode(): Promise<RecoveryCode | null>
 //! engine.waitForPairing({ identity, relayUrl, relayToken }): Promise<PairingWait>
@@ -15,6 +16,8 @@
 //! engine.pairingRequests({ relayUrl, relayToken }): Promise<PairingRequests>
 //! engine.handOver({ port, state, mac }): Promise<{ status: number; text: string }>
 //! engine.sync({ spaceId?, relayUrl, relayToken: () => Promise<string>, admission?: (identity) => Promise<string>, onStatus?: (status) => void }): Promise<void>
+//! engine.reconnect(): Promise<void>
+//! engine.syncState(): Promise<{ connection, unconfirmed, error }>
 //! engine.tickets(spaceId): Promise<Board>
 //! engine.onChange((spaceId, changed: Change[]) => void): () => void
 //! engine.factoryParts(spaceId): Promise<FactoryPart[]>
@@ -38,6 +41,11 @@
 //!   boardPriority(spaceId, key, priority, reason?), boardReopen(spaceId, key, reason),
 //!   boardClose(spaceId, key, reason): Promise<BoardEntry>
 //! engine.repositories(spaceId): Promise<{ name: string; space: string; left: boolean; ticketLink: string | null }[]>
+//! engine.requests(spaceId, repository, filter?: { direction?, status?, all? }): Promise<Request[]>
+//! engine.request(spaceId, repository, request): Promise<RequestDetail | null>
+//! engine.requestAccept(spaceId, repository, request, comment?), requestDecline(spaceId, repository, request, reason),
+//!   requestDone(spaceId, repository, request, comment?), requestReopen(spaceId, repository, request, reason),
+//!   requestComment(spaceId, repository, request, body): Promise<RequestDetail>
 //! engine.findRepositorySpaces({ host, org, repo }): Promise<{ own: FoundSpace[]; others: FoundSpace[] }>
 //! engine.createRepositorySpace({ host, org, repo }): Promise<HeldSpace>
 //! engine.close(): Promise<void>
@@ -51,11 +59,13 @@
 //! `pairing-not-waiting`, `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`,
 //! `invalid-certificate`, `not-a-coordination-space`, `loopback-blocked`, `conflict`, `not-open`,
 //! `not-found`, one of the
-//! board's refusals in kebab case such as `board-transition-not-allowed`, or `other`
+//! board's refusals in kebab case such as `board-transition-not-allowed`,
+//! `request-transition-not-allowed`, or `other`
 //! ([`crate::Failure`]); a `wrong-word` carries `position` and `triesLeft` too
 //! ([`crate::Rejection`]), and a refusal of the board's `code`, RFC 0014's code verbatim
-//! (NXS-651), as does `not-a-coordination-space` from `addSession` (NXS-659). A malformed space
-//! id is `invalid` in every call that takes one.
+//! (NXS-651), as does `not-a-coordination-space` from `addSession` (NXS-659). A
+//! `request-transition-not-allowed` carries `code`, the request's `status`, the `transition` asked
+//! for and `bySide` (NXS-676). A malformed space id is `invalid` in every call that takes one.
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it
@@ -105,7 +115,8 @@
 //! holds. `tickets(spaceId)` reads any space the database holds, an empty board for one it does
 //! not hold yet. `onChange(listener)` calls `listener(spaceId, changed)` once per space whose data
 //! a sync changed: the space it named, or each space the database holds but its factory spaces.
-//! `changed` names what did, any of `tickets`, `goals`, `decisions`, `factory` and `proposals`; a
+//! `changed` names what did, any of `tickets`, `goals`, `decisions`, `factory`, `proposals`,
+//! `board` and `requests`; a
 //! change in a factory space is named under the space it belongs to, as `factory`, and the first
 //! sync of a space names every kind (RFC 0013, "The browser package"). A listener that takes only
 //! `spaceId` keeps working. The `factory*` reads are [`crate::factory`]'s, `goals` and `goal`
@@ -116,6 +127,14 @@
 //! names the blocks, and changes nothing. `factoryInstall` installs the shipped defaults into the
 //! space's factory space as `nxs factory install` does, without the merge gate's workflow, which
 //! needs a checkout.
+//!
+//! `sync` resolves once the spaces are caught up with the relay; it does not wait for the
+//! member's own changes, since a change the relay refuses would keep it from ever resolving.
+//! `syncState()` gives `{ connection, unconfirmed, error }` of the whole database, `unconfirmed`
+//! the member's own changes the relay has not confirmed (NXS-667). `reconnect()` drops the relay
+//! connection, or the attempt in progress, and connects at once, for a page whose tab became
+//! visible again or whose network returned; the database stays open and a running `sync` keeps
+//! waiting. Before the first `sync` it connects nothing.
 //!
 //! `relayToken` is called before each connection; its token goes into the relay URL as
 //! `access_token`, and a token it fails to give makes `sync` reject with `relay`. `admission`,
@@ -210,9 +229,10 @@ use crate::{
     board_entry_of, board_for_ticket_of, board_of, board_refusal, board_write, changed,
     database_kind, decision, decisions, factory_accept, factory_decline, factory_edit,
     factory_history, factory_install, factory_part, factory_parts, factory_proposal,
-    factory_proposals, failure, goal, goals, other, read_of, relay_url, replaced_at_open,
-    repositories_of, snapshot, spaces, Board, BoardQuery, BoardWrite, DecisionsFilter, Failure,
-    Held, Snapshot, Turns,
+    factory_proposals, failure, goal, goals, invitation_fingerprint, other, read_of, relay_url,
+    replaced_at_open, repositories_of, request_of, request_write, requests_of, snapshot, spaces,
+    Board, BoardQuery, BoardWrite, DecisionsFilter, Failure, Held, RequestQuery, RequestWrite,
+    Snapshot, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -445,6 +465,19 @@ const SYNC_TYPES: &str = r#"
  */
 export type DatabaseKind = "account" | "paired" | "waiting";
 
+/**
+ * What `syncState()` resolves with (NXS-667), for the whole database: `sync` does not wait for
+ * the member's own changes, so a page reads `unconfirmed` to know they reached the relay.
+ */
+export interface SyncState {
+  /** The relay connection; `"paused"` before the first `sync`. */
+  connection: "connected" | "connecting" | "offline" | "paused" | "none" | "unknown";
+  /** This member's changes the relay has neither confirmed nor refused. */
+  unconfirmed: number;
+  /** The SDK's sync error by its code, or null. */
+  error: string | null;
+}
+
 /** What `sync` waits on after a turn a space is not caught up yet (NXS-509). */
 export interface SyncStatus {
   /**
@@ -547,8 +580,8 @@ export interface GoalLink {
   title: string | null;
   status: GoalStatus | "unknown";
   space: "repository" | "coordination";
-  /** The repository goal a moved goal came through; null until goals move (NXS-640). */
-  movedFrom: { repository: string; key: string } | null;
+  /** The repository goal a moved goal came through, each part null where the database does not hold what names it; null for a goal that did not move. */
+  movedFrom: { repository: string | null; key: string | null } | null;
 }
 
 /** Who holds a ticket or wrote a note, by name; never a member id or an account fingerprint. */
@@ -558,6 +591,8 @@ export interface Person {
   name: string | null;
   /** The member's role, such as `coder`; `owner` for the owner's account. */
   role: string | null;
+  /** For a member: `device` for a person's device, `agent` (such as pm) or `subAgent` (a role session); null otherwise, and for a member no longer one of the space. With `role` and `name`, a page writes "pm (yr)" or "owner". */
+  memberKind: "device" | "agent" | "subAgent" | null;
 }
 
 /** An edge to another ticket: `dependsOn` blocks, `contributesTo` does not. */
@@ -608,9 +643,11 @@ export interface HeldSpace {
 
 /**
  * What `onChange` names as changed in a space, its factory space's changes under it; `board` for
- * a change of the owner's board, under the coordination space that holds it (RFC 0014).
+ * a change of the owner's board, under the coordination space that holds it (RFC 0014);
+ * `requests` for a request opened, a status changed or a comment added, under the coordination
+ * space too (RFC 0009). It names the kind, not the request: the page reads again.
  */
-export type Change = "tickets" | "goals" | "decisions" | "factory" | "proposals" | "board";
+export type Change = "tickets" | "goals" | "decisions" | "factory" | "proposals" | "board" | "requests";
 
 /** A proposal's status. */
 export type ProposalStatus = "open" | "accepted" | "declined" | "withdrawn";
@@ -686,11 +723,10 @@ export interface FactoryProposal {
 export type GoalStatus = "proposed" | "focus" | "later" | "reached" | "dropped" | "moved";
 
 /**
- * A goal of a space (RFC 0013, "The browser package"), with its target date (RFC 0014). `goals`
- * and `goal` read the goals of a coordination space; a repository space holds none until NXS-640,
- * so they answer `[]` and `null` there. Until goal moves and contributors are stored (NXS-640),
- * `consumer`, `movedTo` and `movedFrom` are always null, `contributors` always `[]`, and `status`
- * is never `"moved"`.
+ * A goal of a space (RFC 0013, "The browser package", "Goals"), with its target date (RFC 0014).
+ * `goals` and `goal` read the space's own goals, of a repository space or a coordination space.
+ * A coordination goal names its `consumer` and its `contributors`. A goal moved to the
+ * coordination is `"moved"` with `movedTo`; the coordination goal names it in `movedFrom`.
  */
 export interface Goal {
   key: string;
@@ -706,14 +742,14 @@ export interface Goal {
   statusBy: Person | null;
   statusComment: string | null;
   owner: Person | null;
-  /** In a coordination space: the repository it serves, by name; null until NXS-640. */
+  /** In a coordination space: the repository it serves, by name; null in a repository space and for a coordination goal added before goals named one. */
   consumer: string | null;
-  /** In a coordination space: the contributing repositories, by name; empty until NXS-640. */
+  /** In a coordination space: the contributing repositories, by name, in the order they were added. */
   contributors: string[];
   /** Where a moved goal went; null unless `moved`. Key and title null where the database does not hold it. */
   movedTo: { key: string | null; title: string | null } | null;
-  /** Where it came from: the repository's name and the repository goal's key; null unless moved here. */
-  movedFrom: { repository: string; key: string } | null;
+  /** Where it came from: the repository's name and the repository goal's key, each null where the database does not hold what names it; null unless moved here. */
+  movedFrom: { repository: string | null; key: string | null } | null;
   conflict: boolean;
 }
 
@@ -734,7 +770,7 @@ export interface DecisionLink {
   handle: string;
 }
 
-/** One line of the decisions' index, as `nxs decision list` prints it. */
+/** One line of the decisions' index, as `nxs decision list` prints it, with who decided and why. */
 export interface DecisionItem {
   id: string;
   handle: string;
@@ -746,13 +782,13 @@ export interface DecisionItem {
   /** null when it is not known. */
   onMain: boolean | null;
   supersededBy: DecisionLink[];
+  decidedBy: string;
+  why: string;
 }
 
 /** One decision in full, as `nxs decision show` prints it. */
 export interface Decision extends DecisionItem {
   subjects: { label: string; kind: "ticket" | "goal" | "request"; space: string | null; object: string | null; status: "ok" | "notAccessible" | "missing" | null }[];
-  decidedBy: string;
-  why: string;
   insteadOf: string;
   topics: string[];
   /** Markdown; empty when there is none. */
@@ -850,6 +886,105 @@ export interface Repository {
   ticketLink: string | null;
 }
 
+/** A request's status (RFC 0009, "Status"). */
+export type RequestStatus = "open" | "accepted" | "declined" | "done";
+
+/**
+ * A move of a request's status (RFC 0009, "Status"): the receiving side (the request's `to`)
+ * accepts an open request, declines an open or accepted one, and marks an accepted one done; the
+ * requesting side (its `from`) reopens a declined or done one. `decline` and `reopen` need a
+ * reason.
+ */
+export type RequestTransition = "accept" | "decline" | "done" | "reopen";
+
+/** The filter of `requests(spaceId, repository, filter?)`, as the flags of `nxs request list`. */
+export interface RequestFilter {
+  /** Only the requests to the repository (`incoming`) or from it (`outgoing`); both by default. */
+  direction?: "incoming" | "outgoing";
+  /** The statuses to give; `open` and `accepted` by default. */
+  status?: RequestStatus[];
+  /** Every request of the space, not only the repository's. */
+  all?: boolean;
+}
+
+/**
+ * A request between two repositories of a group (RFC 0009), as the repository the call names
+ * sees it. `requests` and `request` read the requests of a coordination space; any other space
+ * has none, and they answer `[]` and `null` there. A refused write rejects with a kebab-case
+ * `kind`: `request-transition-not-allowed`, with `code: "request_transition_not_allowed"`, the
+ * request's `status`, the `transition` asked for and `bySide`, true when RFC 0009's table has the
+ * row but gives it to the other side; `not-found` for a request the space does not hold, and for
+ * any write on a space that is no coordination space; `invalid` for an empty reason or comment,
+ * and for a repository, filter or space id the package does not know; `conflict` when the
+ * repository has left the group. A refusal writes nothing.
+ */
+export interface Request {
+  id: string;
+  /** The readable id, such as `ka.7`; `request` and the writes take it or `id`. */
+  key: string;
+  title: string;
+  /** The repository that asks. */
+  from: Repository;
+  /** The repository asked, which decides. */
+  to: Repository;
+  /** As the repository the call names sees it: `incoming` when it is `to`, `outgoing` when it is `from`. */
+  direction: "incoming" | "outgoing" | "other";
+  status: RequestStatus;
+  /** Whether two members changed the status at once; null until NoCentralDB can tell. */
+  conflict: boolean | null;
+  goal: { id: string; title: string; inFocus: boolean } | null;
+  /** Who opened it, by tag, role and kind of member; never a member id. */
+  openedBy: Person;
+  /** RFC 3339 UTC. */
+  openedAt: string;
+  /** When the status last changed, RFC 3339 UTC. */
+  statusAt: string;
+  /** The thread entries of kind `comment`. */
+  comments: number;
+  /** What the repository the call names may take on it now, by RFC 0009's table and its side. */
+  transitions: RequestTransition[];
+}
+
+/** An entry of a request's thread; no entry is ever changed, so the thread is the request's history. */
+export interface ThreadEntry {
+  id: string;
+  /** A comment, or the record of a status change. */
+  kind: "comment" | "status";
+  /** For `kind: "status"`, the new status; null for a comment. */
+  status: RequestStatus | null;
+  /** Markdown: the comment, or the reason or comment the status change was written with. */
+  body: string;
+  author: Person;
+  /** RFC 3339 UTC. */
+  at: string;
+}
+
+/** A request with its body, thread and tickets, as `request` and the writes answer it. */
+export interface RequestDetail extends Request {
+  /** Markdown. */
+  body: string;
+  /** Oldest first; its `status` entries are the request's history. */
+  thread: ThreadEntry[];
+  /**
+   * The tickets of the repository the call names that name this request; null when the browser
+   * does not hold that repository's space.
+   */
+  tickets: RequestTicket[] | null;
+}
+
+/** A ticket of the repository's own for a request. */
+export interface RequestTicket {
+  /** The ticket's object id. */
+  id: string;
+  title: string;
+  /** `serves` in the repository asked, `waits` in the one that asks. */
+  relation: "serves" | "waits";
+  /** RFC 0002's derived "done"; null when it cannot tell. */
+  done: boolean | null;
+  /** Always null: a browser has no checkout to tell what is on main. */
+  onMain: null;
+}
+
 /** The options of `sync`. */
 export interface SyncOptions {
   /**
@@ -871,6 +1006,24 @@ export interface SyncOptions {
   onStatus?: (status: SyncStatus) => void;
 }
 "#;
+
+/// What `syncState()` resolves with (NXS-667).
+#[derive(Serialize)]
+struct SyncStateShown {
+    connection: &'static str,
+    unconfirmed: u64,
+    error: Option<String>,
+}
+
+impl From<nexus_flow_facade::SyncState> for SyncStateShown {
+    fn from(state: nexus_flow_facade::SyncState) -> Self {
+        SyncStateShown {
+            connection: state.connection,
+            unconfirmed: state.unconfirmed,
+            error: state.error,
+        }
+    }
+}
 
 /// A member database, in memory or on OPFS, open in this worker.
 #[wasm_bindgen]
@@ -974,6 +1127,22 @@ pub fn exists(name: String) -> Promise {
     })
 }
 
+/// The fingerprint of a scanned invitation (NXS-685), `{ fingerprint, words }`: the same text and
+/// the same 32 words as `engine.invitation()` gives on the device that shows the invitation, for
+/// the person to compare on both screens. For an invitation of a device waiting to be paired it is
+/// that device's own fingerprint, not the account's that `fingerprintWords()` gives. NoCentralDB
+/// computes it; it needs no open database. A text that is no invitation rejects with `invalid`.
+#[wasm_bindgen(
+    js_name = invitationFingerprint,
+    unchecked_return_type = "Promise<{ fingerprint: string; words: string[] }>"
+)]
+pub fn invitation_fingerprint_js(invitation: String) -> Promise {
+    future_to_promise(async move {
+        let read = invitation_fingerprint(&invitation).map_err(rejected)?;
+        Ok(js(&read))
+    })
+}
+
 fn field(options: &JsValue, name: &str) -> Result<JsValue, JsValue> {
     Reflect::get(options, &JsValue::from_str(name))
         .map_err(|_| rejected(other(&format!("the options need {name}"))))
@@ -1037,7 +1206,48 @@ fn board_query(filter: Option<&js_sys::Object>) -> Result<BoardQuery, JsValue> {
         .map_err(|e| rejected(other(&format!("the filter is not a board filter: {e}"))))
 }
 
+/// The filter `requests` takes; one that is no request filter is `invalid`.
+fn request_query(filter: Option<&js_sys::Object>) -> Result<RequestQuery, JsValue> {
+    let Some(filter) = filter else {
+        return Ok(RequestQuery::default());
+    };
+    let invalid = |message: String| {
+        rejected(Failure {
+            kind: "invalid",
+            message,
+            code: None,
+        })
+    };
+    let text = JSON::stringify(filter)
+        .ok()
+        .and_then(|t| t.as_string())
+        .ok_or_else(|| invalid("the filter is no object".to_owned()))?;
+    serde_json::from_str(&text)
+        .map_err(|e| invalid(format!("the filter is not a request filter: {e}")))
+}
+
 impl BrowserEngine {
+    /// Runs `write` on the request `request` of the coordination space `space`, as the repository
+    /// named `repository`, on the person's device the browser is.
+    fn request_write(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        write: RequestWrite,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let detail = request_write(engine, space, &repository, &request, write)
+                .await
+                .map_err(|r| js(&r))?;
+            Ok(js(&detail))
+        })
+    }
+
     /// Runs `write` on the entry `key` of the coordination space `space`, as a person's device.
     fn write(&self, space: String, key: String, write: BoardWrite) -> Promise {
         let inner = Rc::clone(&self.inner);
@@ -1074,17 +1284,25 @@ fn space_id(text: Option<String>) -> Result<SpaceId, JsValue> {
 
 #[wasm_bindgen]
 impl BrowserEngine {
-    /// `{ invitation, fingerprint }`, for `nxs member add <invitation> --role app --fingerprint
-    /// <fingerprint>` on the person's device.
+    /// `{ invitation, fingerprint, words }`, for `nxs member add <invitation> --role app
+    /// --fingerprint <fingerprint>` on the person's device; `words` is the same fingerprint as its
+    /// 32 words, which `invitationFingerprint` gives on the device that scans the invitation
+    /// (NXS-685). For a database waiting to be paired it is its own fingerprint, over its member,
+    /// not the account's that `fingerprintWords()` gives once it is paired.
+    #[wasm_bindgen(
+        unchecked_return_type = "{ invitation: string; fingerprint: string; words: string[] }"
+    )]
     pub fn invitation(&self) -> JsValue {
         #[derive(Serialize)]
         struct Shown<'a> {
             invitation: &'a str,
             fingerprint: &'a str,
+            words: &'a [String],
         }
         js(&Shown {
             invitation: &self.inner.invited.invitation,
             fingerprint: &self.inner.invited.fingerprint,
+            words: &self.inner.invited.words,
         })
     }
 
@@ -1092,7 +1310,8 @@ impl BrowserEngine {
     /// of the space `spaceId`, resolved once its membership arrived and it is caught up, or,
     /// without `spaceId`, of every space the database holds, resolved once each is caught up.
     /// `onStatus(status)`, when given, is called after each turn a space is not caught up yet,
-    /// with what the sync waits on.
+    /// with what the sync waits on. It does not wait for the member's own changes to reach the
+    /// relay: `syncState()` counts them as `unconfirmed`.
     pub fn sync(
         &self,
         #[wasm_bindgen(unchecked_param_type = "SyncOptions")] options: JsValue,
@@ -1114,6 +1333,37 @@ impl BrowserEngine {
             };
             inner.sync(space, relay, on_status).await?;
             Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Drops the relay connection, or the attempt in progress, and connects at once (NXS-667),
+    /// for a page whose tab became visible again or was restored, or whose network returned: a
+    /// connection that died without a close goes unnoticed for a while otherwise. The database
+    /// stays open, and a running `sync` keeps waiting on the new connection; a `sync` that holds
+    /// the engine for a turn finishes its turn first. Before the first `sync` it connects nothing,
+    /// since the first `sync` connects. Calls at once reconnect one after another. A closed engine
+    /// rejects.
+    pub fn reconnect(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            engine.reconnect().await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// `{ connection, unconfirmed, error }` of the whole database (NXS-667): the relay
+    /// connection, the member's own changes the relay has not confirmed, and the SDK's sync error.
+    /// `sync` does not wait for the member's own changes: `unconfirmed` says whether they reached
+    /// the relay. A closed engine rejects.
+    #[wasm_bindgen(js_name = syncState, unchecked_return_type = "Promise<SyncState>")]
+    pub fn sync_state(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            Ok(js(&SyncStateShown::from(engine.sync_state())))
         })
     }
 
@@ -1246,6 +1496,115 @@ impl BrowserEngine {
     #[wasm_bindgen(js_name = boardClose, unchecked_return_type = "Promise<BoardEntry>")]
     pub fn board_close(&self, space: String, key: String, reason: String) -> Promise {
         self.write(space, key, BoardWrite::Close { reason })
+    }
+
+    /// The requests of the coordination space `spaceId` as the repository named `repository`
+    /// sees it (NXS-676; RFC 0009): `filter`, `{ direction?, status?, all? }` as the flags of
+    /// `nxs request list`, by default the repository's requests both ways that are `open` or
+    /// `accepted`, those that serve a goal in focus first, then the oldest; none for a space that
+    /// is no coordination space.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Request[]>")]
+    pub fn requests(
+        &self,
+        space: String,
+        repository: String,
+        #[wasm_bindgen(unchecked_optional_param_type = "RequestFilter")] filter: Option<
+            js_sys::Object,
+        >,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let filter = request_query(filter.as_ref())?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let listed = requests_of(engine, space, &repository, &filter)
+                .await
+                .map_err(|r| js(&r))?;
+            Ok(js(&listed))
+        })
+    }
+
+    /// The request `request`, by key or object id, of the coordination space `spaceId`, with its
+    /// body, thread and tickets, as the repository named `repository` sees it; `null` for one the
+    /// space does not hold and for a space that is no coordination space.
+    #[wasm_bindgen(unchecked_return_type = "Promise<RequestDetail | null>")]
+    pub fn request(&self, space: String, repository: String, request: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let shown = request_of(engine, space, &repository, &request)
+                .await
+                .map_err(|r| js(&r))?;
+            Ok(js(&shown))
+        })
+    }
+
+    /// Accepts the open request `request` as the repository named `repository`, which it is
+    /// addressed to, with `comment` in its thread.
+    #[wasm_bindgen(js_name = requestAccept, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_accept(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        comment: Option<String>,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Accept { comment })
+    }
+
+    /// Declines the open or accepted request `request` as the repository named `repository`,
+    /// which it is addressed to; `reason` is required.
+    #[wasm_bindgen(js_name = requestDecline, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_decline(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        reason: String,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Decline { reason })
+    }
+
+    /// Marks the accepted request `request` done as the repository named `repository`, which it
+    /// is addressed to, with `comment` in its thread.
+    #[wasm_bindgen(js_name = requestDone, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_done(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        comment: Option<String>,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Done { comment })
+    }
+
+    /// Opens the declined or done request `request` again as the repository named `repository`,
+    /// which asked it; `reason` is required.
+    #[wasm_bindgen(js_name = requestReopen, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_reopen(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        reason: String,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Reopen { reason })
+    }
+
+    /// Writes the comment `body` into the thread of the request `request`, as the repository
+    /// named `repository`.
+    #[wasm_bindgen(js_name = requestComment, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_comment(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        body: String,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Comment { body })
     }
 
     /// The repository records of the coordination space `spaceId`, each `{ name, space, left,
@@ -1422,7 +1781,7 @@ impl BrowserEngine {
     }
 
     /// The goals of the space, in focus first (RFC 0013, "The browser package"); empty for a
-    /// space that holds none, a repository space until NXS-640.
+    /// space that holds none.
     #[wasm_bindgen(unchecked_return_type = "Promise<Goal[]>")]
     pub fn goals(&self, space: String) -> Promise {
         let inner = Rc::clone(&self.inner);

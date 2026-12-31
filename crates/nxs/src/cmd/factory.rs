@@ -6,7 +6,9 @@
 //! `factory/` that `nxs init` still runs, which `nxs prime` reads until it reads the space. `list`,
 //! `show` and `history` read the factory space ([`factory_read`]); `propose`, `proposals`,
 //! `proposal`, `decline` and `withdraw` handle the proposals to change a rule
-//! ([`factory_proposal`]).
+//! ([`factory_proposal`]). `copies` handles pm's copies of the rules in its sessions' spaces
+//! ([`factory_copies`]), `export` writes the texts as files ([`factory_export`]), and `import`
+//! reads them from the base branch ([`factory_import`]).
 
 use std::io::Read;
 use std::path::Path;
@@ -19,7 +21,7 @@ use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::cmd::init::checklist::{self, Mark, Row};
-use crate::cmd::{factory_proposal, factory_read};
+use crate::cmd::{factory_copies, factory_export, factory_import, factory_proposal, factory_read};
 use crate::error::CliError;
 use crate::output::{Format, Render, Style};
 use crate::Outcome;
@@ -49,6 +51,12 @@ pub enum FactoryCommand {
     Accept(factory_proposal::KeyArgs),
     /// Write a rule directly, with the reason; a person's device only.
     Edit(factory_proposal::EditArgs),
+    /// List pm's copies of the rules in its sessions' spaces, write new ones, or check them.
+    Copies(factory_copies::CopiesArgs),
+    /// Write every text of the factory space as files into a directory, never read back.
+    Export(factory_export::ExportArgs),
+    /// Read factory/ from the base branch into the factory space, or check it.
+    Import(factory_import::ImportArgs),
 }
 
 /// The flags of `nxs factory install`.
@@ -237,6 +245,15 @@ pub fn run(
         }
         FactoryCommand::Edit(args) => {
             factory_proposal::edit(dir, options, args, stdin).map(|r| format.render(&r))
+        }
+        FactoryCommand::Copies(args) => {
+            factory_copies::copies(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Export(args) => {
+            factory_export::export(dir, options, args).map(|r| format.render(&r))
+        }
+        FactoryCommand::Import(args) => {
+            factory_import::import(dir, options, args).map(|r| format.render(&r))
         }
     };
     match printed {

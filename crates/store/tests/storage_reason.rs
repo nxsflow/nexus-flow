@@ -123,3 +123,41 @@ fn a_key_store_that_cannot_be_reached_hints_at_a_refusal_before_a_container() {
         "{msg}"
     );
 }
+
+/// NXS-681: NoCentralDB 0.7.0-beta.5 names the macOS keychain's status and what the call did when
+/// the keychain fails (NXS-669). The status stays in the reason, so a report carries it, and the
+/// error stays a key store that cannot be reached.
+#[test]
+fn a_keychain_failure_keeps_its_status_in_the_message() {
+    for (did, status) in [
+        ("reading", -25308),
+        ("writing", -25299),
+        ("removing", -25244),
+    ] {
+        let error = open_error(
+            ErrorCode::KeyStoreUnavailable,
+            &format!(
+                "no platform keystore is reachable (the keychain failed {did} the entry, with \
+                 status {status}); name a key file with key_file(path)"
+            ),
+        );
+
+        let reason = match &error {
+            InitError::KeyStoreUnavailable { reason } => reason.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            reason,
+            format!(
+                "no platform keystore is reachable (the keychain failed {did} the entry, with \
+                 status {status})"
+            )
+        );
+        let msg = error.to_string();
+        assert!(msg.contains(&format!("with status {status}")), "{msg}");
+        assert!(
+            !msg.contains("key_file"),
+            "no advice nxs does not take: {msg}"
+        );
+    }
+}

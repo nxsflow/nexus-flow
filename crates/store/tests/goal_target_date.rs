@@ -21,6 +21,8 @@ fn add(checkout: &Checkout, target_date: Option<&str>) -> Result<goals::Goal, Go
     block_on(goals::add(
         &checkout.opened(),
         NewGoal {
+            coordination: true,
+            consumer: Some("app".to_owned()),
             title: "Agents coordinate".to_owned(),
             target_date: target_date.map(str::to_owned),
             ..NewGoal::default()
@@ -44,7 +46,12 @@ fn a_goal_is_added_with_its_target_date_and_read_back() {
     let checkout = coordinated("goal-target-add");
     let goal = add(&checkout, Some("2027-01-03")).unwrap();
     assert_eq!(goal.target_date.as_deref(), Some("2027-01-03"));
-    let shown = block_on(goals::show(&checkout.opened(), &goal.key)).unwrap();
+    let shown = block_on(goals::show(
+        &checkout.opened(),
+        &goal.key,
+        goals::GoalScope::Any,
+    ))
+    .unwrap();
     assert_eq!(shown.goal.target_date.as_deref(), Some("2027-01-03"));
     assert_eq!(add(&checkout, None).unwrap().target_date, None);
 }

@@ -144,7 +144,7 @@ fn prime_without_decisions_prints_an_empty_part() {
     let prime = stdout(&repo.nxs(&["prime"]));
     let md = stdout(&repo.nxs(&["--md", "prime"]));
 
-    assert!(prime.ends_with(",\"decisions\":[]}\n"), "{prime}");
+    assert!(prime.contains(",\"decisions\":[],\"budget\":{"), "{prime}");
     assert!(md.ends_with("\n# Decisions in force\n"), "{md}");
 }
 

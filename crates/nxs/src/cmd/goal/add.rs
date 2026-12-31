@@ -1,6 +1,9 @@
-//! `nxs goal add` (RFC 0005, "Public surfaces this RFC brings"), through the seam's
-//! `Engine::goal_add`: it mints the goal's key in the coordination space, writes the goal in one
-//! change and prints it as `nxs goal show` prints one. `--focus` puts it into focus last, or next
+//! `nxs goal add` (RFC 0005, "Public surfaces this RFC brings"; RFC 0013, "Goals"), through the
+//! seam's `Engine::goal_add`: it writes the goal into the repository space, or with
+//! `--coordination --consumer <repository>` into the coordination space, mints its key there,
+//! writes the goal in one change and prints it as `nxs goal show` prints one; for a person the
+//! first line names the space it wrote to. `--contributor <repository>`, once per repository,
+//! names a coordination goal's likely contributors. `--focus` puts it into focus last, or next
 //! to a goal in focus with `--before` or `--after`; only a person's device may.
 //!
 //! The description comes from `--description`, from `--description-file`, or from stdin when
@@ -51,6 +54,16 @@ pub struct AddArgs {
     /// Place it right after this goal in focus, by key or object id.
     #[arg(long, value_name = "goal", requires = "focus")]
     after: Option<String>,
+    /// Add it to the coordination space, for the group, instead of the repository space.
+    #[arg(long)]
+    coordination: bool,
+    /// The repository a coordination goal serves, by its name in the coordination space.
+    #[arg(long, value_name = "repository")]
+    consumer: Option<String>,
+    /// A repository that likely contributes to a coordination goal, by its name in the
+    /// coordination space; repeat it for several.
+    #[arg(long, value_name = "repository")]
+    contributor: Vec<String>,
 }
 
 pub fn run(
@@ -78,6 +91,9 @@ pub fn run(
         owner: args.owner,
         focus,
         target_date: args.target_date,
+        coordination: args.coordination,
+        consumer: args.consumer,
+        contributors: args.contributor,
     };
     let engine = crate::run_as::engine(dir, options)?;
     let added = block_on(engine.goal_add(goal))?;

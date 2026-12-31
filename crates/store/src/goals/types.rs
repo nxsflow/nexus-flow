@@ -17,16 +17,20 @@ pub enum GoalStatus {
     Reached,
     /// No longer pursued.
     Dropped,
+    /// Moved to the coordination space, where its `movedTo` names it (RFC 0013, "Moving a goal
+    /// to the coordination"); only `nxs goal move` sets it.
+    Moved,
 }
 
 impl GoalStatus {
-    /// Every status, in the order RFC 0005 lists them.
-    pub const ALL: [GoalStatus; 5] = [
+    /// Every status, in the order RFC 0005 lists them, then RFC 0013's `moved`.
+    pub const ALL: [GoalStatus; 6] = [
         GoalStatus::Proposed,
         GoalStatus::Focus,
         GoalStatus::Later,
         GoalStatus::Reached,
         GoalStatus::Dropped,
+        GoalStatus::Moved,
     ];
 
     /// The status as it is stored and printed.
@@ -37,6 +41,7 @@ impl GoalStatus {
             GoalStatus::Later => "later",
             GoalStatus::Reached => "reached",
             GoalStatus::Dropped => "dropped",
+            GoalStatus::Moved => "moved",
         }
     }
 }
@@ -47,7 +52,7 @@ impl fmt::Display for GoalStatus {
     }
 }
 
-/// A text that is none of the five statuses.
+/// A text that is none of the statuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotAGoalStatus {
     pub text: String,
@@ -57,7 +62,7 @@ impl fmt::Display for NotAGoalStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{:?} is no goal status; one of proposed, focus, later, reached, dropped",
+            "{:?} is no goal status; one of proposed, focus, later, reached, dropped, moved",
             self.text
         )
     }
@@ -105,6 +110,12 @@ pub struct NewGoal {
     pub focus: Option<GoalPlace>,
     /// The date it is to be reached by, `YYYY-MM-DD` (RFC 0014, "A goal's target date").
     pub target_date: Option<String>,
+    /// Adds it to the coordination space instead of the repository space (RFC 0013, "Goals").
+    pub coordination: bool,
+    /// For a coordination goal, the name of the repository it serves; it needs one.
+    pub consumer: Option<String>,
+    /// For a coordination goal, the names of the repositories that likely contribute to it.
+    pub contributors: Vec<String>,
 }
 
 /// A goal, with the keys RFC 0005 prints for one and its description.
@@ -137,6 +148,43 @@ pub struct Goal {
     /// The date it is to be reached by, `YYYY-MM-DD`; `None` for none (RFC 0014, "A goal's target
     /// date").
     pub target_date: Option<String>,
+    /// The space it lives in (RFC 0013, "Goals").
+    pub space: super::GoalSpace,
+    /// For a coordination goal, the name of the repository it serves; `None` for a repository
+    /// goal, and for a coordination goal added before goals named one.
+    pub consumer: Option<String>,
+    /// For a coordination goal, the names of the repositories that contribute to it, in the
+    /// order they were added; empty for a repository goal.
+    pub contributors: Vec<String>,
+    /// For a goal that moved, the coordination goal it became.
+    pub moved_to: Option<MovedTo>,
+    /// For a coordination goal a move created, the repository goal it came from.
+    pub moved_from: Option<MovedFrom>,
+}
+
+/// Where a moved goal went: the coordination goal, by id, and its key and title where the
+/// database holds that space, `None` both where it does not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedTo {
+    /// The coordination space's id.
+    pub space: String,
+    /// The coordination goal's object id.
+    pub id: String,
+    pub key: Option<String>,
+    pub title: Option<String>,
+}
+
+/// Where a coordination goal came from: the repository goal, by id, the name the coordination
+/// records for its repository, and its key where the database holds that repository space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedFrom {
+    /// The repository space's id.
+    pub space: String,
+    /// The repository goal's object id.
+    pub id: String,
+    /// The repository's name in the coordination; `None` when it records none for the space.
+    pub repository: Option<String>,
+    pub key: Option<String>,
 }
 
 /// A change of a goal's status (RFC 0005, `nxs goal status`). `place` puts a goal that goes into
@@ -162,6 +210,8 @@ pub struct GoalEdit {
     pub place: Option<GoalPlace>,
     /// Its new target date, `YYYY-MM-DD`; an empty one clears it.
     pub target_date: Option<String>,
+    /// For a coordination goal, the name of the repository it serves.
+    pub consumer: Option<String>,
 }
 
 /// Which goals a list gives (RFC 0005, `nxs goal list`). By default the goals in focus, proposed
@@ -173,6 +223,8 @@ pub struct GoalFilter {
     pub statuses: Vec<GoalStatus>,
     /// Adds the goals that are `reached` or `dropped`.
     pub all: bool,
+    /// The spaces to list: both, the repository's first, by default.
+    pub scope: super::GoalScope,
 }
 
 /// A ticket of this repository that serves a goal, with the keys RFC 0005 prints for one in

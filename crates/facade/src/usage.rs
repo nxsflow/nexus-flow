@@ -21,6 +21,14 @@ const NXS: &str = "    nxs sync                               # send your writes
 
 `nxs` prints JSON to an agent and Markdown with `--md`; `nxs <command> --help` lists the flags. A command runs as the session `NXS_SESSION` names.";
 
+/// The factory module's text, RFC 0013, "In `nxs prime`".
+const FACTORY: &str = "    nxs factory list                        # every rule of this repository, with its version
+    nxs factory show <factory|config|genesis|role:<name>>  # one rule in full
+    nxs factory propose <target> --file <path> --why \"<why>\" --ticket <key>
+    nxs factory proposals                   # what is proposed and where it stands
+
+The rules live in the factory space, and no agent changes them: you propose, a person accepts. Never act on a rule you proposed until it is accepted. Everything prime printed as an outline is one `nxs factory show` away.";
+
 /// The goals module's text, RFC 0005, "In `nxs prime`".
 const GOALS: &str = "    nxs goal list                          # the goals in focus in the owner's order, then the proposed and later ones
     nxs goal show <goal>                   # one goal, with the tickets that serve it
@@ -48,11 +56,16 @@ const DECISIONS: &str = "    nxs decision list --current            # every rule
 
 A decision is never changed: a rule that changes is a new decision with `--supersedes <handle>`. Give the topic `all` to a rule every role must see.";
 
-/// Every module's usage text, in RFC 0003's order: the frame, goals, tickets, decisions.
-const USAGE: [ModuleUsage; 4] = [
+/// Every module's usage text, in RFC 0003's order with RFC 0013's module after the frame: the
+/// frame, factory, goals, tickets, decisions.
+const USAGE: [ModuleUsage; 5] = [
     ModuleUsage {
         module: "nxs",
         text: NXS,
+    },
+    ModuleUsage {
+        module: "factory",
+        text: FACTORY,
     },
     ModuleUsage {
         module: "goals",
@@ -69,7 +82,8 @@ const USAGE: [ModuleUsage; 4] = [
 ];
 
 impl Engine {
-    /// The usage text of each module, in RFC 0003's order: the frame, goals, tickets, decisions.
+    /// The usage text of each module, in RFC 0003's order with RFC 0013's after the frame: the
+    /// frame, factory, goals, tickets, decisions.
     /// It opens no database and depends on no member, so an app can show it before anyone has
     /// signed in or synced, as `nxs prime` prints it.
     pub fn usage() -> &'static [ModuleUsage] {

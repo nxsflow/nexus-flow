@@ -6,24 +6,28 @@
 //! its proposals, so a change in the factory space is named under the space it belongs to, as
 //! `factory`. A proposal's `stale` is part of the snapshot, so a changed rule also names
 //! `proposals`. The snapshot of a coordination space also holds every entry of the owner's board,
-//! so a sync that changed the board names `board` (NXS-651; RFC 0014, "The browser package"). The
-//! first snapshot of a space names every kind.
+//! so a sync that changed the board names `board` (NXS-651; RFC 0014, "The browser package"), and
+//! every request of every status, whose comment count and `statusAt` move with its thread, so a
+//! sync that opened a request, changed its status or brought a comment names `requests` (NXS-676;
+//! RFC 0009). The first snapshot of a space names every kind.
 
-use nexus_flow_facade::{Engine, SpaceId};
+use nexus_flow_facade::{Engine, Request, SpaceId};
 
 use crate::decisions::{decisions, DecisionItem};
 use crate::factory::{factory_parts, factory_proposals, FactoryPart, FactoryProposal};
 use crate::goals::{goals, Goal};
+use crate::requests::every_request;
 use crate::{board_of, failure, read_of, Board, BoardItem, BoardQuery, Failure};
 
 /// Every kind of change `onChange` names, in the order it names them.
-pub const CHANGES: [&str; 6] = [
+pub const CHANGES: [&str; 7] = [
     "tickets",
     "goals",
     "decisions",
     "factory",
     "proposals",
     "board",
+    "requests",
 ];
 
 /// What a space held after a sync, as the reads answer it.
@@ -35,6 +39,7 @@ pub struct Snapshot {
     factory: Vec<FactoryPart>,
     proposals: Vec<FactoryProposal>,
     board: Vec<BoardItem>,
+    requests: Vec<Request>,
 }
 
 /// The snapshot of the space `space`, from the local copy, as the reads answer it. A kind the
@@ -52,6 +57,9 @@ pub async fn snapshot(engine: &mut Engine, space: SpaceId) -> Result<Snapshot, F
     let board = board_of(engine, space, &all, None)
         .await
         .map_err(|e| failure(&e))?;
+    let requests = every_request(engine, space)
+        .await
+        .map_err(|e| failure(&e))?;
     Ok(Snapshot {
         tickets,
         goals,
@@ -59,6 +67,7 @@ pub async fn snapshot(engine: &mut Engine, space: SpaceId) -> Result<Snapshot, F
         factory,
         proposals,
         board,
+        requests,
     })
 }
 
@@ -75,6 +84,7 @@ pub fn changed(before: Option<&Snapshot>, after: &Snapshot) -> Vec<&'static str>
         before.factory != after.factory,
         before.proposals != after.proposals,
         before.board != after.board,
+        before.requests != after.requests,
     ];
     CHANGES
         .iter()
