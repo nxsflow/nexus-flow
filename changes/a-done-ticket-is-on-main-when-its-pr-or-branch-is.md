@@ -1,6 +1,7 @@
 ---
 type: feature
 tickets: [NXS-450]
+facade: none
 ---
 A done ticket now counts as on main when one of its linked PRs or branches is on main, also when no commit title names its key.
 
