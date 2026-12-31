@@ -95,6 +95,11 @@ impl TwoDevices {
     /// Edits CONFIG to `markdown` on `data`'s device, through the repository as `nxs factory
     /// edit` does.
     fn edit(&self, data: &DataDir, markdown: &str) {
+        self.edit_against(data, markdown, None);
+    }
+
+    /// [`TwoDevices::edit`] against the version `base`, as `nxs factory edit --base` does.
+    fn edit_against(&self, data: &DataDir, markdown: &str, base: Option<&str>) {
         let opened = block_on(opened::repository(&self.repo, data, keys(data))).unwrap();
         block_on(change::edit(
             &opened,
@@ -103,7 +108,7 @@ impl TwoDevices {
                 markdown: markdown.to_owned(),
                 why: "Our lanes.".to_owned(),
                 ticket: None,
-                base_version: None,
+                base_version: base.map(str::to_owned),
             },
         ))
         .unwrap();
@@ -240,4 +245,52 @@ fn an_edit_outside_the_table_stays_anchored_so_another_paragraphs_edit_survives(
         .replace("Ask pm first.", "Ask pm first, in the coordination space.");
     assert_eq!(devices.text(&devices.first), both, "both edits survive");
     assert_eq!(devices.text(&devices.second), both);
+}
+
+/// NXS-693: an edit against a base version checks what its own device holds. Another device's
+/// edit that has not arrived yet, as one the sync folds in between the check and the write, is
+/// not seen: both edits are written, and the one that lost still shows in the history, as two
+/// edits without a base version do, whether the text is written whole or anchored.
+#[test]
+fn two_edits_against_one_base_that_neither_device_saw_both_show_in_the_history() {
+    for (test, markdown, first, second) in [
+        (
+            "factory-concurrent-base-table",
+            TABLE,
+            ("| Lanes | 2 |", "| Lanes | 3 |"),
+            ("| Lanes | 2 |", "| Lanes | 4 |"),
+        ),
+        (
+            "factory-concurrent-base-prose",
+            PROSE,
+            ("The values.", "The values we run with."),
+            ("Ask pm first.", "Ask pm first, in the coordination space."),
+        ),
+    ] {
+        let devices = starting_from(test, markdown);
+        let base = devices.history(&devices.first).version;
+        devices.edit_against(
+            &devices.first,
+            &markdown.replace(first.0, first.1),
+            Some(&base),
+        );
+        devices.edit_against(
+            &devices.second,
+            &markdown.replace(second.0, second.1),
+            Some(&base),
+        );
+        for data in [&devices.first, &devices.second, &devices.first] {
+            devices.sync(data);
+        }
+
+        let history = devices.history(&devices.first);
+        assert_eq!(history.changes.len(), 3, "{test}: {history:?}");
+        // Both changes name the base as their previous, so the newer one has a gap: a page sees
+        // it in `factoryHistory`, which has no `unrecorded`.
+        assert!(
+            history.changes.iter().any(|c| c.gap),
+            "{test}: the edit that lost shows as a gap: {history:?}"
+        );
+        assert_eq!(history, devices.history(&devices.second), "{test}");
+    }
 }

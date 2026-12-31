@@ -685,10 +685,11 @@ export interface FactoryEditOptions {
    * The version the text was written against, as a part's `version`. When the part is at
    * another version, or has no text, nothing is written and the call rejects with
    * `factory-version-moved` and the `currentVersion`. Left out, the edit writes over whatever
-   * stands. It compares with what this database holds, under the engine no other call of this
-   * page writes through meanwhile: an edit made on another device and not synced yet goes
-   * unseen, as does one the running sync takes in between the check and the write, and such an
-   * edit merges with this one as it would without `baseVersion`.
+   * stands. It compares with what this database holds while no other call of this page writes,
+   * so an edit made on another device goes unseen when it is not synced yet or when the running
+   * sync takes it in between the check and the write. Both edits are then written, as without
+   * `baseVersion`, and the one that lost still shows in `factoryHistory`: the newer of the two
+   * changes has `gap`, since both name the same `previous`.
    */
   baseVersion?: string;
 }
