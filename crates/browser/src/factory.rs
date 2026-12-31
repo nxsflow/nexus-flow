@@ -32,7 +32,7 @@ use nexus_flow_facade::{
 };
 use serde::Serialize;
 
-use crate::{failure, member, Failure, Person};
+use crate::{failure, member, Failure, Person, Rejection};
 
 /// A part as `factoryParts` lists it and `factoryPart` reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -269,15 +269,19 @@ pub async fn factory_decline(
     shown(engine, declined).await
 }
 
-/// What `factoryEdit(spaceId, target, markdown, why)` answers: the part with its new text, after
-/// the whole new Markdown was written as anchored edits with its change record.
+/// What `factoryEdit(spaceId, target, markdown, why, { baseVersion })` answers: the part with its
+/// new text, after the whole new Markdown was written as anchored edits with its change record.
+/// With `base`, a part at another version, or with no text, is not written: it rejects with
+/// `factory-version-moved`, the code `factory_version_moved` and the `currentVersion`, `null` for
+/// a part with no text (NXS-693).
 pub async fn factory_edit(
     engine: &mut Engine,
     space: SpaceId,
     target: &str,
     markdown: &str,
     why: &str,
-) -> Result<FactoryPart, Failure> {
+    base: Option<&str>,
+) -> Result<FactoryPart, Rejection> {
     engine.read_space(space).await.map_err(|e| failure(&e))?;
     let changed = engine
         .factory_edit(FactoryEdit {
@@ -285,16 +289,29 @@ pub async fn factory_edit(
             markdown: markdown.to_owned(),
             why: why.to_owned(),
             ticket: None,
+            base_version: base.map(str::to_owned),
         })
         .await
-        .map_err(|e| refused(&e))?;
-    factory_part(engine, space, &changed.target, None)
+        .map_err(|e| match &e {
+            Error::FactoryProposal(FactoryProposalError::VersionMoved { current, .. }) => {
+                Rejection {
+                    current_version: Some(Box::new(current.clone())),
+                    ..Rejection::from(Failure {
+                        kind: "factory-version-moved",
+                        message: e.to_string(),
+                        code: Some("factory_version_moved"),
+                    })
+                }
+            }
+            _ => Rejection::from(refused(&e)),
+        })?;
+    Ok(factory_part(engine, space, &changed.target, None)
         .await?
         .ok_or_else(|| Failure {
             kind: "other",
             message: format!("{} was written but cannot be read back", changed.target),
             code: None,
-        })
+        })?)
 }
 
 /// What `factoryInstall(spaceId)` answers: each shipped part with the state the install found it

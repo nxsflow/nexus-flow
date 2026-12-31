@@ -103,6 +103,7 @@ impl TwoDevices {
                 markdown: markdown.to_owned(),
                 why: "Our lanes.".to_owned(),
                 ticket: None,
+                base_version: None,
             },
         ))
         .unwrap();

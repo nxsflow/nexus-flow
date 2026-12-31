@@ -66,6 +66,11 @@ pub struct EditArgs {
     /// The ticket it serves, by key or object id.
     #[arg(long, value_name = "key")]
     ticket: Option<String>,
+    /// The version the text was written against, as `nxs factory show` prints it: when the target
+    /// is at another version now, nothing is written and the edit fails with
+    /// factory_version_moved. An edit made on another device and not synced yet goes unseen.
+    #[arg(long, value_name = "version")]
+    base: Option<String>,
 }
 
 /// What `nxs factory edit` prints: the target and its versions before and after.
@@ -184,6 +189,7 @@ pub fn edit(
         markdown,
         why: args.why,
         ticket: args.ticket,
+        base_version: args.base,
     }))?;
     Ok(changed.into())
 }

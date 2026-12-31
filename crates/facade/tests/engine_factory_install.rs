@@ -180,6 +180,7 @@ fn edit(engine: &Engine, target: &str, markdown: &str) {
         markdown: markdown.to_owned(),
         why: "Ours.".to_owned(),
         ticket: None,
+        base_version: None,
     }))
     .unwrap();
 }

@@ -104,6 +104,7 @@ fn edit(opened: &Opened, target: &str, markdown: &str) {
             markdown: markdown.to_owned(),
             why: "A person's edit.".to_owned(),
             ticket: None,
+            base_version: None,
         },
     ))
     .unwrap();
@@ -276,6 +277,7 @@ fn a_person_edits_a_rule_directly() {
                 markdown: markdown.to_owned(),
                 why: "W.".to_owned(),
                 ticket: None,
+                base_version: None,
             },
         ));
         assert_eq!(refused.unwrap_err().code(), code, "{target}");
