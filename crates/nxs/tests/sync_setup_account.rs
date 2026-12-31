@@ -83,8 +83,41 @@ fn the_setup_never_overwrites_another_account_and_says_so() {
     assert_eq!(printed["error"]["kind"], "conflict", "{printed}\n{said}");
     let msg = printed["error"]["msg"].as_str().unwrap_or_default();
     assert!(
-        msg.contains("this project uses another manufakt.io account"),
+        msg.contains("another manufakt.io account than the one this project uses"),
         "{msg}"
     );
     assert_eq!(fs::read_to_string(&file).unwrap(), named);
+}
+
+#[test]
+fn signed_in_with_another_account_the_advised_sign_out_and_sync_with_the_projects_account_set_it_up(
+) {
+    let f = Fresh::new("setup-account-advice");
+    let (out, said) = f.in_terminal(&["sync", "--json"], &enter);
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    let project = block_on(Engine::device_account_with(options(&f.base.join("data"))))
+        .unwrap()
+        .unwrap();
+    let before = f.toml();
+    // The person signs in on the second machine with another account of theirs.
+    f.fake.state.lock().unwrap().known = Known::Identity(identity());
+    let second = f.second();
+
+    let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
+
+    let printed = json(&out);
+    assert_eq!(printed["error"]["kind"], "conflict", "{printed}\n{said}");
+    let msg = printed["error"]["msg"].as_str().unwrap_or_default();
+    assert!(msg.contains("nxs sign-out, then nxs sync"), "{msg}");
+    assert_eq!(f.toml(), before);
+
+    // What the text advises: sign out, and sign in with the project's account on the page.
+    let out = second.nxs(&["sign-out", "--json"]);
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    f.fake.state.lock().unwrap().known = Known::Identity(project);
+    let (out, said) = second.in_terminal(&["sync", "--json"], &enter);
+
+    assert_eq!(out.code, 0, "{}\n{said}", stdout(&out));
+    assert_eq!(json(&out)["setup"]["joined"], "nxs", "{}", stdout(&out));
+    assert_eq!(f.toml(), before);
 }

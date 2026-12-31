@@ -93,11 +93,7 @@ pub fn find_or_create(
     };
     match block_on(write_repository_account(dir, options.clone()))? {
         RepositoryAccount::Other => {
-            return Err(CliError {
-                kind: Kind::Conflict,
-                msg: "nexus-flow.toml names another account than the one this device is in"
-                    .to_owned(),
-            })
+            return Err(super::setup::other_account(super::setup::Other::DeviceIn))
         }
         RepositoryAccount::Written | RepositoryAccount::Same | RepositoryAccount::NoAccount => {}
     }

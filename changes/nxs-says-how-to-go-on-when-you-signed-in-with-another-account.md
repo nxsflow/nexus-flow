@@ -16,4 +16,9 @@ You signed in on manufakt.io's page with an account other than the project's, fo
 The texts described the mismatch from the program's side, not the person's.
 
 ## Fix
-`nxs session request-pairing` says you signed in with another account than the project's, and tells you to choose "Sign in with another account" on manufakt.io's page and run the command again. `nxs sync` says the same, adds that in a project a teammate set up under their own account this is how it should be, and keeps the hint to replace `[sync] account` when the file should name your account. The error kinds are unchanged: `forbidden` and `conflict`.
+- **`nxs session request-pairing`, when the session's sign-in names another account:** the session keeps that sign-in, so the text says to run `nxs sign-out`, then `nxs session request-pairing` again. On manufakt.io's page, choose "Sign in with another account" and sign in with the project's account before you confirm.
+- **`nxs session request-pairing`, when only the page signed another account:** the text says to choose "Sign in with another account" on the page, then run the command again.
+- **`nxs sync`, when the sign-in named another account before the device joined one:** the text says to run `nxs sign-out`, then `nxs sync`, and sign in with the project's account on the page. It adds that in a project a teammate set up under their own account, the file rightly names theirs.
+- **`nxs sync`, when the device is already in another account:** the text promises no switch, since signing out leaves the device's account as it is. It says the file stays, that this is right in a shared project, and how to make the file name this device's account instead.
+
+The error kinds are unchanged: `forbidden` and `conflict`.

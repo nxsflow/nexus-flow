@@ -277,7 +277,7 @@ pub fn run(
     if account_identity(&host, files)? != identity {
         return Err(CliError {
             kind: Kind::Forbidden,
-            msg: "you signed in on manufakt.io with another account than the one this project uses ([sync] account in nexus-flow.toml), so this session asked nothing: it joins only the project's account. On manufakt.io's page, choose \"Sign in with another account\", sign in with the project's account, and run nxs session request-pairing again".to_owned(),
+            msg: "you signed in on manufakt.io with another account than the one this project uses ([sync] account in nexus-flow.toml), so this session asked nothing: it joins only the project's account. It keeps that sign-in, so run nxs sign-out, then nxs session request-pairing again, and on manufakt.io's page choose \"Sign in with another account\" and sign in with the project's account before you confirm".to_owned(),
         });
     }
     let mut engine = session_engine_in(checkout, &host, Some(&options))?;
