@@ -50,6 +50,9 @@ pub(crate) fn status(object: &Object) -> Result<String, GoalError> {
 pub(crate) struct Focused {
     /// The goal, as a reference into the coordination space names it.
     pub target: Target,
+    /// The repository goal it came from, when a move created it: the tickets that served that
+    /// goal serve it (RFC 0013, "Moving a goal to the coordination").
+    pub came_from: Option<Target>,
     pub key: String,
     pub title: String,
 }
@@ -62,12 +65,15 @@ pub(crate) async fn in_focus(opened: &Opened) -> Result<Option<Vec<Focused>>, Go
     let homes = space::homes(opened, GoalScope::Any);
     let mut focused = Vec::new();
     for home in &homes {
-        let goals = order::in_focus(opened, &home.id).await?;
-        focused.extend(goals.into_iter().map(|goal| Focused {
-            target: Target::new(home.id.0, goal.id),
-            key: goal.key,
-            title: goal.title,
-        }));
+        for goal in order::in_focus(opened, &home.id).await? {
+            let target = Target::new(home.id.0, goal.id);
+            focused.push(Focused {
+                target,
+                came_from: came_from(opened, target).await?,
+                key: goal.key,
+                title: goal.title,
+            });
+        }
     }
     let coordination = homes.iter().any(|h| h.kind == GoalSpace::Coordination);
     if !coordination && focused.is_empty() {
@@ -80,6 +86,14 @@ pub(crate) async fn in_focus(opened: &Opened) -> Result<Option<Vec<Focused>>, Go
 /// reference into its space.
 pub(crate) async fn named(opened: &Opened, text: &str) -> Result<Target, GoalError> {
     Ok(target(opened, text).await?.0)
+}
+
+/// The repository goal the goal `target` came from, when a move created it.
+pub(crate) async fn came_from(
+    opened: &Opened,
+    target: Target,
+) -> Result<Option<Target>, GoalError> {
+    super::links::came_from(opened, target).await
 }
 
 /// Refuses a reader that holds no copy of the coordination space: one whose focus is not known

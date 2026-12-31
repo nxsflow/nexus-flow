@@ -2,8 +2,9 @@
 //! from the local copy, in the RFC's TypeScript shape, members by tag and role. The goals of a
 //! repository space or a coordination space are that space's own, as `nxs goal list --all`
 //! orders them: the goals in focus in their order, then the others by status and when it was
-//! set. A coordination goal names its `consumer`; `contributors`, `movedTo` and `movedFrom` read
-//! `[]` and `null` until goals move and take contributors. Each goal carries RFC 0014's
+//! set. A coordination goal names its `consumer` and its `contributors`; a moved goal names the
+//! coordination goal it became in `movedTo`, and that goal the repository goal it came from in
+//! `movedFrom` (NXS-640). Each goal carries RFC 0014's
 //! `targetDate` (NXS-651).
 
 use nexus_flow_facade::{
@@ -34,8 +35,8 @@ pub struct Goal {
     /// In a coordination space, the repository it serves, by name; `None` in a repository space,
     /// and for a coordination goal added before goals named one.
     pub consumer: Option<String>,
-    /// In a coordination space, the contributing repositories by name; empty until contributors
-    /// are stored.
+    /// In a coordination space, the contributing repositories by name, in the order they were
+    /// added.
     pub contributors: Vec<String>,
     /// Where a moved goal went; `None` unless it moved.
     pub moved_to: Option<MovedTo>,
@@ -134,9 +135,15 @@ fn goal_of(g: Stored, members: &[Member]) -> Goal {
         status_comment: g.status_comment,
         owner: g.owner.map(|owner| author(&owner, members)),
         consumer: g.consumer,
-        contributors: Vec::new(),
-        moved_to: None,
-        moved_from: None,
+        contributors: g.contributors,
+        moved_to: g.moved_to.map(|to| MovedTo {
+            key: to.key,
+            title: to.title,
+        }),
+        moved_from: g.moved_from.map(|from| MovedFrom {
+            repository: from.repository,
+            key: from.key,
+        }),
         conflict: g.conflict.unwrap_or(false),
     }
 }

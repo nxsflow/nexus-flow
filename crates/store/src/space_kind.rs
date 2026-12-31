@@ -4,7 +4,7 @@
 //! into a space of a kind the table does not name for it. The module RFCs say which kind each
 //! collection belongs in: tickets, decisions, status notes, the move's runs and records and GENESIS in
 //! the repository space (RFC 0002, RFC 0003, RFC 0007, RFC 0008, RFC 0004), goals in the repository
-//! space and the coordination space (RFC 0005, RFC 0013 "Goals"), requests, the board and the
+//! space and the coordination space (RFC 0005, RFC 0013 "Goals"), a goal's contributors, requests, the board and the
 //! default coordination's record in the coordination space (RFC 0005, RFC 0009, RFC 0014), and
 //! in an ad-hoc space only copies of requests and `spaceMember` records (RFC 0009, "Members and
 //! roles"). `spaceMember`, the frame's own, goes into each space nexus-flow uses, the ad-hoc space
@@ -89,6 +89,7 @@ pub const KINDS: &[(&str, &[SpaceKind])] = &[
         "goalsGoal",
         &[SpaceKind::Repository, SpaceKind::Coordination],
     ),
+    ("goalsContributor", &[SpaceKind::Coordination]),
     ("requestsRepository", &[SpaceKind::Coordination]),
     (
         "requestsRequest",

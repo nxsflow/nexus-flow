@@ -36,7 +36,7 @@ use crate::tickets::{self, keys, TicketError, TicketQuery};
 
 /// The statuses a list gives without a filter, and those `all` adds.
 const SHOWN: [GoalStatus; 3] = [GoalStatus::Focus, GoalStatus::Proposed, GoalStatus::Later];
-const CLOSED: [GoalStatus; 2] = [GoalStatus::Reached, GoalStatus::Dropped];
+const CLOSED: [GoalStatus; 3] = [GoalStatus::Reached, GoalStatus::Dropped, GoalStatus::Moved];
 
 /// The goals of the spaces of `opened` that `filter` names, in the module's order. Without a
 /// space that holds goals, the coordination space's refusal, as before repository goals.
@@ -90,7 +90,7 @@ async fn list_in(
     let consumers = consumers(opened, home).await?;
     let mut goals = Vec::new();
     for (object, key) in objects.iter().zip(shown) {
-        let mut goal = goal_in(object, home, &consumers)?;
+        let mut goal = goal_in(opened, object, home, &consumers).await?;
         if !wanted.contains(&goal.status) {
             continue;
         }
@@ -163,12 +163,23 @@ pub async fn show(opened: &Opened, text: &str, scope: GoalScope) -> Result<GoalD
     })
 }
 
-/// The tickets of this repository that serve the goal `target`.
+/// The tickets of this repository that serve the goal `target`, those that served the repository
+/// goal it came from included, each once.
 pub(super) async fn serving(
     opened: &Opened,
     target: Target,
 ) -> Result<Vec<nocentraldb::ObjectId>, GoalError> {
-    tickets::serving(opened, target).await.map_err(from_ticket)
+    let mut found = tickets::serving(opened, target)
+        .await
+        .map_err(from_ticket)?;
+    if let Some(from) = super::links::came_from(opened, target).await? {
+        for ticket in tickets::serving(opened, from).await.map_err(from_ticket)? {
+            if !found.contains(&ticket) {
+                found.push(ticket);
+            }
+        }
+    }
+    Ok(found)
 }
 
 pub(super) fn count(n: usize) -> u32 {
@@ -195,6 +206,7 @@ fn by_place(a: &Goal, b: &Goal) -> Ordering {
         GoalStatus::Later => 2,
         GoalStatus::Reached => 3,
         GoalStatus::Dropped => 4,
+        GoalStatus::Moved => 5,
     };
     tier(a)
         .cmp(&tier(b))

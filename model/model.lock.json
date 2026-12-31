@@ -503,6 +503,36 @@
       },
       "since": 16
     },
+    "goalsContributor": {
+      "fields": {
+        "addedAt": { "rule": 1, "since": 25, "type": "ncdb/string" },
+        "addedBy": { "rule": 1, "since": 25, "type": "ncdb/string" },
+        "goal": {
+          "rule": 1,
+          "since": 25,
+          "targets": ["goalsGoal"],
+          "type": "ncdb/link"
+        },
+        "repository": {
+          "rule": 1,
+          "since": 25,
+          "targets": ["requestsRepository"],
+          "type": "ncdb/link"
+        }
+      },
+      "indexes": {
+        "byGoal": {
+          "equal": 1,
+          "fields": [
+            { "direction": "asc", "field": "goal" },
+            { "direction": "asc", "field": "addedAt" }
+          ],
+          "scope": "space",
+          "since": 25
+        }
+      },
+      "since": 25
+    },
     "goalsGoal": {
       "fields": {
         "consumer": {
@@ -515,11 +545,30 @@
         "createdBy": { "rule": 1, "since": 4, "type": "ncdb/string" },
         "description": { "rule": 1, "since": 4, "type": "ncdb/string" },
         "key": { "rule": 1, "since": 4, "type": "ncdb/string" },
+        "movedFrom": {
+          "rule": 1,
+          "since": 25,
+          "targets": ["goalsGoal"],
+          "type": "ncdb/ref"
+        },
+        "movedTo": {
+          "rule": 1,
+          "since": 25,
+          "targets": ["goalsGoal"],
+          "type": "ncdb/ref"
+        },
         "owner": { "rule": 1, "since": 4, "type": "ncdb/string" },
         "rank": { "rule": 1, "since": 4, "type": "ncdb/string" },
         "reachedWhen": { "rule": 1, "since": 4, "type": "ncdb/string" },
         "status": {
-          "options": ["proposed", "focus", "later", "reached", "dropped"],
+          "options": [
+            "proposed",
+            "focus",
+            "later",
+            "reached",
+            "dropped",
+            "moved"
+          ],
           "rule": 1,
           "since": 4,
           "type": "ncdb/choice"
@@ -1481,9 +1530,9 @@
   },
   "format": 1,
   "model": {
-    "hash": "sha256:a35e2b70c3cededae4985fdf11a2110e2cb486a9057182827829714fc5d1e9b8",
+    "hash": "sha256:4b55bac034964fecd6cd4d9f639701029b29d69734e77c2cbc4db140b546ba22",
     "id": "e8a10b62deb8f08993d64c9e60053a9f",
-    "version": 24
+    "version": 25
   },
   "plugins": {}
 }

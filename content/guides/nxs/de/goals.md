@@ -275,3 +275,51 @@ $ nxs goal show ka.1 --coordination --md
 
 Eine Anfrage an ein anderes Repository der Gruppe kann einem Ziel der Gruppe dienen, nie einem
 eigenen Ziel eines Repositorys.
+
+## Ein Ziel in die Gruppe verschieben
+
+Ein Ziel, das in einem Repository beginnt, braucht manchmal weitere. `nxs goal move` verschiebt es
+in den Coordination-Space: Es legt das Ziel dort mit demselben Titel, derselben Beschreibung,
+demselben "erreicht, wenn", Status und Rang an, für das Repository, das `--consumer` nennt, und
+setzt das Ziel des Repositorys auf `moved`. Ein Ziel im Fokus kommt unter den Zielen der Gruppe im
+Fokus als letztes an, und eine Person kann es danach in der Reihenfolge verschieben:
+
+```console
+$ nxs goal move ka.3 --consumer shop --md
+# ka.2 · Offer gift cards
+
+- Status: focus, position 2
+- Space: coordination
+- Consumer: shop
+- Moved from: shop ka.3
+...
+$ nxs goal list --md
+| space | position | key | title | status | status since | tickets |
+| --- | --- | --- | --- | --- | --- | --- |
+| repository | 1 | ka.2 | Cut the checkout to one page | focus | [..] | 0 |
+| coordination | 1 | ka.1 | One sign-in for every shop | focus | [..] | 0 |
+| coordination | 2 | ka.2 | Offer gift cards | focus | [..] | 0 |
+```
+
+
+Die Tickets, die dem Ziel des Repositorys dienten, dienen nun dem der Gruppe, ohne dass sie
+geändert werden: `nxs goal show` listet sie unter dem Ziel der Gruppe, und `nxs ticket next` ordnet
+sie danach. `nxs goal list --all` zeigt auch das verschobene Ziel, mit dem Status `moved`. Ein Ziel
+wird nur in eine Richtung verschoben: Ein Ziel der Gruppe kehrt nie in ein Repository zurück und
+bleibt in der Gruppe, auch wenn sich ein Repository als genug erweist.
+
+`--contributor <repository>`, bei `nxs goal move` oder `nxs goal add --coordination`, nennt ein
+Repository, das wahrscheinlich zu einem Ziel der Gruppe beiträgt; für mehrere wiederholt man es.
+`nxs goal contributor add` fügt später eines hinzu, und keines wird entfernt. Es sucht das Ziel
+zuerst im Coordination-Space, also ist `ka.1` hier das Ziel der Gruppe:
+
+```console
+$ nxs goal contributor add ka.1 shop --md
+# ka.1 · One sign-in for every shop
+
+- Status: focus, position 1
+- Space: coordination
+- Consumer: shop
+- Contributors: shop
+...
+```

@@ -2,7 +2,7 @@
 //! this RFC brings"; RFC 0013, "Goals"), through the seam's `Engine::goals`: the repository
 //! space's goals, then the coordination space's, each with `space`; `--coordination` gives the
 //! coordination's only. In each space the goals in focus come in their order, then the proposed
-//! and later ones; `--all` adds the reached and dropped ones, and `--status` gives the goals of
+//! and later ones; `--all` adds the reached, dropped and moved ones, and `--status` gives the goals of
 //! the statuses it names. Each goal prints the keys RFC 0005 lists, with `tickets` as a number.
 
 use std::path::Path;
@@ -13,6 +13,7 @@ use nexus_flow_facade::{
 };
 use serde::Serialize;
 
+use super::record::{MovedFrom, MovedTo};
 use crate::block_on::block_on;
 use crate::error::CliError;
 use crate::output::Render;
@@ -24,7 +25,7 @@ pub struct ListArgs {
     /// default.
     #[arg(long, value_name = "status", value_parser = status)]
     status: Vec<GoalStatus>,
-    /// Add the goals that are reached or dropped.
+    /// Add the goals that are reached, dropped or moved.
     #[arg(long)]
     all: bool,
     /// Only the goals of the coordination space.
@@ -44,6 +45,9 @@ pub struct Row {
     title: String,
     space: &'static str,
     consumer: Option<String>,
+    contributors: Vec<String>,
+    moved_to: Option<MovedTo>,
+    moved_from: Option<MovedFrom>,
     reached_when: Option<String>,
     target_date: Option<String>,
     status: &'static str,
@@ -66,6 +70,9 @@ impl From<Goal> for Row {
             title: goal.title,
             space: goal.space.as_str(),
             consumer: goal.consumer,
+            contributors: goal.contributors,
+            moved_to: goal.moved_to.map(MovedTo::from),
+            moved_from: goal.moved_from.map(MovedFrom::from),
             reached_when: goal.reached_when,
             target_date: goal.target_date,
             status: goal.status.as_str(),

@@ -23,6 +23,7 @@ pub mod device_join;
 pub mod factory;
 pub mod genesis_text;
 mod git;
+pub mod goal_move_guard;
 pub mod goals;
 pub mod id;
 mod member_delete;

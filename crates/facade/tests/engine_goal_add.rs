@@ -137,6 +137,7 @@ fn a_device_adds_a_goal_later_with_every_field_it_was_given() {
             owner: Some(format!("member:{me}")),
             focus: None,
             target_date: None,
+            contributors: Vec::new(),
         })
         .unwrap();
 
