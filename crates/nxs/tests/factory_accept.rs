@@ -101,6 +101,30 @@ fn edit_writes_a_person_s_text_with_its_change() {
     let history = json(&repo.nxs(&["factory", "history", "config", "--json"]));
     assert_eq!(history["changes"][0]["why"], "Clearer.");
 
+    // Against the version before the edit, nothing is written (NXS-693).
+    let before = changed["previous"].as_str().unwrap();
+    let version = changed["version"].as_str().unwrap();
+    repo.write("stale.md", "# Config\n\nOne.\n\nTres.\n");
+    let stale = repo.nxs(&[
+        "factory", "edit", "config", "--file", "stale.md", "--why", "Late.", "--base", before,
+        "--json",
+    ]);
+    assert_ne!(stale.code, 0);
+    let refused = json(&stale);
+    assert_eq!(refused["error"]["kind"], "factory_version_moved");
+    assert!(
+        refused["error"]["msg"].as_str().unwrap().contains(version),
+        "{refused}"
+    );
+    assert_eq!(repo.markdown(), "# Config\n\nOne.\n\nDos.\n");
+    let current = repo.nxs(&[
+        "factory", "edit", "config", "--file", "stale.md", "--why", "Now.", "--base", version,
+        "--json",
+    ]);
+    assert_eq!(current.code, 0, "{}", stdout(&current));
+    assert_eq!(repo.markdown(), "# Config\n\nOne.\n\nTres.\n");
+    repo.write("edited.md", "# Config\n\nOne.\n\nDos.\n");
+
     let md = repo.nxs(&[
         "factory",
         "edit",

@@ -48,6 +48,10 @@ pub struct Edit {
     pub why: String,
     /// The ticket it serves, by key or object id.
     pub ticket: Option<String>,
+    /// The version the text was written against, as a change's `version`: when the target is at
+    /// another version, or has no text, the edit writes nothing and is
+    /// [`ProposalError::VersionMoved`] (NXS-693). `None` writes over whatever stands.
+    pub base_version: Option<String>,
 }
 
 /// What a change wrote.
@@ -156,7 +160,6 @@ pub async fn edit(opened: &Opened, edit: Edit) -> Result<Changed, ProposalError>
     let (_, kind) = proposal::me(space).await?;
     needs_a_person(kind)?;
     let factory = read::factory(opened).await?;
-    let current = text::find(opened, &factory, &target).await?;
     let ticket = match &edit.ticket {
         Some(text) => Some(Reference::new(
             repository.0,
@@ -164,6 +167,21 @@ pub async fn edit(opened: &Opened, edit: Edit) -> Result<Changed, ProposalError>
         )),
         None => None,
     };
+    // The version is read last, right before the write, while this handle is the database's one
+    // writer (nxs holds the database lock, NXS-668; the browser package its engine): no write of
+    // this device comes between. A change of another device the sync folds meanwhile can, as can
+    // one not synced yet; NoCentralDB has no write that checks a field first (NXS-693).
+    let current = text::find(opened, &factory, &target).await?;
+    if let Some(base) = &edit.base_version {
+        let now = current.as_ref().map(Text::version);
+        if now.as_deref() != Some(base.as_str()) {
+            return Err(ProposalError::VersionMoved {
+                target: target.to_string(),
+                base: base.clone(),
+                current: now,
+            });
+        }
+    }
     let record = Record {
         change: target.to_string(),
         source: "person",
