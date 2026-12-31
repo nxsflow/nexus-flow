@@ -36,6 +36,7 @@ use crate::members::{self, MemberError};
 use crate::memory::CaughtUpError;
 use crate::opened::Opened;
 use crate::pairing_catch_up;
+use crate::pairing_confirmed::{self, Confirmation};
 use crate::sync::{self, SyncError};
 
 /// How long the list waits, once the sync has caught up, for the requests the relay sends when
@@ -88,6 +89,9 @@ pub struct Answered {
     /// The spaces the accept added a session to, in order; empty for a device, which NoCentralDB
     /// adds to the spaces where this device is an admin, and for a request declined.
     pub spaces: Vec<SpaceId>,
+    /// What of the accept's changes the relay had not confirmed when it returned (NXS-686);
+    /// nothing for a request declined.
+    pub confirmation: Confirmation,
 }
 
 /// The nexus-flow role of a session that asks to be paired through the relay: pm, which certifies
@@ -185,6 +189,7 @@ impl PairingRequest {
             kind: self.kind(),
             state,
             spaces,
+            confirmation: Confirmation::default(),
         }
     }
 }
@@ -365,19 +370,32 @@ impl PairingRequests<'_> {
             let before = members::paired::before(self.opened).await?;
             request.answering.accept(words).await?;
             members::paired::write(self.opened, &before, member).await?;
-            return Ok(request.answered(AnswerState::Paired, Vec::new()));
+            return Ok(self
+                .confirmed(request.answered(AnswerState::Paired, Vec::new()))
+                .await);
         }
         let prepared = request.prepared(self.opened).await?;
         let Some(prepared) = prepared.as_ref() else {
             request.answering.accept(words).await?;
-            return Ok(request.answered(AnswerState::Paired, Vec::new()));
+            return Ok(self
+                .confirmed(request.answered(AnswerState::Paired, Vec::new()))
+                .await);
         };
         let added = request
             .answering
             .accept_into(words, &prepared.spaces())
             .await?;
         prepared.record(self.opened, member, None).await?;
-        Ok(request.answered(AnswerState::Paired, added))
+        Ok(self
+            .confirmed(request.answered(AnswerState::Paired, added))
+            .await)
+    }
+
+    /// `answered`, once the relay confirmed what the accept wrote, or the wait for it ended
+    /// ([`pairing_confirmed`]).
+    async fn confirmed(&self, mut answered: Answered) -> Answered {
+        answered.confirmation = pairing_confirmed::after_pairing(self.opened).await;
+        answered
     }
 
     /// Prepares the spaces a pm session's `request` is accepted into, before it is challenged, so

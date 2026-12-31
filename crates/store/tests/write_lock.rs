@@ -124,6 +124,29 @@ impl TwoDevices {
         devices
     }
 
+    /// The two devices of [`FIXTURE`], their data and the repository copied into a scratch
+    /// directory, syncing through a new test relay.
+    fn from_fixture(test: &str) -> TwoDevices {
+        let base = scratch(test);
+        copy_dir(Path::new(FIXTURE), &base);
+        let repo = base.join("repo");
+        let first = data_dir(&base.join("first"));
+        let second = data_dir(&base.join("second"));
+        let relay = TestRelay::start(Options::new().allow_identity(&identity(&first))).unwrap();
+        for data in [&first, &second] {
+            sync::set_relay(data, &relay.url().parse().unwrap()).unwrap();
+        }
+        let space = space_of(&repo);
+        TwoDevices {
+            base,
+            repo,
+            first,
+            second,
+            space,
+            relay,
+        }
+    }
+
     fn open(&self, data: &DataDir) -> Opened {
         block_on(opened::repository(&self.repo, data, keys(data))).unwrap()
     }
@@ -181,6 +204,32 @@ impl TwoDevices {
     }
 }
 
+/// Two devices of one member whose space holds two changes under one sequence of the first
+/// device: the control case's entries, written once by two processes with NoCentralDB
+/// 0.7.0-beta.4, which numbered a change without reading what another process had committed
+/// (NOC-1080). 0.7.0-beta.5 no longer writes such entries, and databases that hold them exist.
+/// It holds the repository's `nexus-flow.toml` and both devices' data directories, each database
+/// with its keys in a file beside it, generated for the fixture and belonging to no one; the
+/// relay it synced through is gone, and [`TwoDevices::from_fixture`] starts a new one.
+/// [`writes_the_two_entries_fixture`] made it, run once while the pin was 0.7.0-beta.4 (NXS-681):
+/// `NXS_FIXTURE_OUT=<folder> cargo test -p nexus-flow-store --features test-support --test
+/// write_lock -- --ignored --exact writes_the_two_entries_fixture`, then the folder's `repo`,
+/// `first` and `second` without their `*.lock` files.
+const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/two-entries");
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 /// What a child process printed and how it ended.
 struct Ended {
     success: bool,
@@ -235,7 +284,7 @@ fn until_waiting(child: &Child) {
 #[test]
 fn every_case() {
     write_lock::enable(Duration::from_secs(30), |_| {});
-    without_the_lock_two_processes_in_the_interleaved_order_equivocate();
+    without_the_lock_two_processes_of_beta_5_in_the_interleaved_order_count_no_equivocation();
     beside_two_entries_a_grant_and_a_removal_take_effect_on_both_devices();
     a_process_that_holds_the_lock_opens_the_database_again_without_waiting();
     an_open_for_reading_refuses_a_write();
@@ -246,9 +295,13 @@ fn every_case() {
     a_handle_that_stays_open_keeps_syncing_after_another_handle_creates_a_space();
 }
 
-/// The control: B takes no lock, so it writes while A is open, and A then writes as if B had not.
-/// Off the relay, A cannot learn B's change before it writes, so they collide every time.
-fn without_the_lock_two_processes_in_the_interleaved_order_equivocate() {
+/// Without the lock, B writes while A is open, and then A writes. Up to NoCentralDB 0.7.0-beta.4, A
+/// numbered its change as if B had not written, and off the relay they collided every time
+/// (NXS-675); since 0.7.0-beta.5 a write reads what another process committed first (NOC-1080), so
+/// they count none. This case shows that NoCentralDB keeps that up: the lock stays for a process
+/// of an older version beside, and [`a_second_process_waits_for_the_first_and_then_fails_with_busy`]
+/// proves the lock by itself.
+fn without_the_lock_two_processes_of_beta_5_in_the_interleaved_order_count_no_equivocation() {
     let devices = TwoDevices::new("lock-off");
     devices.off_the_relay();
     let a = devices.open(&devices.first);
@@ -258,9 +311,9 @@ fn without_the_lock_two_processes_in_the_interleaved_order_equivocate() {
     drop(a);
     write_lock::stop_writing();
     assert_eq!(
-        devices.second_sees().len(),
-        2,
-        "two changes under one sequence"
+        devices.second_sees(),
+        Vec::new(),
+        "NoCentralDB numbered a change without reading another process's (NOC-1080)"
     );
     devices.cleanup();
     reset_to_writing();
@@ -279,6 +332,11 @@ fn a_second_process_waits_for_the_first_and_then_fails_with_busy() {
     assert!(started.elapsed() < Duration::from_secs(20));
     drop(a);
     write_lock::stop_writing();
+    assert_eq!(
+        titles(&devices),
+        Vec::<String>::new(),
+        "B wrote nothing while it waited"
+    );
     let b = ended(devices.child("busy: B again", Duration::from_secs(5)));
     assert!(b.success, "{}{}", b.stdout, b.stderr);
     assert!(
@@ -351,6 +409,13 @@ fn a_handle_that_stays_open_writes_on_a_fresh_handle_and_counts_no_equivocation(
     assert_eq!(devices.second_sees(), Vec::new());
     devices.cleanup();
     reset_to_writing();
+}
+
+/// The titles of the tickets the first device's database holds.
+fn titles(devices: &TwoDevices) -> Vec<String> {
+    let opened = devices.open(&devices.first);
+    let listed = block_on(tickets::list(&opened, tickets::TicketQuery::default())).unwrap();
+    listed.items.into_iter().map(|t| t.title).collect()
 }
 
 /// Back to a process that writes, for the next case.
@@ -452,19 +517,11 @@ fn an_open_for_reading_refuses_a_write() {
     reset_to_writing();
 }
 
-/// The member's rights beside the two entries the control case leaves: after them, the first device
-/// grants the role `pm` to a third member, a session, and the second device removes it again; each
-/// takes effect on both devices.
+/// The member's rights beside two entries an older NoCentralDB wrote ([`FIXTURE`]): after them,
+/// the first device grants the role `pm` to a third member, a session, and the second device
+/// removes it again; each takes effect on both devices.
 fn beside_two_entries_a_grant_and_a_removal_take_effect_on_both_devices() {
-    let devices = TwoDevices::new("lock-rights");
-    fs::create_dir_all(devices.repo.join("factory/roles")).unwrap();
-    fs::write(devices.repo.join("factory/roles/pm.md"), "# Role: pm\n").unwrap();
-    devices.off_the_relay();
-    let a = devices.open(&devices.first);
-    let b = ended(devices.child_with("rights: B", "off"));
-    assert!(b.success, "{}{}", b.stdout, b.stderr);
-    create(&a, "rights: A");
-    drop(a);
+    let devices = TwoDevices::from_fixture("lock-rights");
     assert_eq!(
         devices.second_sees().len(),
         2,
@@ -519,4 +576,33 @@ fn beside_two_entries_a_grant_and_a_removal_take_effect_on_both_devices() {
     );
     devices.cleanup();
     reset_to_writing();
+}
+
+/// Writes [`FIXTURE`] into `NXS_FIXTURE_OUT`: the control case's two entries, as NoCentralDB
+/// 0.7.0-beta.4 wrote them. On a later pin it fails, since two processes no longer collide.
+#[test]
+#[ignore = "writes the fixture, on NoCentralDB 0.7.0-beta.4"]
+fn writes_the_two_entries_fixture() {
+    let Some(out) = std::env::var_os("NXS_FIXTURE_OUT") else {
+        return;
+    };
+    write_lock::enable(Duration::from_secs(30), |_| {});
+    let devices = TwoDevices::new("fixture");
+    fs::create_dir_all(devices.repo.join("factory/roles")).unwrap();
+    fs::write(devices.repo.join("factory/roles/pm.md"), "# Role: pm\n").unwrap();
+    devices.off_the_relay();
+    let a = devices.open(&devices.first);
+    let b = ended(devices.child_with("rights: B", "off"));
+    assert!(b.success, "{}{}", b.stdout, b.stderr);
+    create(&a, "rights: A");
+    drop(a);
+    write_lock::stop_writing();
+    assert_eq!(
+        devices.second_sees().len(),
+        2,
+        "two changes under one sequence"
+    );
+    assert_eq!(equivocations(&devices.first, &devices.space).len(), 2);
+    copy_dir(&devices.base, Path::new(&out));
+    devices.cleanup();
 }

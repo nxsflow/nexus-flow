@@ -806,6 +806,25 @@ pub fn rejection(error: &Error) -> Rejection {
     }
 }
 
+/// What `invitationFingerprint(invitation)` gives (NXS-685): the fingerprint of a scanned
+/// invitation as twelve blocks of five digits and as its 32 words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScannedFingerprint {
+    pub fingerprint: String,
+    pub words: Vec<String>,
+}
+
+/// The fingerprint of the scanned invitation `text`, as the device that shows it gives it in
+/// `engine.invitation()`. It needs no database; a text that is no invitation is `invalid`.
+pub fn invitation_fingerprint(text: &str) -> Result<ScannedFingerprint, Failure> {
+    let read = nexus_flow_facade::invitation_fingerprint(text)
+        .map_err(|e| failure(&nexus_flow_facade::Error::RelayPairing(e)))?;
+    Ok(ScannedFingerprint {
+        fingerprint: read.fingerprint,
+        words: read.words,
+    })
+}
+
 /// The words `fingerprintWordsMatch` takes (NXS-540): a list of `{ position, word }`, each
 /// position a whole number counted from 1, in the order given. Anything else is `invalid`; how
 /// many words and which positions are allowed the database checks itself.
