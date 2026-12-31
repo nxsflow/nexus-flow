@@ -17,9 +17,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{block_on, data_dir, keys, scratch};
+use nexus_flow_store::config::Config;
 use nexus_flow_store::data_dir::DataDir;
 use nexus_flow_store::device::DeviceSettings;
+use nexus_flow_store::factory::record;
+use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::opened;
+use nexus_flow_store::repo_root::RepoRoot;
 use nexus_flow_store::space::{init, SyncMode};
 use nexus_flow_store::sync::{self, SyncError};
 
@@ -193,11 +197,21 @@ fn sync_that_times_out_lists_what_is_still_behind() {
         other => panic!("expected a timeout, got {other:?}"),
     };
     assert!(behind.unconfirmed > 0);
-    assert_eq!(behind.spaces.len(), 1);
-    assert!(!behind.spaces[0].initial_sync_complete);
+    // The repository space and the factory space it names, which no relay has seen either
+    // (NXS-692).
+    let opened = block_on(opened::repository(&base.join("repo"), &data, keys(&data))).unwrap();
+    let root = RepoRoot::find(&base.join("repo")).unwrap();
+    let repository: SpaceId = Config::read(&root).unwrap().repository.parse().unwrap();
+    let factory = block_on(record::read(&opened)).unwrap().unwrap();
+    drop(opened);
+    let spaces: Vec<_> = behind.spaces.iter().map(|s| s.space).collect();
+    assert_eq!(spaces, vec![repository, factory]);
+    assert!(behind.spaces.iter().all(|s| !s.initial_sync_complete));
     let text = behind.to_string();
     assert!(text.contains("unconfirmed"), "{text}");
-    assert!(text.contains(&behind.spaces[0].space.to_string()), "{text}");
+    for space in spaces {
+        assert!(text.contains(&space.to_string()), "{text}");
+    }
     assert_eq!(DeviceSettings::read(&data).unwrap().synced_at, None);
     fs::remove_dir_all(&base).unwrap();
 }

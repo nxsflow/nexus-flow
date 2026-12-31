@@ -520,6 +520,13 @@ pub enum ProposalError {
     /// The proposal and a change since its base both change these blocks of the text as it
     /// stands, each named by its first line; or the text it was written against is gone.
     Conflict { key: String, blocks: Vec<String> },
+    /// An edit named the version it was written against, and the target is at another one now:
+    /// `current`, `None` while the target has no text (NXS-693). Nothing was written.
+    VersionMoved {
+        target: String,
+        base: String,
+        current: Option<String>,
+    },
     /// The text holds HTML, which no factory text may hold (NOC-588); `line` is the first line
     /// that holds it, counted from 1.
     HasHtml { target: String, line: usize },
@@ -558,6 +565,7 @@ impl ProposalError {
             ProposalError::NotTheProposer { .. } => "not_the_proposer",
             ProposalError::NeedsAPerson { .. } => "factory_change_needs_a_person",
             ProposalError::Conflict { .. } => "conflict",
+            ProposalError::VersionMoved { .. } => "factory_version_moved",
             ProposalError::RoleRetired { .. } => "role_retired",
             ProposalError::ImportRefused { .. } => "factory_import_refused",
             ProposalError::ImportNeedsACheckout => "factory_import_needs_a_checkout",
@@ -597,6 +605,22 @@ impl fmt::Display for ProposalError {
                     MemberKind::SubAgent => "a role session",
                 }
             ),
+            ProposalError::VersionMoved {
+                target,
+                base,
+                current,
+            } => match current {
+                Some(current) => write!(
+                    f,
+                    "{target} is at version {current} now, not at {base}, which the edit was \
+                     written against; nothing was written: edit the text as it stands"
+                ),
+                None => write!(
+                    f,
+                    "{target} has no text yet, not version {base}, which the edit was written \
+                     against; nothing was written"
+                ),
+            },
             ProposalError::Conflict { key, blocks } => write!(
                 f,
                 "the proposal {key} and a change since it was written both change {}; nothing \

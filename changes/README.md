@@ -54,9 +54,14 @@ The frontmatter:
   such as `[NXS-357]` or `[NXS-357, NXS-359]`. Older fragments name `NEX-<n>` tickets or nxf ids;
   they keep them as written.
 - **`introduced`** (required for a `fix`, forbidden for every other type): whether a release
-  carried the bug. `cycle` when no release carried it (it came and went in the current cycle), or
-  the newest released version that shipped it, such as `0.224.0`. The release notes need exactly
-  that: a fix is news to a reader of the previous release only if that release had the bug.
+  carried the bug. `cycle` when no release carried it (it came and went in the current cycle).
+  Otherwise the newest beta or stable that had the bug, such as `0.703.0-beta.2` or `0.224.0`;
+  an alpha, such as `0.704.0-alpha.2`, only when no beta or stable had it. The release notes read
+  it to tell whom the fix is news to: a beta's notes list every fix whose `introduced` names a
+  release, a stable's only those whose `introduced` names a stable, or any version of a line no
+  newer than the previous stable (`cargo xtask draft-notes`). A fix that names an alpha of the
+  current line although a beta of the previous line had the bug drops out of the stable's notes,
+  while every reader of the previous stable had it.
 - **`facade`** (see below): `none`, `changed` or `breaking`.
 
 No other key is accepted.

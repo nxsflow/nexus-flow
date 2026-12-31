@@ -1,7 +1,7 @@
 ---
 type: fix
 tickets: [NXS-681]
-introduced: 0.704.0-alpha.2
+introduced: 0.703.0-beta.2
 facade: none
 ---
 nexus-flow now builds on NoCentralDB 0.7.0-beta.5, and the `no_key_store` error on macOS names what the keychain failed at and its status number.
