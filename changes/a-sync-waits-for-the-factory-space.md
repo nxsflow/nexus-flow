@@ -2,6 +2,7 @@
 type: fix
 tickets: [NXS-692]
 introduced: 0.703.0-beta.1
+facade: none
 ---
 `nxs sync` on a device returns only once it holds the factory space of its repository, so the
 `nxs factory` command after it no longer fails with `factory_space_not_held`.
