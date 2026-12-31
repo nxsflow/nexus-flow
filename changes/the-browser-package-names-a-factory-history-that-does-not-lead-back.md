@@ -1,7 +1,7 @@
 ---
 type: fix
 tickets: [NXS-693]
-introduced: 0.704.0-alpha.2
+introduced: 0.703.0-beta.1
 facade: none
 ---
 The browser package now rejects with `factory-history-broken` and its code when a version of a rule cannot be rebuilt from its changes, as `nxs` names it.
