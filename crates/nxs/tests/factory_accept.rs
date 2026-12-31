@@ -32,6 +32,15 @@ impl Repo {
         Repo { base }
     }
 
+    /// A repository `nxs init` set up with the shipped defaults and nothing else, so its history
+    /// is in the order the changes were written.
+    fn installed(test: &str) -> Repo {
+        let base = scratch(test);
+        let out = nxs(&base, &base.join("repo"), &["init"]);
+        assert_eq!(out.code, 0, "{}", stdout(&out));
+        Repo { base }
+    }
+
     fn nxs(&self, args: &[&str]) -> nxs::Outcome {
         nxs(&self.base, &self.base.join("repo"), args)
     }
@@ -138,4 +147,119 @@ fn accept_merges_a_proposal_and_refuses_a_conflict() {
         "{refused}"
     );
     assert_eq!(repo.markdown(), "# Config\n\nUno.\n\nDos.\n");
+}
+
+/// A text with a padded Markdown table, as a person's editor writes it: NoCentralDB stores and
+/// renders the table without the padding (NXS-674).
+const PADDED: &str =
+    "# Config\n\nOne.\n\n| Name   | Value |\n|--------|-------|\n| a      | 1     |\n\nTwo.\n";
+
+/// The history of `config` leads back from the text as it stands: nothing unrecorded, and every
+/// version it names is shown with `--at`, and no change has a gap.
+fn history_leads_back(repo: &Repo) {
+    let out = repo.nxs(&["factory", "history", "config", "--json"]);
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let history = json(&out);
+    assert_eq!(history["unrecorded"], false, "{history}");
+    for change in history["changes"].as_array().unwrap() {
+        assert_eq!(change["gap"], false, "{history}");
+        for version in [&change["version"], &change["previous"]] {
+            let Some(version) = version.as_str() else {
+                continue;
+            };
+            let out = repo.nxs(&["factory", "show", "config", "--at", version, "--json"]);
+            assert_eq!(out.code, 0, "{version}: {}", stdout(&out));
+            assert_eq!(json(&out)["version"], version, "{}", stdout(&out));
+        }
+    }
+}
+
+#[test]
+fn an_edit_with_a_padded_table_keeps_the_history_whole() {
+    let repo = Repo::installed("factory-edit-padded");
+    repo.write("edited.md", PADDED);
+
+    let out = repo.nxs(&[
+        "factory",
+        "edit",
+        "config",
+        "--file",
+        "edited.md",
+        "--why",
+        "A table.",
+        "--json",
+    ]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    assert_eq!(
+        json(&out)["version"],
+        json(&repo.nxs(&["factory", "show", "config", "--json"]))["version"]
+    );
+    history_leads_back(&repo);
+    repo.write("edited.md", &PADDED.replace("Two.", "Dos."));
+    let out = repo.nxs(&[
+        "factory",
+        "edit",
+        "config",
+        "--file",
+        "edited.md",
+        "--why",
+        "Again.",
+        "--json",
+    ]);
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    history_leads_back(&repo);
+}
+
+#[test]
+fn an_accepted_proposal_with_a_padded_table_keeps_the_history_whole() {
+    let repo = Repo::installed("factory-accept-padded");
+    let key = repo.propose(PADDED);
+
+    let out = repo.nxs(&["factory", "accept", &key, "--json"]);
+
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    history_leads_back(&repo);
+    let next = repo.propose(&PADDED.replace("Two.", "Dos."));
+    let out = repo.nxs(&["factory", "accept", &next, "--json"]);
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    history_leads_back(&repo);
+}
+
+#[test]
+fn a_history_an_earlier_version_broke_with_a_padded_table_still_leads_back() {
+    // 0.703.0-beta.1 and beta.2 recorded the version of the padded text, while the space holds it
+    // unpadded; the change after it starts from the unpadded text.
+    let repo = Repo::installed("factory-history-padded");
+    let setup = options(&repo.base.join("data"));
+    for (markdown, at) in [
+        (PADDED.to_owned(), "2099-01-01T10:00:00Z"),
+        (PADDED.replace("Two.", "Dos."), "2099-01-02T10:00:00Z"),
+    ] {
+        block_on(write_rule(
+            &repo.base.join("repo"),
+            &setup.data,
+            setup.keys.clone(),
+            "config",
+            &markdown,
+            at,
+        ));
+    }
+    let history = json(&repo.nxs(&["factory", "history", "config", "--json"]));
+    let changes = history["changes"].as_array().unwrap();
+    assert_ne!(changes[1]["version"], changes[0]["previous"], "{history}");
+
+    for change in changes {
+        for version in [&change["version"], &change["previous"]] {
+            let Some(version) = version.as_str() else {
+                continue;
+            };
+            let out = repo.nxs(&["factory", "show", "config", "--at", version, "--json"]);
+            assert_eq!(out.code, 0, "{version}: {}", stdout(&out));
+            assert_eq!(json(&out)["version"], version, "{}", stdout(&out));
+        }
+    }
+    let at = changes[1]["version"].as_str().unwrap();
+    let shown = json(&repo.nxs(&["factory", "show", "config", "--at", at, "--json"]));
+    assert_eq!(shown["markdown"], PADDED);
 }

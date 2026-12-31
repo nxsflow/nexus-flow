@@ -98,3 +98,21 @@ fn a_diff_that_does_not_fit_the_text_is_refused() {
         "a hunk header that is no header"
     );
 }
+
+#[test]
+fn restore_puts_a_change_s_lines_back_into_a_text_that_holds_them_in_another_form() {
+    let before = "# Config\n\nOne.\n";
+    let padded = "# Config\n\nOne.\n\n| a   | b |\n|-----|---|\n| 1   | 2 |\n";
+    let unpadded = "# Config\n\nOne.\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n";
+    let change = diff::unified(before, padded);
+
+    assert!(diff::revert(unpadded, &change).is_err());
+    assert_eq!(
+        diff::restore(unpadded, &change),
+        Ok((padded.to_owned(), before.to_owned()))
+    );
+    assert!(
+        diff::restore("# Config\n", &change).is_err(),
+        "a hunk past the text's end does not stand in it"
+    );
+}

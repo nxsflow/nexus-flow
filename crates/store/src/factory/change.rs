@@ -356,7 +356,10 @@ fn first_line(block: &str) -> &str {
 }
 
 /// Writes `markdown`, in its file form, as the text of `target` in the held factory space
-/// `factory`, over `current`, with its `factoryChange`, in one transaction.
+/// `factory`, over `current`, with its `factoryChange`, in one transaction. The change records
+/// `markdown` as the space gives it back (NXS-674): a padded table, as a person's editor writes
+/// it, is stored without its padding, and a version of the padded form would lead the history
+/// to a text the space never held.
 pub(crate) async fn write(
     opened: &Opened,
     factory: &Space,
@@ -365,6 +368,7 @@ pub(crate) async fn write(
     markdown: &str,
     record: Record,
 ) -> Result<Changed, ProposalError> {
+    let markdown = &text::rendered(target, markdown);
     let version = version::of_text(markdown);
     let previous = current.map(Text::version);
     let diff = diff::unified(current.map(|t| t.markdown.as_str()).unwrap_or(""), markdown);
