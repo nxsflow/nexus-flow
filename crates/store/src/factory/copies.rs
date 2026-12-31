@@ -212,7 +212,7 @@ fn files_differ(root: &Path, texts: &[(Target, text::Text)]) -> Vec<String> {
     let mut differ: Vec<String> = texts
         .iter()
         .filter_map(|(target, found)| {
-            let path = file_of(target);
+            let path = format!("factory/{}", target.file());
             let file = fs::read_to_string(root.join(&path)).ok();
             match file {
                 Some(file) if same_rendered(&file, &found.markdown) => None,
@@ -222,17 +222,6 @@ fn files_differ(root: &Path, texts: &[(Target, text::Text)]) -> Vec<String> {
         .collect();
     differ.sort();
     differ
-}
-
-/// The file in `factory/` that holds `target`.
-fn file_of(target: &Target) -> String {
-    match target {
-        Target::Part("factory") => "factory/FACTORY.md".to_owned(),
-        Target::Part("config") => "factory/CONFIG.md".to_owned(),
-        Target::Part(part) => format!("factory/{part}.md"),
-        Target::Genesis => "factory/GENESIS.md".to_owned(),
-        Target::Role(name) => format!("factory/roles/{name}.md"),
-    }
 }
 
 async fn check(opened: &Opened, sessions: &[(Space, String)]) -> Result<Report, ReadError> {

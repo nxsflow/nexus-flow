@@ -4,8 +4,11 @@
 //! copy, so an engine without a checkout, such as a browser's, reads the same as `nxs`. A later read of another
 //! space's factory, such as a coordination's, comes as a method of its own beside these.
 
+use std::path::Path;
+
 use nexus_flow_store::factory::change::{self, Changed, Edit};
 use nexus_flow_store::factory::copies::{self, Mode, Report};
+use nexus_flow_store::factory::export::{self, Exported};
 use nexus_flow_store::factory::prime::{self, Rules};
 use nexus_flow_store::factory::proposal::{
     self, NewProposal, Proposal, ProposalDetail, ProposalStatus,
@@ -49,6 +52,12 @@ impl Engine {
     /// while the checkout's `factory/` folder differs from the space, unless it ignores the files.
     pub async fn factory_copies(&self, mode: Mode) -> Result<Report, Error> {
         Ok(copies::copies(&self.opened, mode).await?)
+    }
+
+    /// Writes every text of the factory space into `dir` as files, where a `factory/` folder holds
+    /// them, replacing a file already there: `nxs factory export`. Never read back.
+    pub async fn factory_export(&self, dir: &Path) -> Result<Vec<Exported>, Error> {
+        Ok(export::export(&self.opened, dir).await?)
     }
 
     /// The changes of `target`, newest first, with their gaps: `nxs factory history`.
