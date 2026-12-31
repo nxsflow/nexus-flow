@@ -281,7 +281,7 @@ fn names_another_account(
 fn other_account() -> CliError {
     CliError {
         kind: Kind::Conflict,
-        msg: "nexus-flow.toml names another account than the one this device is in, so nxs left the file as it was: agent sessions of this repository join the account it names. If it should name yours, replace [sync] account with what nxs account identity prints, and commit the file".to_owned(),
+        msg: "this project uses another manufakt.io account ([sync] account in nexus-flow.toml) than the one you signed in with, so nxs left the file as it was: agent sessions of this repository join the project's account. In a project a teammate set up under their own account, that is how it should be. To use the project's account here, choose \"Sign in with another account\" on manufakt.io's page and run nxs sync again; if the file should name your account instead, replace [sync] account with what nxs account identity prints, and commit the file".to_owned(),
     }
 }
 

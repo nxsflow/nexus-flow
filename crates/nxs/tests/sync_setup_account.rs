@@ -83,7 +83,7 @@ fn the_setup_never_overwrites_another_account_and_says_so() {
     assert_eq!(printed["error"]["kind"], "conflict", "{printed}\n{said}");
     let msg = printed["error"]["msg"].as_str().unwrap_or_default();
     assert!(
-        msg.contains("nexus-flow.toml names another account"),
+        msg.contains("this project uses another manufakt.io account"),
         "{msg}"
     );
     assert_eq!(fs::read_to_string(&file).unwrap(), named);

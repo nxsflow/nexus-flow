@@ -186,6 +186,13 @@ fn a_sign_in_that_names_another_account_than_the_committed_one_is_refused_and_po
         err["msg"].as_str().unwrap().contains("nexus-flow.toml"),
         "{err}"
     );
+    assert!(
+        err["msg"]
+            .as_str()
+            .unwrap()
+            .contains("\"Sign in with another account\""),
+        "says how to go on: {err}"
+    );
     thread::sleep(Duration::from_secs(1));
     assert!(
         requests.open().is_empty(),
