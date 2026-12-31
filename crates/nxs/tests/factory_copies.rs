@@ -289,3 +289,63 @@ fn a_session_with_copies_proposes_against_its_copy_s_version() {
     let accepted = device(&space, &["factory", "accept", key]);
     assert_eq!(accepted["status"], "accepted", "{accepted}");
 }
+
+/// pm adds a coder session, as `Space::role_member` does, and returns what `nxs member add`
+/// printed, with the session.
+fn add_coder(space: &Space) -> (String, Value) {
+    let started = space.ok(None, &["session", "start"]);
+    let session = started["session"].as_str().unwrap().to_owned();
+    let invitation = started["invitation"].as_str().unwrap().to_owned();
+    let added = space.ok(
+        Some(&space.pm),
+        &["member", "add", &invitation, "--role", "coder"],
+    );
+    space.ok(Some(&space.pm), &["sync", "--timeout", "30"]);
+    space.ok(
+        Some(&session),
+        &["sync", "--relay", &space.url, "--timeout", "30"],
+    );
+    (session, added)
+}
+
+/// The targets of the copies `nxs member add` wrote, ordered bytewise.
+fn copied(added: &Value) -> Vec<String> {
+    written(&added["copies"])
+}
+
+#[test]
+fn a_session_pm_adds_gets_its_copies_while_the_checkout_holds_the_space_s_texts() {
+    let space = Space::new("factory-copies-at-add");
+    install(&space);
+    let factory = space.base.join("repo/factory");
+    fs::remove_dir_all(&factory).unwrap();
+    device(&space, &["factory", "export", factory.to_str().unwrap()]);
+
+    let (coder, added) = add_coder(&space);
+
+    assert_eq!(added["member"].as_str().map(str::len), Some(64), "{added}");
+    assert_eq!(
+        copied(&added),
+        ["config", "factory", "genesis", "role:coder"],
+        "{added}"
+    );
+    let primed = space.ok(Some(&coder), &["prime"]);
+    assert_eq!(primed["role_source"], "ad_hoc_copy", "{primed}");
+    let refreshed = space.ok(Some(&space.pm), &["factory", "copies", "--refresh"]);
+    assert_eq!(written(&refreshed), Vec::<String>::new(), "{refreshed}");
+}
+
+#[test]
+fn while_the_checkout_s_factory_files_differ_the_session_is_added_and_the_copies_refused() {
+    let space = Space::new("factory-copies-at-add-refused");
+    install(&space);
+
+    let (_, added) = add_coder(&space);
+
+    assert_eq!(added["member"].as_str().map(str::len), Some(64), "{added}");
+    let copies = &added["copies"];
+    assert_eq!(copies["error"]["kind"], "factory_files_differ", "{added}");
+    assert_eq!(copies["run"], "nxs factory copies --refresh", "{added}");
+    let listed = space.ok(Some(&space.pm), &["factory", "copies"]);
+    assert_eq!(listed["copies"], serde_json::json!([]), "{listed}");
+}

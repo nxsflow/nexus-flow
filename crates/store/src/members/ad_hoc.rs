@@ -86,6 +86,30 @@ pub(super) async fn unused(opened: &Opened) -> Result<Option<Space>, MemberError
 /// 0013, "How a role session reads its rules"). A space whose session was removed is not among
 /// them.
 pub(crate) async fn sessions(opened: &Opened) -> Result<Vec<(Space, String)>, MemberError> {
+    Ok(sessions_with_readers(opened)
+        .await?
+        .into_iter()
+        .map(|(space, role, _)| (space, role))
+        .collect())
+}
+
+/// The space and role of the session `member` among [`sessions`]; `None` when this member added
+/// no session `member` an ad-hoc space.
+pub(crate) async fn session_of(
+    opened: &Opened,
+    member: MemberId,
+) -> Result<Option<(Space, String)>, MemberError> {
+    Ok(sessions_with_readers(opened)
+        .await?
+        .into_iter()
+        .find(|(_, _, reader)| *reader == member)
+        .map(|(space, role, _)| (space, role)))
+}
+
+/// [`sessions`], each with its session's member id.
+async fn sessions_with_readers(
+    opened: &Opened,
+) -> Result<Vec<(Space, String, MemberId)>, MemberError> {
     let mut found = Vec::new();
     for space in held(opened).await? {
         let members = space.members().list().await?;
@@ -105,7 +129,8 @@ pub(crate) async fn sessions(opened: &Opened) -> Result<Vec<(Space, String)>, Me
             .await?
             .and_then(|r| r.role);
         if let Some(role) = role {
-            found.push((space, role));
+            let reader = reader.id;
+            found.push((space, role, reader));
         }
     }
     Ok(found)

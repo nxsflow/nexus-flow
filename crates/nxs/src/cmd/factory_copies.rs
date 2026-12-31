@@ -45,6 +45,7 @@ pub enum Copies {
     },
 }
 
+/// One copy of a text in one session's space.
 #[derive(Debug, Serialize)]
 pub struct Copy {
     space: String,
