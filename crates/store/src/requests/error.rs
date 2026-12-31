@@ -19,6 +19,9 @@ pub enum RequestError {
     NotInGroup { space: String },
     /// The repository asked has left the group, so it takes no new request.
     RepositoryLeft { name: String },
+    /// The repository acted for has left the group, so it no longer changes its requests: no
+    /// create, transition or comment (NXS-679).
+    ActingRepositoryLeft { name: String },
     /// The member runs as a role session, which is not a member of the coordination space and
     /// runs no request command (RFC 0009, "Members and roles"). `role` is its role record's.
     RoleSession { role: Option<String> },
@@ -61,6 +64,10 @@ impl fmt::Display for RequestError {
             RequestError::RepositoryLeft { name } => write!(
                 f,
                 "the repository {name} has left the coordination space and takes no new request"
+            ),
+            RequestError::ActingRepositoryLeft { name } => write!(
+                f,
+                "the repository {name} has left the coordination space and no longer changes its requests"
             ),
             RequestError::RoleSession { role } => write!(
                 f,

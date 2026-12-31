@@ -17,7 +17,8 @@ use std::thread::{self, Thread};
 
 use nexus_flow_browser::{request_of, request_write, requests_of, RequestQuery, RequestWrite};
 use nexus_flow_facade::{
-    init_with, DataDir, DeviceKeys, Engine, NewRequest, NewTicket, Options, SpaceId, SpaceKind,
+    init_with, DataDir, DeviceKeys, Engine, Error, NewRequest, NewTicket, Options, RequestError,
+    SpaceId, SpaceKind,
 };
 use nexus_flow_store::data_dir::Platform;
 use serde_json::{json, Value};
@@ -537,5 +538,164 @@ fn a_request_s_tickets_are_those_of_the_repository_the_call_names() {
         to_json(&asking)["tickets"],
         Value::Null,
         "the engine does not hold app's repository space, so it lists none of infra's for app"
+    );
+}
+
+/// `group` with `folder`'s repository taken out of the coordination, as `nxs space
+/// leave-coordination` does.
+fn leave(group: &Group, folder: &str) {
+    let mut engine = group.open(folder);
+    block_on(engine.coordination_leave()).unwrap();
+}
+
+#[test]
+fn a_repository_that_left_the_coordination_no_longer_changes_its_requests() {
+    let group = Group::new("request-left-asked");
+    let open = group.ask();
+    let accepted = group.ask();
+    let mut engine = group.open("app");
+    let coordination = space(&engine, SpaceKind::Coordination);
+    block_on(request_write(
+        &mut engine,
+        coordination,
+        "central-infra",
+        &accepted,
+        RequestWrite::Accept { comment: None },
+    ))
+    .unwrap();
+    drop(engine);
+    leave(&group, "infra");
+    let mut engine = group.open("app");
+    let mut refused = |request: &str, write: RequestWrite| {
+        to_json(
+            &block_on(request_write(
+                &mut engine,
+                coordination,
+                "central-infra",
+                request,
+                write,
+            ))
+            .unwrap_err(),
+        )
+    };
+
+    let accept = refused(&open, RequestWrite::Accept { comment: None });
+    let decline = refused(
+        &open,
+        RequestWrite::Decline {
+            reason: "Out of scope.".to_owned(),
+        },
+    );
+    let done = refused(&accepted, RequestWrite::Done { comment: None });
+    let comment = refused(
+        &open,
+        RequestWrite::Comment {
+            body: "Still here?".to_owned(),
+        },
+    );
+
+    for (verb, refusal) in [
+        ("accept", &accept),
+        ("decline", &decline),
+        ("done", &done),
+        ("comment", &comment),
+    ] {
+        assert_eq!(refusal["kind"], "conflict", "{verb}: {refusal}");
+    }
+    let listed = block_on(requests_of(
+        &mut engine,
+        coordination,
+        "central-infra",
+        &RequestQuery::default(),
+    ))
+    .unwrap();
+    assert_eq!(listed.len(), 2);
+    for request in &listed {
+        assert!(request.to.left, "{}", to_json(request));
+        assert!(request.transitions.is_empty(), "{}", to_json(request));
+    }
+    let unchanged = to_json(
+        &block_on(request_of(&mut engine, coordination, "app", &open))
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!(unchanged["status"], "open");
+    assert_eq!(unchanged["thread"], json!([]));
+    let still_accepted = to_json(
+        &block_on(request_of(&mut engine, coordination, "app", &accepted))
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!(still_accepted["status"], "accepted");
+}
+
+#[test]
+fn a_repository_that_left_the_coordination_no_longer_reopens_or_comments_on_what_it_asked() {
+    let group = Group::new("request-left-asking");
+    let key = group.ask();
+    let mut engine = group.open("infra");
+    let coordination = space(&engine, SpaceKind::Coordination);
+    block_on(request_write(
+        &mut engine,
+        coordination,
+        "central-infra",
+        &key,
+        RequestWrite::Decline {
+            reason: "Out of scope.".to_owned(),
+        },
+    ))
+    .unwrap();
+    drop(engine);
+    leave(&group, "app");
+    let mut engine = group.open("infra");
+    let mut refused = |write: RequestWrite| {
+        to_json(
+            &block_on(request_write(&mut engine, coordination, "app", &key, write)).unwrap_err(),
+        )
+    };
+
+    let reopen = refused(RequestWrite::Reopen {
+        reason: "Refunds are missing.".to_owned(),
+    });
+    let comment = refused(RequestWrite::Comment {
+        body: "Please reconsider.".to_owned(),
+    });
+
+    assert_eq!(reopen["kind"], "conflict", "{reopen}");
+    assert_eq!(comment["kind"], "conflict", "{comment}");
+    let app = block_on(engine.repositories())
+        .unwrap()
+        .into_iter()
+        .find(|r| r.name == "app")
+        .unwrap();
+    let asked_again = block_on(engine.request_create(
+        &app,
+        NewRequest {
+            to: "central-infra".to_owned(),
+            title: "More".to_owned(),
+            body: None,
+            goal: None,
+        },
+    ));
+    assert!(
+        matches!(
+            asked_again,
+            Err(Error::Request(RequestError::ActingRepositoryLeft { ref name })) if name == "app"
+        ),
+        "{asked_again:?}"
+    );
+    let shown = block_on(request_of(&mut engine, coordination, "app", &key))
+        .unwrap()
+        .unwrap();
+    assert!(shown.request.transitions.is_empty(), "{}", to_json(&shown));
+    assert_eq!(shown.request.status, "declined");
+    assert_eq!(shown.thread.len(), 1, "only the decline");
+    let other_side = block_on(request_of(&mut engine, coordination, "central-infra", &key))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        other_side.request.transitions,
+        Vec::<&str>::new(),
+        "a declined request has nothing for the side asked"
     );
 }

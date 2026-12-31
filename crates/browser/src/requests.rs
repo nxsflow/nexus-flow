@@ -295,8 +295,12 @@ fn repository_item(repository: &Repository) -> RepositoryItem {
     }
 }
 
-/// The transitions `own` may take on `request` now, by RFC 0009's table.
+/// The transitions `own` may take on `request` now, by RFC 0009's table; none once `own` has left
+/// the coordination, which the store refuses every change for (NXS-679).
 fn transitions(request: &Request, own: &Repository) -> Vec<&'static str> {
+    if own.left {
+        return Vec::new();
+    }
     RequestTransition::ALL
         .into_iter()
         .filter(|t| t.from_status(request.status).is_some())
