@@ -234,12 +234,16 @@ impl CliError {
         }
     }
 
-    /// What the process prints for this error in `format`, and its exit code.
+    /// What the process prints for this error in `format`, and its exit code. Run as pm's
+    /// session before it is paired, an error that finds no space to read says to request the
+    /// pairing first ([`crate::unpaired`]).
     pub fn outcome(&self, format: Format) -> Outcome {
+        let advised = crate::unpaired::advised(&self.kind, &self.msg);
+        let msg = advised.as_deref().unwrap_or(&self.msg);
         match format {
             Format::Json => {
                 let mut object = serde_json::json!({
-                    "error": { "kind": self.kind.as_str(), "msg": self.msg }
+                    "error": { "kind": self.kind.as_str(), "msg": msg }
                 });
                 if let Kind::BoardTransitionNotAllowed(state) = self.kind {
                     object["error"]["state"] = serde_json::Value::from(state);
@@ -252,12 +256,12 @@ impl CliError {
             }
             Format::Md => Outcome {
                 stdout: Vec::new(),
-                stderr: format!("error: {}\n", self.msg).into_bytes(),
+                stderr: format!("error: {msg}\n").into_bytes(),
                 code: 1,
             },
             Format::Pretty(style) => Outcome {
                 stdout: Vec::new(),
-                stderr: style.error(self.kind.as_str(), &self.msg).into_bytes(),
+                stderr: style.error(self.kind.as_str(), msg).into_bytes(),
                 code: 1,
             },
         }

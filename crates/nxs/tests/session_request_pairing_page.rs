@@ -290,6 +290,29 @@ fn the_page_signs_the_account_and_the_session_posts_to_it_shows_the_words_and_is
         !methods.iter().any(|m| m == "relayApi.accountIdentity"),
         "the backend's own account chooses nothing: {methods:?}"
     );
+
+    // NXS-695: once paired, the session holds an account, so an error that finds no space keeps
+    // its text and never sends it to pair again.
+    let elsewhere = s.base.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let prime = session_sign_in::run_to(
+        &s.host,
+        &s.base,
+        &elsewhere,
+        Some(&s.session),
+        &["prime", "--json"],
+        &mut std::io::sink(),
+    );
+    let no_space = error(&prime);
+    assert_eq!(no_space["kind"], "no_workspace", "{no_space}");
+    assert_eq!(
+        no_space["msg"],
+        format!(
+            "no nexus-flow.toml in {} or any folder above it; run nxs sync at the repository's root to find or create its space, or nxs init to work without a relay",
+            elsewhere.display()
+        ),
+        "a paired session keeps the text"
+    );
 }
 
 #[test]
