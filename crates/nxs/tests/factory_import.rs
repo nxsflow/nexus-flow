@@ -193,6 +193,64 @@ fn this_repository_s_factory_round_trips_through_import_check_and_export() {
     assert_eq!(state_of(&again, "roles/pm.md"), "unchanged", "{again}");
 }
 
+/// This repository's decision files, by their path under `factory/`.
+fn this_repository_s_decisions() -> Vec<(String, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../factory/decisions");
+    let mut files: Vec<(String, String)> = fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".md"))
+        .map(|name| {
+            let text = fs::read_to_string(root.join(&name)).unwrap();
+            (format!("decisions/{name}"), text)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn this_repository_s_decisions_import_with_the_index_of_the_decisions_in_force() {
+    let owned = this_repository_s_decisions();
+    let files: Vec<(&str, String)> = owned.iter().map(|(p, t)| (p.as_str(), t.clone())).collect();
+    let repo = Repo::new("factory-import-this-repository-s-decisions", &files);
+
+    let imported = repo.ok(&["factory", "import"]);
+    let checked = repo.ok(&["factory", "import", "--check"]);
+
+    let states = states(&imported);
+    assert_eq!(states.len(), files.len(), "{imported}");
+    assert!(states.iter().all(|(_, s)| s == "imported"), "{imported}");
+    assert_eq!(checked["checked"], files.len(), "{checked}");
+    // The index `cargo xtask decisions --current` prints: the title of every file that no
+    // `Supersedes:` line of another file names, a line naming several separated by commas.
+    let superseded: Vec<String> = files
+        .iter()
+        .flat_map(|(_, text)| text.lines())
+        .filter_map(|line| line.strip_prefix("- Supersedes: "))
+        .flat_map(|names| names.split(','))
+        .map(|name| format!("decisions/{}", name.trim()))
+        .collect();
+    let mut expected: Vec<String> = files
+        .iter()
+        .filter(|(path, _)| !superseded.iter().any(|s| s == path))
+        .map(|(_, text)| {
+            let heading = text.lines().next().unwrap();
+            heading.splitn(3, " · ").nth(2).unwrap().trim().to_owned()
+        })
+        .collect();
+    let listed = repo.ok(&["decision", "list", "--current"]);
+    let mut current: Vec<String> = listed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["title"].as_str().unwrap().to_owned())
+        .collect();
+    expected.sort();
+    current.sort();
+    assert_eq!(current, expected);
+}
+
 #[test]
 fn a_team_s_other_text_gets_a_proposal_and_check_names_the_file() {
     let config = "# Config\n\nThe file's config.\n".to_owned();
@@ -306,6 +364,107 @@ fn import_reads_the_base_branch_not_the_working_tree_and_base_names_another_comm
         failed["error"]["kind"], "factory_import_differs",
         "{failed}"
     );
+}
+
+const FIRST: &str = "decisions/2026-11-14-no-ticket-the-first-rule.md";
+const SECOND: &str = "decisions/2026-11-15-NXS-1-the-second-rule.md";
+
+/// Two decision files, the second superseding the first, as `factory/decisions/` holds them.
+fn decisions() -> Vec<(&'static str, String)> {
+    vec![
+        ("CONFIG.md", "# Config\n\nOne.\n".to_owned()),
+        (
+            "DECISIONS.md",
+            "# Decisions\n\nRead them with cargo xtask.\n".to_owned(),
+        ),
+        (
+            FIRST,
+            "# 2026-11-14 · no ticket · The first rule\n\n- Decided by: the owner\n- Why: a \
+             reason.\n- Instead of: nothing.\n- Topics: factory\n"
+                .to_owned(),
+        ),
+        (
+            SECOND,
+            "# 2026-11-15 · NXS-1 · The second rule\n\n- Decided by: the owner\n- Why: a better \
+             reason.\n- Instead of: the first rule.\n- Topics: factory, decisions\n- Supersedes: \
+             2026-11-14-no-ticket-the-first-rule.md\n\nMore on it.\n"
+                .to_owned(),
+        ),
+    ]
+}
+
+#[test]
+fn decision_files_are_imported_once_with_their_supersessions_and_check_counts_them() {
+    let repo = Repo::new("factory-import-decisions", &decisions());
+
+    let before = repo.fails(&["factory", "import", "--check"]);
+    let imported = repo.ok(&["factory", "import"]);
+
+    assert_eq!(
+        before["error"]["kind"], "factory_import_differs",
+        "{before}"
+    );
+    let msg = before["error"]["msg"].as_str().unwrap();
+    assert!(msg.contains(&format!("factory/{FIRST}")), "{msg}");
+    assert_eq!(state_of(&imported, FIRST), "imported", "{imported}");
+    assert_eq!(state_of(&imported, SECOND), "imported", "{imported}");
+    assert_eq!(
+        state_of(&imported, "DECISIONS.md"),
+        "not_imported",
+        "{imported}"
+    );
+    let listed = repo.ok(&["decision", "list"]);
+    let by_handle = |handle: &str| {
+        listed["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["handle"] == handle)
+            .unwrap_or_else(|| panic!("{handle} in {listed}"))
+            .clone()
+    };
+    let first = by_handle("2026-11-14-no-ticket-the-first-rule");
+    let second = by_handle("2026-11-15-NXS-1-the-second-rule");
+    assert_eq!(first["in_force"], false, "{first}");
+    assert_eq!(second["in_force"], true, "{second}");
+    assert_eq!(second["tickets"], "NXS-1", "{second}");
+    let checked = repo.ok(&["factory", "import", "--check"]);
+    assert_eq!(checked["checked"], 3, "{checked}");
+    assert_eq!(checked["differences"], serde_json::json!([]), "{checked}");
+
+    let again = repo.ok(&["factory", "import", "--skip", SECOND]);
+    assert_eq!(state_of(&again, FIRST), "unchanged", "{again}");
+    assert_eq!(state_of(&again, SECOND), "skipped", "{again}");
+    let listed = repo.ok(&["decision", "list"]);
+    assert_eq!(listed["decisions"].as_array().unwrap().len(), 2, "{listed}");
+}
+
+#[test]
+fn a_decision_file_rfc_0003_would_not_take_refuses_the_import_before_any_text_is_written() {
+    let mut files = decisions();
+    files.push((
+        "decisions/2026-11-16-no-ticket-no-topics.md",
+        "# 2026-11-16 · no ticket · No topics\n\n- Decided by: the owner\n- Why: none.\n- \
+         Instead of: nothing.\n"
+            .to_owned(),
+    ));
+    let repo = Repo::new("factory-import-decision-refused", &files);
+    let before = repo.ok(&["factory", "show", "config"]);
+
+    let failed = repo.fails(&["factory", "import"]);
+
+    assert_eq!(
+        failed["error"]["kind"], "factory_import_refused",
+        "{failed}"
+    );
+    let msg = failed["error"]["msg"].as_str().unwrap();
+    assert!(
+        msg.contains("factory/decisions/2026-11-16-no-ticket-no-topics.md"),
+        "{msg}"
+    );
+    assert_eq!(repo.ok(&["factory", "show", "config"]), before);
+    let listed = repo.ok(&["decision", "list"]);
+    assert_eq!(listed["decisions"], serde_json::json!([]), "{listed}");
 }
 
 #[test]

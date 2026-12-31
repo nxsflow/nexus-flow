@@ -14,7 +14,8 @@
 //!   someone edited it there since the commit, and a person chooses.
 //!
 //! A file named with `--skip` is `skipped`. `GOALS.md`, the decisions and any file that maps to
-//! no part are `not_imported`. A file whose text the rich text cannot hold (HTML, an image) or a
+//! no part are `not_imported` here: the seam imports the decisions after the texts, through the
+//! migration's mapping of a decision file. A file whose text the rich text cannot hold (HTML, an image) or a
 //! role whose front matter is no `prime` block refuses the whole import before anything is
 //! written. Texts are compared in their rendered form, so a table's padding is no difference
 //! ([`super::compare`]).
@@ -24,7 +25,7 @@
 //! shipped defaults of parts a team never wrote stay as they are. It is listed as `space_only`,
 //! for information.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
@@ -124,17 +125,7 @@ pub async fn import(
     request: Request<'_>,
     shipped: &dyn Fn(&Target, &str) -> bool,
 ) -> Result<Report, ProposalError> {
-    let checkout = opened
-        .checkout()
-        .ok_or(ProposalError::ImportNeedsACheckout)?;
-    let root = checkout.path.clone();
-    let commit = match request.base {
-        Some(base) => resolve(&root, base),
-        None => base_tip(&root, &checkout.base),
-    }
-    .ok_or_else(|| ProposalError::ImportBaseMissing {
-        base: request.base.unwrap_or(&checkout.base).to_owned(),
-    })?;
+    let (root, commit) = commit(opened, request.base)?;
     let skip: Vec<&str> = request
         .skip
         .iter()
@@ -301,6 +292,23 @@ pub async fn import(
         })
         .collect();
     Ok(Report::Imported { commit, files })
+}
+
+/// The checkout's root, and the commit an import of `base` reads: the commit `base` names, or
+/// without one the base branch's newest.
+pub fn commit(opened: &Opened, base: Option<&str>) -> Result<(PathBuf, String), ProposalError> {
+    let checkout = opened
+        .checkout()
+        .ok_or(ProposalError::ImportNeedsACheckout)?;
+    let root = checkout.path.clone();
+    let commit = match base {
+        Some(base) => resolve(&root, base),
+        None => base_tip(&root, &checkout.base),
+    }
+    .ok_or_else(|| ProposalError::ImportBaseMissing {
+        base: base.unwrap_or(&checkout.base).to_owned(),
+    })?;
+    Ok((root, commit))
 }
 
 /// The part the file at `path`, relative to `factory/`, holds; `None` for `GOALS.md`, the
