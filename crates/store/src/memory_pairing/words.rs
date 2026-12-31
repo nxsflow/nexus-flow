@@ -222,7 +222,9 @@ impl Incoming {
 /// added to. For a device's request it catches up on the account's spaces first, so the new
 /// device joins every one of them in the pairing (NXS-630); one that does not within
 /// [`crate::pairing_catch_up::CATCH_UP`] is [`PairingError::NotCaughtUp`], with nothing answered
-/// and the request still open.
+/// and the request still open. Once accepted, it waits until the relay confirmed what the accept
+/// wrote, up to [`crate::pairing_confirmed::WITHIN`], and gives the spaces however that wait ends
+/// (NXS-686).
 pub async fn accept(
     opened: &Opened,
     incoming: &Incoming,
@@ -234,7 +236,11 @@ pub async fn accept(
             .await
             .map_err(PairingError::NotCaughtUp)?;
     }
-    incoming.accept_into(words, spaces).await
+    let added = incoming.accept_into(words, spaces).await?;
+    // The accept has happened however the wait ends; a page reads what is still unconfirmed from
+    // its sync state (NXS-686).
+    crate::pairing_confirmed::after_pairing(opened).await;
+    Ok(added)
 }
 
 /// A pm session `add_session` added: its member id, and the spaces it joined, the repository space
@@ -276,6 +282,9 @@ pub async fn add_session(
         .await?;
     let member = incoming.answering.incoming().member_id();
     prepared.record(opened, member, Some(session_name)).await?;
+    // The session's records reach it only through the relay; it is added however the wait ends
+    // (NXS-686).
+    crate::pairing_confirmed::after_pairing(opened).await;
     Ok(SessionAdded {
         member: member.to_string(),
         spaces,
