@@ -64,6 +64,8 @@ fn the_ticket_reads_take_the_focus_and_goal_filters_and_return_focus_and_focus_g
     block_on(repo.open().coordination_create(Some("app"))).unwrap();
     let engine = repo.open();
     let goal = block_on(engine.goal_add(NewGoal {
+        coordination: true,
+        consumer: Some("app".to_owned()),
         title: "Ship v2".to_owned(),
         focus: Some(GoalPlace::Last),
         ..NewGoal::default()

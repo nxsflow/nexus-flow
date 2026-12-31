@@ -1,8 +1,8 @@
-// The goals module (RFC 0005): the goals a group of repositories focuses on, in its coordination
-// space. One collection, written into the coordination space only; the storage crate refuses it
-// elsewhere (RFC 0005, "Where goals live").
+// The goals module (RFC 0005, RFC 0013 "Goals"): the goals a repository settles alone, in its
+// repository space, and those a group of repositories focuses on, in its coordination space. One
+// collection, written into those two kinds of space only; the storage crate refuses it elsewhere.
 //
-// Every index runs in one space (`scope: "space"`), the coordination space a goal is read from.
+// Every index runs in one space (`scope: "space"`), the space a goal is read from.
 import { nc } from "@nocentraldb/sdk";
 
 const space = { scope: "space" } as const;
@@ -13,8 +13,9 @@ export const goals = {
   // goal through a `ticketsReference` in its repository space.
   goalsGoal: nc.collection(
     {
-      // The readable id, the creating member's tag in the coordination space, a dot and a
-      // number, such as `cb.3`; set once, when the goal is created (RFC 0005, "Goal ids").
+      // The readable id, the creating member's tag in the goal's space, a dot and a number, such
+      // as `cb.3`; set once, when the goal is created (RFC 0005, "Goal ids"). In a repository
+      // space it shares one numbering per tag with the space's tickets.
       key: nc.string(),
       // The goal in one line.
       title: nc.string(),
@@ -43,6 +44,10 @@ export const goals = {
       // The date the goal is to be reached by, `YYYY-MM-DD`, a calendar day without a time zone;
       // unset for none (RFC 0014, "A goal's target date").
       targetDate: nc.string(),
+      // For a goal of the coordination space, the repository it serves, its consumer; unset for a
+      // repository goal, and for a coordination goal added before goals named one (RFC 0013,
+      // "Goals").
+      consumer: nc.link("requestsRepository"),
     },
     {
       indexes: {

@@ -1,6 +1,6 @@
 //! Changing a goal's status (RFC 0005, "Status", "The order of the goals in focus"): `status`
 //! writes the goal's `status`, `statusBy` and `statusComment`, and `statusAt` when the status is a
-//! new one, as one change of the coordination space that touches that goal alone.
+//! new one, as one change of the goal's space that touches that goal alone.
 //!
 //! **Its place.** A goal that goes into focus takes a rank last in the order, or next to the goal
 //! `place` names; one that is in focus already keeps its rank unless it is placed. A goal that
@@ -14,9 +14,10 @@
 
 use nocentraldb::{ObjectId, Value};
 
-use super::add::{coordination, me, read};
+use super::add::{me, read};
 use super::order::{self, InFocus};
-use super::{Goal, GoalError, GoalPlace, GoalStatus, StatusChange};
+use super::space;
+use super::{Goal, GoalError, GoalPlace, GoalScope, GoalStatus, StatusChange};
 use crate::coordination_keys::GOALS;
 use crate::id::SpaceId;
 use crate::members::MemberKind;
@@ -29,9 +30,9 @@ pub async fn status(opened: &Opened, goal: &str, change: StatusChange) -> Result
     if change.place.is_some() && change.status != GoalStatus::Focus {
         return Err(GoalError::PlaceNeedsFocus);
     }
-    let (space_id, space) = coordination(opened)?;
-    let (me, kind) = me(space).await?;
-    let id = order::goal_id(opened, &space_id, goal).await?;
+    let (home, id) = space::locate(opened, goal, GoalScope::Any).await?;
+    let space_id = home.id;
+    let (me, kind) = me(home.space).await?;
     let object =
         opened
             .get(&space_id, GOALS, id)
@@ -80,7 +81,7 @@ pub async fn status(opened: &Opened, goal: &str, change: StatusChange) -> Result
         })
         .await?;
     let in_focus = order::in_focus(opened, &space_id).await?;
-    read(opened, &space_id, id, &in_focus).await
+    read(opened, &home, id, &in_focus).await
 }
 
 /// Whether a member of `kind` may set the status `status`, when it is given, and move a goal in

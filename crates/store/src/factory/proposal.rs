@@ -450,13 +450,15 @@ async fn proposal_of(
     })
 }
 
-/// The keys of every ticket and every proposal of the open space `space`, with their creators: a
-/// proposal shares its tag's counter with the tickets (decided by pm on NXS-637).
+/// The keys of every ticket, every goal and every proposal of the open space `space`, with their
+/// creators: a proposal shares its tag's counter with the tickets (decided by pm on NXS-637), and
+/// so does a goal of the repository space (RFC 0013, "Goals"; NXS-640).
 pub(crate) async fn every_key(
     opened: &Opened,
     space: &SpaceId,
 ) -> Result<Vec<mint::Minted>, KeyError> {
     let mut keys = mint::every_ticket_key(opened, space).await?;
+    keys.extend(crate::coordination_keys::goal_keys(opened, space).await?);
     for object in &opened
         .find(space, COLLECTION, "byCreatedAt", Vec::new())
         .await?

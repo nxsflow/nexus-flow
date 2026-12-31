@@ -81,7 +81,18 @@ impl Drop for Group {
 #[test]
 fn show_prints_the_requests_that_serve_the_goal_as_request_list_prints_them() {
     let group = Group::new("goal-show-requests");
-    let goal = group.ok("app", &["goal", "add", "--title", "Checkout ships"])["key"]
+    let goal = group.ok(
+        "app",
+        &[
+            "goal",
+            "add",
+            "--coordination",
+            "--consumer",
+            "app",
+            "--title",
+            "Checkout ships",
+        ],
+    )["key"]
         .as_str()
         .unwrap()
         .to_owned();

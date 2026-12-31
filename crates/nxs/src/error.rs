@@ -702,7 +702,8 @@ fn board_kind(e: &BoardError) -> Kind {
     }
 }
 
-/// RFC 0005's codes; a key two goals hold is RFC 0002's `ambiguous_key`.
+/// RFC 0005's codes; a key two goals hold, in one space or one in each, is RFC 0002's
+/// `ambiguous_key`, and a consumer no repository record names `not_found`.
 fn goal_kind(e: &GoalError) -> Kind {
     match e {
         GoalError::NoCoordinationSpace => Kind::NoCoordinationSpace,
@@ -710,7 +711,10 @@ fn goal_kind(e: &GoalError) -> Kind {
         GoalError::GoalChangeNeedsAPerson { .. } => Kind::GoalChangeNeedsAPerson,
         GoalError::TargetDateInvalid { .. } => Kind::TargetDateInvalid,
         GoalError::WrongSpace(e) => wrong_space_kind(e),
-        GoalError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
+        GoalError::Key(KeyError::AmbiguousKey { .. }) | GoalError::AmbiguousGoal { .. } => {
+            Kind::AmbiguousKey
+        }
+        GoalError::ConsumerNotFound { .. } => Kind::NotFound,
         GoalError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
         GoalError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
         GoalError::Key(KeyError::Database { .. }) | GoalError::Database { .. } => Kind::Io,
@@ -733,6 +737,7 @@ fn request_kind(e: &RequestError) -> Kind {
         RequestError::RoleSession { .. } => Kind::Forbidden,
         RequestError::RequestNotFound { .. } => Kind::NotFound,
         RequestError::GoalNotFound { .. } => Kind::GoalNotFound,
+        RequestError::RepositoryGoal { .. } => Kind::Validation,
         RequestError::Ticket(ticket) => ticket_kind(ticket),
         RequestError::NotLinked { .. } => Kind::NotFound,
         RequestError::WrongSpace(e) => wrong_space_kind(e),

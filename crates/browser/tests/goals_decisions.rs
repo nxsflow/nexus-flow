@@ -1,9 +1,9 @@
 //! The goals and decisions in the browser package (RFC 0013, "The browser package"), tested
-//! natively: `goals(spaceId)` and `goal(spaceId, key)` of a coordination space, `decisions(spaceId,
-//! filter?)` and `decision(spaceId, handle)` of a repository space, and `TicketItem.goals`, the
-//! goals a ticket serves, resolved in the coordination space. Each answers the RFC's TypeScript
-//! shape in camel case, members by tag and role. A repository space holds no goals until NXS-640,
-//! which also fills `consumer`, `contributors`, `movedTo` and `movedFrom`.
+//! natively: `goals(spaceId)` and `goal(spaceId, key)` of a repository space and of a coordination
+//! space, each its own goals, `decisions(spaceId, filter?)` and `decision(spaceId, handle)` of a
+//! repository space, and `TicketItem.goals`, the goals a ticket serves, resolved in the
+//! coordination space. Each answers the RFC's TypeScript shape in camel case, members by tag and
+//! role. A coordination goal names its `consumer` (NXS-640).
 
 use std::fs;
 use std::future::Future;
@@ -89,12 +89,16 @@ impl Repo {
             description: Some("Why it matters.".to_owned()),
             reached_when: Some("It ships.".to_owned()),
             focus: Some(GoalPlace::Last),
+            coordination: true,
+            consumer: Some("app".to_owned()),
             ..NewGoal::default()
         }))
         .unwrap()
         .key;
         let later = block_on(engine.goal_add(NewGoal {
             title: "Later".to_owned(),
+            coordination: true,
+            consumer: Some("app".to_owned()),
             ..NewGoal::default()
         }))
         .unwrap()
@@ -178,7 +182,7 @@ fn the_goals_of_a_coordination_space_come_in_focus_first() {
     assert_eq!(first["statusBy"]["kind"], "member");
     assert_eq!(first["statusBy"]["role"], "owner");
     assert_eq!(first["owner"], Value::Null);
-    assert_eq!(first["consumer"], Value::Null);
+    assert_eq!(first["consumer"], "app");
     assert_eq!(first["contributors"], json!([]));
     assert_eq!(first["movedTo"], Value::Null);
     assert_eq!(first["movedFrom"], Value::Null);
@@ -196,7 +200,42 @@ fn the_goals_of_a_coordination_space_come_in_focus_first() {
         block_on(goals(&mut repo.engine, repository))
             .unwrap()
             .is_empty(),
-        "a repository space holds no goals until NXS-640"
+        "the repository space holds none of the coordination's goals"
+    );
+}
+
+#[test]
+fn the_goals_of_a_repository_space_are_its_own() {
+    let mut repo = Repo::new("browser-repository-goals");
+    let own = block_on(repo.engine.goal_add(NewGoal {
+        title: "Ship the beta".to_owned(),
+        focus: Some(GoalPlace::Last),
+        ..NewGoal::default()
+    }))
+    .unwrap();
+    let (repository, coordination) = (repo.repository, repo.coordination);
+
+    let listed = json_of(&block_on(goals(&mut repo.engine, repository)).unwrap());
+    let shared = json_of(&block_on(goals(&mut repo.engine, coordination)).unwrap());
+    let one = json_of(&block_on(goal(&mut repo.engine, repository, &own.key)).unwrap());
+
+    let titles = |listed: &Value| -> Vec<String> {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(titles(&listed), ["Ship the beta"]);
+    assert_eq!(listed[0]["position"], 1);
+    assert_eq!(listed[0]["consumer"], Value::Null);
+    assert_eq!(titles(&shared), ["Ship the factory", "Later"]);
+    assert_eq!(one["title"], "Ship the beta");
+    assert_eq!(
+        json_of(&block_on(goal(&mut repo.engine, coordination, &own.id)).unwrap()),
+        Value::Null,
+        "the coordination does not hold the repository's goal"
     );
 }
 

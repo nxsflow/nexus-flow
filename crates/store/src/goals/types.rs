@@ -105,6 +105,10 @@ pub struct NewGoal {
     pub focus: Option<GoalPlace>,
     /// The date it is to be reached by, `YYYY-MM-DD` (RFC 0014, "A goal's target date").
     pub target_date: Option<String>,
+    /// Adds it to the coordination space instead of the repository space (RFC 0013, "Goals").
+    pub coordination: bool,
+    /// For a coordination goal, the name of the repository it serves; it needs one.
+    pub consumer: Option<String>,
 }
 
 /// A goal, with the keys RFC 0005 prints for one and its description.
@@ -137,6 +141,11 @@ pub struct Goal {
     /// The date it is to be reached by, `YYYY-MM-DD`; `None` for none (RFC 0014, "A goal's target
     /// date").
     pub target_date: Option<String>,
+    /// The space it lives in (RFC 0013, "Goals").
+    pub space: super::GoalSpace,
+    /// For a coordination goal, the name of the repository it serves; `None` for a repository
+    /// goal, and for a coordination goal added before goals named one.
+    pub consumer: Option<String>,
 }
 
 /// A change of a goal's status (RFC 0005, `nxs goal status`). `place` puts a goal that goes into
@@ -162,6 +171,8 @@ pub struct GoalEdit {
     pub place: Option<GoalPlace>,
     /// Its new target date, `YYYY-MM-DD`; an empty one clears it.
     pub target_date: Option<String>,
+    /// For a coordination goal, the name of the repository it serves.
+    pub consumer: Option<String>,
 }
 
 /// Which goals a list gives (RFC 0005, `nxs goal list`). By default the goals in focus, proposed
@@ -173,6 +184,8 @@ pub struct GoalFilter {
     pub statuses: Vec<GoalStatus>,
     /// Adds the goals that are `reached` or `dropped`.
     pub all: bool,
+    /// The spaces to list: both, the repository's first, by default.
+    pub scope: super::GoalScope,
 }
 
 /// A ticket of this repository that serves a goal, with the keys RFC 0005 prints for one in

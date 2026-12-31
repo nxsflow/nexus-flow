@@ -43,6 +43,8 @@ fn goal(repo: &Repo, title: &str) -> goals::Goal {
     block_on(goals::add(
         &repo.opened(),
         NewGoal {
+            coordination: true,
+            consumer: Some("app".to_owned()),
             title: title.to_owned(),
             ..NewGoal::default()
         },
@@ -160,8 +162,10 @@ fn remove_deletes_the_serves_reference() {
     assert_eq!(removed.references, []);
 }
 
+/// Without a coordination space a ticket serves a goal of its repository space (RFC 0013,
+/// "Goals"), so a key that space does not hold is not found.
 #[test]
-fn serves_without_a_coordination_space_is_refused() {
+fn serves_without_a_coordination_space_looks_in_the_repository_space() {
     let repo = Repo::new("ticket-serves-no-coordination");
     let opened = repo.opened();
     let ticket = create(&opened, new("feature", "Serving"));
@@ -170,7 +174,9 @@ fn serves_without_a_coordination_space_is_refused() {
 
     assert_eq!(
         refused,
-        Err(TicketError::Goal(GoalError::NoCoordinationSpace))
+        Err(TicketError::Goal(GoalError::GoalNotFound {
+            goal: "cb.3".to_owned()
+        }))
     );
 }
 

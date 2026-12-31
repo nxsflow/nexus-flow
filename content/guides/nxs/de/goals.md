@@ -2,34 +2,27 @@
 
 Ein Ziel ist das, was das Team jetzt verfolgt, etwa „In Deutschland verkaufen". Die Ziele im Fokus
 haben eine Reihenfolge, die der Owner festlegt, und die Arbeit für Ziel 1 kommt vor der für Ziel
-2, damit jeder Agent der Gruppe das aufnimmt, was am meisten zählt. Ziele ändern weder, was ein
-Ticket ist, noch ob es bereit ist: Sie ordnen die bereite Arbeit. Diese Seite legt Ziele an,
-bringt sie in eine Reihenfolge, verknüpft Tickets mit ihnen und markiert eines als erreicht.
+2, damit jeder Agent das aufnimmt, was am meisten zählt. Ziele ändern weder, was ein Ticket ist,
+noch ob es bereit ist: Sie ordnen die bereite Arbeit. Diese Seite legt Ziele an, bringt sie in
+eine Reihenfolge, verknüpft Tickets mit ihnen, markiert eines als erreicht und legt ein Ziel einer
+Gruppe von Repositorys an.
 
 Jeder Befehl auf ihr läuft in einem Test gegen `nxs`, und die gezeigte Ausgabe ist die, die `nxs`
 dort ausgegeben hat. Zeiten und Objekt-IDs sind auf deinem Gerät andere und stehen hier als
 `[..]`.
 
-## Ziele liegen im Koordinations-Space
+## Wo Ziele liegen
 
-Oft dienen mehrere Repositorys einem Ziel, also liegen Ziele nicht im Space eines Repositorys,
-sondern in seinem Koordinations-Space, den sich die Repositorys einer Gruppe teilen. Ein
-Repository, das zu keiner Gruppe gehört, legt einen eigenen Koordinations-Space an, für eine
-Gruppe aus einem Repository; kommen später andere Repositorys dazu, sind die Ziele schon dort, wo
-sie hingehören. Ohne einen lehnt `nxs goal add` ab und nennt den Befehl, der ihn anlegt:
+Ein Ziel, das dieses Repository allein erreicht, liegt in seinem Repository-Space, neben seinen
+Tickets. Ein Ziel, dem mehrere Repositorys dienen, liegt im Koordinations-Space, den sich ihre
+Gruppe teilt, und nennt das Repository, dem es dient; der letzte Abschnitt legt eines an. Für
+seine eigenen Ziele braucht ein Repository keine Gruppe:
 
 ```console
 $ git init -q -b main
 $ nxs init --md
 ...
-$ nxs space create-coordination --name shop --md
-- created the coordination space `[..]` and recorded it in `nexus-flow.toml`; commit the file
-- this repository is `shop` in it, its space `[..]`
-- this device is the space's only admin: if it is lost, nobody can add or remove members again; add a second admin device
 ```
-
-`--name` ist der Kurzname des Repositorys in der Gruppe. Ohne ihn nimmt `nxs` den letzten Teil des
-Git-Remotes `origin`.
 
 ## Ein Ziel anlegen
 
@@ -42,6 +35,7 @@ $ nxs goal add --title "Sell in Germany" --reached-when "Ten orders from Germany
 # ka.1 · Sell in Germany
 
 - Status: focus, position 1
+- Space: repository
 - Reached when: Ten orders from Germany in one week
 - Status set: [..]
 - Status set by: [..]
@@ -59,8 +53,8 @@ $ nxs goal add --title "Offer gift cards" --md
 ```
 
 Der Schlüssel eines Ziels hat die Form eines Ticket-Schlüssels: der Tag des Mitglieds, ein Punkt
-und eine Zahl. Schlüssel werden je Space gezählt, also sind das Ziel `ka.1` und das Ticket `ka.1`
-zwei verschiedene Dinge; jeder Befehl liest Schlüssel in seinem eigenen Space.
+und eine Zahl. Im Repository-Space zählen Ziele und Tickets gemeinsam, also ist das nächste Ticket
+hier `ka.4`.
 
 ## Die Reihenfolge der Ziele im Fokus
 
@@ -69,11 +63,11 @@ späteren:
 
 ```console
 $ nxs goal list --md
-| position | key | title | status | status since | tickets |
-| --- | --- | --- | --- | --- | --- |
-| 1 | ka.1 | Sell in Germany | focus | [..] | 0 |
-| 2 | ka.2 | Cut the checkout to one page | focus | [..] | 0 |
-|  | ka.3 | Offer gift cards | later | [..] | 0 |
+| space | position | key | title | status | status since | tickets |
+| --- | --- | --- | --- | --- | --- | --- |
+| repository | 1 | ka.1 | Sell in Germany | focus | [..] | 0 |
+| repository | 2 | ka.2 | Cut the checkout to one page | focus | [..] | 0 |
+| repository |  | ka.3 | Offer gift cards | later | [..] | 0 |
 ```
 
 `nxs goal edit` verschiebt ein Ziel im Fokus mit `--first`, `--last`, `--before <goal>` oder
@@ -90,11 +84,11 @@ $ nxs goal status ka.3 focus --after ka.2 --md
 - Status: focus, position 2
 ...
 $ nxs goal list --md
-| position | key | title | status | status since | tickets |
-| --- | --- | --- | --- | --- | --- |
-| 1 | ka.2 | Cut the checkout to one page | focus | [..] | 0 |
-| 2 | ka.3 | Offer gift cards | focus | [..] | 0 |
-| 3 | ka.1 | Sell in Germany | focus | [..] | 0 |
+| space | position | key | title | status | status since | tickets |
+| --- | --- | --- | --- | --- | --- | --- |
+| repository | 1 | ka.2 | Cut the checkout to one page | focus | [..] | 0 |
+| repository | 2 | ka.3 | Offer gift cards | focus | [..] | 0 |
+| repository | 3 | ka.1 | Sell in Germany | focus | [..] | 0 |
 ```
 
 Ein Verschieben ändert nur das Ziel, das sich bewegt, also machen zwei Menschen, die gleichzeitig
@@ -104,27 +98,28 @@ Beschreibung, `--reached-when` und Owner eines Ziels.
 Nur ein Mensch ändert den Status eines Ziels oder seinen Platz in der Reihenfolge: Was im Fokus
 ist, entscheidet, was jeder Agent als Nächstes aufnimmt, also ist es der Hebel des Owners. Ein
 Ziel, das ein Agent anlegt, ist `proposed`, und `nxs` lehnt einen Agenten ab, der ein Ziel in den
-Fokus bringen oder verschieben will. Dieses Gerät gehört einem Menschen, also darf es das.
+Fokus bringen, verschieben oder den Text eines Ziels ändern will, das nicht mehr vorgeschlagen
+ist. Dieses Gerät gehört einem Menschen, also darf es das.
 
 ## Tickets, die einem Ziel dienen
 
 Ein Ticket nennt das Ziel, dem es dient, mit `nxs ticket ref --serves`. `nxs` schreibt Schlüssel
-und Titel des Ziels neben die Referenz, für einen Leser, der den Koordinations-Space nicht sieht:
+und Titel des Ziels neben die Referenz, für einen Leser, der den Space des Ziels nicht sieht:
 
 ```console
 $ nxs ticket create --type feature --title "Show prices in euros" --description "Customers in Germany see prices in dollars." -q
-ka.1
+ka.4
 $ nxs ticket create --type chore --title "Load the exchange rate daily" --description "Prices in euros need the day's rate." -q
-ka.2
+ka.5
 $ nxs ticket create --type feature --title "Print the order as a PDF" --description "Customers ask for an invoice to keep." -q
-ka.3
-$ nxs ticket update ka.1 --add-dep ka.2 --md
+ka.6
+$ nxs ticket update ka.4 --add-dep ka.5 --md
 ...
-$ nxs ticket ref ka.1 --serves ka.1 --md
-# ka.1 · feature · Show prices in euros
+$ nxs ticket ref ka.4 --serves ka.1 --md
+# ka.4 · feature · Show prices in euros
 
 - Status: open
-- Depends on: ka.2 (open)
+- Depends on: ka.5 (open)
 - Created: [..]
 - Updated: [..]
 - Id: [..]
@@ -146,12 +141,13 @@ $ nxs goal show ka.1 --md
 # ka.1 · Sell in Germany
 
 - Status: focus, position 3
+- Space: repository
 - Reached when: Ten orders from Germany in one week
 ...
 
 ## Tickets
 
-- ka.1 · Show prices in euros · open
+- ka.4 · Show prices in euros · open
 
 ## Requests
 
@@ -159,33 +155,33 @@ None.
 $ nxs ticket list --goal ka.1 --md
 | key | type | status | priority | title |
 | --- | --- | --- | --- | --- |
-| ka.1 | feature | open | - | Show prices in euros |
+| ka.4 | feature | open | - | Show prices in euros |
 ```
 
 Ein Ticket ist im Fokus eines Ziels, wenn es dem Ziel direkt dient, und auch, wenn sein Epic es
-tut oder wenn es eine Abhängigkeit eines solchen Tickets ist: `ka.2` dient keinem Ziel, aber
-`ka.1` wartet darauf, also dient seine Arbeit dem Ziel auch. `nxs ticket list --focus` listet die
+tut oder wenn es eine Abhängigkeit eines solchen Tickets ist: `ka.5` dient keinem Ziel, aber
+`ka.4` wartet darauf, also dient seine Arbeit dem Ziel auch. `nxs ticket list --focus` listet die
 Tickets im Fokus, in der Reihenfolge ihrer Ziele:
 
 ```console
 $ nxs ticket list --focus --md
 | key | type | status | priority | title |
 | --- | --- | --- | --- | --- |
-| ka.1 | feature | open | - | Show prices in euros |
-| ka.2 | chore | open | - | Load the exchange rate daily |
+| ka.4 | feature | open | - | Show prices in euros |
+| ka.5 | chore | open | - | Load the exchange rate daily |
 ```
 
 `nxs ticket next` ordnet die bereite Arbeit nach derselben Regel: zuerst die übernommenen Tickets,
 dann die bereiten Tickets von Ziel 1, von Ziel 2 und so weiter, dann die Tickets, die keinem Ziel
-im Fokus dienen, jede Gruppe nach Priorität. `ka.1` ist blockiert, also kommt `ka.2`, das ihm im
-Weg steht, vor `ka.3`, das keinem Ziel dient:
+im Fokus dienen, jede Gruppe nach Priorität. `ka.4` ist blockiert, also kommt `ka.5`, das ihm im
+Weg steht, vor `ka.6`, das keinem Ziel dient:
 
 ```console
 $ nxs ticket next --md
 | key | type | status | priority | title |
 | --- | --- | --- | --- | --- |
-| ka.2 | chore | open | - | Load the exchange rate daily |
-| ka.3 | feature | open | - | Print the order as a PDF |
+| ka.5 | chore | open | - | Load the exchange rate daily |
+| ka.6 | feature | open | - | Print the order as a PDF |
 ```
 
 `nxs ticket ref` mit `--remove` nimmt eine Referenz wieder weg.
@@ -201,6 +197,7 @@ $ nxs goal status ka.1 reached --comment "Twelve orders in the first week of Dec
 # ka.1 · Sell in Germany
 
 - Status: reached
+- Space: repository
 - Reached when: Ten orders from Germany in one week
 - Status set: [..]
 - Status set by: [..]
@@ -213,13 +210,68 @@ $ nxs goal status ka.1 reached --comment "Twelve orders in the first week of Dec
 
 ```console
 $ nxs goal list --all --md
-| position | key | title | status | status since | tickets |
-| --- | --- | --- | --- | --- | --- |
-| 1 | ka.2 | Cut the checkout to one page | focus | [..] | 0 |
-| 2 | ka.3 | Offer gift cards | focus | [..] | 0 |
-|  | ka.1 | Sell in Germany | reached | [..] | 1 |
+| space | position | key | title | status | status since | tickets |
+| --- | --- | --- | --- | --- | --- | --- |
+| repository | 1 | ka.2 | Cut the checkout to one page | focus | [..] | 0 |
+| repository | 2 | ka.3 | Offer gift cards | focus | [..] | 0 |
+| repository |  | ka.1 | Sell in Germany | reached | [..] | 1 |
 ```
 
 Die Spalte `tickets` zählt die Tickets dieses Repositorys, die dem Ziel dienen. Ohne `--md` gibt
-`nxs goal list` dasselbe als JSON aus, mit `position`, `status_by` und den anderen Feldern jedes
-Ziels.
+`nxs goal list` dasselbe als JSON aus, mit `space`, `consumer`, `position`, `status_by` und den
+anderen Feldern jedes Ziels.
+
+## Ziele der Gruppe
+
+Oft dienen mehrere Repositorys einem Ziel. Ein solches Ziel liegt im Koordinations-Space, den sich
+die Repositorys einer Gruppe teilen, damit jedes von ihnen es sieht und seine Arbeit danach ordnet.
+Ein Repository, das zu keiner Gruppe gehört, legt einen eigenen Koordinations-Space an, für eine
+Gruppe aus einem Repository; kommen später andere Repositorys dazu, sind die Ziele der Gruppe
+schon dort, wo sie hingehören:
+
+```console
+$ nxs space create-coordination --name shop --md
+- created the coordination space `[..]` and recorded it in `nexus-flow.toml`; commit the file
+- this repository is `shop` in it, its space `[..]`
+- this device is the space's only admin: if it is lost, nobody can add or remove members again; add a second admin device
+```
+
+`--name` ist der Kurzname des Repositorys in der Gruppe. Ohne ihn nimmt `nxs` den letzten Teil des
+Git-Remotes `origin`.
+
+`nxs goal add --coordination` legt ein Ziel im Koordinations-Space an. `--consumer` nennt das
+Repository, dem das Ziel dient, mit seinem Namen in der Gruppe, wie `nxs repository list` ihn
+zeigt; ein Ziel der Gruppe braucht eines:
+
+```console
+$ nxs goal add --coordination --consumer shop --title "One sign-in for every shop" --focus --md
+# ka.1 · One sign-in for every shop
+
+- Status: focus, position 1
+- Space: coordination
+- Consumer: shop
+...
+$ nxs goal list --md
+| space | position | key | title | status | status since | tickets |
+| --- | --- | --- | --- | --- | --- | --- |
+| repository | 1 | ka.2 | Cut the checkout to one page | focus | [..] | 0 |
+| repository | 2 | ka.3 | Offer gift cards | focus | [..] | 0 |
+| coordination | 1 | ka.1 | One sign-in for every shop | focus | [..] | 0 |
+```
+
+`nxs goal list` listet zuerst die Ziele des Repositorys, dann die der Gruppe, jede in ihrer
+eigenen Reihenfolge, und `nxs ticket next` ordnet die Arbeit nach den Zielen des Repositorys im
+Fokus, dann nach denen der Gruppe. `--coordination` listet nur die der Gruppe.
+
+Schlüssel werden je Space gezählt, also ist auch das erste Ziel der Gruppe `ka.1`. Ein Schlüssel,
+der in jedem Space ein Ziel nennt, ist mehrdeutig: `nxs goal show ka.1` lehnt ab und nennt beide
+Ziele. `--coordination` nennt das Ziel der Gruppe, und eine Objekt-ID nennt genau eines:
+
+```console
+$ nxs goal show ka.1 --coordination --md
+# ka.1 · One sign-in for every shop
+...
+```
+
+Eine Anfrage an ein anderes Repository der Gruppe kann einem Ziel der Gruppe dienen, nie einem
+eigenen Ziel eines Repositorys.

@@ -41,6 +41,8 @@ impl Repo {
     /// Adds a goal, in focus at `place` or `later`, and returns its key.
     fn add(&self, title: &str, place: Option<GoalPlace>) -> String {
         block_on(self.engine().goal_add(NewGoal {
+            coordination: true,
+            consumer: Some("app".to_owned()),
             title: title.to_owned(),
             focus: place,
             ..NewGoal::default()
@@ -165,6 +167,7 @@ fn all_adds_the_reached_and_dropped_goals_and_statuses_keep_the_ones_they_name()
     let named = five.repo.goals(GoalFilter {
         statuses: vec![GoalStatus::Dropped, GoalStatus::Focus],
         all: false,
+        ..GoalFilter::default()
     });
 
     assert_eq!(

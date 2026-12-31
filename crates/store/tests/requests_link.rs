@@ -88,6 +88,8 @@ fn ticket(opened: &Opened, title: &str) -> Ticket {
 
 fn goal(opened: &Opened, title: &str) -> Goal {
     let new = NewGoal {
+        coordination: true,
+        consumer: Some("central-infra".to_owned()),
         title: title.to_owned(),
         focus: Some(GoalPlace::Last),
         ..NewGoal::default()

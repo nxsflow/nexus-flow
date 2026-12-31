@@ -163,7 +163,7 @@ pub(super) async fn list(
             };
             Some(GoalReference {
                 status,
-                current: current.is_some_and(|space| space.0 == target.space),
+                current: current.iter().any(|space| space.0 == target.space),
             })
         } else {
             None

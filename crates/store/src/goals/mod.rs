@@ -1,4 +1,5 @@
-//! Goals in the coordination space (RFC 0005): `add` writes a goal with a key minted for it,
+//! Goals in the repository space and the coordination space (RFC 0005, RFC 0013 "Goals"):
+//! `space` names where goals live and in which order they are read; `add` writes a goal with a key minted for it,
 //! `later`, `focus` at a place in the order, or `proposed` for an agent; `status` changes a
 //! goal's status and `edit` its text or its place in the order, each writing that goal alone;
 //! `list` and `show` read the goals and the tickets that serve them; `rank` computes the ranks of
@@ -11,6 +12,7 @@ mod order;
 pub mod rank;
 mod read;
 pub(crate) mod refs;
+pub(crate) mod space;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -21,6 +23,8 @@ pub use edit::edit;
 pub use error::GoalError;
 pub(crate) use order::focus_order;
 pub use read::{list, show};
+pub(crate) use space::repository_goal;
+pub use space::{FoundGoal, GoalScope, GoalSpace};
 pub use status::{is_target_date, person_rule, status, target_date_rule};
 pub use types::{
     Goal, GoalDetail, GoalEdit, GoalFilter, GoalPlace, GoalStatus, GoalTicket, NewGoal,
