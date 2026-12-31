@@ -19,9 +19,7 @@ const NXS: &str = "    nxs sync                               # send your writes
     nxs sync --status                      # what is not confirmed yet, and when you last synced
     nxs prime                              # this text again, after a compaction
 
-`nxs` prints JSON to an agent and Markdown with `--md`; `nxs <command> --help` lists the flags. A command runs as the session `NXS_SESSION` names.
-
-When `nxs session request-pairing` prints `challenged`, show its two words at their positions at once, unasked, and only to the person you are talking with, in that conversation: never in a ticket, a decision, a note or a log.";
+`nxs` prints JSON to an agent and Markdown with `--md`; `nxs <command> --help` lists the flags. A command runs as the session `NXS_SESSION` names.";
 
 /// The factory module's text, RFC 0013, "In `nxs prime`".
 const FACTORY: &str = "    nxs factory list                        # every rule of this repository, with its version
