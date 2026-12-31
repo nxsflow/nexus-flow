@@ -34,6 +34,7 @@ mod retired;
 mod run_as;
 pub mod self_update;
 mod terminal;
+mod unpaired;
 mod v1_notice;
 
 pub use output::Style;
