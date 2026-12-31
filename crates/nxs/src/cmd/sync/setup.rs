@@ -131,7 +131,10 @@ pub fn run(
     lines.done(&signed(&signed_in, "Signed in"));
     if names_another_account(dir, options, &signed_in)? {
         callback.page("Setting up sync did not finish. You can close this tab.");
-        return Err(other_account());
+        return Err(other_account(match signed_in.account_identity {
+            Some(_) => Other::SignedIn,
+            None => Other::DeviceIn,
+        }));
     }
     // A checkout whose `nexus-flow.toml` names no space gets the stage once its space is found or
     // created at the end of the setup (RFC 0012, "The space, found or created").
@@ -220,7 +223,7 @@ pub fn run(
             RepositoryAccount::Written => {
                 lines.note("nexus-flow.toml names your account: commit it")
             }
-            RepositoryAccount::Other => return Err(other_account()),
+            RepositoryAccount::Other => return Err(other_account(Other::DeviceIn)),
             RepositoryAccount::Same | RepositoryAccount::NoAccount => {}
         }
     }
@@ -276,12 +279,28 @@ fn names_another_account(
     Ok(person.is_some_and(|person| person != named))
 }
 
-/// The refusal when `nexus-flow.toml` names another account than the one this device is in, which
-/// nxs never overwrites (NXS-588).
-fn other_account() -> CliError {
+/// Where the setup found that `nexus-flow.toml` names another account than the person's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Other {
+    /// The sign-in named it, before the device joined any account: signing out and in again with
+    /// the project's account sets the device up in it (NXS-696).
+    SignedIn,
+    /// The device is in it: signing out leaves the device's database and account as they are
+    /// (`nxs sign-out`), so the text promises no way into the project's account.
+    DeviceIn,
+}
+
+/// The refusal when `nexus-flow.toml` names another account than the person's, which nxs never
+/// overwrites (NXS-588). In a project a teammate set up under their own account, the file rightly
+/// names theirs, so the text does not read as a mistake (NXS-696).
+pub(super) fn other_account(other: Other) -> CliError {
+    let msg = match other {
+        Other::SignedIn => "you signed in with another manufakt.io account than the one this project uses ([sync] account in nexus-flow.toml), so nxs paired nothing and left the file as it was. To use the project's account here, run nxs sign-out, then nxs sync, and on manufakt.io's page choose \"Sign in with another account\" and sign in with it. In a project a teammate set up under their own account, the file rightly names theirs",
+        Other::DeviceIn => "this device is in another manufakt.io account than the one this project uses ([sync] account in nexus-flow.toml), so nxs left the file as it was: agent sessions of this repository join the project's account. In a project a teammate set up under their own account, that is how it should be. If the file should name this device's account instead, replace [sync] account with what nxs account identity prints, and commit the file",
+    };
     CliError {
         kind: Kind::Conflict,
-        msg: "nexus-flow.toml names another account than the one this device is in, so nxs left the file as it was: agent sessions of this repository join the account it names. If it should name yours, replace [sync] account with what nxs account identity prints, and commit the file".to_owned(),
+        msg: msg.to_owned(),
     }
 }
 

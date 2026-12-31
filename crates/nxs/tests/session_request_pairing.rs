@@ -186,11 +186,63 @@ fn a_sign_in_that_names_another_account_than_the_committed_one_is_refused_and_po
         err["msg"].as_str().unwrap().contains("nexus-flow.toml"),
         "{err}"
     );
+    assert!(
+        err["msg"]
+            .as_str()
+            .unwrap()
+            .contains("\"Sign in with another account\""),
+        "says how to go on: {err}"
+    );
     thread::sleep(Duration::from_secs(1));
     assert!(
         requests.open().is_empty(),
         "nothing was posted to the account the sign-in names"
     );
+}
+
+#[test]
+fn signed_in_with_another_account_the_advised_sign_out_lets_the_next_run_ask_the_projects_account()
+{
+    let _env = env();
+    let s = Setup::with_account("session-request-pairing-other-account-again");
+    set_origin(&s.repo);
+    commit_account(&s.repo, &device_identity(&s));
+    let project = device_identity(&s);
+    // The person confirms the session's sign-in with another account of theirs.
+    s.fake.state.lock().unwrap().known = Known::Identity(generated_identity());
+    ok(&s.session(&["sign-in", "--device", "--stage", "staging"]));
+    ok(&s.session(&["sign-in", "--device", "--wait"]));
+    let mut device = device(&s);
+    let requests = block_on(device.pairing_requests(Some(WAIT))).unwrap();
+    let err = last_error(&s.session(&["session", "request-pairing", "--timeout", "30"]));
+    assert_eq!(err["kind"], "forbidden", "{err}");
+    assert!(
+        err["msg"]
+            .as_str()
+            .unwrap()
+            .contains("run nxs sign-out, then nxs session request-pairing again"),
+        "{err}"
+    );
+
+    // What the text advises: sign the session out, run it again, and sign in with the project's
+    // account on the page, which confirms the new run's code.
+    ok(&s.session(&["sign-out"]));
+    s.fake.state.lock().unwrap().known = Known::Identity(project);
+    let (outcome, written) = request_pairing(&s, &["--timeout", "30"], |first, _| {
+        assert_eq!(first["state"], "signed_in", "a new sign-in: {first}");
+        assert_eq!(
+            open_once(&requests, 1).len(),
+            1,
+            "the request reached the project's account"
+        );
+        assert!(
+            nxs::interrupt::ask(SIGINT),
+            "the waiting run holds the signal"
+        );
+    });
+
+    let err = error(&outcome);
+    assert_eq!(err["kind"], "pairing_expired", "{err} {written:?}");
 }
 
 #[test]

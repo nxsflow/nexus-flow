@@ -125,7 +125,7 @@ pub async fn follow(
                 requested.withdraw().await;
                 return Err(CliError {
                     kind: Kind::Forbidden,
-                    msg: "manufakt.io's page signed another account for this session than the repository's nexus-flow.toml names: this session joins only the account nexus-flow.toml names, and withdrew its request; check [sync] account in nexus-flow.toml against nxs account identity on a device of your account".to_owned(),
+                    msg: "you confirmed this session on manufakt.io's page with another account than the one this project uses ([sync] account in nexus-flow.toml), so this session withdrew its request: it joins only the project's account. On the page, choose \"Sign in with another account\" and sign in with the project's account, then run nxs session request-pairing again".to_owned(),
                 });
             }
             Step::Interrupted => {
