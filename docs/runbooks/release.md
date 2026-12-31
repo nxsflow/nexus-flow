@@ -58,7 +58,7 @@ The notes of a version are one file, `release-notes/X.Y.Z.md`, from its first be
    nobody can move or delete one (NXS-433): a beta that fails is followed by the next number,
    never re-tagged.
 9. **pm watches the run** (below) and reports the result on the package's ticket.
-10. **The owner merges the commit-back PR** (below).
+10. **pm merges the commit-back PR** (below).
 11. **The owner approves the browser package on npm** (below).
 12. **Dogfood.** `nxs self-update --channel beta`.
 
@@ -163,23 +163,27 @@ the channel (`nxs self-update --channel <channel> --check`) and the commit-back 
 fails, its log says why; the fix goes to the line in a PR and ships as the next beta, and a stable
 skips a broken version.
 
-## Owner step: the commit-back PR
+## The commit-back PR
 
-The commit-back PR is opened with `GITHUB_TOKEN`, and a PR opened that way starts no workflows. Its
-checks start only once someone closes and re-opens it. After every beta and stable, the owner does
-that, waits for the required checks, and merges it; the run's summary prints the commands:
+The commit-back PR is opened with `GITHUB_TOKEN`, and a PR opened that way starts no workflows. pm
+starts its checks by adding the label `ci` (NXS-691):
 
 ```bash
-gh pr close <number> && gh pr reopen <number>
-gh pr checks <number> --watch
-gh pr merge <number> --squash --delete-branch
+gh api repos/nxsflow/nexus-flow/issues/<number>/labels -f 'labels[]=ci'
 ```
+
+The button "Approve workflows" on the PR's page starts them too, for whoever has the PR open.
+
+- **After a beta,** pm checks that the PR changes only files in `release-notes/`, waits until every
+  check is green, and squash-merges it at that head.
+- **After a stable,** pm hands the PR to the coordinator as a merge card once its checks are green,
+  and the owner merges it.
 
 The merge publishes the website changelog on staging and prod; until then the website does not
 list the release.
 
-pm hands the PR to the coordinator as a merge card once the run is green. When the `commit-back`
-job fails, pm runs the same command by hand in a fresh checkout of `main` and opens the PR itself.
+When the `commit-back` job fails, pm runs the same command by hand in a fresh checkout of `main`
+and opens the PR itself.
 
 ## Owner step: approve the browser package on npm
 
