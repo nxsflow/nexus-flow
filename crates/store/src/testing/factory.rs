@@ -367,6 +367,29 @@ pub async fn write_rule(
     write_text(&opened, &factory, target, markdown, at).await;
 }
 
+/// Replaces the text of the part `target` in the factory space of the repository at `repo` with
+/// `markdown` and records no change, as [`write_unrecorded`] does: for the tests above the seam.
+pub async fn write_rule_unrecorded(
+    repo: &std::path::Path,
+    data: &crate::data_dir::DataDir,
+    keys: crate::open::DeviceKeys,
+    target: &str,
+    markdown: &str,
+) {
+    let opened = crate::opened::repository(repo, data, keys.clone())
+        .await
+        .expect("the repository opens");
+    let factory = crate::factory::record::read(&opened)
+        .await
+        .expect("the record reads")
+        .expect("the repository space names its factory space");
+    drop(opened);
+    let opened = crate::opened::space(factory, None, data, keys)
+        .await
+        .expect("the factory space opens");
+    write_unrecorded(&opened, &factory, target, markdown).await;
+}
+
 /// Writes a `factoryChange` into the open factory space `factory` (`space`) that names the
 /// proposal `key` of the repository space of `opened`, and leaves the proposal open: an accept
 /// whose last step did not land.

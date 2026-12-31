@@ -165,6 +165,12 @@ $ nxs factory install
 Without `--md`, the report is JSON: `parts`, each with its `part` and `state`, ordered by part, and
 `files`, the workflow with its `path` and `state`.
 
+An edit of a text you read a while ago can name the version it was written against, as `nxs
+factory show` prints it: `nxs factory edit role:coder --file coder.md --why "…" --base <version>`
+writes only while the part is still at that version, and otherwise fails with
+`factory_version_moved`, names the version the part is at, and writes nothing. It compares with
+what this device holds: an edit made on another device and not synced yet goes unseen.
+
 ## Which copy counts
 
 Two readers use two copies of the factory, and each copy is fixed:

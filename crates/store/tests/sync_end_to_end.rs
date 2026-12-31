@@ -164,9 +164,18 @@ fn a_relay_that_refuses_the_creator_leaves_the_space_local_and_sync_and_status_s
         text.contains(&space) && text.contains("not_allowed"),
         "{text}"
     );
+    // The sync ends once the relay refused the genesis; the space's later changes can be refused
+    // after it, before the database closes, so the count can only grow (NXS-587).
     assert_eq!(
-        status.refused, refused,
+        status.refused.len(),
+        1,
         "--status reports it off the network"
+    );
+    assert_eq!(status.refused[0].space, refused[0].space);
+    assert_eq!(status.refused[0].code, refused[0].code);
+    assert!(
+        status.refused[0].changes >= refused[0].changes,
+        "{status:?} after {refused:?}"
     );
     assert_eq!(status.synced_at, None, "a refused space never synced");
     assert_eq!(fs::read(repo.join("nexus-flow.toml")).unwrap(), file);

@@ -156,6 +156,7 @@ fn each_part_shows_its_install_state() {
         "role:coder",
         EARLIER_CODER,
         "As we had it.",
+        None,
     ))
     .unwrap();
     block_on(factory_edit(
@@ -164,6 +165,7 @@ fn each_part_shows_its_install_state() {
         "config",
         "# Our config\n",
         "Ours.",
+        None,
     ))
     .unwrap();
     block_on(factory_edit(
@@ -172,6 +174,7 @@ fn each_part_shows_its_install_state() {
         "genesis",
         "# Our product\n",
         "Ours.",
+        None,
     ))
     .unwrap();
 
