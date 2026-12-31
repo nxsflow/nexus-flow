@@ -143,7 +143,8 @@ fn the_parts_are_listed_without_their_text_and_one_is_read_with_it() {
     assert_eq!(config["lastChange"]["at"], "2026-12-28T11:00:00Z");
     assert_eq!(config["lastChange"]["by"]["kind"], "member");
     assert_eq!(config["openProposals"].as_array().unwrap().len(), 1);
-    assert_eq!(config["installState"], Value::Null);
+    // The text is no shipped default: the team wrote it (NXS-636).
+    assert_eq!(config["installState"], "team");
 
     let shown = json_of(&block_on(factory_part(&mut repo.engine, space, "config", None)).unwrap());
     assert_eq!(shown["markdown"], "# Config\n\nOne.\n\nTwo.\n");

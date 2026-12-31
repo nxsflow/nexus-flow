@@ -194,10 +194,22 @@ const badEdit = await engine.factoryEdit(space, "nonsense", "# A\n", "Why.").the
 assert.equal(badEdit?.kind, "invalid", `an edit of no part: ${badEdit?.kind}`);
 const noWhy = await engine.factoryEdit(space, "config", "# A\n", " ").then(() => null, (e) => e);
 assert.equal(noWhy?.kind, "invalid", `an edit without a reason: ${noWhy?.kind}`);
+// A base version (NXS-693) is a string; one that is none is refused before anything is read.
+const badBase = await engine
+  .factoryEdit(space, "config", "# A\n", "Why.", { baseVersion: 7 })
+  .then(() => null, (e) => e);
+assert.equal(badBase?.kind, "invalid", `a base version that is no string: ${badBase?.kind}`);
+const withBase = await engine
+  .factoryEdit(space, "nonsense", "# A\n", "Why.", { baseVersion: "0123456789abcdef" })
+  .then(() => null, (e) => e);
+assert.equal(withBase?.kind, "invalid", `an edit of no part, with a base: ${withBase?.kind}`);
 const unheld = await engine.factoryAccept(space, "ka.1").then(() => null, (e) => e);
 assert.ok(unheld?.kind, "an accept in a space the database does not hold is refused");
 const declineUnheld = await engine.factoryDecline(space, "ka.1", "No.").then(() => null, (e) => e);
 assert.ok(declineUnheld?.kind, "a decline in a space the database does not hold is refused");
+// The install (NXS-636) writes nothing into a space the database does not hold.
+const installUnheld = await engine.factoryInstall(space).then(() => null, (e) => e);
+assert.ok(installUnheld?.kind, "an install in a space the database does not hold is refused");
 const badTarget = await engine.factoryPart(space, "nonsense").then(() => null, (e) => e);
 assert.equal(badTarget?.kind, "invalid", `a target that names no part: ${badTarget?.kind}`);
 const badStatus = await engine.factoryProposals(space, "maybe").then(() => null, (e) => e);

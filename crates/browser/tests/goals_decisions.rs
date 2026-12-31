@@ -1,9 +1,9 @@
 //! The goals and decisions in the browser package (RFC 0013, "The browser package"), tested
-//! natively: `goals(spaceId)` and `goal(spaceId, key)` of a coordination space, `decisions(spaceId,
-//! filter?)` and `decision(spaceId, handle)` of a repository space, and `TicketItem.goals`, the
-//! goals a ticket serves, resolved in the coordination space. Each answers the RFC's TypeScript
-//! shape in camel case, members by tag and role. A repository space holds no goals until NXS-640,
-//! which also fills `consumer`, `contributors`, `movedTo` and `movedFrom`.
+//! natively: `goals(spaceId)` and `goal(spaceId, key)` of a repository space and of a coordination
+//! space, each its own goals, `decisions(spaceId, filter?)` and `decision(spaceId, handle)` of a
+//! repository space, and `TicketItem.goals`, the goals a ticket serves, resolved in the
+//! coordination space. Each answers the RFC's TypeScript shape in camel case, members by tag and
+//! role. A coordination goal names its `consumer` (NXS-640).
 
 use std::fs;
 use std::future::Future;
@@ -89,12 +89,16 @@ impl Repo {
             description: Some("Why it matters.".to_owned()),
             reached_when: Some("It ships.".to_owned()),
             focus: Some(GoalPlace::Last),
+            coordination: true,
+            consumer: Some("app".to_owned()),
             ..NewGoal::default()
         }))
         .unwrap()
         .key;
         let later = block_on(engine.goal_add(NewGoal {
             title: "Later".to_owned(),
+            coordination: true,
+            consumer: Some("app".to_owned()),
             ..NewGoal::default()
         }))
         .unwrap()
@@ -178,7 +182,7 @@ fn the_goals_of_a_coordination_space_come_in_focus_first() {
     assert_eq!(first["statusBy"]["kind"], "member");
     assert_eq!(first["statusBy"]["role"], "owner");
     assert_eq!(first["owner"], Value::Null);
-    assert_eq!(first["consumer"], Value::Null);
+    assert_eq!(first["consumer"], "app");
     assert_eq!(first["contributors"], json!([]));
     assert_eq!(first["movedTo"], Value::Null);
     assert_eq!(first["movedFrom"], Value::Null);
@@ -196,7 +200,42 @@ fn the_goals_of_a_coordination_space_come_in_focus_first() {
         block_on(goals(&mut repo.engine, repository))
             .unwrap()
             .is_empty(),
-        "a repository space holds no goals until NXS-640"
+        "the repository space holds none of the coordination's goals"
+    );
+}
+
+#[test]
+fn the_goals_of_a_repository_space_are_its_own() {
+    let mut repo = Repo::new("browser-repository-goals");
+    let own = block_on(repo.engine.goal_add(NewGoal {
+        title: "Ship the beta".to_owned(),
+        focus: Some(GoalPlace::Last),
+        ..NewGoal::default()
+    }))
+    .unwrap();
+    let (repository, coordination) = (repo.repository, repo.coordination);
+
+    let listed = json_of(&block_on(goals(&mut repo.engine, repository)).unwrap());
+    let shared = json_of(&block_on(goals(&mut repo.engine, coordination)).unwrap());
+    let one = json_of(&block_on(goal(&mut repo.engine, repository, &own.key)).unwrap());
+
+    let titles = |listed: &Value| -> Vec<String> {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(titles(&listed), ["Ship the beta"]);
+    assert_eq!(listed[0]["position"], 1);
+    assert_eq!(listed[0]["consumer"], Value::Null);
+    assert_eq!(titles(&shared), ["Ship the factory", "Later"]);
+    assert_eq!(one["title"], "Ship the beta");
+    assert_eq!(
+        json_of(&block_on(goal(&mut repo.engine, coordination, &own.id)).unwrap()),
+        Value::Null,
+        "the coordination does not hold the repository's goal"
     );
 }
 
@@ -219,6 +258,73 @@ fn a_ticket_shows_the_goal_it_serves() {
     );
 }
 
+/// NXS-640: a moved goal names the coordination goal it became, that goal the repository goal it
+/// came from and its contributors, and a ticket that served the repository goal shows the
+/// coordination goal, through `movedFrom`.
+#[test]
+fn a_moved_goal_is_followed_and_the_coordination_goal_names_where_it_came_from() {
+    let mut repo = Repo::new("browser-moved-goals");
+    let own = block_on(repo.engine.goal_add(NewGoal {
+        title: "Ship the beta".to_owned(),
+        ..NewGoal::default()
+    }))
+    .unwrap();
+    let ticket = block_on(repo.engine.ticket_create(NewTicket {
+        title: "Release notes".to_owned(),
+        kind: "feature".to_owned(),
+        description: "Why it exists".to_owned(),
+        ..NewTicket::default()
+    }))
+    .unwrap()
+    .key;
+    block_on(repo.engine.ticket_ref(
+        &ticket,
+        NewReference {
+            kind: "serves".to_owned(),
+            target: own.id.clone(),
+            ..NewReference::default()
+        },
+    ))
+    .unwrap();
+    let moved = block_on(
+        repo.engine
+            .goal_move(&own.id, Some("app"), &["app".to_owned()]),
+    )
+    .unwrap();
+    let (repository, coordination) = (repo.repository, repo.coordination);
+
+    let old = json_of(&block_on(goal(&mut repo.engine, repository, &own.id)).unwrap());
+    let new = json_of(&block_on(goal(&mut repo.engine, coordination, &moved.id)).unwrap());
+    let board = json_of(&block_on(read_of(&mut repo.engine, repository)).unwrap());
+
+    assert_eq!(old["status"], "moved");
+    assert_eq!(
+        old["movedTo"],
+        json!({ "key": moved.key, "title": "Ship the beta" })
+    );
+    assert_eq!(new["contributors"], json!(["app"]));
+    assert_eq!(
+        new["movedFrom"],
+        json!({ "repository": "app", "key": own.key })
+    );
+    let served = board["unassigned"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["key"] == ticket.as_str())
+        .unwrap();
+    assert_eq!(
+        served["goals"],
+        json!([{
+            "key": moved.key,
+            "title": "Ship the beta",
+            "status": "later",
+            "space": "coordination",
+            "movedFrom": { "repository": "app", "key": own.key },
+        }])
+    );
+}
+
 #[test]
 fn the_decisions_are_listed_as_the_index_and_one_is_read_in_full() {
     let mut repo = Repo::new("browser-decisions");
@@ -236,8 +342,10 @@ fn the_decisions_are_listed_as_the_index_and_one_is_read_in_full() {
     assert_eq!(first["inForce"], false);
     assert_eq!(first["supersededBy"][0]["handle"], repo.current);
     assert_eq!(first["tickets"], "NXS-641");
+    assert_eq!(first["why"], "Because it holds", "NXS-680");
+    assert_eq!(first["decidedBy"], "pm", "NXS-680");
     assert!(
-        first.get("why").is_none(),
+        first.get("insteadOf").is_none(),
         "an index line, not the decision in full"
     );
 
@@ -273,4 +381,92 @@ fn the_decisions_are_listed_as_the_index_and_one_is_read_in_full() {
         json_of(&block_on(decision(&mut repo.engine, repository, "2026-01-01-nothing")).unwrap()),
         Value::Null
     );
+}
+
+/// This repository's decisions, from `factory/decisions/`, as `NewDecision`s: the heading's date,
+/// tickets and title, the four fields and the handle's slug from the file name. A ticket part
+/// that is no list of tickets, such as a range or `no ticket`, is left out.
+fn this_repository_s_decisions() -> Vec<NewDecision> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../factory/decisions");
+    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "md"))
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .filter_map(|path| {
+            let text = fs::read_to_string(path).unwrap();
+            let heading = text.lines().next()?.strip_prefix("# ")?;
+            let mut parts = heading.splitn(3, " · ");
+            let (date, tickets, title) = (parts.next()?, parts.next()?, parts.next()?);
+            let field = |name: &str| {
+                text.lines()
+                    .find_map(|l| l.strip_prefix(&format!("- {name}: ")))
+                    .map(str::to_owned)
+            };
+            let tickets = tickets
+                .split(", ")
+                .filter(|t| t.starts_with("NXS-") && t[4..].chars().all(|c| c.is_ascii_digit()))
+                .map(str::to_owned)
+                .collect();
+            let stem = path.file_stem()?.to_str()?;
+            Some(NewDecision {
+                title: title.chars().take(200).collect(),
+                why: field("Why").unwrap_or_else(|| "Why.".to_owned()),
+                instead_of: field("Instead of").unwrap_or_default(),
+                topics: field("Topics")
+                    .map(|t| t.split(", ").map(str::to_owned).collect())
+                    .unwrap_or_else(|| vec!["factory".to_owned()]),
+                tickets,
+                decided_by: field("Decided by"),
+                date: Some(date.to_owned()),
+                slug: Some(stem.get(11..)?.to_lowercase()),
+                ..NewDecision::default()
+            })
+        })
+        .collect()
+}
+
+/// NXS-680: `decisions(spaceId)` with this repository's decisions, timed. Run it with
+/// `cargo test -p nexus-flow-browser --test goals_decisions -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a test"]
+fn the_index_of_this_repository_s_decisions_timed() {
+    let base = scratch("browser-decisions-timed");
+    let repo = base.join("repo");
+    let setup = options(&base.join("data"));
+    block_on(init(&repo, &setup.data, setup.keys.clone())).unwrap();
+    let mut engine = block_on(Engine::open_with(&repo, setup)).unwrap();
+    let all = this_repository_s_decisions();
+    let mut added = 0;
+    for new in all {
+        let title = new.title.clone();
+        match block_on(engine.decision_add(new)) {
+            Ok(_) => added += 1,
+            Err(e) => println!("left out {title}: {e}"),
+        }
+    }
+    let space = block_on(engine.listed_spaces())
+        .unwrap()
+        .iter()
+        .find(|s| s.kind == Some(SpaceKind::Repository))
+        .unwrap()
+        .space;
+    let mut times = Vec::new();
+    let mut bytes = 0;
+    for _ in 0..11 {
+        let started = std::time::Instant::now();
+        let index = block_on(decisions(&mut engine, space, None)).unwrap();
+        times.push(started.elapsed());
+        assert_eq!(index.len(), added);
+        bytes = serde_json::to_vec(&index).unwrap().len();
+    }
+    times.sort();
+    println!(
+        "TIMED decisions={added} median={:?} min={:?} max={:?} json_bytes={bytes}",
+        times[5], times[0], times[10]
+    );
+    let _ = fs::remove_dir_all(&base);
 }

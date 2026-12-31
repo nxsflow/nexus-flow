@@ -1,14 +1,19 @@
-//! `nxs goal list [--status <status>]... [--all]` (RFC 0005, "Public surfaces this RFC brings"),
-//! through the seam's `Engine::goals`: the goals in focus in their order, then the proposed and
-//! later ones; `--all` adds the reached and dropped ones, and `--status` gives the goals of the
-//! statuses it names. Each goal prints the keys RFC 0005 lists, with `tickets` as a number.
+//! `nxs goal list [--status <status>]... [--all] [--coordination]` (RFC 0005, "Public surfaces
+//! this RFC brings"; RFC 0013, "Goals"), through the seam's `Engine::goals`: the repository
+//! space's goals, then the coordination space's, each with `space`; `--coordination` gives the
+//! coordination's only. In each space the goals in focus come in their order, then the proposed
+//! and later ones; `--all` adds the reached, dropped and moved ones, and `--status` gives the goals of
+//! the statuses it names. Each goal prints the keys RFC 0005 lists, with `tickets` as a number.
 
 use std::path::Path;
 
 use clap::Args;
-use nexus_flow_facade::{DataDirError, Goal, GoalFilter, GoalStatus, NotAGoalStatus, Options};
+use nexus_flow_facade::{
+    DataDirError, Goal, GoalFilter, GoalScope, GoalStatus, NotAGoalStatus, Options,
+};
 use serde::Serialize;
 
+use super::record::{MovedFrom, MovedTo};
 use crate::block_on::block_on;
 use crate::error::CliError;
 use crate::output::Render;
@@ -20,9 +25,12 @@ pub struct ListArgs {
     /// default.
     #[arg(long, value_name = "status", value_parser = status)]
     status: Vec<GoalStatus>,
-    /// Add the goals that are reached or dropped.
+    /// Add the goals that are reached, dropped or moved.
     #[arg(long)]
     all: bool,
+    /// Only the goals of the coordination space.
+    #[arg(long)]
+    coordination: bool,
 }
 
 fn status(text: &str) -> Result<GoalStatus, String> {
@@ -35,6 +43,11 @@ pub struct Row {
     id: String,
     key: String,
     title: String,
+    space: &'static str,
+    consumer: Option<String>,
+    contributors: Vec<String>,
+    moved_to: Option<MovedTo>,
+    moved_from: Option<MovedFrom>,
     reached_when: Option<String>,
     target_date: Option<String>,
     status: &'static str,
@@ -55,6 +68,11 @@ impl From<Goal> for Row {
             id: goal.id,
             key: goal.key,
             title: goal.title,
+            space: goal.space.as_str(),
+            consumer: goal.consumer,
+            contributors: goal.contributors,
+            moved_to: goal.moved_to.map(MovedTo::from),
+            moved_from: goal.moved_from.map(MovedFrom::from),
             reached_when: goal.reached_when,
             target_date: goal.target_date,
             status: goal.status.as_str(),
@@ -77,17 +95,18 @@ impl From<Goal> for Row {
 pub struct Listed(Vec<Row>);
 
 impl Render for Listed {
-    /// A table of the goals: position, key, title, status, since when, and the number of
-    /// tickets, empty where it is not known.
+    /// A table of the goals: space, position, key, title, status, since when, and the number
+    /// of tickets, empty where it is not known.
     fn markdown(&self) -> String {
         let mut text = String::from(
-            "| position | key | title | status | status since | tickets |\n\
-             | --- | --- | --- | --- | --- | --- |\n",
+            "| space | position | key | title | status | status since | tickets |\n\
+             | --- | --- | --- | --- | --- | --- | --- |\n",
         );
         let shown = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
         for row in &self.0 {
             text.push_str(&format!(
-                "| {} | {} | {} | {} | {} | {} |\n",
+                "| {} | {} | {} | {} | {} | {} | {} |\n",
+                row.space,
                 shown(row.position),
                 row.key,
                 row.title.replace('|', "\\|"),
@@ -108,6 +127,11 @@ pub fn run(
     let filter = GoalFilter {
         statuses: args.status,
         all: args.all,
+        scope: if args.coordination {
+            GoalScope::Coordination
+        } else {
+            GoalScope::Any
+        },
     };
     let engine = crate::run_as::engine(dir, options)?;
     let goals = block_on(engine.goals(&filter))?;

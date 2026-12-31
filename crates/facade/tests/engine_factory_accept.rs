@@ -37,6 +37,7 @@ fn a_proposal_is_accepted_and_a_rule_edited_through_the_engine() {
         markdown: markdown.to_owned(),
         why: "A person's edit.".to_owned(),
         ticket: None,
+        base_version: None,
     };
 
     let merges = block_on(engine.factory_propose(new("# Config\n\nUno.\n\nTwo.\n"))).unwrap();

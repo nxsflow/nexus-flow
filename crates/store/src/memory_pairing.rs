@@ -33,7 +33,9 @@ use crate::token_relay::TokenRelay;
 mod fingerprint;
 mod words;
 
-pub use fingerprint::{fingerprint_words, fingerprint_words_match};
+pub use fingerprint::{
+    fingerprint_words, fingerprint_words_match, invitation_fingerprint, InvitationFingerprint,
+};
 
 pub use words::{
     accept, add_session, follow, open_requests, request_pairing, Following, Incoming, Requested,
@@ -282,6 +284,9 @@ pub async fn wait_for_pairing(opened: &Opened, identity: &str) -> Result<Waiting
 /// [`crate::pairing_catch_up::CATCH_UP`] is [`PairingError::NotCaughtUp`], and nothing is paired. A device that no longer waits for this account is
 /// [`PairingError::Expired`]; a text that is no invitation is [`PairingError::Invalid`]; a
 /// database that holds no account key, or syncs with no relay, is [`PairingError::NotAllowed`].
+/// Once paired, it waits until the relay confirmed what the pairing wrote, up to
+/// [`crate::pairing_confirmed::WITHIN`], so the new device's spaces reach it although this
+/// database closes; it returns the member id however that wait ends (NXS-686).
 pub async fn pair_through_relay(opened: &Opened, invitation: &str) -> Result<String, PairingError> {
     let invitation: Invitation = invitation.trim().parse()?;
     crate::pairing_catch_up::caught_up(opened, crate::pairing_catch_up::CATCH_UP)
@@ -292,5 +297,8 @@ pub async fn pair_through_relay(opened: &Opened, invitation: &str) -> Result<Str
         .account()
         .pair_through_relay(PairKind::Device, &invitation)
         .await?;
+    // The pairing has happened however the wait ends; a page reads what is still unconfirmed
+    // from its sync state (NXS-686).
+    crate::pairing_confirmed::after_pairing(opened).await;
     Ok(invitation.member().to_string())
 }

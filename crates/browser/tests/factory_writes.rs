@@ -2,7 +2,9 @@
 //! tested natively: `factoryAccept(spaceId, key)`, `factoryDecline(spaceId, key, why)` and
 //! `factoryEdit(spaceId, target, markdown, why)`, each as its `nxs factory` command, with the same
 //! person-only rule: the browser is a person's device. A merge that collides rejects with
-//! `conflict`, naming the blocks, and changes nothing.
+//! `conflict`, naming the blocks, and changes nothing. An edit with a base version refuses a part
+//! at another version with `factory-version-moved` (NXS-693), and a history that does not lead
+//! back reaches the page as `factory-history-broken`.
 
 use std::fs;
 use std::future::Future;
@@ -12,13 +14,15 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 
-use nexus_flow_browser::{factory_accept, factory_decline, factory_edit, factory_part};
+use nexus_flow_browser::{
+    factory_accept, factory_decline, factory_edit, factory_history, factory_part,
+};
 use nexus_flow_facade::{
     DataDir, DeviceKeys, Engine, NewFactoryProposal, Options, SpaceId, SpaceKind,
 };
 use nexus_flow_store::data_dir::Platform;
 use nexus_flow_store::space::init;
-use nexus_flow_store::testing::factory::write_rule;
+use nexus_flow_store::testing::factory::{write_rule, write_rule_unrecorded};
 use serde_json::Value;
 
 fn block_on<F: Future>(future: F) -> F::Output {
@@ -68,6 +72,12 @@ struct Repo {
 
 impl Repo {
     fn new(test: &str) -> Repo {
+        Repo::with(test, |_, _| {})
+    }
+
+    /// A repository whose `config` reads `# Config\n\nOne.\n\nTwo.\n`, then what `more` writes,
+    /// before the engine opens.
+    fn with(test: &str, more: impl FnOnce(&Path, &Options)) -> Repo {
         let base = scratch(test);
         let repo = base.join("repo");
         let setup = options(&base.join("data"));
@@ -80,6 +90,7 @@ impl Repo {
             "# Config\n\nOne.\n\nTwo.\n",
             "2026-12-28T10:00:00Z",
         ));
+        more(&repo, &setup);
         let engine = block_on(Engine::open_with(&repo, setup)).unwrap();
         let space = block_on(engine.listed_spaces())
             .unwrap()
@@ -133,6 +144,7 @@ fn a_person_edits_accepts_and_declines_in_the_browser() {
             "config",
             "# Config\n\nOne.\n\nDos.\n",
             "Clearer.",
+            None,
         ))
         .unwrap(),
     );
@@ -178,7 +190,15 @@ fn the_writes_refuse_what_nxs_refuses() {
 
     let unknown = block_on(factory_accept(&mut repo.engine, space, "zz.9")).unwrap_err();
     assert_eq!(unknown.kind, "not-found");
-    let empty = block_on(factory_edit(&mut repo.engine, space, "config", "", "Why.")).unwrap_err();
+    let empty = block_on(factory_edit(
+        &mut repo.engine,
+        space,
+        "config",
+        "",
+        "Why.",
+        None,
+    ))
+    .unwrap_err();
     assert_eq!(empty.kind, "invalid");
     let target = block_on(factory_edit(
         &mut repo.engine,
@@ -186,6 +206,7 @@ fn the_writes_refuse_what_nxs_refuses() {
         "nonsense",
         "# A\n",
         "Why.",
+        None,
     ))
     .unwrap_err();
     assert_eq!(target.kind, "invalid");
@@ -195,15 +216,179 @@ fn the_writes_refuse_what_nxs_refuses() {
         "config",
         "# A\n",
         " ",
+        None,
     ))
     .unwrap_err();
     assert_eq!(why.kind, "invalid");
+    let html = block_on(factory_edit(
+        &mut repo.engine,
+        space,
+        "config",
+        "# A\n\n<!-- to fill in -->\n",
+        "Why.",
+        None,
+    ))
+    .unwrap_err();
+    assert_eq!(html.kind, "invalid", "{}", html.message);
+    assert!(html.message.contains("line 3"), "{}", html.message);
     let reason = repo.propose("# Config\n");
     let no_reason = block_on(factory_decline(&mut repo.engine, space, &reason, "")).unwrap_err();
     assert_eq!(no_reason.kind, "invalid");
     assert_eq!(
         repo.markdown(),
         "# Config\n\nOne.\n\nTwo.\n",
+        "nothing was written"
+    );
+}
+
+#[test]
+fn an_edit_against_a_base_version_writes_only_onto_that_version() {
+    let mut repo = Repo::new("browser-factory-base-version");
+    let space = repo.space;
+    let part = |repo: &mut Repo| {
+        json_of(&block_on(factory_part(&mut repo.engine, space, "config", None)).unwrap())
+    };
+    let base = part(&mut repo)["version"].as_str().unwrap().to_owned();
+
+    let edited = json_of(
+        &block_on(factory_edit(
+            &mut repo.engine,
+            space,
+            "config",
+            "# Config\n\nOne.\n\nDos.\n",
+            "Clearer.",
+            Some(&base),
+        ))
+        .unwrap(),
+    );
+    let now = edited["version"].as_str().unwrap().to_owned();
+    assert_ne!(now, base);
+
+    let moved = json_of(
+        &block_on(factory_edit(
+            &mut repo.engine,
+            space,
+            "config",
+            "# Config\n\nOne.\n\nTres.\n",
+            "Written against the text before.",
+            Some(&base),
+        ))
+        .unwrap_err(),
+    );
+    assert_eq!(moved["kind"], "factory-version-moved");
+    assert_eq!(moved["code"], "factory_version_moved");
+    assert_eq!(moved["currentVersion"], now.as_str());
+    assert!(moved["message"].as_str().unwrap().contains(&now), "{moved}");
+    assert_eq!(
+        repo.markdown(),
+        "# Config\n\nOne.\n\nDos.\n",
+        "nothing was written"
+    );
+
+    let new_role = json_of(
+        &block_on(factory_edit(
+            &mut repo.engine,
+            space,
+            "role:reviewer",
+            "---\nprime:\n  factory: full\n---\n\n# Role: reviewer\n",
+            "A new role.",
+            Some(&base),
+        ))
+        .unwrap_err(),
+    );
+    assert_eq!(new_role["kind"], "factory-version-moved");
+    assert!(
+        new_role["currentVersion"].is_null(),
+        "a part with no text is at no version: {new_role}"
+    );
+
+    let other = json_of(
+        &block_on(factory_edit(
+            &mut repo.engine,
+            space,
+            "config",
+            "",
+            "Why.",
+            Some(&now),
+        ))
+        .unwrap_err(),
+    );
+    assert_eq!(other["kind"], "invalid");
+    assert!(
+        other.get("currentVersion").is_none(),
+        "only the version refusal carries it: {other}"
+    );
+
+    let written = block_on(factory_edit(
+        &mut repo.engine,
+        space,
+        "config",
+        "# Config\n\nOne.\n\nTres.\n",
+        "Against the text as it stands.",
+        Some(&now),
+    ))
+    .unwrap();
+    assert_eq!(
+        written.markdown.as_deref(),
+        Some("# Config\n\nOne.\n\nTres.\n")
+    );
+}
+
+#[test]
+fn a_history_that_does_not_lead_back_reaches_the_page_by_its_code() {
+    let mut key = String::new();
+    let mut repo = Repo::with("browser-factory-history-broken", |repo, setup| {
+        block_on(write_rule(
+            repo,
+            &setup.data,
+            setup.keys.clone(),
+            "config",
+            "# Config\n\nOne.\n\nThree.\n",
+            "2026-12-28T11:00:00Z",
+        ));
+        let engine = block_on(Engine::open_with(repo, setup.clone())).unwrap();
+        key = block_on(engine.factory_propose(NewFactoryProposal {
+            target: "config".to_owned(),
+            markdown: "# Config\n\nUno.\n\nThree.\n".to_owned(),
+            why: "Better.".to_owned(),
+            ticket: None,
+        }))
+        .unwrap()
+        .key;
+        drop(engine);
+        block_on(write_rule_unrecorded(
+            repo,
+            &setup.data,
+            setup.keys.clone(),
+            "config",
+            "# Config\n\nFour.\n",
+        ));
+    });
+    let space = repo.space;
+    let history = block_on(factory_history(&mut repo.engine, space, "config")).unwrap();
+    let first = json_of(history.last().unwrap())["version"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let at = json_of(
+        &block_on(factory_part(
+            &mut repo.engine,
+            space,
+            "config",
+            Some(&first),
+        ))
+        .unwrap_err(),
+    );
+    assert_eq!(at["kind"], "factory-history-broken");
+    assert_eq!(at["code"], "factory_history_broken");
+
+    let accepted = json_of(&block_on(factory_accept(&mut repo.engine, space, &key)).unwrap_err());
+    assert_eq!(accepted["kind"], "factory-history-broken");
+    assert_eq!(accepted["code"], "factory_history_broken");
+    assert_eq!(
+        repo.markdown(),
+        "# Config\n\nFour.\n",
         "nothing was written"
     );
 }

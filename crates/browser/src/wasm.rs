@@ -6,7 +6,8 @@
 //! openPersistent(name: string): Promise<BrowserEngine>
 //! openForPairing(name: string): Promise<BrowserEngine>
 //! exists(name: string): Promise<DatabaseKind | null>
-//! engine.invitation(): { invitation: string; fingerprint: string }
+//! invitationFingerprint(invitation: string): Promise<{ fingerprint: string; words: string[] }>
+//! engine.invitation(): { invitation: string; fingerprint: string; words: string[] }
 //! engine.identity(): Promise<string | null>
 //! engine.recoveryCode(): Promise<RecoveryCode | null>
 //! engine.waitForPairing({ identity, relayUrl, relayToken }): Promise<PairingWait>
@@ -30,7 +31,8 @@
 //! engine.decision(spaceId, handle): Promise<Decision | null>
 //! engine.factoryAccept(spaceId, key): Promise<FactoryProposal>
 //! engine.factoryDecline(spaceId, key, why): Promise<FactoryProposal>
-//! engine.factoryEdit(spaceId, target, markdown, why): Promise<FactoryPart>
+//! engine.factoryEdit(spaceId, target, markdown, why, { baseVersion }?): Promise<FactoryPart>
+//! engine.factoryInstall(spaceId): Promise<FactoryInstall>
 //! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; isDefault: boolean; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
 //! engine.board(spaceId, filter?: { held?, repository?, all? }): Promise<BoardEntry[]>
 //! engine.boardEntry(spaceId, key): Promise<BoardEntry | null>
@@ -56,14 +58,17 @@
 //! `pairing-expired`, `pairing-lapsed`, `pairing-withdrawn`, `pairing-answered`,
 //! `pairing-not-waiting`, `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`,
 //! `invalid-certificate`, `not-a-coordination-space`, `loopback-blocked`, `conflict`, `not-open`,
-//! `not-found`, one of the
+//! `not-found`, `factory-version-moved`, `factory-history-broken`, one of the
 //! board's refusals in kebab case such as `board-transition-not-allowed`,
 //! `request-transition-not-allowed`, or `other`
 //! ([`crate::Failure`]); a `wrong-word` carries `position` and `triesLeft` too
 //! ([`crate::Rejection`]), and a refusal of the board's `code`, RFC 0014's code verbatim
 //! (NXS-651), as does `not-a-coordination-space` from `addSession` (NXS-659). A
 //! `request-transition-not-allowed` carries `code`, the request's `status`, the `transition` asked
-//! for and `bySide` (NXS-676). A malformed space id is `invalid` in every call that takes one.
+//! for and `bySide` (NXS-676). A `factory-version-moved` from `factoryEdit` carries `code` and
+//! `currentVersion`, and a `factory-history-broken` from `factoryPart` with `at`,
+//! `factoryHistory` or `factoryAccept` carries `code` (NXS-693, the typings' `FactoryRefusal`). A malformed
+//! space id is `invalid` in every call that takes one.
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it
@@ -122,7 +127,9 @@
 //! the goals it serves, resolved in the coordination space that holds them. `factoryAccept`,
 //! `factoryDecline` and `factoryEdit` write as `nxs factory accept`, `decline` and `edit` do, on
 //! the person's device the browser is; an accept whose merge collides rejects with `conflict` and
-//! names the blocks, and changes nothing.
+//! names the blocks, and changes nothing. `factoryInstall` installs the shipped defaults into the
+//! space's factory space as `nxs factory install` does, without the merge gate's workflow, which
+//! needs a checkout.
 //!
 //! `sync` resolves once the spaces are caught up with the relay; it does not wait for the
 //! member's own changes, since a change the relay refuses would keep it from ever resolving.
@@ -224,10 +231,11 @@ mod session;
 use crate::{
     board_entry_of, board_for_ticket_of, board_of, board_refusal, board_write, changed,
     database_kind, decision, decisions, factory_accept, factory_decline, factory_edit,
-    factory_history, factory_part, factory_parts, factory_proposal, factory_proposals, failure,
-    goal, goals, other, read_of, relay_url, replaced_at_open, repositories_of, request_of,
-    request_write, requests_of, snapshot, spaces, Board, BoardQuery, BoardWrite, DecisionsFilter,
-    Failure, Held, RequestQuery, RequestWrite, Snapshot, Turns,
+    factory_history, factory_install, factory_part, factory_parts, factory_proposal,
+    factory_proposals, failure, goal, goals, invitation_fingerprint, other, read_of, relay_url,
+    replaced_at_open, repositories_of, request_of, request_write, requests_of, snapshot, spaces,
+    Board, BoardQuery, BoardWrite, DecisionsFilter, Failure, Held, RequestQuery, RequestWrite,
+    Snapshot, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -437,13 +445,13 @@ impl Inner {
     }
 
     /// Runs `read`, a read or a write, on the engine once it has the turn.
-    async fn read<T: Serialize>(
+    async fn read<T: Serialize, E: Serialize>(
         &self,
-        read: impl AsyncFnOnce(&mut Engine) -> Result<T, Failure>,
+        read: impl AsyncFnOnce(&mut Engine) -> Result<T, E>,
     ) -> Result<JsValue, JsValue> {
         let mut guard = self.engine.lock().await;
         let engine = guard.as_mut().ok_or_else(closed)?;
-        Ok(js(&read(engine).await.map_err(rejected)?))
+        Ok(js(&read(engine).await.map_err(|e| js(&e))?))
     }
 }
 
@@ -575,8 +583,8 @@ export interface GoalLink {
   title: string | null;
   status: GoalStatus | "unknown";
   space: "repository" | "coordination";
-  /** The repository goal a moved goal came through; null until goals move (NXS-640). */
-  movedFrom: { repository: string; key: string } | null;
+  /** The repository goal a moved goal came through, each part null where the database does not hold what names it; null for a goal that did not move. */
+  movedFrom: { repository: string | null; key: string | null } | null;
 }
 
 /** Who holds a ticket or wrote a note, by name; never a member id or an account fingerprint. */
@@ -667,8 +675,40 @@ export interface FactoryPart {
   lastChange: { at: string; by: Person; why: string; source: ChangeSource } | null;
   /** The keys of the open proposals for this part, oldest first. */
   openProposals: string[];
-  /** The `nxs factory install` state, from the shipped hashes; null until the shipped defaults are installed into the space. */
+  /** The `nxs factory install` state, from the shipped hashes: a role no default ships is "team" or "retired"; null for GENESIS, which no install writes. */
   installState: "current" | "older_default" | "team" | "retired" | null;
+}
+
+/** The options of `factoryEdit` (NXS-693). */
+export interface FactoryEditOptions {
+  /**
+   * The version the text was written against, as a part's `version`. When the part is at
+   * another version, or has no text, nothing is written and the call rejects with
+   * `factory-version-moved` and the `currentVersion`. Left out, the edit writes over whatever
+   * stands. It compares with what this database holds while no other call of this page writes,
+   * so an edit made on another device goes unseen when it is not synced yet or when the running
+   * sync takes it in between the check and the write. Both edits are then written, as without
+   * `baseVersion`, and the one that lost still shows in `factoryHistory`: the newer of the two
+   * changes has `gap`, since both name the same `previous`.
+   */
+  baseVersion?: string;
+}
+
+/**
+ * What a factory call rejects with besides `{ kind, message }`, each with its code as `nxs`
+ * names it (NXS-693): `factory-version-moved` from `factoryEdit` with a `baseVersion` the part
+ * is no longer at, `currentVersion` the version it is at, null while it has no text; and
+ * `factory-history-broken` from `factoryPart` with `at`, `factoryHistory` and `factoryAccept`,
+ * for a version that cannot be rebuilt from the part's changes, as after an edit no change
+ * records.
+ */
+export type FactoryRefusal =
+  | { kind: "factory-version-moved"; code: "factory_version_moved"; message: string; currentVersion: string | null }
+  | { kind: "factory-history-broken"; code: "factory_history_broken"; message: string };
+
+/** What `factoryInstall` answers: each shipped part, in bytewise order, with the state the install found it in. */
+export interface FactoryInstall {
+  parts: { part: string; state: "written" | "current" | "older_default" | "team" | "retired" }[];
 }
 
 /** One change of a part. */
@@ -713,11 +753,10 @@ export interface FactoryProposal {
 export type GoalStatus = "proposed" | "focus" | "later" | "reached" | "dropped" | "moved";
 
 /**
- * A goal of a space (RFC 0013, "The browser package"), with its target date (RFC 0014). `goals`
- * and `goal` read the goals of a coordination space; a repository space holds none until NXS-640,
- * so they answer `[]` and `null` there. Until goal moves and contributors are stored (NXS-640),
- * `consumer`, `movedTo` and `movedFrom` are always null, `contributors` always `[]`, and `status`
- * is never `"moved"`.
+ * A goal of a space (RFC 0013, "The browser package", "Goals"), with its target date (RFC 0014).
+ * `goals` and `goal` read the space's own goals, of a repository space or a coordination space.
+ * A coordination goal names its `consumer` and its `contributors`. A goal moved to the
+ * coordination is `"moved"` with `movedTo`; the coordination goal names it in `movedFrom`.
  */
 export interface Goal {
   key: string;
@@ -733,14 +772,14 @@ export interface Goal {
   statusBy: Person | null;
   statusComment: string | null;
   owner: Person | null;
-  /** In a coordination space: the repository it serves, by name; null until NXS-640. */
+  /** In a coordination space: the repository it serves, by name; null in a repository space and for a coordination goal added before goals named one. */
   consumer: string | null;
-  /** In a coordination space: the contributing repositories, by name; empty until NXS-640. */
+  /** In a coordination space: the contributing repositories, by name, in the order they were added. */
   contributors: string[];
   /** Where a moved goal went; null unless `moved`. Key and title null where the database does not hold it. */
   movedTo: { key: string | null; title: string | null } | null;
-  /** Where it came from: the repository's name and the repository goal's key; null unless moved here. */
-  movedFrom: { repository: string; key: string } | null;
+  /** Where it came from: the repository's name and the repository goal's key, each null where the database does not hold what names it; null unless moved here. */
+  movedFrom: { repository: string | null; key: string | null } | null;
   conflict: boolean;
 }
 
@@ -761,7 +800,7 @@ export interface DecisionLink {
   handle: string;
 }
 
-/** One line of the decisions' index, as `nxs decision list` prints it. */
+/** One line of the decisions' index, as `nxs decision list` prints it, with who decided and why. */
 export interface DecisionItem {
   id: string;
   handle: string;
@@ -773,13 +812,13 @@ export interface DecisionItem {
   /** null when it is not known. */
   onMain: boolean | null;
   supersededBy: DecisionLink[];
+  decidedBy: string;
+  why: string;
 }
 
 /** One decision in full, as `nxs decision show` prints it. */
 export interface Decision extends DecisionItem {
   subjects: { label: string; kind: "ticket" | "goal" | "request"; space: string | null; object: string | null; status: "ok" | "notAccessible" | "missing" | null }[];
-  decidedBy: string;
-  why: string;
   insteadOf: string;
   topics: string[];
   /** Markdown; empty when there is none. */
@@ -1118,6 +1157,40 @@ pub fn exists(name: String) -> Promise {
     })
 }
 
+/// The fingerprint of a scanned invitation (NXS-685), `{ fingerprint, words }`: the same text and
+/// the same 32 words as `engine.invitation()` gives on the device that shows the invitation, for
+/// the person to compare on both screens. For an invitation of a device waiting to be paired it is
+/// that device's own fingerprint, not the account's that `fingerprintWords()` gives. NoCentralDB
+/// computes it; it needs no open database. A text that is no invitation rejects with `invalid`.
+#[wasm_bindgen(
+    js_name = invitationFingerprint,
+    unchecked_return_type = "Promise<{ fingerprint: string; words: string[] }>"
+)]
+pub fn invitation_fingerprint_js(invitation: String) -> Promise {
+    future_to_promise(async move {
+        let read = invitation_fingerprint(&invitation).map_err(rejected)?;
+        Ok(js(&read))
+    })
+}
+
+/// The `baseVersion` of `factoryEdit`'s options: `None` without options or without the field; a
+/// value that is no string rejects with `invalid`.
+fn base_version(options: &JsValue) -> Result<Option<String>, JsValue> {
+    if options.is_undefined() || options.is_null() {
+        return Ok(None);
+    }
+    match field(options, "baseVersion")? {
+        base if base.is_undefined() || base.is_null() => Ok(None),
+        base => base.as_string().map(Some).ok_or_else(|| {
+            rejected(Failure {
+                kind: "invalid",
+                message: "baseVersion is a version, as a part's version, and a string".to_owned(),
+                code: None,
+            })
+        }),
+    }
+}
+
 fn field(options: &JsValue, name: &str) -> Result<JsValue, JsValue> {
     Reflect::get(options, &JsValue::from_str(name))
         .map_err(|_| rejected(other(&format!("the options need {name}"))))
@@ -1259,17 +1332,25 @@ fn space_id(text: Option<String>) -> Result<SpaceId, JsValue> {
 
 #[wasm_bindgen]
 impl BrowserEngine {
-    /// `{ invitation, fingerprint }`, for `nxs member add <invitation> --role app --fingerprint
-    /// <fingerprint>` on the person's device.
+    /// `{ invitation, fingerprint, words }`, for `nxs member add <invitation> --role app
+    /// --fingerprint <fingerprint>` on the person's device; `words` is the same fingerprint as its
+    /// 32 words, which `invitationFingerprint` gives on the device that scans the invitation
+    /// (NXS-685). For a database waiting to be paired it is its own fingerprint, over its member,
+    /// not the account's that `fingerprintWords()` gives once it is paired.
+    #[wasm_bindgen(
+        unchecked_return_type = "{ invitation: string; fingerprint: string; words: string[] }"
+    )]
     pub fn invitation(&self) -> JsValue {
         #[derive(Serialize)]
         struct Shown<'a> {
             invitation: &'a str,
             fingerprint: &'a str,
+            words: &'a [String],
         }
         js(&Shown {
             invitation: &self.inner.invited.invitation,
             fingerprint: &self.inner.invited.fingerprint,
+            words: &self.inner.invited.words,
         })
     }
 
@@ -1714,7 +1795,10 @@ impl BrowserEngine {
     }
 
     /// Writes `markdown`, the whole new text, into the part `target` with the reason `why`, as
-    /// anchored edits with its change record; answers the part with its new text.
+    /// anchored edits with its change record; answers the part with its new text. With
+    /// `options.baseVersion`, the version the page's text was written against, a part at another
+    /// version now, or one with no text, is not written: the call rejects with
+    /// `factory-version-moved` and the `currentVersion` (NXS-693).
     #[wasm_bindgen(js_name = factoryEdit, unchecked_return_type = "Promise<FactoryPart>")]
     pub fn factory_edit(
         &self,
@@ -1722,20 +1806,35 @@ impl BrowserEngine {
         target: String,
         markdown: String,
         why: String,
+        #[wasm_bindgen(unchecked_optional_param_type = "FactoryEditOptions")] options: JsValue,
     ) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let space = space_id(Some(space))?;
+            let base = base_version(&options)?;
             inner
                 .read(async move |e: &mut Engine| {
-                    factory_edit(e, space, &target, &markdown, &why).await
+                    factory_edit(e, space, &target, &markdown, &why, base.as_deref()).await
                 })
                 .await
         })
     }
 
+    /// Installs the shipped defaults into the space's factory space, as `nxs factory install`
+    /// without `--update` does; answers each shipped part with its state.
+    #[wasm_bindgen(js_name = factoryInstall, unchecked_return_type = "Promise<FactoryInstall>")]
+    pub fn factory_install(&self, space: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_install(e, space).await)
+                .await
+        })
+    }
+
     /// The goals of the space, in focus first (RFC 0013, "The browser package"); empty for a
-    /// space that holds none, a repository space until NXS-640.
+    /// space that holds none.
     #[wasm_bindgen(unchecked_return_type = "Promise<Goal[]>")]
     pub fn goals(&self, space: String) -> Promise {
         let inner = Rc::clone(&self.inner);

@@ -7,17 +7,24 @@
 //! among them, answers an empty list or `null`; a part, version or proposal it does not hold
 //! answers `null`. A target that names no part, and a status that is none, reject with `invalid`.
 //!
-//! `installState` is `null` until the shipped defaults are installed into the space (NXS-636).
+//! `installState` is the part's `nxs factory install` state from the shipped hashes, as it stands:
+//! `current`, `older_default`, `team` or `retired`. A role no default ships is the team's, or
+//! `retired`; GENESIS, which no install writes, is `null`.
+//!
+//! **Install.** `factoryInstall(spaceId)` runs `nxs factory install` without `--update` for a space
+//! the browser created, and answers its report: each shipped part with its state. The browser has
+//! no checkout, so the merge gate's workflow is not written, and the report holds no files.
 //!
 //! **Writes.** `factoryAccept`, `factoryDecline` and `factoryEdit` run the same storage-crate
 //! checks as `nxs factory accept`, `decline` and `edit`, from the same Rust, with the same
 //! person-only rule: the browser is a person's device, so NoCentralDB's rules are the only limit.
 //! They reject with `conflict` when an accept's merge collides, naming the blocks as the command
 //! does; `not-open` for a proposal that is no longer open; `not-found` for a key no proposal
-//! holds; `invalid` for an empty text, a target that names no part, a prime block the parser
-//! refuses, or a missing reason; `not-allowed` where only a person may write. A refusal writes
+//! holds; `invalid` for an empty text, a text that holds HTML (naming its line), a target that
+//! names no part, a prime block the parser refuses, or a missing reason; `not-allowed` where only a person may write. A refusal writes
 //! nothing.
 
+use nexus_flow_facade::install::space::PartReport;
 use nexus_flow_facade::{
     Engine, Error, FactoryChange as Change, FactoryEdit, FactoryPart as Part,
     FactoryProposal as Proposal, FactoryProposalError, FactoryProposalStatus, FactoryReadError,
@@ -25,7 +32,7 @@ use nexus_flow_facade::{
 };
 use serde::Serialize;
 
-use crate::{failure, member, Failure, Person};
+use crate::{failure, member, Failure, Person, Rejection};
 
 /// A part as `factoryParts` lists it and `factoryPart` reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -49,8 +56,23 @@ pub struct FactoryPart {
     pub last_change: Option<LastChange>,
     /// The keys of the open proposals for this part, oldest first.
     pub open_proposals: Vec<String>,
-    /// `current`, `older_default`, `team` or `retired`; `None` until NXS-636.
+    /// `current`, `older_default`, `team` or `retired`; `None` for GENESIS.
     pub install_state: Option<&'static str>,
+}
+
+/// What `factoryInstall(spaceId)` answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FactoryInstall {
+    /// Each shipped part, in bytewise order, with its state.
+    pub parts: Vec<InstalledPart>,
+}
+
+/// One part of `factoryInstall`'s report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InstalledPart {
+    pub part: String,
+    /// `written`, `current`, `older_default`, `team` or `retired`.
+    pub state: &'static str,
 }
 
 /// The newest change of a part: when, by whom and why.
@@ -121,7 +143,11 @@ pub async fn factory_parts(
         return Ok(Vec::new());
     };
     let members = members(engine).await?;
-    Ok(parts.into_iter().map(|p| part(p, None, &members)).collect())
+    let states = states(engine).await?;
+    Ok(parts
+        .into_iter()
+        .map(|p| part(p, None, &members, &states))
+        .collect())
 }
 
 /// What `factoryPart(spaceId, target, at?)` answers: the part with its text as it stands, or at
@@ -143,7 +169,8 @@ pub async fn factory_part(
         return Ok(None);
     };
     let members = members(engine).await?;
-    let mut out = part(listed, Some(shown.markdown), &members);
+    let states = states(engine).await?;
+    let mut out = part(listed, Some(shown.markdown), &members, &states);
     out.version = shown.version;
     Ok(Some(out))
 }
@@ -242,15 +269,19 @@ pub async fn factory_decline(
     shown(engine, declined).await
 }
 
-/// What `factoryEdit(spaceId, target, markdown, why)` answers: the part with its new text, after
-/// the whole new Markdown was written as anchored edits with its change record.
+/// What `factoryEdit(spaceId, target, markdown, why, { baseVersion })` answers: the part with its
+/// new text, after the whole new Markdown was written as anchored edits with its change record.
+/// With `base`, a part at another version, or with no text, is not written: it rejects with
+/// `factory-version-moved`, the code `factory_version_moved` and the `currentVersion`, `null` for
+/// a part with no text (NXS-693).
 pub async fn factory_edit(
     engine: &mut Engine,
     space: SpaceId,
     target: &str,
     markdown: &str,
     why: &str,
-) -> Result<FactoryPart, Failure> {
+    base: Option<&str>,
+) -> Result<FactoryPart, Rejection> {
     engine.read_space(space).await.map_err(|e| failure(&e))?;
     let changed = engine
         .factory_edit(FactoryEdit {
@@ -258,16 +289,53 @@ pub async fn factory_edit(
             markdown: markdown.to_owned(),
             why: why.to_owned(),
             ticket: None,
+            base_version: base.map(str::to_owned),
         })
         .await
-        .map_err(|e| refused(&e))?;
-    factory_part(engine, space, &changed.target, None)
+        .map_err(|e| match &e {
+            Error::FactoryProposal(FactoryProposalError::VersionMoved { current, .. }) => {
+                Rejection {
+                    current_version: Some(Box::new(current.clone())),
+                    ..Rejection::from(Failure {
+                        kind: "factory-version-moved",
+                        message: e.to_string(),
+                        code: Some("factory_version_moved"),
+                    })
+                }
+            }
+            _ => Rejection::from(refused(&e)),
+        })?;
+    Ok(factory_part(engine, space, &changed.target, None)
         .await?
         .ok_or_else(|| Failure {
             kind: "other",
             message: format!("{} was written but cannot be read back", changed.target),
             code: None,
-        })
+        })?)
+}
+
+/// What `factoryInstall(spaceId)` answers: each shipped part with the state the install found it
+/// in, after writing the missing ones into the space's factory space. Only a person's device
+/// writes there, so a refusal is `not-allowed`.
+pub async fn factory_install(
+    engine: &mut Engine,
+    space: SpaceId,
+) -> Result<FactoryInstall, Failure> {
+    engine.read_space(space).await.map_err(|e| failure(&e))?;
+    let report = engine
+        .factory_install(None, false)
+        .await
+        .map_err(|e| refused(&e))?;
+    Ok(FactoryInstall {
+        parts: report
+            .parts
+            .into_iter()
+            .map(|p| InstalledPart {
+                part: p.part,
+                state: p.state.as_str(),
+            })
+            .collect(),
+    })
 }
 
 /// A proposal a write returned, as the reads show it.
@@ -287,6 +355,7 @@ fn refused(error: &Error) -> Failure {
             FactoryProposalError::Validation { .. }
             | FactoryProposalError::Empty { .. }
             | FactoryProposalError::InvalidPrime { .. }
+            | FactoryProposalError::HasHtml { .. }
             | FactoryProposalError::Read(FactoryReadError::TargetInvalid { .. }) => "invalid",
             FactoryProposalError::NeedsAPerson { .. }
             | FactoryProposalError::NotTheProposer { .. } => "not-allowed",
@@ -340,6 +409,11 @@ fn missing(e: &FactoryReadError) -> bool {
     )
 }
 
+/// The install state of each shipped part; empty when the database holds no factory space.
+async fn states(engine: &Engine) -> Result<Vec<PartReport>, Failure> {
+    Ok(held(engine.factory_install_states().await)?.unwrap_or_default())
+}
+
 async fn members(engine: &Engine) -> Result<Vec<Member>, Failure> {
     engine.members().await.map_err(|e| failure(&e))
 }
@@ -353,7 +427,12 @@ async fn versions(engine: &Engine) -> Result<Vec<(String, String)>, Failure> {
         .collect())
 }
 
-fn part(p: Part, markdown: Option<String>, members: &[Member]) -> FactoryPart {
+fn part(
+    p: Part,
+    markdown: Option<String>,
+    members: &[Member],
+    states: &[PartReport],
+) -> FactoryPart {
     let (kind, name) = match p.target.strip_prefix("role:") {
         Some(name) => ("role", Some(name.to_owned())),
         None if p.target == "genesis" => ("genesis", None),
@@ -368,6 +447,12 @@ fn part(p: Part, markdown: Option<String>, members: &[Member]) -> FactoryPart {
         }),
         _ => None,
     };
+    let install_state = match states.iter().find(|s| s.part == p.target) {
+        Some(shipped) => Some(shipped.state.as_str()),
+        None if kind == "genesis" => None,
+        None if p.retired => Some("retired"),
+        None => Some("team"),
+    };
     FactoryPart {
         target: p.target,
         kind,
@@ -377,7 +462,7 @@ fn part(p: Part, markdown: Option<String>, members: &[Member]) -> FactoryPart {
         markdown,
         last_change,
         open_proposals: p.proposals,
-        install_state: None,
+        install_state,
     }
 }
 

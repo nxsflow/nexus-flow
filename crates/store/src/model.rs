@@ -86,6 +86,7 @@ pub const COLLECTIONS: &[(&str, Module)] = &[
     ("decisionsTopic", Module::Decisions),
     ("decisionsSubject", Module::Decisions),
     ("decisionsSupersession", Module::Decisions),
+    ("goalsContributor", Module::Goals),
     ("goalsGoal", Module::Goals),
     ("requestsRepository", Module::Requests),
     ("requestsRequest", Module::Requests),

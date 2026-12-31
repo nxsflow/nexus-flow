@@ -171,6 +171,13 @@ $ nxs factory install
 Ohne `--md` ist der Bericht JSON: `parts`, jeder mit seinem `part` und `state`, nach Teil
 geordnet, und `files`, der Workflow mit seinem `path` und `state`.
 
+Eine Änderung an einem Text, den du vor einer Weile gelesen hast, kann die Version nennen, gegen
+die sie geschrieben ist, so wie `nxs factory show` sie ausgibt: `nxs factory edit role:coder --file
+coder.md --why "…" --base <version>` schreibt nur, solange der Teil noch auf dieser Version steht,
+und schlägt sonst mit `factory_version_moved` fehl, nennt die Version, auf der der Teil steht, und
+schreibt nichts. Sie vergleicht mit dem, was dieses Gerät hält: eine Änderung auf einem anderen
+Gerät, die noch nicht synchronisiert ist, bleibt unbemerkt.
+
 ## Welche Kopie gilt
 
 Zwei Leser nutzen zwei Kopien der Factory, und jede Kopie steht fest:

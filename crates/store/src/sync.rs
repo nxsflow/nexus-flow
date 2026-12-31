@@ -750,7 +750,7 @@ fn only_unconfirmed(behind: &Behind) -> bool {
 /// first refused change. Once a relay refuses a space's genesis with `not_allowed`, it refuses
 /// every later change of the space with `unknown_space`, and a genesis pushed again on a later
 /// connection is refused after those (NOC-984).
-fn refused(opened: &Opened) -> Vec<SpaceRefused> {
+pub(crate) fn refused(opened: &Opened) -> Vec<SpaceRefused> {
     opened
         .spaces()
         .iter()

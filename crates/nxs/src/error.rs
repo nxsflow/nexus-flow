@@ -126,6 +126,8 @@ pub enum Kind {
     /// Only a person sets a goal's status other than proposed or moves it; this member is an
     /// agent (RFC 0005).
     GoalChangeNeedsAPerson,
+    /// A goal moves from a repository to the coordination only, never back (RFC 0013).
+    GoalMoveIsOneWay,
     /// A ticket closed as replaced names no ticket that carries the work on (RFC 0002).
     CloseNeedsReplacement,
     /// `nxs`'s rule has no row for the request's status and the transition, or the row is the
@@ -199,6 +201,7 @@ impl Kind {
             Kind::GoalNotFound => "goal_not_found",
             Kind::GoalAlreadyServed => "goal_already_served",
             Kind::GoalChangeNeedsAPerson => "goal_change_needs_a_person",
+            Kind::GoalMoveIsOneWay => "goal_move_is_one_way",
             Kind::CloseNeedsReplacement => "close_needs_replacement",
             Kind::RequestTransitionNotAllowed => "request_transition_not_allowed",
             Kind::Verification => "verification",
@@ -702,7 +705,10 @@ fn board_kind(e: &BoardError) -> Kind {
     }
 }
 
-/// RFC 0005's codes; a key two goals hold is RFC 0002's `ambiguous_key`.
+/// RFC 0005's codes; a key two goals hold, in one space or one in each, is RFC 0002's
+/// `ambiguous_key`, and a consumer no repository record names `not_found`. A move back is RFC
+/// 0013's `goal_move_is_one_way`, and a second move of a goal, or a rerun of a stopped one with
+/// another consumer, `conflict`.
 fn goal_kind(e: &GoalError) -> Kind {
     match e {
         GoalError::NoCoordinationSpace => Kind::NoCoordinationSpace,
@@ -710,7 +716,12 @@ fn goal_kind(e: &GoalError) -> Kind {
         GoalError::GoalChangeNeedsAPerson { .. } => Kind::GoalChangeNeedsAPerson,
         GoalError::TargetDateInvalid { .. } => Kind::TargetDateInvalid,
         GoalError::WrongSpace(e) => wrong_space_kind(e),
-        GoalError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
+        GoalError::Key(KeyError::AmbiguousKey { .. }) | GoalError::AmbiguousGoal { .. } => {
+            Kind::AmbiguousKey
+        }
+        GoalError::ConsumerNotFound { .. } => Kind::NotFound,
+        GoalError::MoveIsOneWay(_) => Kind::GoalMoveIsOneWay,
+        GoalError::AlreadyMoved { .. } | GoalError::MoveConsumerDiffers { .. } => Kind::Conflict,
         GoalError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
         GoalError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
         GoalError::Key(KeyError::Database { .. }) | GoalError::Database { .. } => Kind::Io,
@@ -733,6 +744,7 @@ fn request_kind(e: &RequestError) -> Kind {
         RequestError::RoleSession { .. } => Kind::Forbidden,
         RequestError::RequestNotFound { .. } => Kind::NotFound,
         RequestError::GoalNotFound { .. } => Kind::GoalNotFound,
+        RequestError::RepositoryGoal { .. } => Kind::Validation,
         RequestError::Ticket(ticket) => ticket_kind(ticket),
         RequestError::NotLinked { .. } => Kind::NotFound,
         RequestError::WrongSpace(e) => wrong_space_kind(e),

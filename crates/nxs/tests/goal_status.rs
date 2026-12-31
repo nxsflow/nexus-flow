@@ -73,7 +73,15 @@ impl Repo {
 
     /// Adds a goal, in focus last when `focus`, and returns its key.
     fn add(&self, title: &str, focus: bool) -> String {
-        let mut args = vec!["goal", "add", "--title", title];
+        let mut args = vec![
+            "goal",
+            "add",
+            "--coordination",
+            "--consumer",
+            "app",
+            "--title",
+            title,
+        ];
         if focus {
             args.push("--focus");
         }
@@ -144,6 +152,11 @@ fn status_sets_a_status_with_a_comment_and_prints_the_goal_as_show_does() {
             "id",
             "key",
             "title",
+            "space",
+            "consumer",
+            "contributors",
+            "moved_to",
+            "moved_from",
             "description",
             "reached_when",
             "target_date",

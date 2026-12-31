@@ -31,6 +31,9 @@ pub enum RequestError {
     TitleNotOneLine,
     /// No goal of the coordination space has the key or object id.
     GoalNotFound { goal: String },
+    /// The key or object id names a goal of the repository space: a request serves a coordination
+    /// goal only (RFC 0013, "Goals"). `key` and `title` are the goal's.
+    RepositoryGoal { key: String, title: String },
     /// No request of the coordination space has the key or object id.
     RequestNotFound { request: String },
     /// `nxs`'s rule has no row for the transition from the request's status, or, with `by_side`,
@@ -81,6 +84,10 @@ impl fmt::Display for RequestError {
             RequestError::GoalNotFound { goal } => {
                 write!(f, "no goal of the coordination space has the key or id {goal}")
             }
+            RequestError::RepositoryGoal { key, title } => write!(
+                f,
+                "{key} {title:?} is a goal of the repository space: a request takes a coordination goal only; move it first with nxs goal move {key} --consumer <repository>"
+            ),
             RequestError::RequestNotFound { request } => write!(
                 f,
                 "no request of the coordination space has the key or id {request}"

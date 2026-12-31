@@ -54,7 +54,7 @@ fn a_factory_space_refuses_every_other_modules_collection_with_the_code_of_its_k
         ("spaceCoordination", "not_a_repository_space"),
         ("spaceFactory", "not_a_repository_space"),
         ("factoryProposal", "not_a_repository_space"),
-        ("goalsGoal", "not_a_coordination_space"),
+        ("goalsGoal", "not_a_repository_space"),
         ("requestsRepository", "not_a_coordination_space"),
         ("requestsRequest", "not_a_coordination_space"),
     ] {

@@ -118,8 +118,9 @@ pub use nexus_flow_store::genesis_text::{
     Copied as GenesisCopied, Genesis, GenesisFile, GenesisSpace, GenesisTextError,
 };
 pub use nexus_flow_store::goals::{
-    Goal, GoalDetail, GoalEdit, GoalError, GoalFilter, GoalPlace, GoalStatus, GoalTicket, NewGoal,
-    NotAGoalStatus, StatusChange,
+    FoundGoal, Goal, GoalDetail, GoalEdit, GoalError, GoalFilter, GoalPlace, GoalScope, GoalStatus,
+    GoalTicket, MovedFrom as GoalMovedFrom, MovedTo as GoalMovedTo, NewGoal, NotAGoalStatus,
+    StatusChange,
 };
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::{SessionFiles, SessionVarError};
@@ -132,8 +133,9 @@ pub use nexus_flow_store::members::{
 pub use nexus_flow_store::memory::{CaughtUpError, Invited, SyncState};
 pub use nexus_flow_store::memory_exists::DatabaseKind;
 pub use nexus_flow_store::memory_pairing::{
-    Following as AccountRequestsFollowing, Incoming as AccountRequest, PairingError,
-    Requested as AccountPairingRequest, SessionAdded, Waiting as AccountPairingWait,
+    invitation_fingerprint, Following as AccountRequestsFollowing, Incoming as AccountRequest,
+    InvitationFingerprint, PairingError, Requested as AccountPairingRequest, SessionAdded,
+    Waiting as AccountPairingWait,
 };
 pub use nexus_flow_store::memory_recovery::{RecoveryCode, RecoveryError};
 pub use nexus_flow_store::memory_repository::{
@@ -142,6 +144,7 @@ pub use nexus_flow_store::memory_repository::{
 };
 pub use nexus_flow_store::memory_spaces::Listed as ListedSpace;
 pub use nexus_flow_store::origin::Origin as RepositoryOrigin;
+pub use nexus_flow_store::pairing_confirmed::Confirmation as PairingConfirmation;
 pub use nexus_flow_store::pairing_requests::{
     AnswerState, Answered as PairingAnswered, PairingKind, PairingRequest, PairingRequests,
     PairingRequestsError,

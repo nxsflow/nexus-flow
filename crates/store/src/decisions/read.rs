@@ -214,6 +214,8 @@ impl<'a> Reader<'a> {
             in_force: superseded_by.is_empty(),
             on_main: on_main(self.opened, &self.space, object, &self.main).await?,
             superseded_by,
+            decided_by: text(object, "decidedBy")?,
+            why: text(object, "why")?,
         })
     }
 
@@ -223,8 +225,8 @@ impl<'a> Reader<'a> {
         Ok(Decision {
             subjects: self.subjects(object, &line.tickets).await?,
             topics: self.topics(object.id()).await?,
-            decided_by: text(object, "decidedBy")?,
-            why: text(object, "why")?,
+            decided_by: line.decided_by,
+            why: line.why,
             instead_of: text(object, "insteadOf")?,
             body: text(object, "body")?,
             supersedes: self.linked(self.older.get(&object.id())).await?,

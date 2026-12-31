@@ -49,6 +49,8 @@ impl Group {
 
     fn goal(&self, title: &str) -> String {
         block_on(self.open("app").goal_add(NewGoal {
+            coordination: true,
+            consumer: Some("central-infra".to_owned()),
             title: title.to_owned(),
             ..NewGoal::default()
         }))

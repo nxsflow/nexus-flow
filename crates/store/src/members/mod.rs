@@ -313,6 +313,9 @@ impl From<WriteError> for MemberError {
             WriteError::FactoryRecord(e) => MemberError::Invalid {
                 message: e.to_string(),
             },
+            WriteError::GoalMoveIsOneWay(e) => MemberError::Invalid {
+                message: e.to_string(),
+            },
             WriteError::Database(e) => e.into(),
         }
     }

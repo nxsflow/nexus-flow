@@ -33,6 +33,14 @@
 //! before each connection. The browser writes no `spaceMember` record when a device pairs: `nxs`
 //! writes its own, as the device that pairs or is paired. It writes a pm session's records, as the
 //! member that adds it, in `addSession`.
+//!
+//! `pairThroughRelay`, `accept` and `addSession` resolve once the relay confirmed what the pairing
+//! wrote, or after at most 30 seconds (NXS-686): the new member gets the account's spaces, and a
+//! session its records, only from the relay, so a page that closes or drops a database in memory
+//! before then leaves it without them. The pairing has happened either way, so a wait that ends
+//! first is no rejection: the page reads `syncState().unconfirmed`, and while it is above 0 keeps
+//! the database open, syncing, until it is 0. Changes the relay refused stay on this device, as
+//! they do after a `sync`.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -233,7 +241,9 @@ impl BrowserEngine {
     /// database's account, and sends it the answer through the relay; resolves with its member
     /// id, 64 hex digits. It works on the account's own database, the one `openPersistent` opens. NoCentralDB adds it as admin wherever this device is admin. A device
     /// that no longer waits rejects with `pairing-expired`, a text that is no invitation with
-    /// `invalid`, and a database that holds no account key with `not-allowed`.
+    /// `invalid`, and a database that holds no account key with `not-allowed`. It resolves once
+    /// the relay confirmed the pairing's changes, or after at most 30 seconds without a rejection;
+    /// `syncState().unconfirmed` then says whether some still wait (NXS-686).
     #[wasm_bindgen(js_name = pairThroughRelay, unchecked_return_type = "Promise<string>")]
     pub fn pair_through_relay(
         &self,

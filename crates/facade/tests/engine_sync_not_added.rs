@@ -113,6 +113,8 @@ fn a_pm_paired_before_the_coordination_space_writes_there_once_added_again() {
     let status = block_on(pm.sync(Some(WAIT))).expect("pm's sync ends");
     assert_eq!(status.not_added, Vec::new());
     let goal = block_on(pm.goal_add(NewGoal {
+        coordination: true,
+        consumer: Some("app".to_owned()),
         title: "Proposed by pm".to_owned(),
         ..NewGoal::default()
     }))
