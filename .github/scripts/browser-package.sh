@@ -122,6 +122,31 @@ its \`kind\`, \`repository\`, \`coordination\` or \`ad-hoc\`, or \`null\` when n
 \`name\`: a repository space's name as a coordination space the database holds records it, else
 \`null\`.
 
+The requests between the repositories of a group (RFC 0009) are read and decided in a
+coordination space, for the repository the page names by its record's name, as
+\`repositories(spaceId)\` lists it:
+
+\`\`\`js
+const incoming = await engine.requests(spaceId, "app", { direction: "incoming" }); // Request[]
+const shown = await engine.request(spaceId, "app", incoming[0].key); // RequestDetail | null
+// shown.transitions: what "app" may take now, such as ["accept", "decline"]
+await engine.requestAccept(spaceId, "app", shown.key, "On it."); // comment optional
+await engine.requestDecline(spaceId, "app", shown.key, "Out of scope."); // reason required
+await engine.requestDone(spaceId, "app", shown.key); // comment optional
+await engine.requestReopen(spaceId, "billing", shown.key, "Refunds are missing."); // reason required
+await engine.requestComment(spaceId, "app", shown.key, "Which events?");
+\`\`\`
+
+The repository asked (the request's \`to\`) accepts, declines and marks done; the one that asks
+(its \`from\`) reopens. \`requestDecline\` and \`requestReopen\` need a reason: an empty one
+rejects with \`invalid\`. A move RFC 0009's table does not allow rejects with
+\`kind: "request-transition-not-allowed"\`, the request's \`status\`, the \`transition\` asked for
+and \`bySide\`, true when the move is the other side's. A request and each entry of its thread
+name their author as a \`Person\`: its tag (\`name\`), \`role\` and \`memberKind\` (\`device\`
+for a person's device, \`agent\` or \`subAgent\`), never a member id, so a page writes
+"pm (yr)" or "owner". \`onChange\` names \`requests\` when a request was opened, changed its
+status or got a comment.
+
 \`SHA256SUMS\` holds the sha256 of every file of code and types in this package
 (\`sha256sum -c SHA256SUMS\`). Licensed under Apache-2.0.
 EOF

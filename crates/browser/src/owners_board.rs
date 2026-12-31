@@ -148,6 +148,7 @@ fn person(person: &nexus_flow_facade::Person) -> Person {
         },
         name: person.name.clone(),
         role: person.role.clone(),
+        member_kind: person.member_kind.map(|k| k.as_str()),
     }
 }
 
@@ -219,7 +220,7 @@ pub fn detailed_item(detail: &BoardDetail, relay: Option<&str>) -> BoardItem {
 
 /// Makes the engine read from `space` first, and says whether it is a coordination space the
 /// database holds.
-async fn coordination(engine: &mut Engine, space: SpaceId) -> Result<bool, Error> {
+pub(crate) async fn coordination(engine: &mut Engine, space: SpaceId) -> Result<bool, Error> {
     engine.read_space(space).await?;
     let kind = engine
         .listed_spaces()

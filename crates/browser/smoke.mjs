@@ -96,6 +96,25 @@ assert.match(types, /targetDate: string \| null;/, "a goal has its target date")
 assert.match(types, /board\(space: string, filter\?: BoardFilter\): Promise<BoardEntry\[\]>/, "board's filter is optional");
 assert.match(types, /repositories\(space: string\): Promise<Repository\[\]>/, "repositories answers Repository[]");
 assert.match(held, /\bisDefault: boolean;/, "HeldSpace has isDefault");
+// The requests between repositories (NXS-676; RFC 0009): a repository space holds none, a write
+// there is not-found, a filter the package does not know is invalid, and the types carry the
+// interfaces and the two decisions that need a reason.
+assert.deepEqual(await projects.requests(project.spaceId, "app"), [], "a repository space has no requests");
+assert.deepEqual(await projects.requests(project.spaceId, "app", { all: true, status: ["done"] }), []);
+assert.equal(await projects.request(project.spaceId, "app", "zz.1"), null);
+const requestElsewhere = await projects.requestAccept(project.spaceId, "app", "zz.1").then(() => null, (e) => e);
+assert.equal(requestElsewhere?.kind, "not-found", `requestAccept on a repository space: ${JSON.stringify(requestElsewhere)}`);
+const badDirection = await projects.requests(project.spaceId, "app", { direction: "sideways" }).then(() => null, (e) => e);
+assert.equal(badDirection?.kind, "invalid", `direction sideways: ${JSON.stringify(badDirection)}`);
+for (const name of ["Request", "RequestDetail", "RequestFilter", "ThreadEntry", "RequestTicket"]) {
+  assert.match(types, new RegExp(`export interface ${name} `), `the types have ${name}`);
+}
+assert.match(types, /memberKind: "device" \| "agent" \| "subAgent" \| null;/, "a Person has its member kind");
+assert.match(types, /requests\(space: string, repository: string, filter\?: RequestFilter\): Promise<Request\[\]>/);
+assert.match(types, /requestDecline\(space: string, repository: string, request: string, reason: string\): Promise<RequestDetail>/, "decline needs a reason");
+assert.match(types, /requestReopen\(space: string, repository: string, request: string, reason: string\): Promise<RequestDetail>/, "reopen needs a reason");
+assert.match(types, /requestAccept\(space: string, repository: string, request: string, comment\?: string \| null\): Promise<RequestDetail>/);
+
 // The relay options take an admission function (NXS-607); anything else in its place is refused.
 const noAdmission = await projects
   .sync({ relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t", admission: "not a function" })

@@ -39,6 +39,11 @@
 //!   boardPriority(spaceId, key, priority, reason?), boardReopen(spaceId, key, reason),
 //!   boardClose(spaceId, key, reason): Promise<BoardEntry>
 //! engine.repositories(spaceId): Promise<{ name: string; space: string; left: boolean; ticketLink: string | null }[]>
+//! engine.requests(spaceId, repository, filter?: { direction?, status?, all? }): Promise<Request[]>
+//! engine.request(spaceId, repository, request): Promise<RequestDetail | null>
+//! engine.requestAccept(spaceId, repository, request, comment?), requestDecline(spaceId, repository, request, reason),
+//!   requestDone(spaceId, repository, request, comment?), requestReopen(spaceId, repository, request, reason),
+//!   requestComment(spaceId, repository, request, body): Promise<RequestDetail>
 //! engine.findRepositorySpaces({ host, org, repo }): Promise<{ own: FoundSpace[]; others: FoundSpace[] }>
 //! engine.createRepositorySpace({ host, org, repo }): Promise<HeldSpace>
 //! engine.close(): Promise<void>
@@ -52,11 +57,13 @@
 //! `pairing-not-waiting`, `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`,
 //! `invalid-certificate`, `not-a-coordination-space`, `loopback-blocked`, `conflict`, `not-open`,
 //! `not-found`, one of the
-//! board's refusals in kebab case such as `board-transition-not-allowed`, or `other`
+//! board's refusals in kebab case such as `board-transition-not-allowed`,
+//! `request-transition-not-allowed`, or `other`
 //! ([`crate::Failure`]); a `wrong-word` carries `position` and `triesLeft` too
 //! ([`crate::Rejection`]), and a refusal of the board's `code`, RFC 0014's code verbatim
-//! (NXS-651), as does `not-a-coordination-space` from `addSession` (NXS-659). A malformed space
-//! id is `invalid` in every call that takes one.
+//! (NXS-651), as does `not-a-coordination-space` from `addSession` (NXS-659). A
+//! `request-transition-not-allowed` carries `code`, the request's `status`, the `transition` asked
+//! for and `bySide` (NXS-676). A malformed space id is `invalid` in every call that takes one.
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it
@@ -106,7 +113,8 @@
 //! holds. `tickets(spaceId)` reads any space the database holds, an empty board for one it does
 //! not hold yet. `onChange(listener)` calls `listener(spaceId, changed)` once per space whose data
 //! a sync changed: the space it named, or each space the database holds but its factory spaces.
-//! `changed` names what did, any of `tickets`, `goals`, `decisions`, `factory` and `proposals`; a
+//! `changed` names what did, any of `tickets`, `goals`, `decisions`, `factory`, `proposals`,
+//! `board` and `requests`; a
 //! change in a factory space is named under the space it belongs to, as `factory`, and the first
 //! sync of a space names every kind (RFC 0013, "The browser package"). A listener that takes only
 //! `spaceId` keeps working. The `factory*` reads are [`crate::factory`]'s, `goals` and `goal`
@@ -217,8 +225,9 @@ use crate::{
     board_entry_of, board_for_ticket_of, board_of, board_refusal, board_write, changed,
     database_kind, decision, decisions, factory_accept, factory_decline, factory_edit,
     factory_history, factory_part, factory_parts, factory_proposal, factory_proposals, failure,
-    goal, goals, other, read_of, relay_url, replaced_at_open, repositories_of, snapshot, spaces,
-    Board, BoardQuery, BoardWrite, DecisionsFilter, Failure, Held, Snapshot, Turns,
+    goal, goals, other, read_of, relay_url, replaced_at_open, repositories_of, request_of,
+    request_write, requests_of, snapshot, spaces, Board, BoardQuery, BoardWrite, DecisionsFilter,
+    Failure, Held, RequestQuery, RequestWrite, Snapshot, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -577,6 +586,8 @@ export interface Person {
   name: string | null;
   /** The member's role, such as `coder`; `owner` for the owner's account. */
   role: string | null;
+  /** For a member: `device` for a person's device, `agent` (such as pm) or `subAgent` (a role session); null otherwise, and for a member no longer one of the space. With `role` and `name`, a page writes "pm (yr)" or "owner". */
+  memberKind: "device" | "agent" | "subAgent" | null;
 }
 
 /** An edge to another ticket: `dependsOn` blocks, `contributesTo` does not. */
@@ -627,9 +638,11 @@ export interface HeldSpace {
 
 /**
  * What `onChange` names as changed in a space, its factory space's changes under it; `board` for
- * a change of the owner's board, under the coordination space that holds it (RFC 0014).
+ * a change of the owner's board, under the coordination space that holds it (RFC 0014);
+ * `requests` for a request opened, a status changed or a comment added, under the coordination
+ * space too (RFC 0009). It names the kind, not the request: the page reads again.
  */
-export type Change = "tickets" | "goals" | "decisions" | "factory" | "proposals" | "board";
+export type Change = "tickets" | "goals" | "decisions" | "factory" | "proposals" | "board" | "requests";
 
 /** A proposal's status. */
 export type ProposalStatus = "open" | "accepted" | "declined" | "withdrawn";
@@ -864,6 +877,105 @@ export interface Repository {
   ticketLink: string | null;
 }
 
+/** A request's status (RFC 0009, "Status"). */
+export type RequestStatus = "open" | "accepted" | "declined" | "done";
+
+/**
+ * A move of a request's status (RFC 0009, "Status"): the receiving side (the request's `to`)
+ * accepts an open request, declines an open or accepted one, and marks an accepted one done; the
+ * requesting side (its `from`) reopens a declined or done one. `decline` and `reopen` need a
+ * reason.
+ */
+export type RequestTransition = "accept" | "decline" | "done" | "reopen";
+
+/** The filter of `requests(spaceId, repository, filter?)`, as the flags of `nxs request list`. */
+export interface RequestFilter {
+  /** Only the requests to the repository (`incoming`) or from it (`outgoing`); both by default. */
+  direction?: "incoming" | "outgoing";
+  /** The statuses to give; `open` and `accepted` by default. */
+  status?: RequestStatus[];
+  /** Every request of the space, not only the repository's. */
+  all?: boolean;
+}
+
+/**
+ * A request between two repositories of a group (RFC 0009), as the repository the call names
+ * sees it. `requests` and `request` read the requests of a coordination space; any other space
+ * has none, and they answer `[]` and `null` there. A refused write rejects with a kebab-case
+ * `kind`: `request-transition-not-allowed`, with `code: "request_transition_not_allowed"`, the
+ * request's `status`, the `transition` asked for and `bySide`, true when RFC 0009's table has the
+ * row but gives it to the other side; `not-found` for a request the space does not hold, and for
+ * any write on a space that is no coordination space; `invalid` for an empty reason or comment,
+ * and for a repository, filter or space id the package does not know; `conflict` when the
+ * repository has left the group. A refusal writes nothing.
+ */
+export interface Request {
+  id: string;
+  /** The readable id, such as `ka.7`; `request` and the writes take it or `id`. */
+  key: string;
+  title: string;
+  /** The repository that asks. */
+  from: Repository;
+  /** The repository asked, which decides. */
+  to: Repository;
+  /** As the repository the call names sees it: `incoming` when it is `to`, `outgoing` when it is `from`. */
+  direction: "incoming" | "outgoing" | "other";
+  status: RequestStatus;
+  /** Whether two members changed the status at once; null until NoCentralDB can tell. */
+  conflict: boolean | null;
+  goal: { id: string; title: string; inFocus: boolean } | null;
+  /** Who opened it, by tag, role and kind of member; never a member id. */
+  openedBy: Person;
+  /** RFC 3339 UTC. */
+  openedAt: string;
+  /** When the status last changed, RFC 3339 UTC. */
+  statusAt: string;
+  /** The thread entries of kind `comment`. */
+  comments: number;
+  /** What the repository the call names may take on it now, by RFC 0009's table and its side. */
+  transitions: RequestTransition[];
+}
+
+/** An entry of a request's thread; no entry is ever changed, so the thread is the request's history. */
+export interface ThreadEntry {
+  id: string;
+  /** A comment, or the record of a status change. */
+  kind: "comment" | "status";
+  /** For `kind: "status"`, the new status; null for a comment. */
+  status: RequestStatus | null;
+  /** Markdown: the comment, or the reason or comment the status change was written with. */
+  body: string;
+  author: Person;
+  /** RFC 3339 UTC. */
+  at: string;
+}
+
+/** A request with its body, thread and tickets, as `request` and the writes answer it. */
+export interface RequestDetail extends Request {
+  /** Markdown. */
+  body: string;
+  /** Oldest first; its `status` entries are the request's history. */
+  thread: ThreadEntry[];
+  /**
+   * The tickets of the repository the call names that name this request; null when the browser
+   * does not hold that repository's space.
+   */
+  tickets: RequestTicket[] | null;
+}
+
+/** A ticket of the repository's own for a request. */
+export interface RequestTicket {
+  /** The ticket's object id. */
+  id: string;
+  title: string;
+  /** `serves` in the repository asked, `waits` in the one that asks. */
+  relation: "serves" | "waits";
+  /** RFC 0002's derived "done"; null when it cannot tell. */
+  done: boolean | null;
+  /** Always null: a browser has no checkout to tell what is on main. */
+  onMain: null;
+}
+
 /** The options of `sync`. */
 export interface SyncOptions {
   /**
@@ -1069,7 +1181,48 @@ fn board_query(filter: Option<&js_sys::Object>) -> Result<BoardQuery, JsValue> {
         .map_err(|e| rejected(other(&format!("the filter is not a board filter: {e}"))))
 }
 
+/// The filter `requests` takes; one that is no request filter is `invalid`.
+fn request_query(filter: Option<&js_sys::Object>) -> Result<RequestQuery, JsValue> {
+    let Some(filter) = filter else {
+        return Ok(RequestQuery::default());
+    };
+    let invalid = |message: String| {
+        rejected(Failure {
+            kind: "invalid",
+            message,
+            code: None,
+        })
+    };
+    let text = JSON::stringify(filter)
+        .ok()
+        .and_then(|t| t.as_string())
+        .ok_or_else(|| invalid("the filter is no object".to_owned()))?;
+    serde_json::from_str(&text)
+        .map_err(|e| invalid(format!("the filter is not a request filter: {e}")))
+}
+
 impl BrowserEngine {
+    /// Runs `write` on the request `request` of the coordination space `space`, as the repository
+    /// named `repository`, on the person's device the browser is.
+    fn request_write(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        write: RequestWrite,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let detail = request_write(engine, space, &repository, &request, write)
+                .await
+                .map_err(|r| js(&r))?;
+            Ok(js(&detail))
+        })
+    }
+
     /// Runs `write` on the entry `key` of the coordination space `space`, as a person's device.
     fn write(&self, space: String, key: String, write: BoardWrite) -> Promise {
         let inner = Rc::clone(&self.inner);
@@ -1310,6 +1463,115 @@ impl BrowserEngine {
     #[wasm_bindgen(js_name = boardClose, unchecked_return_type = "Promise<BoardEntry>")]
     pub fn board_close(&self, space: String, key: String, reason: String) -> Promise {
         self.write(space, key, BoardWrite::Close { reason })
+    }
+
+    /// The requests of the coordination space `spaceId` as the repository named `repository`
+    /// sees it (NXS-676; RFC 0009): `filter`, `{ direction?, status?, all? }` as the flags of
+    /// `nxs request list`, by default the repository's requests both ways that are `open` or
+    /// `accepted`, those that serve a goal in focus first, then the oldest; none for a space that
+    /// is no coordination space.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Request[]>")]
+    pub fn requests(
+        &self,
+        space: String,
+        repository: String,
+        #[wasm_bindgen(unchecked_optional_param_type = "RequestFilter")] filter: Option<
+            js_sys::Object,
+        >,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let filter = request_query(filter.as_ref())?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let listed = requests_of(engine, space, &repository, &filter)
+                .await
+                .map_err(|r| js(&r))?;
+            Ok(js(&listed))
+        })
+    }
+
+    /// The request `request`, by key or object id, of the coordination space `spaceId`, with its
+    /// body, thread and tickets, as the repository named `repository` sees it; `null` for one the
+    /// space does not hold and for a space that is no coordination space.
+    #[wasm_bindgen(unchecked_return_type = "Promise<RequestDetail | null>")]
+    pub fn request(&self, space: String, repository: String, request: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let shown = request_of(engine, space, &repository, &request)
+                .await
+                .map_err(|r| js(&r))?;
+            Ok(js(&shown))
+        })
+    }
+
+    /// Accepts the open request `request` as the repository named `repository`, which it is
+    /// addressed to, with `comment` in its thread.
+    #[wasm_bindgen(js_name = requestAccept, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_accept(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        comment: Option<String>,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Accept { comment })
+    }
+
+    /// Declines the open or accepted request `request` as the repository named `repository`,
+    /// which it is addressed to; `reason` is required.
+    #[wasm_bindgen(js_name = requestDecline, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_decline(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        reason: String,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Decline { reason })
+    }
+
+    /// Marks the accepted request `request` done as the repository named `repository`, which it
+    /// is addressed to, with `comment` in its thread.
+    #[wasm_bindgen(js_name = requestDone, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_done(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        comment: Option<String>,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Done { comment })
+    }
+
+    /// Opens the declined or done request `request` again as the repository named `repository`,
+    /// which asked it; `reason` is required.
+    #[wasm_bindgen(js_name = requestReopen, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_reopen(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        reason: String,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Reopen { reason })
+    }
+
+    /// Writes the comment `body` into the thread of the request `request`, as the repository
+    /// named `repository`.
+    #[wasm_bindgen(js_name = requestComment, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_comment(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        body: String,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Comment { body })
     }
 
     /// The repository records of the coordination space `spaceId`, each `{ name, space, left,
