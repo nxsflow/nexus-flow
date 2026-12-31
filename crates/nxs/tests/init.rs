@@ -219,8 +219,9 @@ fn init_prints_the_factory_and_genesis_reports_as_their_commands_print_them() {
     let base = scratch("init-reports");
     let repo = base.join("repo");
     let report = json(&nxs(&base, &repo, &["init"]));
-    // A second repository, after the same init, has the files removed again, so the two
-    // commands write them afresh and print what `nxs init` wrote.
+    // A second repository, after the same init, has GENESIS's files removed again, so its
+    // command writes them afresh and prints what `nxs init` wrote. The factory space keeps what
+    // init installed: `nxs factory install` then finds each part as init wrote it.
     let other = scratch("init-reports-other");
     let again = other.join("repo");
     assert_eq!(nxs(&other, &again, &["init"]).code, 0);
@@ -229,7 +230,23 @@ fn init_prints_the_factory_and_genesis_reports_as_their_commands_print_them() {
     let factory = json(&nxs(&other, &again, &["factory", "install"]));
     let genesis = json(&nxs(&other, &again, &["genesis", "create"]));
 
-    assert_eq!(report["factory"], factory);
+    let parts = |report: &serde_json::Value| -> Vec<String> {
+        report["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["part"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(parts(&report["factory_space"]), parts(&factory));
+    for part in report["factory_space"]["parts"].as_array().unwrap() {
+        assert_eq!(part["state"], "written", "{part}");
+    }
+    for part in factory["parts"].as_array().unwrap() {
+        assert_eq!(part["state"], "current", "{part}");
+    }
+    assert_eq!(report["factory_space"]["files"][0]["state"], "written");
+    assert_eq!(report["factory"]["files"][0]["state"], "written");
     assert_eq!(report["genesis"], genesis);
     assert_eq!(report["genesis"]["files"][0]["state"], "written");
     fs::remove_dir_all(&base).unwrap();

@@ -3,8 +3,9 @@
 //!
 //! - A done ticket is on main when a commit reachable from the base branch names its key in its
 //!   title, a range included, or, for a moved ticket, its v1 id (RFC 0008, "Closed items and
-//!   their work"), or when it has work links and every one is an artifact. A ticket that is not
-//!   done is not on main.
+//!   their work"); when one of its PR or branch work links is on main (NXS-450, the owner's
+//!   option A, for a ticket whose commits name it by a key it no longer has); or when it has work
+//!   links and every one is an artifact. A ticket that is not done is not on main.
 //! - A PR is on main when its recorded commit is reachable from the base branch, or, without one,
 //!   when a commit on the base branch names the ticket's key and the PR's number, `(#143)`. The
 //!   PR's number is the last segment of its URL's path, when that is a number.
@@ -73,6 +74,12 @@ impl Main {
             return Some(false);
         }
         if !links.is_empty() && links.iter().all(|l| l.kind == "artifact") {
+            return Some(true);
+        }
+        if links
+            .iter()
+            .any(|l| matches!(l.kind.as_str(), "pr" | "branch") && l.on_main == Some(true))
+        {
             return Some(true);
         }
         let titles = self.titles()?;

@@ -23,6 +23,9 @@ pub const PROTOCOLS: &[(&str, u64)] = &[
     ("0.7.0-alpha.15", 1),
     ("0.7.0-alpha.16", 1),
     ("0.7.0-beta.1", 1),
+    ("0.7.0-beta.3", 1),
+    ("0.7.0-beta.4", 1),
+    ("0.7.0-beta.5", 1),
 ];
 
 /// The relay a release needs.

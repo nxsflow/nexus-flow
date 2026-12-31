@@ -239,3 +239,25 @@ fn every_role_and_every_change_of_a_factory_space_is_listed_without_its_name() {
         &[],
     );
 }
+
+#[test]
+fn the_proposals_of_a_space_are_listed_by_status_and_all_together() {
+    for (index, equal) in [("byStatus", &["open"][..]), ("byCreatedAt", &[][..])] {
+        holds(
+            "factoryProposal",
+            &[
+                ("key", "ka.1"),
+                ("target", "config"),
+                ("baseVersion", "0123456789abcdef"),
+                ("body", "# Config\n"),
+                ("why", "Because."),
+                ("status", "open"),
+                ("createdAt", "2026-12-25T10:00:00Z"),
+                ("createdBy", "9b2d"),
+            ],
+            Vec::new(),
+            index,
+            equal,
+        );
+    }
+}

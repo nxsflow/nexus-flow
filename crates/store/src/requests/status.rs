@@ -101,6 +101,7 @@ pub async fn transition_request(
         return Err(RequestError::Missing { field: "reason" });
     }
     let group = Group::of(opened).await?;
+    group.refuse_left(own)?;
     let id = resolve(opened, &group, request).await?;
     let current = detail(opened, &group, own, id).await?.request;
     let side = if transition.by_receiving_side() {

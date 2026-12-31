@@ -1,10 +1,10 @@
 ---
 type: fix
 tickets: [NXS-649]
-introduced: 0.703.0-alpha.13
+introduced: 0.703.0-beta.2
 facade: none
 ---
-A session that joins your account through manufakt.io's page now shows you the two words the page asks for as soon as the page draws them, without your asking.
+A session that joins your account through a pairing page now shows you the two words the page asks for as soon as the page draws them, without your asking.
 
 ## Symptom
 At the step where manufakt.io's page asks for two words, the session did not show them on its own: you had to ask it for the words at the positions the page named.

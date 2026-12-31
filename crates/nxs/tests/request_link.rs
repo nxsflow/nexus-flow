@@ -152,7 +152,15 @@ fn link_makes_a_ticket_that_serves_no_goal_serve_the_requests_goal() {
     let group = Group::new("request-link-goal");
     let goal = group.ok(
         "app",
-        &["goal", "add", "--title", "Win 20 paying customers"],
+        &[
+            "goal",
+            "add",
+            "--coordination",
+            "--consumer",
+            "app",
+            "--title",
+            "Win 20 paying customers",
+        ],
     );
     let goal_key = goal["key"].as_str().unwrap();
     let key = group.request(&["--goal", goal_key]);

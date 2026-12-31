@@ -48,7 +48,15 @@ impl Repo {
 
     /// Adds a goal with `args` besides, and returns its key.
     fn goal(&self, title: &str, args: &[&str]) -> String {
-        let mut all = vec!["goal", "add", "--title", title];
+        let mut all = vec![
+            "goal",
+            "add",
+            "--coordination",
+            "--consumer",
+            "app",
+            "--title",
+            title,
+        ];
         all.extend_from_slice(args);
         self.ok(&all)["key"].as_str().unwrap().to_owned()
     }
@@ -137,7 +145,13 @@ fn list_prints_what_engine_goals_gives_in_order_with_position_and_a_ticket_count
             "id",
             "key",
             "title",
+            "space",
+            "consumer",
+            "contributors",
+            "moved_to",
+            "moved_from",
             "reached_when",
+            "target_date",
             "status",
             "position",
             "status_at",

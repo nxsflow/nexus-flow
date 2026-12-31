@@ -76,6 +76,8 @@ impl Group {
         let goal = block_on(goals::add(
             &self.open(),
             NewGoal {
+                coordination: true,
+                consumer: Some("app".to_owned()),
                 title: title.to_owned(),
                 focus: Some(GoalPlace::Last),
                 ..NewGoal::default()
@@ -164,6 +166,8 @@ fn putting_a_goal_into_focus_next_to_another_writes_that_goal_alone() {
     let later = block_on(goals::add(
         &group.open(),
         NewGoal {
+            coordination: true,
+            consumer: Some("app".to_owned()),
             title: "Later".to_owned(),
             ..NewGoal::default()
         },

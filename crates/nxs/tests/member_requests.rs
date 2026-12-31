@@ -218,8 +218,9 @@ fn in_a_terminal_a_pm_session_is_accepted_into_its_spaces_with_its_role_and_tag(
     );
     assert_eq!(
         spaces.split(", ").count(),
-        2,
-        "the repository space and the session's ad-hoc space: {spaces}"
+        3,
+        "the repository space, the session's ad-hoc space and the repository's factory space, \
+         where pm reads (RFC 0013): {spaces}"
     );
     asking.outcome().expect("the session completed its pairing");
     let members = ok(device.nxs(&["member", "list"]));

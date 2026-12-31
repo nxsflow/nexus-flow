@@ -29,7 +29,7 @@ use std::time::Duration;
 use clap::Args;
 use nexus_flow_facade::{
     set_relay, set_relay_from_env, Admission, DataDirError, DeviceSettings, Engine, Error, Options,
-    RelayUrl, SessionFiles, SessionId, SyncError, SyncStatus,
+    RelayUrl, SessionFiles, SessionId, SpaceRefused, SyncError, SyncStatus,
 };
 use serde::Serialize;
 
@@ -83,6 +83,15 @@ pub struct SyncArgs {
     stage: Option<String>,
 }
 
+impl SyncArgs {
+    /// Whether it opens without the database's write lock (NXS-668): `--status` only reads. A sync
+    /// opens as a writer, since it may set up its database first, and lets go of the lock before
+    /// it waits ([`wait`]).
+    pub(crate) fn opens_for_reading(&self) -> bool {
+        self.status && self.relay.is_none() && self.stage.is_none()
+    }
+}
+
 /// What `nxs sync` prints (RFC 0001, "Public surfaces this RFC brings").
 #[derive(Debug, Serialize)]
 pub struct Status {
@@ -112,6 +121,10 @@ pub struct Status {
     /// The spaces whose changes the relay refused, such as a space whose creator the relay does
     /// not allow; empty when it refused nothing (NXS-228).
     refused: Vec<Refused>,
+    /// The spaces `nexus-flow.toml` names beside the repository space that this member is not in,
+    /// which the sync did not wait for, such as the coordination space for a pm paired before it
+    /// existed (NXS-652); empty when there is none.
+    not_added: Vec<NotAdded>,
     /// The step from git into the space (RFC 0004, "Output"): absent when the step did not run,
     /// `null` when it failed, which `warning` then says on stderr.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -179,6 +192,32 @@ impl fmt::Display for AdmissionOutput {
     }
 }
 
+/// A space `nexus-flow.toml` names that this member is not in, which the sync did not wait for
+/// (NXS-652).
+#[derive(Debug, Serialize)]
+pub struct NotAdded {
+    space: String,
+    /// The space's kind, such as `coordination`.
+    kind: &'static str,
+    /// Always `not_added`.
+    code: &'static str,
+    /// What to do about it.
+    hint: String,
+}
+
+impl NotAdded {
+    pub fn new(space: String, kind: &'static str) -> NotAdded {
+        NotAdded {
+            hint: format!(
+                "this member is not in the {kind} space, so nxs did not wait for it: a person's device that is an admin there adds it with `nxs member add <invitation> --role <role>`, pm with the invitation `nxs session invitation` prints"
+            ),
+            space,
+            kind,
+            code: "not_added",
+        }
+    }
+}
+
 /// One space whose changes the relay refused.
 #[derive(Debug, Serialize)]
 pub struct Refused {
@@ -190,6 +229,38 @@ pub struct Refused {
     /// What the code means, for the markdown and the screen; the JSON has the code alone.
     #[serde(skip)]
     reason: Option<&'static str>,
+}
+
+impl From<SpaceRefused> for Refused {
+    fn from(r: SpaceRefused) -> Self {
+        Refused {
+            reason: r.reason(),
+            space: r.space.to_string(),
+            code: r.code,
+            changes: r.changes,
+        }
+    }
+}
+
+impl Refused {
+    /// The space as the markdown names it, with what was refused; also `nxs member requests`
+    /// names a refusal of a pairing's changes so (NXS-686).
+    pub(crate) fn markdown(&self) -> String {
+        format!(
+            "space `{}`: the relay refused {}, first with `{}`{}; {} on this device",
+            self.space,
+            count(self.changes, "change", "changes"),
+            self.code,
+            self.reason
+                .map(|why| format!(" ({why})"))
+                .unwrap_or_default(),
+            if self.changes == 1 {
+                "it stays"
+            } else {
+                "they stay"
+            }
+        )
+    }
 }
 
 /// Runs `nxs sync` in `dir`; `None` when the person cancelled the setup in its menu.
@@ -567,6 +638,9 @@ fn relay_url(url: &str) -> Result<RelayUrl, CliError> {
 
 /// Waits on `engine` until nothing is behind or unconfirmed, or keeps it syncing with `--watch`.
 fn wait(mut engine: Engine, args: SyncArgs) -> Result<Status, CliError> {
+    // Set up: from here on it only keeps the database open to sync, and writes on a fresh handle
+    // under the lock (NXS-668), so other commands that write need not wait for it.
+    engine.stop_writing();
     if args.watch {
         return Err(watch(&mut engine).into());
     }
@@ -595,15 +669,11 @@ impl From<SyncStatus> for Status {
             admission: status.admission.map(AdmissionOutput::from),
             unconfirmed: status.unconfirmed,
             synced_at: status.synced_at.map(rfc3339),
-            refused: status
-                .refused
+            refused: status.refused.into_iter().map(Refused::from).collect(),
+            not_added: status
+                .not_added
                 .into_iter()
-                .map(|r| Refused {
-                    reason: r.reason(),
-                    space: r.space.to_string(),
-                    code: r.code,
-                    changes: r.changes,
-                })
+                .map(|s| NotAdded::new(s.space.to_string(), s.kind))
                 .collect(),
             genesis: status
                 .genesis
@@ -645,20 +715,7 @@ impl Render for Status {
             Some(at) => format!("last synced at {at}"),
             None => "never synced".to_owned(),
         };
-        let refused = self.refused.iter().map(|r| {
-            format!(
-                "space `{}`: the relay refused {}, first with `{}`{}; {} on this device",
-                r.space,
-                count(r.changes, "change", "changes"),
-                r.code,
-                r.reason.map(|why| format!(" ({why})")).unwrap_or_default(),
-                if r.changes == 1 {
-                    "it stays"
-                } else {
-                    "they stay"
-                }
-            )
-        });
+        let refused = self.refused.iter().map(Refused::markdown);
         [member, relay]
             .into_iter()
             .chain(sign_in)
@@ -666,6 +723,11 @@ impl Render for Status {
             .chain(admission)
             .chain([unconfirmed, synced])
             .chain(refused)
+            .chain(
+                self.not_added
+                    .iter()
+                    .map(|n| format!("space `{}` ({}): `{}`; {}", n.space, n.kind, n.code, n.hint)),
+            )
             .map(|line| format!("- {line}\n"))
             .chain(self.genesis.iter().flatten().map(Render::markdown))
             .collect()

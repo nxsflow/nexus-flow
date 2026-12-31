@@ -1,7 +1,9 @@
 //! v2's library seam (RFC 0001, "The library seam"), built as `crates/facade` until the cut-over (NEX-194) names it `nexus-flow-facade`.
 
+mod board;
 mod device;
 mod engine;
+mod factory_text;
 pub mod genesis;
 mod genesis_text;
 mod goals;
@@ -56,12 +58,26 @@ pub use nexus_flow_migrate::report::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_migrate::verify::Mismatch as MigrationMismatch;
+pub use nexus_flow_store::board::{
+    entry_link, is_ticket_link, BoardAction, BoardChange, BoardDetail, BoardEntry, BoardError,
+    BoardEvent, BoardFilter, BoardPost, BoardReply, BoardWatch, EntryChange, EntryGoal, EntryKind,
+    EntryState, GoalChoice, GoalSource, GoalSpace, Held, HeldReason, Person, ReplyKind, Side, Turn,
+};
 pub use nexus_flow_store::challenge::Challenge as PairingChallenge;
 pub use nexus_flow_store::challenge::Closed as PairingClosed;
 pub use nexus_flow_store::challenge::MemberRole as PairingSpaceRole;
 pub use nexus_flow_store::config::{ConfigError, Problem};
 pub use nexus_flow_store::coordination::JoinError;
 pub use nexus_flow_store::data_dir::{DataDir, DataDirError, Platform};
+/// The write lock of a database (NXS-668): commands that write the same database at the same time
+/// wait for each other. It is off unless a process turns it on, as the `nxs` binary does; an
+/// embedder that writes a database beside `nxs` turns it on once at start, before its first open,
+/// with `write_lock::enable(wait, waiting)`, where `wait` is how long an open waits for another
+/// process and `waiting` is called once when it starts to wait. A process that only reads says so
+/// with `write_lock::reading()`, and a handle that stays open lets go with
+/// `Engine::stop_writing`.
+#[cfg(not(target_arch = "wasm32"))]
+pub use nexus_flow_store::database_lock as write_lock;
 pub use nexus_flow_store::decisions::{
     Decision, DecisionError, DecisionFilter, DecisionIndexLine, DecisionKey, Linked, NewDecision,
     Subject, SubjectKind,
@@ -75,26 +91,51 @@ pub use nexus_flow_store::device_join::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use nexus_flow_store::device_join::{RelayRequest, RelayWait};
+pub use nexus_flow_store::factory::change::{Changed as FactoryChanged, Edit as FactoryEdit};
+pub use nexus_flow_store::factory::compare::{same_rendered, unpadded};
+pub use nexus_flow_store::factory::copies::{
+    Copied as FactoryCopy, Difference as FactoryCopyDifference, Mode as FactoryCopiesMode,
+    Report as FactoryCopies,
+};
+pub use nexus_flow_store::factory::export::Exported as FactoryExported;
+pub use nexus_flow_store::factory::import::{
+    Imported as FactoryImported, Report as FactoryImport, State as FactoryImportState,
+};
+pub use nexus_flow_store::factory::outline::{
+    outline, render as render_outline, Entry as OutlineEntry,
+};
+pub use nexus_flow_store::factory::prime::{Rule, Rules, Source as RuleSource};
+pub use nexus_flow_store::factory::proposal::{
+    NewProposal as NewFactoryProposal, Proposal as FactoryProposal,
+    ProposalDetail as FactoryProposalDetail, ProposalError as FactoryProposalError,
+    ProposalStatus as FactoryProposalStatus,
+};
+pub use nexus_flow_store::factory::read::{
+    Change as FactoryChange, History as FactoryHistory, Part as FactoryPart,
+    ReadError as FactoryReadError, Shown as FactoryText,
+};
 pub use nexus_flow_store::genesis_text::{
     Copied as GenesisCopied, Genesis, GenesisFile, GenesisSpace, GenesisTextError,
 };
 pub use nexus_flow_store::goals::{
-    Goal, GoalDetail, GoalEdit, GoalError, GoalFilter, GoalPlace, GoalStatus, GoalTicket, NewGoal,
-    NotAGoalStatus, StatusChange,
+    FoundGoal, Goal, GoalDetail, GoalEdit, GoalError, GoalFilter, GoalPlace, GoalScope, GoalStatus,
+    GoalTicket, MovedFrom as GoalMovedFrom, MovedTo as GoalMovedTo, NewGoal, NotAGoalStatus,
+    StatusChange,
 };
 pub use nexus_flow_store::id::{NotASessionId, NotASpaceId, SessionId, SpaceId};
 pub use nexus_flow_store::member_select::{SessionFiles, SessionVarError};
 pub use nexus_flow_store::members::prime_block::{
-    PrimeBlock, PrimeMode, PrimeTickets, RoleFileError, RoleFileErrorCode,
+    PrimeBlock, PrimeMode, PrimeTickets, RoleError, RoleErrorCode, DEFAULT_BUDGET,
 };
 pub use nexus_flow_store::members::{
     Member, MemberError, MemberKind, SessionRecord, SessionRole, TicketRef,
 };
-pub use nexus_flow_store::memory::{CaughtUpError, Invited};
+pub use nexus_flow_store::memory::{CaughtUpError, Invited, SyncState};
 pub use nexus_flow_store::memory_exists::DatabaseKind;
 pub use nexus_flow_store::memory_pairing::{
-    Following as AccountRequestsFollowing, Incoming as AccountRequest, PairingError,
-    Requested as AccountPairingRequest, SessionAdded, Waiting as AccountPairingWait,
+    invitation_fingerprint, Following as AccountRequestsFollowing, Incoming as AccountRequest,
+    InvitationFingerprint, PairingError, Requested as AccountPairingRequest, SessionAdded,
+    Waiting as AccountPairingWait,
 };
 pub use nexus_flow_store::memory_recovery::{RecoveryCode, RecoveryError};
 pub use nexus_flow_store::memory_repository::{
@@ -103,6 +144,7 @@ pub use nexus_flow_store::memory_repository::{
 };
 pub use nexus_flow_store::memory_spaces::Listed as ListedSpace;
 pub use nexus_flow_store::origin::Origin as RepositoryOrigin;
+pub use nexus_flow_store::pairing_confirmed::Confirmation as PairingConfirmation;
 pub use nexus_flow_store::pairing_requests::{
     AnswerState, Answered as PairingAnswered, PairingKind, PairingRequest, PairingRequests,
     PairingRequestsError,
@@ -144,7 +186,9 @@ pub use nexus_flow_store::status::read::{
 pub use nexus_flow_store::status::secrets::{SecretInNote, SecretPattern};
 pub use nexus_flow_store::status::StatusError;
 pub use nexus_flow_store::subscribe::{Change, Origin, Subscription};
-pub use nexus_flow_store::sync::{Behind, SpaceBehind, SpaceRefused, SyncError, SyncStatus};
+pub use nexus_flow_store::sync::{
+    Behind, SpaceBehind, SpaceNotAdded, SpaceRefused, SyncError, SyncStatus,
+};
 pub use nexus_flow_store::tickets::keys::{Key as TicketKey, KeyError};
 pub use nexus_flow_store::tickets::{
     ArchiveReason, BatchResult, Derived, Edge, Focus, FocusGoal, GoalReference, History, Holder,

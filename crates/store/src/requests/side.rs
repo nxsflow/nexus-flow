@@ -51,6 +51,26 @@ impl Group<'_> {
             .collect()
     }
 
+    /// Refuses a change acted for `own` once it has left the group: every record of its space
+    /// has `left` set (NXS-679). The one check before every create, transition and comment, read
+    /// from the space's records, not from the `left` a caller passes. A repository with no record
+    /// is left to the refusal of the write itself.
+    pub(super) fn refuse_left(&self, own: &Repository) -> Result<(), RequestError> {
+        let mine: Vec<&Record> = self
+            .records
+            .iter()
+            .filter(|r| r.repository.space == own.space)
+            .collect();
+        match mine.first() {
+            Some(first) if mine.iter().all(|r| r.repository.left) => {
+                Err(RequestError::ActingRepositoryLeft {
+                    name: first.repository.name.clone(),
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The repository of the record `id`; an empty one when the copy holds no such record.
     pub(super) fn repository(&self, id: Option<ObjectId>) -> Repository {
         self.records
@@ -61,6 +81,7 @@ impl Group<'_> {
                 name: String::new(),
                 space: String::new(),
                 left: false,
+                ticket_link: None,
             })
     }
 
@@ -82,7 +103,7 @@ impl Group<'_> {
 
 /// Refuses a database that runs as a role session, with its role from its record in the
 /// repository space, when that space is held.
-pub(super) async fn refuse_role_session(opened: &Opened) -> Result<(), RequestError> {
+pub(crate) async fn refuse_role_session(opened: &Opened) -> Result<(), RequestError> {
     if opened.session().is_none() {
         return Ok(());
     }

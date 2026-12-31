@@ -54,7 +54,7 @@ fn a_factory_space_refuses_every_other_modules_collection_with_the_code_of_its_k
         ("spaceCoordination", "not_a_repository_space"),
         ("spaceFactory", "not_a_repository_space"),
         ("factoryProposal", "not_a_repository_space"),
-        ("goalsGoal", "not_a_coordination_space"),
+        ("goalsGoal", "not_a_repository_space"),
         ("requestsRepository", "not_a_coordination_space"),
         ("requestsRequest", "not_a_coordination_space"),
     ] {
@@ -102,4 +102,15 @@ fn proposals_and_the_factory_spaces_record_go_where_a_proposer_and_its_owner_wri
         "not_a_repository_space"
     );
     assert_eq!(space_kind::check("factoryCopy", Some(AdHoc)), Ok(()));
+}
+
+#[test]
+fn a_copy_written_outside_an_ad_hoc_space_is_refused_with_not_a_factory_space() {
+    for space in [Repository, Coordination, Factory] {
+        assert_eq!(
+            code("factoryCopy", space),
+            "not_a_factory_space",
+            "factoryCopy in {space:?}"
+        );
+    }
 }

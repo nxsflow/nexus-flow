@@ -31,6 +31,7 @@ pub(super) async fn create(
     ticket: Option<&TicketRef>,
     tag: &Tag,
 ) -> Result<(), MemberError> {
+    opened.writable()?;
     let space = space_marker::create_ad_hoc(opened.db()).await?;
     let options = AddMember {
         role: Role::Reader,
@@ -79,9 +80,78 @@ pub(super) async fn unused(opened: &Opened) -> Result<Option<Space>, MemberError
     Ok(None)
 }
 
+/// The ad-hoc spaces where this database's member is an admin and a current member, a reader
+/// other than itself, has a record with a role, each with that role, in the order of their ids:
+/// the spaces of the sessions this member added, where pm writes their copies of the rules (RFC
+/// 0013, "How a role session reads its rules"). A space whose session was removed is not among
+/// them.
+pub(crate) async fn sessions(opened: &Opened) -> Result<Vec<(Space, String)>, MemberError> {
+    Ok(sessions_with_readers(opened)
+        .await?
+        .into_iter()
+        .map(|(space, role, _)| (space, role))
+        .collect())
+}
+
+/// The space and role of the session `member` among [`sessions`]; `None` when this member added
+/// no session `member` an ad-hoc space.
+pub(crate) async fn session_of(
+    opened: &Opened,
+    member: MemberId,
+) -> Result<Option<(Space, String)>, MemberError> {
+    Ok(sessions_with_readers(opened)
+        .await?
+        .into_iter()
+        .find(|(_, _, reader)| *reader == member)
+        .map(|(space, role, _)| (space, role)))
+}
+
+/// [`sessions`], each with its session's member id.
+async fn sessions_with_readers(
+    opened: &Opened,
+) -> Result<Vec<(Space, String, MemberId)>, MemberError> {
+    let mut found = Vec::new();
+    for space in held(opened).await? {
+        let members = space.members().list().await?;
+        let admin = members
+            .iter()
+            .any(|m| m.is_self && m.role == Some(Role::Admin));
+        if !admin {
+            continue;
+        }
+        let reader = members
+            .iter()
+            .find(|m| !m.is_self && m.role == Some(Role::Reader));
+        let Some(reader) = reader else {
+            continue;
+        };
+        let role = record::read(opened.db(), &space, reader.id)
+            .await?
+            .and_then(|r| r.role);
+        if let Some(role) = role {
+            let reader = reader.id;
+            found.push((space, role, reader));
+        }
+    }
+    Ok(found)
+}
+
 /// The record this database's member has in the first ad-hoc space where it is a reader and has
 /// a record; `None` when it has none.
 pub(super) async fn own_record(opened: &Opened) -> Result<Option<Record>, MemberError> {
+    Ok(own(opened).await?.map(|(_, record)| record))
+}
+
+/// The first ad-hoc space where this database's member is a reader and has a record: the space of
+/// its role, where pm writes its copies of the rules (RFC 0013, "How a role session reads its
+/// rules"); `None` when it has none.
+pub(crate) async fn own_space(opened: &Opened) -> Result<Option<Space>, MemberError> {
+    Ok(own(opened).await?.map(|(space, _)| space))
+}
+
+/// The first ad-hoc space where this database's member is a reader and has a record, with the
+/// record.
+async fn own(opened: &Opened) -> Result<Option<(Space, Record)>, MemberError> {
     for space in held(opened).await? {
         let me = space
             .members()
@@ -93,7 +163,7 @@ pub(super) async fn own_record(opened: &Opened) -> Result<Option<Record>, Member
             continue;
         };
         if let Some(record) = record::read(opened.db(), &space, me.id).await? {
-            return Ok(Some(record));
+            return Ok(Some((space, record)));
         }
     }
     Ok(None)
@@ -103,6 +173,7 @@ pub(super) async fn own_record(opened: &Opened) -> Result<Option<Record>, Member
 /// this database's member is an admin: the spaces this member gave it. A space the remove leaves
 /// with no member but this one is deleted ([`delete`]).
 pub(super) async fn remove(opened: &Opened, member: MemberId) -> Result<(), MemberError> {
+    opened.writable()?;
     for space in held(opened).await? {
         let members = space.members().list().await?;
         let admin = members

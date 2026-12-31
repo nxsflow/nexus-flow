@@ -147,7 +147,11 @@ fn a_repository_that_does_not_hold_is_refused_before_anything_is_created() {
     .unwrap_err();
     assert_eq!(refused.kind, "origin-invalid");
     let held = block_on(engine.listed_spaces()).unwrap();
-    assert_eq!(held.len(), 1, "only the space init made: {held:?}");
+    assert_eq!(
+        held.len(),
+        2,
+        "only the spaces init made, the repository space and its factory space: {held:?}"
+    );
     drop(engine);
     fs::remove_dir_all(&base).unwrap();
 }

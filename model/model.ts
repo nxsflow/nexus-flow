@@ -7,6 +7,7 @@
 // a field or collection, once on v2, is never renamed or removed.
 import { nc } from "@nocentraldb/sdk";
 
+import { board, coordination } from "./board.ts";
 import { decisions } from "./decisions.ts";
 import { factory } from "./factory.ts";
 import { genesis } from "./genesis.ts";
@@ -161,4 +162,6 @@ export const model = nc.model({
   ...status,
   ...genesis,
   ...factory,
+  ...board,
+  ...coordination,
 });

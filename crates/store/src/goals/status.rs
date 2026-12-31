@@ -1,6 +1,6 @@
 //! Changing a goal's status (RFC 0005, "Status", "The order of the goals in focus"): `status`
 //! writes the goal's `status`, `statusBy` and `statusComment`, and `statusAt` when the status is a
-//! new one, as one change of the coordination space that touches that goal alone.
+//! new one, as one change of the goal's space that touches that goal alone.
 //!
 //! **Its place.** A goal that goes into focus takes a rank last in the order, or next to the goal
 //! `place` names; one that is in focus already keeps its rank unless it is placed. A goal that
@@ -14,9 +14,10 @@
 
 use nocentraldb::{ObjectId, Value};
 
-use super::add::{coordination, me, read};
+use super::add::{me, read};
 use super::order::{self, InFocus};
-use super::{Goal, GoalError, GoalPlace, GoalStatus, StatusChange};
+use super::space;
+use super::{Goal, GoalError, GoalPlace, GoalScope, GoalStatus, StatusChange};
 use crate::coordination_keys::GOALS;
 use crate::id::SpaceId;
 use crate::members::MemberKind;
@@ -29,9 +30,12 @@ pub async fn status(opened: &Opened, goal: &str, change: StatusChange) -> Result
     if change.place.is_some() && change.status != GoalStatus::Focus {
         return Err(GoalError::PlaceNeedsFocus);
     }
-    let (space_id, space) = coordination(opened)?;
-    let (me, kind) = me(space).await?;
-    let id = order::goal_id(opened, &space_id, goal).await?;
+    if change.status == GoalStatus::Moved {
+        return Err(GoalError::MovedByHand);
+    }
+    let (home, id) = space::locate(opened, goal, GoalScope::Any).await?;
+    let space_id = home.id;
+    let (me, kind) = me(home.space).await?;
     let object =
         opened
             .get(&space_id, GOALS, id)
@@ -43,6 +47,13 @@ pub async fn status(opened: &Opened, goal: &str, change: StatusChange) -> Result
         .get::<&str>("status")?
         .and_then(|s| s.parse().ok())
         .unwrap_or(GoalStatus::Later);
+    if was == GoalStatus::Moved {
+        let to = read(opened, &home, id, &[]).await?.moved_to;
+        return Err(GoalError::MovedGoalStays {
+            goal: goal.to_owned(),
+            to: to.map(|t| t.key.unwrap_or(t.id)).unwrap_or_default(),
+        });
+    }
     let leaves_focus = was == GoalStatus::Focus && change.status != GoalStatus::Focus;
     let moves = change.place.is_some() || leaves_focus;
     person_rule(kind, Some(change.status), moves)?;
@@ -80,7 +91,7 @@ pub async fn status(opened: &Opened, goal: &str, change: StatusChange) -> Result
         })
         .await?;
     let in_focus = order::in_focus(opened, &space_id).await?;
-    read(opened, &space_id, id, &in_focus).await
+    read(opened, &home, id, &in_focus).await
 }
 
 /// Whether a member of `kind` may set the status `status`, when it is given, and move a goal in
@@ -97,6 +108,55 @@ pub fn person_rule(
             Err(GoalError::GoalChangeNeedsAPerson { kind })
         }
         _ => Ok(()),
+    }
+}
+
+/// Whether a member of `kind` may set the target date of a goal of `status` (RFC 0014, "A goal's
+/// target date"): as for a goal's text in RFC 0013, an agent or a sub-agent sets it only on a
+/// `proposed` goal, the one it adds included; only a person changes it on any other.
+pub fn target_date_rule(kind: MemberKind, status: GoalStatus) -> Result<(), GoalError> {
+    match kind {
+        MemberKind::Agent | MemberKind::SubAgent if status != GoalStatus::Proposed => {
+            Err(GoalError::GoalChangeNeedsAPerson { kind })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether `text` is a target date: a calendar day as `YYYY-MM-DD`.
+pub fn is_target_date(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let number = |range: std::ops::Range<usize>| -> Option<u32> {
+        let part = &text[range];
+        part.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let (Some(year), Some(month), Some(day)) = (number(0..4), number(5..7), number(8..10)) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
+}
+
+/// A target date that is given and not empty is one.
+pub(super) fn check_target_date(text: Option<&str>) -> Result<(), GoalError> {
+    match text.filter(|t| !t.is_empty() && !is_target_date(t)) {
+        Some(text) => Err(GoalError::TargetDateInvalid {
+            text: text.to_owned(),
+        }),
+        None => Ok(()),
     }
 }
 

@@ -20,10 +20,12 @@ use ncdb_relay_server::local::{Options, TestRelay};
 use nexus_flow_store::challenge::MemberRole;
 use nexus_flow_store::config::Config;
 use nexus_flow_store::data_dir::DataDir;
+use nexus_flow_store::factory::record;
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::members::{self, MemberKind};
 use nexus_flow_store::memory;
 use nexus_flow_store::memory_pairing::{self, PairingError};
+use nexus_flow_store::memory_spaces;
 use nexus_flow_store::model;
 use nexus_flow_store::opened::{self, Opened};
 use nexus_flow_store::pairing_requests;
@@ -103,6 +105,13 @@ impl Device {
     fn repository(&self) -> SpaceId {
         let root = RepoRoot::find(&self.repo).unwrap();
         Config::read(&root).unwrap().repository.parse().unwrap()
+    }
+
+    /// The repository's factory space `nxs init` created with it, where this device is admin too.
+    fn factory(&self) -> SpaceId {
+        block_on(record::read(&self.opened()))
+            .unwrap()
+            .expect("init made the repository's factory space")
     }
 }
 
@@ -551,6 +560,7 @@ fn a_devices_request_that_names_spaces_is_refused_and_stays_open() {
     let base = scratch("memory-pairing-device-spaces");
     let device = Device::new(&base);
     let repository = device.repository();
+    let factory = device.factory();
     let browser = block_on(memory_pairing::open(token_relay(device.relay.url()))).unwrap();
 
     on_runtime(async {
@@ -569,10 +579,14 @@ fn a_devices_request_that_names_spaces_is_refused_and_stays_open() {
             .accept_into([first, second], &[])
             .await
             .expect("the request stayed open, and without spaces the device pairs");
+        let mut admin = vec![repository, factory];
+        admin.sort_by_key(|s| s.to_string());
+        let mut added = added;
+        added.sort_by_key(|s| s.to_string());
         assert_eq!(
-            added,
-            vec![repository],
-            "NoCentralDB adds a device to the spaces where the device is admin"
+            added, admin,
+            "NoCentralDB adds a device to the spaces where the device is admin: the repository \
+             space and its factory space"
         );
         request.completed().await.expect("the request completes");
     });
@@ -655,9 +669,10 @@ fn a_declined_sessions_ad_hoc_space_is_taken_by_the_next_sessions_accept() {
     accepted.outcome().expect("the second session was paired");
 
     assert_eq!(
-        answered.spaces.last(),
+        answered.spaces.get(1),
         Some(&left[0]),
-        "the accept took the ad-hoc space the declined request left: {answered:?}"
+        "the accept took the ad-hoc space the declined request left, after the repository space \
+         and before its factory space: {answered:?}"
     );
     assert_eq!(
         block_on(memory::spaces(&opened)).unwrap(),
@@ -665,5 +680,66 @@ fn a_declined_sessions_ad_hoc_space_is_taken_by_the_next_sessions_accept() {
         "and created no other"
     );
     drop(opened);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// NXS-685: a browser that was itself paired into the account pairs a further device through the
+/// relay, as manufakt.io's phone pairs a new computer from its QR code, and that device then holds
+/// the account and reads the account's spaces. The chain is device, browser, browser: each pairing
+/// goes through `pair_through_relay`, as the browser package's `pairThroughRelay` does.
+#[test]
+fn a_paired_browser_pairs_a_further_device_which_then_reads_the_accounts_spaces() {
+    let base = scratch("memory-pairing-chain");
+    let device = Device::new(&base);
+    let mut spaces = vec![device.repository(), device.factory()];
+    spaces.sort_by_key(|s| s.to_string());
+    let url = device.relay.url();
+    on_runtime(async {
+        let mut phone = memory_pairing::open(token_relay(url.clone()))
+            .await
+            .unwrap();
+        let invitation = memory::invitation(&phone).await.invitation;
+        let wait = memory_pairing::wait_for_pairing(&phone, &device.identity)
+            .await
+            .unwrap();
+        let mut first = device.opened();
+        memory_pairing::pair_through_relay(&first, &invitation)
+            .await
+            .expect("the device pairs the phone");
+        wait.completed().await.expect("the phone is paired");
+        sync::wait(&mut first, WAIT)
+            .await
+            .expect("the relay confirmed what the pairing wrote");
+        memory_spaces::all_caught_up(&mut phone, WAIT)
+            .await
+            .expect("the phone catches up");
+        assert_eq!(memory::spaces(&phone).await.unwrap(), spaces);
+
+        let mut computer = memory_pairing::open(token_relay(url.clone()))
+            .await
+            .unwrap();
+        let invitation = memory::invitation(&computer).await.invitation;
+        let wait = memory_pairing::wait_for_pairing(&computer, &device.identity)
+            .await
+            .expect("the computer's wait finds the account's mailbox");
+        let member = memory_pairing::pair_through_relay(&phone, &invitation)
+            .await
+            .expect("the paired phone pairs the computer");
+        assert_eq!(member.len(), 64, "the paired member's id: {member}");
+        wait.completed().await.expect("the computer is paired");
+        assert_eq!(
+            members::account_identity(&computer).as_deref(),
+            Some(device.identity.as_str()),
+            "the computer is a device of the account"
+        );
+        memory_spaces::all_caught_up(&mut computer, WAIT)
+            .await
+            .expect("the computer catches up");
+        assert_eq!(
+            memory::spaces(&computer).await.unwrap(),
+            spaces,
+            "the computer reads the account's spaces, the repository's and its factory's"
+        );
+    });
     fs::remove_dir_all(&base).unwrap();
 }

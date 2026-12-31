@@ -44,6 +44,34 @@ pub async fn read_held(
     ))
 }
 
+/// The factory space `space` names, read straight from `db`, as a check of a database that opens
+/// no engine reads it (`crate::space_move`).
+pub(crate) async fn read_in(
+    db: &nocentraldb::Db,
+    space: &Space,
+) -> Result<Option<SpaceId>, nocentraldb::Error> {
+    let query = db.index(COLLECTION, BY_CREATED_AT)?.take(PAGE);
+    Ok(first(&space.find(query).await?.items))
+}
+
+/// The space `space` and the factory space it names, if any, in the order of their ids: what
+/// `nxs init` leaves in a database of its own, which a check that only it wrote compares the
+/// database's spaces with (`crate::space_move`, `crate::space_merge`).
+pub(crate) async fn with_factory(
+    db: &nocentraldb::Db,
+    space: &Space,
+) -> Result<Vec<SpaceId>, nocentraldb::Error> {
+    let mut spaces: Vec<SpaceId> = std::iter::once(SpaceId(space.id()))
+        .chain(read_in(db, space).await?)
+        .collect();
+    spaces.sort();
+    Ok(spaces)
+}
+
+/// The most records a read takes, NoCentralDB's largest page: a space holds one record, and a
+/// few more only when two admin devices raced to create its factory space.
+const PAGE: usize = 1000;
+
 /// The factory space among `objects`: the one created first, ties broken by the smaller object id.
 fn first(objects: &[Object]) -> Option<SpaceId> {
     objects

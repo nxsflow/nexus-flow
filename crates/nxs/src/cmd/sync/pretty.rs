@@ -1,5 +1,6 @@
 //! The screen of `nxs sync` (NXS-333, card B8): a first line like a traffic light, the member's
-//! fields aligned, then each space whose changes the relay refused, with what to do.
+//! fields aligned, then each space whose changes the relay refused, with what to do, and each
+//! space the member is not in, which the sync did not wait for (NXS-652).
 
 use super::{Refused, Status};
 use crate::cmd::pretty::{count, fields, short, space};
@@ -7,6 +8,9 @@ use crate::output::Style;
 
 /// The indent of a refusal's second line, under its first's text.
 const UNDER_REFUSED: &str = "           ";
+
+/// The indent of a space not added's second line, under its first's text.
+const UNDER_NOT_ADDED: &str = "             ";
 
 /// `status` as the pretty format prints it.
 pub fn status(status: &Status, style: &Style) -> String {
@@ -66,6 +70,17 @@ pub fn status(status: &Status, style: &Style) -> String {
         text.push_str(&format!(
             "{UNDER_REFUSED}{}\n",
             style.dim(&what_to_do(refused))
+        ));
+    }
+    if !status.not_added.is_empty() {
+        text.push('\n');
+    }
+    for not_added in &status.not_added {
+        text.push_str(&format!(
+            "  not added  space {}  {}\n{UNDER_NOT_ADDED}{}\n",
+            space(style, &not_added.space),
+            not_added.kind,
+            style.dim(&not_added.hint)
         ));
     }
     text

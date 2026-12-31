@@ -5,9 +5,9 @@
 //! body as it stands, as anchored edits of only the blocks it touches. Nothing is committed and
 //! nothing outside the space is written.
 
-use nocentraldb::{Object, RichText, RichTextEdit, Space, Value};
+use nocentraldb::{Object, RichText, Space, Value};
 
-use super::blocks::{blocks, edits, merge, Edit};
+use super::blocks::{anchored, blocks, edits, merge};
 use super::file;
 use super::mark::into_space;
 use super::read::{first, genesis, repository};
@@ -148,19 +148,6 @@ fn behind(source: &Source, body: &str, body_at: &str, change: &Change) -> bool {
         },
         None => true,
     }
-}
-
-/// The planned edits as one anchored edit at the version read.
-fn anchored(reading: &nocentraldb::RichTextReading, planned: &[Edit]) -> RichTextEdit {
-    planned.iter().fold(
-        RichTextEdit::at(reading.version()),
-        |edit, step| match step {
-            Edit::Replace { quote, replacement } => {
-                edit.replace(quote.as_str(), replacement.as_str())
-            }
-            Edit::Append { markdown } => edit.append(markdown.as_str()),
-        },
-    )
 }
 
 /// This database's member in `space`, as 64 lowercase hex digits.

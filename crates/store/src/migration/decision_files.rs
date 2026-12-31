@@ -145,11 +145,46 @@ pub async fn write(
     position: i64,
     decision: &FileDecision,
 ) -> Result<String, FileDecisionError> {
-    let subjects = check(decision)?;
-    let space = repository(opened)?;
     let run: ObjectId = run.parse().map_err(|_| ReplayError::UnknownItem {
         v1_id: run.to_owned(),
     })?;
+    write_decision(opened, decision, Some((run, position))).await
+}
+
+/// Writes `decision` into the repository space of `opened` as an ordinary change of the member
+/// that writes, with no migration record: `nxs factory import` (RFC 0013, "Migration"), which
+/// finds a file it imported already by its handle ([`holds_handle`]). Returns its object id.
+pub async fn write_imported(
+    opened: &Opened,
+    decision: &FileDecision,
+) -> Result<String, FileDecisionError> {
+    write_decision(opened, decision, None).await
+}
+
+/// Refuses `decision` as [`write`] would, writing nothing.
+pub fn vet(decision: &FileDecision) -> Result<(), FileDecisionError> {
+    check(decision).map(|_| ())
+}
+
+/// Whether the space holds a decision with the handle `handle`, whatever its title: one a file of
+/// that name was imported or moved as.
+pub async fn holds_handle(opened: &Opened, handle: &str) -> Result<bool, ReplayError> {
+    let space = repository(opened)?;
+    let found = opened
+        .find(&space, DECISION, BY_HANDLE, vec![Value::from(handle)])
+        .await?;
+    Ok(!found.is_empty())
+}
+
+/// [`write`] with the record of the run and position in `record`, as a change of the move; without
+/// one, [`write_imported`].
+async fn write_decision(
+    opened: &Opened,
+    decision: &FileDecision,
+    record: Option<(ObjectId, i64)>,
+) -> Result<String, FileDecisionError> {
+    let subjects = check(decision)?;
+    let space = repository(opened)?;
     let mut superseded = Vec::new();
     for (handle, title) in &decision.supersedes {
         let id = older(opened, &space, handle, title).await?.ok_or_else(|| {
@@ -168,78 +203,84 @@ pub async fn write(
     }
     let author = me(opened).await?.to_string();
     let mut written = None;
-    opened
-        .write_as_move(&space, |w| {
-            let id = w.create(
-                DECISION,
-                [
-                    ("handle", Value::from(decision.handle.as_str())),
-                    ("date", Value::from(decision.date.as_str())),
-                    ("tickets", Value::from(decision.tickets.as_str())),
-                    ("title", Value::from(decision.title.as_str())),
-                    ("decidedBy", Value::from(decision.decided_by.as_str())),
-                    ("why", Value::from(decision.why.as_str())),
-                    ("insteadOf", Value::from(decision.instead_of.as_str())),
-                    ("body", Value::from(decision.body.as_str())),
-                    ("author", Value::from(author.as_str())),
-                ],
-            )?;
-            let date = || Value::from(decision.date.as_str());
-            let mut topics: Vec<&String> = Vec::new();
-            for topic in &decision.topics {
-                if topics.contains(&topic) {
-                    continue;
-                }
-                topics.push(topic);
-                w.create(
-                    TOPIC,
-                    [
-                        ("decision", Value::from(id)),
-                        ("topic", Value::from(topic.as_str())),
-                        ("date", date()),
-                    ],
-                )?;
+    let create = |w: &mut crate::write::Write<'_, '_>| {
+        let id = w.create(
+            DECISION,
+            [
+                ("handle", Value::from(decision.handle.as_str())),
+                ("date", Value::from(decision.date.as_str())),
+                ("tickets", Value::from(decision.tickets.as_str())),
+                ("title", Value::from(decision.title.as_str())),
+                ("decidedBy", Value::from(decision.decided_by.as_str())),
+                ("why", Value::from(decision.why.as_str())),
+                ("insteadOf", Value::from(decision.instead_of.as_str())),
+                ("body", Value::from(decision.body.as_str())),
+                ("author", Value::from(author.as_str())),
+            ],
+        )?;
+        let date = || Value::from(decision.date.as_str());
+        let mut topics: Vec<&String> = Vec::new();
+        for topic in &decision.topics {
+            if topics.contains(&topic) {
+                continue;
             }
-            for (label, ticket) in subjects.iter().zip(&linked) {
-                let mut values = vec![
-                    ("decision", Value::from(id)),
-                    ("label", Value::from(label.as_str())),
-                    ("date", date()),
-                ];
-                if let Some(ticket) = ticket {
-                    values.push(("ticket", Value::from(*ticket)));
-                }
-                w.create(SUBJECT, values)?;
-            }
-            for older in &superseded {
-                w.create(
-                    SUPERSESSION,
-                    [
-                        ("decision", Value::from(id)),
-                        ("supersedes", Value::from(*older)),
-                        ("date", date()),
-                    ],
-                )?;
-            }
+            topics.push(topic);
             w.create(
-                RECORDS,
+                TOPIC,
                 [
-                    ("run", Value::from(run)),
-                    ("source", Value::from("file")),
-                    ("origin", Value::from(decision.path.as_str())),
-                    ("position", Value::from(position)),
-                    (
-                        "kind",
-                        Value::from(format!("decision-file:{}", decision.blob).as_str()),
-                    ),
-                    ("item", Value::from(decision.path.as_str())),
-                    ("outcome", Value::from("applied")),
+                    ("decision", Value::from(id)),
+                    ("topic", Value::from(topic.as_str())),
+                    ("date", date()),
                 ],
             )?;
+        }
+        for (label, ticket) in subjects.iter().zip(&linked) {
+            let mut values = vec![
+                ("decision", Value::from(id)),
+                ("label", Value::from(label.as_str())),
+                ("date", date()),
+            ];
+            if let Some(ticket) = ticket {
+                values.push(("ticket", Value::from(*ticket)));
+            }
+            w.create(SUBJECT, values)?;
+        }
+        for older in &superseded {
+            w.create(
+                SUPERSESSION,
+                [
+                    ("decision", Value::from(id)),
+                    ("supersedes", Value::from(*older)),
+                    ("date", date()),
+                ],
+            )?;
+        }
+        let Some((run, position)) = record else {
             written = Some(id);
-            Ok(())
-        })
-        .await?;
+            return Ok(());
+        };
+        w.create(
+            RECORDS,
+            [
+                ("run", Value::from(run)),
+                ("source", Value::from("file")),
+                ("origin", Value::from(decision.path.as_str())),
+                ("position", Value::from(position)),
+                (
+                    "kind",
+                    Value::from(format!("decision-file:{}", decision.blob).as_str()),
+                ),
+                ("item", Value::from(decision.path.as_str())),
+                ("outcome", Value::from("applied")),
+            ],
+        )?;
+        written = Some(id);
+        Ok(())
+    };
+    match record {
+        Some(_) => opened.write_as_move(&space, create).await?,
+        None => opened.write(&space, create).await?,
+    };
     Ok(written
         .expect("the decision is created in the change")
         .to_string())

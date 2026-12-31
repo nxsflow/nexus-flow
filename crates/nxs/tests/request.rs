@@ -93,7 +93,7 @@ fn error(out: &nxs::Outcome) -> (String, String) {
 
 /// A request as `nxs request list` prints it, from what the seam returns.
 fn listed(request: &Request) -> Value {
-    let repository = |r: &nexus_flow_facade::Repository| json!({ "name": r.name, "space": r.space, "left": r.left });
+    let repository = |r: &nexus_flow_facade::Repository| json!({ "name": r.name, "space": r.space, "left": r.left, "ticket_link": r.ticket_link });
     json!({
         "id": request.id,
         "key": request.key,

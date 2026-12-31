@@ -5,7 +5,9 @@
 //! `nexus-flow.toml` that already names a coordination space, with `conflict`; joining the same
 //! space again writes nothing; another coordination space and a name another repository holds are
 //! `conflict`; leaving sets `left` on the record, which stays, and takes the id out of the file. A
-//! refusal leaves the file as it was.
+//! refusal leaves the file as it was. `join-coordination --default` joins the account's default
+//! coordination, creating it when the database holds none (NXS-651; RFC 0014, "Where the board
+//! lives").
 
 mod common;
 
@@ -320,6 +322,39 @@ fn the_space_commands_print_the_same_bytes_as_the_golden_files() {
     assert_eq!(
         stdout(&left_md),
         golden("space-leave-coordination.md", &coordination, &two)
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn joining_the_default_creates_it_once_and_a_second_repository_joins_the_same() {
+    let base = scratch("space-join-default");
+    let first = repo(&base, "central-infra");
+    let second = repo(&base, "app");
+
+    let created = run(&base, &first, &["space", "join-coordination", "--default"]);
+    assert_eq!(created.code, 0, "{}", stdout(&created));
+    let default = json(&created)["coordination"].as_str().unwrap().to_owned();
+    assert_eq!(json(&created)["written"], true);
+    assert_eq!(json(&created)["repository"]["name"], "central-infra");
+    assert!(file(&first).contains(&default));
+
+    let joined = run(&base, &second, &["space", "join-coordination", "--default"]);
+    assert_eq!(joined.code, 0, "{}", stdout(&joined));
+    assert_eq!(json(&joined)["coordination"], default.as_str());
+    assert_eq!(json(&joined)["repository"]["name"], "app");
+
+    let again = run(&base, &second, &["space", "join-coordination", "--default"]);
+    assert_eq!(json(&again)["written"], false);
+
+    let both = nxs(
+        &base,
+        &second,
+        &["space", "join-coordination", &default, "--default"],
+    );
+    assert_ne!(
+        both.code, 0,
+        "a space id and --default together are refused"
     );
     fs::remove_dir_all(&base).unwrap();
 }

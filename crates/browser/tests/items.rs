@@ -134,7 +134,7 @@ fn an_item_carries_the_fields_the_board_shows() {
             "closingComment": "Shipped",
             "labels": ["browser", "g3"],
             "priority": 1,
-            "assignee": { "kind": "member", "name": "ka", "role": "coder" },
+            "assignee": { "kind": "member", "name": "ka", "role": "coder", "memberKind": "subAgent" },
             "parent": null,
             "due": "2026-12-20T00:00:00Z",
             "deferUntil": "2026-12-17T00:00:00Z",
@@ -146,8 +146,9 @@ fn an_item_carries_the_fields_the_board_shows() {
                 { "key": "A-3", "kind": "contributesTo" }
             ],
             "dependents": [{ "key": "A-4", "kind": "dependsOn" }],
+            "goals": [],
             "notes": [{
-                "author": { "kind": "member", "name": "ka", "role": "coder" },
+                "author": { "kind": "member", "name": "ka", "role": "coder", "memberKind": "subAgent" },
                 "createdAt": "2026-12-16T10:00:00.000000Z",
                 "text": "Started"
             }]
@@ -181,6 +182,7 @@ fn an_item_without_them_has_every_key_with_null_or_empty() {
             "closedAt": null,
             "deps": [],
             "dependents": [],
+            "goals": [],
             "notes": []
         })
     );
@@ -209,10 +211,10 @@ fn a_holder_appears_by_name_never_by_member_id_or_fingerprint() {
     assert_eq!(
         assignees,
         [
-            &json!({ "kind": "member", "name": "ka", "role": "coder" }),
-            &json!({ "kind": "member", "name": null, "role": null }),
-            &json!({ "kind": "person", "name": null, "role": "owner" }),
-            &json!({ "kind": "text", "name": "carsten", "role": null }),
+            &json!({ "kind": "member", "name": "ka", "role": "coder", "memberKind": "subAgent" }),
+            &json!({ "kind": "member", "name": null, "role": null, "memberKind": null }),
+            &json!({ "kind": "person", "name": null, "role": "owner", "memberKind": null }),
+            &json!({ "kind": "text", "name": "carsten", "role": null, "memberKind": null }),
         ]
     );
     let authors: Vec<&Value> = shown[3]["notes"]
@@ -224,9 +226,9 @@ fn a_holder_appears_by_name_never_by_member_id_or_fingerprint() {
     assert_eq!(
         authors,
         [
-            &json!({ "kind": "member", "name": "ka", "role": "coder" }),
-            &json!({ "kind": "member", "name": null, "role": null }),
-            &json!({ "kind": "text", "name": "carsten", "role": null }),
+            &json!({ "kind": "member", "name": "ka", "role": "coder", "memberKind": "subAgent" }),
+            &json!({ "kind": "member", "name": null, "role": null, "memberKind": null }),
+            &json!({ "kind": "text", "name": "carsten", "role": null, "memberKind": null }),
             &Value::Null,
         ]
     );

@@ -8,13 +8,13 @@
 //! The file on the base branch stays the truth: [`copy`] reads it from the local git, never from
 //! the working tree, and writes nothing into git.
 
-mod blocks;
+pub(crate) mod blocks;
 mod copy;
 mod error;
 mod file;
-mod mark;
+pub(crate) mod mark;
 mod read;
-mod render;
+pub(crate) mod render;
 mod source;
 mod writer;
 

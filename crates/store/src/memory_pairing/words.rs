@@ -222,7 +222,9 @@ impl Incoming {
 /// added to. For a device's request it catches up on the account's spaces first, so the new
 /// device joins every one of them in the pairing (NXS-630); one that does not within
 /// [`crate::pairing_catch_up::CATCH_UP`] is [`PairingError::NotCaughtUp`], with nothing answered
-/// and the request still open.
+/// and the request still open. Once accepted, it waits until the relay confirmed what the accept
+/// wrote, up to [`crate::pairing_confirmed::WITHIN`], and gives the spaces however that wait ends
+/// (NXS-686).
 pub async fn accept(
     opened: &Opened,
     incoming: &Incoming,
@@ -234,11 +236,16 @@ pub async fn accept(
             .await
             .map_err(PairingError::NotCaughtUp)?;
     }
-    incoming.accept_into(words, spaces).await
+    let added = incoming.accept_into(words, spaces).await?;
+    // The accept has happened however the wait ends; a page reads what is still unconfirmed from
+    // its sync state (NXS-686).
+    crate::pairing_confirmed::after_pairing(opened).await;
+    Ok(added)
 }
 
 /// A pm session `add_session` added: its member id, and the spaces it joined, the repository space
-/// first, then its ad-hoc space.
+/// first, then its ad-hoc space, then the factory space, then the coordination and its factory
+/// space when it was named.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionAdded {
     pub member: String,
@@ -248,7 +255,9 @@ pub struct SessionAdded {
 /// Adds the session of `incoming`, a pm session's request this device challenged, to the
 /// repository space `space` as admin and to pm's ad-hoc space as reader on the accept with `words`,
 /// then writes its `pm` role record in both, with `added` and `session_name` (RFC 0012,
-/// "Roles: nexus-flow's and NoCentralDB's"; NoCentralDB NOC-1004). The ad-hoc space is one this
+/// "Roles: nexus-flow's and NoCentralDB's"; NoCentralDB NOC-1004); with `coordination`, the
+/// repository's coordination space as writer, with the same tag, and its factory space as reader
+/// (NXS-659), which is refused unless it is a coordination space. The ad-hoc space is one this
 /// device left empty, or a new one (`crate::members::session`). A wrong word is
 /// [`PairingError::WrongWord`] and leaves the request open; a space this device does not hold or
 /// administer is refused before the words are sent, with the request still open.
@@ -257,6 +266,7 @@ pub async fn add_session(
     incoming: &Incoming,
     words: [&str; 2],
     space: SpaceId,
+    coordination: Option<SpaceId>,
     session_name: &str,
 ) -> Result<SessionAdded, PairingError> {
     if incoming.kind() != "agent" {
@@ -264,13 +274,17 @@ pub async fn add_session(
             message: "only an agent's request, a pm session's, is added as a session".to_owned(),
         });
     }
-    let prepared = crate::members::session::prepare_in(opened, SESSION_ROLE, space).await?;
+    let prepared =
+        crate::members::session::prepare_in(opened, SESSION_ROLE, space, coordination).await?;
     let spaces = incoming
         .answering
         .accept_into(words, &prepared.spaces())
         .await?;
     let member = incoming.answering.incoming().member_id();
     prepared.record(opened, member, Some(session_name)).await?;
+    // The session's records reach it only through the relay; it is added however the wait ends
+    // (NXS-686).
+    crate::pairing_confirmed::after_pairing(opened).await;
     Ok(SessionAdded {
         member: member.to_string(),
         spaces,

@@ -17,8 +17,21 @@ pub const CHANGE: &str = "factoryChange";
 /// The factory module's write-once collections.
 pub const WRITE_ONCE: &[&str] = &[CHANGE];
 
+/// The collection of a factory space's texts, each found by its part.
+pub const TEXT: &str = "factoryText";
+
+/// Every part a `factoryText` holds, as the model's choice of `part` names them.
+pub const PARTS: &[&str] = &[
+    "factory",
+    "config",
+    "status-note",
+    "merge-gate-rules",
+    "merge-gate-prompt",
+    "merge-gate-schema",
+];
+
 /// The collections whose writes into a factory space need a change record: the texts.
-pub const TEXTS: &[&str] = &["factoryText", "factoryRole", "genesisText"];
+pub const TEXTS: &[&str] = &[TEXT, "factoryRole", "genesisText"];
 
 /// What one change has written so far, for the check that a text comes with its change record.
 #[derive(Debug, Default)]
@@ -72,3 +85,15 @@ impl fmt::Display for ChangeMissing {
 }
 
 impl std::error::Error for ChangeMissing {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_parts_are_the_models_choice_of_part() {
+        let lock: serde_json::Value = serde_json::from_str(crate::model::LOCK).unwrap();
+        let options = &lock["collections"][TEXT]["fields"]["part"]["options"];
+        assert_eq!(options, &serde_json::json!(PARTS));
+    }
+}

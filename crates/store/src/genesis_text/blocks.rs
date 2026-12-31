@@ -112,7 +112,7 @@ pub(crate) fn merge(old: &[String], body: &[String], new: &[String]) -> Vec<Hunk
 }
 
 /// The pairs of positions of a longest common subsequence of `a` and `b`, in order.
-fn matches(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
+pub(crate) fn matches(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
     let (n, m) = (a.len(), b.len());
     let mut lengths = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
@@ -190,6 +190,39 @@ pub(crate) fn edits(body: &[String], hunks: &[Hunk]) -> Vec<Edit> {
         current.splice(start..end, replacement);
     }
     out
+}
+
+/// The planned edits as one anchored edit at the version read.
+pub(crate) fn anchored(
+    reading: &nocentraldb::RichTextReading,
+    planned: &[Edit],
+) -> nocentraldb::RichTextEdit {
+    planned.iter().fold(
+        nocentraldb::RichTextEdit::at(reading.version()),
+        |edit, step| match step {
+            Edit::Replace { quote, replacement } => {
+                edit.replace(quote.as_str(), replacement.as_str())
+            }
+            Edit::Append { markdown } => edit.append(markdown.as_str()),
+        },
+    )
+}
+
+/// The anchored edit that turns the body read into `markdown`, block by block; `None` when the
+/// two have the same blocks.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn rewrite(
+    reading: &nocentraldb::RichTextReading,
+    markdown: &str,
+) -> Option<nocentraldb::RichTextEdit> {
+    let planned = plan(reading.markdown(), markdown);
+    (!planned.is_empty()).then(|| anchored(reading, &planned))
+}
+
+/// The anchored edits, block by block, that turn the body `current` into `markdown`.
+pub(crate) fn plan(current: &str, markdown: &str) -> Vec<Edit> {
+    let body = blocks(current);
+    edits(&body, &merge(&body, &body, &blocks(markdown)))
 }
 
 #[cfg(test)]

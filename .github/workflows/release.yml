@@ -1212,7 +1212,7 @@ jobs:
   # fragments it shipped. `main` takes every change through a pull request (ruleset, no bypass),
   # so this job pushes a branch of its own and opens the PR, as v1's promotion did for its feed;
   # the owner chose that over a bypass token for a workflow (6j6v.exga). A PR opened with
-  # GITHUB_TOKEN starts no workflows, so its checks start when someone closes and re-opens it: the
+  # GITHUB_TOKEN starts no workflows, so its checks start when pm adds the label `ci` (NXS-691): the
   # job summary says how. Its merge is a push to `main` that touches `release-notes/`, and that
   # push publishes the website content on staging and prod (publish-content.yml). `needs: publish`
   # makes it strictly post-publish: nothing that did not ship is indexed. A re-run regenerates the
@@ -1264,7 +1264,7 @@ jobs:
           if [ -z "$pr" ]; then
             pr="$(gh pr create --base main --head "$branch" --label skip-changes \
               --title "$subject" \
-              --body "What the published $TAG changes on main, written by release.yml's commit-back job (cargo xtask commit-back). Its checks do not start on their own for a PR opened by a workflow: close and re-open this PR, wait for the required checks, then merge.")"
+              --body "What the published $TAG changes on main, written by release.yml's commit-back job (cargo xtask commit-back). Its checks do not start on their own for a PR opened by a workflow: add the label ci, wait for the checks, then merge.")"
           fi
           number="${pr##*/}"
           echo "commit-back PR: $pr"
@@ -1272,10 +1272,10 @@ jobs:
             echo "## $TAG is published. Its commit back to main waits in a PR"
             echo
             echo "Merge $pr to record $TAG in release-notes/ on main. The merge publishes the website changelog on staging and prod."
-            echo "Its checks do not start by themselves (the PR was opened by a workflow). Start them by closing and re-opening it:"
+            echo "Its checks do not start by themselves (the PR was opened by a workflow). Start them with the label ci; pm merges the PR of a beta, the owner that of a stable:"
             echo
             echo '```'
-            echo "gh pr close ${number} -R ${GITHUB_REPOSITORY} && gh pr reopen ${number} -R ${GITHUB_REPOSITORY}"
+            echo "gh pr edit ${number} -R ${GITHUB_REPOSITORY} --add-label ci"
             echo "gh pr checks ${number} -R ${GITHUB_REPOSITORY} --watch"
             echo "gh pr merge ${number} -R ${GITHUB_REPOSITORY} --squash --delete-branch"
             echo '```'

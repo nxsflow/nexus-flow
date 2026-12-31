@@ -32,6 +32,12 @@ pulldown-cmark.workspace = true
 # `nxs init` wrote (RFC 0012, NXS-538); the workspace's version.
 serde_json.workspace = true
 jiff = { version = "=1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# A factory text's version, the first 16 hex digits of the SHA-256 of its Markdown (RFC 0013,
+# "The factory texts"), at the version the facade and nxs already resolve.
+sha2 = "0.10"
+# The unified diff a factory change records, with three lines of context (RFC 0013, "Changing a
+# rule"); `factory::diff` applies it backwards itself, since the crate writes diffs only.
+similar = "=3.3.0"
 
 # NoCentralDB's in-process relay, which the move runs on loopback for each run (RFC 0008, "The
 # run's own relay"; NXS-301), and which `testing::relay` and the store's tests sync through (NXS-228).

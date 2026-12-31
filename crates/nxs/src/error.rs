@@ -26,10 +26,11 @@
 
 use nexus_flow_facade::merge_gate::GitError;
 use nexus_flow_facade::{
-    CaughtUpError, ConfigError, CoordinationError, DataDirError, DecisionError, DeviceJoinError,
-    Error, GenesisTextError, GoalError, InitError, JoinError, KeyError, MemberError, MergeError,
-    MigrateError, PairingError, PairingRequestsError, Problem, RecoveryError, RequestError,
-    RootError, SessionError, StatusError, SyncError, TicketError, WrongSpace,
+    BoardError, CaughtUpError, ConfigError, CoordinationError, DataDirError, DecisionError,
+    DeviceJoinError, Error, FactoryProposalError, FactoryReadError, GenesisTextError, GoalError,
+    InitError, JoinError, KeyError, MemberError, MergeError, MigrateError, PairingError,
+    PairingRequestsError, Problem, RecoveryError, RequestError, RootError, SessionError,
+    StatusError, SyncError, TicketError, WrongSpace,
 };
 
 use crate::manufaktio::KeyStoreError;
@@ -54,6 +55,9 @@ pub enum Kind {
     KeyStoreAccessDenied,
     /// `nxs sync --timeout` passed while something was still behind or unconfirmed (NEX-102).
     Timeout,
+    /// Another nxs command that writes the same database held its lock for the whole wait
+    /// (NXS-668).
+    DatabaseBusy,
     /// The relay refused changes of a space, such as a relay that does not allow the space's
     /// creator, so they stay on this device (NXS-228).
     Refused,
@@ -64,6 +68,9 @@ pub enum Kind {
     SignInDenied,
     /// A session's device code ended, or none waits: run `nxs sign-in --device` again (RFC 0011).
     SignInExpired,
+    /// pm's grant holds the 20 session grants it may: a role session's sign-in past the broker's
+    /// cap (RFC 0011, "Role sessions sign in on pm's grant"; NXS-463).
+    TooManySessions,
     /// The person declined pm's pairing request on a device of the account (RFC 0011).
     PairingDeclined,
     /// The pairing request is no longer open: it lapsed, was withdrawn, or another device
@@ -119,6 +126,8 @@ pub enum Kind {
     /// Only a person sets a goal's status other than proposed or moves it; this member is an
     /// agent (RFC 0005).
     GoalChangeNeedsAPerson,
+    /// A goal moves from a repository to the coordination only, never back (RFC 0013).
+    GoalMoveIsOneWay,
     /// A ticket closed as replaced names no ticket that carries the work on (RFC 0002).
     CloseNeedsReplacement,
     /// `nxs`'s rule has no row for the request's status and the transition, or the row is the
@@ -138,6 +147,19 @@ pub enum Kind {
     /// A refusal of `nxs migrate` with the code RFC 0008 gives it, such as `no_space`,
     /// `not_admin` or `nothing_to_migrate`.
     Migration(&'static str),
+    /// A goal's target date is not a calendar day `YYYY-MM-DD` (RFC 0014).
+    TargetDateInvalid,
+    /// A refusal of a board command with the code RFC 0014 gives it: `board_change_needs_a_person`,
+    /// `board_not_your_entry`, `board_read_only`, `goal_required` or `ticket_link_invalid`.
+    Board(&'static str),
+    /// `nxs`'s rule has no row for the change from the entry's state, which the error object
+    /// carries as `state` (RFC 0014).
+    BoardTransitionNotAllowed(&'static str),
+    /// The write needs a factory space, and the space is of another kind (RFC 0013).
+    NotAFactorySpace,
+    /// A read of the factory refused with the store's code, such as `factory_space_missing`,
+    /// `factory_space_not_held` or `factory_part_missing` (RFC 0013).
+    Factory(&'static str),
 }
 
 impl Kind {
@@ -150,10 +172,12 @@ impl Kind {
             Kind::NoKeyStore => "no_key_store",
             Kind::KeyStoreAccessDenied => "key_store_access_denied",
             Kind::Timeout => "timeout",
+            Kind::DatabaseBusy => "database_busy",
             Kind::Refused => "refused",
             Kind::SignInRequired => "sign_in_required",
             Kind::SignInDenied => "sign_in_denied",
             Kind::SignInExpired => "sign_in_expired",
+            Kind::TooManySessions => "too_many_sessions",
             Kind::PairingDeclined => "pairing_declined",
             Kind::PairingExpired => "pairing_expired",
             Kind::AccountNotConfirmed => "account_not_confirmed",
@@ -177,13 +201,17 @@ impl Kind {
             Kind::GoalNotFound => "goal_not_found",
             Kind::GoalAlreadyServed => "goal_already_served",
             Kind::GoalChangeNeedsAPerson => "goal_change_needs_a_person",
+            Kind::GoalMoveIsOneWay => "goal_move_is_one_way",
             Kind::CloseNeedsReplacement => "close_needs_replacement",
             Kind::RequestTransitionNotAllowed => "request_transition_not_allowed",
             Kind::Verification => "verification",
             Kind::SecretInNote => "secret_in_note",
             Kind::StatusWriterNotAllowed => "status_writer_not_allowed",
             Kind::HealthOverrideNeedsReason => "health_override_needs_reason",
-            Kind::Migration(code) => code,
+            Kind::Migration(code) | Kind::Board(code) | Kind::Factory(code) => code,
+            Kind::TargetDateInvalid => "target_date_invalid",
+            Kind::BoardTransitionNotAllowed(_) => "board_transition_not_allowed",
+            Kind::NotAFactorySpace => "not_a_factory_space",
         }
     }
 }
@@ -210,9 +238,12 @@ impl CliError {
     pub fn outcome(&self, format: Format) -> Outcome {
         match format {
             Format::Json => {
-                let object = serde_json::json!({
+                let mut object = serde_json::json!({
                     "error": { "kind": self.kind.as_str(), "msg": self.msg }
                 });
+                if let Kind::BoardTransitionNotAllowed(state) = self.kind {
+                    object["error"]["state"] = serde_json::Value::from(state);
+                }
                 Outcome {
                     stdout: format!("{object}\n").into_bytes(),
                     stderr: Vec::new(),
@@ -285,8 +316,11 @@ impl From<Error> for CliError {
             Error::Ticket(ticket) => ticket_kind(ticket),
             Error::Goal(goal) => goal_kind(goal),
             Error::Request(request) => request_kind(request),
+            Error::Board(board) => board_kind(board),
             Error::Status(status) => status_kind(status),
             Error::GenesisText(genesis) => genesis_text_kind(genesis),
+            Error::Factory(factory) => factory_kind(factory),
+            Error::FactoryProposal(proposal) => factory_proposal_kind(proposal),
             Error::MergeGateInput(_) => Kind::Validation,
             Error::SessionEnd(session) | Error::Pairing(session) => session_kind(session),
             Error::DeviceJoin(join) => device_join_kind(join),
@@ -360,6 +394,32 @@ fn genesis_text_kind(e: &GenesisTextError) -> Kind {
         GenesisTextError::NotHeld { .. } => Kind::NotSynced,
         GenesisTextError::WrongSpace(e) => wrong_space_kind(e),
         GenesisTextError::Git | GenesisTextError::Database { .. } => Kind::Io,
+    }
+}
+
+/// A read of the factory (RFC 0013): the database failing is `io`, every other refusal its own
+/// code.
+fn factory_kind(e: &FactoryReadError) -> Kind {
+    match e {
+        FactoryReadError::Database { .. } => Kind::Io,
+        e => Kind::Factory(e.code()),
+    }
+}
+
+/// A proposal of a change to a rule (RFC 0013): the database failing is `io`; a ticket that
+/// cannot be resolved or a key that cannot be minted the kind a ticket's would be; a write into
+/// the wrong kind of space its wrong-space code; every other refusal its own code.
+fn factory_proposal_kind(e: &FactoryProposalError) -> Kind {
+    match e {
+        FactoryProposalError::Read(read) => factory_kind(read),
+        FactoryProposalError::Key(key) => key_kind(key),
+        FactoryProposalError::WrongSpace(e) => wrong_space_kind(e),
+        FactoryProposalError::Validation { .. } => Kind::Validation,
+        FactoryProposalError::Database { .. } => Kind::Io,
+        // The proposal and a change since it was written both change a block: the rule's state
+        // refuses it, as a stale write is refused.
+        FactoryProposalError::Conflict { .. } => Kind::Conflict,
+        e => Kind::Factory(e.code()),
     }
 }
 
@@ -448,6 +508,7 @@ fn relay_pairing_kind(e: &PairingError) -> Kind {
         PairingError::NoMailbox | PairingError::Certificate { .. } => Kind::Forbidden,
         PairingError::Invalid { .. } | PairingError::WrongWord { .. } => Kind::Validation,
         PairingError::NotCaughtUp(caught_up) => caught_up_kind(caught_up),
+        PairingError::NotACoordination { .. } => Kind::NotACoordinationSpace,
         PairingError::Database { .. } => Kind::Io,
     }
 }
@@ -505,6 +566,7 @@ fn open_kind(e: &InitError) -> Kind {
         // Only the browser opens a database for pairing by name; nxs never asks for it.
         InitError::NotForPairing => Kind::Validation,
         InitError::MergeUnfinished { .. } => Kind::Conflict,
+        InitError::Busy { .. } => Kind::DatabaseBusy,
     }
 }
 
@@ -549,9 +611,12 @@ fn coordination_kind(e: &CoordinationError) -> Kind {
         CoordinationError::NotFound { .. } => Kind::NotFound,
         CoordinationError::Ambiguous { .. } => Kind::RepositoryNameAmbiguous,
         CoordinationError::Database { .. } => Kind::Io,
+        CoordinationError::DefaultNeedsAPerson => Kind::Board("default_needs_a_person"),
         CoordinationError::Write(_)
         | CoordinationError::NoCheckout
         | CoordinationError::NotJoined
+        | CoordinationError::SeveralHeld { .. }
+        | CoordinationError::NotACoordination { .. }
         | CoordinationError::NotHeld { .. }
         | CoordinationError::NoName
         | CoordinationError::NotAName { .. } => Kind::Validation,
@@ -578,7 +643,20 @@ fn member_kind(e: &MemberError) -> Kind {
         | MemberError::NotATag { .. }
         | MemberError::NotHeld { .. }
         | MemberError::Invalid { .. } => Kind::Validation,
+        MemberError::NotACoordination { .. } => Kind::NotACoordinationSpace,
         MemberError::WrongSpace(e) => wrong_space_kind(e),
+    }
+}
+
+/// A key that could not be resolved or minted, as a ticket's would print.
+fn key_kind(e: &KeyError) -> Kind {
+    match e {
+        KeyError::KeyNotFound { .. } => Kind::KeyNotFound,
+        KeyError::AmbiguousKey { .. } => Kind::AmbiguousKey,
+        KeyError::NotSynced { .. } => Kind::NotSynced,
+        KeyError::NoTag { .. } => Kind::NoTag,
+        KeyError::Database { .. } => Kind::Io,
+        KeyError::NotHeld { .. } => Kind::Validation,
     }
 }
 
@@ -600,14 +678,50 @@ fn ticket_kind(e: &TicketError) -> Kind {
     }
 }
 
-/// RFC 0005's codes; a key two goals hold is RFC 0002's `ambiguous_key`.
+/// RFC 0014's codes for the board's own refusals, with the entry's state for a transition the rule
+/// does not allow; a post's input that breaks a rule is `validation`, an entry the copy does not
+/// hold `not_found`, and the rest what the module it came from gives.
+fn board_kind(e: &BoardError) -> Kind {
+    match e {
+        BoardError::ChangeNeedsAPerson { .. }
+        | BoardError::NotYourEntry { .. }
+        | BoardError::ReadOnly
+        | BoardError::GoalRequired
+        | BoardError::TicketLinkInvalid { .. } => Kind::Board(e.code()),
+        BoardError::TransitionNotAllowed { state, .. } => {
+            Kind::BoardTransitionNotAllowed(state.as_str())
+        }
+        BoardError::GoalNotFound { .. } => Kind::GoalNotFound,
+        BoardError::EntryNotFound { .. } => Kind::NotFound,
+        BoardError::Repository(request) => request_kind(request),
+        BoardError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
+        BoardError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
+        BoardError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
+        BoardError::Key(KeyError::KeyNotFound { .. }) => Kind::NotFound,
+        BoardError::Key(KeyError::Database { .. }) | BoardError::Database { .. } => Kind::Io,
+        BoardError::Ticket(ticket) => ticket_kind(ticket),
+        BoardError::WrongSpace(e) => wrong_space_kind(e),
+        _ => Kind::Validation,
+    }
+}
+
+/// RFC 0005's codes; a key two goals hold, in one space or one in each, is RFC 0002's
+/// `ambiguous_key`, and a consumer no repository record names `not_found`. A move back is RFC
+/// 0013's `goal_move_is_one_way`, and a second move of a goal, or a rerun of a stopped one with
+/// another consumer, `conflict`.
 fn goal_kind(e: &GoalError) -> Kind {
     match e {
         GoalError::NoCoordinationSpace => Kind::NoCoordinationSpace,
         GoalError::GoalNotFound { .. } => Kind::GoalNotFound,
         GoalError::GoalChangeNeedsAPerson { .. } => Kind::GoalChangeNeedsAPerson,
+        GoalError::TargetDateInvalid { .. } => Kind::TargetDateInvalid,
         GoalError::WrongSpace(e) => wrong_space_kind(e),
-        GoalError::Key(KeyError::AmbiguousKey { .. }) => Kind::AmbiguousKey,
+        GoalError::Key(KeyError::AmbiguousKey { .. }) | GoalError::AmbiguousGoal { .. } => {
+            Kind::AmbiguousKey
+        }
+        GoalError::ConsumerNotFound { .. } => Kind::NotFound,
+        GoalError::MoveIsOneWay(_) => Kind::GoalMoveIsOneWay,
+        GoalError::AlreadyMoved { .. } | GoalError::MoveConsumerDiffers { .. } => Kind::Conflict,
         GoalError::Key(KeyError::NotSynced { .. }) => Kind::NotSynced,
         GoalError::Key(KeyError::NoTag { .. }) => Kind::NoTag,
         GoalError::Key(KeyError::Database { .. }) | GoalError::Database { .. } => Kind::Io,
@@ -623,11 +737,14 @@ fn goal_kind(e: &GoalError) -> Kind {
 fn request_kind(e: &RequestError) -> Kind {
     match e {
         RequestError::Repository(coordination) => coordination_kind(coordination),
-        RequestError::RepositoryLeft { .. } => Kind::Conflict,
+        RequestError::RepositoryLeft { .. } | RequestError::ActingRepositoryLeft { .. } => {
+            Kind::Conflict
+        }
         RequestError::TransitionNotAllowed { .. } => Kind::RequestTransitionNotAllowed,
         RequestError::RoleSession { .. } => Kind::Forbidden,
         RequestError::RequestNotFound { .. } => Kind::NotFound,
         RequestError::GoalNotFound { .. } => Kind::GoalNotFound,
+        RequestError::RepositoryGoal { .. } => Kind::Validation,
         RequestError::Ticket(ticket) => ticket_kind(ticket),
         RequestError::NotLinked { .. } => Kind::NotFound,
         RequestError::WrongSpace(e) => wrong_space_kind(e),
@@ -652,6 +769,7 @@ fn wrong_space_kind(e: &WrongSpace) -> Kind {
         Some("not_a_repository_space") => Kind::NotARepositorySpace,
         Some("not_a_coordination_space") => Kind::NotACoordinationSpace,
         Some("space_kind_unknown") => Kind::SpaceKindUnknown,
+        Some("not_a_factory_space") => Kind::NotAFactorySpace,
         _ => Kind::Validation,
     }
 }
@@ -668,8 +786,8 @@ fn decision_kind(e: &DecisionError) -> Kind {
 #[cfg(test)]
 mod tests {
     use nexus_flow_facade::{
-        DecisionError, Error, GoalError, InitError, MemberError, RequestError, SpaceKind,
-        TicketError, WrongSpace,
+        DecisionError, Error, FactoryReadError, GoalError, InitError, MemberError, RequestError,
+        SpaceId, SpaceKind, TicketError, WrongSpace,
     };
 
     use super::CliError;
@@ -697,6 +815,29 @@ mod tests {
         assert_eq!(
             printed(Error::Member(MemberError::WrongSpace(e))),
             "space_kind_unknown"
+        );
+    }
+
+    /// RFC 0013: a database that is no member of the factory space, such as a role session's,
+    /// prints `factory_space_not_held`; a write into another kind of space where a factory space
+    /// is needed prints `not_a_factory_space`.
+    #[test]
+    fn the_factory_s_refusals_print_their_codes() {
+        let id: SpaceId = "0123456789abcdef0123456789abcdef".parse().unwrap();
+        assert_eq!(
+            printed(Error::Factory(FactoryReadError::SpaceNotHeld { space: id })),
+            "factory_space_not_held"
+        );
+        assert_eq!(
+            printed(Error::Factory(FactoryReadError::Database {
+                message: "failed".to_owned()
+            })),
+            "io"
+        );
+        let e = refusal(Some(SpaceKind::Repository), &[SpaceKind::Factory]);
+        assert_eq!(
+            printed(Error::Decision(DecisionError::WrongSpace(e))),
+            "not_a_factory_space"
         );
     }
 

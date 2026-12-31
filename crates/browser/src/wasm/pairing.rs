@@ -14,7 +14,7 @@
 //! incoming.challenge(): Promise<{ positions: [number, number] }>;
 //! incoming.accept([word, word], { spaces?: [{ space, role }] }?): Promise<{ added: string[] }>;
 //! incoming.decline(): Promise<void>
-//! engine.addSession(request, [word, word], { spaceId, role: "pm", sessionName }):
+//! engine.addSession(request, [word, word], { spaceId, role: "pm", sessionName, coordination? }):
 //!   Promise<{ memberId: string; spaces: string[] }>
 //! engine.fingerprintWords(): Promise<string[] | null>
 //! engine.fingerprintWordsMatch([{ position, word }]): Promise<boolean>
@@ -33,6 +33,14 @@
 //! before each connection. The browser writes no `spaceMember` record when a device pairs: `nxs`
 //! writes its own, as the device that pairs or is paired. It writes a pm session's records, as the
 //! member that adds it, in `addSession`.
+//!
+//! `pairThroughRelay`, `accept` and `addSession` resolve once the relay confirmed what the pairing
+//! wrote, or after at most 30 seconds (NXS-686): the new member gets the account's spaces, and a
+//! session its records, only from the relay, so a page that closes or drops a database in memory
+//! before then leaves it without them. The pairing has happened either way, so a wait that ends
+//! first is no rejection: the page reads `syncState().unconfirmed`, and while it is above 0 keeps
+//! the database open, syncing, until it is 0. Changes the relay refused stay on this device, as
+//! they do after a `sync`.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -87,6 +95,16 @@ export interface AddSessionOptions {
   role: "pm";
   /** The name the session's sign-in showed, written into its role records as `sessionName`. */
   sessionName: string;
+  /**
+   * The repository's coordination space, the one whose `repositories()` lists the repository
+   * with `spaceId` as its `space` (NXS-659):
+   * the same accept adds the session there as writer, with its `pm` role record and the same tag
+   * as in the repository space, and to the coordination's factory space as reader, so pm posts to
+   * the owner's board with no step in a terminal. A space that is no coordination space rejects
+   * with `not-a-coordination-space` and the code `not_a_coordination_space`, and leaves the
+   * request open. Without it, the session joins no coordination.
+   */
+  coordination?: string;
 }
 
 /** The options of `waitForPairing` and `requestPairing`. */
@@ -223,7 +241,9 @@ impl BrowserEngine {
     /// database's account, and sends it the answer through the relay; resolves with its member
     /// id, 64 hex digits. It works on the account's own database, the one `openPersistent` opens. NoCentralDB adds it as admin wherever this device is admin. A device
     /// that no longer waits rejects with `pairing-expired`, a text that is no invitation with
-    /// `invalid`, and a database that holds no account key with `not-allowed`.
+    /// `invalid`, and a database that holds no account key with `not-allowed`. It resolves once
+    /// the relay confirmed the pairing's changes, or after at most 30 seconds without a rejection;
+    /// `syncState().unconfirmed` then says whether some still wait (NXS-686).
     #[wasm_bindgen(js_name = pairThroughRelay, unchecked_return_type = "Promise<string>")]
     pub fn pair_through_relay(
         &self,
@@ -280,9 +300,12 @@ impl BrowserEngine {
     /// NOC-1004): to `options.spaceId` as admin and to pm's ad-hoc space as reader, which it takes
     /// from an earlier request that did not complete or creates, and then writes the session's `pm`
     /// role record in both, with `added` and `sessionName`. Resolves with the session's member id
-    /// and the two spaces, the repository space first. A wrong word rejects with `wrong-word`, its
-    /// `position` and `triesLeft`, and leaves the request open; options that are not
-    /// `{ spaceId, role: "pm", sessionName }` reject as `invalid`.
+    /// and the spaces it joined, the repository space first, then the ad-hoc space and the
+    /// repository's factory space, then with `options.coordination` the coordination and its
+    /// factory space (NXS-659). A wrong word rejects with `wrong-word`, its `position` and
+    /// `triesLeft`, and leaves the request open; options that are not
+    /// `{ spaceId, role: "pm", sessionName, coordination? }` reject as `invalid`, and a
+    /// coordination that is no coordination space with `not-a-coordination-space` and its `code`.
     #[wasm_bindgen(
         js_name = addSession,
         unchecked_return_type = "Promise<{ memberId: string; spaces: string[] }>"
@@ -479,6 +502,7 @@ impl PairingRequest {
                 Some(PairingEnd::Device) => Err(rejected(Failure {
                     kind: "not-allowed",
                     message: "a device of the account accepted the request".to_owned(),
+                    code: None,
                 })),
                 Some(PairingEnd::Discard) | None => Ok(JsValue::UNDEFINED),
             }

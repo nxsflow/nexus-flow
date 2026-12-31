@@ -30,6 +30,7 @@ use nocentraldb::{Db, MemberId, Object, ObjectId, Reference, Role, Space, SpaceM
 use crate::clock::{self, Instant};
 use crate::config::Config;
 use crate::data_dir::DataDir;
+use crate::factory;
 use crate::id::SpaceId;
 use crate::members::{own, MemberError};
 use crate::model;
@@ -191,7 +192,8 @@ struct Copy {
 
 /// Whether the copy the device's database holds may merge (RFC 0012, "When it runs"), for the
 /// repository at or above `dir`, asked before the setup pairs: the database holds an account
-/// whose one space is the one `nexus-flow.toml` names, the device is its only member, it was not
+/// whose one space is the one `nexus-flow.toml` names, beside the factory space it names, the
+/// device is the only member of both, it was not
 /// moved from v1, and it has an origin, recorded or the checkout's. Gives that origin; `None`
 /// when the copy may not merge. It opens the database off the network and never creates one.
 pub async fn mergeable(
@@ -199,6 +201,8 @@ pub async fn mergeable(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<Option<Origin>, InitError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     if !data.device().exists() {
         return Ok(None);
     }
@@ -211,12 +215,29 @@ pub async fn mergeable(
     if db.account().identity().is_none() {
         return Ok(None);
     }
-    let spaces = db.spaces().list().await?;
-    if spaces.len() != 1 || spaces[0].id.to_string() != named {
+    let mut spaces: Vec<SpaceId> = db
+        .spaces()
+        .list()
+        .await?
+        .into_iter()
+        .map(|info| SpaceId(info.id))
+        .collect();
+    spaces.sort();
+    let Some(id) = spaces.iter().find(|s| s.to_string() == named) else {
+        return Ok(None);
+    };
+    let space = db.spaces().get(id.0).await?;
+    // `nxs init` creates the repository's factory space with it (RFC 0013): the copy holds both.
+    let own = factory::record::with_factory(&db, &space).await?;
+    if spaces != own {
         return Ok(None);
     }
-    let space = db.spaces().get(spaces[0].id).await?;
-    if !space.status().current().only_member || moved_from_v1(&root, &db, &space, &named).await? {
+    for id in &own {
+        if !db.spaces().get(id.0).await?.status().current().only_member {
+            return Ok(None);
+        }
+    }
+    if moved_from_v1(&root, &db, &space, &named).await? {
         return Ok(None);
     }
     match origin::read_in(&db, &space).await? {
@@ -302,6 +323,8 @@ pub async fn candidates(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<Vec<Candidate>, MergeError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     let root = RepoRoot::find(dir)?;
     let copy = copy(&root, data, &keys).await?;
     let Some(origin) = copy_origin(&root, &copy).await? else {
@@ -1161,6 +1184,8 @@ pub async fn unfinished(
     data: &DataDir,
     keys: DeviceKeys,
 ) -> Result<Option<String>, MergeError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     let Ok(root) = RepoRoot::find(dir) else {
         return Ok(None);
     };
@@ -1207,6 +1232,8 @@ pub(crate) async fn stopped_into(
 /// (RFC 0012, "The order of the setup"). The next `nxs sync` asks again, or carries on a merge
 /// that stopped. Both databases are opened off the network.
 pub async fn waiting(dir: &Path, data: &DataDir, keys: DeviceKeys) -> Result<bool, MergeError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     let Ok(root) = RepoRoot::find(dir) else {
         return Ok(false);
     };

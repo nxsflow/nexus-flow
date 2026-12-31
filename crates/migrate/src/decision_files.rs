@@ -19,6 +19,7 @@ mod git;
 mod parse;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use nexus_flow_store::migration::decision_files::{self, FileDecision, FileDecisionError};
 use nexus_flow_store::opened::Opened;
@@ -174,6 +175,99 @@ async fn files(opened: &Opened, run: Option<&str>, from: i64) -> Result<Moved, D
         moved.files.push(path);
     }
     Ok(moved)
+}
+
+/// The decision files of one commit, as `nxs factory import` writes them (RFC 0013, "Migration"):
+/// each mapped as [`move_files`] maps it, in the order it writes them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportPlan {
+    pub decisions: Vec<FileDecision>,
+}
+
+/// Maps every decision file of `factory/decisions/` at `commit` in the checkout at `root`, writing
+/// nothing; a file RFC 0003 would not take is refused, each such file's path and rule written as
+/// `<path>: <rule>`, all of them at once, so an import writes nothing while one is refused.
+pub fn plan_import(root: &Path, commit: &str) -> Result<ImportPlan, ImportRefused> {
+    let files = git::files(root, commit, FOLDER).map_err(|()| ImportRefused::NoGit)?;
+    let mut parsed: BTreeMap<String, (git::FolderFile, Result<ParsedFile, &'static str>)> =
+        BTreeMap::new();
+    for file in files {
+        let read = parse::parse(&file.text);
+        parsed.insert(file.name.clone(), (file, read));
+    }
+    let mut plan = ImportPlan::default();
+    let mut refused = Vec::new();
+    for name in order(&parsed) {
+        let path = format!("{FOLDER}/{name}");
+        let (file, read) = &parsed[&name];
+        let read = match read {
+            Ok(read) => read,
+            Err(rule) => {
+                refused.push(format!("{path}: {rule}"));
+                continue;
+            }
+        };
+        let mut supersedes = Vec::new();
+        let mut unresolved = false;
+        for older in &read.supersedes {
+            match parsed.get(older) {
+                Some((_, Ok(older_file))) => {
+                    supersedes.push((handle(older).to_owned(), older_file.title.clone()));
+                }
+                _ => unresolved = true,
+            }
+        }
+        let decision = FileDecision {
+            path: path.clone(),
+            blob: file.blob.clone(),
+            handle: handle(&name).to_owned(),
+            date: read.date.clone(),
+            tickets: read.tickets.clone(),
+            title: read.title.clone(),
+            decided_by: read.decided_by.clone(),
+            why: read.why.clone(),
+            instead_of: read.instead_of.clone(),
+            body: read.body(unresolved),
+            topics: read.topics.clone(),
+            supersedes,
+        };
+        match decision_files::vet(&decision) {
+            Err(FileDecisionError::Invalid { rule, .. }) => refused.push(format!("{path}: {rule}")),
+            _ => plan.decisions.push(decision),
+        }
+    }
+    match refused.is_empty() {
+        true => Ok(plan),
+        false => Err(ImportRefused::Files(refused)),
+    }
+}
+
+/// Why [`plan_import`] refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportRefused {
+    /// git could not read the commit.
+    NoGit,
+    /// These files, each as `<path>: <rule>`.
+    Files(Vec<String>),
+}
+
+/// Writes each decision of `plan` whose handle the space of `opened` does not hold yet, older
+/// first; with `write` false, writes nothing. Returns each decision's path and whether it was (or,
+/// without `write`, would be) written: `false` for one the space holds already.
+pub async fn write_import(
+    opened: &Opened,
+    plan: &ImportPlan,
+    write: bool,
+) -> Result<Vec<(String, bool)>, FileDecisionError> {
+    let mut done = Vec::with_capacity(plan.decisions.len());
+    for decision in &plan.decisions {
+        let held = decision_files::holds_handle(opened, &decision.handle).await?;
+        if !held && write {
+            decision_files::write_imported(opened, decision).await?;
+        }
+        done.push((decision.path.clone(), !held));
+    }
+    Ok(done)
 }
 
 /// A decision file of the base branch, as verifying expects to find it moved.

@@ -21,8 +21,14 @@ fn record(verb: Verb) -> Record {
         id: "00112233445566778899aabbccddeeff".to_owned(),
         key: "G-3".to_owned(),
         title: "Keys rotate by themselves".to_owned(),
+        space: "repository",
+        consumer: None,
+        contributors: Vec::new(),
+        moved_to: None,
+        moved_from: None,
         description: Some("No person rotates a key by hand.\n".to_owned()),
         reached_when: Some("a key older than 90 days is rotated".to_owned()),
+        target_date: None,
         status: "focus",
         position: Some(1),
         status_at: Some("2026-12-05T11:57:00Z".to_owned()),
@@ -42,9 +48,10 @@ fn record(verb: Verb) -> Record {
 fn add_is_a_tick_the_fields_and_the_description() {
     assert_eq!(
         record(Verb::Add).pretty(&style(false)),
-        "✓ added goal G-3\n\
+        "✓ added goal G-3 to the repository space\n\
          \n  title         Keys rotate by themselves\
          \n  status        focus, position 1\
+         \n  space         repository\
          \n  reached when  a key older than 90 days is rotated\
          \n  owner         carsten\n\
          \nNo person rotates a key by hand.\n"
