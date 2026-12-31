@@ -42,6 +42,7 @@ mod open;
 pub mod opened;
 pub mod origin;
 pub mod pairing_catch_up;
+pub mod pairing_confirmed;
 pub mod pairing_requests;
 mod read;
 pub mod repo_root;

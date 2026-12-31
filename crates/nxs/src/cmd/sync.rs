@@ -29,7 +29,7 @@ use std::time::Duration;
 use clap::Args;
 use nexus_flow_facade::{
     set_relay, set_relay_from_env, Admission, DataDirError, DeviceSettings, Engine, Error, Options,
-    RelayUrl, SessionFiles, SessionId, SyncError, SyncStatus,
+    RelayUrl, SessionFiles, SessionId, SpaceRefused, SyncError, SyncStatus,
 };
 use serde::Serialize;
 
@@ -229,6 +229,38 @@ pub struct Refused {
     /// What the code means, for the markdown and the screen; the JSON has the code alone.
     #[serde(skip)]
     reason: Option<&'static str>,
+}
+
+impl From<SpaceRefused> for Refused {
+    fn from(r: SpaceRefused) -> Self {
+        Refused {
+            reason: r.reason(),
+            space: r.space.to_string(),
+            code: r.code,
+            changes: r.changes,
+        }
+    }
+}
+
+impl Refused {
+    /// The space as the markdown names it, with what was refused; also `nxs member requests`
+    /// names a refusal of a pairing's changes so (NXS-686).
+    pub(crate) fn markdown(&self) -> String {
+        format!(
+            "space `{}`: the relay refused {}, first with `{}`{}; {} on this device",
+            self.space,
+            count(self.changes, "change", "changes"),
+            self.code,
+            self.reason
+                .map(|why| format!(" ({why})"))
+                .unwrap_or_default(),
+            if self.changes == 1 {
+                "it stays"
+            } else {
+                "they stay"
+            }
+        )
+    }
 }
 
 /// Runs `nxs sync` in `dir`; `None` when the person cancelled the setup in its menu.
@@ -637,16 +669,7 @@ impl From<SyncStatus> for Status {
             admission: status.admission.map(AdmissionOutput::from),
             unconfirmed: status.unconfirmed,
             synced_at: status.synced_at.map(rfc3339),
-            refused: status
-                .refused
-                .into_iter()
-                .map(|r| Refused {
-                    reason: r.reason(),
-                    space: r.space.to_string(),
-                    code: r.code,
-                    changes: r.changes,
-                })
-                .collect(),
+            refused: status.refused.into_iter().map(Refused::from).collect(),
             not_added: status
                 .not_added
                 .into_iter()
@@ -692,20 +715,7 @@ impl Render for Status {
             Some(at) => format!("last synced at {at}"),
             None => "never synced".to_owned(),
         };
-        let refused = self.refused.iter().map(|r| {
-            format!(
-                "space `{}`: the relay refused {}, first with `{}`{}; {} on this device",
-                r.space,
-                count(r.changes, "change", "changes"),
-                r.code,
-                r.reason.map(|why| format!(" ({why})")).unwrap_or_default(),
-                if r.changes == 1 {
-                    "it stays"
-                } else {
-                    "they stay"
-                }
-            )
-        });
+        let refused = self.refused.iter().map(Refused::markdown);
         [member, relay]
             .into_iter()
             .chain(sign_in)

@@ -1,0 +1,8 @@
+# nexus-flow.toml, committed. Holds no secret: a space id grants nothing.
+format = 1
+
+[space]
+repository = "5a5bab0a38dab02669e82c288bee4211"
+
+[git]
+base = "main"
