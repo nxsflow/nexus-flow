@@ -2,6 +2,7 @@
 type: fix
 tickets: [NXS-695]
 introduced: 0.703.0-beta.2
+facade: none
 ---
 A pm session that is not paired yet is now told to run `nxs session request-pairing` when a command finds no space to read, instead of `nxs sync` or `nxs init`.
 
