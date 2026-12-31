@@ -138,7 +138,8 @@ impl From<&str> for DecisionKey {
 }
 
 /// One line of the index (RFC 0003, "Reading decisions"): a decision cut to its header and its
-/// derived state, the first eight fields of [`Decision`]'s JSON.
+/// derived state, the first eight fields of [`Decision`]'s JSON, and who decided and why, which
+/// the browser package's index gives (NXS-680) and `nxs decision list` does not print.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionIndexLine {
     pub id: String,
@@ -151,6 +152,8 @@ pub struct DecisionIndexLine {
     pub on_main: Option<bool>,
     /// The decisions that supersede it, in date order.
     pub superseded_by: Vec<Linked>,
+    pub decided_by: String,
+    pub why: String,
 }
 
 impl From<&Decision> for DecisionIndexLine {
@@ -164,6 +167,8 @@ impl From<&Decision> for DecisionIndexLine {
             in_force: d.in_force,
             on_main: d.on_main,
             superseded_by: d.superseded_by.clone(),
+            decided_by: d.decided_by.clone(),
+            why: d.why.clone(),
         }
     }
 }

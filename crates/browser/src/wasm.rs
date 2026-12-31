@@ -761,7 +761,7 @@ export interface DecisionLink {
   handle: string;
 }
 
-/** One line of the decisions' index, as `nxs decision list` prints it. */
+/** One line of the decisions' index, as `nxs decision list` prints it, with who decided and why. */
 export interface DecisionItem {
   id: string;
   handle: string;
@@ -773,13 +773,13 @@ export interface DecisionItem {
   /** null when it is not known. */
   onMain: boolean | null;
   supersededBy: DecisionLink[];
+  decidedBy: string;
+  why: string;
 }
 
 /** One decision in full, as `nxs decision show` prints it. */
 export interface Decision extends DecisionItem {
   subjects: { label: string; kind: "ticket" | "goal" | "request"; space: string | null; object: string | null; status: "ok" | "notAccessible" | "missing" | null }[];
-  decidedBy: string;
-  why: string;
   insteadOf: string;
   topics: string[];
   /** Markdown; empty when there is none. */
