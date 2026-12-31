@@ -431,6 +431,7 @@ fn a_text_that_holds_html_is_refused_with_its_line_and_nothing_is_written() {
                 markdown: markdown.to_owned(),
                 why: "Ours.".to_owned(),
                 ticket: None,
+                base_version: None,
             },
         ))
         .unwrap_err();

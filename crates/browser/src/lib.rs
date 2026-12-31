@@ -17,10 +17,10 @@
 //! reads the derived state the store computed and computes none of its own.
 
 use nexus_flow_facade::{
-    AccountRequest, Behind, BoardError, CaughtUpError, DatabaseKind, Engine, Error, GoalFilter,
-    Holder, InitError, KeyError, ListedSpace, Member, PairingError, PairingSpaceRole,
-    RecoveryError, RequestError, SpaceId, SpaceKind, StorageReason, Ticket, TicketError,
-    TicketQuery,
+    AccountRequest, Behind, BoardError, CaughtUpError, DatabaseKind, Engine, Error,
+    FactoryProposalError, FactoryReadError, GoalFilter, Holder, InitError, KeyError, ListedSpace,
+    Member, PairingError, PairingSpaceRole, RecoveryError, RequestError, SpaceId, SpaceKind,
+    StorageReason, Ticket, TicketError, TicketQuery,
 };
 use serde::Serialize;
 
@@ -780,6 +780,18 @@ pub fn failure(error: &Error) -> Failure {
             }
             _ => "other",
         },
+        // A version of a part that cannot be rebuilt from its changes (NXS-693): a page tells it
+        // apart from any other failure by its code, as nxs names it.
+        Error::Factory(FactoryReadError::HistoryBroken { .. })
+        | Error::FactoryProposal(FactoryProposalError::Read(FactoryReadError::HistoryBroken {
+            ..
+        })) => {
+            return Failure {
+                kind: "factory-history-broken",
+                message: error.to_string(),
+                code: Some("factory_history_broken"),
+            }
+        }
         _ => "other",
     };
     Failure {
@@ -822,6 +834,10 @@ pub struct Rejection {
     pub transition: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by_side: Option<bool>,
+    /// For `factory-version-moved` (NXS-693): the version the part is at now, `null` while it has
+    /// no text; left out for any other failure. Boxed, as no other rejection carries it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_version: Option<Box<Option<String>>>,
 }
 
 impl From<Failure> for Rejection {
@@ -835,6 +851,7 @@ impl From<Failure> for Rejection {
             status: None,
             transition: None,
             by_side: None,
+            current_version: None,
         }
     }
 }
@@ -876,6 +893,7 @@ pub fn rejection(error: &Error) -> Rejection {
         status,
         transition,
         by_side,
+        current_version: None,
     }
 }
 
