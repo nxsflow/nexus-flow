@@ -251,3 +251,26 @@ fn this_repositorys_factory_reads_the_same_from_the_space_as_from_the_files() {
     assert_eq!(from_space["role_text"], from_files["role_text"]);
     assert_eq!(from_space["role_version"], from_files["role_version"]);
 }
+
+#[test]
+fn pm_reads_in_its_prime_to_show_the_challenged_words_at_once_and_unasked() {
+    // NXS-649: the shipped pm role reaches pm through the factory space, in full: the role is
+    // never lowered to fit the budget, as the goals and GENESIS are.
+    let space = Space::new("prime-factory-space-challenged");
+    install(&space);
+    let pm = Some(space.pm.as_str());
+
+    let prime = space.ok(pm, &["prime"]);
+    let md = space.read(pm, &["prime", "--md"]);
+
+    let body = prime["role_text"].as_str().unwrap();
+    for text in [body, md.as_str()] {
+        let passage = text
+            .split("\n\n")
+            .find(|p| p.contains("`challenged`"))
+            .unwrap_or_else(|| panic!("a passage on the challenged event: {text}"));
+        assert!(passage.contains("nxs session request-pairing"), "{passage}");
+        assert!(passage.contains("at once, unasked"), "{passage}");
+        assert!(passage.contains("only to the person"), "{passage}");
+    }
+}

@@ -24,6 +24,8 @@ Run these steps at the start of every pm session, the first one and every later 
 3. Find the role sessions an earlier pm started that are still running: `nxs member list` shows each session's role and ticket, and the ticket's comments hold the framework's handle on it. Tell each that you are pm now, and how to reach you.
 4. Tell the owner what you set up, what already existed, and which earlier pm you took over from.
 
+When you join the person's account through a pairing page, run `nxs session request-pairing` in the background and show the person the link to that page its first line prints. When it prints `challenged`, show its two words at their positions at once, unasked, as soon as the line arrives: the person types them on the page, which waits for them. Show them, and the link, only to the person you are talking with, in that conversation, never in a ticket, a decision, a note or a log.
+
 On the first start ever, wait for the owner's intent before you write tickets. On a later start, carry on with the next tick.
 
 ## On every tick

@@ -10,8 +10,9 @@
 //! It writes JSON lines as they come, in every output format, as `nxs request watch` does, since
 //! an agent reads them from a background task: at once `waiting`, with when the request lapses;
 //! once a device of the account challenged it `challenged`, with the two positions that device
-//! drew and the session's words at them, which the agent shows the person to type into that device
-//! (NoCentralDB 0.7, NXS-578); once the device accepted `paired`, with the session's
+//! drew, the session's words at them and `next`, which tells the agent to show the person both at
+//! once, unasked, to type into that device (NoCentralDB 0.7, NXS-578, NXS-649); for a person in a
+//! terminal that event is the sentence alone ([`challenged`]); once the device accepted `paired`, with the session's
 //! invitation, which now carries the account's certificate, as `nxs session complete-pairing`
 //! prints it; and then `confirm`, with the fingerprint words of the account the session joined,
 //! numbered (NXS-540's account check), which the person checks once per session with `nxs account
@@ -32,6 +33,7 @@
 //! anything; one that names an account posts at once, and a page that signs another account ends
 //! the run with `forbidden`. Both need the checkout's origin on a forge.
 
+mod challenged;
 mod follow;
 mod left_open;
 mod link;
@@ -41,9 +43,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
-use nexus_flow_facade::{
-    DeviceSettings, Error, InitError, Options, PairingEvent, SessionFiles, SessionId,
-};
+use nexus_flow_facade::{DeviceSettings, Error, InitError, Options, SessionFiles, SessionId};
 use serde::Serialize;
 
 use crate::account_check::{self, Word};
@@ -53,25 +53,17 @@ use crate::manufaktio::session::SessionSignIn;
 use crate::manufaktio::session_tokens::SessionSigned;
 use crate::manufaktio::tokens::{Bearer, CallError};
 use crate::manufaktio::Host;
+use crate::output::Format;
 
 /// The variable that names the session the command runs as.
 const NXS_SESSION: &str = "NXS_SESSION";
 
-/// One line of `nxs session request-pairing`, with its keys in the order RFC 0011 lists them.
+/// The lines of `nxs session request-pairing` that RFC 0011's way prints after the request was
+/// accepted in a terminal, with their keys in the order RFC 0011 lists them; the page's way prints
+/// [`page`]'s, and the challenge prints [`challenged`]'s.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Line {
-    Waiting {
-        session: String,
-        state: &'static str,
-        until: String,
-    },
-    Challenged {
-        session: String,
-        state: &'static str,
-        positions: [usize; 2],
-        words: [String; 2],
-    },
     Paired {
         session: String,
         state: &'static str,
@@ -89,30 +81,6 @@ pub enum Line {
 /// What the `confirm` line tells the agent to hand the person.
 const NEXT: &str = "show the person these words: on a device of their account they run nxs account confirm-session and type the words it asks for; if they do not match, the person stops this session and removes it from their account";
 
-impl From<PairingEvent> for Line {
-    fn from(event: PairingEvent) -> Self {
-        match event {
-            PairingEvent::Waiting(w) => Line::Waiting {
-                session: w.session.to_string(),
-                state: "waiting",
-                until: w.until,
-            },
-            PairingEvent::Challenged { session, challenge } => Line::Challenged {
-                session: session.to_string(),
-                state: "challenged",
-                positions: challenge.positions,
-                words: challenge.words,
-            },
-            PairingEvent::Paired(p) => Line::Paired {
-                session: p.session.to_string(),
-                state: "paired",
-                member: p.member,
-                invitation: p.invitation,
-            },
-        }
-    }
-}
-
 /// Runs `nxs session request-pairing` in `dir` as the session `NXS_SESSION` names, writing its
 /// lines to `out` as they come.
 pub fn run(
@@ -120,7 +88,7 @@ pub fn run(
     host: Arc<dyn Host>,
     options: Options,
     (timeout, stage): (Option<u64>, Option<String>),
-    out: &mut dyn Write,
+    (format, out): (Format, &mut dyn Write),
 ) -> Result<(), CliError> {
     let (id, files) = pm_session(&options)?;
     let now = crate::cmd::sync::rfc3339(crate::manufaktio::session::seconds(host.now()));
@@ -136,7 +104,7 @@ pub fn run(
         (&id, &files),
         (committed, stage),
         timeout,
-        out,
+        (format, out),
     )
 }
 
