@@ -135,12 +135,12 @@ fn every_command_gives_what_its_engine_counterpart_gives() {
                 "coordination": c.coordination.to_string(),
                 "written": c.written,
                 "repository": c.repository.as_ref().map(|r| serde_json::json!({
-                    "name": r.name, "space": r.space, "left": r.left,
+                    "name": r.name, "space": r.space, "left": r.left, "ticket_link": r.ticket_link,
                 })),
             }),
             None => serde_json::json!(lib_listed
                 .iter()
-                .map(|r| serde_json::json!({"name": r.name, "space": r.space, "left": r.left}))
+                .map(|r| serde_json::json!({"name": r.name, "space": r.space, "left": r.left, "ticket_link": r.ticket_link}))
                 .collect::<Vec<_>>()),
         };
         assert_eq!(

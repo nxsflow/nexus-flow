@@ -6,7 +6,8 @@
 //! openPersistent(name: string): Promise<BrowserEngine>
 //! openForPairing(name: string): Promise<BrowserEngine>
 //! exists(name: string): Promise<DatabaseKind | null>
-//! engine.invitation(): { invitation: string; fingerprint: string }
+//! invitationFingerprint(invitation: string): Promise<{ fingerprint: string; words: string[] }>
+//! engine.invitation(): { invitation: string; fingerprint: string; words: string[] }
 //! engine.identity(): Promise<string | null>
 //! engine.recoveryCode(): Promise<RecoveryCode | null>
 //! engine.waitForPairing({ identity, relayUrl, relayToken }): Promise<PairingWait>
@@ -15,9 +16,36 @@
 //! engine.pairingRequests({ relayUrl, relayToken }): Promise<PairingRequests>
 //! engine.handOver({ port, state, mac }): Promise<{ status: number; text: string }>
 //! engine.sync({ spaceId?, relayUrl, relayToken: () => Promise<string>, admission?: (identity) => Promise<string>, onStatus?: (status) => void }): Promise<void>
+//! engine.reconnect(): Promise<void>
+//! engine.syncState(): Promise<{ connection, unconfirmed, error }>
 //! engine.tickets(spaceId): Promise<Board>
-//! engine.onChange((spaceId) => void): () => void
-//! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
+//! engine.onChange((spaceId, changed: Change[]) => void): () => void
+//! engine.factoryParts(spaceId): Promise<FactoryPart[]>
+//! engine.factoryPart(spaceId, target, at?): Promise<FactoryPart | null>
+//! engine.factoryHistory(spaceId, target): Promise<FactoryChange[]>
+//! engine.factoryProposals(spaceId, status?): Promise<FactoryProposal[]>
+//! engine.factoryProposal(spaceId, key): Promise<FactoryProposal | null>
+//! engine.goals(spaceId): Promise<Goal[]>
+//! engine.goal(spaceId, key): Promise<Goal | null>
+//! engine.decisions(spaceId, filter?): Promise<DecisionItem[]>
+//! engine.decision(spaceId, handle): Promise<Decision | null>
+//! engine.factoryAccept(spaceId, key): Promise<FactoryProposal>
+//! engine.factoryDecline(spaceId, key, why): Promise<FactoryProposal>
+//! engine.factoryEdit(spaceId, target, markdown, why): Promise<FactoryPart>
+//! engine.factoryInstall(spaceId): Promise<FactoryInstall>
+//! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; isDefault: boolean; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
+//! engine.board(spaceId, filter?: { held?, repository?, all? }): Promise<BoardEntry[]>
+//! engine.boardEntry(spaceId, key): Promise<BoardEntry | null>
+//! engine.boardForTicket(spaceId, repository, ticket): Promise<BoardEntry[]>
+//! engine.boardDone(spaceId, key, comment?), boardReply(spaceId, key, body),
+//!   boardPriority(spaceId, key, priority, reason?), boardReopen(spaceId, key, reason),
+//!   boardClose(spaceId, key, reason): Promise<BoardEntry>
+//! engine.repositories(spaceId): Promise<{ name: string; space: string; left: boolean; ticketLink: string | null }[]>
+//! engine.requests(spaceId, repository, filter?: { direction?, status?, all? }): Promise<Request[]>
+//! engine.request(spaceId, repository, request): Promise<RequestDetail | null>
+//! engine.requestAccept(spaceId, repository, request, comment?), requestDecline(spaceId, repository, request, reason),
+//!   requestDone(spaceId, repository, request, comment?), requestReopen(spaceId, repository, request, reason),
+//!   requestComment(spaceId, repository, request, body): Promise<RequestDetail>
 //! engine.findRepositorySpaces({ host, org, repo }): Promise<{ own: FoundSpace[]; others: FoundSpace[] }>
 //! engine.createRepositorySpace({ host, org, repo }): Promise<HeldSpace>
 //! engine.close(): Promise<void>
@@ -28,9 +56,16 @@
 //! A promise rejects with `{ kind, message }`, `kind` one of `pairing-refused`, `relay`,
 //! `storage-unavailable`, `storage-failed`, `storage-lost`, `not-for-pairing`, `not-allowed`,
 //! `pairing-expired`, `pairing-lapsed`, `pairing-withdrawn`, `pairing-answered`,
-//! `pairing-not-waiting`, `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`, `invalid-certificate`,
-//! `loopback-blocked` or `other` ([`crate::Failure`]); a `wrong-word` carries `position` and
-//! `triesLeft` too ([`crate::Rejection`]).
+//! `pairing-not-waiting`, `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`,
+//! `invalid-certificate`, `not-a-coordination-space`, `loopback-blocked`, `conflict`, `not-open`,
+//! `not-found`, one of the
+//! board's refusals in kebab case such as `board-transition-not-allowed`,
+//! `request-transition-not-allowed`, or `other`
+//! ([`crate::Failure`]); a `wrong-word` carries `position` and `triesLeft` too
+//! ([`crate::Rejection`]), and a refusal of the board's `code`, RFC 0014's code verbatim
+//! (NXS-651), as does `not-a-coordination-space` from `addSession` (NXS-659). A
+//! `request-transition-not-allowed` carries `code`, the request's `status`, the `transition` asked
+//! for and `bySide` (NXS-676). A malformed space id is `invalid` in every call that takes one.
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it
@@ -78,11 +113,32 @@
 //! here; NXS-572). Either
 //! takes the engine in short turns, so a `tickets` call meanwhile answers from what the database
 //! holds. `tickets(spaceId)` reads any space the database holds, an empty board for one it does
-//! not hold yet. `onChange(listener)` calls `listener(spaceId)` once per space whose board a sync
-//! changed: the space it named, or each space the database holds. `relayToken` is called before
-//! each connection; its token goes into the relay URL as `access_token`, and a token it fails to
-//! give makes `sync` reject with `relay`. `admission`, when given, is called with the account's
-//! identity when the relay refused the genesis of a space the database created, as
+//! not hold yet. `onChange(listener)` calls `listener(spaceId, changed)` once per space whose data
+//! a sync changed: the space it named, or each space the database holds but its factory spaces.
+//! `changed` names what did, any of `tickets`, `goals`, `decisions`, `factory`, `proposals`,
+//! `board` and `requests`; a
+//! change in a factory space is named under the space it belongs to, as `factory`, and the first
+//! sync of a space names every kind (RFC 0013, "The browser package"). A listener that takes only
+//! `spaceId` keeps working. The `factory*` reads are [`crate::factory`]'s, `goals` and `goal`
+//! [`crate::goals`]'s, `decisions` and `decision` [`crate::decisions`]'s; a ticket's `goals` are
+//! the goals it serves, resolved in the coordination space that holds them. `factoryAccept`,
+//! `factoryDecline` and `factoryEdit` write as `nxs factory accept`, `decline` and `edit` do, on
+//! the person's device the browser is; an accept whose merge collides rejects with `conflict` and
+//! names the blocks, and changes nothing. `factoryInstall` installs the shipped defaults into the
+//! space's factory space as `nxs factory install` does, without the merge gate's workflow, which
+//! needs a checkout.
+//!
+//! `sync` resolves once the spaces are caught up with the relay; it does not wait for the
+//! member's own changes, since a change the relay refuses would keep it from ever resolving.
+//! `syncState()` gives `{ connection, unconfirmed, error }` of the whole database, `unconfirmed`
+//! the member's own changes the relay has not confirmed (NXS-667). `reconnect()` drops the relay
+//! connection, or the attempt in progress, and connects at once, for a page whose tab became
+//! visible again or whose network returned; the database stays open and a running `sync` keeps
+//! waiting. Before the first `sync` it connects nothing.
+//!
+//! `relayToken` is called before each connection; its token goes into the relay URL as
+//! `access_token`, and a token it fails to give makes `sync` reject with `relay`. `admission`,
+//! when given, is called with the account's identity when the relay refused the genesis of a space the database created, as
 //! `createRepositorySpace` creates one, and gives the admission manufakt.io's backend signs; the
 //! space is admitted at that sync (NXS-607). Each call that reaches the relay replaces the
 //! functions the last one gave. Without `admission`, or when it throws, is rejected or gives no
@@ -131,13 +187,23 @@
 //! `spaces()` lists the spaces the database holds that a page reads (NXS-522): those of
 //! nexus-flow's model its member is a member of, without its own account space. `relayUrl` is the
 //! relay URL the page last gave `sync`, without the token, or `null` before a sync: the database
-//! syncs every space through that one relay. `kind` is `repository`, `coordination` or
-//! `ad-hoc`, or `null` when the space's kind is not known, and `name` a repository space's name as
+//! syncs every space through that one relay. `kind` is `repository`, `coordination`, `ad-hoc` or
+//! `factory` (a repository's or coordination's factory space, RFC 0013, which is no project and
+//! has no board), or `null` when the space's kind is not known, and `name` a repository space's name as
 //! a coordination space the database holds records it, else `null` (NXS-551). `host`, `org` and
 //! `repo` are a repository space's origin, the git remote `origin` cut into its parts, case kept
 //! but the host's, from which a page names a board `<org>/<repo>`; all three are `null` for a space
 //! without an origin, never empty strings (NXS-553; RFC 0012, "The repository's origin in the
-//! space").
+//! space"). `isDefault` marks the account's default coordination space (NXS-651).
+//!
+//! **The owner's board** (NXS-651; RFC 0014, "The browser package"): `board`, `boardEntry` and
+//! `boardForTicket` read the board of the coordination space the page names, `repositories` its
+//! repository records and `goals`/`goal` its goals with their `targetDate`; a space that is no
+//! coordination space answers `[]` or `null`. The five writes run the same checks as
+//! `nxs needs-owner`, as a person's device, and answer the entry as it now is; a refusal rejects
+//! with a kebab-case `kind`, such as `board-transition-not-allowed`, and RFC 0014's code verbatim
+//! as `code`, such as `board_transition_not_allowed`. `entryLink` is built from the relay URL the
+//! page last gave `sync`. `onChange` names a change of the board as `board`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -145,7 +211,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use js_sys::{Function, Promise, Reflect, JSON};
-use nexus_flow_facade::{CaughtUpError, Engine, Error, Invited, RecoveryCode, RelayError, SpaceId};
+use nexus_flow_facade::{
+    CaughtUpError, Engine, Error, Invited, RecoveryCode, RelayError, SpaceId, SpaceKind,
+};
 use serde::Serialize;
 use tokio::sync::Mutex;
 use wasm_bindgen::prelude::*;
@@ -158,8 +226,13 @@ mod recovery;
 mod session;
 
 use crate::{
-    database_kind, failure, other, read_of, relay_url, replaced_at_open, spaces, Board, Failure,
-    Held, Turns,
+    board_entry_of, board_for_ticket_of, board_of, board_refusal, board_write, changed,
+    database_kind, decision, decisions, factory_accept, factory_decline, factory_edit,
+    factory_history, factory_install, factory_part, factory_parts, factory_proposal,
+    factory_proposals, failure, goal, goals, invitation_fingerprint, other, read_of, relay_url,
+    replaced_at_open, repositories_of, request_of, request_write, requests_of, snapshot, spaces,
+    Board, BoardQuery, BoardWrite, DecisionsFilter, Failure, Held, RequestQuery, RequestWrite,
+    Snapshot, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -247,8 +320,8 @@ struct Inner {
     id: u32,
     engine: Mutex<Option<Engine>>,
     invited: Invited,
-    /// The board the last sync read of each space, to tell whether a sync changed it.
-    shown: RefCell<HashMap<SpaceId, Board>>,
+    /// What the last sync read of each space, to tell what a sync changed.
+    shown: RefCell<HashMap<SpaceId, Snapshot>>,
     listeners: RefCell<Vec<(u32, Function)>>,
     next_listener: Cell<u32>,
     /// The recovery codes `recoveryCode` gave, which hold the database open: the page's objects
@@ -279,8 +352,16 @@ impl Inner {
             .listed_spaces()
             .await
             .map_err(|e| rejected(failure(&e)))?;
-        let relay = RELAYS.with(|r| r.borrow().get(&self.id).map(|relay| relay.url.clone()));
-        Ok(spaces(&held, relay.as_deref()))
+        let default = engine
+            .default_coordination()
+            .await
+            .map_err(|e| rejected(failure(&e)))?;
+        Ok(spaces(&held, self.relay().as_deref(), default))
+    }
+
+    /// The relay URL the page last gave `sync`, without the token; `None` before a sync.
+    fn relay(&self) -> Option<String> {
+        RELAYS.with(|r| r.borrow().get(&self.id).map(|relay| relay.url.clone()))
     }
 
     /// Syncs the space `space`, or every space the database holds when it is `None`, through
@@ -312,27 +393,41 @@ impl Inner {
                 Err(error) => return Err(rejected(failure(&error))),
             }
         }
-        let synced = match space {
-            Some(space) => vec![space],
-            None => {
-                let guard = self.engine.lock().await;
-                let engine = guard.as_ref().ok_or_else(closed)?;
-                engine.spaces().await.map_err(|e| rejected(failure(&e)))?
+        let synced = {
+            let guard = self.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            let listed = engine
+                .listed_spaces()
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            // A factory space's changes are named under the space it belongs to.
+            let read: Vec<SpaceId> = listed
+                .iter()
+                .filter(|l| l.kind != Some(SpaceKind::Factory))
+                .map(|l| l.space)
+                .collect();
+            match space {
+                Some(space) => read.into_iter().filter(|s| *s == space).collect(),
+                None => read,
             }
         };
         for space in synced {
-            let now = self.board(space).await?;
-            let changed = self.shown.borrow().get(&space) != Some(&now);
-            if changed {
+            let now = {
+                let mut guard = self.engine.lock().await;
+                let engine = guard.as_mut().ok_or_else(closed)?;
+                snapshot(engine, space).await.map_err(rejected)?
+            };
+            let changed = changed(self.shown.borrow().get(&space), &now);
+            if !changed.is_empty() {
                 self.shown.borrow_mut().insert(space, now);
-                self.changed(space);
+                self.changed(space, &changed);
             }
         }
         Ok(())
     }
 
-    /// Calls every listener with the space `space`, whose board changed.
-    fn changed(&self, space: SpaceId) {
+    /// Calls every listener with the space `space` and what of it changed.
+    fn changed(&self, space: SpaceId, changed: &[&str]) {
         let listeners: Vec<Function> = self
             .listeners
             .borrow()
@@ -340,9 +435,20 @@ impl Inner {
             .map(|(_, f)| f.clone())
             .collect();
         let id = JsValue::from_str(&space.to_string());
+        let changed = js(&changed);
         for listener in listeners {
-            let _ = listener.call1(&JsValue::UNDEFINED, &id);
+            let _ = listener.call2(&JsValue::UNDEFINED, &id, &changed);
         }
+    }
+
+    /// Runs `read`, a read or a write, on the engine once it has the turn.
+    async fn read<T: Serialize>(
+        &self,
+        read: impl AsyncFnOnce(&mut Engine) -> Result<T, Failure>,
+    ) -> Result<JsValue, JsValue> {
+        let mut guard = self.engine.lock().await;
+        let engine = guard.as_mut().ok_or_else(closed)?;
+        Ok(js(&read(engine).await.map_err(rejected)?))
     }
 }
 
@@ -358,6 +464,19 @@ const SYNC_TYPES: &str = r#"
  * `openForPairing` a database that waits to be paired.
  */
 export type DatabaseKind = "account" | "paired" | "waiting";
+
+/**
+ * What `syncState()` resolves with (NXS-667), for the whole database: `sync` does not wait for
+ * the member's own changes, so a page reads `unconfirmed` to know they reached the relay.
+ */
+export interface SyncState {
+  /** The relay connection; `"paused"` before the first `sync`. */
+  connection: "connected" | "connecting" | "offline" | "paused" | "none" | "unknown";
+  /** This member's changes the relay has neither confirmed nor refused. */
+  unconfirmed: number;
+  /** The SDK's sync error by its code, or null. */
+  error: string | null;
+}
 
 /** What `sync` waits on after a turn a space is not caught up yet (NXS-509). */
 export interface SyncStatus {
@@ -398,10 +517,11 @@ export interface Board {
 }
 
 /** An epic, with its child tickets in the `next` order. */
-export interface Project {
-  id: string;
-  key: string;
-  title: string;
+/**
+ * An epic: its own ticket as a `TicketItem` shows it, ranked among the other items, with its
+ * child tickets. Its `state` is the epic's own, not one derived from its tickets.
+ */
+export interface Project extends TicketItem {
   tickets: TicketItem[];
 }
 
@@ -450,6 +570,18 @@ export interface TicketItem {
   dependents: Link[];
   /** Oldest first. */
   notes: Remark[];
+  /** The goals it serves, in the order of its references, a moved goal followed to where it went. */
+  goals: GoalLink[];
+}
+
+/** A goal a ticket serves; key and title null, status "unknown", for a goal the database does not hold. */
+export interface GoalLink {
+  key: string | null;
+  title: string | null;
+  status: GoalStatus | "unknown";
+  space: "repository" | "coordination";
+  /** The repository goal a moved goal came through, each part null where the database does not hold what names it; null for a goal that did not move. */
+  movedFrom: { repository: string | null; key: string | null } | null;
 }
 
 /** Who holds a ticket or wrote a note, by name; never a member id or an account fingerprint. */
@@ -459,6 +591,8 @@ export interface Person {
   name: string | null;
   /** The member's role, such as `coder`; `owner` for the owner's account. */
   role: string | null;
+  /** For a member: `device` for a person's device, `agent` (such as pm) or `subAgent` (a role session); null otherwise, and for a member no longer one of the space. With `role` and `name`, a page writes "pm (yr)" or "owner". */
+  memberKind: "device" | "agent" | "subAgent" | null;
 }
 
 /** An edge to another ticket: `dependsOn` blocks, `contributesTo` does not. */
@@ -482,8 +616,18 @@ export interface HeldSpace {
   spaceId: string;
   /** The relay URL the page last gave `sync`, without the token; null before a sync. */
   relayUrl: string | null;
-  /** The space's kind, as its marker names it; null when it is not known. */
-  kind: "repository" | "coordination" | "ad-hoc" | null;
+  /**
+   * The space's kind, as its marker names it; null when it is not known. Only "repository" is a
+   * project with tickets, and only "coordination" holds the owner's board. "factory" (RFC 0013)
+   * is the factory space beside a repository or coordination space, and "ad-hoc" a session's:
+   * neither is a project, so a page does not list them as projects.
+   */
+  kind: "repository" | "coordination" | "ad-hoc" | "factory" | null;
+  /**
+   * Whether it is the account's default coordination space, which holds the repositories in no
+   * group (RFC 0014, "The browser package"); false for every other space.
+   */
+  isDefault: boolean;
   /**
    * A repository space's name, as a coordination space the database holds records it; null for
    * every other space, and for a repository space no held coordination space names.
@@ -495,6 +639,350 @@ export interface HeldSpace {
   org: string | null;
   /** The repository's name, without ".git"; null without an origin. */
   repo: string | null;
+}
+
+/**
+ * What `onChange` names as changed in a space, its factory space's changes under it; `board` for
+ * a change of the owner's board, under the coordination space that holds it (RFC 0014);
+ * `requests` for a request opened, a status changed or a comment added, under the coordination
+ * space too (RFC 0009). It names the kind, not the request: the page reads again.
+ */
+export type Change = "tickets" | "goals" | "decisions" | "factory" | "proposals" | "board" | "requests";
+
+/** A proposal's status. */
+export type ProposalStatus = "open" | "accepted" | "declined" | "withdrawn";
+
+/** Where a change to a rule came from. */
+export type ChangeSource = "person" | "shipped-default" | "import";
+
+/** A part of a space's factory (RFC 0013, "The browser package"). */
+export interface FactoryPart {
+  /** As a proposal names it: "factory", "config", "genesis", "role:pm", … */
+  target: string;
+  kind: "text" | "genesis" | "role";
+  /** The role's name, for a role; null otherwise. */
+  name: string | null;
+  /** For a role: whether it is retired. Always false for a text. */
+  retired: boolean;
+  /** The version, as a change's `version`. */
+  version: string;
+  /** The text as Markdown, a role with its `prime` block as front matter. Left out by `factoryParts`. */
+  markdown?: string;
+  /** The newest change; null for a text no change record names. */
+  lastChange: { at: string; by: Person; why: string; source: ChangeSource } | null;
+  /** The keys of the open proposals for this part, oldest first. */
+  openProposals: string[];
+  /** The `nxs factory install` state, from the shipped hashes: a role no default ships is "team" or "retired"; null for GENESIS, which no install writes. */
+  installState: "current" | "older_default" | "team" | "retired" | null;
+}
+
+/** What `factoryInstall` answers: each shipped part, in bytewise order, with the state the install found it in. */
+export interface FactoryInstall {
+  parts: { part: string; state: "written" | "current" | "older_default" | "team" | "retired" }[];
+}
+
+/** One change of a part. */
+export interface FactoryChange {
+  target: string;
+  previous: string | null;
+  version: string;
+  /** The unified diff, as stored. */
+  diff: string;
+  why: string;
+  source: ChangeSource;
+  /** The proposal's key, the ticket's key; null when none. */
+  proposal: string | null;
+  ticket: string | null;
+  by: Person;
+  at: string;
+  /** true when `previous` is not the version before it in the chain. */
+  gap: boolean;
+}
+
+/** A proposal to change a part. */
+export interface FactoryProposal {
+  key: string;
+  target: string;
+  baseVersion: string | null;
+  /** Whether the target moved on since `baseVersion`, so accepting may conflict. */
+  stale: boolean;
+  why: string;
+  ticket: string | null;
+  status: ProposalStatus;
+  statusAt: string | null;
+  statusBy: Person | null;
+  statusComment: string | null;
+  createdAt: string;
+  createdBy: Person;
+  /** Left out by `factoryProposals`. */
+  markdown?: string;
+  diff?: string;
+}
+
+/** A goal's status. */
+export type GoalStatus = "proposed" | "focus" | "later" | "reached" | "dropped" | "moved";
+
+/**
+ * A goal of a space (RFC 0013, "The browser package", "Goals"), with its target date (RFC 0014).
+ * `goals` and `goal` read the space's own goals, of a repository space or a coordination space.
+ * A coordination goal names its `consumer` and its `contributors`. A goal moved to the
+ * coordination is `"moved"` with `movedTo`; the coordination goal names it in `movedFrom`.
+ */
+export interface Goal {
+  key: string;
+  title: string;
+  description: string | null;
+  reachedWhen: string | null;
+  /** The date it is to be reached by, `YYYY-MM-DD`; null for none (RFC 0014). */
+  targetDate: string | null;
+  status: GoalStatus;
+  /** Its place among the goals in focus, 1 first; null out of focus. */
+  position: number | null;
+  statusAt: string | null;
+  statusBy: Person | null;
+  statusComment: string | null;
+  owner: Person | null;
+  /** In a coordination space: the repository it serves, by name; null in a repository space and for a coordination goal added before goals named one. */
+  consumer: string | null;
+  /** In a coordination space: the contributing repositories, by name, in the order they were added. */
+  contributors: string[];
+  /** Where a moved goal went; null unless `moved`. Key and title null where the database does not hold it. */
+  movedTo: { key: string | null; title: string | null } | null;
+  /** Where it came from: the repository's name and the repository goal's key, each null where the database does not hold what names it; null unless moved here. */
+  movedFrom: { repository: string | null; key: string | null } | null;
+  conflict: boolean;
+}
+
+/** What `decisions` selects; the filters combine. */
+export interface DecisionsFilter {
+  /** Leave out the decisions another decision supersedes. */
+  current?: boolean;
+  /** Only the decisions about this ticket, goal or request, by its label as written. */
+  ticket?: string;
+  topic?: string;
+  /** Only the decisions made on or after this day, YYYY-MM-DD. */
+  since?: string;
+}
+
+/** Another decision, by object id and handle. */
+export interface DecisionLink {
+  id: string;
+  handle: string;
+}
+
+/** One line of the decisions' index, as `nxs decision list` prints it, with who decided and why. */
+export interface DecisionItem {
+  id: string;
+  handle: string;
+  date: string;
+  /** The ticket part as written: "no ticket", a list or a range. */
+  tickets: string;
+  title: string;
+  inForce: boolean;
+  /** null when it is not known. */
+  onMain: boolean | null;
+  supersededBy: DecisionLink[];
+  decidedBy: string;
+  why: string;
+}
+
+/** One decision in full, as `nxs decision show` prints it. */
+export interface Decision extends DecisionItem {
+  subjects: { label: string; kind: "ticket" | "goal" | "request"; space: string | null; object: string | null; status: "ok" | "notAccessible" | "missing" | null }[];
+  insteadOf: string;
+  topics: string[];
+  /** Markdown; empty when there is none. */
+  body: string;
+  supersedes: DecisionLink[];
+  pr: string | null;
+  author: Person;
+  edited: boolean | null;
+  deleted: boolean;
+}
+
+/** The filter of `board(spaceId, filter?)`, as the flags of `nxs needs-owner list`. */
+export interface BoardFilter {
+  /** Adds the held entries. */
+  held?: boolean;
+  /** Only the entries of the repository of this name. */
+  repository?: string;
+  /** Every entry of every state. */
+  all?: boolean;
+}
+
+/**
+ * An entry of the owner's board (RFC 0014, "The browser package"). `board`, `boardEntry` and
+ * `boardForTicket` read the board of a coordination space; any other space has none, and they
+ * answer `[]` and `null` there. A refused write rejects with a kebab-case `kind`, such as
+ * `board-transition-not-allowed`, and RFC 0014's code verbatim as `code`.
+ */
+export interface BoardEntry {
+  key: string;
+  kind: "pr" | "ticket" | "other";
+  /** The posting repository, by its record's name. */
+  repository: string;
+  pr: number | null;
+  /** The head pm handed over, and the first one checked; null until the first check. */
+  head: string | null;
+  firstHead: string | null;
+  /** head differs from firstHead: "new since posted". */
+  changed: boolean;
+  /** The ticket's key and priority (0 to 4), from the ticket or its snapshot. */
+  ticket: string | null;
+  ticketPriority: number | null;
+  /** Shown as plain text; never fetched. */
+  url: string | null;
+  /** Derived from the repository's origin and `pr`, or from `ticket`; null when none can be built. */
+  link: string | null;
+  /** Opens the entry in the relay's browser interface; null without one. */
+  entryLink: string | null;
+  summary: string;
+  goal: {
+    key: string;
+    title: string;
+    /** Its place among the goals in focus of its space; null when not in focus. */
+    position: number | null;
+    targetDate: string | null;
+    space: "coordination" | "repository";
+    /** Read from the goal itself, or from the entry's snapshot. */
+    source: "ref" | "snapshot";
+  } | null;
+  /** 0 to 4. */
+  priority: number;
+  state: "open" | "done" | "closed";
+  turn: "owner" | "pm" | null;
+  shown: boolean;
+  held: { reason: HeldReason; entries: string[] } | null;
+  code: boolean;
+  expedite: boolean;
+  waitingSince: string | null;
+  replies: number;
+  chat: string | null;
+  createdAt: string;
+  createdBy: Person;
+  stateAt: string | null;
+  stateBy: Person | null;
+  conflict: boolean;
+  /** Only from `boardEntry`. */
+  thread?: { kind: "reply" | "state"; body: string; side: "person" | "pm"; author: Person; at: string }[];
+  check?: { head: string; state: "open" | "closed" | "merged"; checks: "green" | "pending" | "failed"; mergeable: "clean" | "conflict" | "unknown"; at: string } | null;
+}
+
+export type HeldReason = "merged" | "not_checked" | "head_moved" | "checks_pending" | "checks_failed" | "conflict_base" | "conflicts_with" | "lane_busy";
+
+/**
+ * A repository record of a coordination space, as `nxs repository list` gives it; `repositories`
+ * answers `[]` for any other space.
+ */
+export interface Repository {
+  name: string;
+  /**
+   * The repository's space id, as `nxs repository list` gives it: names can repeat across
+   * coordination spaces, the id does not.
+   */
+  space: string;
+  left: boolean;
+  /** The ticket link, with `{ticket}` where the ticket's key goes; null without one. */
+  ticketLink: string | null;
+}
+
+/** A request's status (RFC 0009, "Status"). */
+export type RequestStatus = "open" | "accepted" | "declined" | "done";
+
+/**
+ * A move of a request's status (RFC 0009, "Status"): the receiving side (the request's `to`)
+ * accepts an open request, declines an open or accepted one, and marks an accepted one done; the
+ * requesting side (its `from`) reopens a declined or done one. `decline` and `reopen` need a
+ * reason.
+ */
+export type RequestTransition = "accept" | "decline" | "done" | "reopen";
+
+/** The filter of `requests(spaceId, repository, filter?)`, as the flags of `nxs request list`. */
+export interface RequestFilter {
+  /** Only the requests to the repository (`incoming`) or from it (`outgoing`); both by default. */
+  direction?: "incoming" | "outgoing";
+  /** The statuses to give; `open` and `accepted` by default. */
+  status?: RequestStatus[];
+  /** Every request of the space, not only the repository's. */
+  all?: boolean;
+}
+
+/**
+ * A request between two repositories of a group (RFC 0009), as the repository the call names
+ * sees it. `requests` and `request` read the requests of a coordination space; any other space
+ * has none, and they answer `[]` and `null` there. A refused write rejects with a kebab-case
+ * `kind`: `request-transition-not-allowed`, with `code: "request_transition_not_allowed"`, the
+ * request's `status`, the `transition` asked for and `bySide`, true when RFC 0009's table has the
+ * row but gives it to the other side; `not-found` for a request the space does not hold, and for
+ * any write on a space that is no coordination space; `invalid` for an empty reason or comment,
+ * and for a repository, filter or space id the package does not know; `conflict` when the
+ * repository has left the group. A refusal writes nothing.
+ */
+export interface Request {
+  id: string;
+  /** The readable id, such as `ka.7`; `request` and the writes take it or `id`. */
+  key: string;
+  title: string;
+  /** The repository that asks. */
+  from: Repository;
+  /** The repository asked, which decides. */
+  to: Repository;
+  /** As the repository the call names sees it: `incoming` when it is `to`, `outgoing` when it is `from`. */
+  direction: "incoming" | "outgoing" | "other";
+  status: RequestStatus;
+  /** Whether two members changed the status at once; null until NoCentralDB can tell. */
+  conflict: boolean | null;
+  goal: { id: string; title: string; inFocus: boolean } | null;
+  /** Who opened it, by tag, role and kind of member; never a member id. */
+  openedBy: Person;
+  /** RFC 3339 UTC. */
+  openedAt: string;
+  /** When the status last changed, RFC 3339 UTC. */
+  statusAt: string;
+  /** The thread entries of kind `comment`. */
+  comments: number;
+  /** What the repository the call names may take on it now, by RFC 0009's table and its side. */
+  transitions: RequestTransition[];
+}
+
+/** An entry of a request's thread; no entry is ever changed, so the thread is the request's history. */
+export interface ThreadEntry {
+  id: string;
+  /** A comment, or the record of a status change. */
+  kind: "comment" | "status";
+  /** For `kind: "status"`, the new status; null for a comment. */
+  status: RequestStatus | null;
+  /** Markdown: the comment, or the reason or comment the status change was written with. */
+  body: string;
+  author: Person;
+  /** RFC 3339 UTC. */
+  at: string;
+}
+
+/** A request with its body, thread and tickets, as `request` and the writes answer it. */
+export interface RequestDetail extends Request {
+  /** Markdown. */
+  body: string;
+  /** Oldest first; its `status` entries are the request's history. */
+  thread: ThreadEntry[];
+  /**
+   * The tickets of the repository the call names that name this request; null when the browser
+   * does not hold that repository's space.
+   */
+  tickets: RequestTicket[] | null;
+}
+
+/** A ticket of the repository's own for a request. */
+export interface RequestTicket {
+  /** The ticket's object id. */
+  id: string;
+  title: string;
+  /** `serves` in the repository asked, `waits` in the one that asks. */
+  relation: "serves" | "waits";
+  /** RFC 0002's derived "done"; null when it cannot tell. */
+  done: boolean | null;
+  /** Always null: a browser has no checkout to tell what is on main. */
+  onMain: null;
 }
 
 /** The options of `sync`. */
@@ -518,6 +1006,24 @@ export interface SyncOptions {
   onStatus?: (status: SyncStatus) => void;
 }
 "#;
+
+/// What `syncState()` resolves with (NXS-667).
+#[derive(Serialize)]
+struct SyncStateShown {
+    connection: &'static str,
+    unconfirmed: u64,
+    error: Option<String>,
+}
+
+impl From<nexus_flow_facade::SyncState> for SyncStateShown {
+    fn from(state: nexus_flow_facade::SyncState) -> Self {
+        SyncStateShown {
+            connection: state.connection,
+            unconfirmed: state.unconfirmed,
+            error: state.error,
+        }
+    }
+}
 
 /// A member database, in memory or on OPFS, open in this worker.
 #[wasm_bindgen]
@@ -621,6 +1127,22 @@ pub fn exists(name: String) -> Promise {
     })
 }
 
+/// The fingerprint of a scanned invitation (NXS-685), `{ fingerprint, words }`: the same text and
+/// the same 32 words as `engine.invitation()` gives on the device that shows the invitation, for
+/// the person to compare on both screens. For an invitation of a device waiting to be paired it is
+/// that device's own fingerprint, not the account's that `fingerprintWords()` gives. NoCentralDB
+/// computes it; it needs no open database. A text that is no invitation rejects with `invalid`.
+#[wasm_bindgen(
+    js_name = invitationFingerprint,
+    unchecked_return_type = "Promise<{ fingerprint: string; words: string[] }>"
+)]
+pub fn invitation_fingerprint_js(invitation: String) -> Promise {
+    future_to_promise(async move {
+        let read = invitation_fingerprint(&invitation).map_err(rejected)?;
+        Ok(js(&read))
+    })
+}
+
 fn field(options: &JsValue, name: &str) -> Result<JsValue, JsValue> {
     Reflect::get(options, &JsValue::from_str(name))
         .map_err(|_| rejected(other(&format!("the options need {name}"))))
@@ -651,24 +1173,136 @@ fn relay_of(options: &JsValue) -> Result<Relay, JsValue> {
     })
 }
 
+/// The filter of `decisions`, `None` when the page gave none; anything but such an object is
+/// `invalid`.
+fn filter_of(filter: &JsValue) -> Result<Option<DecisionsFilter>, JsValue> {
+    if filter.is_undefined() || filter.is_null() {
+        return Ok(None);
+    }
+    let invalid = || {
+        rejected(Failure {
+            kind: "invalid",
+            message: "the filter is { current?, ticket?, topic?, since? }".to_owned(),
+            code: None,
+        })
+    };
+    let text = JSON::stringify(filter)
+        .ok()
+        .and_then(|t| t.as_string())
+        .ok_or_else(invalid)?;
+    serde_json::from_str(&text).map(Some).map_err(|_| invalid())
+}
+
+/// The filter `board(spaceId, filter?)` was given; none gives the default.
+fn board_query(filter: Option<&js_sys::Object>) -> Result<BoardQuery, JsValue> {
+    let Some(filter) = filter else {
+        return Ok(BoardQuery::default());
+    };
+    let text = JSON::stringify(filter)
+        .ok()
+        .and_then(|t| t.as_string())
+        .ok_or_else(|| rejected(other("the filter is no object")))?;
+    serde_json::from_str(&text)
+        .map_err(|e| rejected(other(&format!("the filter is not a board filter: {e}"))))
+}
+
+/// The filter `requests` takes; one that is no request filter is `invalid`.
+fn request_query(filter: Option<&js_sys::Object>) -> Result<RequestQuery, JsValue> {
+    let Some(filter) = filter else {
+        return Ok(RequestQuery::default());
+    };
+    let invalid = |message: String| {
+        rejected(Failure {
+            kind: "invalid",
+            message,
+            code: None,
+        })
+    };
+    let text = JSON::stringify(filter)
+        .ok()
+        .and_then(|t| t.as_string())
+        .ok_or_else(|| invalid("the filter is no object".to_owned()))?;
+    serde_json::from_str(&text)
+        .map_err(|e| invalid(format!("the filter is not a request filter: {e}")))
+}
+
+impl BrowserEngine {
+    /// Runs `write` on the request `request` of the coordination space `space`, as the repository
+    /// named `repository`, on the person's device the browser is.
+    fn request_write(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        write: RequestWrite,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let detail = request_write(engine, space, &repository, &request, write)
+                .await
+                .map_err(|r| js(&r))?;
+            Ok(js(&detail))
+        })
+    }
+
+    /// Runs `write` on the entry `key` of the coordination space `space`, as a person's device.
+    fn write(&self, space: String, key: String, write: BoardWrite) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let relay = inner.relay();
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let entry = board_write(engine, space, &key, write, relay.as_deref())
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&entry))
+        })
+    }
+}
+
+/// The space id `text` names; a missing or malformed one is `invalid`, as a malformed filter is.
 fn space_id(text: Option<String>) -> Result<SpaceId, JsValue> {
-    text.and_then(|t| t.parse().ok())
-        .ok_or_else(|| rejected(other("spaceId is no space id")))
+    let text_of = |text: &Option<String>| match text {
+        Some(text) => format!("{text:?}"),
+        None => "the value".to_owned(),
+    };
+    text.clone().and_then(|t| t.parse().ok()).ok_or_else(|| {
+        rejected(Failure {
+            kind: "invalid",
+            message: format!(
+                "{} is no space id: give its 32 lowercase hex digits",
+                text_of(&text)
+            ),
+            code: None,
+        })
+    })
 }
 
 #[wasm_bindgen]
 impl BrowserEngine {
-    /// `{ invitation, fingerprint }`, for `nxs member add <invitation> --role app --fingerprint
-    /// <fingerprint>` on the person's device.
+    /// `{ invitation, fingerprint, words }`, for `nxs member add <invitation> --role app
+    /// --fingerprint <fingerprint>` on the person's device; `words` is the same fingerprint as its
+    /// 32 words, which `invitationFingerprint` gives on the device that scans the invitation
+    /// (NXS-685). For a database waiting to be paired it is its own fingerprint, over its member,
+    /// not the account's that `fingerprintWords()` gives once it is paired.
+    #[wasm_bindgen(
+        unchecked_return_type = "{ invitation: string; fingerprint: string; words: string[] }"
+    )]
     pub fn invitation(&self) -> JsValue {
         #[derive(Serialize)]
         struct Shown<'a> {
             invitation: &'a str,
             fingerprint: &'a str,
+            words: &'a [String],
         }
         js(&Shown {
             invitation: &self.inner.invited.invitation,
             fingerprint: &self.inner.invited.fingerprint,
+            words: &self.inner.invited.words,
         })
     }
 
@@ -676,7 +1310,8 @@ impl BrowserEngine {
     /// of the space `spaceId`, resolved once its membership arrived and it is caught up, or,
     /// without `spaceId`, of every space the database holds, resolved once each is caught up.
     /// `onStatus(status)`, when given, is called after each turn a space is not caught up yet,
-    /// with what the sync waits on.
+    /// with what the sync waits on. It does not wait for the member's own changes to reach the
+    /// relay: `syncState()` counts them as `unconfirmed`.
     pub fn sync(
         &self,
         #[wasm_bindgen(unchecked_param_type = "SyncOptions")] options: JsValue,
@@ -701,9 +1336,41 @@ impl BrowserEngine {
         })
     }
 
-    /// The tickets of the space `spaceId`, any space the database holds: `{ projects: [{ id,
-    /// key, title, tickets }], unassigned }`, each ticket a `TicketItem` with the fields
-    /// manufakt.io's board shows; empty while the database holds none of the space. The projects, each project's tickets and the
+    /// Drops the relay connection, or the attempt in progress, and connects at once (NXS-667),
+    /// for a page whose tab became visible again or was restored, or whose network returned: a
+    /// connection that died without a close goes unnoticed for a while otherwise. The database
+    /// stays open, and a running `sync` keeps waiting on the new connection; a `sync` that holds
+    /// the engine for a turn finishes its turn first. Before the first `sync` it connects nothing,
+    /// since the first `sync` connects. Calls at once reconnect one after another. A closed engine
+    /// rejects.
+    pub fn reconnect(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            engine.reconnect().await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// `{ connection, unconfirmed, error }` of the whole database (NXS-667): the relay
+    /// connection, the member's own changes the relay has not confirmed, and the SDK's sync error.
+    /// `sync` does not wait for the member's own changes: `unconfirmed` says whether they reached
+    /// the relay. A closed engine rejects.
+    #[wasm_bindgen(js_name = syncState, unchecked_return_type = "Promise<SyncState>")]
+    pub fn sync_state(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let guard = inner.engine.lock().await;
+            let engine = guard.as_ref().ok_or_else(closed)?;
+            Ok(js(&SyncStateShown::from(engine.sync_state())))
+        })
+    }
+
+    /// The tickets of the space `spaceId`, any space the database holds: `{ projects: [{ ...epic,
+    /// tickets }], unassigned }`, each ticket, and each project's epic, a `TicketItem` with the
+    /// fields manufakt.io's board shows; empty while the database holds none of the space. The
+    /// projects, each project's tickets and the
     /// unassigned ones are in the `next` order, as `nxs ticket list --sort rank` gives it (status,
     /// claimed work first; the goal in focus; priority, an unset one after P4; type; due date;
     /// key), and each ticket's `rank` is its position in that order across the space, 0 first.
@@ -727,10 +1394,243 @@ impl BrowserEngine {
         future_to_promise(async move { Ok(js(&inner.spaces().await?)) })
     }
 
-    /// Calls `listener(spaceId)` after each sync, once per space whose board it changed; returns
-    /// the function that unsubscribes it.
+    /// The owner's board of the coordination space `spaceId` (NXS-651; RFC 0014, "The browser
+    /// package"): the entries `filter` names, `{ held?, repository?, all? }` as the flags of
+    /// `nxs needs-owner list`, by default the open entries with the owner's turn, in the board's
+    /// order; none for a space that is no coordination space.
+    #[wasm_bindgen(unchecked_return_type = "Promise<BoardEntry[]>")]
+    pub fn board(
+        &self,
+        space: String,
+        #[wasm_bindgen(unchecked_optional_param_type = "BoardFilter")] filter: Option<
+            js_sys::Object,
+        >,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let filter = board_query(filter.as_ref())?;
+            let relay = inner.relay();
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let entries = board_of(engine, space, &filter, relay.as_deref())
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&entries))
+        })
+    }
+
+    /// The entry `key` of the board of `spaceId`, with its thread and its check, or `null`.
+    #[wasm_bindgen(js_name = boardEntry, unchecked_return_type = "Promise<BoardEntry | null>")]
+    pub fn board_entry(&self, space: String, key: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let relay = inner.relay();
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let entry = board_entry_of(engine, space, &key, relay.as_deref())
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&entry))
+        })
+    }
+
+    /// The open entries of the board of `spaceId` that name the ticket `ticket` of the
+    /// repository named `repository`, in the board's order, for a ticket card.
+    #[wasm_bindgen(js_name = boardForTicket, unchecked_return_type = "Promise<BoardEntry[]>")]
+    pub fn board_for_ticket(&self, space: String, repository: String, ticket: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let relay = inner.relay();
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let entries =
+                board_for_ticket_of(engine, space, &repository, &ticket, relay.as_deref())
+                    .await
+                    .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&entries))
+        })
+    }
+
+    /// Marks the open entry `key` done, with `comment` in its thread.
+    #[wasm_bindgen(js_name = boardDone, unchecked_return_type = "Promise<BoardEntry>")]
+    pub fn board_done(&self, space: String, key: String, comment: Option<String>) -> Promise {
+        self.write(space, key, BoardWrite::Done { comment })
+    }
+
+    /// Replies `body` to the entry `key`, which gives the turn to pm.
+    #[wasm_bindgen(js_name = boardReply, unchecked_return_type = "Promise<BoardEntry>")]
+    pub fn board_reply(&self, space: String, key: String, body: String) -> Promise {
+        self.write(space, key, BoardWrite::Reply { body })
+    }
+
+    /// Gives the entry `key` the priority `priority`, 0 to 4, for `reason`.
+    #[wasm_bindgen(js_name = boardPriority, unchecked_return_type = "Promise<BoardEntry>")]
+    pub fn board_priority(
+        &self,
+        space: String,
+        key: String,
+        priority: f64,
+        reason: Option<String>,
+    ) -> Promise {
+        if priority.fract() != 0.0 || !(0.0..=4.0).contains(&priority) {
+            let refused = rejected(board_refusal(
+                "priority_invalid",
+                format!("{priority} is not a priority: give 0 to 4"),
+            ));
+            return Promise::reject(&refused);
+        }
+        let priority = priority as i64;
+        self.write(space, key, BoardWrite::Priority { priority, reason })
+    }
+
+    /// Opens the done entry `key` again, for `reason`.
+    #[wasm_bindgen(js_name = boardReopen, unchecked_return_type = "Promise<BoardEntry>")]
+    pub fn board_reopen(&self, space: String, key: String, reason: String) -> Promise {
+        self.write(space, key, BoardWrite::Reopen { reason })
+    }
+
+    /// Closes the open entry `key`, for `reason`.
+    #[wasm_bindgen(js_name = boardClose, unchecked_return_type = "Promise<BoardEntry>")]
+    pub fn board_close(&self, space: String, key: String, reason: String) -> Promise {
+        self.write(space, key, BoardWrite::Close { reason })
+    }
+
+    /// The requests of the coordination space `spaceId` as the repository named `repository`
+    /// sees it (NXS-676; RFC 0009): `filter`, `{ direction?, status?, all? }` as the flags of
+    /// `nxs request list`, by default the repository's requests both ways that are `open` or
+    /// `accepted`, those that serve a goal in focus first, then the oldest; none for a space that
+    /// is no coordination space.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Request[]>")]
+    pub fn requests(
+        &self,
+        space: String,
+        repository: String,
+        #[wasm_bindgen(unchecked_optional_param_type = "RequestFilter")] filter: Option<
+            js_sys::Object,
+        >,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let filter = request_query(filter.as_ref())?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let listed = requests_of(engine, space, &repository, &filter)
+                .await
+                .map_err(|r| js(&r))?;
+            Ok(js(&listed))
+        })
+    }
+
+    /// The request `request`, by key or object id, of the coordination space `spaceId`, with its
+    /// body, thread and tickets, as the repository named `repository` sees it; `null` for one the
+    /// space does not hold and for a space that is no coordination space.
+    #[wasm_bindgen(unchecked_return_type = "Promise<RequestDetail | null>")]
+    pub fn request(&self, space: String, repository: String, request: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let shown = request_of(engine, space, &repository, &request)
+                .await
+                .map_err(|r| js(&r))?;
+            Ok(js(&shown))
+        })
+    }
+
+    /// Accepts the open request `request` as the repository named `repository`, which it is
+    /// addressed to, with `comment` in its thread.
+    #[wasm_bindgen(js_name = requestAccept, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_accept(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        comment: Option<String>,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Accept { comment })
+    }
+
+    /// Declines the open or accepted request `request` as the repository named `repository`,
+    /// which it is addressed to; `reason` is required.
+    #[wasm_bindgen(js_name = requestDecline, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_decline(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        reason: String,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Decline { reason })
+    }
+
+    /// Marks the accepted request `request` done as the repository named `repository`, which it
+    /// is addressed to, with `comment` in its thread.
+    #[wasm_bindgen(js_name = requestDone, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_done(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        comment: Option<String>,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Done { comment })
+    }
+
+    /// Opens the declined or done request `request` again as the repository named `repository`,
+    /// which asked it; `reason` is required.
+    #[wasm_bindgen(js_name = requestReopen, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_reopen(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        reason: String,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Reopen { reason })
+    }
+
+    /// Writes the comment `body` into the thread of the request `request`, as the repository
+    /// named `repository`.
+    #[wasm_bindgen(js_name = requestComment, unchecked_return_type = "Promise<RequestDetail>")]
+    pub fn request_comment(
+        &self,
+        space: String,
+        repository: String,
+        request: String,
+        body: String,
+    ) -> Promise {
+        self.request_write(space, repository, request, RequestWrite::Comment { body })
+    }
+
+    /// The repository records of the coordination space `spaceId`, each `{ name, space, left,
+    /// ticketLink }`, as `nxs repository list`; none for a space that is no coordination space.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Repository[]>")]
+    pub fn repositories(&self, space: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let mut guard = inner.engine.lock().await;
+            let engine = guard.as_mut().ok_or_else(closed)?;
+            let listed = repositories_of(engine, space)
+                .await
+                .map_err(|e| rejected(failure(&e)))?;
+            Ok(js(&listed))
+        })
+    }
+
+    /// Calls `listener(spaceId, changed)` after each sync, once per space whose data it changed,
+    /// `changed` naming what did; returns the function that unsubscribes it.
     #[wasm_bindgen(js_name = onChange)]
-    pub fn on_change(&self, listener: Function) -> Function {
+    pub fn on_change(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "(spaceId: string, changed: Change[]) => void")]
+        listener: Function,
+    ) -> Function {
         let id = self.inner.next_listener.get();
         self.inner.next_listener.set(id.wrapping_add(1));
         self.inner.listeners.borrow_mut().push((id, listener));
@@ -741,6 +1641,197 @@ impl BrowserEngine {
             }
         });
         unsubscribe.into_js_value().unchecked_into()
+    }
+
+    /// Every part of the space's factory space, without its text (RFC 0013, "The browser
+    /// package"); empty while the database holds no factory space for it.
+    #[wasm_bindgen(js_name = factoryParts, unchecked_return_type = "Promise<FactoryPart[]>")]
+    pub fn factory_parts(&self, space: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_parts(e, space).await)
+                .await
+        })
+    }
+
+    /// The part `target` with its text, as it stands or at the version `at`; `null` when the
+    /// space holds no such part, or no change reaches `at`.
+    #[wasm_bindgen(js_name = factoryPart, unchecked_return_type = "Promise<FactoryPart | null>")]
+    pub fn factory_part(&self, space: String, target: String, at: Option<String>) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| {
+                    factory_part(e, space, &target, at.as_deref()).await
+                })
+                .await
+        })
+    }
+
+    /// The changes of the part `target`, newest first.
+    #[wasm_bindgen(js_name = factoryHistory, unchecked_return_type = "Promise<FactoryChange[]>")]
+    pub fn factory_history(&self, space: String, target: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_history(e, space, &target).await)
+                .await
+        })
+    }
+
+    /// The proposals of the space, in the status `status`, newest first, without text and diff.
+    #[wasm_bindgen(
+        js_name = factoryProposals,
+        unchecked_return_type = "Promise<FactoryProposal[]>"
+    )]
+    pub fn factory_proposals(
+        &self,
+        space: String,
+        #[wasm_bindgen(unchecked_optional_param_type = "ProposalStatus")] status: Option<String>,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| {
+                    factory_proposals(e, space, status.as_deref()).await
+                })
+                .await
+        })
+    }
+
+    /// The proposal `key` with its text and its diff against the text as it stands; `null` when
+    /// the space holds none.
+    #[wasm_bindgen(
+        js_name = factoryProposal,
+        unchecked_return_type = "Promise<FactoryProposal | null>"
+    )]
+    pub fn factory_proposal(&self, space: String, key: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_proposal(e, space, &key).await)
+                .await
+        })
+    }
+
+    /// Accepts the open proposal `key`, merging it into its part on this person's device (RFC
+    /// 0013, "The browser package", **Writes.**); answers the accepted proposal. Rejects with
+    /// `conflict`, naming the blocks, when the merge collides, and changes nothing.
+    #[wasm_bindgen(js_name = factoryAccept, unchecked_return_type = "Promise<FactoryProposal>")]
+    pub fn factory_accept(&self, space: String, key: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_accept(e, space, &key).await)
+                .await
+        })
+    }
+
+    /// Declines the open proposal `key` with the reason `why`; answers the declined proposal.
+    #[wasm_bindgen(js_name = factoryDecline, unchecked_return_type = "Promise<FactoryProposal>")]
+    pub fn factory_decline(&self, space: String, key: String, why: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_decline(e, space, &key, &why).await)
+                .await
+        })
+    }
+
+    /// Writes `markdown`, the whole new text, into the part `target` with the reason `why`, as
+    /// anchored edits with its change record; answers the part with its new text.
+    #[wasm_bindgen(js_name = factoryEdit, unchecked_return_type = "Promise<FactoryPart>")]
+    pub fn factory_edit(
+        &self,
+        space: String,
+        target: String,
+        markdown: String,
+        why: String,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| {
+                    factory_edit(e, space, &target, &markdown, &why).await
+                })
+                .await
+        })
+    }
+
+    /// Installs the shipped defaults into the space's factory space, as `nxs factory install`
+    /// without `--update` does; answers each shipped part with its state.
+    #[wasm_bindgen(js_name = factoryInstall, unchecked_return_type = "Promise<FactoryInstall>")]
+    pub fn factory_install(&self, space: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_install(e, space).await)
+                .await
+        })
+    }
+
+    /// The goals of the space, in focus first (RFC 0013, "The browser package"); empty for a
+    /// space that holds none.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Goal[]>")]
+    pub fn goals(&self, space: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| goals(e, space).await)
+                .await
+        })
+    }
+
+    /// The goal `key`, by key or object id; `null` when the space holds none.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Goal | null>")]
+    pub fn goal(&self, space: String, key: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| goal(e, space, &key).await)
+                .await
+        })
+    }
+
+    /// The index lines of the space's decisions `filter` selects, oldest first.
+    #[wasm_bindgen(unchecked_return_type = "Promise<DecisionItem[]>")]
+    pub fn decisions(
+        &self,
+        space: String,
+        #[wasm_bindgen(unchecked_optional_param_type = "DecisionsFilter")] filter: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            let filter = filter_of(&filter)?;
+            inner
+                .read(async move |e: &mut Engine| decisions(e, space, filter).await)
+                .await
+        })
+    }
+
+    /// The decision `handle`, by handle or object id, in full; `null` when the space holds none.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Decision | null>")]
+    pub fn decision(&self, space: String, handle: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| decision(e, space, &handle).await)
+                .await
+        })
     }
 
     /// Closes the database. One in memory takes its keys and data with it; a persistent one keeps

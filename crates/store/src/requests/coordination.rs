@@ -1,15 +1,19 @@
 //! Creating, joining and leaving the coordination space from a checkout (RFC 0009, "Creating
 //! it", "Repositories in the space"): each checks the file's edit and the name first, writes the
-//! repository record, then `nexus-flow.toml`. A create also writes the creating device's own
-//! `spaceMember` record in the new space, with role `owner`, before the repository record.
+//! repository record and the repository space's `spaceCoordination` record (RFC 0013), then
+//! `nexus-flow.toml`. A create also writes the creating device's own
+//! `spaceMember` record in the new space, with role `owner`, and creates the coordination's
+//! factory space (RFC 0013), before the repository record.
 
 use crate::config::Config;
 use crate::coordination::{plan_join, plan_leave, JoinError};
+use crate::factory;
 use crate::id::SpaceId;
 use crate::members;
 use crate::open::InitError;
 use crate::opened::Opened;
 use crate::repo_root::RepoRoot;
+use crate::space_coordination;
 use crate::space_kind::SpaceKind;
 use crate::space_marker;
 
@@ -49,6 +53,7 @@ pub async fn create(
         Some(text) => name::check(text)?,
         None => name::from_origin(root.path())?,
     };
+    opened.writable()?;
     let space = SpaceId(
         space_marker::create(opened.db(), SpaceKind::Coordination)
             .await?
@@ -67,7 +72,15 @@ pub async fn create(
         .map_err(|e| CoordinationError::Database {
             message: e.to_string(),
         })?;
+    // The coordination's factory space, on this device, right after the space (RFC 0013, "The
+    // factory space", **Creating it.**).
+    factory::space::create(opened, &space)
+        .await
+        .map_err(|e| CoordinationError::Database {
+            message: e.to_string(),
+        })?;
     repositories::upsert(opened, &space, &[], &own, &name).await?;
+    space_coordination::write_joined(opened, &space).await?;
     if let Some(edit) = plan_join(&root, space)? {
         edit.apply()?;
     }
@@ -78,6 +91,7 @@ pub async fn create(
             name,
             space: own,
             left: false,
+            ticket_link: None,
         }),
     })
 }
@@ -108,6 +122,7 @@ pub async fn join(
         .filter(|r| r.repository.space == own)
         .collect();
     let kept = mine.first().map(|r| r.repository.name.clone());
+    let ticket_link = mine.first().and_then(|r| r.repository.ticket_link.clone());
     let name = match (given, &kept) {
         (Some(given), _) => given,
         (None, Some(kept)) => kept.clone(),
@@ -124,6 +139,10 @@ pub async fn join(
         }
     }
     let mut written = repositories::upsert(opened, &space, &mine, &own, &name).await?;
+    if space_coordination::read(opened).await? != Some(space) {
+        space_coordination::write_joined(opened, &space).await?;
+        written = true;
+    }
     if let Some(edit) = edit {
         edit.apply()?;
         written = true;
@@ -135,6 +154,7 @@ pub async fn join(
             name,
             space: own,
             left: false,
+            ticket_link,
         }),
     })
 }
@@ -158,6 +178,7 @@ pub async fn leave(opened: &mut Opened) -> Result<Coordination, CoordinationErro
         .filter(|r| r.repository.space == own)
         .collect();
     repositories::set_left(opened, &space, &mine).await?;
+    space_coordination::write_left(opened, &space).await?;
     edit.apply()?;
     opened.close(&space);
     Ok(Coordination {

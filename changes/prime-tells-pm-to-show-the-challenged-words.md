@@ -1,7 +1,7 @@
 ---
 type: fix
 tickets: [NXS-649]
-introduced: 0.703.0-alpha.13
+introduced: 0.703.0-beta.2
 facade: none
 ---
 `nxs prime` now tells a pm session to show the two words of a pairing challenge to the person at once, without being asked.

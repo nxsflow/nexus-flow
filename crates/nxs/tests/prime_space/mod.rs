@@ -27,7 +27,20 @@ pub struct Space {
 }
 
 impl Space {
+    /// A repository whose factory space holds no text, as a space created before the factory
+    /// spaces gets at its first sync: `nxs init`'s shipped defaults are not installed, so every
+    /// member reads the files, and the working tree holds only the role files written here.
     pub fn new(test: &str) -> Space {
+        Space::created(test, false)
+    }
+
+    /// [`Space::new`] through `nxs init`, which installs the shipped defaults into the factory
+    /// space and writes the factory's files.
+    pub fn initialised(test: &str) -> Space {
+        Space::created(test, true)
+    }
+
+    fn created(test: &str, defaults: bool) -> Space {
         let base = scratch(test);
         let repo = base.join("repo");
         let device = |args: &[&str]| {
@@ -35,7 +48,24 @@ impl Space {
             assert_eq!(out.code, 0, "device nxs {args:?}: {}", stdout(&out));
             json(&out)
         };
-        let init = device(&["init"]);
+        let space_id = if defaults {
+            device(&["init"])["space"].as_str().unwrap().to_owned()
+        } else {
+            let setup = options(&base.join("data"));
+            block_on(nexus_flow_facade::testing::factory::init_without_defaults(
+                &repo,
+                &setup.data,
+                setup.keys,
+            ));
+            let config = fs::read_to_string(repo.join("nexus-flow.toml")).unwrap();
+            let line = config
+                .lines()
+                .find(|l| l.starts_with("repository = "))
+                .expect("the repository space in nexus-flow.toml");
+            line.trim_start_matches("repository = ")
+                .trim_matches('"')
+                .to_owned()
+        };
         fs::create_dir_all(repo.join("factory/roles")).unwrap();
         fs::write(repo.join("factory/roles/pm.md"), "# Role: pm\n").unwrap();
         fs::write(repo.join("factory/roles/coder.md"), "# Role: coder\n").unwrap();
@@ -69,7 +99,7 @@ impl Space {
         ]);
 
         let mut space = Space {
-            space: init["space"].as_str().unwrap().to_owned(),
+            space: space_id,
             ticket_id: ticket["id"].as_str().unwrap().to_owned(),
             ticket_key: ticket["key"].as_str().unwrap().to_owned(),
             base: base.clone(),
@@ -221,6 +251,22 @@ impl Drop for Space {
     }
 }
 
+/// A Markdown prime without its FACTORY, CONFIG, GENESIS and goals parts: for the tests of the
+/// other parts. Each text part here is one line, since the working tree holds none of the files.
+pub fn without_texts(md: &str) -> String {
+    let mut kept = String::new();
+    let mut skipping = false;
+    for line in md.split_inclusive('\n') {
+        if let Some(heading) = line.strip_prefix("# ") {
+            skipping = ["Factory\n", "Config\n", "Genesis\n", "Goals\n"].contains(&heading);
+        }
+        if !skipping {
+            kept.push_str(line);
+        }
+    }
+    kept
+}
+
 /// A Markdown prime from its first heading after "Using nxs".
 pub fn without_usage(md: &str) -> &str {
     assert!(md.starts_with("# Using nxs\n"), "{md}");
@@ -235,8 +281,10 @@ pub fn usage_part(text: &str) -> &str {
     &text[..end]
 }
 
-/// The text after `"decisions":` in a line of JSON: what follows the role block's keys.
+/// The decisions in a line of JSON: from `"decisions":` to the `budget` after them, whose `used`
+/// differs with what else the prime holds.
 pub fn decisions_part(text: &str) -> &str {
     let at = text.find("\"decisions\":").expect("a decisions key");
-    &text[at..]
+    let end = text.find(",\"budget\":").expect("a budget key");
+    &text[at..end]
 }

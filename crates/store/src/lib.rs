@@ -5,12 +5,16 @@
 
 use nocentraldb as _;
 
+pub mod board;
 pub mod challenge;
 mod clock;
 pub mod config;
 pub mod coordination;
+pub mod coordination_default;
 pub mod coordination_keys;
 pub mod data_dir;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod database_lock;
 pub mod decisions;
 mod derived;
 pub mod device;
@@ -19,6 +23,7 @@ pub mod device_join;
 pub mod factory;
 pub mod genesis_text;
 mod git;
+pub mod goal_move_guard;
 pub mod goals;
 pub mod id;
 mod member_delete;
@@ -32,10 +37,12 @@ pub mod memory_repository;
 pub mod memory_spaces;
 pub mod migration;
 pub mod model;
+mod not_added;
 mod open;
 pub mod opened;
 pub mod origin;
 pub mod pairing_catch_up;
+pub mod pairing_confirmed;
 pub mod pairing_requests;
 mod read;
 pub mod repo_root;
@@ -43,6 +50,7 @@ pub mod requests;
 pub mod session;
 pub mod session_space;
 pub mod space;
+pub mod space_coordination;
 pub mod space_find;
 pub mod space_kind;
 pub mod space_marker;

@@ -1,7 +1,9 @@
-//! `nxs space create-coordination [--name]`, `join-coordination <space id> [--name]` and
+//! `nxs space create-coordination [--name]`, `join-coordination <space id> | --default [--name]` and
 //! `leave-coordination` (RFC 0001, "Creating and finding a space"; RFC 0009, "Creating it",
 //! "Repositories in the space"), through the seam's `Engine::coordination_create`,
-//! `coordination_join` and `coordination_leave`.
+//! `coordination_join`, `coordination_join_default` and `coordination_leave`. `--default` joins the
+//! account's default coordination (RFC 0014, "Where the board lives"), created when the device
+//! holds none; a person's device only, refused otherwise with `default_needs_a_person`.
 //!
 //! Each prints `coordination`, the space created, joined or left; `written`, whether the run
 //! wrote anything, the repository record or `nexus-flow.toml`; and `repository`, the checkout's
@@ -26,8 +28,9 @@ pub enum SpaceCommand {
     /// Create a coordination space for a group of repositories, with this repository's record.
     #[command(name = "create-coordination")]
     Create(NameArgs),
-    /// Join a coordination space this device holds: write this repository's record, and name the
-    /// space in nexus-flow.toml.
+    /// Join a coordination space this device holds, or with --default the account's default
+    /// coordination, created when this device holds none: write this repository's record, and
+    /// name the space in nexus-flow.toml.
     #[command(name = "join-coordination")]
     Join(JoinArgs),
     /// Leave the coordination space: mark this repository's record as left, and take the space
@@ -49,7 +52,13 @@ pub struct NameArgs {
 #[derive(Debug, Args)]
 pub struct JoinArgs {
     /// The coordination space's id, 32 lowercase hex digits.
-    space: SpaceId,
+    #[arg(required_unless_present = "default", conflicts_with = "default")]
+    space: Option<SpaceId>,
+    /// Join the account's default coordination, the one for repositories in no group, and create
+    /// it when this device holds none; a person's device only. Sync first, so a default another
+    /// device created is found.
+    #[arg(long)]
+    default: bool,
     /// The repository's short name in the group; by default the name its record has, else the
     /// last path segment of the git remote origin, without .git.
     #[arg(long)]
@@ -87,7 +96,10 @@ pub fn run(
         ),
         SpaceCommand::Join(args) => (
             Verb::Join,
-            block_on(engine.coordination_join(args.space, args.name.as_deref()))?,
+            match args.space {
+                Some(space) => block_on(engine.coordination_join(space, args.name.as_deref()))?,
+                None => block_on(engine.coordination_join_default(args.name.as_deref()))?,
+            },
         ),
         SpaceCommand::Leave => (Verb::Leave, block_on(engine.coordination_leave())?),
     };

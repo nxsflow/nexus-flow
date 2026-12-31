@@ -9,7 +9,7 @@
 //! Each ticket carries its `focus` and `focus_goal` ([`focus`]); `focus` keeps the tickets in
 //! focus, in the order of their goals, and `goal` the tickets that serve one goal, read through
 //! `byTarget` (RFC 0005, "Ranking"). A query with `details` also gives each ticket the fields a
-//! board shows from `show`, read as `show` reads them; its `dependents` come from the other
+//! board shows from `show`, its references out of the space among them, read as `show` reads them; its `dependents` come from the other
 //! tickets' dependencies, so it reads every ticket however the filters narrow the list (NXS-526).
 //!
 //! `list` filtered by status or type reads only the unarchived tickets of that status and type,
@@ -32,6 +32,7 @@ use super::lanes::{self, Lane, Row};
 use super::notes;
 use super::pages::{self, Cut};
 use super::reading::Reading;
+use super::refs;
 use super::show::{linked_keys, BY_UPDATED_AT};
 use super::summary::{by_key, links, strings, summary, text};
 use super::time;
@@ -117,7 +118,12 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
     let serving = match &query.goal {
         Some(text) => {
             let goal = goals::named(opened, text).await?;
-            Some(focus::serves(opened, &space, goal).await?)
+            let mut serving = focus::serves(opened, &space, goal).await?;
+            // A reader follows `movedTo`: what served the goal it came from serves it (RFC 0013).
+            if let Some(from) = goals::came_from(opened, goal).await? {
+                serving.extend(focus::serves(opened, &space, from).await?);
+            }
+            Some(serving)
         }
         None => None,
     };
@@ -137,6 +143,7 @@ pub async fn list(opened: &Opened, query: TicketQuery) -> Result<NextPage, Ticke
             ticket.deps = read.deps;
             ticket.contributes_to = linked_keys(opened, &space, object, "contributesTo").await?;
             ticket.notes = notes::list(opened, &space, object.id()).await?;
+            ticket.references = refs::list(opened, &space, object.id()).await?;
         }
         if let Some((focus, goal)) = focuses.as_mut().and_then(|f| f.remove(&object.id())) {
             read.ticket.derived.focus = Some(focus);

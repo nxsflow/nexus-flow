@@ -103,7 +103,9 @@ fn kind(out: &nxs::Outcome) -> String {
 fn add_prints_a_free_tag_and_list_prints_tag_and_tag_shared() {
     let repo = Repo::new("member-tag-add");
 
-    let added = repo.ok(&["member", "add", &repo.agent("a"), "--role", "coder"]);
+    let mut added = repo.ok(&["member", "add", &repo.agent("a"), "--role", "coder"]);
+    // The copies of the rules pm wrote into the session's space are add's own (RFC 0013).
+    added.as_object_mut().unwrap().remove("copies");
 
     let tag = added["tag"].as_str().expect("a tag");
     assert_eq!(tag.len(), 2, "{added}");

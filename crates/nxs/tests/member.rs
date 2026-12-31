@@ -85,7 +85,7 @@ fn adding_prints_the_member_with_its_record_and_list_shows_both() {
     let out = repo.nxs(&["member", "add", &invitation, "--role", "pm"]);
 
     assert_eq!(out.code, 0, "{}", stdout(&out));
-    let added = json(&out);
+    let added = copied(json(&out));
     assert_eq!(added["kind"], "agent");
     assert_eq!(added["role"], "pm");
     assert_eq!(added["ticket"], Value::Null);
@@ -124,7 +124,13 @@ fn every_command_prints_what_its_engine_counterpart_returns() {
     let repo = Repo::new("member-parity");
     let invitation = repo.agent("pm");
 
-    let added = json(&repo.nxs(&["member", "add", &invitation, "--role", "pm"]));
+    let added = copied(json(&repo.nxs(&[
+        "member",
+        "add",
+        &invitation,
+        "--role",
+        "pm",
+    ])));
     let listed = json(&repo.nxs(&["member", "list"]));
     let engine = repo.engine_members();
     let member = added["member"].as_str().unwrap().to_owned();
@@ -144,7 +150,13 @@ fn every_command_prints_what_its_engine_counterpart_returns() {
 fn a_removed_member_is_no_longer_listed() {
     let repo = Repo::new("member-remove");
     let invitation = repo.agent("coder");
-    let added = json(&repo.nxs(&["member", "add", &invitation, "--role", "coder"]));
+    let added = copied(json(&repo.nxs(&[
+        "member",
+        "add",
+        &invitation,
+        "--role",
+        "coder",
+    ])));
 
     let out = repo.nxs(&["member", "remove", added["member"].as_str().unwrap()]);
 
@@ -152,6 +164,16 @@ fn a_removed_member_is_no_longer_listed() {
     assert_eq!(json(&out), added);
     let list = json(&repo.nxs(&["member", "list"]));
     assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+}
+
+/// What `nxs member add` printed, without the copies of the rules it wrote into the session's
+/// space (RFC 0013), which only `add` prints: `nxs init` and `nxs factory install` leave the
+/// checkout's `factory/` and the factory space with the same texts, so it writes them.
+fn copied(mut added: Value) -> Value {
+    let copies = added.as_object_mut().unwrap().remove("copies");
+    let written = copies.as_ref().and_then(|c| c["written"].as_array());
+    assert!(written.is_some_and(|w| !w.is_empty()), "{copies:?}");
+    added
 }
 
 /// The error object's kind.
@@ -195,7 +217,7 @@ fn each_refusal_has_its_error_kind() {
 
     let cases = [
         (
-            vec!["member", "add", &invitation, "--role", "pm"],
+            vec!["member", "add", &invitation, "--role", "developer"],
             "conflict",
         ),
         (vec!["member", "add", "nope", "--role", "pm"], "validation"),

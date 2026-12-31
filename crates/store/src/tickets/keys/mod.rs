@@ -10,7 +10,7 @@ use nocentraldb::ObjectId;
 use crate::members::tags::Tag;
 
 mod error;
-mod mint;
+pub(crate) mod mint;
 mod resolve;
 
 pub use error::KeyError;

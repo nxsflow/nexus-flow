@@ -522,8 +522,9 @@ below keep its product code exactly that beta's.
    removal of the fragments the stable shipped (those deleted on the branch since its merge base with `main`, and only where `main`'s
    copy has the content that shipped). `main` takes every change through a pull request, so the
    job pushes `release-notes/commit-back-<tag>` and opens a PR with the label `skip-changes`.
-   **Owner step:** a PR opened by a workflow starts no workflows; close and re-open it, wait for
-   the checks, merge. The job summary prints the commands. When the job fails, run the same command
+   A PR opened by a workflow starts no workflows: pm adds the label `ci`, which starts the
+   checks, merges a beta's PR itself once they are green, and hands a stable's to the owner
+   (NXS-691). When the job fails, run the same command
    by hand in a fresh checkout of `main` and open the PR yourself. The merge is a push to `main`
    touching `release-notes/`, and `publish-content.yml` then publishes the website content on
    staging (the beta ring) and prod (the stable ring); `release.yml` publishes none, since `main`
@@ -750,7 +751,7 @@ This table was never exhaustive and is less so now; `.github/workflows/` is the 
 
 The release process, step by step and with who takes each step, is the runbook
 `docs/runbooks/release.md`: the beta approval package, the cut, the beta tag, the commit-back PR
-the owner closes and re-opens so its checks start, the stable notes, the promotion check and the
+whose checks pm starts with the label `ci`, the stable notes, the promotion check and the
 stable tag. A **security backport to a previous minor line** is the backport runbook,
 `docs/specs/maintenance-and-backports.md` (§4.5 policy: N-2, grace ~6 weeks).
 

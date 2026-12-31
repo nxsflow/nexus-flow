@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "The merge gate's verdict, format 1",
-  "description": "One verdict per rule of the merge gate, as RFC 0010, \"The verdict\", defines it. The schema checks the verdict's shape; nxs merge-gate decide also checks that base and head are the pull request's, that every rule has exactly one entry, that each outcome is one its rule's effect allows, and that each cited decision is a file at the base commit. Unknown fields are ignored.",
+  "description": "One verdict per rule of the merge gate. The schema checks the verdict's shape; nxs merge-gate decide also checks that base and head are the pull request's, that every rule has exactly one entry, that each outcome is one its rule's effect allows, and that each cited decision is a file at the base commit. Unknown fields are ignored.",
   "type": "object",
   "required": ["format", "base", "head", "verdicts"],
   "properties": {

@@ -29,6 +29,13 @@ pub async fn mint(opened: &Opened, space: &SpaceId) -> Result<Key, KeyError> {
     mint_among(opened, space, every_key).await
 }
 
+/// The keys a ticket's key is minted among: every ticket's, goal's and factory proposal's of the
+/// space, which share a tag's counter (RFC 0013, "Changing a rule", "Goals"; decided by pm on
+/// NXS-637).
+async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Minted>, KeyError> {
+    crate::factory::proposal::every_key(opened, space).await
+}
+
 /// The key of the next object the database's member creates in the open space `space`, among
 /// the keys `every_key` reads there: [`mint`] reads the tickets', the coordination space the
 /// goals' and requests'. A freed tag is refused until the copy has synced or holds a key the
@@ -140,7 +147,10 @@ async fn freed(opened: &Opened, space: &Space, me: MemberId, tag: Tag) -> Result
 
 /// The key of every ticket in the open space `space` that holds one, with its creator; a text
 /// that is no key is left out.
-async fn every_key(opened: &Opened, space: &SpaceId) -> Result<Vec<Minted>, KeyError> {
+pub(crate) async fn every_ticket_key(
+    opened: &Opened,
+    space: &SpaceId,
+) -> Result<Vec<Minted>, KeyError> {
     let tickets = opened
         .find(space, TICKETS, EVERY_TICKET, Vec::new())
         .await?;

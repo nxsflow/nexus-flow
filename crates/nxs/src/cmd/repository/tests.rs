@@ -19,11 +19,13 @@ fn listed() -> Listed {
             name: "app".to_owned(),
             space: "9c1e0000000000000000000000000077".to_owned(),
             left: false,
+            ticket_link: None,
         },
         Row {
             name: "central-infra".to_owned(),
             space: "4b2a0000000000000000000000000011".to_owned(),
             left: true,
+            ticket_link: None,
         },
     ])
 }

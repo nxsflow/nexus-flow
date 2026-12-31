@@ -34,6 +34,9 @@ use nxs::manufaktio::{Host, KeyStoreError, SignInItem, Stage};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+#[path = "manufaktio_agents.rs"]
+pub mod agents;
+
 /// A lock that a panic elsewhere does not poison for the fake: a test that panics while it holds
 /// one of the fake's locks reports its own failure, not a `PoisonError` of the fake's threads.
 pub trait Held<T> {
@@ -144,6 +147,8 @@ pub struct State {
     /// Whether `sessionAccountApi.take` waits, up to 30 seconds, until the test stored an answer
     /// for the `id` asked, as the page does once the person clicked.
     pub hold_take: bool,
+    /// The grants of agent sessions under pm's grant (CEN-75, CEN-123).
+    pub agents: agents::Agents,
     codes: BTreeMap<String, String>,
     device_codes: BTreeSet<String>,
     access: BTreeSet<String>,
@@ -209,6 +214,7 @@ impl Manufaktio {
             no_device_grant: false,
             session_accounts: BTreeMap::new(),
             hold_take: false,
+            agents: agents::Agents::default(),
             codes: BTreeMap::new(),
             device_codes: BTreeSet::new(),
             access: BTreeSet::new(),
@@ -314,6 +320,9 @@ pub struct FakeHost {
     pub clock: Mutex<SystemTime>,
     /// Every sleep `nxs` asked for.
     pub sleeps: Mutex<Vec<Duration>>,
+    /// How long the setup waits for the account's other devices in a space it moved; the real
+    /// host's when `None`.
+    pub account_devices_wait: Mutex<Option<Duration>>,
     /// The stages this build offers, as its release ring has them; both, as a build from source.
     pub offered: Mutex<Vec<String>>,
     /// What the loopback answered the connect page each time the page reached it: its status and
@@ -448,6 +457,7 @@ impl FakeHost {
             refuses_key_store: AtomicBool::new(false),
             clock: Mutex::new(SystemTime::now()),
             sleeps: Mutex::new(Vec::new()),
+            account_devices_wait: Mutex::new(None),
             offered: Mutex::new(vec!["staging".to_owned(), "prod".to_owned()]),
             landed: Arc::new(Mutex::new(Vec::new())),
             browser: Mutex::new(None),
@@ -689,6 +699,12 @@ impl Host for FakeHost {
     fn sleep(&self, duration: Duration) {
         self.sleeps.held().push(duration);
         self.advance(duration);
+    }
+
+    fn account_devices_wait(&self) -> Duration {
+        self.account_devices_wait
+            .held()
+            .unwrap_or(Duration::from_secs(30))
     }
 
     fn host_name(&self) -> String {
@@ -1154,6 +1170,9 @@ fn route(
             Response::json(200, document)
         }
         ("POST", "/oidc/device/auth") => device(&form(&request.body), state, base),
+        ("GET", "/oidc/agents/pm-grant") => agents::pm_grant(request, &mut state.held()),
+        ("POST", "/oidc/agents/sessions/confirm") => agents::confirm(request, &mut state.held()),
+        ("POST", "/oidc/agents/sessions/revoke") => agents::revoke(request, &mut state.held()),
         ("GET", "/authorize") => authorize(&request.query, state),
         ("POST", "/token") => token(&form(&request.body), request.dpop.as_deref(), state, base),
         ("POST", "/oidc/token/revocation") => {
@@ -1163,6 +1182,7 @@ fn route(
                 return Response::json(503, json!({}));
             }
             if let Some(token) = form.get("token") {
+                state.agents.revoked(token);
                 state.refresh.remove(token);
                 state.revoked.push(token.clone());
             }
@@ -1229,7 +1249,11 @@ fn token(
             let known = form
                 .get("device_code")
                 .is_some_and(|c| state.device_codes.contains(c));
+            let bound_pending = form
+                .get("device_code")
+                .is_some_and(|c| state.agents.pending(c));
             let answer = match known {
+                true if bound_pending => "authorization_pending",
                 true => state.device_answers.pop_front().unwrap_or("tokens"),
                 false => "expired_token",
             };
@@ -1263,7 +1287,8 @@ fn token(
                 Some(bound) => jkt.as_ref() == Some(bound),
                 None => true,
             };
-            !state.refuse_refresh && live && same_key
+            let granted = given.is_some_and(|r| state.agents.live(r));
+            !state.refuse_refresh && live && same_key && granted
         }
         _ => false,
     };
@@ -1284,6 +1309,16 @@ fn token(
     );
     state.access.insert(access.clone());
     state.refresh.insert(refresh.clone());
+    let parent = match grant {
+        Some("refresh_token") => {
+            agents::Parent::Refresh(form.get("refresh_token").map_or("", String::as_str))
+        }
+        Some("urn:ietf:params:oauth:grant-type:device_code") => {
+            agents::Parent::DeviceCode(form.get("device_code").map_or("", String::as_str))
+        }
+        _ => agents::Parent::Other,
+    };
+    state.agents.issued(parent, &access, &refresh);
     if let Some(jkt) = binding {
         state.bound.insert(refresh.clone(), jkt);
     }
@@ -1315,6 +1350,10 @@ fn device(form: &BTreeMap<String, String>, state: &Mutex<State>, base: &str) -> 
     let code = format!("device{}", state.next);
     state.device_codes.insert(code.clone());
     let user_code = format!("ABCD-EFG{}", state.next % 10);
+    if let Some(refused) = agents::bind(form, &code, &user_code, &mut state) {
+        state.device_codes.remove(&code);
+        return refused;
+    }
     Response::json(
         200,
         json!({

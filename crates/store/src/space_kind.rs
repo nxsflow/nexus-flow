@@ -3,7 +3,9 @@
 //! would let any of them be written into any space; the store refuses a write of a collection
 //! into a space of a kind the table does not name for it. The module RFCs say which kind each
 //! collection belongs in: tickets, decisions, status notes, the move's runs and records and GENESIS in
-//! the repository space (RFC 0002, RFC 0003, RFC 0007, RFC 0008, RFC 0004), goals and requests in the coordination space (RFC 0005, RFC 0009), and
+//! the repository space (RFC 0002, RFC 0003, RFC 0007, RFC 0008, RFC 0004), goals in the repository
+//! space and the coordination space (RFC 0005, RFC 0013 "Goals"), a goal's contributors, requests, the board and the
+//! default coordination's record in the coordination space (RFC 0005, RFC 0009, RFC 0014), and
 //! in an ad-hoc space only copies of requests and `spaceMember` records (RFC 0009, "Members and
 //! roles"). `spaceMember`, the frame's own, goes into each space nexus-flow uses, the ad-hoc space
 //! pm writes a session's record into too (decided by the owner, NXS-225). `spaceKind`, the marker
@@ -13,7 +15,8 @@
 //! alone, refused elsewhere with `not_a_factory_space`, and GENESIS goes into it beside the copy in
 //! the repository space, which stays until the switch retires it. `factoryProposal` and
 //! `spaceFactory` go into the repository and coordination spaces, `spaceCoordination` into the
-//! repository space, and `factoryCopy` into the ad-hoc space. A factory space refuses every other
+//! repository space, and `factoryCopy` into the ad-hoc space, refused elsewhere with
+//! `not_a_factory_space` as well. A factory space refuses every other
 //! module's collection with the code of the kind it needs.
 //!
 //! The store knows a space's kind from its marker (`crate::space_marker`), or, for a space
@@ -82,7 +85,11 @@ pub const KINDS: &[(&str, &[SpaceKind])] = &[
     ("decisionsTopic", &[SpaceKind::Repository]),
     ("decisionsSubject", &[SpaceKind::Repository]),
     ("decisionsSupersession", &[SpaceKind::Repository]),
-    ("goalsGoal", &[SpaceKind::Coordination]),
+    (
+        "goalsGoal",
+        &[SpaceKind::Repository, SpaceKind::Coordination],
+    ),
+    ("goalsContributor", &[SpaceKind::Coordination]),
     ("requestsRepository", &[SpaceKind::Coordination]),
     (
         "requestsRequest",
@@ -103,6 +110,9 @@ pub const KINDS: &[(&str, &[SpaceKind])] = &[
     ),
     ("factoryChange", &[SpaceKind::Factory]),
     ("factoryCopy", &[SpaceKind::AdHoc]),
+    ("boardEntry", &[SpaceKind::Coordination]),
+    ("boardReply", &[SpaceKind::Coordination]),
+    ("coordinationDefault", &[SpaceKind::Coordination]),
 ];
 
 /// Why a write was refused.
@@ -121,7 +131,8 @@ impl WrongSpace {
     /// owner, NXS-225): `not_a_ticket_space` for a ticket collection (RFC 0002),
     /// `not_a_repository_space` for every other collection of the repository space (RFC 0007),
     /// `not_a_coordination_space` for a collection of the coordination space,
-    /// `not_a_factory_space` for a collection of the factory space alone (RFC 0013), and
+    /// `not_a_factory_space` for a collection of the factory space alone and for `factoryCopy`,
+    /// the factory's copy in an ad-hoc space (RFC 0013), and
     /// `space_kind_unknown` for a space whose kind the store cannot read. `None` for a collection
     /// the table does not name, which is no wrong-kind refusal.
     pub fn code(&self) -> Option<&'static str> {
@@ -137,7 +148,11 @@ impl WrongSpace {
             }
             return Some("not_a_repository_space");
         }
-        if self.belongs_in == [SpaceKind::Factory] {
+        // The factory's own collections, the copies a role session reads included, are refused
+        // elsewhere with one code (RFC 0013, "The factory space").
+        if self.belongs_in == [SpaceKind::Factory]
+            || module_of(&self.collection) == Some(Module::Factory)
+        {
             return Some("not_a_factory_space");
         }
         Some("not_a_coordination_space")

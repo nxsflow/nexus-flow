@@ -20,12 +20,14 @@ use std::time::SystemTime;
 
 use nexus_flow_facade::{Engine, Error, PairingEvent, PairingRequested};
 
+use super::challenged;
 use super::left_open::LeftOpen;
 use super::page::{asked, Line, Signed, POLL};
 use super::write;
 use crate::error::{CliError, Kind};
 use crate::interrupt::Held;
 use crate::manufaktio::Host;
+use crate::output::Format;
 
 /// The account the page signed, handed from the thread that asks the backend to the one that
 /// follows the request.
@@ -91,7 +93,7 @@ pub async fn follow(
     mut requested: PairingRequested<'_>,
     (session, identity): (&str, &str),
     (watch, held, left_open): (Option<&Watch>, &Held, &LeftOpen),
-    out: &mut dyn std::io::Write,
+    (format, out): (Format, &mut dyn std::io::Write),
 ) -> Result<Option<String>, CliError> {
     let mut on_the_page = watch.is_none();
     let mut watch = watch;
@@ -149,15 +151,11 @@ pub async fn follow(
                     },
                 )
             }
-            PairingEvent::Challenged { session, challenge } => write(
-                out,
-                &Line::Challenged {
-                    session: session.to_string(),
-                    state: "challenged",
-                    positions: challenge.positions,
-                    words: challenge.words,
-                },
-            ),
+            PairingEvent::Challenged { session, challenge } => {
+                let line = challenged::line(format, &session.to_string(), &challenge);
+                // A reader that went away still leaves the request to be answered here.
+                let _ = out.write_all(line.as_bytes()).and_then(|()| out.flush());
+            }
             PairingEvent::Paired(p) => paired = Some(p),
         }
     }
@@ -168,7 +166,15 @@ pub async fn follow(
     if on_the_page {
         return Ok(Some(paired.member));
     }
-    write(out, &super::Line::from(PairingEvent::Paired(paired)));
+    write(
+        out,
+        &super::Line::Paired {
+            session: paired.session.to_string(),
+            state: "paired",
+            member: paired.member,
+            invitation: paired.invitation,
+        },
+    );
     write(out, &super::confirm(engine, session.to_owned(), identity)?);
     Ok(None)
 }

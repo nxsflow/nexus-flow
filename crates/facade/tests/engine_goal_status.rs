@@ -70,6 +70,8 @@ impl Repo {
 
     fn add(&self, title: &str, focus: bool) -> Goal {
         block_on(self.device().goal_add(NewGoal {
+            coordination: true,
+            consumer: Some("app".to_owned()),
             title: title.to_owned(),
             focus: focus.then_some(GoalPlace::Last),
             ..NewGoal::default()
@@ -266,6 +268,8 @@ fn edit_changes_the_text_fields_and_a_blank_one_unsets_it() {
                 reached_when: Some("It is checked".to_owned()),
                 owner: Some(format!("member:{}", goal.created_by.clone().unwrap())),
                 place: None,
+                target_date: None,
+                consumer: None,
             },
         )
         .unwrap();

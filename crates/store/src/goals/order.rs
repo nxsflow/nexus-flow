@@ -158,3 +158,16 @@ pub(super) fn position(order: &[InFocus], id: ObjectId) -> Option<u32> {
         .position(|goal| goal.id == id)
         .map(|at| at as u32 + 1)
 }
+
+/// The object ids of the goals in focus of the open space `space`, in their order: the board
+/// reads a goal's place by it (RFC 0014, "The order").
+pub(crate) async fn focus_order(
+    opened: &Opened,
+    space: &SpaceId,
+) -> Result<Vec<ObjectId>, GoalError> {
+    Ok(in_focus(opened, space)
+        .await?
+        .into_iter()
+        .map(|g| g.id)
+        .collect())
+}

@@ -39,7 +39,9 @@ fn the_space_nxs_init_creates_is_a_repository_space_when_opened_by_id_alone() {
 
     assert_eq!(opened.kind(&space), Some(SpaceKind::Repository));
     assert_eq!(opened.check_write(&space, "decisionsDecision"), Ok(()));
-    let err = opened.check_write(&space, "goalsGoal").unwrap_err();
+    let err = opened
+        .check_write(&space, "requestsRepository")
+        .unwrap_err();
     assert_eq!(err.space, Some(SpaceKind::Repository));
     fs::remove_dir_all(&base).unwrap();
 }

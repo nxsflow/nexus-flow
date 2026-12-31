@@ -1,5 +1,5 @@
 //! The browser package's shapes (NXS-398, slice (b)), tested natively: the board `tickets()`
-//! answers (`{ projects: [{ id, key, title, tickets }], unassigned }`, each ticket with its
+//! answers (`{ projects: [{ ...the epic as an item, tickets }], unassigned }`, each ticket with its
 //! `status` and `resolution` as `nxs ticket list --json` gives them and a `state` read from the
 //! store's derived state; `items.rs` tests the other fields of a ticket), the relay URL with its
 //! token, and the error kinds.
@@ -137,10 +137,50 @@ fn grouped(shown: &Value) -> Value {
     };
     let mut grouped = shown.clone();
     for project in grouped["projects"].as_array_mut().unwrap() {
-        project["tickets"] = cut(&project["tickets"]);
+        *project = json!({
+            "id": project["id"],
+            "key": project["key"],
+            "title": project["title"],
+            "tickets": cut(&project["tickets"]),
+        });
     }
     grouped["unassigned"] = cut(&shown["unassigned"]);
     grouped
+}
+
+/// NXS-651: a project is the epic's own ticket as an item shows it, with its tickets: its state,
+/// rank in the same order as the other items, priority and assignee reach the page. The state
+/// stays the epic's own, not one derived from its tickets.
+#[test]
+fn a_project_carries_the_epic_s_own_fields_as_an_item_does() {
+    let mut epic = ticket("A-1", "epic", "in_progress");
+    epic.priority = Some(1);
+    let mut child = closed("A-3", "done", None);
+    child.parent = Some("A-1".to_owned());
+    let lone = open("A-2", Some(true), Some(false), Some(false));
+
+    let shown = serde_json::to_value(board(vec![lone, epic, child], &[])).unwrap();
+
+    let project = &shown["projects"][0];
+    let item = &shown["unassigned"][0];
+    let keys = |v: &Value| -> Vec<String> { v.as_object().unwrap().keys().cloned().collect() };
+    let mut expected = keys(item);
+    expected.push("tickets".to_owned());
+    expected.sort();
+    assert_eq!(
+        keys(project),
+        expected,
+        "a project has every key an item has, and its tickets"
+    );
+    assert_eq!(project["key"], "A-1");
+    assert_eq!(project["state"], "in_progress", "the epic's own state");
+    assert_eq!(project["status"], "in_progress");
+    assert_eq!(project["rank"], 1, "ranked among the items, epics included");
+    assert_eq!(item["rank"], 0);
+    assert_eq!(project["tickets"][0]["rank"], 2);
+    assert_eq!(project["priority"], 1);
+    assert_eq!(project["assignee"], Value::Null);
+    assert_eq!(project["tickets"][0]["key"], "A-3");
 }
 
 #[test]

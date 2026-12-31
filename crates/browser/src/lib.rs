@@ -3,7 +3,9 @@
 //! device. It opens a member database in memory with a fresh identity, gives its invitation and
 //! account fingerprint for `nxs member add <invitation> --role app --fingerprint <fingerprint>`,
 //! syncs every space it holds through manufakt.io's token-gated relay, and reads the tickets of
-//! any of them (NXS-551). It writes nothing.
+//! any of them (NXS-551). It writes nothing but the factory's changes a person makes
+//! (`factoryAccept`, `factoryDecline` and `factoryEdit`, NXS-641) and the repository spaces it
+//! creates.
 //!
 //! This module holds what the bindings (`wasm`, on wasm32 only) answer, so it is tested
 //! natively: the board [`board`] shapes from the tickets the seam lists, each ticket with the
@@ -15,25 +17,49 @@
 //! reads the derived state the store computed and computes none of its own.
 
 use nexus_flow_facade::{
-    AccountRequest, Behind, CaughtUpError, DatabaseKind, Engine, Error, Holder, InitError,
-    ListedSpace, Member, PairingError, PairingSpaceRole, RecoveryError, SpaceId, SpaceKind,
-    StorageReason, Ticket, TicketError, TicketQuery,
+    AccountRequest, Behind, BoardError, CaughtUpError, DatabaseKind, Engine, Error, GoalFilter,
+    Holder, InitError, KeyError, ListedSpace, Member, PairingError, PairingSpaceRole,
+    RecoveryError, RequestError, SpaceId, SpaceKind, StorageReason, Ticket, TicketError,
+    TicketQuery,
 };
 use serde::Serialize;
 
+mod decisions;
+mod factory;
+mod goals;
 mod hand_over;
+mod on_change;
 mod one_page;
+mod owners_board;
 mod pairing_end;
+mod requests;
 mod session_account;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
+pub use decisions::{decision, decisions, Decision, DecisionItem, DecisionsFilter};
+pub use factory::{
+    factory_accept, factory_decline, factory_edit, factory_history, factory_install, factory_part,
+    factory_parts, factory_proposal, factory_proposals, FactoryChange, FactoryInstall, FactoryPart,
+    FactoryProposal, InstalledPart, LastChange,
+};
+pub use goals::{goal, goals, Goal, MovedTo};
 pub use hand_over::{hand_over_message, loopback_blocked, loopback_url, HandOverAnswer};
+pub use on_change::{changed, snapshot, Snapshot, CHANGES};
 pub use one_page::{
     checked_origin, create_repository_space, find_repository_spaces, repository_space_failure,
     FoundSpace, FoundSpaces,
 };
+pub use owners_board::{
+    board_entry_of, board_for_ticket_of, board_item, board_of, board_write, detailed_item,
+    repositories_of, BoardItem, BoardQuery, BoardWrite, EntryGoalItem, HeldItem, RepositoryItem,
+    ThreadItem,
+};
 pub use pairing_end::{end_pairing, ended_unaccepted, replaced_at_open, PairingEnd};
+pub use requests::{
+    request_of, request_write, requests_of, RequestDetailItem, RequestItem, RequestQuery,
+    RequestWrite,
+};
 pub use session_account::{sign_session_account, SessionAccount};
 
 /// What `tickets()` answers: the epics as projects, each with its tickets, and the tickets of no
@@ -46,12 +72,13 @@ pub struct Board {
     pub unassigned: Vec<Item>,
 }
 
-/// An epic, with its child tickets in the `next` order.
+/// An epic, with its child tickets in the `next` order: the epic's own ticket as an [`Item`]
+/// shows it, its keys flattened beside `tickets`, ranked among the other items. Its `state` is the
+/// epic's own, not one derived from its tickets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Project {
-    pub id: String,
-    pub key: String,
-    pub title: String,
+    #[serde(flatten)]
+    pub epic: Item,
     pub tickets: Vec<Item>,
 }
 
@@ -102,6 +129,33 @@ pub struct Item {
     pub dependents: Vec<Link>,
     /// Oldest first.
     pub notes: Vec<Remark>,
+    /// The goals it serves, in the order of its references, a moved goal followed to where it
+    /// went (RFC 0013, "The browser package").
+    pub goals: Vec<GoalLink>,
+}
+
+/// A goal a ticket serves, as its board shows it: the goal's key, title and status as the space
+/// that holds it reads them; `key` and `title` `None`, and `status` `unknown`, for a goal the
+/// database does not hold. The ticket's stored reference is never rewritten.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalLink {
+    pub key: Option<String>,
+    pub title: Option<String>,
+    /// The goal's status, or `unknown`.
+    pub status: String,
+    /// `repository` or `coordination`: the kind of space that holds the goal.
+    pub space: &'static str,
+    /// The repository goal a moved goal came through; `None` for a goal that did not move.
+    pub moved_from: Option<MovedFrom>,
+}
+
+/// Where a goal came from: the repository's name as the coordination records it, and the
+/// repository goal's key; each `None` where the database does not hold what names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MovedFrom {
+    pub repository: Option<String>,
+    pub key: Option<String>,
 }
 
 /// Who holds a ticket or wrote a note, by name, never by a member id or an account
@@ -116,6 +170,10 @@ pub struct Person {
     /// The member's role, such as `coder`, `owner` for the owner's account; `None` for text and
     /// for anyone else.
     pub role: Option<String>,
+    /// For a member: `device` for a person's device, `agent` or `subAgent`; `None` for a person,
+    /// for text and for a member no longer one of the space (NXS-676).
+    #[serde(rename = "memberKind")]
+    pub member_kind: Option<&'static str>,
 }
 
 /// An edge between two tickets: the other ticket's key, and the edge's kind, `dependsOn` (it
@@ -165,7 +223,161 @@ pub async fn read(engine: &Engine) -> Result<Board, Error> {
 /// does not hold.
 pub async fn read_of(engine: &mut Engine, space: SpaceId) -> Result<Board, Error> {
     engine.read_space(space).await?;
-    read(engine).await
+    let query = TicketQuery {
+        details: true,
+        sort: Some(RANK.to_owned()),
+        ..TicketQuery::default()
+    };
+    let tickets = match engine.tickets(query).await {
+        Ok(page) => page.items,
+        Err(Error::Ticket(TicketError::NotHeld { .. })) => return Ok(Board::default()),
+        Err(error) => return Err(error),
+    };
+    let members = engine.members().await?;
+    let held = goals_served(engine, &tickets).await?;
+    let space_kinds: Vec<(String, &'static str)> = engine
+        .listed_spaces()
+        .await?
+        .into_iter()
+        .filter_map(|l| {
+            let kind = match l.kind? {
+                SpaceKind::Repository => "repository",
+                SpaceKind::Coordination => "coordination",
+                _ => return None,
+            };
+            Some((l.space.to_string(), kind))
+        })
+        .collect();
+    engine.read_space(space).await?;
+    let mut board = board(tickets.clone(), &members);
+    for item in board
+        .projects
+        .iter_mut()
+        .flat_map(|p| std::iter::once(&mut p.epic).chain(p.tickets.iter_mut()))
+        .chain(board.unassigned.iter_mut())
+    {
+        let Some(ticket) = tickets.iter().find(|t| t.id == item.id) else {
+            continue;
+        };
+        let served = ticket.references.iter().filter(|r| r.kind == SERVES);
+        for (link, reference) in item.goals.iter_mut().zip(served) {
+            match goal_link(&held, &reference.space, &reference.id) {
+                Some(found) => *link = found,
+                None => {
+                    if let Some(kind) = space_kinds
+                        .iter()
+                        .find(|(space, _)| *space == reference.space)
+                        .map(|(_, kind)| *kind)
+                    {
+                        link.space = kind;
+                    }
+                }
+            }
+        }
+    }
+    Ok(board)
+}
+
+/// A goal a ticket may serve, as `goals_served` reads it from the space that holds it.
+struct HeldGoal {
+    space: String,
+    id: String,
+    key: String,
+    title: String,
+    status: String,
+    kind: &'static str,
+    /// Where a moved goal went: the coordination space's id and the goal's object id.
+    moved_to: Option<(String, String)>,
+    moved_from: Option<MovedFrom>,
+}
+
+/// The goals of each repository or coordination space the database holds that `tickets` serve,
+/// and of each coordination space a moved one went to (RFC 0013, "The browser package"). The
+/// engine reads from the last of those spaces afterwards.
+async fn goals_served(engine: &mut Engine, tickets: &[Ticket]) -> Result<Vec<HeldGoal>, Error> {
+    let mut spaces: Vec<String> = tickets
+        .iter()
+        .flat_map(|t| t.references.iter())
+        .filter(|r| r.kind == SERVES)
+        .map(|r| r.space.clone())
+        .collect();
+    spaces.sort();
+    spaces.dedup();
+    let listed = engine.listed_spaces().await?;
+    let mut out: Vec<HeldGoal> = Vec::new();
+    let mut read: Vec<String> = Vec::new();
+    while let Some(space) = spaces.pop() {
+        if read.contains(&space) {
+            continue;
+        }
+        read.push(space.clone());
+        let Ok(id) = space.parse::<SpaceId>() else {
+            continue;
+        };
+        let kind = listed.iter().find(|l| l.space == id).and_then(|l| l.kind);
+        let Some(scope) = goals::goal_scope(kind) else {
+            continue;
+        };
+        engine.read_space(id).await?;
+        let all = GoalFilter {
+            all: true,
+            scope,
+            ..GoalFilter::default()
+        };
+        let Ok(goals) = engine.goals(&all).await else {
+            continue;
+        };
+        for g in goals {
+            let moved_to = g.moved_to.map(|to| (to.space, to.id));
+            if let Some((to, _)) = &moved_to {
+                spaces.push(to.clone());
+            }
+            out.push(HeldGoal {
+                space: space.clone(),
+                id: g.id,
+                key: g.key,
+                title: g.title,
+                status: g.status.as_str().to_owned(),
+                kind: g.space.as_str(),
+                moved_to,
+                moved_from: g.moved_from.map(|from| MovedFrom {
+                    repository: from.repository,
+                    key: from.key,
+                }),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The link to the goal `space`/`id` of `held`, a moved goal followed through `movedTo`; `None`
+/// for a goal the database does not hold.
+fn goal_link(held: &[HeldGoal], space: &str, id: &str) -> Option<GoalLink> {
+    let find = |space: &str, id: &str| held.iter().find(|h| h.space == space && h.id == id);
+    let goal = find(space, id)?;
+    let link = |g: &HeldGoal| GoalLink {
+        key: Some(g.key.clone()),
+        title: Some(g.title.clone()),
+        status: g.status.clone(),
+        space: g.kind,
+        moved_from: g.moved_from.clone(),
+    };
+    match &goal.moved_to {
+        Some((to_space, to_id)) => Some(match find(to_space, to_id) {
+            Some(to) => link(to),
+            None => GoalLink {
+                key: None,
+                title: None,
+                status: UNKNOWN.to_owned(),
+                space: "coordination",
+                moved_from: Some(MovedFrom {
+                    repository: None,
+                    key: Some(goal.key.clone()),
+                }),
+            },
+        }),
+        None => Some(link(goal)),
+    }
 }
 
 /// The board of `tickets`, in the order the seam listed them, each ticket ranked by its position
@@ -174,11 +386,10 @@ pub async fn read_of(engine: &mut Engine, space: SpaceId) -> Result<Board, Error
 pub fn board(tickets: Vec<Ticket>, members: &[Member]) -> Board {
     let mut projects: Vec<Project> = tickets
         .iter()
-        .filter(|t| t.kind == EPIC)
-        .map(|t| Project {
-            id: t.id.clone(),
-            key: t.key.clone(),
-            title: t.title.clone(),
+        .enumerate()
+        .filter(|(_, t)| t.kind == EPIC)
+        .map(|(rank, t)| Project {
+            epic: item(t, rank, &tickets, members),
             tickets: Vec::new(),
         })
         .collect();
@@ -188,7 +399,7 @@ pub fn board(tickets: Vec<Ticket>, members: &[Member]) -> Board {
         let epic = ticket
             .parent
             .as_deref()
-            .and_then(|parent| projects.iter_mut().find(|p| p.key == parent));
+            .and_then(|parent| projects.iter_mut().find(|p| p.epic.key == parent));
         match epic {
             Some(project) => project.tickets.push(item),
             None => unassigned.push(item),
@@ -208,6 +419,12 @@ const RANK: &str = "rank";
 const DEPENDS_ON: &str = "dependsOn";
 
 const CONTRIBUTES_TO: &str = "contributesTo";
+
+/// The kind of a reference from a ticket to the goal it serves (RFC 0005).
+const SERVES: &str = "serves";
+
+/// A goal link's status for a goal the database does not hold.
+const UNKNOWN: &str = "unknown";
 
 /// `ticket` as the board shows it, at `rank` among `tickets`, every ticket listed.
 fn item(ticket: &Ticket, rank: usize, tickets: &[Ticket], members: &[Member]) -> Item {
@@ -259,6 +476,18 @@ fn item(ticket: &Ticket, rank: usize, tickets: &[Ticket], members: &[Member]) ->
         closed_at: ticket.closed_at.clone(),
         deps,
         dependents,
+        goals: ticket
+            .references
+            .iter()
+            .filter(|r| r.kind == SERVES)
+            .map(|_| GoalLink {
+                key: None,
+                title: None,
+                status: UNKNOWN.to_owned(),
+                space: "coordination",
+                moved_from: None,
+            })
+            .collect(),
         notes: ticket
             .notes
             .iter()
@@ -279,28 +508,31 @@ fn holder(holder: &Holder, members: &[Member]) -> Person {
             kind: "text",
             name: Some(holder.id.clone()),
             role: None,
+            member_kind: None,
         },
         _ => Person {
             kind: "person",
             name: None,
             role: holder.role.clone(),
+            member_kind: None,
         },
     }
 }
 
 /// The member `id` by its tag and role, without either when it is no longer one of `members`.
-fn member(id: &str, members: &[Member]) -> Person {
+pub(crate) fn member(id: &str, members: &[Member]) -> Person {
     let found = members.iter().find(|m| m.member == id);
     Person {
         kind: "member",
         name: found.and_then(|m| m.tag.clone()),
         role: found.and_then(|m| m.role.clone()),
+        member_kind: found.map(|m| m.kind.as_str()),
     }
 }
 
 /// The author of a note by name: `by` is the member id the note was written as, or, for a note
 /// moved from v1, its author as v1 kept it.
-fn author(by: &str, members: &[Member]) -> Person {
+pub(crate) fn author(by: &str, members: &[Member]) -> Person {
     let id = by.strip_prefix("member:").unwrap_or(by);
     let member_id = id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     if member_id {
@@ -310,12 +542,14 @@ fn author(by: &str, members: &[Member]) -> Person {
             kind: "person",
             name: None,
             role: None,
+            member_kind: None,
         }
     } else {
         Person {
             kind: "text",
             name: Some(by.to_owned()),
             role: None,
+            member_kind: None,
         }
     }
 }
@@ -352,6 +586,9 @@ pub struct Held {
     /// `repository`, `coordination` or `ad-hoc`, as the space's marker names it; `None` for a
     /// space whose kind is not known.
     pub kind: Option<&'static str>,
+    /// Whether it is the account's default coordination space, which holds the repositories in
+    /// no group (NXS-651; RFC 0014, "The browser package"); `false` for every other space.
+    pub is_default: bool,
     /// A repository space's name, as a coordination space the database holds records it; `None`
     /// for every other space, and for a repository space no held coordination space names.
     pub name: Option<String>,
@@ -365,13 +602,15 @@ pub struct Held {
     pub repo: Option<String>,
 }
 
-/// What `spaces()` answers: each space of `held`, in that order, with the relay `relay`.
-pub fn spaces(held: &[ListedSpace], relay: Option<&str>) -> Vec<Held> {
+/// What `spaces()` answers: each space of `held`, in that order, with the relay `relay`, and
+/// `default` the account's default coordination space marked `isDefault`.
+pub fn spaces(held: &[ListedSpace], relay: Option<&str>, default: Option<SpaceId>) -> Vec<Held> {
     held.iter()
         .map(|listed| Held {
             space_id: listed.space.to_string(),
             relay_url: relay.map(str::to_owned),
             kind: listed.kind.map(SpaceKind::name),
+            is_default: Some(listed.space) == default,
             name: listed.name.clone(),
             host: listed.origin.as_ref().map(|o| o.host.clone()),
             org: listed.origin.as_ref().map(|o| o.org.clone()),
@@ -442,10 +681,45 @@ pub struct Failure {
     /// the third wrong pair of words, and `wrong-word` when a typed word does not match, which
     /// [`Rejection`] carries with its position and the tries left; for `handOver` (NXS-564), `loopback-blocked` when the browser blocked the request
     /// to the loopback or the person denied the permission, and `invalid` for a `mac` that is no
-    /// key; `other` for anything else.
+    /// key; for the factory's reads and writes (NXS-641), `invalid` for a target, status, filter
+    /// or text they refuse, `conflict` when an accept's merge collides, `not-open` for a proposal
+    /// that is no longer open, `not-found` for a key no proposal holds, and `not-allowed` where
+    /// only a person may write; for the board's reads and writes (NXS-651), RFC 0014's code of
+    /// the refusal in kebab case, such as `board-transition-not-allowed` or `entry-not-found`,
+    /// with the code itself in [`Failure::code`]; `other` for anything else.
     pub kind: &'static str,
     /// What went wrong, for a person; never a key.
     pub message: String,
+    /// For a refusal of the board's (NXS-651), RFC 0014's code verbatim, as `nxs needs-owner`
+    /// prints it, such as `board_transition_not_allowed`; left out for every other failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
+}
+
+/// The board's refusal with RFC 0014's code `code`: its kebab-case `kind`, and the code itself.
+pub fn board_refusal(code: &'static str, message: String) -> Failure {
+    let kind = match code {
+        "board_change_needs_a_person" => "board-change-needs-a-person",
+        "board_not_your_entry" => "board-not-your-entry",
+        "board_read_only" => "board-read-only",
+        "goal_required" => "goal-required",
+        "board_transition_not_allowed" => "board-transition-not-allowed",
+        "ticket_link_invalid" => "ticket-link-invalid",
+        "kind_missing" => "kind-missing",
+        "kind_ambiguous" => "kind-ambiguous",
+        "missing" => "missing",
+        "not_one_line" => "not-one-line",
+        "priority_invalid" => "priority-invalid",
+        "pr_invalid" => "pr-invalid",
+        "goal_not_found" => "goal-not-found",
+        "entry_not_found" => "entry-not-found",
+        _ => "other",
+    };
+    Failure {
+        kind,
+        message,
+        code: Some(code),
+    }
 }
 
 /// The failure of `error`.
@@ -472,14 +746,46 @@ pub fn failure(error: &Error) -> Failure {
             PairingError::Invalid { .. } => "invalid",
             PairingError::Certificate { .. } => "invalid-certificate",
             PairingError::NotCaughtUp(caught_up) => caught_up_kind(caught_up),
+            PairingError::NotACoordination { .. } => {
+                return Failure {
+                    kind: "not-a-coordination-space",
+                    message: error.to_string(),
+                    code: Some("not_a_coordination_space"),
+                }
+            }
             PairingError::Database { .. } => "other",
         },
         Error::Recovery(RecoveryError::WrongWord { .. }) => "invalid",
+        Error::Board(board) => match board {
+            BoardError::Repository(_)
+            | BoardError::Key(_)
+            | BoardError::Ticket(_)
+            | BoardError::WrongSpace(_)
+            | BoardError::Database { .. } => "other",
+            refused => return board_refusal(refused.code(), error.to_string()),
+        },
+        Error::Request(request) => match request {
+            RequestError::TransitionNotAllowed { .. } => {
+                return Failure {
+                    kind: "request-transition-not-allowed",
+                    message: error.to_string(),
+                    code: Some("request_transition_not_allowed"),
+                }
+            }
+            RequestError::RequestNotFound { .. }
+            | RequestError::Key(KeyError::KeyNotFound { .. }) => "not-found",
+            RequestError::Missing { .. } | RequestError::TitleNotOneLine => "invalid",
+            RequestError::RepositoryLeft { .. } | RequestError::ActingRepositoryLeft { .. } => {
+                "conflict"
+            }
+            _ => "other",
+        },
         _ => "other",
     };
     Failure {
         kind,
         message: error.to_string(),
+        code: None,
     }
 }
 
@@ -501,15 +807,45 @@ fn caught_up_kind(error: &CaughtUpError) -> &'static str {
 pub struct Rejection {
     pub kind: &'static str,
     pub message: String,
+    /// The code of a refusal that has one, such as `not_a_coordination_space`, as `nxs` names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tries_left: Option<u8>,
+    /// For `request-transition-not-allowed` (NXS-676): the request's status, the transition
+    /// asked for, and whether RFC 0009's table has the row but gives it to the other side.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transition: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_side: Option<bool>,
+}
+
+impl From<Failure> for Rejection {
+    fn from(failure: Failure) -> Rejection {
+        Rejection {
+            kind: failure.kind,
+            message: failure.message,
+            code: failure.code,
+            position: None,
+            tries_left: None,
+            status: None,
+            transition: None,
+            by_side: None,
+        }
+    }
 }
 
 /// The rejection of `error`: its failure, with the position and the tries left of a wrong word.
 pub fn rejection(error: &Error) -> Rejection {
-    let Failure { kind, message } = failure(error);
+    let Failure {
+        kind,
+        message,
+        code,
+    } = failure(error);
     let (position, tries_left) = match error {
         Error::RelayPairing(PairingError::WrongWord {
             position,
@@ -518,12 +854,48 @@ pub fn rejection(error: &Error) -> Rejection {
         }) => (*position, Some(*tries_left)),
         _ => (None, None),
     };
+    let (status, transition, by_side) = match error {
+        Error::Request(RequestError::TransitionNotAllowed {
+            status,
+            transition,
+            by_side,
+            ..
+        }) => (
+            Some(status.as_str()),
+            Some(transition.as_str()),
+            Some(*by_side),
+        ),
+        _ => (None, None, None),
+    };
     Rejection {
         kind,
         message,
+        code,
         position,
         tries_left,
+        status,
+        transition,
+        by_side,
     }
+}
+
+/// What `invitationFingerprint(invitation)` gives (NXS-685): the fingerprint of a scanned
+/// invitation as twelve blocks of five digits and as its 32 words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScannedFingerprint {
+    pub fingerprint: String,
+    pub words: Vec<String>,
+}
+
+/// The fingerprint of the scanned invitation `text`, as the device that shows it gives it in
+/// `engine.invitation()`. It needs no database; a text that is no invitation is `invalid`.
+pub fn invitation_fingerprint(text: &str) -> Result<ScannedFingerprint, Failure> {
+    let read = nexus_flow_facade::invitation_fingerprint(text)
+        .map_err(|e| failure(&nexus_flow_facade::Error::RelayPairing(e)))?;
+    Ok(ScannedFingerprint {
+        fingerprint: read.fingerprint,
+        words: read.words,
+    })
 }
 
 /// The words `fingerprintWordsMatch` takes (NXS-540): a list of `{ position, word }`, each
@@ -533,6 +905,7 @@ pub fn typed_words(value: &serde_json::Value) -> Result<Vec<(usize, String)>, Fa
     let invalid = || Failure {
         kind: "invalid",
         message: "the words are not a list of { position, word }".to_owned(),
+        code: None,
     };
     let list = value.as_array().ok_or_else(invalid)?;
     list.iter()
@@ -559,6 +932,7 @@ pub fn accept_spaces(
     let invalid = |message: &str| Failure {
         kind: "invalid",
         message: message.to_owned(),
+        code: None,
     };
     let spaces = match options {
         serde_json::Value::Null => return Ok(Vec::new()),
@@ -592,7 +966,9 @@ pub fn accept_spaces(
 }
 
 /// What `engine.addSession` resolves with (RFC 0012): the session's member id, and the spaces it
-/// joined, the repository space first, then pm's ad-hoc space.
+/// joined, the repository space first, then pm's ad-hoc space, then the repository's factory space,
+/// where pm reads its rules (RFC 0013), then, with `coordination`, the coordination space and its
+/// factory space.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddedSession {
@@ -600,11 +976,15 @@ pub struct AddedSession {
     pub spaces: Vec<String>,
 }
 
-/// `engine.addSession(request, answers, { spaceId, role: "pm", sessionName })` (RFC 0012, "The
+/// `engine.addSession(request, answers, { spaceId, role: "pm", sessionName, coordination? })` (RFC 0012, "The
 /// browser package's calls for the one page"; NoCentralDB NOC-1004): accepts the pm session's
 /// `request`, which this engine challenged, with the two typed `answers`, adding it to the space
 /// `spaceId` as admin and to pm's ad-hoc space as reader, and then writes its `pm` role record in
-/// both, with `added` and `sessionName`, as `nxs` writes them. pm's ad-hoc space is one this device
+/// both, with `added` and `sessionName`, as `nxs` writes them. With `coordination`, the
+/// repository's coordination space, the same accept adds it there as writer, with the role record
+/// and the same tag, and to the coordination's factory space as reader (NXS-659); a space that is
+/// no coordination space rejects with `not-a-coordination-space` and its code, before anything is
+/// answered. pm's ad-hoc space is one this device
 /// left empty after a request that did not complete, or a new one. A wrong word rejects with
 /// `wrong-word`, its position and the tries left, and leaves the request open; options that are not
 /// `{ spaceId, role: "pm", sessionName }` reject as `invalid` before anything is answered.
@@ -614,11 +994,12 @@ pub async fn add_session(
     answers: [&str; 2],
     options: &serde_json::Value,
 ) -> Result<AddedSession, Rejection> {
-    let invalid = |message: &str| Rejection {
-        kind: "invalid",
-        message: message.to_owned(),
-        position: None,
-        tries_left: None,
+    let invalid = |message: &str| {
+        Rejection::from(Failure {
+            kind: "invalid",
+            message: message.to_owned(),
+            code: None,
+        })
     };
     let field = |name: &str| options.get(name).and_then(serde_json::Value::as_str);
     let space: SpaceId = field("spaceId")
@@ -630,8 +1011,17 @@ pub async fn add_session(
     let session_name = field("sessionName")
         .filter(|name| !name.trim().is_empty())
         .ok_or_else(|| invalid("sessionName is the name the session's sign-in showed"))?;
+    let coordination = match options.get("coordination") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .and_then(|id| id.parse::<SpaceId>().ok())
+                .ok_or_else(|| invalid("coordination is no space id"))?,
+        ),
+    };
     let added = engine
-        .add_session(request, answers, space, session_name)
+        .add_session_with(request, answers, space, coordination, session_name)
         .await
         .map_err(|e| rejection(&e))?;
     Ok(AddedSession {
@@ -645,6 +1035,7 @@ pub fn other(message: &str) -> Failure {
     Failure {
         kind: "other",
         message: message.to_owned(),
+        code: None,
     }
 }
 

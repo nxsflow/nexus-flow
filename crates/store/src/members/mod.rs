@@ -12,6 +12,11 @@
 //! this member is an admin of each of those spaces, that each is held, that the new member is in
 //! none of them, and that the tag can be given, so a refusal changes nothing.
 //!
+//! A member already in the repository space with the same role is added again instead
+//! ([`readd`]): to the spaces it belongs in and is missing from, such as a coordination space the
+//! repository joined after pm was added, with its tag and without a second record (NXS-652). With
+//! another role it is refused.
+//!
 //! A member whose role names a role file, a role session, also gets an ad-hoc space of its own
 //! in the same command ([`ad_hoc`]): this member creates it, is its admin, adds the session there
 //! as a reader and writes the same record there (RFC 0001, "Roles in a space"; NXS-342).
@@ -44,18 +49,20 @@ use nocentraldb::{
 
 use crate::id::SpaceId;
 use crate::opened::Opened;
-use crate::space_kind::WrongSpace;
+use crate::space_kind::{SpaceKind, WrongSpace};
 use crate::write::WriteError;
 
 pub(crate) mod ad_hoc;
+pub(crate) mod factory;
 pub(crate) mod own;
 mod owner;
 mod pair;
 pub(crate) mod paired;
 pub mod prime_block;
+mod readd;
 pub(crate) mod record;
 mod retag;
-mod role_file;
+pub(crate) mod role_file;
 mod roles;
 pub mod session;
 mod session_role;
@@ -66,7 +73,7 @@ pub(crate) use owner::write as write_owner;
 pub use owner::OWNER;
 pub use pair::pair;
 pub use retag::retag;
-pub use roles::{space_role, SpaceRole};
+pub use roles::{factory_role, space_role, SpaceRole};
 pub use session_role::{session_role, SessionRole};
 
 use tags::Tag;
@@ -176,9 +183,13 @@ pub enum MemberError {
     NoFreeTag,
     /// A space the change needs is named but not held yet: this database has not synced it.
     NotHeld { space: SpaceId },
+    /// The space named as the repository's coordination space is no coordination space, or the
+    /// role joins none (NXS-659).
+    NotACoordination { space: SpaceId },
     /// This member is not an admin of a space the change needs.
     NotAdmin { space: SpaceId },
-    /// The new member is already a member of the repository space.
+    /// The new member is already a member of the repository space, with another role than the one
+    /// given, or without a record, or a `--tag` other than its own was given.
     AlreadyMember { space: SpaceId },
     /// The member is a member of none of the open spaces.
     NotFound { member: String },
@@ -244,10 +255,14 @@ impl fmt::Display for MemberError {
                 f,
                 "only an admin of the space {space} adds or removes its members"
             ),
+            MemberError::NotACoordination { space } => write!(
+                f,
+                "the space {space} named as the coordination is no coordination space: name the repository's coordination space, or none"
+            ),
             MemberError::AlreadyMember { space } => {
                 write!(
                     f,
-                    "the invited member is already a member of the space {space}"
+                    "the invited member is already a member of the space {space} with another role or tag"
                 )
             }
             MemberError::NotFound { member } => {
@@ -280,6 +295,9 @@ impl From<WriteError> for MemberError {
             WriteError::MoveOnly(e) => MemberError::Invalid {
                 message: e.to_string(),
             },
+            e @ WriteError::ReadingOpen => MemberError::Invalid {
+                message: e.to_string(),
+            },
             WriteError::MergeOnly(e) => MemberError::Invalid {
                 message: e.to_string(),
             },
@@ -293,6 +311,9 @@ impl From<WriteError> for MemberError {
                 message: e.to_string(),
             },
             WriteError::FactoryRecord(e) => MemberError::Invalid {
+                message: e.to_string(),
+            },
+            WriteError::GoalMoveIsOneWay(e) => MemberError::Invalid {
                 message: e.to_string(),
             },
             WriteError::Database(e) => e.into(),
@@ -328,6 +349,7 @@ pub async fn add(
     tag: Option<&str>,
     fingerprint: Option<&str>,
 ) -> Result<Member, MemberError> {
+    opened.writable()?;
     let parsed: Invitation =
         invitation
             .trim()
@@ -345,21 +367,45 @@ pub async fn add(
     role_file::role_file(opened.checkout().map(|c| c.path.as_path()), role)?;
     let ticket = ticket.map(str::parse::<TicketRef>).transpose()?;
     let named = tag.map(parse_tag).transpose()?;
-    let targets = targets(opened, role)?;
-    for (_, space, _) in &targets {
-        admin(space).await?;
+    let targets = targets(opened, role).await?;
+    for target in &targets {
+        admin(&target.space).await?;
     }
-    let taken = Taken::read(opened.db(), targets.iter().map(|(_, space, _)| *space)).await?;
+    // A member already in the repository space with this role is added to the spaces it is
+    // missing from (NXS-652); with another role it is refused.
+    if let Some(existing) = readd::same_role(opened, &targets, parsed.member(), role).await? {
+        return readd::add(
+            opened,
+            &targets,
+            &parsed,
+            confirmed,
+            parsed.member(),
+            role,
+            named,
+            existing,
+        )
+        .await;
+    }
+    let taken = Taken::read(
+        opened.db(),
+        targets.iter().filter(|t| t.open).map(|t| &t.space),
+    )
+    .await?;
     match named {
         Some(tag) => taken.check(tag)?,
         None => taken.any_free()?,
     }
-    // An invitation does not show its member's id, so it is read from the first space once the
-    // member is added there. A member already in the repository space is refused before anything
-    // is written; one a coordination admin already added there keeps that membership and gets its
-    // record.
+    // The member's id is read from the first space once the member is added there. A member
+    // already in the repository space was added again above; one a coordination admin already
+    // added there keeps that membership and gets its record.
     let mut added: Option<(MemberId, Tag)> = None;
-    for (id, space, space_role) in &targets {
+    for Target {
+        id,
+        space,
+        role: space_role,
+        open,
+    } in &targets
+    {
         let before = ids(space).await?;
         let options = AddMember {
             role: space_role.sdk(),
@@ -379,7 +425,11 @@ pub async fn add(
             }
             (Err(e), _) => return Err(e.into()),
         };
-        record::write(opened, id, space, member, role, ticket.as_ref(), Some(&tag)).await?;
+        if *open {
+            record::write(opened, id, space, member, role, ticket.as_ref(), Some(&tag)).await?;
+        } else {
+            record::write_held(opened, space, member, role, ticket.as_ref(), None).await?;
+        }
         added = Some((member, tag));
     }
     let (member, tag) = added.expect("the repository space is always a target");
@@ -395,8 +445,7 @@ pub async fn add(
         )
         .await?;
     }
-    let (_, repository, _) = &targets[0];
-    listed(opened.db(), repository, member).await
+    listed(opened.db(), &targets[0].space, member).await
 }
 
 /// The fingerprint of `invitation`'s account, when `given` names it. The two are compared
@@ -469,6 +518,7 @@ pub async fn record_of(
 /// Removes `member` from every open space it is a member of, and returns it as the first of
 /// them listed it. Its `spaceMember` records stay.
 pub async fn remove(opened: &Opened, member: &str) -> Result<Member, MemberError> {
+    opened.writable()?;
     let (id, spaces) = spaces_of(opened, member).await?;
     let (_, first) = spaces[0];
     let removed = listed(opened.db(), first, id).await?;
@@ -574,13 +624,21 @@ pub(crate) fn parse_tag(text: &str) -> Result<Tag, MemberError> {
     })
 }
 
-/// The spaces `role` belongs in, among the open ones, each with the role it gets there: the
-/// repository space first, as `Opened` holds it. A space it belongs in that is not held is
-/// refused.
-fn targets<'a>(
-    opened: &'a Opened,
-    role: &str,
-) -> Result<Vec<(SpaceId, &'a Space, SpaceRole)>, MemberError> {
+/// A space a member is added to, with the role it gets there.
+pub(crate) struct Target {
+    pub(crate) id: SpaceId,
+    pub(crate) space: Space,
+    pub(crate) role: SpaceRole,
+    /// Whether it is one of the open spaces, whose writes take its configured kind. A factory
+    /// space is not: it is held, and its record carries no tag.
+    pub(crate) open: bool,
+}
+
+/// The spaces `role` belongs in, each with the role it gets there: among the open ones, the
+/// repository space first, as `Opened` holds it, then the factory spaces those open spaces name
+/// (RFC 0013, "Members and roles in the factory space"). A space it belongs in that is not held is
+/// refused; an open space that names no factory space adds none.
+pub(crate) async fn targets(opened: &Opened, role: &str) -> Result<Vec<Target>, MemberError> {
     let mut targets = Vec::new();
     for (id, space) in opened.spaces() {
         let Some(kind) = opened.kind(id) else {
@@ -590,8 +648,21 @@ fn targets<'a>(
             continue;
         };
         match space {
-            Some(space) => targets.push((*id, space, space_role)),
+            Some(space) => targets.push(Target {
+                id: *id,
+                space: space.clone(),
+                role: space_role,
+                open: true,
+            }),
             None => return Err(MemberError::NotHeld { space: *id }),
+        }
+    }
+    for (id, space) in opened.spaces() {
+        let (Some(kind), Some(space)) = (opened.kind(id), space) else {
+            continue;
+        };
+        if let Some(target) = factory_target(opened, space, kind, role).await? {
+            targets.push(target);
         }
     }
     if targets.is_empty() {
@@ -604,6 +675,32 @@ fn targets<'a>(
         });
     }
     Ok(targets)
+}
+
+/// The factory space the held space `space`, of kind `kind`, names, with the role `role` gets
+/// there; `None` when `role` gets none, or `space` names no factory space. One the database does
+/// not hold is refused.
+pub(crate) async fn factory_target(
+    opened: &Opened,
+    space: &Space,
+    kind: SpaceKind,
+    role: &str,
+) -> Result<Option<Target>, MemberError> {
+    let Some(factory_role) = factory_role(role, kind) else {
+        return Ok(None);
+    };
+    let Some(factory) = crate::factory::record::read_held(opened, space).await? else {
+        return Ok(None);
+    };
+    let Some(held) = opened.copy(&factory).await? else {
+        return Err(MemberError::NotHeld { space: factory });
+    };
+    Ok(Some(Target {
+        id: factory,
+        space: held,
+        role: factory_role,
+        open: false,
+    }))
 }
 
 /// Refuses unless this database's member is an admin of `space`.

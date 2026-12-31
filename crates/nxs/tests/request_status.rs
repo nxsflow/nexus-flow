@@ -182,3 +182,84 @@ fn a_decline_or_a_reopen_without_a_reason_is_validation_and_writes_nothing() {
     }
     assert_eq!(group.show("infra", &key), before);
 }
+
+#[test]
+fn a_repository_that_left_the_coordination_no_longer_changes_its_requests() {
+    let group = Group::new("request-left-asked");
+    let open = group.request();
+    let accepted = group.request();
+    let out = group.nxs("infra", &["request", "accept", &accepted]);
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let before = [group.show("app", &open), group.show("app", &accepted)];
+    let left = group.nxs("infra", &["space", "leave-coordination"]);
+    assert_eq!(left.code, 0, "{}", stdout(&left));
+
+    for args in [
+        vec!["request", "accept", open.as_str()],
+        vec![
+            "request",
+            "decline",
+            open.as_str(),
+            "--reason",
+            "Out of scope.",
+        ],
+        vec!["request", "done", accepted.as_str()],
+        vec!["request", "comment", open.as_str(), "--body", "Still here?"],
+    ] {
+        let (kind, msg) = error(&group.nxs("infra", &args));
+        // The checkout that left names no coordination space any more, so it reaches none.
+        assert_eq!(kind, "validation", "{args:?}: {msg}");
+    }
+
+    let after = [group.show("app", &open), group.show("app", &accepted)];
+    for (before, after) in before.iter().zip(&after) {
+        assert_eq!(before["status"], after["status"]);
+        assert_eq!(before["thread"], after["thread"]);
+    }
+}
+
+#[test]
+fn a_repository_that_left_the_coordination_no_longer_reopens_comments_or_asks() {
+    let group = Group::new("request-left-asking");
+    let declined = group.request();
+    let out = group.nxs(
+        "infra",
+        &["request", "decline", &declined, "--reason", "No"],
+    );
+    assert_eq!(out.code, 0, "{}", stdout(&out));
+    let before = group.show("infra", &declined);
+    let left = group.nxs("app", &["space", "leave-coordination"]);
+    assert_eq!(left.code, 0, "{}", stdout(&left));
+
+    for args in [
+        vec![
+            "request",
+            "reopen",
+            declined.as_str(),
+            "--reason",
+            "Refunds.",
+        ],
+        vec!["request", "comment", declined.as_str(), "--body", "Please."],
+        vec![
+            "request",
+            "create",
+            "--to",
+            "central-infra",
+            "--title",
+            "More",
+        ],
+    ] {
+        let (kind, msg) = error(&group.nxs("app", &args));
+        assert_eq!(kind, "validation", "{args:?}: {msg}");
+    }
+
+    let after = group.show("infra", &declined);
+    assert_eq!(before["status"], after["status"]);
+    assert_eq!(before["thread"], after["thread"]);
+    let listed = json(&group.nxs("infra", &["request", "list", "--all"]));
+    assert_eq!(
+        listed.as_array().map(Vec::len),
+        Some(0),
+        "declined, and nothing new: {listed}"
+    );
+}

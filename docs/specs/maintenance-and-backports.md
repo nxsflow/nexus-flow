@@ -63,8 +63,8 @@ For each active line `X.Y` (current first, then the previous ones):
 5. **The commit back to `main`.** After each beta and stable, `release.yml`'s `commit-back` job
    opens a PR against `main` with the release's entry in `release-notes/index.json`, and for the
    stable its notes and the removal of the fragments it shipped (only where `main`'s copy has the
-   content that shipped). Owner step: the PR starts no checks by itself, so the owner closes and
-   re-opens it, waits for the checks and merges it. The index on `main` thereby lists the releases
+   content that shipped). The PR starts no checks by itself: pm adds the
+   label `ci`, merges a beta's PR once they are green, and hands a stable's to the owner. The index on `main` thereby lists the releases
    of every line.
 
 Repeat 2–5 for each active line that is exposed to the vulnerability.

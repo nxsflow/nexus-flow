@@ -14,7 +14,7 @@
 mod common;
 mod prime_space;
 
-use prime_space::{without_usage, Space};
+use prime_space::{without_texts, without_usage, Space};
 use serde_json::Value;
 
 /// The text of `text` from `from` up to the first `to` after it.
@@ -50,10 +50,14 @@ fn tickets_next_prints_what_ticket_next_prints_with_the_limit_seven_or_the_block
     assert!(next7.contains(&space.ticket_key), "{next7}");
     assert!(
         pm_text.contains(&format!(
-            "\"ticket_key\":null,\"tickets\":{{\"kind\":\"next\",\"limit\":7,\"next\":{}}},\"decisions\":",
+            "\"tickets\":{{\"kind\":\"next\",\"limit\":7,\"next\":{}}},\"decisions\":",
             next7.trim_end()
         )),
-        "tickets after the role block, before decisions: {pm_text}"
+        "tickets before decisions: {pm_text}"
+    );
+    assert!(
+        pm_text.find("\"goals\":") < pm_text.find("\"tickets\":"),
+        "tickets after the text parts: {pm_text}"
     );
     assert!(
         coder_text.contains(&format!(
@@ -93,8 +97,7 @@ fn tickets_own_prints_what_ticket_show_prints_for_the_records_ticket() {
 
     assert!(
         text.contains(&format!(
-            "\"ticket_key\":\"{}\",\"tickets\":{{\"kind\":\"own\",\"ticket\":{}}},\"decisions\":",
-            space.ticket_key,
+            "\"tickets\":{{\"kind\":\"own\",\"ticket\":{}}},\"decisions\":",
             show.trim_end()
         )),
         "{text}"
@@ -129,14 +132,14 @@ fn tickets_own_without_a_ticket_prints_null_and_says_why() {
     assert_eq!(none_json["tickets"], expected, "{none_json}");
     assert_eq!(unsynced_json["tickets"], expected, "{unsynced_json}");
     assert!(
-        without_usage(&none_md).contains(
-            "- role_file: factory/roles/coder.md\n\n# Your ticket\n\nThe role record names no ticket.\n\n# Decisions in force\n"
+        without_texts(&none_md).contains(
+            "- role_source: files\n\n# Role: coder\n\n# Your ticket\n\nThe role record names no ticket.\n\n# Decisions in force\n"
         ),
         "{none_md}"
     );
     assert!(
-        without_usage(&unsynced_md).contains(&format!(
-            "- ticket: {missing}\n\n# Your ticket\n\nThe ticket is not in the local copy yet; `nxs sync` fetches it.\n\n# Decisions in force\n"
+        without_texts(&unsynced_md).contains(&format!(
+            "- ticket: {missing}\n\n# Role: coder\n\n# Your ticket\n\nThe ticket is not in the local copy yet; `nxs sync` fetches it.\n\n# Decisions in force\n"
         )),
         "{unsynced_md}"
     );
@@ -163,5 +166,5 @@ fn without_tickets_in_the_block_there_is_no_tickets_part() {
         pm_json.get("tickets").is_none(),
         "an invalid block: {pm_json}"
     );
-    assert_eq!(pm_json["role_file_error"]["code"], "invalid_prime_block");
+    assert_eq!(pm_json["role_error"]["code"], "invalid_prime_block");
 }

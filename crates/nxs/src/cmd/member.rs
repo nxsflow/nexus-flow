@@ -10,7 +10,9 @@
 //! `account_identity`; `add`, `remove` and `retag` print the member they changed as the same
 //! object. `account_identity` is the 64 hex digits a relay's allowlist admits the account by, on
 //! the members of this device's own account, and `null` on another's (NXS-294). A ticket is written
-//! `<space id>/<object id>`. `pair` pairs a pm session into this device's account as an agent and
+//! `<space id>/<object id>`. `add` with the invitation of a member already in the repository
+//! space, with the same role, adds it to the spaces it is missing from, with its tag (NXS-652).
+//! `pair` pairs a pm session into this device's account as an agent and
 //! prints `response`, which pm completes its pairing with; pm joins no space by it.
 
 use std::path::Path;
@@ -29,7 +31,9 @@ pub mod requests;
 /// The verbs of `nxs member`.
 #[derive(Debug, Subcommand)]
 pub enum MemberCommand {
-    /// Add a member from its invitation, with its role record.
+    /// Add a member from its invitation, with its role record. A member already in the
+    /// repository space with the same role is added to the spaces it is missing from, such as a
+    /// coordination space joined after pm was added.
     Add(AddArgs),
     /// Remove a member, by its id, from the repository's spaces.
     Remove(RemoveArgs),
@@ -110,8 +114,61 @@ pub struct Row {
 pub struct Changed {
     #[serde(flatten)]
     row: Row,
+    /// For `remove` run as pm: whether the broker revoked the session grant pm confirmed for
+    /// the member (RFC 0011; NXS-463); absent when pm holds none for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_revoked: Option<bool>,
+    /// For `add` with a role that gets an ad-hoc space: the copies of the rules pm wrote there,
+    /// or why it wrote none and what to run (RFC 0013, "How a role session reads its rules").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    copies: Option<SessionCopies>,
     #[serde(skip)]
     verb: Verb,
+}
+
+/// The copies `nxs member add` writes into the space of the session it added. A copy that fails
+/// leaves the session added, and says what to run.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum SessionCopies {
+    Written {
+        written: Vec<crate::cmd::factory_copies::Copy>,
+    },
+    Refused {
+        error: Refusal,
+        run: &'static str,
+    },
+}
+
+/// Why `nxs member add` wrote no copies, as an error prints it.
+#[derive(Debug, Serialize)]
+pub struct Refusal {
+    kind: &'static str,
+    msg: String,
+}
+
+/// What to run once a refused copy can be written.
+const REFRESH: &str = "nxs factory copies --refresh";
+
+/// The copies of the session `member` that `engine` writes once it added it; `None` when the
+/// session got no ad-hoc space.
+fn session_copies(engine: &Engine, member: &str) -> Option<SessionCopies> {
+    match block_on(engine.factory_session_copies(member)) {
+        Ok(None) => None,
+        Ok(Some(written)) => Some(SessionCopies::Written {
+            written: written.into_iter().map(Into::into).collect(),
+        }),
+        Err(e) => {
+            let e = CliError::from(e);
+            Some(SessionCopies::Refused {
+                error: Refusal {
+                    kind: e.kind.as_str(),
+                    msg: e.msg,
+                },
+                run: REFRESH,
+            })
+        }
+    }
 }
 
 /// The verb that changed a member.
@@ -124,7 +181,12 @@ enum Verb {
 
 impl Verb {
     fn with(self, row: Row) -> Changed {
-        Changed { row, verb: self }
+        Changed {
+            row,
+            session_revoked: None,
+            copies: None,
+            verb: self,
+        }
     }
 }
 
@@ -151,22 +213,40 @@ pub fn run(
     if let MemberCommand::Requests(args) = command {
         return requests::run(dir, host, options, args, ask).map(Printed::Requests);
     }
-    let engine = crate::run_as::engine(dir, options)?;
+    // A session's engine opens without the device's options; pm's session reads its own folder
+    // through them to revoke the session grant of a member it removes.
+    let in_session = std::env::var_os("NXS_SESSION").is_some_and(|v| !v.is_empty());
+    let (engine, options_for_revocation) = if in_session {
+        let options = options().ok();
+        (block_on(Engine::open(dir))?, options)
+    } else {
+        (crate::run_as::engine(dir, options)?, None)
+    };
     Ok(match command {
-        MemberCommand::Add(args) => Printed::One(
-            Verb::Add.with(
-                block_on(engine.member_add(
-                    &args.invitation,
-                    &args.role,
-                    args.ticket.as_deref(),
-                    args.tag.as_deref(),
-                    args.fingerprint.as_deref(),
-                ))?
-                .into(),
-            ),
-        ),
+        MemberCommand::Add(args) => {
+            let added = block_on(engine.member_add(
+                &args.invitation,
+                &args.role,
+                args.ticket.as_deref(),
+                args.tag.as_deref(),
+                args.fingerprint.as_deref(),
+            ))?;
+            let copies = session_copies(&engine, &added.member);
+            Printed::One(Changed {
+                copies,
+                ..Verb::Add.with(added.into())
+            })
+        }
         MemberCommand::Remove(args) => {
-            Printed::One(Verb::Remove.with(block_on(engine.member_remove(&args.member))?.into()))
+            let removed = block_on(engine.member_remove(&args.member))?;
+            // The removal stands whatever the broker answers: a revocation that fails is reported.
+            let session_revoked = options_for_revocation.as_ref().and_then(|options| {
+                crate::cmd::sign_in_grant::revoke_member(host.as_ref(), options, &args.member)
+            });
+            Printed::One(Changed {
+                session_revoked,
+                ..Verb::Remove.with(removed.into())
+            })
         }
         MemberCommand::Retag(args) => Printed::One(
             Verb::Retag.with(block_on(engine.member_retag(&args.member, &args.tag))?.into()),
@@ -241,6 +321,29 @@ impl Render for Printed {
                 row.account,
                 cell(&row.account_identity)
             ));
+        }
+        if let Printed::One(changed) = self {
+            text.push_str(match changed.session_revoked {
+                Some(true) => "\n- the session grant pm confirmed for this member is revoked\n",
+                Some(false) => "\n- the session grant pm confirmed for this member could not be revoked at the broker; it ends with pm's grant, or the person revokes it on the broker's agents page\n",
+                None if matches!(changed.verb, Verb::Remove)
+                    && matches!(changed.row.kind, "agent" | "subAgent") =>
+                {
+                    "\n- nothing was revoked at the broker: this pm holds no session grant for the member, so the session's sign-in lasts until 12 hours without a refresh or until pm's grant ends\n"
+                }
+                None => "",
+            });
+            match &changed.copies {
+                Some(SessionCopies::Written { written }) => text.push_str(&format!(
+                    "\n- pm wrote {} copies of the rules into the session's space\n",
+                    written.len()
+                )),
+                Some(SessionCopies::Refused { error, run }) => text.push_str(&format!(
+                    "\n- no copies of the rules were written into the session's space: {}; run {run} once it can\n",
+                    error.msg
+                )),
+                None => {}
+            }
         }
         text
     }

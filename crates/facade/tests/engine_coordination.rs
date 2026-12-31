@@ -60,6 +60,7 @@ fn an_engine_creates_joins_lists_and_leaves_a_coordination_space() {
         name: name.to_owned(),
         space: space_of(repo),
         left,
+        ticket_link: None,
     };
     assert_eq!(
         listed,

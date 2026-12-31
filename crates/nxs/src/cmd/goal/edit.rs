@@ -34,6 +34,9 @@ pub struct EditArgs {
     /// What "reached" means, as a check a person can make.
     #[arg(long, value_name = "text")]
     reached_when: Option<String>,
+    /// The day it is due, YYYY-MM-DD; an empty one clears it.
+    #[arg(long, value_name = "YYYY-MM-DD")]
+    target_date: Option<String>,
     /// Who answers for it: member:<member id> or account:<account fingerprint>.
     #[arg(long, value_name = "identity")]
     owner: Option<String>,
@@ -49,6 +52,12 @@ pub struct EditArgs {
     /// Move it right after this goal in focus, by key or object id.
     #[arg(long, value_name = "goal")]
     after: Option<String>,
+    /// The repository a coordination goal serves, by its name in the coordination space.
+    #[arg(long, value_name = "repository")]
+    consumer: Option<String>,
+    /// The goal of the coordination space, when the repository space holds the key too.
+    #[arg(long)]
+    coordination: bool,
 }
 
 pub fn run(
@@ -77,9 +86,12 @@ pub fn run(
         reached_when: args.reached_when,
         owner: args.owner,
         place,
+        target_date: args.target_date,
+        consumer: args.consumer,
     };
     let engine = crate::run_as::engine(dir, options)?;
-    let goal = block_on(engine.goal_edit(&args.goal, edit))?;
+    let goal = super::named(&engine, &args.goal, args.coordination)?;
+    let goal = block_on(engine.goal_edit(&goal, edit))?;
     // Printed as `nxs goal show` prints it, with the tickets that serve the goal.
     let shown = block_on(engine.goal(&goal.id))?;
     Ok(Record::from(shown).by(Verb::Edit))

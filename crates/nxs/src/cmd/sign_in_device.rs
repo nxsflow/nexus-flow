@@ -41,13 +41,13 @@ use nexus_flow_facade::{
 use serde::Serialize;
 
 use crate::block_on::block_on;
-use crate::cmd::sign_in;
+use crate::cmd::{sign_in, sign_in_grant};
 use crate::error::{CliError, Kind};
-use crate::manufaktio::backend;
 use crate::manufaktio::broker::{self, BrokerError, Endpoints};
 use crate::manufaktio::device_code::{self, Poll};
 use crate::manufaktio::dpop::DpopKey;
 use crate::manufaktio::session::{seconds, SessionSignIn, SignInFile, IDLE};
+use crate::manufaktio::{agents, backend};
 use crate::manufaktio::{Host, Stage};
 use crate::output::Render;
 
@@ -86,6 +86,9 @@ pub struct Waiting {
     /// Whether the broker took the revocation of the sign-in this code replaces; `null` when it
     /// replaces none.
     previous_revoked: Option<bool>,
+    /// Whether the code was asked under pm's grant, so pm, not the person, confirms it.
+    #[serde(skip)]
+    under_grant: bool,
 }
 
 impl Render for Waiting {
@@ -94,9 +97,19 @@ impl Render for Waiting {
             .verification_uri_complete
             .as_deref()
             .unwrap_or(&self.verification_uri);
+        let confirms = match self.under_grant {
+            true => format!(
+                "- hand pm the code `{}`: pm runs `nxs sign-in --confirm {}` before {}",
+                self.user_code, self.user_code, self.expires_at
+            ),
+            false => format!(
+                "- the person opens {page} and confirms the code `{}` before {}",
+                self.user_code, self.expires_at
+            ),
+        };
         format!(
-            "- session `{}` asks to sign in to manufakt.io's {} stage\n- the person opens {page} and confirms the code `{}` before {}\n- then run `nxs sign-in --device --wait`\n",
-            self.session, self.stage, self.user_code, self.expires_at
+            "- session `{}` asks to sign in to manufakt.io's {} stage\n{confirms}\n- then run `nxs sign-in --device --wait`\n",
+            self.session, self.stage
         ) + match self.previous_revoked {
             Some(true) => "- the sign-in this code replaces is revoked\n",
             Some(false) => "- the sign-in this code replaces could not be revoked at the broker; it ends on its own\n",
@@ -133,10 +146,10 @@ impl Render for SignedIn {
 }
 
 /// The session a command runs as, and its files in the data directory `options` names.
-struct Session {
-    id: SessionId,
-    files: SessionFiles,
-    sign_in: SessionSignIn,
+pub(crate) struct Session {
+    pub(crate) id: SessionId,
+    pub(crate) files: SessionFiles,
+    pub(crate) sign_in: SessionSignIn,
 }
 
 impl Waiting {
@@ -159,8 +172,9 @@ pub fn code(
     host: Arc<dyn Host>,
     options: Options,
     stage: &str,
+    pm_grant: Option<&str>,
 ) -> Result<Waiting, CliError> {
-    ask(dir, host, options, stage).map(|(waiting, _)| waiting)
+    ask_under(dir, host, options, stage, pm_grant).map(|(waiting, _)| waiting)
 }
 
 /// [`code`], with when the code ends, in seconds since the Unix epoch.
@@ -169,6 +183,18 @@ pub(crate) fn ask(
     host: Arc<dyn Host>,
     options: Options,
     stage: &str,
+) -> Result<(Waiting, u64), CliError> {
+    ask_under(dir, host, options, stage, None)
+}
+
+/// [`ask`], under pm's grant `pm_grant` when a role session asks (RFC 0011, "Role sessions sign
+/// in on pm's grant"): pm, not the person, confirms its code.
+fn ask_under(
+    dir: &Path,
+    host: Arc<dyn Host>,
+    options: Options,
+    stage: &str,
+    pm_grant: Option<&str>,
 ) -> Result<(Waiting, u64), CliError> {
     let session = session(&options)?;
     let stage = stage_named(host.as_ref(), stage)?;
@@ -179,7 +205,18 @@ pub(crate) fn ask(
         kind: Kind::Io,
         msg: format!("the session's key: {e}"),
     })?;
-    let asked = device_code::authorize(&stage, &endpoints, &name).map_err(broker_error)?;
+    let asked = device_code::authorize(&stage, &endpoints, &name, pm_grant).map_err(|e| {
+        match (pm_grant, e) {
+            (Some(_), BrokerError::Refused(error)) if error == agents::SESSION_LIMIT => {
+                sign_in_grant::too_many()
+            }
+            (Some(_), BrokerError::Refused(error)) => CliError {
+                kind: Kind::Forbidden,
+                msg: format!("the broker refused a code under this grant ({error}): pm's grant is unknown or ended; ask pm for its current grant (nxs sign-in --grant) and run nxs sign-in --device --grant <id>"),
+            },
+            (_, e) => broker_error(e),
+        }
+    })?;
     let previous_revoked =
         revocation(host.as_ref(), &session.sign_in).map(|revocation| revocation.revoke());
     let expires_at = seconds(host.now()) + asked.expires_in;
@@ -189,6 +226,7 @@ pub(crate) fn ask(
         expires_at,
         interval: asked.interval.unwrap_or(INTERVAL),
         dpop_jkt: Some(key.thumbprint()),
+        pm_grant: pm_grant.map(str::to_owned),
     };
     session.sign_in.write_with_key(&file, &key).map_err(io)?;
     let waiting = Waiting {
@@ -200,6 +238,7 @@ pub(crate) fn ask(
         verification_uri_complete: asked.verification_uri_complete,
         expires_at: rfc3339(expires_at),
         previous_revoked,
+        under_grant: pm_grant.is_some(),
     };
     Ok((waiting, expires_at))
 }
@@ -228,9 +267,21 @@ pub(crate) fn wait_for(
         expires_at,
         interval,
         dpop_jkt,
+        pm_grant,
     }) = session.sign_in.read().map_err(io)?
     else {
         return Err(expired("no code waits for this session", again.code));
+    };
+    let under_grant;
+    let again = match &pm_grant {
+        Some(grant) if again.code == SIGN_IN_AGAIN.code => {
+            under_grant = format!("nxs sign-in --device --grant {grant}");
+            Again {
+                code: &under_grant,
+                wait: again.wait,
+            }
+        }
+        _ => again,
     };
     let key = match &dpop_jkt {
         Some(jkt) => Some(session.sign_in.bound_key(jkt).map_err(|why| CliError {
@@ -262,6 +313,7 @@ pub(crate) fn wait_for(
             access_expires_at: now + tokens.expires_in.unwrap_or(300),
             dpop_jkt,
             confirmed_at: Some(now),
+            pm_grant,
         })
         .map_err(io)?;
     let account_identity = backend::call(
@@ -434,7 +486,7 @@ fn poll(
 
 /// The session `NXS_SESSION` names, running, in the data directory `options` names; outside a
 /// session, `validation`.
-fn session(options: &Options) -> Result<Session, CliError> {
+pub(crate) fn session(options: &Options) -> Result<Session, CliError> {
     let id = std::env::var(NXS_SESSION).ok().filter(|v| !v.is_empty());
     let Some(id) = id else {
         return Err(CliError {

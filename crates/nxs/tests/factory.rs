@@ -1,206 +1,158 @@
-//! `nxs factory install [--update]` (RFC 0006, "Installing the shipped defaults"; "Public surfaces
-//! this RFC brings"): writes the shipped defaults that are missing, and with `--update` replaces
-//! an earlier default, under `factory/`; prints `files`, each with `path` and `state`, ordered by
-//! path bytewise, and `codeowners`, `null` without a CODEOWNERS file.
-//!
-//! The defaults `nxs` embeds have one version each, so `older_default` and `updated` are held by
-//! the seam's tests with defaults of their own (`crates/facade/tests/install_factory.rs`).
+//! `nxs factory install [--update]` (RFC 0013, "Installing the shipped defaults"): installs the
+//! shipped defaults into the repository's factory space, each part with RFC 0006's states, and
+//! the merge gate's workflow into `.github/workflows/merge-gate.yml`, the one file it writes.
+//! Prints `parts`, each with `part` and `state`, ordered bytewise, and `files` for the workflow.
+//! It writes into the factory space, so it opens the device's database, on a person's device.
+//! `nxs init` runs it as its last step.
 
 mod common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use common::{json, nxs, scratch, stdout};
 use serde_json::{json, Value};
 
-const SHIPPED: [&str; 9] = [
-    "factory/CONFIG.md",
-    "factory/FACTORY.md",
-    "factory/merge-gate/gate.toml",
-    "factory/merge-gate/github-workflow.yml",
-    "factory/merge-gate/prompt.md",
-    "factory/merge-gate/verdict.schema.json",
-    "factory/roles/coder.md",
-    "factory/roles/pm.md",
-    "factory/status-note.md",
+const PARTS: [&str; 8] = [
+    "config",
+    "factory",
+    "merge-gate-prompt",
+    "merge-gate-rules",
+    "merge-gate-schema",
+    "role:coder",
+    "role:pm",
+    "status-note",
 ];
+const WORKFLOW: &str = ".github/workflows/merge-gate.yml";
 
-/// A repository given its space by `nxs init`, without the `factory/` it installs.
-fn repository(test: &str) -> (PathBuf, PathBuf) {
-    let base = scratch(test);
-    let repo = base.join("repo");
-    let out = nxs(&base, &repo, &["init"]);
-    assert_eq!(out.code, 0, "{}", stdout(&out));
-    fs::remove_dir_all(repo.join("factory")).unwrap();
-    (base, repo)
+struct Repo {
+    base: PathBuf,
+    repo: PathBuf,
 }
 
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
+impl Repo {
+    /// A repository `nxs init` gave its space, its factory space and the defaults.
+    fn new(test: &str) -> Repo {
+        let base = scratch(test);
+        let repo = base.join("repo");
+        let out = nxs(&base, &repo, &["init"]);
+        assert_eq!(out.code, 0, "{}", stdout(&out));
+        Repo { base, repo }
+    }
+
+    fn nxs(&self, args: &[&str]) -> nxs::Outcome {
+        nxs(&self.base, &self.repo, args)
+    }
 }
 
-fn files(states: &[(&str, &str)]) -> Value {
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+fn parts(state: &str, except: &[(&str, &str)]) -> Value {
     Value::Array(
-        states
+        PARTS
             .iter()
-            .map(|(path, state)| json!({ "path": path, "state": state }))
+            .map(|part| {
+                let state = except
+                    .iter()
+                    .find(|(p, _)| p == part)
+                    .map_or(state, |(_, s)| s);
+                json!({ "part": part, "state": state })
+            })
             .collect(),
     )
 }
 
 #[test]
-fn install_writes_every_missing_default_and_prints_the_report() {
-    let (base, repo) = repository("factory-install");
-
-    let out = nxs(&base, &repo, &["factory", "install"]);
-
-    assert_eq!(out.code, 0, "{}", stdout(&out));
-    // The fields in the RFC's order: `files` first, then `codeowners`.
-    let files: Vec<String> = SHIPPED
-        .iter()
-        .map(|p| format!(r#"{{"path":"{p}","state":"written"}}"#))
-        .collect();
-    assert_eq!(
-        stdout(&out),
-        format!("{{\"files\":[{}],\"codeowners\":null}}\n", files.join(","))
+fn init_installed_every_part_so_install_finds_each_current() {
+    let repo = Repo::new("factory-install");
+    assert!(
+        repo.repo.join(WORKFLOW).is_file(),
+        "init wrote the workflow"
     );
-    for path in SHIPPED {
-        assert!(repo.join(path).is_file(), "{path} is written");
-    }
-}
-
-#[test]
-fn install_again_finds_every_default_current() {
-    let (base, repo) = repository("factory-install-again");
-    nxs(&base, &repo, &["factory", "install"]);
-
-    let out = nxs(&base, &repo, &["factory", "install", "--update"]);
-
-    assert_eq!(out.code, 0, "{}", stdout(&out));
-    let states: Vec<(&str, &str)> = SHIPPED.iter().map(|p| (*p, "current")).collect();
-    assert_eq!(json(&out)["files"], files(&states));
-}
-
-#[test]
-fn a_team_changed_role_file_stays_byte_identical_with_and_without_update() {
-    let (base, repo) = repository("factory-install-team");
-    let team = "# Our coder\r\n\r\nWe work our own way.\n";
-    write(&repo, "factory/roles/coder.md", team);
 
     for args in [
         &["factory", "install"][..],
-        &["factory", "install", "--update"][..],
+        &["factory", "install", "--update"],
     ] {
-        let out = nxs(&base, &repo, args);
+        let out = repo.nxs(args);
         assert_eq!(out.code, 0, "{}", stdout(&out));
-        let report = json(&out);
-        let coder = report["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|f| f["path"] == "factory/roles/coder.md")
-            .unwrap();
-        assert_eq!(coder["state"], "team");
         assert_eq!(
-            fs::read(repo.join("factory/roles/coder.md")).unwrap(),
-            team.as_bytes()
+            json(&out),
+            json!({
+                "parts": parts("current", &[]),
+                "files": [{ "path": WORKFLOW, "state": "current" }],
+            })
+        );
+    }
+    let list = json(&repo.nxs(&["factory", "list"]));
+    let listed: Vec<&str> = list["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["target"].as_str().unwrap())
+        .collect();
+    for part in PARTS {
+        assert!(
+            listed.contains(&part),
+            "{part} is in the factory space: {listed:?}"
         );
     }
 }
 
 #[test]
-fn a_teams_own_role_is_never_touched_or_listed() {
-    let (base, repo) = repository("factory-install-legal");
-    write(&repo, "factory/roles/legal.md", "# Legal\n");
-    write(&repo, "CODEOWNERS", "/factory/roles/coder.md @owner\n");
-
-    let out = nxs(&base, &repo, &["factory", "install", "--update"]);
-
+fn a_part_the_team_changed_is_kept_and_a_missing_workflow_written() {
+    let repo = Repo::new("factory-install-team");
+    fs::write(repo.repo.join("coder.md"), "# Our coder\n").unwrap();
+    let out = repo.nxs(&[
+        "factory",
+        "edit",
+        "role:coder",
+        "--file",
+        "coder.md",
+        "--why",
+        "Ours.",
+    ]);
     assert_eq!(out.code, 0, "{}", stdout(&out));
-    assert!(!stdout(&out).contains("legal"), "{}", stdout(&out));
-    assert_eq!(
-        fs::read_to_string(repo.join("factory/roles/legal.md")).unwrap(),
-        "# Legal\n"
-    );
-}
+    fs::remove_file(repo.repo.join(WORKFLOW)).unwrap();
 
-#[test]
-fn codeowners_names_its_file_and_the_uncovered_paths_in_the_order_of_files() {
-    let (base, repo) = repository("factory-install-codeowners");
-    write(
-        &repo,
-        ".github/CODEOWNERS",
-        "/factory/roles/ @owner\n/factory/FACTORY.md @owner\n",
-    );
-
-    let out = nxs(&base, &repo, &["factory", "install"]);
+    let out = repo.nxs(&["factory", "install", "--update"]);
 
     assert_eq!(out.code, 0, "{}", stdout(&out));
     assert_eq!(
-        json(&out)["codeowners"],
+        json(&out),
         json!({
-            "file": ".github/CODEOWNERS",
-            "uncovered": [
-                "factory/CONFIG.md",
-                "factory/merge-gate/gate.toml",
-                "factory/merge-gate/github-workflow.yml",
-                "factory/merge-gate/prompt.md",
-                "factory/merge-gate/verdict.schema.json",
-                "factory/status-note.md",
-            ],
+            "parts": parts("current", &[("role:coder", "team")]),
+            "files": [{ "path": WORKFLOW, "state": "written" }],
         })
     );
+    let shown = json(&repo.nxs(&["factory", "show", "role:coder"]));
+    assert_eq!(shown["markdown"], "# Our coder\n");
 }
 
 #[test]
-fn markdown_lists_each_file_with_its_state_and_the_codeowners_gaps() {
-    let (base, repo) = repository("factory-install-md");
-    write(&repo, "factory/roles/coder.md", "# Our coder\n");
-    write(
-        &repo,
-        "CODEOWNERS",
-        "/factory/ @owner\n/factory/status-note.md\n",
-    );
+fn markdown_lists_each_part_and_the_workflow_with_its_state() {
+    let repo = Repo::new("factory-install-md");
 
-    let out = nxs(&base, &repo, &["factory", "install", "--md"]);
+    let out = repo.nxs(&["factory", "install", "--md"]);
 
     assert_eq!(out.code, 0, "{}", stdout(&out));
     assert_eq!(
         stdout(&out),
         "\
-- `factory/CONFIG.md`: written
-- `factory/FACTORY.md`: written
-- `factory/merge-gate/gate.toml`: written
-- `factory/merge-gate/github-workflow.yml`: written
-- `factory/merge-gate/prompt.md`: written
-- `factory/merge-gate/verdict.schema.json`: written
-- `factory/roles/coder.md`: team
-- `factory/roles/pm.md`: written
-- `factory/status-note.md`: written
-
-`CODEOWNERS` gives no code owner to:
-
-- `factory/status-note.md`
+- `config`: current
+- `factory`: current
+- `merge-gate-prompt`: current
+- `merge-gate-rules`: current
+- `merge-gate-schema`: current
+- `role:coder`: current
+- `role:pm`: current
+- `status-note`: current
+- `.github/workflows/merge-gate.yml`: current
 "
-    );
-}
-
-#[test]
-fn markdown_says_when_there_is_no_codeowners_file() {
-    let (base, repo) = repository("factory-install-md-none");
-
-    let out = nxs(&base, &repo, &["factory", "install", "--md"]);
-
-    assert_eq!(out.code, 0, "{}", stdout(&out));
-    assert!(
-        stdout(&out).ends_with(
-            "\nNo CODEOWNERS file: no code owner reviews a change to the factory's files.\n"
-        ),
-        "{}",
-        stdout(&out)
     );
 }
 
@@ -213,57 +165,6 @@ fn outside_a_repository_install_says_to_run_nxs_init_and_writes_nothing() {
 
     assert_eq!(out.code, 1);
     assert_eq!(json(&out)["error"]["kind"], "no_workspace");
-    assert!(!repo.join("factory").exists());
-}
-
-/// NXS-300: the install opens no database, so `nxs` never asks for the data directory or the
-/// device's keys.
-#[test]
-fn install_never_asks_for_the_data_directory_or_the_keys() {
-    let (_base, repo) = repository("factory-install-no-options");
-
-    let out = nxs::run(["nxs", "factory", "install"], &repo, || {
-        panic!("nxs factory install asked for the data directory and the keys")
-    });
-
-    assert_eq!(out.code, 0, "{}", stdout(&out));
-    for path in SHIPPED {
-        assert!(repo.join(path).is_file(), "{path} is written");
-    }
-}
-
-/// NXS-300: in a container with no key store and no data directory, such as a Claude Code cloud
-/// session's checkout that holds only `nexus-flow.toml`, the install succeeds. Linux only:
-/// pointing D-Bus at nothing leaves the Secret Service unreachable, while macOS and Windows
-/// always have a key store.
-#[cfg(target_os = "linux")]
-#[test]
-fn install_succeeds_on_a_machine_with_no_key_store() {
-    let (base, repo) = repository("factory-install-no-key-store");
-    fs::remove_dir_all(base.join("data")).unwrap();
-
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nxs"))
-        .args(["factory", "install"])
-        .current_dir(&repo)
-        .env("NXS_DATA_DIR", base.join("data"))
-        .env(
-            "DBUS_SESSION_BUS_ADDRESS",
-            "unix:path=/nonexistent/nxs-test-bus",
-        )
-        .output()
-        .expect("run nxs");
-
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-    let value: Value = serde_json::from_slice(&out.stdout).expect("JSON on stdout");
-    assert_eq!(value["files"].as_array().unwrap().len(), SHIPPED.len());
-    for path in SHIPPED {
-        assert!(repo.join(path).is_file(), "{path} is written");
-    }
-    assert!(!base.join("data").exists(), "no data directory was made");
-    fs::remove_dir_all(&base).unwrap();
+    assert!(!repo.join(".github").exists());
+    let _ = fs::remove_dir_all(&base);
 }

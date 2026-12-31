@@ -4,7 +4,8 @@
 // identity, and refuses a wait for pairing for an identity that is no identity (NXS-535). It gives
 // the recovery code of the account it created, until the code is confirmed (NXS-572). A sync
 // of every space, without `spaceId` (NXS-551), reports its wait as a sync of one space does.
-// `exists` is there and rejects outside a worker (NXS-586). It signs the account for a session,
+// `exists` is there and rejects outside a worker (NXS-586). `syncState` and `reconnect` (NXS-667)
+// read the sync and connect again. It signs the account for a session,
 // and finds and creates the repository space of a session's project (NXS-607). Node
 // stands in for the worker: the in-memory open needs no OPFS and no relay. Usage: node crates/browser/smoke.mjs <package dir>
 import { readFile } from "node:fs/promises";
@@ -17,6 +18,12 @@ const pkg = await import(pathToFileURL(join(dir, "nexus_flow_browser.js")).href)
 await pkg.default({ module_or_path: await readFile(join(dir, "nexus_flow_browser_bg.wasm")) });
 
 const engine = await pkg.openInMemory();
+// What a page reads of the sync (NXS-667): the connection, the member's own changes the relay has
+// not confirmed, and the SDK's sync error. Before the first sync the database is paused, and a
+// reconnect connects nothing: the first sync connects.
+assert.deepEqual(await engine.syncState(), { connection: "paused", unconfirmed: 0, error: null });
+assert.equal(await engine.reconnect(), undefined, "a reconnect before the first sync resolves");
+assert.equal((await engine.syncState()).connection, "paused", "and connects nothing");
 const { invitation, fingerprint } = engine.invitation();
 assert.ok(invitation.length > 0, "an invitation");
 assert.equal(fingerprint.split(/\s+/).length, 12, `twelve blocks: ${fingerprint}`);
@@ -62,6 +69,52 @@ assert.equal(project.kind, "repository");
 assert.deepEqual([project.host, project.org, project.repo], ["github.com", "Smoke", "Project"]);
 const found = await projects.findRepositorySpaces({ host: "github.com", org: "smoke", repo: "project" });
 assert.deepEqual(found, { own: [{ ...project, tickets: 0, lastChange: null }], others: [] }, "found by the origin's key as its own, with its tickets");
+// The owner's board (NXS-651; RFC 0014, "The browser package"): a repository space is no default
+// coordination and has no board, no repository records and no goals; a priority outside 0 to 4 is
+// refused before it is written; and the package's types carry the RFC's interfaces.
+assert.equal(project.isDefault, false, "a repository space is no default coordination");
+assert.deepEqual(await projects.board(project.spaceId), [], "a repository space has no board");
+assert.deepEqual(await projects.board(project.spaceId, { all: true, held: true }), []);
+assert.equal(await projects.boardEntry(project.spaceId, "zz.1"), null);
+assert.deepEqual(await projects.boardForTicket(project.spaceId, "app", "NXS-1"), []);
+assert.deepEqual(await projects.repositories(project.spaceId), []);
+assert.deepEqual(await projects.goals(project.spaceId), []);
+assert.equal(await projects.goal(project.spaceId, "zz.1"), null);
+const badPriority = await projects.boardPriority(project.spaceId, "zz.1", 7).then(() => null, (e) => e);
+assert.equal(badPriority?.kind, "priority-invalid", `priority 7: ${JSON.stringify(badPriority)}`);
+assert.equal(badPriority?.code, "priority_invalid", "RFC 0014's code, verbatim");
+const badSpace = await projects.board("not-a-space").then(() => null, (e) => e);
+assert.equal(badSpace?.kind, "invalid", `a malformed space id: ${JSON.stringify(badSpace)}`);
+assert.ok(!badSpace.message.includes("spaceId"), `the parameter is space: ${badSpace.message}`);
+const notCoordination = await projects.boardDone(project.spaceId, "ka.1").then(() => null, (e) => e);
+assert.equal(notCoordination?.kind, "entry-not-found", `boardDone on a repository space: ${JSON.stringify(notCoordination)}`);
+assert.equal(notCoordination?.code, "entry_not_found");
+for (const name of ["BoardEntry", "BoardFilter", "Repository", "Goal"]) {
+  assert.match(types, new RegExp(`export interface ${name} \\{`), `the types have ${name}`);
+}
+assert.match(types, /targetDate: string \| null;/, "a goal has its target date");
+assert.match(types, /board\(space: string, filter\?: BoardFilter\): Promise<BoardEntry\[\]>/, "board's filter is optional");
+assert.match(types, /repositories\(space: string\): Promise<Repository\[\]>/, "repositories answers Repository[]");
+assert.match(held, /\bisDefault: boolean;/, "HeldSpace has isDefault");
+// The requests between repositories (NXS-676; RFC 0009): a repository space holds none, a write
+// there is not-found, a filter the package does not know is invalid, and the types carry the
+// interfaces and the two decisions that need a reason.
+assert.deepEqual(await projects.requests(project.spaceId, "app"), [], "a repository space has no requests");
+assert.deepEqual(await projects.requests(project.spaceId, "app", { all: true, status: ["done"] }), []);
+assert.equal(await projects.request(project.spaceId, "app", "zz.1"), null);
+const requestElsewhere = await projects.requestAccept(project.spaceId, "app", "zz.1").then(() => null, (e) => e);
+assert.equal(requestElsewhere?.kind, "not-found", `requestAccept on a repository space: ${JSON.stringify(requestElsewhere)}`);
+const badDirection = await projects.requests(project.spaceId, "app", { direction: "sideways" }).then(() => null, (e) => e);
+assert.equal(badDirection?.kind, "invalid", `direction sideways: ${JSON.stringify(badDirection)}`);
+for (const name of ["Request", "RequestDetail", "RequestFilter", "ThreadEntry", "RequestTicket"]) {
+  assert.match(types, new RegExp(`export interface ${name} `), `the types have ${name}`);
+}
+assert.match(types, /memberKind: "device" \| "agent" \| "subAgent" \| null;/, "a Person has its member kind");
+assert.match(types, /requests\(space: string, repository: string, filter\?: RequestFilter\): Promise<Request\[\]>/);
+assert.match(types, /requestDecline\(space: string, repository: string, request: string, reason: string\): Promise<RequestDetail>/, "decline needs a reason");
+assert.match(types, /requestReopen\(space: string, repository: string, request: string, reason: string\): Promise<RequestDetail>/, "reopen needs a reason");
+assert.match(types, /requestAccept\(space: string, repository: string, request: string, comment\?: string \| null\): Promise<RequestDetail>/);
+
 // The relay options take an admission function (NXS-607); anything else in its place is refused.
 const noAdmission = await projects
   .sync({ relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t", admission: "not a function" })
@@ -119,6 +172,40 @@ assert.equal(await engine.recoveryCode(), null, "a confirmed code is forgotten")
 const board = await engine.tickets("00112233445566778899aabbccddeeff");
 assert.deepEqual(board, { projects: [], unassigned: [] }, "nothing before a sync");
 
+// The factory's reads (NXS-641) answer from what the database holds: nothing before a sync.
+const space = "00112233445566778899aabbccddeeff";
+assert.deepEqual(await engine.factoryParts(space), [], "no factory before a sync");
+assert.equal(await engine.factoryPart(space, "config"), null, "no part before a sync");
+assert.equal(await engine.factoryPart(space, "config", "0123456789abcdef"), null);
+assert.deepEqual(await engine.factoryHistory(space, "config"), []);
+assert.deepEqual(await engine.factoryProposals(space), []);
+assert.deepEqual(await engine.factoryProposals(space, "open"), []);
+assert.equal(await engine.factoryProposal(space, "ka.1"), null);
+assert.deepEqual(await engine.goals(space), [], "no goals before a sync");
+assert.equal(await engine.goal(space, "ka.1"), null);
+assert.deepEqual(await engine.decisions(space), [], "no decisions before a sync");
+assert.deepEqual(await engine.decisions(space, { current: true, topic: "factory" }), []);
+assert.equal(await engine.decision(space, "2026-12-28-a-decision"), null);
+const badFilter = await engine.decisions(space, { current: "yes" }).then(() => null, (e) => e);
+assert.equal(badFilter?.kind, "invalid", `a filter that is none: ${badFilter?.kind}`);
+// The factory's writes (NXS-641) refuse what nxs refuses, and write nothing into a space the
+// database does not hold.
+const badEdit = await engine.factoryEdit(space, "nonsense", "# A\n", "Why.").then(() => null, (e) => e);
+assert.equal(badEdit?.kind, "invalid", `an edit of no part: ${badEdit?.kind}`);
+const noWhy = await engine.factoryEdit(space, "config", "# A\n", " ").then(() => null, (e) => e);
+assert.equal(noWhy?.kind, "invalid", `an edit without a reason: ${noWhy?.kind}`);
+const unheld = await engine.factoryAccept(space, "ka.1").then(() => null, (e) => e);
+assert.ok(unheld?.kind, "an accept in a space the database does not hold is refused");
+const declineUnheld = await engine.factoryDecline(space, "ka.1", "No.").then(() => null, (e) => e);
+assert.ok(declineUnheld?.kind, "a decline in a space the database does not hold is refused");
+// The install (NXS-636) writes nothing into a space the database does not hold.
+const installUnheld = await engine.factoryInstall(space).then(() => null, (e) => e);
+assert.ok(installUnheld?.kind, "an install in a space the database does not hold is refused");
+const badTarget = await engine.factoryPart(space, "nonsense").then(() => null, (e) => e);
+assert.equal(badTarget?.kind, "invalid", `a target that names no part: ${badTarget?.kind}`);
+const badStatus = await engine.factoryProposals(space, "maybe").then(() => null, (e) => e);
+assert.equal(badStatus?.kind, "invalid", `a status that is none: ${badStatus?.kind}`);
+
 let calls = 0;
 const unsubscribe = engine.onChange(() => calls++);
 assert.equal(typeof unsubscribe, "function");
@@ -128,7 +215,7 @@ const refused = await engine.tickets("not a space id").then(
   () => null,
   (e) => e,
 );
-assert.equal(refused?.kind, "other");
+assert.equal(refused?.kind, "invalid", "a malformed space id, in every call (NXS-651)");
 
 // A sync that cannot reach its relay reports what it waits on after each turn (NXS-509), and a
 // close ends it.
@@ -148,6 +235,11 @@ assert.deepEqual(Object.keys(statuses[0]).sort(), [
 ]);
 assert.equal(statuses[0].spaceId, "00112233445566778899aabbccddeeff");
 assert.equal(statuses[0].held, false, "nothing held without a relay");
+// A reconnect while a sync waits drops the attempt and connects again; the sync keeps waiting.
+const turns = statuses.length;
+await engine.reconnect();
+while (statuses.length === turns) await new Promise((r) => setTimeout(r, 50));
+assert.notEqual((await engine.syncState()).connection, "paused", "connecting again after a reconnect");
 assert.deepEqual(await engine.spaces(), [], "a space not held yet is not listed");
 
 // A sync of every space the database holds (NXS-551): without a relay it waits to connect, with
@@ -174,6 +266,10 @@ const closed = await engine
   .sync({ spaceId: "00112233445566778899aabbccddeeff", relayUrl: "ws://127.0.0.1:9", relayToken: async () => "t" })
   .then(() => null, (e) => e);
 assert.equal(closed?.kind, "other", "a closed engine rejects");
+const reconnectClosed = await engine.reconnect().then(() => null, (e) => e);
+assert.equal(reconnectClosed?.kind, "other", "a closed engine does not reconnect");
+const stateClosed = await engine.syncState().then(() => null, (e) => e);
+assert.equal(stateClosed?.kind, "other", "a closed engine has no sync state");
 const spacesClosed = await engine.spaces().then(() => null, (e) => e);
 assert.equal(spacesClosed?.kind, "other", "a closed engine lists no spaces");
 const identityClosed = await engine.identity().then(() => null, (e) => e);

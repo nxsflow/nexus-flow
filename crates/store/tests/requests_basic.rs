@@ -231,6 +231,8 @@ fn a_request_names_the_goal_it_serves() {
     let goal = block_on(goals::add(
         &app,
         NewGoal {
+            coordination: true,
+            consumer: Some("central-infra".to_owned()),
             title: "Win 20 paying customers".to_owned(),
             focus: Some(GoalPlace::Last),
             ..NewGoal::default()
@@ -263,6 +265,8 @@ fn list_gives_open_and_accepted_requests_of_the_repository_focus_goals_first_the
     let goal = block_on(goals::add(
         &app,
         NewGoal {
+            coordination: true,
+            consumer: Some("central-infra".to_owned()),
             title: "In focus".to_owned(),
             focus: Some(GoalPlace::Last),
             ..NewGoal::default()
@@ -272,6 +276,8 @@ fn list_gives_open_and_accepted_requests_of_the_repository_focus_goals_first_the
     let later = block_on(goals::add(
         &app,
         NewGoal {
+            coordination: true,
+            consumer: Some("central-infra".to_owned()),
             title: "Later".to_owned(),
             ..NewGoal::default()
         },

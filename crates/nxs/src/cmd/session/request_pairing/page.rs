@@ -64,6 +64,7 @@ use crate::manufaktio::session::seconds;
 use crate::manufaktio::session_tokens::SessionSigned;
 use crate::manufaktio::tokens::{Bearer, CallError};
 use crate::manufaktio::Host;
+use crate::output::Format;
 
 /// How long the session waits for the signed identity when `--timeout` says nothing: as long as
 /// manufakt.io's backend keeps it (RFC 0012, "The account, signed for the session").
@@ -95,12 +96,6 @@ pub(super) enum Line {
         state: &'static str,
         account_identity: String,
         until: String,
-    },
-    Challenged {
-        session: String,
-        state: &'static str,
-        positions: [usize; 2],
-        words: [String; 2],
     },
     MailboxAwaited {
         session: String,
@@ -144,7 +139,7 @@ pub fn run(
     (id, files): (&SessionId, &SessionFiles),
     (committed, given): (Option<String>, Option<crate::manufaktio::Stage>),
     timeout: Option<u64>,
-    out: &mut dyn Write,
+    (format, out): (Format, &mut dyn Write),
 ) -> Result<(), CliError> {
     let origin = nexus_flow_facade::checkout_origin(dir)
         .filter(on_a_forge)
@@ -259,7 +254,7 @@ pub fn run(
                 requested,
                 (&session, &identity),
                 (None, &held, &left_open),
-                &mut *out,
+                (format, &mut *out),
             ));
             left_open.close();
             followed
@@ -299,7 +294,7 @@ pub fn run(
                 requested,
                 (&session, &identity),
                 (Some(&watch), &held, &left_open),
-                &mut *out,
+                (format, &mut *out),
             ));
             left_open.close();
             followed

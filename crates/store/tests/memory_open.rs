@@ -14,6 +14,7 @@ use std::time::Duration;
 use common::{block_on, data_dir, keys, scratch};
 use ncdb_relay_server::local::{Options, TestRelay};
 use nexus_flow_store::data_dir::DataDir;
+use nexus_flow_store::factory::record;
 use nexus_flow_store::id::SpaceId;
 use nexus_flow_store::members;
 use nexus_flow_store::memory::{self, CaughtUpError};
@@ -118,14 +119,19 @@ fn an_in_memory_member_added_as_app_syncs_the_space_and_reads_its_tickets() {
     ))
     .expect("the person adds the browser as app with its fingerprint");
     assert_eq!(added.role.as_deref(), Some("app"));
+    let factory = block_on(record::read(&opened))
+        .unwrap()
+        .expect("init made the repository's factory space");
     drop(opened);
     block_on(sync::sync(&repo, &device, keys(&device), WAIT)).unwrap();
 
     block_on(memory::caught_up(&mut browser, space, WAIT)).expect("caught up");
+    let mut expected = vec![space, factory];
+    expected.sort_by_key(|s| s.to_string());
     assert_eq!(
         block_on(memory::spaces(&browser)).unwrap(),
-        vec![space],
-        "the space it was added to and caught up with"
+        expected,
+        "the space it was added to and caught up with, and its factory space, where an app reads"
     );
     let read = block_on(tickets::list(
         browser_on(&browser, space),

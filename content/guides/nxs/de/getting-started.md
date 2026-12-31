@@ -45,6 +45,7 @@ $ nxs init --md
 - added the line asking for `nxs prime` to `AGENTS.md`; commit it
 - created `CLAUDE.md` with `@AGENTS.md`, so Claude Code reads `AGENTS.md`; commit it
 - this device is the space's only admin: if it is lost, nobody can add or remove members again; add a second admin device
+- `nxs factory install` wrote `config`, `factory`, `merge-gate-prompt`, `merge-gate-rules`, `merge-gate-schema`, `role:coder`, `role:pm`, `status-note` into the factory space, and `.github/workflows/merge-gate.yml`; commit it
 - `nxs factory install` wrote `factory/CONFIG.md`, `factory/FACTORY.md`, `factory/merge-gate/gate.toml`, `factory/merge-gate/github-workflow.yml`, `factory/merge-gate/prompt.md`, `factory/merge-gate/verdict.schema.json`, `factory/roles/coder.md`, `factory/roles/pm.md`, `factory/status-note.md`; commit them; there is no CODEOWNERS file, so no code owner reviews a change to the factory's files
 - `nxs genesis create` wrote `factory/GENESIS.md`, `factory/genesis-guide.md`; fill in GENESIS and commit them; there is no CODEOWNERS file, so no rule sends a change of `factory/GENESIS.md` to the owner
 ```
@@ -61,6 +62,7 @@ Session tritt dem Space stattdessen über das Gerät bei.
 ```console
 $ ls -A
 .git
+.github
 AGENTS.md
 CLAUDE.md
 factory
@@ -90,10 +92,17 @@ $ cat AGENTS.md
 Run `nxs prime` at the start of every session and after every context compaction, and read its whole output.
 ```
 
-`factory/` enthält die Arbeitsweise: wie Arbeit sich bewegt (`FACTORY.md`), die Werte des
-Repositorys (`CONFIG.md`), die Rollen pm und coder, die Regeln des Merge-Gates, die tägliche
-Statusnotiz und die Produktbeschreibung `GENESIS.md` mit einer Anleitung zum Ausfüllen. Das sind
-die Vorgaben; ab jetzt gehören sie deinem Team, und ein Update von `nxs` überschreibt nie, was du
+Die Arbeitsweise wird in den Factory-Space des Repositorys installiert, einen Space neben dem des
+Repositorys selbst: wie Arbeit sich bewegt (`factory`), die Werte des Repositorys (`config`), die
+Rollen pm und coder, die Regeln des Merge-Gates, sein Prompt und das Format seines Urteils, und die
+tägliche Statusnotiz. `nxs factory show <part>` gibt einen davon aus, und eine Änderung daran geht
+über `nxs factory propose` (siehe [Factory](nxs-factory)). `.github/workflows/merge-gate.yml` ist
+die eine Datei, die die Installation schreibt, weil die Forge nur Dateien ausführt: der Workflow,
+der die Entscheidung des [Merge-Gates](nxs-merge-gate) meldet.
+
+`factory/` enthält dieselben Vorgaben als Dateien, die `nxs prime` liest, bis es den Factory-Space
+liest, und die Produktbeschreibung `GENESIS.md` mit einer Anleitung zum Ausfüllen. Das sind die
+Vorgaben; ab jetzt gehören sie deinem Team, und ein Update von `nxs` überschreibt nie, was du
 geändert hast.
 
 ```console

@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use nexus_flow_facade::KEYCHAIN_ADVICE;
 
+pub mod agents;
 pub mod backend;
 pub mod broker;
 pub mod connect;
@@ -24,6 +25,7 @@ mod keystore;
 pub(crate) mod pkce;
 pub mod relay;
 pub mod ring;
+pub mod role_sessions;
 pub mod session;
 pub mod session_tokens;
 mod sign_in_item;
@@ -136,6 +138,11 @@ pub trait Host: Send + Sync {
     /// Waits `duration`, as a session waits between two polls of the broker.
     fn sleep(&self, duration: Duration) {
         std::thread::sleep(duration)
+    }
+    /// How long the setup waits, once it moved a space into the account, for the account's other
+    /// devices to be in that space before it writes their records (NXS-672).
+    fn account_devices_wait(&self) -> Duration {
+        Duration::from_secs(30)
     }
     /// The machine's host name, which a session's name on the broker's confirm page shows.
     fn host_name(&self) -> String {

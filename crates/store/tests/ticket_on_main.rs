@@ -1,7 +1,8 @@
 //! A ticket's `done` and `on_main` (RFC 0002, "Derived state"; RFC 0001, "Derived state"): a
 //! ticket is done when it is closed as done, and a done ticket is on main when a commit reachable
 //! from the base branch, `[git] base`, names its key in its title, a range of one tag included,
-//! or when every work link of it is an artifact. A ticket that is not done is not on main. A
+//! when one of its PR or branch work links is on main (NXS-450), or when every work link of it
+//! is an artifact. A ticket that is not done is not on main. A
 //! caller without a checkout gets `null`. The local git is only read: the fixtures have no
 //! remote, or one no fetch could reach.
 
@@ -9,11 +10,11 @@ mod common;
 
 use common::block_on;
 
-use common::checkout::{artifact, branch, Checkout};
+use common::checkout::{artifact, branch, pr, Checkout};
 use nexus_flow_store::config::Config;
 use nexus_flow_store::opened::Opened;
 use nexus_flow_store::repo_root::RepoRoot;
-use nexus_flow_store::tickets::{self, NewTicket, Ticket};
+use nexus_flow_store::tickets::{self, NewTicket, NewWork, Ticket};
 
 /// The tag of the device's keys, from a key such as `ab.1`.
 fn tag(ticket: &Ticket) -> String {
@@ -161,6 +162,64 @@ fn a_done_ticket_whose_work_is_all_artifacts_is_on_main() {
     assert_eq!(on_main(&checkout, &opened, &open), Some(false));
     assert_eq!(on_main(&checkout, &opened, &mixed), Some(false));
     assert_eq!(on_main(&checkout, &opened, &bare), Some(false));
+}
+
+/// NXS-450, the owner's option A: a done ticket is also on main when one of its PR or branch work
+/// links is, though no title names its key, as for a ticket whose commits name it by an old key.
+#[test]
+fn a_done_ticket_is_on_main_when_one_of_its_pr_or_branch_links_is() {
+    let checkout = Checkout::new("on-main-by-link");
+    let opened = checkout.opened();
+    let merged = checkout.commit("NEX-130: named by an old key");
+    checkout.git(&["branch", "merged"]);
+    checkout.git(&["checkout", "-q", "-b", "ahead"]);
+    let ahead = checkout.commit("Not merged yet");
+    checkout.git(&["checkout", "-q", "main"]);
+    checkout.commit("Main moves on");
+    let recorded = |commit: &str, n: u32| NewWork {
+        commit: Some(commit.to_owned()),
+        state: Some("merged".to_owned()),
+        ..pr(&format!("https://github.com/o/r/pull/{n}"))
+    };
+
+    let by_pr = checkout.ticket(&opened, "By its PR");
+    checkout.link(&opened, &by_pr.key, recorded(&merged, 1));
+    let by_branch = checkout.ticket(&opened, "By its branch");
+    checkout.link(&opened, &by_branch.key, branch("merged"));
+    let one_of_two = checkout.ticket(&opened, "One of two");
+    checkout.link(&opened, &one_of_two.key, recorded(&ahead, 2));
+    checkout.link(&opened, &one_of_two.key, branch("merged"));
+    let with_artifact = checkout.ticket(&opened, "Beside an artifact");
+    checkout.link(
+        &opened,
+        &with_artifact.key,
+        artifact("https://example.com/post"),
+    );
+    checkout.link(&opened, &with_artifact.key, branch("merged"));
+    let not_merged = checkout.ticket(&opened, "Not merged");
+    checkout.link(&opened, &not_merged.key, recorded(&ahead, 3));
+    checkout.link(&opened, &not_merged.key, branch("ahead"));
+    checkout.link(&opened, &not_merged.key, branch("gone"));
+    let open = checkout.ticket(&opened, "Merged but open");
+    checkout.link(&opened, &open.key, branch("merged"));
+    for ticket in [&by_pr, &by_branch, &one_of_two, &with_artifact, &not_merged] {
+        checkout.close(&opened, &ticket.id, "done");
+    }
+
+    assert_eq!(on_main(&checkout, &opened, &by_pr), Some(true));
+    assert_eq!(on_main(&checkout, &opened, &by_branch), Some(true));
+    assert_eq!(
+        on_main(&checkout, &opened, &one_of_two),
+        Some(true),
+        "one link suffices"
+    );
+    assert_eq!(on_main(&checkout, &opened, &with_artifact), Some(true));
+    assert_eq!(on_main(&checkout, &opened, &not_merged), Some(false));
+    assert_eq!(
+        on_main(&checkout, &opened, &open),
+        Some(false),
+        "not done: not on main"
+    );
 }
 
 #[test]

@@ -34,6 +34,8 @@ pub struct PairingStarted {
 /// must lie outside it: creates its member as an agent waiting to be paired, and returns its
 /// pairing request.
 pub async fn start_pairing(dir: &Path, data: &DataDir) -> Result<PairingStarted, SessionError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _scope = crate::database_lock::Scope::start();
     let (session, member, pairing_request) = open_new(dir, data, Kind::PairingAgent).await?;
     Ok(PairingStarted {
         session,

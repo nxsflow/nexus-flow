@@ -1,7 +1,7 @@
 //! NEX-145: `nxs goal add` (RFC 0005, "Where goals live", "The goal", "Status", "Public surfaces
 //! this RFC brings"). A person's device adds a goal `later`, or `focus` last or next to a goal in
 //! focus with `--focus`; pm, an agent, adds it `proposed`, and `--focus` fails with
-//! `goal_change_needs_a_person` and writes nothing. Without `[space] coordination` the command
+//! `goal_change_needs_a_person` and writes nothing. Without `[space] coordination`, `--coordination`
 //! fails with `no_coordination_space`, naming `nxs space create-coordination`. It prints the goal
 //! as `nxs goal show` prints one, the same as its `Engine::goal_add` counterpart returns it.
 
@@ -116,8 +116,14 @@ fn printed(goal: &Goal) -> Value {
         "id": goal.id,
         "key": goal.key,
         "title": goal.title,
+        "space": goal.space.as_str(),
+        "consumer": goal.consumer,
+        "contributors": goal.contributors,
+        "moved_to": goal.moved_to.as_ref().map(|to| json!({ "id": to.id, "key": to.key, "title": to.title })),
+        "moved_from": goal.moved_from.as_ref().map(|from| json!({ "repository": from.repository, "key": from.key, "id": from.id })),
         "description": goal.description,
         "reached_when": goal.reached_when,
+        "target_date": goal.target_date,
         "status": goal.status.as_str(),
         "position": goal.position,
         "status_at": goal.status_at,
@@ -169,8 +175,14 @@ fn a_device_adds_a_goal_later_with_every_flag_and_prints_it_as_show_does() {
             "id",
             "key",
             "title",
+            "space",
+            "consumer",
+            "contributors",
+            "moved_to",
+            "moved_from",
             "description",
             "reached_when",
+            "target_date",
             "status",
             "position",
             "status_at",
@@ -267,11 +279,21 @@ fn pm_adding_a_goal_in_focus_fails_goal_change_needs_a_person_and_writes_nothing
     );
 }
 
+/// A goal of the group needs the coordination space; one of the repository's own does not (RFC
+/// 0013, "Goals").
 #[test]
-fn without_a_coordination_space_it_fails_no_coordination_space() {
+fn without_a_coordination_space_a_coordination_goal_fails_no_coordination_space() {
     let repo = Repo::device("goal-add-no-coordination");
 
-    let (kind, msg) = error(&repo.nxs(&["goal", "add", "--title", "Nowhere"]));
+    let (kind, msg) = error(&repo.nxs(&[
+        "goal",
+        "add",
+        "--coordination",
+        "--consumer",
+        "app",
+        "--title",
+        "Nowhere",
+    ]));
 
     assert_eq!(kind, "no_coordination_space");
     assert!(msg.contains("nxs space create-coordination"), "{msg}");

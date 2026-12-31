@@ -13,7 +13,7 @@ use nexus_flow_facade::{init_with, DataDirError, Init as Report, Options, SyncMo
 use serde::Serialize;
 
 use crate::block_on::block_on;
-use crate::cmd::factory::Install;
+use crate::cmd::factory::{Install, SpaceInstall};
 use crate::cmd::genesis::{refused_unless_written, Create};
 use crate::error::CliError;
 use crate::output::{Format, Render, Style};
@@ -30,6 +30,9 @@ pub struct Init {
     space: String,
     /// Whether this run created the space; `false` when the file already named one.
     created: bool,
+    /// Whether this device holds the space; `false` until `nxs sync` gets a space the file names
+    /// that this device never held.
+    held: bool,
     /// How the space syncs: `island` while no relay is set, `relay` once one is.
     sync: &'static str,
     /// Whether the root holds a v1 workspace, `.nxs/`, which was left as it was.
@@ -45,7 +48,11 @@ pub struct Init {
     /// What `nxs init` did to `CLAUDE.md`: `added` `@AGENTS.md`, `created` the file with it, or
     /// found it `present`.
     claude_md: &'static str,
-    /// What the factory's install did, as `nxs factory install` prints it.
+    /// What the factory's install into the factory space did, as `nxs factory install` prints
+    /// it; empty when the factory space is not held yet.
+    factory_space: SpaceInstall,
+    /// What the factory's install into `factory/` did, which `nxs prime` reads until it reads the
+    /// factory space.
     factory: Install,
     /// What GENESIS's create did, as `nxs genesis create` prints it.
     genesis: Create,
@@ -75,6 +82,7 @@ impl From<&Report> for Init {
         Init {
             space: report.space.clone(),
             created: report.created,
+            held: report.held,
             sync: match report.sync {
                 SyncMode::Island => "island",
                 SyncMode::Relay => "relay",
@@ -91,6 +99,7 @@ impl From<&Report> for Init {
                 ClaudeMd::Created => "created",
                 ClaudeMd::Present => "present",
             },
+            factory_space: SpaceInstall::from(&report.factory_space),
             factory: Install::from(&report.factory),
             genesis: Create::from(&report.genesis),
         }
@@ -105,9 +114,13 @@ impl Render for Init {
             lines.push(format!(
                 "created the repository space `{space}` and recorded it in `nexus-flow.toml`; commit the file"
             ));
-        } else {
+        } else if self.held {
             lines.push(format!(
                 "`nexus-flow.toml` already names the repository space `{space}`; nothing was created"
+            ));
+        } else {
+            lines.push(format!(
+                "`nexus-flow.toml` names the repository space `{space}`, which this device does not hold yet; `nxs sync` gets it once this device is in an account that holds it"
             ));
         }
         lines.push(match self.sync {
@@ -151,6 +164,7 @@ impl Render for Init {
             );
         }
         let mut text: String = lines.iter().map(|line| format!("- {line}\n")).collect();
+        text.push_str(&self.factory_space.summary());
         text.push_str(&self.factory.summary());
         text.push_str(&self.genesis.summary());
         text
@@ -183,12 +197,19 @@ impl Init {
                 format!("{space} (created, in nexus-flow.toml)"),
             )
             .then("commit nexus-flow.toml")
-        } else {
+        } else if self.held {
             Row::new(
                 Mark::Done,
                 "space",
                 format!("{space} (already in nexus-flow.toml)"),
             )
+        } else {
+            Row::new(
+                Mark::Open,
+                "space",
+                format!("{space} (in nexus-flow.toml; this device does not hold it yet)"),
+            )
+            .then("nxs sync")
         }];
         rows.push(match self.sync {
             "relay" => Row::new(Mark::Done, "sync", "relay set on this device"),
@@ -196,6 +217,7 @@ impl Init {
                 Row::new(Mark::Open, "sync", "island — no relay set").then("nxs sync --relay <url>")
             }
         });
+        rows.push(self.factory_space.row());
         rows.push(self.factory.row());
         rows.push(self.genesis.row());
         rows.push(match self.agents_md {
