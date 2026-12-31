@@ -10,6 +10,7 @@ mod moved_repo;
 mod replay_run;
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use moved_repo::{log, Repo, WORKSPACE};
 use nexus_flow_migrate::marker;
@@ -70,6 +71,32 @@ fn space(device: &Opened, run: &str) -> Space {
         records: block_on(replay::records(device, run)).unwrap(),
         decisions,
         tags: tags.len(),
+    }
+}
+
+/// The key of the ticket the run `run` wrote for the v1 item `item`, once the device holds it.
+///
+/// The run writes as its migration member, and the device holds a change only once it synced it
+/// through the run's own relay, which stops with the run. A run stopped before its end leaves the
+/// rest to the next run, so a test that reads the device before that waits for what it reads
+/// while the run is still open (NXS-546, NXS-594).
+fn held_key(repo: &Repo, run: &str, item: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let device = repo.device();
+        let resumed = block_on(replay::resume(&device, run)).unwrap();
+        if let Some(ticket) = block_on(replay::moved(&device, &resumed.tickets))
+            .unwrap()
+            .remove(item)
+        {
+            return ticket.key;
+        }
+        drop(device);
+        assert!(
+            Instant::now() < deadline,
+            "the device holds no ticket for {item}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -185,12 +212,9 @@ fn a_mismatch_sets_verification_failed_and_lists_the_v1_and_the_space_value() {
     };
     while block_on(migration.step()).unwrap() {}
     let run = migration.run().to_owned();
+    let key = held_key(&repo, &run, "6j6v.bbbb");
     drop(migration);
     let device = repo.device();
-    let resumed = block_on(replay::resume(&device, &run)).unwrap();
-    let key = block_on(replay::moved(&device, &resumed.tickets)).unwrap()["6j6v.bbbb"]
-        .key
-        .clone();
     block_on(tickets::update(
         &device,
         &key,
