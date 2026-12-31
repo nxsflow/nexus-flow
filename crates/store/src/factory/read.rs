@@ -180,6 +180,18 @@ pub async fn part(opened: &Opened, target: &str, at: Option<&str>) -> Result<Sho
             current: true,
         });
     }
+    in_space(opened, &target, at).await
+}
+
+/// The text of `target` in the factory space as it stands, or at the version `at`, rebuilt from
+/// its history, whoever reads it: [`part`] for a reader without copies, and the check of the
+/// copies (`copies::check`).
+pub(crate) async fn in_space(
+    opened: &Opened,
+    target: &Target,
+    at: Option<&str>,
+) -> Result<Shown, ReadError> {
+    let target = target.clone();
     let space = factory(opened).await?;
     let text = current(opened, &space, &target).await?;
     let version = text.version();
@@ -370,6 +382,9 @@ pub enum ReadError {
     PartMissing { target: String },
     /// A role session's ad-hoc space holds copies of the rules, but none of the part.
     CopyMissing { target: String },
+    /// The checkout's `factory/` folder holds these files with a text other than the factory
+    /// space's, so a refresh of the copies would switch the sessions to other rules.
+    FilesDiffer { files: Vec<String> },
     /// No change of the part is at or from the version.
     VersionMissing { target: String, version: String },
     /// The history does not lead back from the text as it stands: an edit no change records, or a
@@ -388,6 +403,7 @@ impl ReadError {
             ReadError::TargetInvalid { .. } => "factory_target_invalid",
             ReadError::PartMissing { .. } => "factory_part_missing",
             ReadError::CopyMissing { .. } => "factory_copy_missing",
+            ReadError::FilesDiffer { .. } => "factory_files_differ",
             ReadError::VersionMissing { .. } => "factory_version_missing",
             ReadError::HistoryBroken { .. } => "factory_history_broken",
             ReadError::Database { .. } => "io",
@@ -414,6 +430,13 @@ impl fmt::Display for ReadError {
             ReadError::PartMissing { target } => {
                 write!(f, "the factory space holds no text for {target}")
             }
+            ReadError::FilesDiffer { files } => write!(
+                f,
+                "the checkout's factory/ folder differs from the factory space in {}: a session \
+                 that gets a copy stops reading these files, so run nxs factory import first, or \
+                 copy the space's texts all the same with --ignore-files",
+                files.join(", ")
+            ),
             ReadError::CopyMissing { target } => write!(
                 f,
                 "the ad-hoc space holds no copy of {target}: pm writes it with `nxs factory copies --refresh`"

@@ -5,6 +5,7 @@
 //! space's factory, such as a coordination's, comes as a method of its own beside these.
 
 use nexus_flow_store::factory::change::{self, Changed, Edit};
+use nexus_flow_store::factory::copies::{self, Mode, Report};
 use nexus_flow_store::factory::prime::{self, Rules};
 use nexus_flow_store::factory::proposal::{
     self, NewProposal, Proposal, ProposalDetail, ProposalStatus,
@@ -42,13 +43,23 @@ impl Engine {
         Ok(read::part(&self.opened, target, at).await?)
     }
 
+    /// pm's copies of the rules in its sessions' ad-hoc spaces: lists them, writes the copies a
+    /// changed text needs, or checks them against the factory space (`nxs factory copies`; RFC
+    /// 0013, "How a role session reads its rules"). A refresh refuses with `factory_files_differ`
+    /// while the checkout's `factory/` folder differs from the space, unless it ignores the files.
+    pub async fn factory_copies(&self, mode: Mode) -> Result<Report, Error> {
+        Ok(copies::copies(&self.opened, mode).await?)
+    }
+
     /// The changes of `target`, newest first, with their gaps: `nxs factory history`.
     pub async fn factory_history(&self, target: &str) -> Result<History, Error> {
         Ok(read::history(&self.opened, target).await?)
     }
 
     /// Writes a proposal open into the repository space, against the version of its target as it
-    /// stands: `nxs factory propose`. Every writer of the repository space may propose.
+    /// stands: `nxs factory propose`. Every writer of the repository space may propose. A role
+    /// session that holds pm's copies proposes against its copy's version, and only for a text it
+    /// holds a copy of (NXS-637).
     pub async fn factory_propose(&self, new: NewProposal) -> Result<Proposal, Error> {
         Ok(proposal::propose(&self.opened, new).await?)
     }

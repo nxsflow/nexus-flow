@@ -21,6 +21,8 @@ pub struct Copy {
     pub version: String,
     /// The text as Markdown; a role's with its `prime` block as front matter.
     pub body: String,
+    /// When pm wrote it.
+    pub copied_at: String,
 }
 
 /// The newest copy of `target` in the ad-hoc space `space`, by `copiedAt`; `None` when it holds
@@ -35,6 +37,7 @@ pub async fn newest(db: &Db, space: &Space, target: &str) -> Result<Option<Copy>
             newest = Some(Copy {
                 version: field(object, "version"),
                 body: field(object, "body"),
+                copied_at: field(object, "copiedAt"),
             });
         }
         match (page.has_more, page.cursor.take()) {

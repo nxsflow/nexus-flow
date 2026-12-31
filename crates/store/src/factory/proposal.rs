@@ -11,7 +11,9 @@ use std::fmt;
 
 use nocentraldb::{MemberId, Object, Reference, Space, Value};
 
+use super::copy;
 use super::diff;
+use super::prime;
 use super::read::{self, ReadError};
 use super::text::{self, field, file_form, valid_role, Target};
 use crate::id::SpaceId;
@@ -146,6 +148,32 @@ impl Proposed {
 
 /// Checks `new` and writes it open into the repository space of `opened`, as one change, with a
 /// key minted for it.
+/// The version a proposal of `proposed` is made against: the factory space's text as it stands,
+/// or for a role session that holds copies, the version of its newest copy (NXS-637), which is
+/// the text the session read. A session proposes only a text it holds a copy of, since one
+/// without a base would conflict at every accept.
+async fn base_version(
+    opened: &Opened,
+    proposed: &Proposed,
+) -> Result<Option<String>, ProposalError> {
+    let target = proposed.text();
+    if let Some(space) = prime::with_copies(opened).await? {
+        let name = target.to_string();
+        return match copy::newest(opened.db(), &space, &name).await? {
+            Some(copy) => Ok(Some(copy.version)),
+            None => Err(ProposalError::Read(ReadError::CopyMissing { target: name })),
+        };
+    }
+    let factory = read::factory(opened).await?;
+    let current = text::find(opened, &factory, &target).await?;
+    if matches!(proposed, Proposed::Retire(_)) && current.is_none() {
+        return Err(ProposalError::Read(ReadError::PartMissing {
+            target: target.to_string(),
+        }));
+    }
+    Ok(current.as_ref().map(text::Text::version))
+}
+
 pub async fn propose(opened: &Opened, new: NewProposal) -> Result<Proposal, ProposalError> {
     let why = new.why.trim();
     if why.is_empty() {
@@ -171,14 +199,7 @@ pub async fn propose(opened: &Opened, new: NewProposal) -> Result<Proposal, Prop
             body
         }
     };
-    let factory = read::factory(opened).await?;
-    let current = text::find(opened, &factory, &proposed.text()).await?;
-    if matches!(proposed, Proposed::Retire(_)) && current.is_none() {
-        return Err(ProposalError::Read(ReadError::PartMissing {
-            target: proposed.text().to_string(),
-        }));
-    }
-    let base_version = current.as_ref().map(text::Text::version);
+    let base_version = base_version(opened, &proposed).await?;
     let (space_id, space) = repository(opened)?;
     let ticket = match &new.ticket {
         Some(text) => Some(keys::resolve(opened, &space_id, text).await?),
