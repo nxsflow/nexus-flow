@@ -1,6 +1,7 @@
 ---
 type: feature
 tickets: [NXS-682]
+facade: none
 ---
 The report of `nxs migrate --from-linear` no longer lists done tickets that commits name only by their old key, since they now read as on main.
 
