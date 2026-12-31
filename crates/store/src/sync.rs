@@ -32,6 +32,7 @@ use crate::device::{
     read_admission, write_admission, Admission, DeviceSettings, Manufaktio, RelayUrl,
     SettingsError, SignIn, ADMISSION_FILE,
 };
+use crate::factory::record;
 use crate::genesis_text::{Copied, GenesisTextError};
 use crate::id::{SessionId, SpaceId};
 use crate::member_select::{RunAs, SessionFiles};
@@ -614,6 +615,11 @@ pub(crate) async fn behind(opened: &mut Opened) -> Result<Option<Behind>, InitEr
     if opened.session().is_some() {
         spaces.extend(beside(opened).await?);
     }
+    for space in factories(opened).await? {
+        if !spaces.iter().any(|s| s.space == space.space) {
+            spaces.push(space);
+        }
+    }
     let connected = sync.connection == Connection::Connected;
     if connected && sync.unconfirmed == 0 && spaces.is_empty() {
         return Ok(None);
@@ -636,6 +642,50 @@ async fn beside(opened: &Opened) -> Result<Vec<SpaceBehind>, InitError> {
     for info in opened.db().spaces().list().await? {
         let id = SpaceId(info.id);
         if opened.held(&id).is_some() || info.model == Some(SpaceModel::Another) {
+            continue;
+        }
+        let status = match info.joining {
+            true => None,
+            false => opened.copy(&id).await?.map(|s| s.status().current()),
+        };
+        let held = status.is_some();
+        let initial_sync_complete = status.as_ref().is_some_and(|s| s.initial_sync_complete);
+        let space_behind = status.map_or(0, |s| s.behind);
+        if !held || !initial_sync_complete || space_behind > 0 {
+            behind.push(SpaceBehind {
+                space: id,
+                held,
+                initial_sync_complete,
+                behind: space_behind,
+            });
+        }
+    }
+    Ok(behind)
+}
+
+/// The factory spaces of the open, held spaces that are still behind (NXS-692): a space's
+/// `spaceFactory` record can reach a device in the sync that brings the space, before the device
+/// holds the factory space it names, and `nxs factory edit` reads that space next. Only a factory
+/// space the database lists counts, held or being joined, as the relay's `welcome` lists every
+/// space of the member: one it does not list is no space of this member's, such as another
+/// developer's or a session's, and a wait for it would last until a reconnect.
+async fn factories(opened: &Opened) -> Result<Vec<SpaceBehind>, InitError> {
+    let mut named = Vec::new();
+    for (_, space) in opened.spaces() {
+        let Some(space) = space else { continue };
+        if let Some(factory) = record::read_held(opened, space).await? {
+            if opened.held(&factory).is_none() && !named.contains(&factory) {
+                named.push(factory);
+            }
+        }
+    }
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut behind = Vec::new();
+    for info in opened.db().spaces().list().await? {
+        let id = SpaceId(info.id);
+        if !named.contains(&id) {
             continue;
         }
         let status = match info.joining {
