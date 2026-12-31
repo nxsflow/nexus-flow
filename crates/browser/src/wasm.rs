@@ -31,7 +31,7 @@
 //! engine.decision(spaceId, handle): Promise<Decision | null>
 //! engine.factoryAccept(spaceId, key): Promise<FactoryProposal>
 //! engine.factoryDecline(spaceId, key, why): Promise<FactoryProposal>
-//! engine.factoryEdit(spaceId, target, markdown, why): Promise<FactoryPart>
+//! engine.factoryEdit(spaceId, target, markdown, why, { baseVersion }?): Promise<FactoryPart>
 //! engine.factoryInstall(spaceId): Promise<FactoryInstall>
 //! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; isDefault: boolean; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
 //! engine.board(spaceId, filter?: { held?, repository?, all? }): Promise<BoardEntry[]>
@@ -58,14 +58,17 @@
 //! `pairing-expired`, `pairing-lapsed`, `pairing-withdrawn`, `pairing-answered`,
 //! `pairing-not-waiting`, `pairing-declined`, `wrong-word`, `no-mailbox`, `invalid`,
 //! `invalid-certificate`, `not-a-coordination-space`, `loopback-blocked`, `conflict`, `not-open`,
-//! `not-found`, one of the
+//! `not-found`, `factory-version-moved`, `factory-history-broken`, one of the
 //! board's refusals in kebab case such as `board-transition-not-allowed`,
 //! `request-transition-not-allowed`, or `other`
 //! ([`crate::Failure`]); a `wrong-word` carries `position` and `triesLeft` too
 //! ([`crate::Rejection`]), and a refusal of the board's `code`, RFC 0014's code verbatim
 //! (NXS-651), as does `not-a-coordination-space` from `addSession` (NXS-659). A
 //! `request-transition-not-allowed` carries `code`, the request's `status`, the `transition` asked
-//! for and `bySide` (NXS-676). A malformed space id is `invalid` in every call that takes one.
+//! for and `bySide` (NXS-676). A `factory-version-moved` from `factoryEdit` carries `code` and
+//! `currentVersion`, and a `factory-history-broken` from `factoryPart` with `at`,
+//! `factoryHistory` or `factoryAccept` carries `code` (NXS-693, the typings' `FactoryRefusal`). A malformed
+//! space id is `invalid` in every call that takes one.
 //!
 //! `openPersistent(name)` (NXS-522) opens the database `name` on OPFS, with its keys in
 //! IndexedDB: after a reload the same name opens the same member, with the spaces and tickets it
@@ -442,13 +445,13 @@ impl Inner {
     }
 
     /// Runs `read`, a read or a write, on the engine once it has the turn.
-    async fn read<T: Serialize>(
+    async fn read<T: Serialize, E: Serialize>(
         &self,
-        read: impl AsyncFnOnce(&mut Engine) -> Result<T, Failure>,
+        read: impl AsyncFnOnce(&mut Engine) -> Result<T, E>,
     ) -> Result<JsValue, JsValue> {
         let mut guard = self.engine.lock().await;
         let engine = guard.as_mut().ok_or_else(closed)?;
-        Ok(js(&read(engine).await.map_err(rejected)?))
+        Ok(js(&read(engine).await.map_err(|e| js(&e))?))
     }
 }
 
@@ -675,6 +678,33 @@ export interface FactoryPart {
   /** The `nxs factory install` state, from the shipped hashes: a role no default ships is "team" or "retired"; null for GENESIS, which no install writes. */
   installState: "current" | "older_default" | "team" | "retired" | null;
 }
+
+/** The options of `factoryEdit` (NXS-693). */
+export interface FactoryEditOptions {
+  /**
+   * The version the text was written against, as a part's `version`. When the part is at
+   * another version, or has no text, nothing is written and the call rejects with
+   * `factory-version-moved` and the `currentVersion`. Left out, the edit writes over whatever
+   * stands. It compares with what this database holds while no other call of this page writes,
+   * so an edit made on another device goes unseen when it is not synced yet or when the running
+   * sync takes it in between the check and the write. Both edits are then written, as without
+   * `baseVersion`, and the one that lost still shows in `factoryHistory`: the newer of the two
+   * changes has `gap`, since both name the same `previous`.
+   */
+  baseVersion?: string;
+}
+
+/**
+ * What a factory call rejects with besides `{ kind, message }`, each with its code as `nxs`
+ * names it (NXS-693): `factory-version-moved` from `factoryEdit` with a `baseVersion` the part
+ * is no longer at, `currentVersion` the version it is at, null while it has no text; and
+ * `factory-history-broken` from `factoryPart` with `at`, `factoryHistory` and `factoryAccept`,
+ * for a version that cannot be rebuilt from the part's changes, as after an edit no change
+ * records.
+ */
+export type FactoryRefusal =
+  | { kind: "factory-version-moved"; code: "factory_version_moved"; message: string; currentVersion: string | null }
+  | { kind: "factory-history-broken"; code: "factory_history_broken"; message: string };
 
 /** What `factoryInstall` answers: each shipped part, in bytewise order, with the state the install found it in. */
 export interface FactoryInstall {
@@ -1141,6 +1171,24 @@ pub fn invitation_fingerprint_js(invitation: String) -> Promise {
         let read = invitation_fingerprint(&invitation).map_err(rejected)?;
         Ok(js(&read))
     })
+}
+
+/// The `baseVersion` of `factoryEdit`'s options: `None` without options or without the field; a
+/// value that is no string rejects with `invalid`.
+fn base_version(options: &JsValue) -> Result<Option<String>, JsValue> {
+    if options.is_undefined() || options.is_null() {
+        return Ok(None);
+    }
+    match field(options, "baseVersion")? {
+        base if base.is_undefined() || base.is_null() => Ok(None),
+        base => base.as_string().map(Some).ok_or_else(|| {
+            rejected(Failure {
+                kind: "invalid",
+                message: "baseVersion is a version, as a part's version, and a string".to_owned(),
+                code: None,
+            })
+        }),
+    }
 }
 
 fn field(options: &JsValue, name: &str) -> Result<JsValue, JsValue> {
@@ -1747,7 +1795,10 @@ impl BrowserEngine {
     }
 
     /// Writes `markdown`, the whole new text, into the part `target` with the reason `why`, as
-    /// anchored edits with its change record; answers the part with its new text.
+    /// anchored edits with its change record; answers the part with its new text. With
+    /// `options.baseVersion`, the version the page's text was written against, a part at another
+    /// version now, or one with no text, is not written: the call rejects with
+    /// `factory-version-moved` and the `currentVersion` (NXS-693).
     #[wasm_bindgen(js_name = factoryEdit, unchecked_return_type = "Promise<FactoryPart>")]
     pub fn factory_edit(
         &self,
@@ -1755,13 +1806,15 @@ impl BrowserEngine {
         target: String,
         markdown: String,
         why: String,
+        #[wasm_bindgen(unchecked_optional_param_type = "FactoryEditOptions")] options: JsValue,
     ) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let space = space_id(Some(space))?;
+            let base = base_version(&options)?;
             inner
                 .read(async move |e: &mut Engine| {
-                    factory_edit(e, space, &target, &markdown, &why).await
+                    factory_edit(e, space, &target, &markdown, &why, base.as_deref()).await
                 })
                 .await
         })
