@@ -1142,6 +1142,13 @@ impl Engine {
         .await
     }
 
+    /// The state each shipped part has in the factory space, as [`Engine::factory_install`]
+    /// without `update` would report it, without writing: for a page that shows them. A session
+    /// may read it too.
+    pub async fn factory_install_states(&self) -> Result<Vec<space_install::PartReport>, Error> {
+        space_install::states(&self.opened, &Defaults::embedded()).await
+    }
+
     /// Imports the checkout's `factory/` from its base branch, or from `base`, into the
     /// repository's factory space, or with `check` only compares it: `nxs factory import`
     /// (RFC 0013, "Migration"). A part holding a default this build or an earlier one shipped

@@ -39,8 +39,9 @@ mod wasm;
 
 pub use decisions::{decision, decisions, Decision, DecisionItem, DecisionsFilter};
 pub use factory::{
-    factory_accept, factory_decline, factory_edit, factory_history, factory_part, factory_parts,
-    factory_proposal, factory_proposals, FactoryChange, FactoryPart, FactoryProposal, LastChange,
+    factory_accept, factory_decline, factory_edit, factory_history, factory_install, factory_part,
+    factory_parts, factory_proposal, factory_proposals, FactoryChange, FactoryInstall, FactoryPart,
+    FactoryProposal, InstalledPart, LastChange,
 };
 pub use goals::{goal, goals, Goal, MovedTo};
 pub use hand_over::{hand_over_message, loopback_blocked, loopback_url, HandOverAnswer};

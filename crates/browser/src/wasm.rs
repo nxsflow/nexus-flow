@@ -32,6 +32,7 @@
 //! engine.factoryAccept(spaceId, key): Promise<FactoryProposal>
 //! engine.factoryDecline(spaceId, key, why): Promise<FactoryProposal>
 //! engine.factoryEdit(spaceId, target, markdown, why): Promise<FactoryPart>
+//! engine.factoryInstall(spaceId): Promise<FactoryInstall>
 //! engine.spaces(): Promise<{ spaceId: string; relayUrl: string | null; kind: string | null; isDefault: boolean; name: string | null; host: string | null; org: string | null; repo: string | null }[]>
 //! engine.board(spaceId, filter?: { held?, repository?, all? }): Promise<BoardEntry[]>
 //! engine.boardEntry(spaceId, key): Promise<BoardEntry | null>
@@ -123,7 +124,9 @@
 //! the goals it serves, resolved in the coordination space that holds them. `factoryAccept`,
 //! `factoryDecline` and `factoryEdit` write as `nxs factory accept`, `decline` and `edit` do, on
 //! the person's device the browser is; an accept whose merge collides rejects with `conflict` and
-//! names the blocks, and changes nothing.
+//! names the blocks, and changes nothing. `factoryInstall` installs the shipped defaults into the
+//! space's factory space as `nxs factory install` does, without the merge gate's workflow, which
+//! needs a checkout.
 //!
 //! `sync` resolves once the spaces are caught up with the relay; it does not wait for the
 //! member's own changes, since a change the relay refuses would keep it from ever resolving.
@@ -225,10 +228,11 @@ mod session;
 use crate::{
     board_entry_of, board_for_ticket_of, board_of, board_refusal, board_write, changed,
     database_kind, decision, decisions, factory_accept, factory_decline, factory_edit,
-    factory_history, factory_part, factory_parts, factory_proposal, factory_proposals, failure,
-    goal, goals, invitation_fingerprint, other, read_of, relay_url, replaced_at_open,
-    repositories_of, request_of, request_write, requests_of, snapshot, spaces, Board, BoardQuery,
-    BoardWrite, DecisionsFilter, Failure, Held, RequestQuery, RequestWrite, Snapshot, Turns,
+    factory_history, factory_install, factory_part, factory_parts, factory_proposal,
+    factory_proposals, failure, goal, goals, invitation_fingerprint, other, read_of, relay_url,
+    replaced_at_open, repositories_of, request_of, request_write, requests_of, snapshot, spaces,
+    Board, BoardQuery, BoardWrite, DecisionsFilter, Failure, Held, RequestQuery, RequestWrite,
+    Snapshot, Turns,
 };
 
 /// How long `sync` holds the engine in one turn before it lets a read in.
@@ -668,8 +672,13 @@ export interface FactoryPart {
   lastChange: { at: string; by: Person; why: string; source: ChangeSource } | null;
   /** The keys of the open proposals for this part, oldest first. */
   openProposals: string[];
-  /** The `nxs factory install` state, from the shipped hashes; null until the shipped defaults are installed into the space. */
+  /** The `nxs factory install` state, from the shipped hashes: a role no default ships is "team" or "retired"; null for GENESIS, which no install writes. */
   installState: "current" | "older_default" | "team" | "retired" | null;
+}
+
+/** What `factoryInstall` answers: each shipped part, in bytewise order, with the state the install found it in. */
+export interface FactoryInstall {
+  parts: { part: string; state: "written" | "current" | "older_default" | "team" | "retired" }[];
 }
 
 /** One change of a part. */
@@ -1754,6 +1763,19 @@ impl BrowserEngine {
                 .read(async move |e: &mut Engine| {
                     factory_edit(e, space, &target, &markdown, &why).await
                 })
+                .await
+        })
+    }
+
+    /// Installs the shipped defaults into the space's factory space, as `nxs factory install`
+    /// without `--update` does; answers each shipped part with its state.
+    #[wasm_bindgen(js_name = factoryInstall, unchecked_return_type = "Promise<FactoryInstall>")]
+    pub fn factory_install(&self, space: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let space = space_id(Some(space))?;
+            inner
+                .read(async move |e: &mut Engine| factory_install(e, space).await)
                 .await
         })
     }
