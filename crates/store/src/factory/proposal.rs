@@ -523,6 +523,13 @@ pub enum ProposalError {
     HasHtml { target: String, line: usize },
     /// The role is retired: a shipped default is never written over it.
     RoleRetired { name: String },
+    /// `nxs factory import` found files the rich text cannot hold, each written as
+    /// `factory/<path> line <n>: <why>` or `factory/<path>: <why>`; nothing was written.
+    ImportRefused { files: Vec<String> },
+    /// `nxs factory import` runs in a checkout, whose base branch it reads.
+    ImportNeedsACheckout,
+    /// The local git holds no commit for the base `nxs factory import` was to read.
+    ImportBaseMissing { base: String },
     /// The space written into holds no proposals.
     WrongSpace(WrongSpace),
     /// The database failed.
@@ -550,6 +557,9 @@ impl ProposalError {
             ProposalError::NeedsAPerson { .. } => "factory_change_needs_a_person",
             ProposalError::Conflict { .. } => "conflict",
             ProposalError::RoleRetired { .. } => "role_retired",
+            ProposalError::ImportRefused { .. } => "factory_import_refused",
+            ProposalError::ImportNeedsACheckout => "factory_import_needs_a_checkout",
+            ProposalError::ImportBaseMissing { .. } => "factory_import_base_missing",
             ProposalError::HasHtml { .. } => "factory_text_has_html",
             ProposalError::WrongSpace(e) => e.code().unwrap_or("validation"),
             ProposalError::Database { .. } => "io",
@@ -590,6 +600,19 @@ impl fmt::Display for ProposalError {
                 "the proposal {key} and a change since it was written both change {}; nothing \
                  was written: propose again against the text as it stands",
                 blocks.join("; ")
+            ),
+            ProposalError::ImportRefused { files } => write!(
+                f,
+                "the rich text cannot hold {}; fix the files on the base branch and import again, \
+                 nothing was written",
+                files.join("; ")
+            ),
+            ProposalError::ImportNeedsACheckout => f.write_str(
+                "nxs factory import reads factory/ from the base branch: run it in a checkout",
+            ),
+            ProposalError::ImportBaseMissing { base } => write!(
+                f,
+                "the local git holds no commit for {base}; fetch it, or name another with --base"
             ),
             ProposalError::RoleRetired { name } => write!(
                 f,
