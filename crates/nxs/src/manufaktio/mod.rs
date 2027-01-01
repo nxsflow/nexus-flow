@@ -144,6 +144,17 @@ pub trait Host: Send + Sync {
     fn account_devices_wait(&self) -> Duration {
         Duration::from_secs(30)
     }
+    /// How long the setup waits for the space `nexus-flow.toml` names to reach a device that
+    /// just joined an account, before it gives up on it (NXS-701): `projects` when the file's
+    /// `[sync] account` names the account the device joined, which then holds the space, and the
+    /// setup waits as long as it waits for the browser; otherwise half a minute, after which the
+    /// account is taken as one without the space (NXS-670).
+    fn named_space_wait(&self, projects: bool) -> Duration {
+        match projects {
+            true => connect::WAIT,
+            false => Duration::from_secs(30),
+        }
+    }
     /// The machine's host name, which a session's name on the broker's confirm page shows.
     fn host_name(&self) -> String {
         system_host_name()
