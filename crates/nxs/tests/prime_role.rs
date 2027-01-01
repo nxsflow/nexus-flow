@@ -217,11 +217,26 @@ fn an_invalid_block_or_a_missing_role_file_prints_role_error_and_every_decision(
         decisions_part(&device),
         "every decision in force"
     );
+    // The decisions are dated the day the test runs, so the line after the heading starts with
+    // that day's date, whatever the year.
+    let md = without_texts(without_usage(&coder_md));
+    let decisions = md
+        .strip_prefix(&format!(
+            "# Role\n\n- role: coder\n- role_source: files\n- role_error: {message}\n\n# Role: coder\n\n# Decisions in force\n\n"
+        ))
+        .unwrap_or_else(|| panic!("{coder_md}"))
+        .as_bytes();
     assert!(
-        without_texts(without_usage(&coder_md)).starts_with(&format!(
-            "# Role\n\n- role: coder\n- role_source: files\n- role_error: {message}\n\n# Role: coder\n\n# Decisions in force\n\n2026-"
-        )),
-        "{coder_md}"
+        decisions.len() > 10
+            && decisions[..10]
+                .iter()
+                .enumerate()
+                .all(|(at, byte)| if at == 4 || at == 7 {
+                    *byte == b'-'
+                } else {
+                    byte.is_ascii_digit()
+                }),
+        "a decision line dated YYYY-MM-DD follows: {coder_md}"
     );
     assert_eq!(legal_json["role_error"]["code"], "role_missing");
     assert!(
