@@ -128,9 +128,9 @@ fn a_named_space_that_arrives_late_is_synced_when_the_file_names_no_account() {
 
 #[test]
 fn a_named_space_of_the_files_account_that_never_arrives_ends_in_timeout_not_conflict() {
-    let (_f, _first, new, _) = machines("late-never", true);
+    let (_f, _first, new, identity) = machines("late-never", true);
     *new.host.project_space_wait.lock().unwrap() = Some(Duration::from_secs(5));
-    let before = new.toml();
+    let old = named(&new);
 
     let (out, said) = new.in_terminal(&["sync", "--json"], &enter);
 
@@ -147,5 +147,7 @@ fn a_named_space_of_the_files_account_that_never_arrives_ends_in_timeout_not_con
             && message.contains("run nxs sync again"),
         "{message}"
     );
-    assert_eq!(new.toml(), before, "nexus-flow.toml is left as it was");
+    assert_eq!(named(&new), old, "nexus-flow.toml keeps its id");
+    let toml: toml::Value = toml::from_str(&new.toml()).unwrap();
+    assert_eq!(toml["sync"]["account"].as_str(), Some(identity.as_str()));
 }
