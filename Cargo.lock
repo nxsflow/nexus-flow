@@ -1548,9 +1548,9 @@ dependencies = [
 
 [[package]]
 name = "ncdb-core"
-version = "0.7.0-beta.5"
+version = "0.7.0-beta.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d714b0415b0d22513aa591149d385d4e5c88c66fbcdabe5f1dd1b9759c37e3e0"
+checksum = "0dd0e5df1eaeda630fc18ae7a506306c4b63efec2b81f15952a338eaf707c86e"
 dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
@@ -1577,18 +1577,18 @@ dependencies = [
 
 [[package]]
 name = "ncdb-plugin"
-version = "0.7.0-beta.5"
+version = "0.7.0-beta.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad8b36ae068bdd66a5ec536871abb4e0392f164e732e8abac8f05b5cd212b3d8"
+checksum = "7f00a9dd9341ac056179fb0546a1b79301352112a6d7880ffaa8b4ca63c62793"
 dependencies = [
  "minicbor",
 ]
 
 [[package]]
 name = "ncdb-relay"
-version = "0.7.0-beta.5"
+version = "0.7.0-beta.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6c5bee3b1c90670def344360d781d5741b94b31b5c4aa2e067f2c1db8e950e0"
+checksum = "43f36ed52698f3d161935ed9ffaf8636a39bfcff6802057714c379b64d767e76"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -1600,9 +1600,9 @@ dependencies = [
 
 [[package]]
 name = "ncdb-relay-server"
-version = "0.7.0-beta.5"
+version = "0.7.0-beta.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e686fe5646156f402bc27b38609f169f251282cc41db9f87710c0e0378adcdd5"
+checksum = "775ad567cd59646fa3dcb9627a0778050821be6592cb7e875ee0f19ea86bac3b"
 dependencies = [
  "ed25519-dalek",
  "futures-util",
@@ -1721,9 +1721,9 @@ dependencies = [
 
 [[package]]
 name = "nocentraldb"
-version = "0.7.0-beta.5"
+version = "0.7.0-beta.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "813c968b26c7de419e1b716736d40635c9cff073674168c09f1948949125d62e"
+checksum = "052b3e0306f7c883b313465002b99292acb2329a97f422a7643dcc896527bf18"
 dependencies = [
  "apple-native-keyring-store",
  "base64",
