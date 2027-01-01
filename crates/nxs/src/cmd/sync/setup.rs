@@ -33,6 +33,7 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 use std::task::Poll;
+use std::time::{Duration, Instant};
 
 use nexus_flow_facade::{
     repository_account, repository_space, repository_stage, write_repository_account,
@@ -177,7 +178,7 @@ pub fn run(
             // the browser's wait from, and the browser is added to the space when it pairs (RFC
             // 0012, "The space, found or created").
             if repository_space(dir)?.is_some() {
-                if let Err(e) = holds_the_named_space(dir, host, options) {
+                if let Err(e) = holds_the_named_space(dir, host, options, lines) {
                     callback.page("Setting up sync did not finish. You can close this tab.");
                     return Err(e);
                 }
@@ -622,7 +623,7 @@ fn joined_records(
         return Ok(());
     }
     if !moves {
-        holds_the_named_space(dir, host, options)?;
+        holds_the_named_space(dir, host, options, lines)?;
     }
     // The spaces the pairing added reach this device with the first sync; its own records are
     // written once it holds them.
@@ -661,25 +662,54 @@ fn joined_records(
     Ok(())
 }
 
-/// Fails with `conflict` unless the account this device is in holds the space `nexus-flow.toml`
-/// names, once the account's spaces came in: a device in an account without it would wait for it
-/// in vain, and nxs never replaces a committed space id it did not create on this device
-/// (NXS-670).
+/// Fails unless the account this device is in holds the space `nexus-flow.toml` names, once that
+/// space reached the device: a device in an account without it would wait for it in vain, and nxs
+/// never replaces a committed space id it did not create on this device (NXS-670). The space
+/// comes when a device of the account that holds it adds this one, which a device that did not
+/// pair it does only when it next syncs: the setup waits for that space, not for the list of
+/// spaces to stay the same (NXS-701). When the file's `[sync] account` is the account the device
+/// joined, the account holds the space, and a wait as long as the wait for the browser ends in
+/// `timeout`; otherwise a wait of half a minute ends in `conflict`.
 fn holds_the_named_space(
     dir: &Path,
     host: &Arc<dyn Host>,
     options: &Options,
+    lines: &mut Lines<'_>,
 ) -> Result<(), CliError> {
-    if block_on(Engine::device_holds_named_space_with(dir, options.clone()))? {
+    let holds = || block_on(Engine::device_holds_named_space_with(dir, options.clone()));
+    if holds()? {
         return Ok(());
     }
-    let (mut engine, token) = super::account_engine(host, options)?;
-    block_on(engine.device_catch_up(Some(connect::WAIT)))
-        .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
-    drop(engine);
-    match block_on(Engine::device_holds_named_space_with(dir, options.clone()))? {
-        true => Ok(()),
-        false => Err(not_the_project_s_account()),
+    let joined = block_on(Engine::device_account_with(options.clone()))?;
+    let projects = joined.is_some() && repository_account(dir)? == joined;
+    let wait = host.named_space_wait(projects);
+    let start = Instant::now();
+    lines.wait("Waiting for your account to add this machine to the project's space");
+    loop {
+        let (mut engine, token) = super::account_engine(host, options)?;
+        block_on(engine.device_catch_up(Some(connect::WAIT)))
+            .map_err(|e| super::with_relay_answer(e.into(), token.as_ref()))?;
+        drop(engine);
+        if holds()? {
+            lines.done("This machine is in the project's space");
+            return Ok(());
+        }
+        if start.elapsed() >= wait {
+            break;
+        }
+    }
+    Err(match projects {
+        true => the_project_s_space_did_not_come(wait),
+        false => not_the_project_s_account(),
+    })
+}
+
+/// A device in the account `nexus-flow.toml` names, which the project's space did not reach
+/// within `wait` (NXS-701).
+fn the_project_s_space_did_not_come(wait: Duration) -> CliError {
+    CliError {
+        kind: Kind::Timeout,
+        msg: format!("this device is in the manufakt.io account nexus-flow.toml names, but the project's space that nexus-flow.toml names did not reach it within {} seconds: a device of your account that holds the space adds this one to it when it next syncs. Run nxs sync on such a device, then run nxs sync again here", wait.as_secs()),
     }
 }
 
