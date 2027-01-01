@@ -44,6 +44,9 @@ ignore = [
     # unmaintained, not a vulnerability, no fixed version: reaches nxs only through nocentraldb,
     # whose CRDT dependency yrs 0.28 uses it. Dropping it is a request to NoCentralDB (NXS-293).
     { id = "RUSTSEC-2026-0215", reason = "expires 2027-02-28: smallstr 0.3.1 is unmaintained; no exploitable defect reported; reaches nxs only via nocentraldb (ncdb-core → yrs 0.28.2), dropped when NoCentralDB's graph no longer carries it (NXS-293)" },
+    # a vulnerability in D-Bus services only, with no fix in reach: nocentraldb pins zbus 6.10.0.
+    # nxs is a client of the Secret Service and serves no D-Bus interface (NXS-697).
+    { id = "RUSTSEC-2026-0752", reason = "expires 2027-01-15: zbus 6.10.0 reaches nxs only via nocentraldb, which pins it; the deadlock affects D-Bus services only, and nxs is a client and runs none; dropped when NoCentralDB ships zbus 6.12 or newer (NXS-697)" },
 ]
 
 [licenses]
