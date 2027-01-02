@@ -41,10 +41,13 @@ pub fn terminal_safe(text: &str) -> String {
 /// writes.
 fn style_code(text: &str) -> Option<usize> {
     let body = text.strip_prefix("\x1b[")?;
-    let end = body.find('m')?;
     STYLE_CODES
-        .contains(&&body[..end])
-        .then_some("\x1b[".len() + end + 1)
+        .iter()
+        .find(|code| {
+            body.strip_prefix(**code)
+                .is_some_and(|rest| rest.starts_with('m'))
+        })
+        .map(|code| "\x1b[".len() + code.len() + 1)
 }
 
 /// Whether a terminal must not get `c` as it is: a control character, such as the escape that
