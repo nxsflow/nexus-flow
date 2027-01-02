@@ -125,7 +125,7 @@ case "$version" in
 alpha | beta)
 	tag="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" |
 		jq -r --arg kind "-$version." '[.[] | select(.tag_name | contains($kind))] | sort_by(.published_at) | last | .tag_name')"
-	[ -n "$tag" ] && [ "$tag" != "null" ] || die "no $version release found in $REPO"
+	if [ -z "$tag" ] || [ "$tag" = "null" ]; then die "no $version release found in $REPO"; fi
 	;;
 *) tag="$version" ;;
 esac
@@ -209,8 +209,10 @@ EOF
 direnv allow "$dir"
 in_repo() { (cd "$repo" && direnv exec "$dir" "$@"); }
 
+# shellcheck disable=SC2016 # the inner sh expands these, in the clone's direnv environment
 found="$(in_repo sh -c 'cd "$(dirname "$(command -v nxs)")" && pwd -P')/nxs"
 [ "$found" = "$bin/nxs" ] || die "in $repo, nxs is $found, not $bin/nxs: check direnv"
+# shellcheck disable=SC2016 # the inner sh expands these, in the clone's direnv environment
 [ "$(in_repo sh -c 'printf %s "$NXS_DATA_DIR"')" = "$data" ] || die "NXS_DATA_DIR is not set in $repo"
 step_ok "direnv puts $tag on PATH and NXS_DATA_DIR=$data"
 

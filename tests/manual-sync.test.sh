@@ -65,6 +65,7 @@ if [ "$said" = "$expected" ]; then ok "names the code and the cleaned text"; els
 	printf '       got:      %s\n       expected: %s\n' "$said" "$expected"
 fi
 for leak in 'https://' 'nxsflow.com' 'Zk3q9' 'someone' 'example.com' '0123456789abcdef' '7f3e2a1b' $'\033' 'sign-in --stage'; do
+	# shellcheck disable=SC2016 # bash -c expands "$1" and "$2", the arguments after it
 	check "leaves out ${leak//$'\033'/ESC}" bash -c '! grep -qF -- "$1" <<<"$2"' _ "$leak" "$said"
 done
 
