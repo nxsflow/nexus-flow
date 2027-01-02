@@ -1,0 +1,27 @@
+\e[1;4mHistory of config\e[0m  \e[2mversion 0c3e9b1a44d2f871\e[0m
+
+\e[2m2027-01-02 09:30\e[0m  5e0c…7c  \e[2mf61d5d971eb18eb2 → 0c3e9b1a44d2f871\e[0m
+  A second review catches what the first misses.
+  The merge gate counts both.
+  \e[2mproposal FP-3 · ticket NXS-700\e[0m
+    \e[2m@@ -3,3 +3,3 @@\e[0m
+     Base branch: v2.
+
+    \e[31m-Reviews: one.\e[0m
+    \e[32m+Reviews: two, one of them a person.\e[0m
+
+\e[2m2027-01-01 15:02\e[0m  5e0c…7c  \e[2m70abb1c607f745b7 → f61d5d971eb18eb2\e[0m
+  The base branch is v2 now.
+  \e[2mticket NXS-640\e[0m
+    \e[2m@@ -1,5 +1,5 @@\e[0m
+     # Config
+
+    \e[31m-Base branch: main.\e[0m
+    \e[32m+Base branch: v2.\e[0m
+
+     Reviews: one.
+
+\e[2m2027-01-01 10:15\e[0m  a91f…02\e[2m (shipped default)\e[0m  \e[2mfirst version 70abb1c607f745b7, 5 lines\e[0m
+  Installed the shipped default.
+
+\e[2mPrint an earlier version: nxs factory show config --at <version>\e[0m

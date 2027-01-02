@@ -251,3 +251,6 @@ impl Render for History {
         out
     }
 }
+
+#[cfg(test)]
+mod tests;
