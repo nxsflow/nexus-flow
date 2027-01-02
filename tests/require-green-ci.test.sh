@@ -122,6 +122,9 @@ jobs_body() { # <file> <conclusion|none>
 jobs_body "$WORK/jobs_release_ran.json" success
 jobs_body "$WORK/jobs_release_skipped.json" skipped
 jobs_body "$WORK/jobs_no_release_step.json" none
+# NXS-705: the release shards are jobs of their own with a step named `Tests (release)` too; a green
+# shard must not stand in for `quality-gates` › `Tests (release)`, which collects them all.
+printf '{"total_count":3,"jobs":[{"name":"Tests (release, shard 1/6)","steps":[{"name":"Tests (release)","conclusion":"success"}]},{"name":"quality-gates","steps":[{"name":"Tests (debug)","conclusion":"success"},{"name":"Tests (release)","conclusion":"failure"}]},{"name":"Tests (release, shard 2/6)","steps":[{"name":"Tests (release)","conclusion":"failure"}]}]}\n' > "$WORK/jobs_shard_green_gate_red.json"
 
 # Run the gate against a list of canned bodies. Sets $RC and $OUT in THIS shell (never through a
 # command substitution, which would run the function in a subshell and lose both).
@@ -202,6 +205,9 @@ case_exit "a dispatch TITLED full gate whose Tests (release) was skipped does no
 
 JOBS="$WORK/jobs_no_release_step.json"
 case_exit "a dispatch with no quality-gates › Tests (release) step at all does not count" 1 "$WORK/dispatch.json"
+
+JOBS="$WORK/jobs_shard_green_gate_red.json"
+case_exit "a dispatch whose shard 1 is green but quality-gates › Tests (release) is red does not count" 1 "$WORK/dispatch.json"
 
 # …and the other direction: the title is not needed either. Only the step decides.
 body "$WORK/dispatch_untitled.json" completed:success:workflow_dispatch

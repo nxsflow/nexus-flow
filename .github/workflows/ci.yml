@@ -128,7 +128,7 @@ jobs:
   # alongside the lint, a few minutes of a run that is long anyway.
   #
   # Kept OUT of it on purpose: the per-platform clippy passes (`platform-gates-*`, each a short job
-  # on its own runner) and the drift gates and lean builds in `quality-gates`, which still run there
+  # on its own runner) and the drift gates and lean builds in `tests-debug`, which still run there
   # ahead of the tests — moving them would add a second cold compile here for no earlier verdict.
   # Every job but the self-hosted `platform-gates-macos` needs it all the same, for its outputs.
   #
@@ -202,44 +202,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/proven-tree.sh decide
 
-      # The record a later push run looks for: a full pull_request run (not a draft, outside a stack
-      # or its top, the `full` output's condition) names an artifact after the tree it checked out,
-      # the merge commit's. A run that goes red later leaves its record behind; the proof reads the
-      # run's conclusion and steps, never the artifact.
-      - name: Record the tree this run tests
-        id: tested_tree
-        if: >-
-          steps.proof.outputs.proven != 'true'
-          && github.event_name == 'pull_request' && !github.event.pull_request.draft
-          && (!github.event.pull_request.stack
-          || github.event.pull_request.stack.position == github.event.pull_request.stack.size)
-        run: |
-          name="$(bash .github/scripts/proven-tree.sh artifact-name)"
-          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree.txt"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v6
-        if: >-
-          steps.proof.outputs.proven != 'true'
-          && github.event_name == 'pull_request' && !github.event.pull_request.draft
-          && (!github.event.pull_request.stack
-          || github.event.pull_request.stack.position == github.event.pull_request.stack.size)
-        with:
-          name: ${{ steps.tested_tree.outputs.name }}
-          path: ${{ runner.temp }}/tested-tree.txt
-          # Longer than a PR waits for the owner; an expired record only means a full push run.
-          retention-days: 30
+      # The record a later push run looks for is written by `quality-gates`, once it found every
+      # release shard and the debug tests green (NXS-705): a record now means the tree passed.
 
       # Docs-only? (NEX-36, NXS-410) Decided once here for the long jobs, which skip at job level on
-      # `docs_only=true`: the hosted macOS lane. A skipped job starts no runner; this step's
-      # notice and job summary name them and say why, which a skipped check alone would not.
-      # `quality-gates` keeps its own step, so the required check says by name what it skipped.
+      # `docs_only=true`: the hosted macOS lane and the release shards. A skipped job starts no
+      # runner; this step's notice and job summary name them and say why, which a skipped check
+      # alone would not. `tests-debug` keeps its own step, so it says by name what it skipped.
       - name: Docs-only change?
         id: scope
         if: steps.proof.outputs.proven != 'true'
         shell: bash
         env:
           NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
-        run: bash .github/scripts/docs-only.sh decide "the job macOS tests (hosted), skipped at job level"
+        run: bash .github/scripts/docs-only.sh decide "the jobs macOS tests (hosted) and Tests (release, shard n/6), skipped at job level"
 
       - uses: dtolnay/rust-toolchain@1.99.1
         if: steps.proof.outputs.proven != 'true'
@@ -344,15 +320,22 @@ jobs:
         if: steps.proof.outputs.proven != 'true'
         run: cargo clippy --all-targets -- -D warnings
 
-  quality-gates:
+  # ---- THE TESTS, IN JOBS SIDE BY SIDE (NXS-705) --------------------------------------------
+  #
+  # `quality-gates` ran the debug tests and then the release tests on one runner: 21 + 70 minutes on
+  # #677's full gate (run 53198991170), 57 of the 70 in the release build of ~430 test binaries.
+  # Now `tests-debug` and the six `tests-release` shards start together once `lint` is green, and
+  # `quality-gates` (below) is the required check that collects them.
+  tests-debug:
+    name: Tests (debug)
     needs: lint
     if: needs.lint.outputs.proven != 'true'
     runs-on: ubuntu-latest
-    # About twice a normal run (45-80 min over the last 30 green runs on main). Without it a hang
-    # costs GitHub's 6-hour default: on 2026-10-25 three hung lease tests held this job for ~2h
-    # until it was cancelled by hand (nxf 6j6v.6n9m). A run that outgrows the budget by honest
-    # growth fails here loudly; raise the number then, with the new durations beside it.
-    timeout-minutes: 150
+    # About twice a normal run: the debug tests took 21 min on #677's gate, about 25 with the setup.
+    # Without it a hang costs GitHub's 6-hour default: on 2026-10-25 three hung lease tests held
+    # the job for ~2h until it was cancelled by hand (nxf 6j6v.6n9m). A run that outgrows the
+    # budget by honest growth fails here loudly; raise the number then, with the new durations.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       # ---- DOCS-ONLY: THE JOB RUNS, ITS WORK DOES NOT (NEX-36) -----------------------------------
@@ -377,8 +360,8 @@ jobs:
       # `$GITHUB_ENV` and skip the steps after it. The step runs before any repository code is built.
       #
       # Always in full: a push to `main` or a maintenance line, a dispatch there, and `full=true`.
-      # A step whose `if:` already waits on an earlier guarded step (`Tests (release)`, the purge
-      # seam) needs no guard of its own: that step was skipped, so its outcome is not success.
+      # The release shards skip at job level on `lint`'s verdict instead, which this step's equals:
+      # the same script on the same event.
       # The cheap checks are not touched: `lint` (with `cargo xtask decisions --check`, which reads
       # factory/decisions/), `pr-checks` (whose `changes` check reads changes/) and
       # `dependency-audit`.
@@ -389,10 +372,10 @@ jobs:
           NXF_FULL: ${{ inputs.full || github.event.pull_request.stack != null }}
         run: bash .github/scripts/docs-only.sh decide "the xtask drift gates and cargo test --all"
 
-      # ---- room for both profiles AND the cache save (nxf 6j6v.z5ae) ------------------------
+      # ---- room for the build AND the cache save (nxf 6j6v.z5ae) -----------------------------
       #
-      # After `cargo test --all --release` the debug and release target dirs coexist, and
-      # rust-cache's post-save then ran the runner out of disk: every gate step green, the job
+      # When this job ran `cargo test --all --release` too, the debug and release target dirs
+      # coexisted, and rust-cache's post-save then ran the runner out of disk: every gate step green, the job
       # red on 'No space left on device' — five runs in a row on 2026-09-21/22, the v0.102.0
       # release commit's among them, where the fail-closed `require-green-ci.sh` refuses the tag.
       # A re-run does not help once the suite has outgrown the margin. The runner image ships
@@ -461,6 +444,15 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         run: cargo xtask channels check
 
+      # The release shards below run every test target, the libraries' and binaries' own tests and
+      # the doctests, each once (NXS-705): `cargo xtask release-shards check` computes the shards
+      # from `cargo metadata`, proves that, and that the `tests-release` matrix runs every shard.
+      # A new test target lands in a shard by construction; a target kind the plan does not know
+      # (an example, a bench) fails here by name.
+      - name: Release shards check (every test target is in a shard)
+        if: steps.scope.outputs.docs_only != 'true'
+        run: cargo xtask release-shards check
+
       # NOT `cargo nextest run` (nexus-flow-6j6v.1xkg, measured 2026-09-03 on run 33774500959).
       # nextest is a one-line change everyone believes is faster, so the ticket set itself a rule:
       # measure, and below ~60s of gain do not switch. Measured on ONE tree, ONE job, one warm
@@ -481,34 +473,147 @@ jobs:
       # target, and the targets after it and the purge-seam step below never ran. "Ran" is spelled as
       # this step's outcome rather than `always()` on purpose: when an EARLIER step of the job is what
       # went red, this one is `skipped`, and so is everything that asks about it. What it costs: a
-      # red job now takes as long as a green one, on a full run with the release profile in it.
+      # red job now takes as long as a green one.
       - name: Tests (debug)
         if: steps.scope.outputs.docs_only != 'true'
         id: tests_debug
         run: cargo test --all --no-fail-fast
 
-      # Release profile is a REQUIRED gate, not a nicety: a side effect placed inside
-      # `debug_assert!` is compiled out of release builds and silently no-ops there,
-      # while passing the entire debug test suite. That bug class shipped once
-      # (apply_op inside debug_assert!); this gate is what catches its return.
-      #
-      # STAGGERED, NOT DROPPED (6j6v.6e0e). This one step is the most expensive thing in CI — a
-      # second full optimizing compile of the workspace, measured at 288–393s, ~54% of the machine
-      # time of an entire run (release steps across all three jobs: 427s of 793s, mean of 6 PR runs).
-      # It runs on every push to a `release/<major>.<minor>` line, on every push to `main`
-      # that is not proven (NXS-410), on the merge gate of a pull request (a non-draft PR outside a
-      # stack or at the top of one, NXS-318), and on demand via a FULL `workflow_dispatch` (`-f
-      # full=true`, 6j6v.ee3e) — but not on a draft's `ci` run and not on a default branch dispatch. The `lint` job's `full` output
-      # carries that decision to every release-profile step in this file.
-      #
-      # Coverage of anything that SHIPS is unchanged: a release is cut by tagging a commit on `main`
-      # (or on a maintenance line), and every push to both branch classes runs this step, or is
-      # proven (NXS-410) only by a pull_request run whose own `Tests (release)` passed on the same
-      # tree. There is no path from a PR to a published artifact that skips it — the skipped run is
-      # the one on a tree whose release profile is checked again before it can go anywhere.
+  # Release profile is a REQUIRED gate, not a nicety: a side effect placed inside
+  # `debug_assert!` is compiled out of release builds and silently no-ops there,
+  # while passing the entire debug test suite. That bug class shipped once
+  # (apply_op inside debug_assert!); this gate is what catches its return.
+  #
+  # STAGGERED, NOT DROPPED (6j6v.6e0e). It is the most expensive thing in CI, a second full
+  # optimizing compile of the workspace. It runs on every push to a `release/<major>.<minor>` line,
+  # on every push to `main` that is not proven (NXS-410), on the merge gate of a pull request (a
+  # non-draft PR outside a stack or at the top of one, NXS-318), and on demand via a FULL
+  # `workflow_dispatch` (`-f full=true`, 6j6v.ee3e), but not on a draft's `ci` run and not on a
+  # default branch dispatch. The `lint` job's `full` output carries that decision here.
+  #
+  # Coverage of anything that SHIPS is unchanged: a release is cut by tagging a commit on `main`
+  # (or on a maintenance line), and every push to both branch classes runs these shards, or is
+  # proven (NXS-410) only by a pull_request run whose own `quality-gates` › `Tests (release)`
+  # passed on the same tree. There is no path from a PR to a published artifact that skips it.
+  #
+  # IN SHARDS (NXS-705). `cargo test --all --release` took 70 minutes on #677's full gate, 57 of
+  # them building ~430 test binaries with optimisation. The same tests now run in six jobs side by
+  # side, each `cargo test --workspace --release --no-fail-fast` over its share of the test targets
+  # (the feature set of `--all`; `xtask/src/release_shards.rs` says how they are cut and why), and
+  # `cargo xtask release-shards check` in `tests-debug` proves every target is in exactly one.
+  # `fail-fast: false`: a red shard must not cancel the others, or their tests go unmeasured, as
+  # `--no-fail-fast` keeps it inside one command. They no longer wait for the debug tests either.
+  tests-release:
+    name: Tests (release, shard ${{ matrix.shard }}/6)
+    needs: lint
+    if: >-
+      needs.lint.outputs.proven != 'true' && needs.lint.outputs.full == 'true'
+      && needs.lint.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    # About twice a shard's expected time: setup ~3 min, the release build of the workspace
+    # libraries and a sixth of the test binaries ~14, their runs ~2-3 (the 13 minutes of runs on
+    # #677 spread over six). Raise it with the measured durations beside it.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v5
+      # The room `tests-debug` makes, for the same reason (6j6v.z5ae): a release target dir and the
+      # cache save on one runner.
+      - name: Free the runner's disk
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: dtolnay/rust-toolchain@1.99.1
+      # ONE cache for the six shards. Six keys of their own would add six release caches to the
+      # repository's 10 GB, past which GitHub evicts the coldest entries, the debug job's among
+      # them (cache-sweep.yml says what that cost before). The dependencies every shard builds are
+      # the same (the whole workspace's, as `--all` builds them), so shard 1 saves and all restore.
+      # cache-sweep.yml sweeps by ref, not by key, so it needs no change for this entry.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-tests
+          save-if: ${{ matrix.shard == 1 }}
       - name: Tests (release)
-        if: ${{ !cancelled() && needs.lint.outputs.full == 'true' && (steps.tests_debug.outcome == 'success' || steps.tests_debug.outcome == 'failure') }}
-        run: cargo test --all --release --no-fail-fast
+        run: cargo xtask release-shards run ${{ matrix.shard }}
+
+  # ---- THE REQUIRED CHECK (NXS-705) ------------------------------------------------------------
+  #
+  # `quality-gates` is the check branch protection requires, and it is now the job that collects
+  # the others. GitHub counts a SKIPPED check as passing, so it must not skip when a job it needs
+  # went red; a plain `needs:` would skip it then. `!cancelled()` runs it after its needs whatever
+  # they concluded, and each step below fails unless its job's result is `success`: a failed shard,
+  # a shard that timed out or was cancelled alone (the matrix result is then `failure` or
+  # `cancelled`), or a shard skipped where it should have run all make it red. NOT `always()`: a
+  # run cancelled as a whole, by a newer event on the same head (`concurrency`), leaves it
+  # cancelled instead of red.
+  #
+  # It skips where the gate skipped before: on a proven push, and on a pull request in the middle
+  # of a stack, whose `lint` is skipped at job level (NXS-318).
+  #
+  # Its step names are what `require-green-ci.sh` (release.yml, tag-beta.yml) and
+  # `proven-tree.sh` read: `quality-gates` › `Tests (release)` concludes success only when every
+  # shard did, and is skipped where the release profile does not run, as before.
+  quality-gates:
+    needs: [lint, tests-debug, tests-release]
+    if: >-
+      !cancelled() && needs.lint.result != 'skipped' && needs.lint.outputs.proven != 'true'
+    runs-on: ubuntu-latest
+    # A minute of checks and the record; ten is room for a slow checkout.
+    timeout-minutes: 10
+    steps:
+      # The results come in through `env`, never into the script's text.
+      - name: Lint
+        env:
+          RESULT: ${{ needs.lint.result }}
+        run: |
+          [ "$RESULT" = success ] || { echo "::error::lint: $RESULT"; exit 1; }
+      - name: Tests (debug)
+        env:
+          RESULT: ${{ needs.tests-debug.result }}
+        run: |
+          [ "$RESULT" = success ] || { echo "::error::Tests (debug): $RESULT"; exit 1; }
+      - name: Tests (release)
+        if: needs.lint.outputs.full == 'true' && needs.lint.outputs.docs_only != 'true'
+        env:
+          RESULT: ${{ needs.tests-release.result }}
+        run: |
+          [ "$RESULT" = success ] || { echo "::error::Tests (release), the shards: $RESULT"; exit 1; }
+
+      # The record a later push run looks for (NXS-410): a full pull_request run (not a draft,
+      # outside a stack or at its top, the `full` output's condition) names an artifact after the
+      # tree it checked out, the merge commit's. Written here, after the checks above passed, so
+      # only a run whose shards and debug tests all passed leaves one (NXS-705); the proof still
+      # reads the run's conclusion and steps, never the artifact.
+      - uses: actions/checkout@v5
+        if: >-
+          github.event_name == 'pull_request' && !github.event.pull_request.draft
+          && (!github.event.pull_request.stack
+          || github.event.pull_request.stack.position == github.event.pull_request.stack.size)
+      - name: Record the tree this run tested
+        id: tested_tree
+        if: >-
+          github.event_name == 'pull_request' && !github.event.pull_request.draft
+          && (!github.event.pull_request.stack
+          || github.event.pull_request.stack.position == github.event.pull_request.stack.size)
+        run: |
+          name="$(bash .github/scripts/proven-tree.sh artifact-name)"
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree.txt"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        if: >-
+          github.event_name == 'pull_request' && !github.event.pull_request.draft
+          && (!github.event.pull_request.stack
+          || github.event.pull_request.stack.position == github.event.pull_request.stack.size)
+        with:
+          name: ${{ steps.tested_tree.outputs.name }}
+          path: ${{ runner.temp }}/tested-tree.txt
+          # Longer than a PR waits for the owner; an expired record only means a full push run.
+          retention-days: 30
 
   # The PLATFORM-GATED code (6j6v.4t9p). Every job above runs on ubuntu-latest, which means
   # `#[cfg(target_os = "macos")]` code is never compiled there — not by a build, not by clippy, not
@@ -546,7 +651,7 @@ jobs:
   #
   # What the repo CAN enforce is that no job in ITS OWN tree ever routes here from a pull request,
   # and since 6j6v.2sb1 it does: `cargo xtask runners check` (the "Runner routing check" step in
-  # quality-gates) reads the `if:` below and fails the build the moment it stops excluding the
+  # tests-debug) reads the `if:` below and fails the build the moment it stops excluding the
   # event — or the moment a new job routes to an unproven runner from a PR-reachable path. That
   # covers the drift case, which is the one nobody would notice; the fork case still needs the
   # settings.
@@ -580,7 +685,7 @@ jobs:
       # which is the point.
       - uses: actions/checkout@v5
       # Docs-only? (NEX-36) The rule, and why every later step carries this step's verdict instead
-      # of the job carrying an `if:`, is at the same step in `quality-gates`.
+      # of the job carrying an `if:`, is at the same step in `tests-debug`.
       - name: Docs-only change?
         id: scope
         shell: bash
@@ -652,7 +757,7 @@ jobs:
   #
   # Named packages, not `--all`. No package holds a macOS-gated test today: v1's `nxs` and
   # `nexus-chat` left the workspace in NXS-194, v1's background service in NXS-195, and the run
-  # crates in NXS-354. The drift gate in `quality-gates` keeps the list honest: adding such a test to a
+  # crates in NXS-354. The drift gate in `tests-debug` keeps the list honest: adding such a test to a
   # package missing here fails there by name, on ubuntu, for free. `nxs` and `nexus-flow-store` are
   # here by hand, and the gate cannot see them: their macOS code sits in `src/` while their tests
   # carry no `cfg(macos)`, so running their suites on macOS is what exercises it. Everything else
@@ -670,7 +775,7 @@ jobs:
   # `main` touched the paths a filter would have keyed on, so it would skip about two thirds of the
   # push half — worth revisiting when `pull_request` is added with 6j6v.zc9q, not before.
   #
-  # The docs-only rule (NEX-36, at `quality-gates`; `lint` decides it for this lane) is not such a
+  # The docs-only rule (NEX-36, at `tests-debug`; `lint` decides it for this lane) is not such a
   # filter, though it skips this lane too. A `paths:` filter names the paths that MATTER, and must be kept complete as the code grows,
   # or it fails open. The docs-only rule names the few paths proven NOT to matter (RFCs, research,
   # factory and change fragments), and any other path in the diff means the full run; a path added
@@ -708,7 +813,7 @@ jobs:
     needs: lint
     if: needs.lint.outputs.proven != 'true'
     runs-on: ubuntu-latest
-    # Normally about a minute; the margin covers a cold cargo-deny install. See `quality-gates`.
+    # Normally about a minute; the margin covers a cold cargo-deny install. See `tests-debug`.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
