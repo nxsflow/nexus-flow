@@ -1,0 +1,7 @@
+Proposals (2)
+
+  Key   Target      Status    Proposed          By       Why
+  FP-2  role:coder  declined  2027-01-01 12:00  a91f…02  A role for the coder.
+  FP-4  config      open      2027-01-02 09:30  a91f…02  The base branch is main again.
+
+Print a proposal: nxs factory proposal <key>

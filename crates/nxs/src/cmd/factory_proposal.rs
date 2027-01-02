@@ -381,3 +381,6 @@ impl Render for Shown {
         out
     }
 }
+
+#[cfg(test)]
+mod tests;
