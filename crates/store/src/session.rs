@@ -530,13 +530,15 @@ async fn finish(
     folder: &Path,
     refusals: Refusals,
 ) -> Result<Vec<RefusedChange>, SessionError> {
+    // Unconfirmed first: a change the relay answers between the two reads turns from unconfirmed
+    // into refused, so a count of none means the list read after it holds every refused change.
+    let unconfirmed = opened.db().sync().current().unconfirmed;
     let dropped = match (refused(&opened).await?, refusals) {
         (None, _) => Vec::new(),
         (Some(refused), Refusals::Keep) => return Err(refused),
         (Some(SessionError::Refused { listed, .. }), Refusals::Drop) => listed,
         (Some(other), Refusals::Drop) => return Err(other),
     };
-    let unconfirmed = opened.db().sync().current().unconfirmed;
     let spaces = held(&opened).await?.len();
     if unconfirmed > 0 || spaces > 0 {
         return Err(SessionError::Unconfirmed {

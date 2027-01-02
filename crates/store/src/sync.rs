@@ -517,10 +517,12 @@ pub async fn wait(opened: &mut Opened, timeout: Option<Duration>) -> Result<Sync
 /// Waits until the relay has confirmed every change of `opened`'s member, whatever its spaces
 /// are behind: what `nxs session end` waits for before it deletes the database (RFC 0001,
 /// "Ending a session's member"). With `timeout`, a wait that outlasts it ends in
-/// [`SyncError::TimedOut`] with what is still unconfirmed. A change the relay refused counts as
-/// unconfirmed no longer (NOC-949), so the wait ends once the relay answered every change, each
-/// confirmed or refused; one refused change does not end it while later ones are still
-/// unanswered (NXS-710). A database opened without a relay ends in [`SyncError::NoRelay`].
+/// [`SyncError::TimedOut`] with what is still unconfirmed. The pinned NoCentralDB counts a change
+/// its relay refused as refused, not as unconfirmed (NOC-949; the session test
+/// `a_refused_change_is_not_counted_as_unconfirmed` shows it), so the wait ends once the relay
+/// answered every change, each confirmed or refused; one refused change does not end it while
+/// later ones are still unanswered (NXS-710). A database opened without a relay ends in
+/// [`SyncError::NoRelay`].
 pub(crate) async fn confirm(
     opened: &mut Opened,
     timeout: Option<Duration>,
