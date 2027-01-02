@@ -247,3 +247,12 @@ fn the_printed_screen_escapes_a_text_once_as_the_screen_does() {
     let printed = Format::Pretty(style(true)).render(&full());
     assert_eq!(printed, history(&full(), &style(true), Zone::Local));
 }
+
+#[test]
+fn a_reason_with_windows_line_endings_prints_its_lines_without_a_carriage_return() {
+    let mut windows = edit();
+    windows.why = "First line.\r\nSecond line.\r\n".to_owned();
+    let out = Format::Pretty(style(false)).render(&of(vec![windows, first()]));
+    assert!(out.contains("  First line.\n  Second line.\n"), "{out}");
+    assert!(!out.contains('\r') && !out.contains("\\u{d}"), "{out}");
+}

@@ -54,3 +54,18 @@ fn escaping_twice_changes_nothing_more() {
     let once = terminal_safe(&format!("{}\x1b[2J\r\u{202e}", style.ok("x")));
     assert_eq!(terminal_safe(&once), once);
 }
+
+#[test]
+fn windows_line_endings_print_as_line_breaks() {
+    assert_eq!(
+        terminal_safe("First line.\r\nSecond line.\r\n"),
+        "First line.\nSecond line.\n"
+    );
+}
+
+#[test]
+fn a_carriage_return_not_before_a_line_break_prints_escaped() {
+    let text = terminal_safe("a\rb\r\r\nc\r");
+    assert!(!text.contains('\r'), "{text:?}");
+    assert_eq!(text, "a\\u{d}b\\u{d}\nc\\u{d}");
+}
