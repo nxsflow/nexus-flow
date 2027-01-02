@@ -233,6 +233,13 @@ edit jobs-7 '(.jobs[] | select(.name == "quality-gates") | .steps[] | select(.na
 decide
 expect_full "a debug-only run (Tests (release) skipped) does not prove the tree" "Tests (release)"
 
+# NXS-705: the release shards are jobs of their own with a step named `Tests (release)` too. A
+# green shard proves nothing alone; only `quality-gates` › `Tests (release)`, which collects them.
+good_fixtures
+edit jobs-7 '.jobs += [{"name":"Tests (release, shard 1/6)","conclusion":"success","steps":[{"name":"Tests (release)","conclusion":"success"}]}] | (.jobs[] | select(.name == "quality-gates") | .steps[] | select(.name == "Tests (release)") | .conclusion) = "failure"'
+decide
+expect_full "a green shard's Tests (release) does not stand in for quality-gates' own" "Tests (release)"
+
 good_fixtures
 edit jobs-7 '.jobs |= map(select(.name != "macOS tests (hosted)"))'
 decide

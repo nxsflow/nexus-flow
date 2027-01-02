@@ -32,6 +32,7 @@ mod relay;
 mod release_index;
 #[cfg(test)]
 mod release_ring_tests;
+mod release_shards;
 #[cfg(test)]
 mod release_test_repo;
 #[cfg(test)]
@@ -194,6 +195,10 @@ enum Command {
     /// macOS lane runs (nexus-flow-6j6v.fb1d).
     #[command(subcommand, name = "macos-tests")]
     MacosTests(MacosTestsCmd),
+    /// The release-profile tests in shards (NXS-705): run one shard, list them, or prove they
+    /// cover every test target and `ci.yml` runs them all.
+    #[command(subcommand, name = "release-shards")]
+    ReleaseShards(ReleaseShardsCmd),
     /// Actions-cache housekeeping: decide which cache entries no future run can reach
     /// (nexus-flow-6j6v.gapx).
     #[command(subcommand)]
@@ -313,6 +318,20 @@ enum CacheCmd {
         /// The newest release tag, whose cache is kept. Omitted, NO tag scope is swept.
         #[arg(long)]
         keep_tag: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ReleaseShardsCmd {
+    /// Prove the shards run every test target, the libraries' and binaries' tests and the
+    /// doctests, each once, and that `ci.yml` runs every shard (CI gate, fail-closed).
+    Check,
+    /// Print each shard's cargo commands.
+    List,
+    /// Run shard <SHARD>'s commands, every one, and fail when one failed.
+    Run {
+        /// The shard, 1 to the number of shards.
+        shard: usize,
     },
 }
 
@@ -559,6 +578,16 @@ fn main() -> Result<()> {
         Command::Runners(RunnersCmd::Check) => {
             runners::check(&root)?;
             println!("runners check ok");
+        }
+        Command::ReleaseShards(ReleaseShardsCmd::Check) => {
+            let covered = release_shards::check(&root)?;
+            println!("release-shards check ok — {covered}");
+        }
+        Command::ReleaseShards(ReleaseShardsCmd::List) => {
+            print!("{}", release_shards::list(&root)?);
+        }
+        Command::ReleaseShards(ReleaseShardsCmd::Run { shard }) => {
+            release_shards::run(&root, shard)?;
         }
         Command::MacosTests(MacosTestsCmd::Check) => {
             let inventory = macos_tests::check(&root)?;
