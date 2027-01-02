@@ -367,7 +367,7 @@ fn end_asking(
     );
     let asked = ask
         .out
-        .write_all(question.as_bytes())
+        .write_all(crate::output::terminal_safe(&question).as_bytes())
         .and_then(|()| ask.out.flush());
     if asked.is_err() || answer(ask.stdin).trim() != "yes" {
         return Err(refused.into());

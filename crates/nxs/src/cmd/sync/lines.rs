@@ -19,7 +19,7 @@ use std::time::Duration;
 use super::menu::{keys, Key};
 use super::raw::Raw;
 use super::stop::{Held, Stop};
-use crate::output::Style;
+use crate::output::{terminal_safe, Style};
 
 /// The frames of the spinner.
 const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -130,7 +130,7 @@ impl<'a> Lines<'a> {
 
     /// The link `c` shows from now on.
     pub fn offer(&mut self, url: &str) {
-        self.link = Some(url.to_owned());
+        self.link = Some(terminal_safe(url));
     }
 
     /// A step that waits: its spinner in a terminal a person types in, nothing otherwise.
@@ -138,6 +138,7 @@ impl<'a> Lines<'a> {
         if !self.live {
             return;
         }
+        let text = &terminal_safe(text);
         self.clear();
         self.waiting = Some(text.to_owned());
         match (self.process, self.keys.take()) {
@@ -245,7 +246,7 @@ impl<'a> Lines<'a> {
     pub fn redraw(&mut self, drawn: usize, lines: &[String]) {
         self.erase(drawn);
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
-        self.write(&text);
+        self.write(&terminal_safe(&text));
     }
 
     /// Erases the `drawn` lines above the cursor.
@@ -255,10 +256,11 @@ impl<'a> Lines<'a> {
         }
     }
 
-    /// Writes `text` as a line of its own, in place of the waiting step's spinner.
+    /// Writes `text` as a line of its own, in place of the waiting step's spinner, with its
+    /// control characters escaped (NXS-709).
     fn line(&mut self, text: &str) {
         self.clear();
-        self.write(&format!("{text}\n"));
+        self.write(&format!("{}\n", terminal_safe(text)));
     }
 
     /// Stops the spinner and clears its line.

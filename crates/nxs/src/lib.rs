@@ -403,7 +403,18 @@ where
     if let Some(notice) = v1_notice::check(dir) {
         outcome.stderr.extend_from_slice(notice.as_bytes());
     }
+    if let Format::Pretty(_) = format {
+        // What a command prints for a person holds text from the space: whatever path it took,
+        // its control characters reach the terminal escaped (NXS-709).
+        outcome.stdout = safe(&outcome.stdout);
+        outcome.stderr = safe(&outcome.stderr);
+    }
     outcome
+}
+
+/// `bytes` with [`output::terminal_safe`] applied, what is no UTF-8 replaced first.
+fn safe(bytes: &[u8]) -> Vec<u8> {
+    output::terminal_safe(&String::from_utf8_lossy(bytes)).into_bytes()
 }
 
 /// Whether `command` opens the database without its write lock (NXS-668): a command that only

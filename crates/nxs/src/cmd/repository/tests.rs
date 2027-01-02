@@ -58,3 +58,24 @@ fn no_repository_says_so() {
         "no repositories\n"
     );
 }
+
+#[test]
+fn text_from_the_space_prints_with_its_control_characters_escaped() {
+    let listed = Listed(vec![Row {
+        name: "a\x1b[2J\x1b]0;x\x07p\rp\u{202e}\u{61c} Grüße 🙂".to_owned(),
+        space: "9c1e0000000000000000000000000077".to_owned(),
+        left: false,
+        ticket_link: None,
+    }]);
+
+    let text = crate::output::Format::Pretty(style(true, false)).render(&listed);
+
+    for raw in ["\x1b[2J", "\x1b]", "\x07", "\r", "\u{202e}", "\u{61c}"] {
+        assert!(
+            !text.contains(raw),
+            "{raw:?} reached the terminal in {text:?}"
+        );
+    }
+    assert!(text.contains("a\\u{1b}[2J"), "{text}");
+    assert!(text.contains("Grüße 🙂"), "{text}");
+}

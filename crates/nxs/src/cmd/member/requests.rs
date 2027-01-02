@@ -216,7 +216,7 @@ fn asked(
     stdin: &mut dyn Read,
     out: &mut dyn std::io::Write,
 ) -> Result<String, CliError> {
-    out.write_all(question.as_bytes())
+    out.write_all(crate::output::terminal_safe(question).as_bytes())
         .and_then(|()| out.flush())
         .map_err(|e| CliError {
             kind: Kind::Io,
