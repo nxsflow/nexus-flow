@@ -503,3 +503,69 @@ fn an_earlier_refused_change_does_not_end_the_wait_for_the_later_ones() {
     let files = SessionFiles::of(&f.agents, &f.coder);
     assert!(files.database.exists(), "the database was deleted");
 }
+
+/// NoCentralDB, as pinned, counts a change its relay refused as refused and no longer as
+/// unconfirmed (NOC-949): the count a session end waits on reaches zero with refusals (NXS-710).
+#[test]
+fn a_refused_change_is_not_counted_as_unconfirmed() {
+    let f = Factory::new("session-refused-not-unconfirmed");
+    let refusing = TestRelay::start(Options::new()).unwrap();
+    let url: RelayUrl = refusing.url().parse().unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+    let opened = f.session(&f.coder);
+    let first = block_on(super::held(&opened)).unwrap().remove(0);
+    block_on(first.space.leave()).unwrap();
+
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let sync = opened.db().sync().current();
+        if sync.refused > 0 && sync.unconfirmed == 0 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{} refused, {} unconfirmed",
+            sync.refused,
+            sync.unconfirmed
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The end itself, handed the database while the relay may still refuse its leaving, never ends
+/// the session without listing a change it drops: it refuses to end while one is unanswered, or
+/// ends with each space's refused change listed (NXS-710).
+#[test]
+fn an_end_handed_over_before_the_relay_answered_drops_no_change_unlisted() {
+    let f = Factory::new("session-end-handed-over-early");
+    let refusing = TestRelay::start(Options::new()).unwrap();
+    let url: RelayUrl = refusing.url().parse().unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+    let opened = f.session(&f.coder);
+    let left: Vec<_> = block_on(super::held(&opened))
+        .unwrap()
+        .into_iter()
+        .map(|h| h.id)
+        .collect();
+    assert!(!left.is_empty(), "the session holds no space");
+    let folder = opened.session_files().unwrap().folder;
+    block_on(leave(&opened)).unwrap();
+
+    let finished = block_on(super::finish(opened, &folder, super::Refusals::Drop));
+
+    match finished {
+        Err(SessionError::Unconfirmed { unconfirmed, .. }) => {
+            assert!(unconfirmed > 0, "refused with nothing unconfirmed");
+            assert!(folder.exists(), "the database was deleted");
+        }
+        Ok(dropped) => {
+            for space in &left {
+                assert!(
+                    dropped.iter().any(|d| d.space == *space),
+                    "{space} not in {dropped:?}"
+                );
+            }
+        }
+        other => panic!("neither refused as unconfirmed nor ended: {other:?}"),
+    }
+}
