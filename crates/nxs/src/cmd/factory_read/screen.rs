@@ -58,7 +58,7 @@ fn change(change: &Change, style: &Style, zone: Zone) -> String {
     };
     let mut text = format!(
         "{}  {}{source}  {}\n",
-        style.dim(&style.local_in(&change.at, zone)),
+        style.dim(&printable(&style.local_in(&change.at, zone))),
         short(style, &printable(&change.by)),
         style.dim(&printable(&versions)),
     );
@@ -111,7 +111,7 @@ pub(super) fn list(record: &List, style: &Style, zone: Zone) -> String {
             style.dim(&part.version),
             part.changed_at
                 .as_deref()
-                .map_or_else(none, |at| style.local_in(at, zone)),
+                .map_or_else(none, |at| printable(&style.local_in(at, zone))),
             part.changed_by
                 .as_deref()
                 .map_or_else(none, |by| short(style, &printable(by))),

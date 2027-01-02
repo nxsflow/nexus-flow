@@ -139,6 +139,8 @@ fn control_characters_from_another_member_are_escaped() {
     let mut hostile = open();
     hostile.why = "Fine.\x1b[2J\u{202e}".to_owned();
     hostile.key = "FP-9\x1b[0m".to_owned();
+    hostile.created_at = "soon\x1b[2J".to_owned();
+    hostile.created_by = "\x1b[8mx".to_owned();
     let record = Proposals {
         proposals: vec![Proposal::from(hostile.clone())],
     };

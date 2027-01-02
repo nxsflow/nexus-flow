@@ -180,6 +180,8 @@ fn control_characters_from_another_member_are_escaped() {
     hostile.why = "Fine.\x1b]0;owned\x07\x1b[2J".to_owned();
     hostile.diff = "@@ -1 +1 @@\n-a\n+b\x1b[31m\u{202e}\r\n".to_owned();
     hostile.ticket = Some("NXS-1\x1b[0m".to_owned());
+    hostile.at = "soon\x1b[2J".to_owned();
+    hostile.by = "\x1b[8mx".to_owned();
     let out = history(&of(vec![hostile]), &style(false), EAST);
     assert!(!out.contains('\x1b'), "{out:?}");
     assert!(!out.contains('\x07'), "{out:?}");
