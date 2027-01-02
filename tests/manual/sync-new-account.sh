@@ -49,6 +49,9 @@
 # workspace restores that one. A release with NXS-583 keeps the test data directory's sign-in apart.
 set -euo pipefail
 
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
 REPO="nxsflow/nexus-flow"
 MAIL_DOMAIN="qa.nxsflowmail.com"
 MAIL_REGION="eu-west-1"
@@ -100,6 +103,8 @@ mkdir -p "$base/$run"
 dir="$(cd "$base/$run" && pwd -P)"
 summary="$dir/summary.txt"
 record() { printf '%s\n' "$*" >>"$summary"; }
+# What nxs sync prints to stderr, kept in the run folder; the summary names only its code and text.
+sync_err="$dir/sync-stderr.txt"
 
 # --- 1. The release -------------------------------------------------------------------------
 
@@ -108,7 +113,7 @@ case "$version" in
 alpha | beta)
 	tag="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" |
 		jq -r --arg kind "-$version." '[.[] | select(.tag_name | contains($kind))] | sort_by(.published_at) | last | .tag_name')"
-	[ -n "$tag" ] && [ "$tag" != "null" ] || die "no $version release found in $REPO"
+	if [ -z "$tag" ] || [ "$tag" = "null" ]; then die "no $version release found in $REPO"; fi
 	;;
 *) tag="$version" ;;
 esac
@@ -171,8 +176,10 @@ EOF
 direnv allow "$repo"
 in_repo() { (cd "$repo" && direnv exec "$repo" "$@"); }
 
+# shellcheck disable=SC2016 # the inner sh expands these, in the clone's direnv environment
 found="$(in_repo sh -c 'cd "$(dirname "$(command -v nxs)")" && pwd -P')/nxs"
 [ "$found" = "$bin/nxs" ] || die "in $repo, nxs is $found, not $bin/nxs: check direnv"
+# shellcheck disable=SC2016 # the inner sh expands these, in the clone's direnv environment
 [ "$(in_repo sh -c 'printf %s "$NXS_DATA_DIR"')" = "$data" ] || die "NXS_DATA_DIR is not set in $repo"
 step_ok "direnv puts $tag on PATH and NXS_DATA_DIR=$data"
 
@@ -280,14 +287,17 @@ cat <<EOF
 
   3. A code or link from the mail appears here as soon as it arrives.
   4. Confirm in the browser whatever manufakt.io asks; nxs finishes in this terminal.
-
 EOF
-ask "Ready to start nxs sync? [Y/n]" y || die "stopped before nxs sync"
+account_hint "$stage" new "$address"
+echo
+ask "Is that browser signed out of manufakt.io? Then press Enter to start nxs sync. [Y/n]" y ||
+	die "stopped before nxs sync"
 synced=yes
-if in_repo nxs sync; then step_ok "nxs sync (setup)"; else
+if run_sync "$sync_err" in_repo nxs sync; then step_ok "nxs sync (setup)"; else
 	rc=$?
 	synced=""
 	step_bad "nxs sync (setup), exit $rc"
+	record_sync_error "$sync_err"
 fi
 
 # --- 6. The result --------------------------------------------------------------------------
