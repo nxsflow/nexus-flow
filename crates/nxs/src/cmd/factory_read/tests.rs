@@ -79,7 +79,10 @@ fn accepted() -> FactoryChange {
 }
 
 fn of(changes: Vec<FactoryChange>) -> History {
-    let version = changes.first().map_or(V1, |c| c.version.as_str()).to_owned();
+    let version = changes
+        .first()
+        .map_or(V1, |c| c.version.as_str())
+        .to_owned();
     History::from(FactoryHistory {
         target: "config".to_owned(),
         version,
@@ -182,7 +185,10 @@ fn control_characters_from_another_member_are_escaped() {
     assert!(!out.contains('\x07'), "{out:?}");
     assert!(!out.contains('\r'), "{out:?}");
     assert!(!out.contains('\u{202e}'), "{out:?}");
-    assert!(out.contains("Fine.\\u{1b}]0;owned\\u{7}\\u{1b}[2J"), "{out}");
+    assert!(
+        out.contains("Fine.\\u{1b}]0;owned\\u{7}\\u{1b}[2J"),
+        "{out}"
+    );
 }
 
 fn parts() -> List {

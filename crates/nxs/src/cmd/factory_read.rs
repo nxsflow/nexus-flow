@@ -15,7 +15,9 @@ use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::error::CliError;
-use crate::output::Render;
+use crate::output::{Render, Style, Zone};
+
+mod screen;
 
 /// The arguments of `nxs factory show`.
 #[derive(Debug, Args)]
@@ -195,6 +197,10 @@ impl Render for List {
         }
         out
     }
+
+    fn pretty(&self, style: &Style) -> String {
+        screen::list(self, style, Zone::Local)
+    }
 }
 
 impl Render for Show {
@@ -205,6 +211,15 @@ impl Render for Show {
         } else {
             format!("{}\n", self.markdown)
         }
+    }
+
+    /// The text itself, as `--md` prints it, with the control characters another member may
+    /// have written escaped.
+    fn pretty(&self, _style: &Style) -> String {
+        self.markdown()
+            .lines()
+            .map(|line| format!("{}\n", crate::cmd::pretty::printable(line)))
+            .collect()
     }
 }
 
@@ -249,6 +264,10 @@ impl Render for History {
             }
         }
         out
+    }
+
+    fn pretty(&self, style: &Style) -> String {
+        screen::history(self, style, Zone::Local)
     }
 }
 
