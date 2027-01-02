@@ -471,3 +471,35 @@ fn ad_hoc_ids(opened: &Opened) -> Vec<nocentraldb::SpaceId> {
         .map(|space| space.id())
         .collect()
 }
+
+/// An end waits until the relay answered every change: one refused change already in the
+/// database does not end the wait while later writes are still unconfirmed (NXS-710).
+#[test]
+fn an_earlier_refused_change_does_not_end_the_wait_for_the_later_ones() {
+    let f = Factory::new("session-end-refused-then-unconfirmed");
+    let refusing = TestRelay::start(Options::new()).unwrap();
+    let url: RelayUrl = refusing.url().parse().unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+    let opened = f.session(&f.coder);
+    let first = block_on(super::held(&opened)).unwrap().remove(0);
+    block_on(first.space.leave()).unwrap();
+    let deadline = std::time::Instant::now() + WAIT;
+    while opened.db().sync().current().refused == 0 {
+        assert!(std::time::Instant::now() < deadline, "nothing was refused");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(opened);
+    let _silent = f.silence(&f.coder);
+
+    let refused = block_on(end_dropping_refused(
+        f.session(&f.coder),
+        Some(Duration::from_secs(1)),
+    ));
+
+    let Err(SessionError::NotConfirmed { unconfirmed, .. }) = &refused else {
+        panic!("not refused as unconfirmed: {refused:?}");
+    };
+    assert!(*unconfirmed > 0, "the leaving wrote nothing");
+    let files = SessionFiles::of(&f.agents, &f.coder);
+    assert!(files.database.exists(), "the database was deleted");
+}
