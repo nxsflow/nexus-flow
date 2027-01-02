@@ -68,10 +68,14 @@ pub enum SessionError {
     Unconfirmed { unconfirmed: u64, spaces: usize },
     /// The session's relay did not confirm its writes before the timeout: `unconfirmed` changes,
     /// its leaving included, over a relay connection that is `connection`. Its database and keys
-    /// are kept.
+    /// are kept. The relay refused `refused` other changes of its writes before the wait timed out
+    /// (NXS-710); `dropping_refused` is whether the end was one that drops those
+    /// ([`end_dropping_refused`]).
     NotConfirmed {
         unconfirmed: u64,
         connection: &'static str,
+        refused: u64,
+        dropping_refused: bool,
     },
     /// The session's relay refused `changes` of its writes, those of `spaces` among them, such as
     /// a relay that never knew its spaces: they exist only in the session's database, so its
@@ -131,10 +135,23 @@ impl fmt::Display for SessionError {
             SessionError::NotConfirmed {
                 unconfirmed,
                 connection,
-            } => write!(
-                f,
-                "the session's database and keys are kept: its relay did not confirm {unconfirmed} unconfirmed change(s) before the timeout, and the relay connection is {connection}; run nxs session end again once the relay is reachable"
-            ),
+                refused,
+                dropping_refused,
+            } => {
+                write!(
+                    f,
+                    "the session's database and keys are kept: its relay did not confirm {unconfirmed} unconfirmed change(s) before the timeout, and the relay connection is {connection}"
+                )?;
+                match (refused, dropping_refused) {
+                    (0, _) => {}
+                    (n, true) => write!(f, ", and the relay refused {n} change(s)")?,
+                    (n, false) => write!(
+                        f,
+                        ", and the relay refused {n} change(s); nxs session end --discard-refused drops those once the rest is confirmed or refused"
+                    )?,
+                }
+                f.write_str("; run nxs session end again once the relay is reachable")
+            }
             SessionError::Refused {
                 changes,
                 spaces,
@@ -417,6 +434,8 @@ async fn end_with(
                 SyncError::TimedOut(behind) => SessionError::NotConfirmed {
                     unconfirmed: behind.unconfirmed,
                     connection: behind.connection,
+                    refused: opened.db().sync().current().refused,
+                    dropping_refused: refusals == Refusals::Drop,
                 },
                 SyncError::Open(e) => SessionError::Open(e),
                 e => unreachable!("a wait for confirmation ends in no {e:?}"),
