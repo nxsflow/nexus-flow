@@ -55,6 +55,9 @@
 # workspace restores that one. A release with NXS-583 keeps the test data directory's sign-in apart.
 set -euo pipefail
 
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
 REPO="nxsflow/nexus-flow"
 
 url=""
@@ -112,6 +115,8 @@ mkdir -p "$base/$run"
 dir="$(cd "$base/$run" && pwd -P)"
 summary="$dir/summary.txt"
 record() { printf '%s\n' "$*" >>"$summary"; }
+# What nxs sync prints to stderr, kept in the run folder; the summary names only its code and text.
+sync_err="$dir/sync-stderr.txt"
 
 # --- 1. The release -------------------------------------------------------------------------
 
@@ -232,14 +237,17 @@ cat <<EOF
      A browser that is no device of the account yet would make it join=both, which pairs
      through words confirmed in \`nxs member requests\` on a device: not what this run tests.
   3. Confirm in the browser whatever manufakt.io asks; nxs finishes in this terminal.
-
 EOF
-ask "Ready to start nxs sync? [Y/n]" y || die "stopped before nxs sync"
+account_hint "$stage" existing
+echo
+ask "Does that browser show your existing account? Then press Enter to start nxs sync. [Y/n]" y ||
+	die "stopped before nxs sync"
 synced=yes
-if in_repo nxs sync; then step_ok "nxs sync (setup, join)"; else
+if run_sync "$sync_err" in_repo nxs sync; then step_ok "nxs sync (setup, join)"; else
 	rc=$?
 	synced=""
 	step_bad "nxs sync (setup, join), exit $rc"
+	record_sync_error "$sync_err"
 fi
 
 # --- 4. The space's tickets -----------------------------------------------------------------
@@ -343,14 +351,17 @@ cat <<TEXT
      this copy holds 2 tickets and 1 note of its own, and asks:
          ? Merge this copy into <org>/<repo>? [Y/n]
      Press Enter. nxs copies the tickets and syncs.
-
 TEXT
-ask "Ready to start nxs sync? [Y/n]" y || die "stopped before nxs sync"
+account_hint "$stage" existing
+echo
+ask "Does that browser show your existing account? Then press Enter to start nxs sync. [Y/n]" y ||
+	die "stopped before nxs sync"
 synced=yes
-if in_repo nxs sync; then step_ok "nxs sync (setup, merge)"; else
+if run_sync "$sync_err" in_repo nxs sync; then step_ok "nxs sync (setup, merge)"; else
 	rc=$?
 	synced=""
 	step_bad "nxs sync (setup, merge), exit $rc"
+	record_sync_error "$sync_err"
 fi
 
 say "5/$of The merged space"
@@ -364,7 +375,7 @@ else
 	else
 		step_bad "nexus-flow.toml names the kept space again"
 	fi
-	if git -C "$repo" diff -U0 -- nexus-flow.toml | grep -qE '^[-+][[:space:]]*repository'; then
+	if grep -qE '^[-+][[:space:]]*repository' <<<"$(git -C "$repo" diff -U0 -- nexus-flow.toml)"; then
 		step_bad "git diff shows no other space in nexus-flow.toml"
 	else
 		step_ok "git diff shows no other space in nexus-flow.toml"

@@ -49,6 +49,9 @@
 # workspace restores that one. A release with NXS-583 keeps the test data directory's sign-in apart.
 set -euo pipefail
 
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
 REPO="nxsflow/nexus-flow"
 MAIL_DOMAIN="qa.nxsflowmail.com"
 MAIL_REGION="eu-west-1"
@@ -100,6 +103,8 @@ mkdir -p "$base/$run"
 dir="$(cd "$base/$run" && pwd -P)"
 summary="$dir/summary.txt"
 record() { printf '%s\n' "$*" >>"$summary"; }
+# What nxs sync prints to stderr, kept in the run folder; the summary names only its code and text.
+sync_err="$dir/sync-stderr.txt"
 
 # --- 1. The release -------------------------------------------------------------------------
 
@@ -280,14 +285,17 @@ cat <<EOF
 
   3. A code or link from the mail appears here as soon as it arrives.
   4. Confirm in the browser whatever manufakt.io asks; nxs finishes in this terminal.
-
 EOF
-ask "Ready to start nxs sync? [Y/n]" y || die "stopped before nxs sync"
+account_hint "$stage" new "$address"
+echo
+ask "Is that browser signed out of manufakt.io? Then press Enter to start nxs sync. [Y/n]" y ||
+	die "stopped before nxs sync"
 synced=yes
-if in_repo nxs sync; then step_ok "nxs sync (setup)"; else
+if run_sync "$sync_err" in_repo nxs sync; then step_ok "nxs sync (setup)"; else
 	rc=$?
 	synced=""
 	step_bad "nxs sync (setup), exit $rc"
+	record_sync_error "$sync_err"
 fi
 
 # --- 6. The result --------------------------------------------------------------------------

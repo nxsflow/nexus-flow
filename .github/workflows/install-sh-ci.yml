@@ -38,6 +38,10 @@ name: install-sh-ci
 #
 # And `.github/scripts/model-lock.sh` (NEX-91), CI's model lock step, for shellcheck only: its
 # harness needs the real `ncdb` and Node 24, so ci.yml's lint job runs it after installing both.
+#
+# And the manual sync tests in tests/manual/ (NXS-702): a person runs them by hand, but what their
+# summary says about a failed `nxs sync` must never carry a link, a code or an account, so
+# tests/manual/lib.sh gets shellcheck and a hermetic harness with a fake `nxs`.
 on:
   push:
     branches: [main]
@@ -60,6 +64,8 @@ on:
       - ".github/scripts/browser-package.sh"
       - "tests/model-lock.test.sh"
       - ".github/scripts/model-lock.sh"
+      - "tests/manual-sync.test.sh"
+      - "tests/manual/**"
       - ".github/workflows/ci.yml"
       - ".github/workflows/install-sh-ci.yml"
   pull_request:
@@ -82,6 +88,8 @@ on:
       - ".github/scripts/browser-package.sh"
       - "tests/model-lock.test.sh"
       - ".github/scripts/model-lock.sh"
+      - "tests/manual-sync.test.sh"
+      - "tests/manual/**"
       - ".github/workflows/ci.yml"
       - ".github/workflows/install-sh-ci.yml"
 
@@ -120,6 +128,7 @@ jobs:
           shellcheck .github/scripts/model-lock.sh tests/model-lock.test.sh
           shellcheck .github/scripts/self-verify.sh tests/self-verify.test.sh
           shellcheck .github/scripts/browser-package.sh tests/browser-package.test.sh
+          shellcheck -x tests/manual/*.sh tests/manual-sync.test.sh
 
       # The embedded minisign pubkey IS the authenticity anchor — a typo or a missed rotation
       # would ship an installer whose signature gate can never pass (silent downgrade to
@@ -168,3 +177,8 @@ jobs:
       # The browser package's dist-tag, package.json, checksums and tarball check (NXS-496).
       - name: Test the browser package for npm (hermetic harness)
         run: tests/browser-package.test.sh
+
+      # What the manual sync tests say when `nxs sync` fails, and which account they ask for
+      # (NXS-702).
+      - name: Test the manual sync tests' error summary (hermetic harness)
+        run: tests/manual-sync.test.sh
