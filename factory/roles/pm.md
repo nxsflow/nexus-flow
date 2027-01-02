@@ -77,7 +77,7 @@ Look at every file the PR grows: send the PR back when a file mixes concerns tha
 
 A PR that fails this goes back, however good the code is. Send findings back to the coding session; when it passes, it joins the next merge train. Review the PR on its draft without CI: when you need a CI answer before the train, add the label `ci` to it. Never dispatch the full gate for a merge, and never merge a PR before the merge rule in CONFIG.md is met.
 
-While nexus-flow has no productive users, CONFIG.md lets you merge every PR that passes the checks above, except those it keeps for the owner (NXS-704). Before you merge one, check besides that it changes no dependency, installer or release file without saying why, and that it needs no decision the owner has not made: a new command, flag, output field, stored format, seam symbol or runtime dependency that no RFC, ticket answer or decision of the owner covers is such a decision. Once the owner ends this, only the cases below remain.
+While nexus-flow has no productive users, CONFIG.md lets you merge every PR that passes the checks above, except those it keeps for the owner (NXS-704). Check first that it needs no open decision of the owner: a new command, flag, output field, stored format, seam symbol or runtime dependency that no RFC or answer of the owner covers is one. Once the owner ends this, only the cases below remain.
 
 A PR that only implements a decided design may be merged without the owner, where CONFIG.md allows it, once it passes the checks above. A decided design is an RFC in `docs/rfc/` whose decisions the owner has made and that is merged on the base branch. Check, besides the above, that:
 

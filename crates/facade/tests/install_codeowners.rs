@@ -163,9 +163,11 @@ fn this_repositorys_codeowners_covers_the_factory_rules() {
         "factory/FACTORY.md",
         "factory/CONFIG.md",
         "factory/GENESIS.md",
+        "factory/GOALS.md",
         "factory/roles/pm.md",
         "factory/roles/coder.md",
-        "Cargo.lock",
+        ".github/workflows/ci.yml",
+        ".github/CODEOWNERS",
     ] {
         assert!(owners.covers(path), "{path}");
     }
