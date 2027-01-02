@@ -471,3 +471,164 @@ fn ad_hoc_ids(opened: &Opened) -> Vec<nocentraldb::SpaceId> {
         .map(|space| space.id())
         .collect()
 }
+
+/// The factory's coder session, whose relay refused one change of it and then does not answer:
+/// the session's later writes stay unconfirmed. The listener holds the silent relay's port.
+fn refused_then_silent(f: &Factory) -> TcpListener {
+    let refusing = TestRelay::start(Options::new()).unwrap();
+    let url: RelayUrl = refusing.url().parse().unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+    let opened = f.session(&f.coder);
+    let first = block_on(super::held(&opened)).unwrap().remove(0);
+    block_on(first.space.leave()).unwrap();
+    let deadline = std::time::Instant::now() + WAIT;
+    while opened.db().sync().current().refused == 0 {
+        assert!(std::time::Instant::now() < deadline, "nothing was refused");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(opened);
+    f.silence(&f.coder)
+}
+
+/// An end waits until the relay answered every change: one refused change already in the
+/// database does not end the wait while later writes are still unconfirmed. Its refusal names
+/// the refused change as well, without the advice to drop it, since this end drops them
+/// (NXS-710).
+#[test]
+fn an_earlier_refused_change_does_not_end_the_wait_for_the_later_ones() {
+    let f = Factory::new("session-end-refused-then-unconfirmed");
+    let _silent = refused_then_silent(&f);
+
+    let refused = block_on(end_dropping_refused(
+        f.session(&f.coder),
+        Some(Duration::from_secs(1)),
+    ));
+
+    let Err(
+        e @ SessionError::NotConfirmed {
+            unconfirmed,
+            refused,
+            ..
+        },
+    ) = &refused
+    else {
+        panic!("not refused as unconfirmed: {refused:?}");
+    };
+    assert!(*unconfirmed > 0, "the leaving wrote nothing");
+    assert_eq!(*refused, 1, "{e}");
+    let message = e.to_string();
+    assert!(
+        message.contains("the relay refused 1 change(s)"),
+        "{message}"
+    );
+    assert!(!message.contains("--discard-refused"), "{message}");
+    let files = SessionFiles::of(&f.agents, &f.coder);
+    assert!(files.database.exists(), "the database was deleted");
+}
+
+/// A plain end that times out after a refusal says how many changes the relay refused and how
+/// to drop them, since a longer timeout alone may not end the session (NXS-710).
+#[test]
+fn a_plain_end_that_times_out_after_a_refusal_names_the_refused_changes_and_the_way_out() {
+    let f = Factory::new("session-end-plain-refused-then-unconfirmed");
+    let _silent = refused_then_silent(&f);
+
+    let refused = block_on(end(f.session(&f.coder), Some(Duration::from_secs(1))));
+
+    let Err(e @ SessionError::NotConfirmed { refused, .. }) = &refused else {
+        panic!("not refused as unconfirmed: {refused:?}");
+    };
+    assert_eq!(*refused, 1, "{e}");
+    let message = e.to_string();
+    assert!(
+        message.contains("the relay refused 1 change(s)"),
+        "{message}"
+    );
+    assert!(
+        message.contains(
+            "nxs session end --discard-refused drops those once the rest is confirmed or refused"
+        ),
+        "{message}"
+    );
+}
+
+/// A wait that times out with nothing refused says nothing of refused changes (NXS-710).
+#[test]
+fn an_end_that_times_out_with_nothing_refused_names_no_refused_change() {
+    let f = Factory::new("session-end-silent-nothing-refused");
+    let _silent = f.silence(&f.coder);
+
+    let refused = block_on(end(f.session(&f.coder), Some(Duration::from_secs(1))));
+
+    let Err(e @ SessionError::NotConfirmed { refused, .. }) = &refused else {
+        panic!("not refused as unconfirmed: {refused:?}");
+    };
+    assert_eq!(*refused, 0, "{e}");
+    assert!(!e.to_string().contains("refused"), "{e}");
+}
+
+/// NoCentralDB, as pinned, counts a change its relay refused as refused and no longer as
+/// unconfirmed (NOC-949): the count a session end waits on reaches zero with refusals (NXS-710).
+#[test]
+fn a_refused_change_is_not_counted_as_unconfirmed() {
+    let f = Factory::new("session-refused-not-unconfirmed");
+    let refusing = TestRelay::start(Options::new()).unwrap();
+    let url: RelayUrl = refusing.url().parse().unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+    let opened = f.session(&f.coder);
+    let first = block_on(super::held(&opened)).unwrap().remove(0);
+    block_on(first.space.leave()).unwrap();
+
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let sync = opened.db().sync().current();
+        if sync.refused > 0 && sync.unconfirmed == 0 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{} refused, {} unconfirmed",
+            sync.refused,
+            sync.unconfirmed
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The end itself, handed the database while the relay may still refuse its leaving, never ends
+/// the session without listing a change it drops: it refuses to end while one is unanswered, or
+/// ends with each space's refused change listed (NXS-710).
+#[test]
+fn an_end_handed_over_before_the_relay_answered_drops_no_change_unlisted() {
+    let f = Factory::new("session-end-handed-over-early");
+    let refusing = TestRelay::start(Options::new()).unwrap();
+    let url: RelayUrl = refusing.url().parse().unwrap();
+    sync::set_session_relay(&f.agents, &f.coder, &url).unwrap();
+    let opened = f.session(&f.coder);
+    let left: Vec<_> = block_on(super::held(&opened))
+        .unwrap()
+        .into_iter()
+        .map(|h| h.id)
+        .collect();
+    assert!(!left.is_empty(), "the session holds no space");
+    let folder = opened.session_files().unwrap().folder;
+    block_on(leave(&opened)).unwrap();
+
+    let finished = block_on(super::finish(opened, &folder, super::Refusals::Drop));
+
+    match finished {
+        Err(SessionError::Unconfirmed { unconfirmed, .. }) => {
+            assert!(unconfirmed > 0, "refused with nothing unconfirmed");
+            assert!(folder.exists(), "the database was deleted");
+        }
+        Ok(dropped) => {
+            for space in &left {
+                assert!(
+                    dropped.iter().any(|d| d.space == *space),
+                    "{space} not in {dropped:?}"
+                );
+            }
+        }
+        other => panic!("neither refused as unconfirmed nor ended: {other:?}"),
+    }
+}
