@@ -460,3 +460,31 @@ fn md_names_each_op_and_field_and_gives_the_value_as_json() {
         "{md}"
     );
 }
+
+#[test]
+fn text_from_the_space_prints_with_its_control_characters_escaped() {
+    let at = "2025-03-01T05:06:07Z";
+    let hostile = "Queue \x1b[2J\x1b]0;owned\x07 writes \u{202e}now\u{202c} \u{61c}Grüße 🙂";
+    let changes = vec![
+        applied("task/item/create/", "ana", at),
+        with(
+            hostile,
+            applied(
+                "task/item/set/title",
+                "b\x1b[8men\u{202e}",
+                "2025-03-02T05:06:07Z",
+            ),
+        ),
+    ];
+
+    let text = crate::output::Format::Pretty(plain(400)).render(&moved(changes));
+
+    for raw in ['\x1b', '\x07', '\r', '\u{202e}', '\u{202c}', '\u{61c}'] {
+        assert!(
+            !text.contains(raw),
+            "{raw:?} reached the terminal in {text:?}"
+        );
+    }
+    assert!(text.contains("Queue \\u{1b}[2J"), "{text}");
+    assert!(text.contains("Grüße 🙂"), "{text}");
+}
