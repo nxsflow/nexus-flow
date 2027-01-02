@@ -197,3 +197,24 @@ fn the_tickets_key_is_cyan_with_colour() {
 
     assert!(screen.contains("\x1b[36mNXS-323\x1b[0m"), "{screen:?}");
 }
+
+#[test]
+fn text_from_the_space_prints_with_its_control_characters_escaped() {
+    let hostile = "r\x1b[2J\x1b]0;x\x07o\u{202e}le\u{61c} Grüße 🙂";
+    let row = Row {
+        role: Some(hostile.to_owned()),
+        tag: Some(hostile.to_owned()),
+        ..owner()
+    };
+
+    let text = crate::output::Format::Pretty(style(true)).render(&Printed::All(vec![row]));
+
+    for raw in ["\x1b[2J", "\x1b]", "\x07", "\u{202e}", "\u{61c}"] {
+        assert!(
+            !text.contains(raw),
+            "{raw:?} reached the terminal in {text:?}"
+        );
+    }
+    assert!(text.contains("r\\u{1b}[2J"), "{text}");
+    assert!(text.contains("Grüße 🙂"), "{text}");
+}

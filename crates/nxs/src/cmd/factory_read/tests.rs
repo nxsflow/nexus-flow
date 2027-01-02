@@ -230,3 +230,20 @@ fn list_shows_local_times_and_short_member_ids() {
     let out = list(&parts(), &style(false), EAST);
     assert_eq!(out, golden("factory-list.pretty"));
 }
+
+#[test]
+fn the_printed_screen_escapes_a_text_once_as_the_screen_does() {
+    let mut hostile = edit();
+    hostile.why = "Fine.\x1b]0;owned\x07\x1b[2J\u{202e}".to_owned();
+    let record = of(vec![hostile, first()]);
+    for color in [false, true] {
+        let printed = Format::Pretty(style(color)).render(&record);
+        assert_eq!(printed, history(&record, &style(color), Zone::Local));
+        assert!(
+            printed.contains("Fine.\\u{1b}]0;owned\\u{7}\\u{1b}[2J\\u{202e}"),
+            "{printed}"
+        );
+    }
+    let printed = Format::Pretty(style(true)).render(&full());
+    assert_eq!(printed, history(&full(), &style(true), Zone::Local));
+}
