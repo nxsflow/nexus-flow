@@ -3,7 +3,7 @@
 
 use std::fmt::Display;
 
-use crate::output::Style;
+use crate::output::{escaped, Style};
 
 /// A member's or an object's id as the pretty view shows it: its first four characters, `…` and
 /// its last two, such as `a91f…02`; in full with `-v`, or when it is no longer than that.
@@ -48,24 +48,20 @@ pub fn count<N: Display + PartialEq + From<u8>>(count: N, one: &str, many: &str)
     }
 }
 
-/// `text`, which another member wrote, as a terminal may print it (NXS-700): each control
-/// character but the tab, and each character that reorders the text around it, written as its
-/// escape, such as `\u{1b}`, so the text cannot move the cursor, clear the screen or hide itself.
+/// `text`, which another member wrote, on one line of a screen (NXS-700): each character
+/// [`escaped`] names, line breaks too, written as its escape, such as `\u{1b}`; the tab as it is.
+/// The pretty format escapes what reaches the terminal anyway (NXS-709); this also keeps a text
+/// that must stay on its line there.
 pub fn printable(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if c != '\t' && (c.is_control() || reorders(c)) {
+        if c != '\t' && escaped(c) {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);
         }
     }
     out
-}
-
-/// Whether `c` is one of Unicode's bidirectional controls, which reorder what a terminal shows.
-fn reorders(c: char) -> bool {
-    matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// A unified `diff` as a screen shows it (NXS-700): each line indented by `indent`, without

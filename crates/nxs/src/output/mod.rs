@@ -2,12 +2,15 @@
 //! with `--json`, one compact line, with the fields in the order the record declares them;
 //! Markdown with `--md`. Neither holds a time, a path or anything else that is not in the local
 //! copy, so the same copy gives the same bytes. With stdout a terminal and neither flag, the
-//! pretty format prints a screen for a person (NXS-330), in the look [`Style`] gives.
+//! pretty format prints a screen for a person (NXS-330), in the look [`Style`] gives, with text
+//! from the space's control characters escaped by [`terminal_safe`] (NXS-709).
 
 use serde::Serialize;
 
+mod safe;
 mod style;
 
+pub use safe::{escaped, terminal_safe};
 pub use style::{Style, Zone};
 
 /// How a command's result is printed.
@@ -40,7 +43,7 @@ impl Format {
                 line
             }
             Format::Md => record.markdown(),
-            Format::Pretty(style) => record.pretty(&style),
+            Format::Pretty(style) => terminal_safe(&record.pretty(&style)),
         }
     }
 
@@ -48,7 +51,7 @@ impl Format {
     /// pretty format.
     pub fn warning(self, text: &str) -> String {
         match self {
-            Format::Pretty(style) => style.warning(text),
+            Format::Pretty(style) => terminal_safe(&style.warning(text)),
             Format::Json | Format::Md => format!("warning: {text}\n"),
         }
     }
