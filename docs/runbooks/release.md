@@ -38,8 +38,7 @@ The notes of a version are one file, `release-notes/X.Y.Z.md`, from its first be
    creates `release/X.Y` at that commit, sets the workspace version to `X.Y.0` there, pushes the
    branch, and prints the next steps.
 7. **pm raises `main`** to `X.(Y+1).0` in a PR with the label `skip-changes`, as the cut prints it,
-   so the alphas on `main` sort above the line. The PR changes `Cargo.toml` and `Cargo.lock`, so the
-   owner merges it.
+   so the alphas on `main` sort above the line. Who merges it: the merge rule in `factory/CONFIG.md`.
 8. **pm sets the beta tag** through the workflow `tag-beta.yml` (NXS-443), on the head of
    `release/X.Y`:
 
@@ -74,8 +73,8 @@ The notes of a version are one file, `release-notes/X.Y.Z.md`, from its first be
   the raise of `main`; the dry run runs on `release/X.Y`.
 
 `release/*` is protected like `main` (NXS-433): every change reaches it through a pull request
-with the same required checks, and a PR against `release/X.Y` waits for the owner like a PR against
-`main`; only the notes PR of an approved beta is pm's to merge. The cut creates the branch itself,
+with the same required checks, and the merge rule in `factory/CONFIG.md` says who merges a PR against
+`release/X.Y`, as for `main`. The cut creates the branch itself,
 since the required checks are not enforced when a branch is created.
 
 ## A patch line, `X.Y.Z` with `Z > 0`
@@ -83,8 +82,8 @@ since the required checks are not enforced when a branch is created.
 `cargo xtask cut X.Y.Z` sets the version on the head of the existing `release/X.Y`, which must
 equal `origin`'s, in a commit on the local branch; `main` needs no raise. `release/*` takes every
 change through a pull request, like `main` (NXS-433), so pm pushes that commit to a branch of its
-own and opens a PR against `release/X.Y`, which changes `Cargo.toml` and `Cargo.lock`, so the owner
-merges it:
+own and opens a PR against `release/X.Y`, which is merged under the merge rule in
+`factory/CONFIG.md`:
 
 ```bash
 cargo xtask cut X.Y.Z

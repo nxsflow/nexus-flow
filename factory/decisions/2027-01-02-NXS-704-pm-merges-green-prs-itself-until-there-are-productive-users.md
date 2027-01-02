@@ -1,0 +1,8 @@
+# 2027-01-02 · NXS-704 · pm merges green PRs itself until there are productive users
+
+- Decided by: Carsten (2027-01-02, in the daily note, on the proposal that pm merges green Rust changes itself while there are no productive users, and goals, roles, rules and the stable version stay with the owner: "Bitte setze das um. Reduziere auch die CODEOWNER Einträge auf das wesentliche"); which CODEOWNERS entries stay is pm's proposal in the PR
+- Why: green PRs waited hours for a merge, up to 14 on 2027-01-01, and nobody but the owner uses nexus-flow yet, so a mistake costs little. The agents now work with a GitHub account of their own, so a merge shows who made it. Essential in CODEOWNERS is what defines the work and who may merge it: GENESIS, GOALS, CONFIG, FACTORY, the roles, and `.github/`, which holds the merge gate and the release credentials. Out are `release/`, `install.sh`, `Cargo.toml` and `Cargo.lock`. `Cargo.toml` and `Cargo.lock` kept a PR with the owner for each dependency and version step: `Cargo.lock` changed in 25 of the 189 commits on `main` since 2026-12-12. `release/` and `install.sh` changed in none.
+- Instead of: keeping the Cargo files under CODEOWNERS, which would have left every dependency and version step waiting; taking `.github/` out too, which would let an agent weaken the gate it merges through.
+- Until: the owner says that nexus-flow has productive users. Then the narrower exceptions in CONFIG.md's merge rule hold again, and the owner decides which paths return to CODEOWNERS.
+- Stays with the owner: design decisions (RFCs and open questions), the approval of each beta, and a stable's notes, tag and commit-back PR.
+- Topics: merge-gate, github, factory, release
