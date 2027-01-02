@@ -56,7 +56,7 @@ fn every_test_target_runs_once_and_shard_one_carries_the_units_and_the_doctests(
         vec![1, 2, 3]
     );
     let seen = covered(&shards);
-    assert_eq!(seen.len(), 14, "{seen:?}");
+    assert_eq!(seen.len(), 13, "{seen:?}");
     assert!(seen.values().all(|n| *n == 1), "{seen:?}");
     assert!(shards[0].units && shards[0].doc, "{shards:?}");
     assert!(shards[1..].iter().all(|s| !s.units && !s.doc), "{shards:?}");
@@ -100,10 +100,10 @@ fn every_command_builds_with_the_feature_set_of_all() {
 fn the_shards_hold_about_equal_numbers_of_binaries_and_a_shared_name_counts_twice() {
     let targets = workspace();
     let shards = plan(&targets, 3).unwrap();
-    // 3 unit binaries (two libraries, nxs's binary; the cdylib has tests too: 4) and 14 names, one
-    // of them in two packages: 4 + 15 = 19 binaries.
+    // 4 unit binaries (two libraries, nxs's binary, the cdylib) and 13 names, one of them in two
+    // packages: 4 + 14 = 18 binaries.
     let total: usize = shards.iter().map(|s| s.binaries).sum();
-    assert_eq!(total, 19, "{shards:?}");
+    assert_eq!(total, 18, "{shards:?}");
     let sizes: Vec<usize> = shards.iter().map(|s| s.binaries).collect();
     let (min, max) = (sizes.iter().min().unwrap(), sizes.iter().max().unwrap());
     assert!(max - min <= 2, "{sizes:?}");
