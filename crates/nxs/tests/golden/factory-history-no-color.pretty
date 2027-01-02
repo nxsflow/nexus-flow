@@ -1,0 +1,27 @@
+History of config  version 0c3e9b1a44d2f871
+
+2027-01-02 09:30  5e0c…7c  f61d5d971eb18eb2 → 0c3e9b1a44d2f871
+  A second review catches what the first misses.
+  The merge gate counts both.
+  proposal FP-3 · ticket NXS-700
+    @@ -3,3 +3,3 @@
+     Base branch: v2.
+
+    -Reviews: one.
+    +Reviews: two, one of them a person.
+
+2027-01-01 15:02  5e0c…7c  70abb1c607f745b7 → f61d5d971eb18eb2
+  The base branch is v2 now.
+  ticket NXS-640
+    @@ -1,5 +1,5 @@
+     # Config
+
+    -Base branch: main.
+    +Base branch: v2.
+
+     Reviews: one.
+
+2027-01-01 10:15  a91f…02 (shipped default)  first version 70abb1c607f745b7, 5 lines
+  Installed the shipped default.
+
+Print an earlier version: nxs factory show config --at <version>

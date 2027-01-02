@@ -1,0 +1,6 @@
+\e[1;4mHistory of config\e[0m  \e[2mversion 70abb1c607f745b7\e[0m
+
+\e[2m2027-01-01 10:15\e[0m  a91f…02\e[2m (shipped default)\e[0m  \e[2mfirst version 70abb1c607f745b7, 5 lines\e[0m
+  Installed the shipped default.
+
+\e[2mPrint an earlier version: nxs factory show config --at <version>\e[0m

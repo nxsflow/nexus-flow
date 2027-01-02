@@ -1,0 +1,7 @@
+Factory parts (2)
+
+  Part     Version           Changed           By       Open proposal
+  factory  9a0b1c2d3e4f5061  –                 –        –
+  config   0c3e9b1a44d2f871  2027-01-02 09:30  5e0c…7c  FP-4
+
+Print a part: nxs factory show <part>

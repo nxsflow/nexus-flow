@@ -16,7 +16,9 @@ use serde::Serialize;
 
 use crate::block_on::block_on;
 use crate::error::{CliError, Kind};
-use crate::output::Render;
+use crate::output::{Render, Style, Zone};
+
+mod screen;
 
 /// The arguments of `nxs factory propose`.
 #[derive(Debug, Args)]
@@ -338,6 +340,10 @@ impl Render for Proposal {
     fn markdown(&self) -> String {
         self.head()
     }
+
+    fn pretty(&self, style: &Style) -> String {
+        screen::proposal(self, style, Zone::Local)
+    }
 }
 
 impl Render for Proposals {
@@ -356,6 +362,10 @@ impl Render for Proposals {
             ));
         }
         out
+    }
+
+    fn pretty(&self, style: &Style) -> String {
+        screen::proposals(self, style, Zone::Local)
     }
 }
 
@@ -380,4 +390,11 @@ impl Render for Shown {
         }
         out
     }
+
+    fn pretty(&self, style: &Style) -> String {
+        screen::shown(self, style, Zone::Local)
+    }
 }
+
+#[cfg(test)]
+mod tests;
